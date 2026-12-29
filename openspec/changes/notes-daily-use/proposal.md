@@ -9,10 +9,11 @@ A member can write a note in Files, save it and get earlier versions back. Using
 Who benefits: every household member with notes. The smallest usable outcome is group 1: open a note and read it formatted, in the browser and in Hub. The proof at the end is one household member who moves a folder of Markdown notes in, finds one, ticks an item on a phone, shares it with another member and takes the folder out again as plain files.
 
 - Read a note with headings, lists, checkboxes, tables and links. Nothing in it can run.
+- Read and write a note as one page: it looks finished while a person writes, and the Markdown signs show only at the cursor.
 - Edit and share from the note itself, also when somebody shared only that note.
 - Tick a checkbox while reading.
 - Leaving a note saves it.
-- Buttons for headings, lists, checkboxes, bold text and links.
+- A menu on `/` and a small bar on a selection, for those who do not know the signs.
 - A tested way in and out as Markdown files.
 
 Notes stay ordinary Markdown files in Files. There is no new store and no new format.
@@ -26,7 +27,7 @@ The list of notes, the new note in one step, the entry in Hub, pictures and link
 | Find all notes | Folder by folder; search finds the words in notes | notebooks, in `notes-app` |
 | Make one | **New note** in an open folder, name first | one step, in `notes-app` |
 | Read it | source text | formatted (1), pictures beside it in `notes-app` |
-| Edit | source text, saved in place, both texts kept on a conflict | from the note (2), help with the signs (10) |
+| Edit | source text, saved in place, both texts kept on a conflict | from the note (2), one page to write in (10) |
 | Tick a checkbox | edit the source | a tap (5) |
 | Earlier versions | every save is kept, in **Details** | nothing |
 | Share with members | **Details → Sharing**, for a file or a folder | from the note (2); editing a note shared on its own (2) |
@@ -52,7 +53,8 @@ All of it belongs to the Files module and Hub. The core does not change.
 
 - A separate store for notes.
 - Writing together at the same time, and comments.
-- An editor that hides the source (design D6).
+- An editor with a format of its own. The note stays the Markdown it is (design D6).
+- Moving parts of a note by dragging.
 - Reading an unopened note without a connection.
 - Reminders. Tags and links in double square brackets belong to `notes-app`.
 - Formatted notes for guests. The share page keeps showing the source text.
@@ -70,4 +72,4 @@ None archived. Group 6 amends the open change `files-note-save-in-place`, whose 
 
 ## Impact
 
-Files web. New web dependencies: `mdast-util-from-markdown`, `mdast-util-gfm` and `micromark-extension-gfm` (all MIT). No migration.
+Files web. New web dependencies: `mdast-util-from-markdown`, `mdast-util-gfm` and `micromark-extension-gfm`, CodeMirror 6 (`@codemirror/*`) and its parser (`@lezer/*`), all MIT. No migration.

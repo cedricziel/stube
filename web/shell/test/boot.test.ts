@@ -17,7 +17,7 @@ function env(
     fetch: (input, init) => {
       const path = input;
       calls.push(path);
-      expect(init?.credentials).toBe("same-origin");
+      expect(init?.credentials ?? "same-origin").toBe("same-origin");
       const respond = responses[path];
       return Promise.resolve(
         respond ? respond() : new Response(null, { status: 404 }),

@@ -9,6 +9,8 @@ import {
   folder,
   folderId,
   node,
+  placed,
+  placedPath,
   problem,
 } from "./fixtures.ts";
 
@@ -37,6 +39,8 @@ function open(create: (request: Request) => Promise<Response>) {
           next_cursor: null,
           state: "s1",
         }),
+      [placedPath(DOCS.id)]: (request: Request) =>
+        placed(() => (created ? [TAXES] : []))(request),
       [CREATE]: async (request: Request) => {
         const response = await create(request);
         created = response.ok;
@@ -123,12 +127,11 @@ describe("New folder", () => {
     await waitFor(() => {
       expect(ctx.calls.window).toContainEqual(["setTitle", "Docs"]);
     });
-    // The re-list after the create fails.
-    const listing = childrenPath(DOCS.id);
+    // Asking where it goes in the list fails.
     const { api } = ctx;
     const fetch = api.fetch.bind(api);
     api.fetch = (path, init) =>
-      `${init?.method ?? "GET"} ${path}` === listing
+      `${init?.method ?? "GET"} ${path}`.startsWith(placedPath(DOCS.id))
         ? Promise.reject(new TypeError("Failed to fetch"))
         : fetch(path, init);
     vi.spyOn(console, "error").mockImplementation(() => undefined);

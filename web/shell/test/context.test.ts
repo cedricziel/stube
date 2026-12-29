@@ -7,15 +7,14 @@ import {
 } from "../src/context/context.ts";
 import { Toasts } from "../src/context/toasts.ts";
 import { Windows } from "../src/context/windows.ts";
-import { manifestFixture } from "./fixtures.ts";
+import { filesFixture } from "./fixtures.ts";
 
-const [files] = manifestFixture.modules;
-if (!files) throw new Error("fixture has no module");
+const files = filesFixture();
 const notes: ManifestModule = {
   ...files,
   id: "notes",
   surface: { ...files.surface, nav: { name: "Notes", icon: "notes" } },
-  bundle: files.bundle && {
+  bundle: {
     ...files.bundle,
     windows: { multi: false },
   },

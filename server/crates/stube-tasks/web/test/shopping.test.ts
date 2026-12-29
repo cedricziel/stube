@@ -62,6 +62,43 @@ test("shopping_phone_shows_confirmed_state", async () => {
   expect(key(4)).toBe(key(1));
 });
 
+test("asks_for_200_rows_at_once", async () => {
+  const asked: string[] = [];
+  const { api, ...ctx } = createTestContext({ session: { accountId: "alex" } });
+  const fetch = (path: string) => {
+    asked.push(path);
+    if (path.endsWith("/lists")) return Promise.resolve(lists());
+    const first = path.includes("/shopping?") && !path.includes("cursor=");
+    return Promise.resolve(
+      Response.json({
+        items: path.includes("/shopping?")
+          ? [first ? milk : { ...milk, id: "two", label: "Bread" }]
+          : [],
+        next_cursor: first ? "next" : null,
+      }),
+    );
+  };
+  const { container } = render(Root, {
+    ctx: { ...ctx, api: { ...api, fetch } },
+  });
+  const view = within(container);
+  await view.findByRole("button", { name: "Complete Bread" });
+  view.getByRole("button", { name: "Complete Milk" });
+  const limits = (kind: string) =>
+    asked
+      .map((path) => new URL(path, "http://stube.test"))
+      .filter((url) => url.pathname.endsWith(kind))
+      .map(({ searchParams }) => [
+        searchParams.get("limit"),
+        searchParams.get("cursor"),
+      ]);
+  expect(limits("/shopping")).toEqual([
+    ["200", null],
+    ["200", "next"],
+  ]);
+  expect(limits("/chores")).toEqual([["200", null]]);
+});
+
 test("denial_discards_late_response", async () => {
   let finish!: (r: Response) => void;
   const late = new Promise<Response>((resolve) => {

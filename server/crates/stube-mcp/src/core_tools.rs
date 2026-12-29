@@ -464,7 +464,8 @@ pub(crate) fn refuse_subject(tool: &str, args: &serde_json::Value) -> Option<Pro
 fn share_output() -> serde_json::Value {
     serde_json::json!({
         "type":"object","properties":{"id":{"type":"string"},"object":{"type":"object"},
-            "subject":{"type":"string"},"audience":{"type":"string"},"role":{"type":"string"},"etag":{"type":"string"}},
+            "subject":{"type":"string"},"audience":{"type":"string"},"role":{"type":"string"},"etag":{"type":"string"},
+            "expires_at":{"type":"string"},"created_at":{"type":"string"},"created_by":{"type":"string"}},
         "required":["id","object","subject","role","etag"]
     })
 }

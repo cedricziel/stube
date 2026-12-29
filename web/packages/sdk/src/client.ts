@@ -36,10 +36,19 @@ type BodyOption<Found> = [Body<Found>] extends [never]
     ? { readonly body?: Body<Found> }
     : { readonly body: Body<Found> };
 
+/** What an operation leaves to its caller: caching, redirects and headers outside the document. */
+type FetchInit = Pick<
+  RequestInit,
+  "cache" | "redirect" | "headers" | "keepalive"
+>;
+
 type Options<Found> = ParamsOption<Found> &
   BodyOption<Found> & {
     /** Usually `ctx.signal`, so a closed window stops its requests. */
     readonly signal?: AbortSignal;
+    readonly init?: FetchInit;
+    /** The title of a failure that the server does not explain. */
+    readonly failure?: string;
   };
 
 /** A successful answer; every other one is thrown as a `ProblemError`. */
@@ -87,6 +96,8 @@ interface AnyOptions {
   };
   readonly body?: unknown;
   readonly signal?: AbortSignal;
+  readonly init?: FetchInit;
+  readonly failure?: string;
 }
 
 function urlOf(template: string, params: AnyOptions["params"]): string {
@@ -112,15 +123,18 @@ function urlOf(template: string, params: AnyOptions["params"]): string {
  * through `api.fetch`, so the host adds credentials, CSRF and idempotency headers.
  */
 export function createApiClient<Paths extends object>(
-  api: ApiAccess,
+  api: Pick<ApiAccess, "fetch">,
 ): ApiClient<Paths> {
   const call =
     (method: string) =>
-    async (path: string, { params, body, signal }: AnyOptions = {}) => {
-      const headers = new Headers();
+    async (
+      path: string,
+      { params, body, signal, init: extra, failure }: AnyOptions = {},
+    ) => {
+      const headers = new Headers(extra?.headers);
       for (const [name, value] of Object.entries(params?.header ?? {}))
         if (value !== undefined) headers.set(name, String(value));
-      const init: RequestInit = { method, headers };
+      const init: RequestInit = { ...extra, method, headers };
       if (signal) init.signal = signal;
       if (body !== undefined) {
         headers.set("Content-Type", "application/json");
@@ -129,8 +143,8 @@ export function createApiClient<Paths extends object>(
       const response = await api.fetch(urlOf(path, params), init);
       if (!response.ok)
         throw (
-          (await ProblemError.fromResponse(response)) ??
-          new ProblemError({}, response)
+          (await ProblemError.fromResponse(response, failure)) ??
+          new ProblemError({ title: failure }, response)
         );
       const text = await response.text();
       return {

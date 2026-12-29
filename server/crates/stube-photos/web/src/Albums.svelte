@@ -398,7 +398,7 @@
         ...held,
         title: album.title,
         description: album.description,
-        cover: album.cover,
+        cover: album.cover ?? null,
         updated_at: album.updated_at,
       },
       ...items.filter((item) => item.id !== album.id),

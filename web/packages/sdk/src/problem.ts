@@ -61,9 +61,12 @@ export class ProblemError extends Error {
 
   /**
    * The response's problem, or null when it is not an `application/problem+json` object. Reads a
-   * clone, so the caller can still read the body.
+   * clone, so the caller can still read the body. `untitled` is the title of one without any.
    */
-  static async fromResponse(response: Response): Promise<ProblemError | null> {
+  static async fromResponse(
+    response: Response,
+    untitled?: string,
+  ): Promise<ProblemError | null> {
     const type = response.headers.get("content-type") ?? "";
     if (!/^application\/problem\+json\s*(;|$)/i.test(type)) return null;
     let body: unknown;
@@ -72,8 +75,13 @@ export class ProblemError extends Error {
     } catch {
       return null;
     }
-    return typeof body === "object" && body !== null && !Array.isArray(body)
-      ? new ProblemError(body as Record<string, unknown>, response)
-      : null;
+    if (typeof body !== "object" || body === null || Array.isArray(body))
+      return null;
+    const problem = body as Record<string, unknown>;
+    const named = untitled === undefined || text(problem["title"])?.trim();
+    return new ProblemError(
+      named ? problem : { ...problem, title: untitled },
+      response,
+    );
   }
 }

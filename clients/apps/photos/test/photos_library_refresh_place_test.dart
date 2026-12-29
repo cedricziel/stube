@@ -304,16 +304,16 @@ void main() {
     await _open(tester, server, session);
     await tester.tap(find.text('Select'));
     await _settle(tester);
-    expect(find.text('Cancel'), findsOneWidget);
+    expect(find.byTooltip('Cancel'), findsOneWidget);
     final reads = server.indexReads;
 
     server.addRowInNewerDay();
     await tester.pumpWidget(_library(server, session, newPhotosRequest: 1));
     await _settle(tester);
     expect(server.indexReads, reads);
-    expect(find.text('Cancel'), findsOneWidget);
+    expect(find.byTooltip('Cancel'), findsOneWidget);
 
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(find.byTooltip('Cancel'));
     await _settle(tester);
     expect(server.indexReads, reads + 1);
   });

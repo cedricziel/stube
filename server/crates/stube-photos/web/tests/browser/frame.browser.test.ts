@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { waitFor } from "@testing-library/svelte";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
@@ -103,14 +103,38 @@ describe("The Photos frame", () => {
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
   });
 
+  it("no_filter_is_cut_off_on_a_phone", async () => {
+    await openAt(390);
+
+    for (const pill of pills()) {
+      const box = pill.getBoundingClientRect();
+      expect(box.left).toBeGreaterThanOrEqual(0);
+      expect(box.right).toBeLessThanOrEqual(390 - 12);
+    }
+  });
+
+  it("the_phone_title_names_the_view_and_not_the_app_again", async () => {
+    await openAt(390);
+    const title = () => document.querySelector("header.topbar h1")?.textContent;
+    expect(title()).toBe("Timeline");
+
+    const favourites = pills().find((pill) => pill.textContent === "Favourites");
+    if (!favourites) throw new Error("no Favourites filter");
+    await userEvent.click(favourites);
+
+    await waitFor(() => {
+      expect(title()).toBe("Favourites");
+    });
+  });
+
   it("the_grid_uses_the_width_of_a_phone", async () => {
     await openAt(390);
     const title = document.querySelector("header.topbar h1")?.getBoundingClientRect();
     const month = document.querySelector(".month h2")?.getBoundingClientRect();
-    const rail = document.querySelector(".rail")?.getBoundingClientRect();
+    const canvas = document.querySelector(".tile-canvas")?.getBoundingClientRect();
 
     expect(month?.left).toBe(title?.left);
-    expect(rail?.right).toBe(390);
+    expect(canvas?.right).toBe(390 - (canvas?.left ?? 0));
   });
 
   for (const [failed, place] of [

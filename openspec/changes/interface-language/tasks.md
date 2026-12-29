@@ -37,10 +37,14 @@ desktop has it. A person finds their way around the desktop in German.
 - [x] 3.1a Start with "speaks the language its window provides". Give the texts of `@stube/ui` a catalogue in English and German, used by a window that provides it. The sharing panel follows with Files (group 6), and the list and grid with the first app that shows them.
 - [x] 3.2 Start with "opens the launcher in German". Translate the shell, provide the texts of `@stube/ui` in it, and load German on demand. "Shows the translated name of a module" belongs here: the desktop picks a German name once its own texts are German.
 - [x] 3.3 Start with `translated_name_is_published`. Add the names to `NavEntry` and its TypeScript type, and German names to each module. The Dart type follows in 4.1, where the apps can use it. Update the `stube-module` skill.
+- [x] 3.3a Start with `admin_sees_disabled_without_surface`. Publish the names of an app that is switched off too, so that Admin can list it in German.
 - [x] 3.4a Give the general screens of Settings a catalogue in English, with `no-literal-text` turned on for them. Nothing a person sees changes.
 - [x] 3.4b The same for app passwords, tokens and connecting a phone.
-- [ ] 3.4c The same for Security.
-- [ ] 3.4 Start with "shows a known and an unknown problem in German". Translate Settings, Search and Admin.
+- [x] 3.4c The same for Security.
+- [x] 3.4d Start with "shows a known and an unknown problem in German". Translate Settings. The desktop tells it the names of the apps.
+- [x] 3.4e Give the household screens of Admin a catalogue of their own, in English, so that Admin stays in one language until all of it is translated.
+- [x] 3.4f The same for sign-in providers, search, storage and backups.
+- [x] 3.4 Start with "names an app that is off, and deletes its data by that name". Move the texts of the server folders too, then translate Admin.
 
 ## 4. Connect the apps in German
 

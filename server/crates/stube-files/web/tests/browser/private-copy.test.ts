@@ -218,7 +218,10 @@ async function trial(
           modified_at: item.modified_at,
         },
       ]);
-      expect(ctx.calls.api).toContain(childrenPath(dest.id));
+      // The copy is looked up by its name, so a long folder is not read for each file.
+      expect(ctx.calls.api).toContain(
+        childrenPath(dest.id).replace("&limit", `&name=${file.name}&limit`),
+      );
       expect(await (await handle.getFile()).text()).toBe("abc");
     } else {
       await expect.element(page.getByRole("alert")).toBeVisible();

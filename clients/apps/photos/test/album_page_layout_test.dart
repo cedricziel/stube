@@ -242,13 +242,35 @@ void main() {
     expect(find.byTooltip('Account'), findsNothing);
   });
 
+  testWidgets('a_long_description_shows_two_lines_and_offers_more', (
+    tester,
+  ) async {
+    client = _server(description: 'A long walk by the lake. ' * 12);
+    await openAlbum(tester);
+    final words = find.textContaining('A long walk');
+    final two = tester.getSize(words).height;
+
+    await tester.tap(find.text('More'));
+    await tester.pump();
+    expect(tester.getSize(words).height, greaterThan(two));
+    await tester.tap(find.text('Less'));
+    await tester.pump();
+    expect(tester.getSize(words).height, two);
+  });
+
+  testWidgets('a_short_description_has_no_more', (tester) async {
+    client = _server(description: 'A long walk');
+    await openAlbum(tester);
+
+    expect(find.text('A long walk'), findsOneWidget);
+    expect(find.text('More'), findsNothing);
+  });
+
   testWidgets('album_photos_run_edge_to_edge_and_the_header_keeps_its_margin', (
     tester,
   ) async {
     client = _server(description: 'A long walk');
     await openAlbum(tester);
-    await tester.tap(find.text('Show description'));
-    await tester.pump();
     final tokens = StubeTheme.light().extension<StubeTokens>()!;
     final grid = tester.getRect(find.byType(StubeMediaGrid));
     // The cover reaches the top of the window.

@@ -5,7 +5,10 @@
   import Loaded from "../Loaded.svelte";
   import Backups from "./Backups.svelte";
   import type { Household } from "./api.ts";
-  import { ROLE_LABELS, type Role } from "./roles.ts";
+  import { type Role } from "./roles.ts";
+  import { adminTexts } from "../texts/admin/index.ts";
+
+  const t = adminTexts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -44,7 +47,7 @@
       if (name === sent) name = reply.data.name;
       saved = reply.data.name;
       etag = reply.etag;
-      ctx.toast("Household renamed.");
+      ctx.toast(t.overview.renamed);
     } catch (error) {
       problem = asProblem(error);
       if (problem.type === "urn:stube:problem:precondition-failed")
@@ -55,24 +58,26 @@
   }
 </script>
 
-<h2 class="type-title">Overview</h2>
+<h2 class="type-title">{t.admin.sections.overview}</h2>
 <Loaded {load}>
   <form class="form" onsubmit={save}>
     <TextField
-      label="Household name"
+      label={t.overview.name}
       bind:value={name}
       pointer="/name"
       {problem}
       required
     />
     <p class="type-meta muted">
-      Your role: {ROLE_LABELS[ctx.session.role as Role]}
+      {t.overview.yourRole(t.roles[ctx.session.role as Role])}
     </p>
     {#if general}
       <p class="error" role="alert">{general}</p>
     {/if}
     <div>
-      <Button type="submit" variant="primary" loading={saving}>Save</Button>
+      <Button type="submit" variant="primary" loading={saving}>
+        {t.common.save}
+      </Button>
     </div>
   </form>
 </Loaded>

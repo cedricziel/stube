@@ -11,7 +11,10 @@ const FOCUSABLE = [
 /** The elements inside `root` that Tab reaches, in document order. */
 export function tabbable(root: Element): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-    (el) => el.tabIndex >= 0 && el.getClientRects().length > 0,
+    (el) =>
+      // Browsers say -1 for editable text, although Tab reaches it.
+      (el.tabIndex >= 0 || !el.hasAttribute("tabindex")) &&
+      el.getClientRects().length > 0,
   );
 }
 

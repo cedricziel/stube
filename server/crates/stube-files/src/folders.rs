@@ -11,12 +11,15 @@ use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
-use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder, Parameter, ParameterIn};
+use stube_sdk::openapi::openapi::{
+    Components, Content, Ref, RefOr, Required, Response as ApiResponse, Schema,
+};
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::time::format_description::well_known::Rfc3339;
 use stube_sdk::{
-    ChangeKind, CoreProblem, HouseholdTx, ModuleCtx, Page, PageRequest, Problem, RouteSpec,
-    TxScope, query_fingerprint,
+    ChangeKind, CoreProblem, HouseholdTx, ModuleCtx, Page, PageRequest, PrincipalKind, Problem,
+    RouteSpec, TxScope, query_fingerprint,
 };
 use uuid::Uuid;
 
@@ -28,7 +31,7 @@ use crate::tree::{AuthzView, Chain, Kind, OnConflict, Resolved, ViewCheck, resol
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Sort {
-    /// By case-folded name (the default).
+    /// By name without case, numbers by their value (the default).
     #[default]
     Name,
     /// By modification time.
@@ -60,6 +63,9 @@ pub struct ChildrenQuery {
     /// The sort direction.
     #[serde(default)]
     pub order: Order,
+    /// Only the child with this name, compared as names are when one is taken.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// What a cursor holds: the last row's kind, sort value and id.
@@ -108,6 +114,19 @@ async fn children_in(
     id: Uuid,
     query: &ChildrenQuery,
 ) -> Result<Page<NodeItem>, Problem> {
+    check_folder(ctx, tx, principal, id).await?;
+    let (rows, next_cursor) = page_rows(ctx, tx, principal, id, query).await?;
+    let items = visible_items(ctx, tx, principal, rows).await?;
+    Ok(Page { items, next_cursor })
+}
+
+/// Refuses a folder whose children `principal` may not list.
+async fn check_folder(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    id: Uuid,
+) -> Result<(), Problem> {
     let Some(chain) = Chain::load(tx, id).await? else {
         return Err(Problem::core(CoreProblem::NotFound));
     };
@@ -125,8 +144,18 @@ async fn children_in(
         ));
     }
 
-    let (rows, next_cursor) = page_rows(ctx, tx, principal, id, query).await?;
+    Ok(())
+}
 
+/// The items of `rows` that `principal` may view, as a listing shows them.
+async fn visible_items(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    rows: Vec<NodeRow>,
+) -> Result<Vec<NodeItem>, Problem> {
+    let authz = ctx.authz()?;
+    let view = AuthzView { authz, principal };
     let objects: Vec<stube_sdk::authz::ObjectRef> = rows
         .iter()
         .map(|row| stube_sdk::authz::ObjectRef::new(format!("files/{}", row.1), row.0))
@@ -141,7 +170,8 @@ async fn children_in(
     count_children(tx, &mut items).await?;
     let mut items: Vec<NodeItem> = items.into_iter().map(|(_, item)| item).collect();
     crate::scan_text::describe(tx, principal, &mut items).await?;
-    Ok(Page { items, next_cursor })
+    crate::paperwork::describe(tx, principal, &mut items).await?;
+    Ok(items)
 }
 
 /// Sets [`NodeItem::child_count`] on the folders among `items`, in one query.
@@ -196,6 +226,21 @@ async fn count_children(
     Ok(())
 }
 
+/// The column a listing is ordered by, and its direction.
+const fn order_by(sort: Sort, order: Order) -> (&'static str, &'static str) {
+    (
+        match sort {
+            Sort::Name => "name_key COLLATE m_files.natural_names",
+            Sort::Modified => "modified_at",
+            Sort::Size => "size",
+        },
+        match order {
+            Order::Asc => "ASC",
+            Order::Desc => "DESC",
+        },
+    )
+}
+
 /// One page of child rows after the cursor, and the cursor of the row after it.
 async fn page_rows(
     ctx: &ModuleCtx,
@@ -204,7 +249,8 @@ async fn page_rows(
     id: Uuid,
     query: &ChildrenQuery,
 ) -> Result<(Vec<NodeRow>, Option<String>), Problem> {
-    let query_fp = query_fingerprint(&(id, query.sort, query.order))?;
+    // "natural": a cursor from before names were ordered so would skip or repeat rows.
+    let query_fp = query_fingerprint(&(id, query.sort, query.order, &query.name, "natural"))?;
     let after = query
         .page
         .cursor
@@ -221,19 +267,16 @@ async fn page_rows(
         .transpose()?;
     let limit = usize::try_from(query.page.limit()).unwrap_or(usize::MAX);
 
-    let (column, comparison, direction) = match (query.sort, query.order) {
-        (Sort::Name, Order::Asc) => ("name_key", ">", "ASC"),
-        (Sort::Name, Order::Desc) => ("name_key", "<", "DESC"),
-        (Sort::Modified, Order::Asc) => ("modified_at", ">", "ASC"),
-        (Sort::Modified, Order::Desc) => ("modified_at", "<", "DESC"),
-        (Sort::Size, Order::Asc) => ("size", ">", "ASC"),
-        (Sort::Size, Order::Desc) => ("size", "<", "DESC"),
+    let (column, direction) = order_by(query.sort, query.order);
+    let comparison = match query.order {
+        Order::Asc => ">",
+        Order::Desc => "<",
     };
     // Only the fixed strings above reach the SQL; every value stays bound.
     let sql = format!(
         "SELECT {NODE_COLUMNS} FROM m_files.nodes \
          WHERE household_id = core.current_household() AND parent_id = $1 \
-           AND trashed_at IS NULL \
+           AND trashed_at IS NULL AND ($6::text IS NULL OR name_key = $6) \
            AND ($2::text IS NULL OR kind < $2 \
                 OR (kind = $2 AND ({column}, id) {comparison} ($3, $4))) \
          ORDER BY kind DESC, {column} {direction}, id {direction} \
@@ -269,6 +312,7 @@ async fn page_rows(
     let mut rows = request
         .bind(after_id)
         .bind(i64::try_from(limit + 1).unwrap_or(i64::MAX))
+        .bind(query.name.as_deref().map(crate::names::name_key))
         .fetch_all(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
@@ -344,6 +388,234 @@ async fn children_route(
     }))
 }
 
+/// The most IDs one request to place children may name.
+const MAX_PLACED: usize = 100;
+
+/// The query of `GET /folders/{id}/children/placed`.
+#[derive(Debug, Deserialize)]
+struct PlacedQuery {
+    /// Bare node IDs, separated by commas.
+    #[serde(default)]
+    ids: String,
+    #[serde(default)]
+    sort: Sort,
+    #[serde(default)]
+    order: Order,
+}
+
+/// A child and what stands before it in the asked order.
+#[derive(Debug, Serialize)]
+#[expect(
+    clippy::option_option,
+    reason = "null, an ID and nothing at all mean three things"
+)]
+struct PlacedItem {
+    #[serde(flatten)]
+    item: NodeItem,
+    /// The ID of the child before it, null for the first one. Left out when the caller may not
+    /// view that child: its place is then not known, and the client lists again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previous: Option<Option<String>>,
+}
+
+/// The answer of `GET /folders/{id}/children/placed`.
+#[derive(Debug, Serialize)]
+struct PlacedBody {
+    items: Vec<PlacedItem>,
+}
+
+/// `GET /folders/{id}/children/placed`: where changed children stand in a listing that a
+/// client has read in part. An ID that is not a live child of the folder and one that the
+/// caller may not view are left out alike.
+///
+/// A view link is refused, whatever it asks: its page never learns of changes, so it has no
+/// use for the route.
+///
+/// `ParityExemption`: it keeps a window's list current after `/changes`, and an assistant
+/// holds no such list; `files_list` reads the same children. `ParityExemption` names a tool
+/// without a route, so it cannot be registered for this one.
+async fn placed_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+    Query(query): Query<PlacedQuery>,
+) -> Result<Json<PlacedBody>, Problem> {
+    if principal.kind() == PrincipalKind::Link {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    let invalid = |detail: &str| Problem::validation([stube_sdk::FieldError::new("/ids", detail)]);
+    let ids = query
+        .ids
+        .split(',')
+        .map(Uuid::parse_str)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| invalid("expected node IDs separated by commas"))?;
+    if ids.len() > MAX_PLACED {
+        return Err(invalid("names more than 100 IDs"));
+    }
+    let scope = TxScope::from_principal(&principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    check_folder(&ctx, &mut tx, &principal, id).await?;
+
+    let (column, direction) = order_by(query.sort, query.order);
+    // Only fixed strings reach the SQL; every value stays bound.
+    let sql = format!(
+        "SELECT id, previous FROM (SELECT id, row_number() OVER listed AS place, \
+             lag(id) OVER listed AS previous \
+           FROM m_files.nodes \
+           WHERE household_id = core.current_household() AND parent_id = $1 \
+             AND trashed_at IS NULL \
+           WINDOW listed AS (ORDER BY kind DESC, {column} {direction}, id {direction})) s \
+         WHERE id = ANY($2) ORDER BY place"
+    );
+    let places: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .bind(&ids)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+    let named: Vec<Uuid> = places
+        .iter()
+        .flat_map(|(id, previous)| [Some(*id), *previous])
+        .flatten()
+        .collect();
+    let rows: Vec<NodeRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {NODE_COLUMNS} FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = ANY($1)"
+    )))
+    .bind(&named)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let mut items = visible_items(&ctx, &mut tx, &principal, rows).await?;
+    tx.commit().await?;
+    crate::scan_text::apply_switch(&ctx, &scope, &mut items).await?;
+
+    let seen: HashMap<String, NodeItem> = items
+        .into_iter()
+        .map(|item| (item.id.clone(), item))
+        .collect();
+    let find = |id: Uuid| {
+        [Kind::File, Kind::Folder]
+            .into_iter()
+            .find_map(|kind| seen.get(&crate::tree::global_id(kind, id)))
+    };
+    let items = places
+        .into_iter()
+        .filter_map(|(id, previous)| {
+            Some(PlacedItem {
+                item: find(id)?.clone(),
+                previous: match previous {
+                    Some(previous) => find(previous).map(|item| Some(item.id.clone())),
+                    None => Some(None),
+                },
+            })
+        })
+        .collect();
+    Ok(Json(PlacedBody { items }))
+}
+
+/// The `placeFolderChildren` operation.
+fn placed_operation() -> Operation {
+    let query = |name: &str, required: Required, description: &str, schema: serde_json::Value| {
+        Parameter::builder()
+            .name(name)
+            .parameter_in(ParameterIn::Query)
+            .required(required)
+            .description(Some(description))
+            .schema(serde_json::from_value::<RefOr<Schema>>(schema).ok())
+            .build()
+    };
+    OperationBuilder::new()
+        .operation_id(Some("placeFolderChildren"))
+        .description(Some(
+            "Where up to 100 children stand in the folder's listing, for a client that has \
+             read it in part and learns of changes. Each item carries `previous`, the ID of \
+             the child before it, or null for the first; without `previous` its place is not \
+             known, and the client lists again. An ID that is not in this folder is left out.",
+        ))
+        .tag("files")
+        .parameter(query(
+            "ids",
+            Required::True,
+            "Bare node IDs, separated by commas",
+            serde_json::json!({ "type": "string" }),
+        ))
+        .parameter(query(
+            "sort",
+            Required::False,
+            "The sort of the listing; `name` without it",
+            serde_json::json!({ "type": "string", "enum": ["name", "modified", "size"] }),
+        ))
+        .parameter(query(
+            "order",
+            Required::False,
+            "The order of the listing; `asc` without it",
+            serde_json::json!({ "type": "string", "enum": ["asc", "desc"] }),
+        ))
+        .response(
+            "200",
+            ApiResponse::builder()
+                .description("The children among `ids` that the caller may view, in list order")
+                .content(
+                    "application/json",
+                    Content::new(Some(RefOr::Ref(Ref::from_schema_name(
+                        "FilesPlacedChildren",
+                    )))),
+                )
+                .build(),
+        )
+        .response(
+            "400",
+            crate::scan::problem_response("`validation`: more than 100 IDs, or one that is none"),
+        )
+        .build()
+}
+
+/// The schemas [`placed_operation`] references, besides `FilesNode`.
+fn placed_components() -> Components {
+    let value = serde_json::json!({
+        "schemas": {
+            "FilesChildCount": {
+                "type": "object",
+                "required": ["shown"],
+                "properties": {
+                    "shown": { "type": "integer", "format": "int32" },
+                    "hidden": { "type": "integer", "format": "int32" }
+                }
+            },
+            "FilesScanReading": {
+                "type": "string",
+                "enum": crate::scan_text::Reading::ALL
+            },
+            "FilesPlacedChild": {
+                "allOf": [
+                    { "$ref": "#/components/schemas/FilesNode" },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "child_count": { "$ref": "#/components/schemas/FilesChildCount" },
+                            "scan_text": { "$ref": "#/components/schemas/FilesScanReading" },
+                            "previous": { "type": ["string", "null"] }
+                        }
+                    }
+                ]
+            },
+            "FilesPlacedChildren": {
+                "type": "object",
+                "required": ["items"],
+                "properties": {
+                    "items": {
+                        "type": "array",
+                        "items": { "$ref": "#/components/schemas/FilesPlacedChild" }
+                    }
+                }
+            }
+        }
+    });
+    serde_json::from_value(value).unwrap_or_default()
+}
+
 /// The folder routes of `/api/files/v1`.
 #[must_use]
 pub fn routes() -> Vec<RouteSpec> {
@@ -357,7 +629,7 @@ pub fn routes() -> Vec<RouteSpec> {
              includes hidden entries, and read a sum of 1000 or more the same way. An empty folder of an external mount has no \
              `child_count`. A PDF without a text layer carries `scan_text`, which says whether \
              its printed words were read: `waiting`, `read`, `partial`, `no-words`, `failed` or \
-             `off`.",
+             `off`. `name` finds only the child with that name, whatever its case.",
         ))
         .tag("files")
         .build();
@@ -369,6 +641,14 @@ pub fn routes() -> Vec<RouteSpec> {
             get(children_route),
             op,
         ),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/folders/{id}/children/placed",
+            get(placed_route),
+            placed_operation(),
+        )
+        .with_components(placed_components()),
         RouteSpec::new(
             1,
             Method::POST,

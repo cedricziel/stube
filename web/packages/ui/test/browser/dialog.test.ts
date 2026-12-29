@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/svelte";
 import { describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { axeViolations } from "../axe.ts";
+import { tabbable } from "../../src/focus.ts";
 import DialogHarness from "./DialogHarness.svelte";
 
 describe("Dialog", () => {
@@ -29,6 +30,18 @@ describe("Dialog", () => {
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(opener);
+  });
+
+  it("text_that_is_written_in_place_takes_the_focus", () => {
+    const root = document.createElement("div");
+    root.innerHTML =
+      '<p contenteditable="true">Text</p><p contenteditable="true" tabindex="-1">Out</p><button>Save</button>';
+    document.body.append(root);
+    expect(tabbable(root).map((el) => el.textContent)).toEqual([
+      "Text",
+      "Save",
+    ]);
+    root.remove();
   });
 
   it("action_closes_and_restores_focus", async () => {

@@ -135,13 +135,13 @@ it.skipIf(!live)("one_notebook_on_every_surface", async () => {
   // The desktop follows the link, sees where it came from and changes the note.
   const desk = await openDesktop(`/app/notes/book/${book}`);
   await desk.getByRole("treeitem", { name: "Start" }).click();
-  await desk.getByRole("link", { name: "Beans" }).click();
+  await desk.getByRole("textbox", { name: "Text of Start" }).getByText("Beans").click();
+  await desk.getByRole("button", { name: "Open Beans" }).click();
   await desk.getByText("Sow in May.").waitFor();
   await desk.getByRole("region", { name: "Linked from" }).getByRole("link", { name: "Start" }).waitFor();
-  await desk.getByRole("button", { name: "Edit" }).click();
   await desk.getByRole("textbox", { name: "Text of Beans" }).fill("Sow in June. #spring");
-  await desk.getByRole("button", { name: "Done" }).click();
-  await desk.getByText("Sow in June.").waitFor();
+  await desk.keyboard.press("Control+s");
+  await desk.getByText("Saved", { exact: true }).waitFor();
 
   // The assistant reads that change. It renames the note after the person agreed.
   expect((await tool("files_read", { id: beans })).content).toBe("Sow in June. #spring");
@@ -162,11 +162,10 @@ it.skipIf(!live)("one_notebook_on_every_surface", async () => {
   const { page: hub, errors } = await openFilesHost(browser, backend, { width: 390, height: 760, hasTouch: true });
   await hub.getByRole("treeitem", { name: "Runner beans" }).waitFor();
   await hub.getByRole("treeitem", { name: "Start" }).tap();
-  await hub.getByRole("link", { name: "Runner beans" }).waitFor();
-  await hub.getByRole("button", { name: "Edit" }).tap();
+  await hub.getByRole("textbox", { name: "Text of Start" }).getByText("Runner beans").waitFor();
   await hub.getByRole("textbox", { name: "Text of Start" }).fill("First [[Runner beans]], then rest.");
-  await hub.getByRole("button", { name: "Done" }).tap();
-  await hub.getByText("then rest.").waitFor();
+  await hub.keyboard.press("Control+s");
+  await hub.getByText("Saved", { exact: true }).waitFor();
   expect(errors).toEqual([]);
 
   // Everybody sees the same: the API, the assistant and the desktop that stayed open.
@@ -253,7 +252,7 @@ it.skipIf(!live?.other)("another_member_sees_only_the_shared_notebook", async ()
       const from = page.getByRole("region", { name: "Linked from" });
       await from.getByRole("link", { name: "Plan" }).waitFor();
       expect(await from.innerText()).not.toContain("Monday");
-      expect(await page.getByRole("button", { name: "Edit" }).count()).toBe(0);
+      expect(await page.getByRole("textbox").count()).toBe(0);
     }
     const shots = process.env["NOTES_SHOTS"];
     if (shots) {

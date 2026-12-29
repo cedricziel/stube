@@ -51,5 +51,14 @@ it.skipIf(!file)("the web follows the language chosen in Settings", async () => 
   expect(await session()).toBe("de-x-formal");
   const weekday = new Intl.DateTimeFormat("de", { weekday: "short" }).format();
   await page.locator("time").filter({ hasText: weekday }).first().waitFor();
+  await page.getByText("In dieser Sprache sehen Sie Stube im Web.").waitFor();
   if (shots) await page.screenshot({ path: join(shots, "after.png"), animations: "disabled" });
+
+  await page.getByRole("button", { name: /^Startmenü/ }).click();
+  await page.getByRole("option", { name: "Verwaltung" }).or(page.getByRole("button", { name: "Verwaltung" })).first().click();
+  const admin = page.getByRole("navigation", { name: "Verwaltung" });
+  await admin.getByRole("link", { name: "Apps" }).click();
+  // The server sends the German names of the apps, also of those that are off.
+  await page.getByRole("switch", { name: "Dateien" }).waitFor();
+  if (shots) await page.screenshot({ path: join(shots, "admin.png"), animations: "disabled" });
 });

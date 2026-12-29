@@ -1,27 +1,10 @@
 import { ProblemError, type ApiAccess, type SessionInfo } from "@stube/sdk";
 import { ALBUM_PATH, idUnder } from "./routes.ts";
-import { localId, throwProblem, type TimelineAsset } from "./timeline.ts";
+import { clientOf, idempotent, type Schemas } from "./client.ts";
+import { localId, type TimelineAsset } from "./timeline.ts";
 
 /** One album as the list shows it, `GET /api/photos/v1/albums`. */
-export interface AlbumSummary {
-  /** The global album id, `stube:photos:album:<uuid>`. */
-  readonly id: string;
-  readonly title: string;
-  readonly description: string;
-  /** The photos in it that the caller holds and that are not in the trash. */
-  readonly count: number;
-  /** The global id of the cover asset, only while the caller holds it. */
-  readonly cover: string | null;
-  readonly role: string;
-  readonly shared: boolean;
-  /** The owner's account id, `stube:core:account:<uuid>`; their name is in the household's member list. */
-  readonly owner?: string | null;
-  readonly updated_at: string;
-  /** Shared with the caller and never opened by them. */
-  readonly never_opened?: boolean | null;
-  /** How many items others added since the caller last saw the album, counted up to 100. */
-  readonly new_count?: number | null;
-}
+export type AlbumSummary = Schemas["PhotosAlbumSummary"];
 
 export interface AlbumPage {
   readonly items: readonly AlbumSummary[];
@@ -38,8 +21,6 @@ export interface AlbumDraft {
 export const MAX_TITLE = 200;
 export const MAX_DESCRIPTION = 2000;
 
-const BASE = "/api/photos/v1/albums";
-
 /** The household roles that may use albums; the server decides, this only hides what would fail. */
 const ALBUM_ROLES: ReadonlySet<string> = new Set(["owner", "admin", "member"]);
 
@@ -55,16 +36,12 @@ export async function listAlbums(
   filter: "owned" | "shared" = "owned",
   limit?: number,
 ): Promise<AlbumPage> {
-  const query = new URLSearchParams({ filter });
-  if (limit) query.set("limit", String(limit));
-  if (cursor) query.set("cursor", cursor);
-  const response = await api.fetch(`${BASE}?${query.toString()}`, { signal });
-  if (!response.ok) return throwProblem(response, "The albums could not be loaded");
-  const body = (await response.json()) as {
-    items: readonly AlbumSummary[];
-    next_cursor: string | null;
-  };
-  return { items: body.items, nextCursor: body.next_cursor };
+  const { data } = await clientOf(api).GET("/api/photos/v1/albums", {
+    params: { query: { filter, ...(limit ? { limit } : {}), ...(cursor ? { cursor } : {}) } },
+    signal,
+    failure: "The albums could not be loaded",
+  });
+  return { items: data.items, nextCursor: data.next_cursor ?? null };
 }
 
 /** Every album others let the member add to; it reads the shared list to its end to find them. */
@@ -107,20 +84,11 @@ export async function listEvery(
  * the browser revalidates it by its ETag.
  */
 export const coverUrl = (api: ApiAccess, cover: string, variant: "thumb" | "preview" = "thumb"): string =>
+  // eslint-disable-next-line stube/generated-client -- the address of a picture or video
   api.mediaUrl(`/api/photos/v1/assets/${encodeURIComponent(localId(cover))}/thumbnail/${variant}`);
 
 /** The module-relative route of the Albums screen. */
 export const ALBUMS_PATH = "/albums";
-
-/** The album as `POST /albums` answers it. */
-interface CreatedAlbum {
-  readonly id: string;
-  readonly title: string;
-  readonly description: string;
-  readonly cover: string | null;
-  readonly role: string;
-  readonly updated_at: string;
-}
 
 /** What the server is sent for `draft`: trimmed, and no description when there is none. */
 function bodyFor(draft: AlbumDraft): { title: string; description?: string } {
@@ -138,20 +106,18 @@ export async function createAlbum(
   key: string,
   signal?: AbortSignal,
 ): Promise<AlbumSummary> {
-  const response = await api.fetch(BASE, {
-    method: "POST",
-    headers: { "content-type": "application/json", "idempotency-key": `"${key}"` },
-    body: JSON.stringify(bodyFor(draft)),
+  const { data: album } = await clientOf(api).POST("/api/photos/v1/albums", {
+    params: { header: idempotent(key) },
+    body: bodyFor(draft),
     ...(signal ? { signal } : {}),
+    failure: "The album could not be created",
   });
-  if (!response.ok) return throwProblem(response, "The album could not be created");
-  const album = (await response.json()) as CreatedAlbum;
   return {
     id: album.id,
     title: album.title,
     description: album.description,
     count: 0,
-    cover: album.cover,
+    cover: album.cover ?? null,
     role: album.role,
     shared: false,
     updated_at: album.updated_at,
@@ -296,35 +262,10 @@ export const ownCaption = (album: AlbumSummary): string =>
   album.shared ? `${countLabel(album.count)} · Shared` : countLabel(album.count);
 
 /** Who can view an album, as it tells a person who may add photos to it. */
-export interface AlbumAudience {
-  /** Everyone in the household can, guests aside, people who join later included. */
-  readonly everyone: boolean;
-  /** The account ids of the people who can, when it is not everyone. */
-  readonly accounts: readonly string[];
-}
+export type AlbumAudience = Schemas["PhotosAlbumAudience"];
 
 /** One album as `GET /albums/{id}` answers it. It carries no count: the list's is the only one. */
-export interface AlbumDetail {
-  /** The global album id, `stube:photos:album:<uuid>`. */
-  readonly id: string;
-  readonly title: string;
-  readonly description: string;
-  readonly cover: string | null;
-  /** `taken_desc`, `taken_asc` or `added_desc`. */
-  readonly sort: string;
-  readonly revision: number;
-  /** `owner`; of an album shared with the caller `viewer`, or `contributor` when they may add. */
-  readonly role: string;
-  /** The owner's account id; the album of someone who left has none. */
-  readonly owner?: string | null;
-  /** For the owner of a shared album: how many of its photos others do not see. */
-  readonly not_shown_to_others?: number | null;
-  /** For the owner and a person who may add; a server that lets only the owner add has none. */
-  readonly audience?: AlbumAudience | null;
-  readonly updated_at: string;
-  /** When the server read this album: what `markSeen` says the caller has seen. */
-  readonly read_at?: string | null;
-}
+export type AlbumDetail = Schemas["PhotosAlbum"];
 
 /** One page of an album's photos, in the album's sort order. */
 export interface AlbumAssetPage {
@@ -335,29 +276,33 @@ export interface AlbumAssetPage {
   readonly totals: AlbumTotals | null;
 }
 
-/** The module-local REST path of an album, from its global id. */
-const restPath = (id: string): string => `${BASE}/${encodeURIComponent(localId(id))}`;
-
 /** One album; a 404 is a `ProblemError`, whatever the reason the album is not the caller's. */
 export async function getAlbum(
   api: ApiAccess,
   id: string,
   signal: AbortSignal,
 ): Promise<AlbumDetail> {
-  const response = await api.fetch(restPath(id), { signal });
-  if (!response.ok) return throwProblem(response, "The album could not be loaded");
-  return (await response.json()) as AlbumDetail;
+  const { data } = await clientOf(api).GET("/api/photos/v1/albums/{id}", {
+    params: { path: { id: localId(id) } },
+    signal,
+    failure: "The album could not be loaded",
+  });
+  return data;
 }
 
 /** Says the caller saw the album as it was at `through`; whether the server took it. */
 export async function markSeen(api: ApiAccess, id: string, through: string, signal: AbortSignal): Promise<boolean> {
-  const response = await api.fetch(`${restPath(id)}/seen`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "idempotency-key": `"${crypto.randomUUID()}"` },
-    body: JSON.stringify({ through }),
-    signal,
-  });
-  return response.ok;
+  try {
+    await clientOf(api).POST("/api/photos/v1/albums/{id}/seen", {
+      params: { path: { id: localId(id) }, header: idempotent(crypto.randomUUID()) },
+      body: { through },
+      signal,
+    });
+    return true;
+  } catch (error) {
+    if (error instanceof ProblemError) return false;
+    throw error;
+  }
 }
 
 /** What an album's tile says about what the caller has not seen, or null. */
@@ -461,18 +406,16 @@ export async function updateAlbum(
   key: string,
   signal?: AbortSignal,
 ): Promise<AlbumDetail> {
-  const response = await api.fetch(restPath(id), {
-    method: "PATCH",
-    headers: {
-      "content-type": "application/json",
-      "if-match": `"${String(revision)}"`,
-      "idempotency-key": `"${key}"`,
+  const { data } = await clientOf(api).PATCH("/api/photos/v1/albums/{id}", {
+    params: {
+      path: { id: localId(id) },
+      header: { "If-Match": `"${String(revision)}"`, ...idempotent(key) },
     },
-    body: JSON.stringify(edit),
+    body: edit,
     ...(signal ? { signal } : {}),
+    failure: "The album could not be saved",
   });
-  if (!response.ok) return throwProblem(response, "The album could not be saved");
-  return (await response.json()) as AlbumDetail;
+  return data;
 }
 
 /** One `Idempotency-Key` per album, revision and edit: the same request keeps its key. */
@@ -542,22 +485,19 @@ export async function listAlbumAssets(
   signal: AbortSignal,
   newSince?: string,
 ): Promise<AlbumAssetPage> {
-  const query = new URLSearchParams();
+  const failure = "The photos could not be loaded";
   // A later page's cursor carries the time it counts from.
-  if (cursor) query.set("cursor", cursor);
-  else if (newSince !== undefined) query.set("new_since", newSince);
-  const suffix = query.size > 0 ? `?${query.toString()}` : "";
-  const response = await api.fetch(`${restPath(id)}/assets${suffix}`, { signal });
-  if (!response.ok) return throwProblem(response, "The photos could not be loaded");
-  const body = (await response.json()) as {
-    items?: readonly TimelineAsset[] | null;
-    next_cursor?: string | null;
-    totals?: AlbumTotals;
-  } | null;
+  const since = newSince === undefined ? {} : { new_since: newSince };
+  const { data, response } = await clientOf(api).GET("/api/photos/v1/albums/{id}/assets", {
+    params: { path: { id: localId(id) }, query: cursor ? { cursor } : since },
+    signal,
+    failure,
+  });
+  const body = data as Partial<typeof data> | null;
   // A page that is no list of photos is a failure like any other, never something for the screen.
   if (!Array.isArray(body?.items)) {
     throw new ProblemError(
-      { type: "about:blank", title: "The photos could not be loaded", status: response.status },
+      { type: "about:blank", title: failure, status: response.status },
       response,
     );
   }
@@ -597,15 +537,12 @@ export async function listFirstAssets(
     visit.read = true;
     visit.neverOpened = page.totals?.never_opened === true;
   }
-  visit.since ??= page.totals?.new_since;
+  visit.since ??= page.totals?.new_since ?? undefined;
   return { ...page, totals: page.totals && { ...page.totals, never_opened: visit.neverOpened } };
 }
 
 /** What `POST /albums/{id}/assets` answers. */
-export interface AddResult {
-  readonly added: readonly string[];
-  readonly skipped: readonly { readonly id: string; readonly reason: string }[];
-}
+export type AddResult = Schemas["PhotosAddedAssets"];
 
 /**
  * The photos of one add, each once and in a fixed order. The gateway hashes the raw body against the
@@ -626,14 +563,13 @@ export async function addToAlbum(
   key: string,
   signal?: AbortSignal,
 ): Promise<AddResult> {
-  const response = await api.fetch(`${restPath(id)}/assets`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "idempotency-key": `"${key}"` },
-    body: JSON.stringify({ assets: canonicalAssetIds(assetIds) }),
+  const { data } = await clientOf(api).POST("/api/photos/v1/albums/{id}/assets", {
+    params: { path: { id: localId(id) }, header: idempotent(key) },
+    body: { assets: canonicalAssetIds(assetIds) },
     ...(signal ? { signal } : {}),
+    failure: "The photos could not be added",
   });
-  if (!response.ok) return throwProblem(response, "The photos could not be added");
-  return (await response.json()) as AddResult;
+  return data;
 }
 
 /** One `Idempotency-Key` per album and photo set: the same set keeps its key, a changed one gets a new. */
@@ -663,10 +599,7 @@ export function createAddKeyHolder(newKey: () => string = () => crypto.randomUUI
 }
 
 /** What `POST /albums/{id}/assets/remove` answers: the one reason a photo is skipped is `not-found`. */
-export interface RemoveResult {
-  readonly removed: readonly string[];
-  readonly skipped: readonly { readonly id: string; readonly reason: string }[];
-}
+export type RemoveResult = Schemas["PhotosRemovedAssets"];
 
 /**
  * Takes photos out of an album; they stay in the library. `key` is the `Idempotency-Key`: a retry of
@@ -680,14 +613,13 @@ export async function removeFromAlbum(
   key: string,
   signal?: AbortSignal,
 ): Promise<RemoveResult> {
-  const response = await api.fetch(`${restPath(id)}/assets/remove`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "idempotency-key": `"${key}"` },
-    body: JSON.stringify({ assets: canonicalAssetIds(assetIds) }),
+  const { data } = await clientOf(api).POST("/api/photos/v1/albums/{id}/assets/remove", {
+    params: { path: { id: localId(id) }, header: idempotent(key) },
+    body: { assets: canonicalAssetIds(assetIds) },
     ...(signal ? { signal } : {}),
+    failure: "The photos could not be removed",
   });
-  if (!response.ok) return throwProblem(response, "The photos could not be removed");
-  return (await response.json()) as RemoveResult;
+  return data;
 }
 
 /** One key per album and photo set, as for an add: the same set keeps its key, a changed one gets a new. */
@@ -901,17 +833,7 @@ export const LOOKING_AND_ADDING: Readonly<Record<string, string>> = {
 };
 
 /** What all pages of an album hold together, as the server says it on the first one. */
-export interface AlbumTotals {
-  readonly photos: number;
-  readonly videos: number;
-  readonly first_taken?: string;
-  readonly last_taken?: string;
-  /** How many photos are new to the member, counted up to 100. */
-  readonly new?: number;
-  readonly never_opened?: boolean;
-  /** The time `new` counts from, to be sent back as it came. */
-  readonly new_since?: string;
-}
+export type AlbumTotals = Schemas["PhotosAlbumTotals"];
 
 /** Keeps a number with its word and the date range together: a line breaks after "·" or ",". */
 const NBSP = "\u00a0";
@@ -943,7 +865,7 @@ export function totalsLine(totals: AlbumTotals | null, locale: string): string {
 
 /** `contents` followed by what of the album is new to the member. */
 export function withNews(contents: string, totals: AlbumTotals | null): string {
-  const news = totals && newLabel({ never_opened: totals.never_opened ?? false, new_count: totals.new ?? 0 });
+  const news = totals && newLabel({ never_opened: totals.never_opened, new_count: totals.new });
   return [contents, news?.replace(" ", NBSP)].filter(Boolean).join(`${NBSP}· `);
 }
 
@@ -955,6 +877,8 @@ export function contentsLine(items: readonly Pick<TimelineAsset, "kind" | "taken
   const totals: AlbumTotals = {
     photos: items.length - videos,
     videos,
+    new: 0,
+    never_opened: false,
     ...(days.length > 0 && {
       first_taken: days.reduce((first, day) => (day < first ? day : first)),
       last_taken: days.reduce((last, day) => (day > last ? day : last)),

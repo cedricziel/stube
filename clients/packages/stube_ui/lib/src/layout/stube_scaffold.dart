@@ -5,6 +5,7 @@ import '../stube_icon.dart';
 import '../theme/tokens.dart';
 import 'stube_count_badge.dart';
 import 'stube_page_bar.dart';
+import 'stube_selection.dart';
 
 /// One place the app goes: its label, its icon from the shared set and the page it shows.
 @immutable
@@ -150,6 +151,13 @@ class _StubeScaffoldState extends State<StubeScaffold> {
 
   /// The destinations whose page is scrolled away from its top.
   final _scrolled = <int>{};
+
+  /// How many selections are up on the page; while any is, it has the bars.
+  var _selecting = 0;
+
+  void _selectionChanged(int by) {
+    if (mounted) setState(() => _selecting += by);
+  }
 
   bool get _more => widget.destinations.length > StubeScaffold.barSlots;
 
@@ -368,8 +376,9 @@ class _StubeScaffoldState extends State<StubeScaffold> {
 
     // One tree for both layouts: only the rail and the bar come and go, so the page is never
     // remounted when the window changes width.
+    final selecting = _selecting > 0;
     return Scaffold(
-      appBar: widget.showBar
+      appBar: widget.showBar && !selecting
           ? PreferredSize(
               preferredSize: bar.preferredSize,
               // The bar alone would keep the tint of whichever page scrolled last.
@@ -387,7 +396,12 @@ class _StubeScaffoldState extends State<StubeScaffold> {
         builder: (context, bounds) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Expanded(child: _frame(wide, destinations, page)),
+            Expanded(
+              child: StubeSelectionHost(
+                changed: _selectionChanged,
+                child: _frame(wide, destinations, page),
+              ),
+            ),
             if (widget.aboveNavigation case final tray?)
               ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: bounds.maxHeight / 3),
@@ -396,7 +410,7 @@ class _StubeScaffoldState extends State<StubeScaffold> {
           ],
         ),
       ),
-      bottomNavigationBar: wide
+      bottomNavigationBar: wide || selecting
           ? null
           : Focus(
               key: _navigation,

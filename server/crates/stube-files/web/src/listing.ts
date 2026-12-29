@@ -3,7 +3,13 @@
  * follow as the list is scrolled, and only one request runs at a time.
  */
 import type { ApiAccess } from "@stube/sdk";
-import { type FileNode, listPage } from "./api.ts";
+import {
+  type FileNode,
+  MAX_PLACED,
+  type PlacedNode,
+  listPage,
+  placeChildren,
+} from "./api.ts";
 import type { SortKey } from "./format.ts";
 
 export interface Order {
@@ -24,9 +30,19 @@ export interface Listed {
   readonly more: More | undefined;
 }
 
+/** The rows of a folder that was left, to show again on the way back. */
+export interface Kept {
+  readonly folder: string;
+  readonly listed: Listed;
+  readonly order: Order;
+  readonly cursor: string | null;
+  readonly pages: number;
+  readonly unplaced: readonly string[];
+}
+
 export class Listing {
   readonly #api: ApiAccess;
-  readonly #folder: string;
+  readonly folder: string;
   readonly #signal: AbortSignal;
   readonly #onChange: (listed: Listed) => void;
   #order: Order;
@@ -41,6 +57,8 @@ export class Listing {
   #latest: Promise<void> | undefined;
   #refreshing: Promise<void> | undefined;
   #queued: Promise<void> | undefined;
+  /** Changed rows that stand after the loaded ones, or beside a row that came meanwhile. */
+  #unplaced: readonly string[] = [];
 
   /** `onChange` hears of pages, refreshes and edits; after `start` and `reorder` read `listed`. */
   constructor(
@@ -51,7 +69,7 @@ export class Listing {
     onChange: (listed: Listed) => void,
   ) {
     this.#api = api;
-    this.#folder = folder;
+    this.folder = folder;
     this.#order = order;
     this.#shown = order;
     this.#signal = signal;
@@ -67,9 +85,32 @@ export class Listing {
     return this.#order;
   }
 
-  /** How many pages are loaded. */
-  get pages(): number {
-    return this.#pages;
+  has(id: string): boolean {
+    return this.#listed.items.some((item) => item.id === id);
+  }
+
+  keep(): Kept {
+    return {
+      folder: this.folder,
+      listed: {
+        ...this.#listed,
+        more: this.#cursor === null ? undefined : "idle",
+      },
+      order: this.#shown,
+      cursor: this.#cursor,
+      pages: this.#pages,
+      unplaced: this.#unplaced,
+    };
+  }
+
+  /** Shows `kept` instead of a first page; false when its rows are in another order. */
+  resume(kept: Kept): boolean {
+    if (!kept.listed.whole && !same(kept.order, this.#order)) return false;
+    this.#listed = kept.listed;
+    this.#cursor = kept.cursor;
+    this.#pages = kept.pages;
+    this.#unplaced = kept.unplaced;
+    return true;
   }
 
   /**
@@ -101,7 +142,7 @@ export class Listing {
       do {
         const page = await listPage(
           this.#api,
-          this.#folder,
+          this.folder,
           order,
           cursor,
           signal,
@@ -114,6 +155,7 @@ export class Listing {
       } while (cursor !== null && read < pages);
       this.#cursor = cursor;
       this.#pages = read;
+      this.#unplaced = [];
       this.#shown = order;
       this.#listed = {
         items,
@@ -153,11 +195,7 @@ export class Listing {
 
   /** Reads the first page in another order; false when `listed` did not change for it. */
   async reorder(order: Order): Promise<boolean> {
-    if (
-      order.sort === this.#order.sort &&
-      order.descending === this.#order.descending
-    )
-      return false;
+    if (same(order, this.#order)) return false;
     this.#order = order;
     if (this.#listed.whole) return false;
     try {
@@ -177,12 +215,93 @@ export class Listing {
     return (this.#page = this.#next(this.#cursor));
   }
 
-  /** Reads on until `id` is loaded; false when it does not come. */
+  /** Those of `ids` that are in the folder, also where their rows are not loaded. */
+  async holds(ids: readonly string[]): Promise<ReadonlySet<string>> {
+    const known = new Set(ids.filter((id) => this.has(id)));
+    if (this.#cursor === null) return known;
+    const rest = ids.filter((id) => !known.has(id));
+    for (const { id } of await this.#place(rest, this.#signal)) known.add(id);
+    return known;
+  }
+
+  /** Reads on until `id` is loaded; false when it is not in the folder or does not come. */
   async seek(id: string): Promise<boolean> {
+    if (!(await this.holds([id])).has(id)) return false;
     for (;;) {
-      if (this.#listed.items.some((item) => item.id === id)) return true;
+      if (this.has(id)) return true;
       if (this.#cursor === null || !(await this.#advance())) return false;
     }
+  }
+
+  /**
+   * Brings the rows in line with changes up to `state` without listing the folder again: rows
+   * that are `gone` or no longer here leave, changed and new ones go where the server lists
+   * them. False when that takes more requests than a refresh, or a place is not known.
+   */
+  async update(
+    changed: readonly string[],
+    gone: readonly string[],
+    state?: string,
+  ): Promise<boolean> {
+    // One read at a time; a page that is on its way may hold a row as it was.
+    while (this.#run)
+      await (this.#page ?? this.#latest?.catch(() => undefined));
+    const lost = new Set(gone);
+    // What changed elsewhere may be in a folder listed here, whose count of items follows.
+    const folders = this.#listed.items
+      .filter(({ kind }) => kind === "folder")
+      .map(({ id }) => id);
+    const ids = [
+      ...new Set([...changed, ...this.#unplaced, ...folders]),
+    ].filter((id) => !lost.has(id));
+    if (Math.ceil(ids.length / MAX_PLACED) > Math.max(1, this.#pages))
+      return false;
+    const run = new AbortController();
+    this.#run = run;
+    const read = this.#place(ids, AbortSignal.any([this.#signal, run.signal]));
+    this.#latest = read.then(
+      () => undefined,
+      () => undefined,
+    );
+    let placed: readonly PlacedNode[];
+    try {
+      placed = await read;
+    } catch (error) {
+      // A new sort or a refresh took over, and it reads what changed.
+      if (this.#signal.aborted || !run.signal.aborted) throw error;
+      return true;
+    } finally {
+      if (this.#run === run) this.#run = undefined;
+    }
+    if (run.signal.aborted) return true;
+    const merged = merge(
+      this.#listed.items,
+      new Set([...ids, ...gone]),
+      placed,
+    );
+    if (!merged || (this.#cursor === null && merged.unplaced.length > 0))
+      return false;
+    this.#unplaced = merged.unplaced;
+    this.#set({ items: merged.items, ...(state !== undefined && { state }) });
+    return true;
+  }
+
+  async #place(
+    ids: readonly string[],
+    signal: AbortSignal,
+  ): Promise<readonly PlacedNode[]> {
+    const placed: PlacedNode[] = [];
+    for (let from = 0; from < ids.length; from += MAX_PLACED)
+      placed.push(
+        ...(await placeChildren(
+          this.#api,
+          this.folder,
+          ids.slice(from, from + MAX_PLACED),
+          this.#order,
+          signal,
+        )),
+      );
+    return placed;
   }
 
   /** Reads every page that is left; false when one failed or `signal` ended it. */
@@ -213,7 +332,7 @@ export class Listing {
     try {
       const page = await listPage(
         this.#api,
-        this.#folder,
+        this.folder,
         this.#order,
         cursor,
         signal,
@@ -239,6 +358,44 @@ export class Listing {
     this.#listed = { ...this.#listed, ...change };
     this.#onChange(this.#listed);
   }
+}
+
+const same = (a: Order, b: Order): boolean =>
+  a.sort === b.sort && a.descending === b.descending;
+
+/**
+ * `items` without the `asked` ones, and `placed` where they stand now. A row that stands after
+ * none of them is `unplaced`. Undefined when the server did not say where a row stands, or
+ * said it of two rows because the folder changed between two answers.
+ */
+function merge(
+  items: readonly FileNode[],
+  asked: ReadonlySet<string>,
+  placed: readonly PlacedNode[],
+):
+  | { items: readonly FileNode[]; unplaced: readonly string[] }
+  | undefined {
+  const after = new Map<string | null, FileNode>();
+  for (const { previous, ...item } of placed) {
+    if (previous === undefined || after.has(previous)) return undefined;
+    after.set(previous, item);
+  }
+  const merged: FileNode[] = [];
+  /** Adds the rows that stand, one after another, behind `id`. */
+  const follow = (id: string | null): void => {
+    for (let item = after.get(id); item; item = after.get(id)) {
+      after.delete(id);
+      merged.push(item);
+      id = item.id;
+    }
+  };
+  follow(null);
+  for (const item of items) {
+    if (asked.has(item.id)) continue;
+    merged.push(item);
+    follow(item.id);
+  }
+  return { items: merged, unplaced: [...after.values()].map(({ id }) => id) };
 }
 
 /** `items` and then `page`; a row that moved between the pages is only where it was last. */

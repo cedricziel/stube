@@ -17,6 +17,7 @@
     locale,
     compact = false,
     label = messages.label,
+    opener,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
@@ -24,6 +25,8 @@
     locale?: string | undefined;
     compact?: boolean;
     label?: string | undefined;
+    /** Where a menu starts the download: what takes focus back, as there is no button. */
+    opener?: (() => HTMLElement | null | undefined) | undefined;
   } = $props();
 
   type Note = Outcome;
@@ -63,7 +66,7 @@
   function close(event: MouseEvent): void {
     const line = (event.currentTarget as Element).closest("[data-download-note]");
     // The button that was pressed to get the message stands right before its line.
-    (line?.previousElementSibling as HTMLElement | null)?.focus();
+    (opener ? opener() : (line?.previousElementSibling as HTMLElement | null))?.focus();
     note = undefined;
   }
 
@@ -85,7 +88,9 @@
   const retry = $derived(note?.kind === "started" || note?.kind === "gone" || note?.kind === "failed");
 </script>
 
-{#if compact}
+{#if opener}
+  <!-- Started from a menu; only what comes of it is shown. -->
+{:else if compact}
   <IconButton
     {label}
     icon="download"

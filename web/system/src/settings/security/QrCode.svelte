@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { texts } from "../../texts/index.ts";
+
   /** The link the camera opens; it holds the key, so it stays in this page. */
   let { text }: { text: string } = $props();
 
@@ -20,7 +22,7 @@
   <!-- Dark on light in every theme, with the quiet zone a camera needs. -->
   <svg
     role="img"
-    aria-label="QR code for your authenticator app"
+    aria-label={texts().password.qrCode}
     viewBox="0 0 {code.size} {code.size}"
     shape-rendering="crispEdges"
   >

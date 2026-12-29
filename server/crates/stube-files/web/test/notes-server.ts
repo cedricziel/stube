@@ -204,8 +204,15 @@ export function notesServer() {
             "urn:stube:problem:conflict",
             "The name is taken",
           );
+        const [before, after] = [file.name.slice(0, -3), body.name];
         file.name = name;
         file.version += 1;
+        for (const one of from.filter((one) => !server.kept.has(one))) {
+          const other = files.get(one);
+          if (!other) continue;
+          other.text = other.text.replaceAll(`[[${before}]]`, `[[${after}]]`);
+          if (one !== id) other.version += 1;
+        }
       }
       const kept = from.filter((one) => server.kept.has(one)).length;
       return Response.json({

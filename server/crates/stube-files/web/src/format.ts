@@ -8,6 +8,7 @@ const UNITS = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"] as const;
 export class Formats {
   readonly #units: Intl.NumberFormat[];
   readonly #date: Intl.DateTimeFormat;
+  readonly #time: Intl.DateTimeFormat;
   readonly #list: Intl.ListFormat;
   readonly #thisYear: Intl.DateTimeFormat;
   readonly #anyYear: Intl.DateTimeFormat;
@@ -29,6 +30,7 @@ export class Formats {
       timeStyle: "short",
       timeZone,
     });
+    this.#time = new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone });
     this.#list = new Intl.ListFormat(locale);
     this.#thisYear = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone });
     this.#anyYear = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone });
@@ -59,6 +61,15 @@ export class Formats {
 
   date(iso: string): string {
     return this.#date.format(new Date(iso));
+  }
+
+  /** From one time to another, with the day once when it is the same: "Today, 10:40 – 11:05". */
+  span(from: string, to: string, now = new Date()): string {
+    const [start, end] = [new Date(from), new Date(to)];
+    const today = this.#anyYear.format(now);
+    return this.#anyYear.format(start) === today && this.#anyYear.format(end) === today
+      ? `Today, ${this.#time.formatRange(start, end)}`
+      : this.#date.formatRange(start, end);
   }
 
   /** The day alone, without the year while it is this one. */

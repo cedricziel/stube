@@ -5,16 +5,26 @@
   import {
     type FileNode,
     type Space,
+    childrenNamed,
     createFolder,
     existingFolder,
     getNode,
     getPath,
-    listChildren,
     toProblem,
   } from "./api.ts";
   import FolderPicker from "./FolderPicker.svelte";
   import { BYTE_LIMIT, PAGE_LIMIT, type Page, letterPdf, readPages } from "./letter-pdf.ts";
   import { cannotAdd, refusedToAdd } from "./moves.ts";
+  import {
+    type Paperwork,
+    draftOf,
+    fillPaperwork,
+    isEmpty,
+    noteLetter,
+    sameValues,
+    valuesOf,
+  } from "./paperwork.ts";
+  import PaperworkFields from "./PaperworkFields.svelte";
   import { NOTHING_SHARED, SharedColumn, type SharedColumnState } from "./shared-column.ts";
   import { uploads } from "./upload.ts";
 
@@ -59,6 +69,8 @@
       return `Letter ${day.format(new Date())}.pdf`;
     }),
   );
+  let draft = $state(untrack(() => draftOf(null, ctx.session.locale)));
+  const values = $derived(valuesOf(draft));
   let input: HTMLInputElement | undefined = $state();
   let list: HTMLElement | undefined = $state();
 
@@ -128,9 +140,9 @@
       const home = spaces.find((s) => s.kind === "home");
       if (last) path = last;
       else if (home) {
-        const [root, { items }] = await Promise.all([
+        const [root, items] = await Promise.all([
           getNode(ctx.api, home.root, signal),
-          listChildren(ctx.api, home.root, signal),
+          childrenNamed(ctx.api, home.root, PAPERWORK, signal),
         ]);
         const folder = items.find((node) => node.kind === "folder" && node.name === PAPERWORK);
         path = folder ? [root, folder] : [root];
@@ -224,6 +236,7 @@
       found === "ready" &&
       reason === undefined &&
       nameError === undefined &&
+      values !== undefined &&
       bytes <= BYTE_LIMIT,
   );
 
@@ -253,8 +266,53 @@
     }
   }
 
+  /** Marks the letter as paperwork, with what was typed. The letter is kept in any case. */
+  async function note(letter: FileNode, parent: string, noted: Paperwork): Promise<void> {
+    try {
+      await noteLetter(ctx.api, letter, noted);
+      onfolder(parent);
+    } catch (error) {
+      notNoted(error, letter, parent, noted);
+    }
+  }
+
+  function notNoted(error: unknown, letter: FileNode, parent: string, noted: Paperwork): void {
+    if (ctx.signal.aborted) return;
+    console.error(error);
+    // The apps show no action with a message, so it names the other way too.
+    const missing = isEmpty(noted)
+      ? "not marked as paperwork yet. Add a sender, date or amount in Details."
+      : "not its sender, date and amount. Add them in Details.";
+    ctx.toast(`${letter.name} is saved, but ${missing}`, {
+      kind: "error",
+      action: { label: "Try again", run: () => void noteAgain(letter, parent, noted) },
+    });
+  }
+
+  async function noteAgain(letter: FileNode, parent: string, noted: Paperwork): Promise<void> {
+    const { name } = letter;
+    try {
+      const now = await fillPaperwork(ctx.api, letter.id, noted, ctx.signal);
+      if (!now) {
+        ctx.toast(`${name} is no longer available.`, { kind: "error" });
+        return;
+      }
+      onfolder(parent);
+      if (now.paperwork && !sameValues(now.paperwork, noted))
+        ctx.toast(`${name} has other values already. They were kept.`, { kind: "info" });
+      else
+        ctx.toast(
+          isEmpty(noted) ? `${name} is marked as paperwork.` : `Sender, date and amount of ${name} are saved.`,
+          { kind: "success" },
+        );
+    } catch (error) {
+      notNoted(error, letter, parent, noted);
+    }
+  }
+
   async function add(): Promise<void> {
-    if (!ready || busy || !target) return;
+    if (!ready || busy || !target || !values) return;
+    const noted = values;
     busy = true;
     notice = "";
     try {
@@ -267,6 +325,7 @@
       });
       const place = where;
       uploads.add([{ file, parent }], uploadSource, (saved) => {
+        void note(saved, parent, noted);
         // Files says it itself when the letter got another name.
         if (saved.name === file.name && !ctx.signal.aborted)
           ctx.toast(`${file.name} is in ${place}.`, { kind: "success" });
@@ -371,6 +430,10 @@
     {/if}
 
     <TextField label="Name" bind:value={name} error={nameError} disabled={busy} />
+    <fieldset>
+      <legend>Optional. Search finds the letter by these too.</legend>
+      <PaperworkFields bind:draft locale={ctx.session.locale} disabled={busy} />
+    </fieldset>
 
     {#if found === "loading"}
       <Spinner label="Finding the folder" />
@@ -440,7 +503,18 @@
   p {
     margin: 0;
   }
-  .note {
+  fieldset {
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  legend {
+    padding: 0;
+    margin-block-end: var(--space-2);
+  }
+  .note,
+  legend {
     color: var(--ink-muted);
   }
   .failure {

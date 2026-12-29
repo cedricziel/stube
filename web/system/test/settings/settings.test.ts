@@ -58,7 +58,7 @@ describe("Settings", () => {
 
   it("unmount_removes_the_view", async () => {
     const { el, handle } = openSettings();
-    await handle.unmount();
+    await (await handle).unmount();
     expect(el.childElementCount).toBe(0);
   });
 });

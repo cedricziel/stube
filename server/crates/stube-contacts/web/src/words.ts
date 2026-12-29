@@ -18,8 +18,8 @@ export const capital = (text: string) =>
   text.charAt(0).toLocaleUpperCase() + text.slice(1);
 
 /** A label as people read it. Without one, what the entry is. */
-export const labelWord = (label: string | null, what: string) =>
-  label === null ? what : phoneLabels.includes(label) ? capital(label) : label;
+export const labelWord = (label: string | null | undefined, what: string) =>
+  label == null ? what : phoneLabels.includes(label) ? capital(label) : label;
 
 /** `1985-04-12`, or `--04-12` without a year, as a date in words. */
 export function dayInWords(day: string, locale: string) {

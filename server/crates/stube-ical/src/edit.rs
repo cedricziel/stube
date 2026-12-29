@@ -4,8 +4,9 @@ use crate::{
     Budget, MAX_BYTES, Moment, Occurrence, Reminder, WantedReminder, Window,
     alarms::{self, Alarm},
     fields::{
-        Fault, Fields, Point, Repeat, UNKNOWN_ZONE, check_repeat, check_texts, check_times, fault,
-        is_utc, known_zone, length_line, rule_line, text_line, time_line, time_lines, until,
+        End, Fault, Fields, Point, Repeat, Rule, UNKNOWN_ZONE, check_repeat, check_texts,
+        check_times, fault, is_utc, known_zone, length_line, rule_line, text_line, time_line,
+        time_lines, until,
     },
     guard::Steps,
     occurrences,
@@ -16,7 +17,7 @@ use calcard_next::icalendar::ICalendar;
 use jiff::{SignedDuration, Timestamp};
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ops::Range,
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
@@ -88,6 +89,8 @@ const ONE_DAY_REPEAT: Fault = fault(
     "repeat",
     "One day has no repeat of its own. Change the whole event.",
 );
+const NO_DAY_LEFT: &str =
+    "Every day until then is left out. Choose a later end, or delete the whole event.";
 const NEW_REPEAT: Fault = fault(
     "repeat",
     "This event repeats by a rule that belongs to its present start. Choose a new repeat with the new start.",
@@ -158,6 +161,18 @@ pub fn delete_day(source: &str, day: &str, now: Timestamp) -> Result<Option<Stri
 fn guarded<T>(work: impl FnOnce() -> Result<T, Refusal>) -> Result<T, Refusal> {
     // Hostile text can reach the library here too.
     catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(Refusal::Unreadable))
+}
+
+/// The new rule of a series, when it differs from the old one only in when it stops.
+fn another_end(old: &Fields, new: &Fields) -> Option<Rule> {
+    let (Repeat::By(was), Repeat::By(rule)) = (&old.repeat, &new.repeat) else {
+        return None;
+    };
+    let same = Rule {
+        end: was.end,
+        ..rule.clone()
+    } == *was;
+    (same && was.end != rule.end && old.start == new.start).then(|| rule.clone())
 }
 
 fn budget() -> Budget {
@@ -706,19 +721,25 @@ impl<'a> File<'a> {
         if !faults.is_empty() {
             return Err(Refusal::Fields(faults));
         }
+        let another_end = another_end(&old, &new);
         if moved || repeats_anew {
-            let lost =
-                LISTS.iter().map(|name| part.count(name)).sum::<usize>() + self.parts.len() - 1;
+            let days = another_end
+                .as_ref()
+                .and_then(|rule| self.days_after(index, rule));
+            let (gone, lost) = days.unwrap_or_else(|| {
+                let left_out = LISTS.iter().map(|name| part.count(name)).sum::<usize>();
+                for name in LISTS {
+                    edits.remove(part, name);
+                }
+                let others: Vec<_> = (0..self.parts.len()).filter(|at| *at != index).collect();
+                let lost = left_out + others.len();
+                (others, lost)
+            });
             if lost > 0 && !change.discard_changed_days {
                 return Err(Refusal::ChangedDays(lost));
             }
-            for name in LISTS {
-                edits.remove(part, name);
-            }
-            for (other, part) in self.parts.iter().enumerate() {
-                if other != index {
-                    edits.replace(part.range.clone(), String::new());
-                }
+            for part in gone {
+                edits.replace(self.parts[part].range.clone(), String::new());
             }
             if repeats_anew || matches!(new.repeat, Repeat::By(_)) {
                 let line = match &new.repeat {
@@ -739,7 +760,83 @@ impl<'a> File<'a> {
         let moved = moved || repeats_anew || new.end != old.end;
         edits.mark(part, now, moved);
         edits.add_alarms(part, alarms);
-        Ok(edits.apply(self.source, 0..self.source.len()))
+        let changed = edits.apply(self.source, 0..self.source.len());
+        match another_end {
+            Some(rule) if !has_days(&changed) => Err(match rule.end {
+                End::After(_) => fault("repeat/count", NO_DAY_LEFT),
+                _ => fault("repeat/until", NO_DAY_LEFT),
+            }
+            .into()),
+            _ => Ok(changed),
+        }
+    }
+
+    /// The parts about days that a series has only after the end of this rule, by the date
+    /// that each had there, and how many days those are. A left-out day after the end stays
+    /// left out. `None` when they cannot be told apart.
+    fn days_after(&self, series: usize, rule: &Rule) -> Option<(Vec<usize>, usize)> {
+        let mut days = Vec::new();
+        for (index, part) in self.parts.iter().enumerate() {
+            if index != series {
+                let (name, original) = self.name(part)?;
+                days.push((index, name, original));
+            }
+        }
+        match rule.end {
+            End::Never => days.clear(),
+            End::On(date) => days.retain(|(_, _, original)| original.date() > date),
+            End::After(count) => {
+                let latest = days.iter().max_by_key(|(_, name, _)| name).cloned();
+                if let Some((.., latest)) = latest {
+                    let all = self.days_until(series, rule, &latest)?;
+                    let last = usize::try_from(count).ok()?.checked_sub(1)?;
+                    // With fewer days until the latest of these, all of them stay.
+                    days.retain(|(_, name, _)| all.get(last).is_some_and(|last| name > last));
+                }
+            }
+        }
+        let names: HashSet<_> = days.iter().map(|(_, name, _)| name).collect();
+        let count = names.len();
+        Some((days.into_iter().map(|(index, ..)| index).collect(), count))
+    }
+
+    /// The names of all days that a series would have up to `latest` without an end, in order.
+    /// Left-out days are among them, because they count in the rule.
+    fn days_until(&self, series: usize, rule: &Rule, latest: &Point) -> Option<Vec<String>> {
+        let part = &self.parts[series];
+        let start = point(part.first("DTSTART")?)?;
+        let mut edits = Edits::default();
+        for (other, part) in self.parts.iter().enumerate() {
+            if other != series {
+                edits.replace(part.range.clone(), String::new());
+            }
+        }
+        edits.remove(part, "EXDATE");
+        let endless = Rule {
+            end: End::Never,
+            ..rule.clone()
+        };
+        let line = rule_line(&endless, &start, &|name| self.clock(name));
+        edits.write(part, &RULES, &[line]);
+        let source = edits.apply(self.source, 0..self.source.len());
+
+        let midnight = jiff::civil::Time::midnight();
+        let room = SignedDuration::from_hours(48);
+        let from = self.instant(&start, midnight)?.checked_sub(room).ok()?;
+        let to = self.instant(latest, midnight)?.checked_add(room).ok()?;
+        if to < from {
+            return Some(Vec::new());
+        }
+        let found = occurrences(&source, &Window::around(from, to)?, &budget())?;
+        let mut names = Vec::new();
+        for day in found {
+            if day.too_often {
+                return None;
+            }
+            names.push(day.recurrence_id?);
+        }
+        names.sort();
+        Some(names)
     }
 
     fn change_day(&self, day: &Day, change: &Change, now: Timestamp) -> Result<String, Refusal> {

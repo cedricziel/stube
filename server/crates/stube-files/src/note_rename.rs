@@ -28,6 +28,7 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
+use crate::events::Verb;
 use crate::names::Name;
 use crate::nodes::PatchNode;
 use crate::note_index::{self, Stored};
@@ -371,6 +372,9 @@ async fn rename(
 }
 
 /// Renames the file and saves the notes. One that has another version by now stays as it is.
+///
+/// The locks are taken in the order of every other write, or two of them wait for each other:
+/// the folders, the notes, the storage counters, and the list of changes last.
 async fn write(
     ctx: &ModuleCtx,
     scope: &TxScope,
@@ -381,17 +385,23 @@ async fn write(
     keep: &Keep<'_>,
 ) -> Result<RenamedNote, Problem> {
     let mut tx = ctx.begin(scope).await?;
-    let change = PatchNode {
-        name: Some(answer.name.clone()),
-        parent: None,
-        on_conflict: OnConflict::Fail,
-    };
-    crate::nodes::patch_in(ctx, &mut tx, principal, id, None, change, None).await?;
+    let locked = crate::nodes::lock_move(&mut tx, id, None).await?;
+    let ids: Vec<Uuid> = notes.iter().map(|(note, ..)| *note).collect();
+    sqlx::query(
+        "SELECT FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = ANY($1) ORDER BY id FOR UPDATE",
+    )
+    .bind(&ids)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let mut saved_notes = Vec::with_capacity(notes.len());
     for (note, version, (meta, receipt)) in notes {
         let saved =
             crate::uploads::replace_in(ctx, &mut tx, principal, *note, *version, meta, receipt);
         match saved.await {
-            Ok(()) => {}
+            Ok(true) => saved_notes.push(*note),
+            Ok(false) => {}
             // Saved by somebody, locked by another program or taken away meanwhile.
             Err(problem) if problem.status().is_client_error() => {
                 answer.changed -= 1;
@@ -399,6 +409,15 @@ async fn write(
             }
             Err(problem) => return Err(problem),
         }
+    }
+    let change = PatchNode {
+        name: Some(answer.name.clone()),
+        parent: None,
+        on_conflict: OnConflict::Fail,
+    };
+    crate::nodes::patch_in(ctx, &mut tx, principal, id, None, change, Some(locked)).await?;
+    for note in saved_notes {
+        crate::uploads::published(ctx, &mut tx, principal, note, Verb::Updated).await?;
     }
     keep.store(&mut tx, &answer).await?;
     tx.commit().await?;

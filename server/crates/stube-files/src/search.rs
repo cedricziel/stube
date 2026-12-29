@@ -22,8 +22,8 @@ use stube_sdk::openapi::openapi::{
 use stube_sdk::route::{RouteMeta, ScopeLevel};
 use stube_sdk::scope::TxScope;
 use stube_sdk::search::{
-    DocumentPage, DocumentSource, Facet, FacetFilter, IndexDocument, Search, SearchHit, SearchPage,
-    SearchQuery, SearchSource,
+    DocumentPage, DocumentSource, Facet, FacetFilter, IndexDocument, MAX_BODY_BYTES, Search,
+    SearchHit, SearchPage, SearchQuery, SearchSource,
 };
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::time::format_description::well_known::Rfc3339;
@@ -35,6 +35,7 @@ use uuid::Uuid;
 
 use crate::config::FilesConfig;
 use crate::jobs::Slot;
+use crate::paperwork::Paperwork;
 use crate::tree::{Chain, Kind};
 
 /// The job that updates one live node's search document.
@@ -620,10 +621,13 @@ impl DocumentSource for FilesDocuments {
                     live.push(row);
                 }
             }
+            let ids: Vec<Uuid> = live.iter().map(|row| row.id).collect();
+            let mut values = crate::paperwork::load(&mut tx, &ids).await?;
             tx.commit().await?;
             let mut documents = Vec::with_capacity(live.len());
             for row in live {
-                documents.push(document(ctx, scope, row).await?);
+                let paperwork = values.remove(&row.id);
+                documents.push(document(ctx, scope, row, paperwork).await?);
             }
             Ok(DocumentPage::new(documents, next_cursor))
         })
@@ -668,6 +672,7 @@ async fn document(
     ctx: &ModuleCtx,
     scope: &TxScope,
     row: SearchRow,
+    paperwork: Option<Paperwork>,
 ) -> Result<IndexDocument, Problem> {
     let kind = Kind::parse(&row.kind)?;
     let max_index_bytes = ctx
@@ -737,6 +742,9 @@ async fn document(
         }
         body = drop_invalid_utf8(&bytes);
     }
+    if let Some(values) = &paperwork {
+        body = with_values(&values.words(), body);
+    }
     let mut document = IndexDocument::new(
         id,
         search_revision(row.version, words, step).map_err(|error| Problem::internal(&error))?,
@@ -751,7 +759,27 @@ async fn document(
     if let Some(media) = row.media_type.as_deref().and_then(media_major_type) {
         document = document.facet(Facet::new("media", [media]));
     }
+    if let Some(values) = paperwork {
+        document = document.facet(Facet::new("paperwork", ["yes"]));
+        if let Some(year) = values.year() {
+            document = document.facet(Facet::new("paperwork_year", [year.to_string()]));
+        }
+    }
     Ok(document)
+}
+
+/// `values` in front of `body`, whose end makes room: a longer document is refused.
+fn with_values(values: &str, mut body: String) -> String {
+    let room = MAX_BODY_BYTES.saturating_sub(values.len() + 1);
+    if body.len() > room {
+        crate::pdf_text::cut(&mut body, room);
+        // Whole words only, so that half a number is never found.
+        body.truncate(body.rfind(char::is_whitespace).unwrap_or_default());
+    }
+    if values.is_empty() {
+        return body;
+    }
+    format!("{values}\n{body}")
 }
 
 fn indexable_text(media: &str) -> bool {
@@ -845,7 +873,11 @@ async fn index_node(
         .await?
         .is_some_and(|chain| chain.is_live());
     if live && !is_mac_helper(&row.name) {
-        let document = document(ctx, scope, row).await?;
+        // The lock above keeps the values at the version of the row.
+        let paperwork = crate::paperwork::load(&mut tx, &[row.id])
+            .await?
+            .remove(&row.id);
+        let document = document(ctx, scope, row, paperwork).await?;
         ctx.search()
             .map_err(|error| Problem::internal(&error))?
             .index(&mut tx, document)
@@ -941,6 +973,23 @@ mod tests {
         assert!(indexable_text("application/json"));
         assert!(!indexable_text("application/pdf"));
         assert!(!indexable_text("application/problem+json"));
+    }
+
+    #[test]
+    fn the_document_version_stays() {
+        // No file had values before the update, and saving them raises the document of that
+        // file alone, so no household builds all its documents again for it.
+        assert_eq!(DOCUMENT_VERSION, 2);
+    }
+
+    #[test]
+    fn values_stand_in_front_and_the_text_makes_room_for_them() {
+        assert_eq!(with_values("84.20", "Zaun".to_owned()), "84.20\nZaun");
+        assert_eq!(with_values("", "Zaun".to_owned()), "Zaun");
+        let full = format!("{}1234", "wort ".repeat((MAX_BODY_BYTES - 4) / 5));
+        let body = with_values("84.20", full);
+        assert!(body.len() <= MAX_BODY_BYTES);
+        assert!(body.starts_with("84.20\nwort") && body.ends_with("wort"));
     }
 
     #[test]

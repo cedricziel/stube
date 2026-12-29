@@ -4,13 +4,21 @@
   import { SvelteSet } from "svelte/reactivity";
   import { asProblem, call, explain, listAll } from "../api.ts";
   import Loaded from "../Loaded.svelte";
+  import { adminTexts } from "../texts/admin/index.ts";
+  import { texts } from "../texts/index.ts";
   import type { Household, Member } from "./api.ts";
-  import { grantable, ROLE_LABELS, type Role, roleOptions } from "./roles.ts";
+  import { grantable, type Role, roleOptions } from "./roles.ts";
 
   let { ctx, readOnly = false }: { ctx: ModuleContext; readOnly?: boolean } =
     $props();
 
-  const options = $derived(roleOptions(ctx.session.role));
+  const t = adminTexts();
+  /** From the texts of Settings, which shows the list too. */
+  const { roles } = texts();
+  const roleOf = ({ id, role }: Member) =>
+    id === ctx.session.accountId ? roles.yours(roles[role]) : roles[role];
+
+  const options = $derived(roleOptions(ctx.session.role, roles));
   const manageable = (m: Member) =>
     !readOnly &&
     m.id !== ctx.session.accountId &&
@@ -28,7 +36,7 @@
   let signingOut: Member | null = $state(null);
   let revokeCredentials = $state(false);
   let refusal: string | null = $state(null);
-  let household = $state("this household");
+  let household = $state(t.members.thisHousehold);
   let busy = $state(false);
 
   const path = (m: Member) => `/household/members/${encodeURIComponent(m.id)}`;
@@ -63,7 +71,7 @@
         signal: ctx.signal,
       });
       confirmed[member.id] = role;
-      ctx.toast(`${member.display_name}'s role is now ${ROLE_LABELS[role]}.`);
+      ctx.toast(t.members.roleChanged(member.display_name, roles[role]));
     } catch (error) {
       member.role = confirmed[member.id] ?? member.role;
       failure = asProblem(error).title;
@@ -80,7 +88,7 @@
     try {
       await call(ctx.api, "DELETE", path(member), { signal: ctx.signal });
       members = members.filter((m) => m.id !== member.id);
-      ctx.toast(`${member.display_name} was removed.`);
+      ctx.toast(t.members.removed(member.display_name));
     } catch (error) {
       failure = asProblem(error).title;
     } finally {
@@ -100,7 +108,7 @@
         body: { revoke_app_credentials: revokeCredentials },
         signal: ctx.signal,
       });
-      ctx.toast(`${member.display_name} was signed out.`);
+      ctx.toast(t.members.signedOut(member.display_name));
       if (signingOut === member) signingOut = null;
     } catch (error) {
       if (signingOut === member) refusal = explain(error);
@@ -110,7 +118,7 @@
   }
 </script>
 
-{#if !readOnly}<h2 class="type-title">Members</h2>{/if}
+{#if !readOnly}<h2 class="type-title">{t.admin.sections.members}</h2>{/if}
 <Loaded {load}>
   {#if failure}
     <p class="error" role="alert">{failure}</p>
@@ -129,7 +137,7 @@
         {#if manageable(member)}
           <div class="role">
             <Select
-              label="Role of {member.display_name}"
+              label={t.members.roleOf(member.display_name)}
               hideLabel
               {options}
               bind:value={member.role}
@@ -140,29 +148,27 @@
           <!-- A service account never signs in, so it could not come back. -->
           {#if member.kind !== "service"}
             <Button
-              aria-label="Sign out {member.display_name}"
+              aria-label={t.members.signOutOne(member.display_name)}
               onclick={() => {
                 revokeCredentials = false;
                 refusal = null;
                 signingOut = member;
               }}
             >
-              Sign out
+              {t.members.signOut}
             </Button>
           {/if}
           <Button
-            aria-label="Remove {member.display_name}"
+            aria-label={t.members.removeOne(member.display_name)}
             onclick={() => {
               removing = member;
             }}
           >
-            Remove
+            {t.members.remove}
           </Button>
         {:else}
           <span class="type-meta">
-            {ROLE_LABELS[member.role]}{member.id === ctx.session.accountId
-              ? " (you)"
-              : ""}
+            {roleOf(member)}
           </span>
         {/if}
       </li>
@@ -177,8 +183,8 @@
       if (!open) removing = null;
     }
   }
-  title="Remove {removing?.display_name ?? ''}?"
-  description="They lose access to this household at once. Unless they join again, their private calendar, any calendars that only they can see, their private contacts and their private task list are deleted after 30 days. Any calendars that they share stay for the people who can see them."
+  title={t.members.removeQuestion(removing?.display_name ?? "")}
+  description={t.members.removeEffect}
 >
   {#snippet actions()}
     <Button
@@ -186,10 +192,10 @@
         removing = null;
       }}
     >
-      Cancel
+      {t.common.cancel}
     </Button>
     <Button variant="danger" loading={busy} onclick={() => void remove()}>
-      Remove
+      {t.members.remove}
     </Button>
   {/snippet}
 </Dialog>
@@ -201,14 +207,16 @@
       if (!open) signingOut = null;
     }
   }
-  title="Sign out {signingOut?.display_name ?? ''}?"
-  description="Browsers, apps and connected devices such as phone backup lose access to {household} until {signingOut?.display_name ??
-    ''} signs in again. Other households are not affected."
+  title={t.members.signOutQuestion(signingOut?.display_name ?? "")}
+  description={t.members.signOutEffect(
+    household,
+    signingOut?.display_name ?? "",
+  )}
 >
   <div class="choices">
     <Checkbox
-      label="Also revoke app passwords and access tokens for {household}"
-      description="Otherwise they keep working."
+      label={t.members.revokeToo(household)}
+      description={t.members.revokeTooAdvice}
       bind:checked={revokeCredentials}
     />
     {#if refusal}
@@ -221,10 +229,10 @@
         signingOut = null;
       }}
     >
-      Cancel
+      {t.common.cancel}
     </Button>
     <Button variant="danger" loading={busy} onclick={() => void signOut()}>
-      Sign out
+      {t.members.signOut}
     </Button>
   {/snippet}
 </Dialog>
@@ -259,7 +267,7 @@
   }
 
   .role {
-    inline-size: 10rem;
+    inline-size: 12rem;
   }
 
   .muted {

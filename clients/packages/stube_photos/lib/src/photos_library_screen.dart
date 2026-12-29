@@ -28,6 +28,7 @@ import 'photos_library_tile_return.dart';
 import 'photos_library_timeline_grid.dart';
 import 'photos_library_timeline_thumbnails.dart';
 import 'photos_library_visibility.dart';
+import 'photos_selection_action.dart';
 import 'photos_send_copy.dart';
 import 'photos_share_several_panel.dart';
 import 'photos_video_page.dart';
@@ -1935,83 +1936,135 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         children: [
           if (selection == null || saving != null || sharing != null)
             const SizedBox.shrink()
+          else if (widget.onPick != null)
+            _pickBar(selection)
           else
-            _selectionBar(selection),
+            StubeSelectionBar(
+              label: _selectedWords(selection),
+              back: selection.choosing,
+              onClose: _closeSelection,
+            ),
           Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                // The list stays, and with it the person's place.
-                ExcludeFocus(
-                  excluding: covered,
-                  child: Offstage(offstage: covered, child: grid),
-                ),
-                if (saving != null && selection != null)
-                  _saveSelection(selection, saving, session, generation),
-                if (sharing != null && selection != null)
-                  _shareSelection(selection, sharing, session, generation),
-                if (choosing)
-                  SingleChildScrollView(
-                    key: ObjectKey(selection),
-                    child: _albumPicker(selection, owner, session, generation),
+            child: MediaQuery.removePadding(
+              context: context,
+              // The bars above and below keep clear of the system's.
+              removeTop: _selectionHasBars,
+              // While picking the album there is no row below.
+              removeBottom: _selectionHasBars && !choosing,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // The list stays, and with it the person's place.
+                  ExcludeFocus(
+                    excluding: covered,
+                    child: Offstage(offstage: covered, child: grid),
                   ),
-              ],
+                  if (saving != null && selection != null)
+                    _saveSelection(selection, saving, session, generation),
+                  if (sharing != null && selection != null)
+                    _shareSelection(selection, sharing, session, generation),
+                  if (choosing)
+                    SafeArea(
+                      top: false,
+                      child: SingleChildScrollView(
+                        key: ObjectKey(selection),
+                        child: _albumPicker(
+                          selection,
+                          owner,
+                          session,
+                          generation,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
+          if (selection == null || !_selectionHasBars)
+            const SizedBox.shrink()
+          else
+            _selectionActionRow(selection),
         ],
       ),
     );
   }
 
-  Widget _selectionBar(_Selection selection) {
+  /// Whether the selection has its bar above the grid and its actions below it.
+  bool get _selectionHasBars =>
+      widget.onPick == null &&
+      _selection != null &&
+      _selection!.saving == null &&
+      _selection!.sharing == null;
+
+  String _selectedWords(_Selection selection) {
     final count = selection.photos.length;
-    final onPick = widget.onPick;
+    return count == _Selection.limit
+        ? '$count selected (limit)'
+        : '$count selected';
+  }
+
+  /// What a chooser says above its photos.
+  Widget _pickBar(_Selection selection) {
+    final onPick = widget.onPick!;
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        if (onPick == null)
-          TextButton(
-            onPressed: _closeSelection,
-            child: Text(selection.choosing ? 'Back' : 'Cancel'),
-          ),
-        Semantics(
-          liveRegion: true,
-          child: Text(
-            count == _Selection.limit
-                ? '$count selected (limit)'
-                : '$count selected',
-          ),
+        Semantics(liveRegion: true, child: Text(_selectedWords(selection))),
+        TextButton(
+          onPressed: !_canAdd(selection)
+              ? null
+              : () {
+                  if (_canAdd(selection)) {
+                    onPick(
+                      selection.photos.keys.toList(),
+                      video: selection.hasVideo,
+                    );
+                  }
+                },
+          child: const Text('Next'),
         ),
-        if (onPick != null) ...[
-          TextButton(
-            onPressed: !_canAdd(selection)
-                ? null
-                : () {
-                    if (_canAdd(selection)) {
-                      onPick(
-                        selection.photos.keys.toList(),
-                        video: selection.hasVideo,
-                      );
-                    }
-                  },
-            child: const Text('Next'),
-          ),
-          ..._unreadSelection(selection),
-        ] else if (!selection.choosing) ...[
-          for (final (:label, :run) in _selectionActions(selection)) ...[
-            TextButton(onPressed: run, child: Text(label)),
-            if (label == 'Share' && count > photosShareMaxItems)
-              const Text(photosShareTooMany),
-          ],
-          ..._unreadSelection(selection),
-        ],
-        // Announced on each attempt, which a live region would not do.
-        if (selection.overLimit)
-          Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: Theme.of(context).extension<StubeTokens>()!.space4,
+        ..._unreadSelection(selection),
+        ..._overLimit(selection),
+      ],
+    );
+  }
+
+  // Announced on each attempt, which a live region would not do.
+  List<Widget> _overLimit(_Selection selection) => [
+    if (selection.overLimit)
+      Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: Theme.of(context).extension<StubeTokens>()!.space4,
+        ),
+        child: Text(selection.limitReached),
+      ),
+  ];
+
+  /// What can be done with the selection, and above it why something cannot.
+  Widget _selectionActionRow(_Selection selection) {
+    final actions = selection.choosing
+        ? const <({String label, VoidCallback? run})>[]
+        : _selectionActions(selection);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (actions.any((action) => action.label == 'Share') &&
+            selection.photos.length > photosShareMaxItems)
+          const Text(photosShareTooMany),
+        if (!selection.choosing) ..._unreadSelection(selection),
+        ..._overLimit(selection),
+        if (actions.isNotEmpty)
+          StubeSelecting(
+            child: StubeSelectionActions(
+              actions: [
+                // Share first, as in an album.
+                for (final (:label, :run) in [
+                  ...actions.where((action) => action.label == 'Share'),
+                  ...actions.where((action) => action.label != 'Share'),
+                ])
+                  photosSelectionAction(label, run),
+              ],
             ),
-            child: Text(selection.limitReached),
           ),
       ],
     );
@@ -2249,12 +2302,16 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         ? library
         : Column(
             children: [
-              PhotosLibraryFilterChips(
-                selected: filter.value,
-                onSelected: _selection == null
-                    ? (chosen) => filter.value = chosen
-                    : null,
-              ),
+              // Both keep their place, so the grid under them keeps its own.
+              if (_selectionHasBars)
+                const SizedBox.shrink()
+              else
+                PhotosLibraryFilterChips(
+                  selected: filter.value,
+                  onSelected: _selection == null
+                      ? (chosen) => filter.value = chosen
+                      : null,
+                ),
               Expanded(child: library),
             ],
           );

@@ -531,7 +531,7 @@ describe("desktop persistence", () => {
     const single = {
       ...files,
       id: "notes",
-      bundle: files.bundle && { ...files.bundle, windows: { multi: false } },
+      bundle: { ...files.bundle, windows: { multi: false } },
     };
     restoreDesktop(
       windows,

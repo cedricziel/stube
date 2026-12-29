@@ -61,7 +61,7 @@ test("adds and removes numbers, emails and addresses", async () => {
   await press("Save");
   await view.findByText("Boat");
   const [sent] = fake.sent("PATCH");
-  expect(sent?.url).toBe(`/api/contacts/v1/cards/ada.vcf?book=${shared}`);
+  expect(sent?.url).toBe(`/api/contacts/v1/cards/ada.vcf?book=${encodeURIComponent(shared)}`);
   expect(sent?.body).toEqual({
     phones: [{ id: 0 }, { id: 2 }, { value: "+1 202 555 0177", label: "Boat" }],
     emails: [{ id: 0, value: "new@example.test" }],

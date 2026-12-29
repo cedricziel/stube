@@ -1,5 +1,5 @@
 import type { ModuleContext } from "@stube/sdk";
-import { fileContent, listChildren, listSpaces, type FileNode } from "./api.ts";
+import { fileContent, listChildren, listFolders, listSpaces, type FileNode } from "./api.ts";
 
 export interface Match {
   supplier: string;
@@ -66,9 +66,8 @@ export async function findBills(
   if (!home || !query) throw new Error("Missing Home or phrase");
   const matches: Match[] = [];
   let incomplete = false;
-  for (const folder of (await listChildren(ctx.api, home.root, signal)).items) {
+  for (const folder of await listFolders(ctx.api, home.root, signal)) {
     if (
-      folder.kind !== "folder" ||
       folder.origin !== "managed" ||
       !/^Bill-[a-f0-9]{32}$/u.test(folder.name)
     )

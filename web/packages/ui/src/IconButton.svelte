@@ -11,6 +11,7 @@
     type = "button",
     class: className,
     face,
+    caption,
     ...rest
   }: IconButtonProps = $props();
 </script>
@@ -20,7 +21,7 @@
     {...rest}
     {...hover}
     {type}
-    class={["icon-button", size, className]}
+    class={["icon-button", size, { captioned: caption }, className]}
     aria-label={label}
   >
     <!-- The button itself may be the anchor of a menu already. -->
@@ -31,6 +32,7 @@
         <Icon name={icon} size={size === "sm" ? "sm" : "md"} />
       {/if}
     </span>
+    {#if caption}<span class="caption">{caption}</span>{/if}
   </button>
 {/snippet}
 
@@ -77,6 +79,23 @@
   .lg {
     width: var(--control-lg);
     height: var(--control-lg);
+  }
+  .captioned {
+    width: auto;
+    height: auto;
+    min-width: var(--touch-target);
+    padding: var(--space-1) 0;
+    gap: var(--space-1);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
+    white-space: nowrap;
+  }
+  .captioned .face {
+    block-size: var(--space-10);
+  }
+  .icon-button[aria-current="true"] {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
   }
   :global([data-motion="reduce"]) .icon-button {
     transition: none;

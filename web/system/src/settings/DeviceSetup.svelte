@@ -5,6 +5,7 @@
   import { SvelteSet } from "svelte/reactivity";
   import { asProblem, call, explain, listAll } from "../api.ts";
   import { dateTime, scopeApps } from "../format.ts";
+  import { appNames } from "./appearance.ts";
   import AppChoices from "./AppChoices.svelte";
   import type { AppPassword } from "./api.ts";
   import { leaveFor } from "./leave.ts";
@@ -232,7 +233,7 @@
         bind:value={name}
         required
       />
-      <AppChoices {apps} {chosen} />
+      <AppChoices named={appNames(ctx)} {apps} {chosen} />
       {#if replaced[0]}
         <p role="status">
           {t.deviceSetup.replaces(replaced[0].name)}

@@ -8,6 +8,7 @@
 //! effective value actually changed.
 
 use crate::household_jobs::problem_response;
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 use axum::Extension;
@@ -95,13 +96,14 @@ impl ModuleEntry {
 
     /// The list item, with the surface only while the module is on.
     fn item(&self, enabled: bool) -> ModuleItem {
+        let nav = self
+            .surface
+            .as_ref()
+            .and_then(|surface| surface.nav.as_ref());
         ModuleItem {
             id: self.id,
-            name: self
-                .surface
-                .as_ref()
-                .and_then(|surface| surface.nav.as_ref())
-                .map(|nav| nav.name),
+            name: nav.map(|nav| nav.name),
+            names: nav.map(|nav| nav.names.clone()).unwrap_or_default(),
             version: self.version,
             enabled,
             protocols: self.protocols,
@@ -119,6 +121,10 @@ pub struct ModuleItem {
     /// is off too; absent for a module without a navigation entry.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<&'static str>,
+    /// The name in other languages, by BCP 47 tag such as `de`; absent when it has none.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[schema(value_type = BTreeMap<String, String>, required = false)]
+    pub names: BTreeMap<&'static str, &'static str>,
     /// The module version.
     pub version: &'static str,
     /// Whether the module is on for the caller's household.

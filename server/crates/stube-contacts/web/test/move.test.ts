@@ -33,7 +33,7 @@ test("says who gains and who loses sight on a move", async () => {
   await view.findByText(/Everyone in your household except guests can see/);
   const [sent] = fake.sent("POST");
   expect(sent?.url).toBe(
-    `/api/contacts/v1/cards/ada.vcf/move?book=${own}`,
+    `/api/contacts/v1/cards/ada.vcf/move?book=${encodeURIComponent(own)}`,
   );
   expect(sent?.body).toEqual({ to: shared });
   expect(fake.ctx.route.path).toBe("/contact/0000/moved.vcf");

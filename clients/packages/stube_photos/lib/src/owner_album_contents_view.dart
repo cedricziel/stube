@@ -639,7 +639,14 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   /// The header's cover: the preview, else the thumbnail of the same picture among the
   /// loaded ones.
   ImageProvider? _coverPicture() {
-    final id = albumCoverAssetId(_coverId);
+    var key = _coverId;
+    // Without a cover the album shows its first photo.
+    if (key == null && _hasLoadedContents && _assets.isNotEmpty) {
+      key = _assets
+          .firstWhere((a) => a.kind == 'photo', orElse: () => _assets.first)
+          .id;
+    }
+    final id = albumCoverAssetId(key);
     if (id == null || _accessLost || _previewDeniedAssets.containsKey(id)) {
       return null;
     }
@@ -649,7 +656,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final preview = loader.failureFor(item) == null
         ? loader.imageFor(item)
         : null;
-    return preview ?? _thumbnails[_coverId];
+    return preview ?? _thumbnails[key];
   }
 
   PhotosTimelineBucketItem _coverItem(String id) => PhotosTimelineBucketItem(
@@ -1625,6 +1632,21 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     });
   }
 
+  /// The bar at the top while photos are chosen: how many of those on the page.
+  ({String label, VoidCallback onClose, FocusNode? focus}) _selectionTop(
+    List<PhotosTimelineBucketItem> visible,
+  ) {
+    final chosen = _single == null ? _chosen! : {_single!};
+    final count = visible.where((a) => chosen.contains(a.id)).length;
+    return (
+      label: count == _selectionLimit
+          ? '$count selected (limit)'
+          : '$count selected',
+      onClose: () => setState(_endSelection),
+      focus: _askingRemoval ? null : _cancelSelection,
+    );
+  }
+
   Widget _selectionBar(List<PhotosTimelineBucketItem> visible) {
     final chosen = _single == null ? _chosen! : {_single!};
     // A photo that left the page is no longer counted.
@@ -1642,10 +1664,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final zips = dialog != null && ids.length >= 2;
     final tooMany = ids.length > photosShareMaxItems;
     return AlbumSelectionBar(
-      count: ids.length,
-      limit: _selectionLimit,
-      onCancel: () => setState(_endSelection),
-      cancelFocus: _cancelSelection,
+      cancelFocus: _askingRemoval ? _cancelSelection : null,
       shares: widget.copies != null,
       onShare: actions.share,
       onAdd: actions.add,
@@ -2153,7 +2172,19 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
               ),
             ),
           );
-    final bar = question == null
+    final selecting = (_chosen != null || _single != null) && !_accessLost;
+    final bar = selecting
+        ? Builder(
+            builder: (context) {
+              final top = _selectionTop(visibleAssets);
+              return StubeSelectionBar(
+                label: top.label,
+                onClose: top.onClose,
+                closeFocus: top.focus,
+              );
+            },
+          )
+        : question == null
         ? pageBar
         : Column(
             mainAxisSize: MainAxisSize.min,
@@ -2162,25 +2193,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           );
     final above = <Widget>[
       if (phone && _hasLoadedContents && !_accessLost) _peopleRow(add),
-      if (_hasLoadedContents && description.isNotEmpty) ...[
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: Semantics(
-            expanded: _showDescription,
-            child: TextButton.icon(
-              onPressed: () =>
-                  setState(() => _showDescription = !_showDescription),
-              icon: Icon(
-                _showDescription ? Icons.expand_less : Icons.expand_more,
-              ),
-              label: Text(
-                _showDescription ? 'Hide description' : 'Show description',
-              ),
-            ),
-          ),
-        ),
-        if (_showDescription) Padding(padding: inset, child: Text(description)),
-      ],
+      if (_hasLoadedContents && description.isNotEmpty)
+        _descriptionLines(description, inset),
       if (_removalNotice != null)
         Padding(
           padding: inset,
@@ -2244,6 +2258,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             backFocus: _albumsBack,
             onBack: widget.onBack,
             share: share,
+            selection: selection == null ? null : _selectionTop(visibleAssets),
+            empty: _hasLoadedContents && _assets.isEmpty,
             // Add is beside the people.
             menu: actions
                 .where((action) => action != share && action != add)
@@ -2382,6 +2398,55 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     return parts.isEmpty ? null : parts.join(' · ');
   }
 
+  /// The description's first two lines, and More where there is more.
+  Widget _descriptionLines(String description, EdgeInsetsGeometry inset) =>
+      Padding(
+        padding: inset.add(
+          EdgeInsets.symmetric(
+            vertical: Theme.of(context).extension<StubeTokens>()!.space2,
+          ),
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final painter = TextPainter(
+              text: TextSpan(
+                text: description,
+                style: DefaultTextStyle.of(context).style,
+              ),
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+              maxLines: 2,
+            )..layout(maxWidth: constraints.maxWidth);
+            final long = painter.didExceedMaxLines;
+            painter.dispose();
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  description,
+                  maxLines: _showDescription ? null : 2,
+                  overflow: _showDescription ? null : TextOverflow.ellipsis,
+                ),
+                if (long)
+                  Semantics(
+                    expanded: _showDescription,
+                    child: TextButton(
+                      onPressed: () =>
+                          setState(() => _showDescription = !_showDescription),
+                      child: Text(
+                        _showDescription ? 'Less' : 'More',
+                        semanticsLabel: _showDescription
+                            ? 'Hide description'
+                            : 'Show description',
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      );
+
   /// Who the album is shared with, and Add where the person may.
   Widget _peopleRow(StubeBarAction? add) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
@@ -2398,7 +2463,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       final owner = widget.ownerName;
       words = owner == null ? 'Shared with you' : 'Shared by $owner';
     } else if (audience == null) {
-      words = widget.album.shared && !_sharingSeen ? 'Shared' : null;
+      words = null;
     } else if (!audience.everyone && audience.accounts.isEmpty) {
       // Guest links are not part of the audience.
       words = 'Not shared with anyone at home';
@@ -2452,7 +2517,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   /// The line under the title on the cover.
   String? get _coverLine {
-    final parts = [?_dates, ?_countLabel, ?_newLabel];
+    final audience = _audienceCurrent ? _audience : null;
+    final shared =
+        _owned &&
+        (audience == null
+            ? widget.album.shared && !_sharingSeen
+            : audience.everyone || audience.accounts.isNotEmpty);
+    final parts = [?_dates, ?_countLabel, ?_newLabel, if (shared) 'Shared'];
     return parts.isEmpty ? null : parts.join(' · ');
   }
 

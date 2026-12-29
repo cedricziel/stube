@@ -9,6 +9,7 @@ import {
   filesContext,
   folder,
   folderId,
+  longFolder,
   node,
   problem,
 } from "./fixtures.ts";
@@ -60,6 +61,7 @@ function open(
     docs?: readonly (typeof A)[];
     archive?: readonly (typeof A)[];
     answer?: (sent: Sent) => Response | undefined;
+    api?: Record<string, unknown>;
     account?: string;
   } = {},
 ) {
@@ -81,6 +83,7 @@ function open(
     ...folder(DOCS, options.docs ?? [ARCHIVE, A, B], [ROOT]),
     ...folder(ARCHIVE, options.archive ?? [], [ROOT, DOCS]),
     ...folder(DISK, [ON_DISK], [ROOT]),
+    ...options.api,
   };
   for (const n of [A, B, ARCHIVE, ON_DISK]) {
     routes[`PATCH /api/files/v1/nodes/${pathId(n.id)}`] = answer;
@@ -284,6 +287,22 @@ describe("Files clipboard", () => {
   it("cut_back_into_the_same_folder_moves_nothing", async () => {
     const win = open();
     const { data } = await take(win, "cut", A);
+    fireEvent.paste(win.root(), { clipboardData: data });
+    await waitFor(() => {
+      expect(win.toasts().at(-1)).toBe("These items are already in this folder.");
+    });
+    expect(win.sent).toEqual([]);
+  });
+
+  it("cut_back_into_a_long_folder_moves_nothing_where_the_row_is_not_loaded", async () => {
+    const source = open();
+    const { data } = await take(source, "cut", B);
+    // B is the last of 301 rows, and one page is loaded.
+    const rows = Array.from({ length: 300 }, (_, i) =>
+      node(fileId(1000 + i), `a-${String(i).padStart(3, "0")}`),
+    );
+    const win = open({ api: longFolder(DOCS, () => [...rows, B], [ROOT]) });
+    await win.list();
     fireEvent.paste(win.root(), { clipboardData: data });
     await waitFor(() => {
       expect(win.toasts().at(-1)).toBe("These items are already in this folder.");

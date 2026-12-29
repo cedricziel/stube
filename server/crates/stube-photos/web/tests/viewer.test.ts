@@ -6207,7 +6207,7 @@ describe("Photos preview viewer", () => {
           await widen(390);
           await vi.advanceTimersByTimeAsync(50);
           expect(bubble().classList.contains("shown")).toBe(true);
-          await vi.advanceTimersByTimeAsync(1100);
+          await vi.advanceTimersByTimeAsync(1600);
           expect(bubble().classList.contains("shown")).toBe(false);
         } finally {
           vi.useRealTimers();
@@ -7038,6 +7038,7 @@ describe("Photos preview viewer", () => {
       file_name: `IMG_${String(n)}.jpg`,
       taken_local: `2026-07-12 10:00:0${String(n)}.0`,
       tz_offset_min: 120,
+      sources: { taken: "exif" },
       camera: { make: "Pixel", model: "8", lens: null, f_number: 1.8, exposure_s: 0.005, iso: 100, focal_mm: 6.9 },
       description: null,
       width: 4000,

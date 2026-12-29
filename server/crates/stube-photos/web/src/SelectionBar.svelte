@@ -68,7 +68,7 @@
   const main = $derived(shown.filter((action) => action.keep));
   const rest = $derived(shown.filter((action) => !action.keep));
 
-  /** On a phone the count is a number, and Download and "More" are icons. */
+  /** On a phone Download and "More" are icons. */
   const compact = $derived(width > 0 && width < 496);
 
   let fitting = false;
@@ -141,11 +141,7 @@
 <div class="selection-bar" bind:this={row}>
   <Toolbar label="Selection">
     <IconButton label="Leave selection" icon="close" onclick={onleave} />
-    <span class="count"
-      >{#if compact}<span aria-hidden="true">{count}</span><span class="spoken"
-          >{count} selected</span
-        >{:else}{count} selected{/if}</span
-    >
+    <span class="count">{count} selected</span>
     {#each main as action (action.id)}
       {@render button(action)}
     {/each}
@@ -208,13 +204,6 @@
     color: var(--ink);
     font: var(--type-meta);
     letter-spacing: var(--type-meta-tracking);
-  }
-  .spoken {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
   }
   .more:not([hidden]) {
     display: contents;

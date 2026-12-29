@@ -12,13 +12,13 @@
   import { onMount, tick, untrack } from "svelte";
   import {
     audience,
-    base,
+    at as target,
+    clientOf,
     names,
-    path,
     photoOf,
     read,
-    request,
     signedOut,
+    within,
     type Book,
     type Card,
     type Ref,
@@ -86,8 +86,7 @@
   let failed = $state(false);
   /** A request that may have arrived. It is only sent again as it was. */
   let unconfirmed = $state.raw<{
-    path: string;
-    init: RequestInit;
+    send: () => Promise<Ref>;
     started: number;
   }>();
   /** Someone else was faster. What this person had typed, in words. */
@@ -248,22 +247,32 @@
     form?.querySelector<HTMLElement>("[role=alert]")?.focus();
   }
 
-  const prepare = () => ({
-    path: card ? path(card) : base,
-    init: {
-      method: card ? "PATCH" : "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
-        ...(card ? { "If-Match": JSON.stringify(card.revision) } : {}),
-      },
-      body: JSON.stringify({
-        ...(card ? {} : { book: chosen }),
-        ...changesOf(before, draft),
-      }),
-    },
-    started: Date.now(),
-  });
+  /** The request as it is now. Every try sends the same one. */
+  function prepare() {
+    const key = { "Idempotency-Key": JSON.stringify(crypto.randomUUID()) };
+    const changes = changesOf(before, draft);
+    const client = clientOf(ctx);
+    const old = card;
+    const book = chosen;
+    const send = async (): Promise<Ref> => {
+      if (!old)
+        return (
+          await client.POST("/api/contacts/v1/cards", {
+            params: { header: key },
+            body: { book, ...changes },
+            signal: within(ctx),
+          })
+        ).data;
+      const header = { ...key, "If-Match": JSON.stringify(old.revision) };
+      const { data } = await client.PATCH("/api/contacts/v1/cards/{name}", {
+        params: { ...target(old), header },
+        body: changes,
+        signal: within(ctx),
+      });
+      return data;
+    };
+    return { send, started: Date.now() };
+  }
 
   /** What was typed, also before an earlier conflict. */
   const words = () => [
@@ -315,8 +324,7 @@
     try {
       const sent = unconfirmed ?? prepare();
       unconfirmed = sent;
-      const answer = await request(ctx, sent.path, sent.init);
-      const { book, href } = (await answer.json()) as Card;
+      const { book, href } = await sent.send();
       done("saved", { book, href });
     } catch (error) {
       sending = false;

@@ -419,6 +419,66 @@ async fn changed_days_need_consent() {
     f.stop().await;
 }
 
+/// March 11 is left out, March 16 and 30 are moved.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_earlier_end_keeps_the_days_before_it() {
+    let f = enabled().await;
+    let who = callers(&f);
+    let events = twice(&f, &who.0);
+    let ends = |end: Value| {
+        let mut repeat = json!({"frequency": "weekly", "weekdays": ["tu", "th"]});
+        repeat[end[0].as_str().unwrap()] = end[1].clone();
+        json!({"repeat": repeat})
+    };
+    let change = |n: usize, tag: &str, body: &Value| {
+        let id = &events[n].0;
+        if n == 0 {
+            patch(&f, &who.0, id, tag, body)
+        } else {
+            agent(&f, &who.1, "calendar_update_event", id, tag, body)
+        }
+    };
+    for (n, (id, tag)) in events.iter().enumerate() {
+        for end in [json!(["until", "2027-03-25"]), json!(["count", 7])] {
+            let refused = change(n, tag, &ends(end));
+            assert!(
+                refused.text.contains("calendar:changed-days"),
+                "{}",
+                refused.text
+            );
+            assert!(
+                refused.text.contains("\"changed_days\":1"),
+                "{}",
+                refused.text
+            );
+        }
+        // Nothing is lost, so nobody has to agree.
+        let kept = change(n, tag, &ends(json!(["until", "2027-04-01"])));
+        let body = if n == 0 {
+            &kept.body
+        } else {
+            kept.structured()
+        };
+        assert_eq!(
+            body["event"]["repeat"]["until"], "2027-04-01",
+            "{}",
+            kept.text
+        );
+        let mut shorter = ends(json!(["count", 7]));
+        shorter["discard_changed_days"] = true.into();
+        let tag = body["etag"].as_str().unwrap();
+        let done = change(n, tag, &shorter);
+        assert!(!done.text.contains("changed-days"), "{}", done.text);
+        let ical = text(&f, &who.0, id);
+        assert!(
+            ical.contains("other pool") && ical.contains("EXDATE"),
+            "{ical}"
+        );
+        assert!(!ical.contains(":20270330T170000"), "{ical}");
+    }
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stale_change_keeps_newer_event() {
     let f = enabled().await;

@@ -13,6 +13,7 @@ beforeAll(async () => {
     import("../../src/EditAlbumDialog.svelte"),
   ]);
 });
+import { editButton, editOpener, pressEdit } from "./album-head.ts";
 
 const ID = "stube:photos:album:00000000-0000-7000-8000-000000000001";
 const UUID = "00000000-0000-7000-8000-000000000001";
@@ -79,6 +80,7 @@ async function openAt(width: number, pageSize = 10) {
           file_name: "p.jpg",
           taken_local: "2026-07-12 10:00:00.0",
           tz_offset_min: null,
+          sources: { taken: "exif" },
           camera: {
             make: null,
             model: null,
@@ -144,7 +146,6 @@ async function openAt(width: number, pageSize = 10) {
   return { state, patches };
 }
 
-const editButton = () => page.getByRole("button", { name: "Edit album", exact: true });
 const dialogEl = () => document.querySelector<HTMLDialogElement>("dialog[open]");
 const combobox = () => page.getByRole("combobox", { name: "Sort photos" });
 const comboboxEl = () => combobox().element() as HTMLElement;
@@ -170,7 +171,7 @@ async function openDialog() {
   await waitFor(() => {
     expect(tiles()).toEqual([4, 3, 2, 1]);
   });
-  await editButton().click();
+  await pressEdit();
   await waitFor(() => {
     expect(dialogEl()).not.toBeNull();
   });
@@ -213,7 +214,8 @@ describe.each([
     await waitFor(() => {
       expect(tiles()).toEqual([1, 2, 3, 4]);
     });
-    expect((document.activeElement as HTMLElement).textContent.trim()).toBe("Edit album");
+    const opener = document.activeElement as HTMLElement;
+    expect(opener.getAttribute("aria-label") ?? opener.textContent.trim()).toBe(editOpener(width));
   });
 
   it("escape_closes_the_open_list_first_and_the_dialog_only_on_the_next_press", async () => {

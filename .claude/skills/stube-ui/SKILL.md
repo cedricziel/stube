@@ -91,7 +91,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | Component     | Use it for                                                                                                         |
 | ------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `Button`      | Actions. Variants `primary`, `secondary`, `quiet`, `danger`; `loading` sets `aria-busy` and blocks clicks.         |
-| `IconButton`  | Icon-only actions. `label` is required and becomes the accessible name and the tooltip; `tip` is for a tooltip that says more or less than the label. |
+| `IconButton`  | Icon-only actions. `label` is required and becomes the accessible name and the tooltip; `tip` is for a tooltip that says more or less than the label. `caption` names it under the icon on a touch bar; `label` must contain it. |
 | `Icon`        | A decorative icon from the registry (`aria-hidden`); put meaning in the surrounding text.                          |
 | `Switch`      | An on/off setting that applies at once.                                                                            |
 | `Checkbox`    | A choice that is submitted later, or an item of a list that a person ticks off; supports the indeterminate state. `hideLabel` where the words beside it are not plain text. |
@@ -142,7 +142,7 @@ The sign-in pages are in English and German; `interface-language` in `openspec/c
 
 The web desktop takes its texts from `texts()` in `web/shell/src/texts/`. Read them when they are shown, never while a file loads, because the language is known only after the start. `stube/no-literal-text` finds a text written elsewhere; a package joins it in `web/tools/lint/src/index.ts`.
 
-The components of `@stube/ui` bring their own texts, from `uiTexts()`. A translated window calls `provideUiTexts(await loadUiTexts(session.locale))` in its root component; without it they stay in English. It also sets `lang` on its root element, because the desktop marks every app as English.
+The components of `@stube/ui` bring their own texts, from `uiTexts()`. A translated window calls `provideUiTexts(await loadUiTexts(session.locale))` in its root component; without it they stay in English. It also sets `lang` on its root element, because the desktop marks every app as English. Settings and Admin do both through `mountTranslated` in `web/system/src/mount.ts`. The texts of Settings are in `web/system/src/texts/`, those of Admin in its `admin/` folder; both use `catalogue`. There, `call` also puts the server's problems into German.
 
 German says "du", in short sentences. `de_formal.rs` holds only the texts that differ with "Sie", so change both files together; a test there finds a forgotten "du". Both use these words everywhere:
 
@@ -224,7 +224,7 @@ Music uses one bundle for the desktop and Hub. A track route is `/track/<global 
 
 ## Paper letters in Files
 
-**Add paperwork** (`AddPaperwork.svelte`) makes the PDF on the device in `letter-pdf.ts`. Keep only what draws a picture and never copy a segment you do not know: a shared letter must not tell where somebody was. The folder line says who can see it before anything is sent. The start of Files is close to its limit of 60 KB, so open rarely used windows through `lazily` in `App.svelte`. Run `make web`, `pnpm exec vitest run --project files` and `pnpm exec vitest run --project module-host-page-e2e files-paperwork`.
+**Add paperwork** (`AddPaperwork.svelte`) makes the PDF on the device in `letter-pdf.ts`. Keep only what draws a picture and never copy a segment you do not know: a shared letter must not tell where somebody was. The folder line says who can see it before anything is sent. `PaperworkFields.svelte` is the one form for sender, date and amount, there and in Details (`Paperwork.svelte`); `paperwork.ts` turns a typed amount into whole minor units as text, so never pass one through a float, and keeps the currency table of `paperwork.rs`. The start of Files is close to its limit of 60 KB, so open rarely used windows through `lazily` in `App.svelte`. Run `make web`, `pnpm exec vitest run --project files` and `pnpm exec vitest run --project module-host-page-e2e files-paperwork`.
 
 ## The text of office documents in Files
 

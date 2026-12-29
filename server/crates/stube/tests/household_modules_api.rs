@@ -22,7 +22,7 @@ use stube_sdk::contributions::collect;
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::db::sqlx;
 use stube_sdk::household_modules::HouseholdModules;
-use stube_sdk::surface::ClientSurface;
+use stube_sdk::surface::{ClientSurface, NavEntry};
 use stube_sdk::{
     AccountId, AppPasswordVerifier, Authz, BoxFuture, CORE_ID, Contributions, CoreProblem,
     HouseholdId, Jti, Manifest, Module, ModuleCtx, ModuleError, ModulesConfig, Principal,
@@ -58,7 +58,9 @@ impl Module for Tasks {
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
-        contributions.add(ClientSurface::new().nav("Tasks", "check"));
+        contributions.add(
+            ClientSurface::new().nav_entry(NavEntry::new("Tasks", "check").named("de", "Aufgaben")),
+        );
         Ok(())
     }
 }
@@ -533,6 +535,11 @@ async fn admin_sees_disabled_without_surface() {
     assert_eq!(by_id("tasks")["enabled"], false);
     // A disabled module carries no surface, but whoever manages it still reads its name.
     assert_eq!(by_id("tasks")["name"], "Tasks");
+    assert_eq!(
+        by_id("tasks")["names"],
+        serde_json::json!({ "de": "Aufgaben" })
+    );
+    assert!(by_id("notes").get("names").is_none(), "{}", answer.body);
     assert!(by_id("tasks").get("surface").is_none(), "{}", answer.body);
 }
 

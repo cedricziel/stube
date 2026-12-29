@@ -70,7 +70,7 @@ it("a_lost_reply_after_step_up_leaves_one_password", async () => {
   });
   const el = document.createElement("div");
   document.body.replaceChildren(el);
-  const handle = mount(el, ctx);
+  const handle = await mount(el, ctx);
   try {
     await page.getByRole("button", { name: "Create app password" }).click();
     const dialog = page.getByRole("dialog");

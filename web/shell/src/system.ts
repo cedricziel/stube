@@ -4,11 +4,9 @@
  */
 import { CONTRACT_VERSION } from "@stube/sdk";
 import type { IconName } from "@stube/tokens/icons";
-import type { Manifest, ManifestModule } from "./boot/types.ts";
-import { SYSTEM_ICONS } from "./launcher/apps.ts";
+import type { ManifestModule } from "./boot/types.ts";
+import { SYSTEM_ICONS, type SystemApp } from "./launcher/apps.ts";
 import { texts } from "./texts/index.ts";
-
-type SystemApp = Manifest["system_apps"][number];
 
 const CHUNKS: Partial<Record<SystemApp, () => Promise<unknown>>> = {
   settings: () => import("@stube/system/settings"),

@@ -45,6 +45,8 @@ export interface CreatedInvitation {
 export interface HouseholdModule {
   readonly id: string;
   readonly name?: string;
+  /** The name in other languages, by tag such as `de`. */
+  readonly names?: Readonly<Record<string, string>>;
   readonly version: string;
   readonly enabled: boolean;
   readonly content_reads?: readonly string[];

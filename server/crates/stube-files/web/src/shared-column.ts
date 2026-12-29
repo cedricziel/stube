@@ -318,7 +318,7 @@ export class SharedColumn {
 
   #publish(): void {
     const column = this.#mayShare && !this.#failed;
-    // What the line above says is not said again on the rows.
+    // What the line below the list says is not said again on the rows.
     const above = this.#people(this.#above?.shares ?? []);
     const inherited = new Set(above.map((who) => who.id));
     const household = Math.max(

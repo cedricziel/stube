@@ -561,3 +561,181 @@ fn a_point_in_words_names_only_real_zones() {
         assert_eq!(point.unwrap().words(), words);
     }
 }
+
+/// The same event with only another end of its repeat.
+fn until_or_after(source: &str, end: End) -> Change {
+    let Repeat::By(rule) = details(source, None).unwrap().fields.repeat else {
+        panic!("{source}")
+    };
+    Change {
+        repeat: Some(Repeat::By(Rule { end, ..rule })),
+        ..Change::default()
+    }
+}
+
+fn until(date: &str) -> End {
+    End::On(day(date).unwrap())
+}
+
+/// Swimming on Tuesdays and Thursdays: March 11 is left out, March 16 moved to the 17th and
+/// March 30 to April 2.
+#[test]
+fn an_earlier_end_keeps_the_days_before_it() {
+    let source = sample("weekly-changed");
+    let edit = |end| until_or_after(&source, end);
+    // The seventh day is March 23. A left-out one counts, as it does in the rule.
+    for (end, rule) in [
+        (until("2027-03-25"), "UNTIL=20270325T225959Z"),
+        (until("2027-03-16"), "UNTIL=20270316T225959Z"),
+        (End::After(7), "COUNT=7"),
+        (End::After(5), "COUNT=5"),
+    ] {
+        let mut edit = edit(end);
+        assert_eq!(
+            change(&source, None, now(), &edit),
+            Err(Refusal::ChangedDays(1)),
+            "{rule}"
+        );
+        edit.discard_changed_days = true;
+        let changed = change(&source, None, now(), &edit).unwrap();
+        let (gone, new) = differences(&source, &changed);
+        assert_eq!(new, [format!("RRULE:FREQ=WEEKLY;{rule};BYDAY=TU,TH")]);
+        // Of the days, only the one after the end is gone.
+        let parts: Vec<_> = gone.iter().filter(|line| line.contains("-ID")).collect();
+        assert_eq!(
+            parts,
+            ["RECURRENCE-ID;TZID=Europe/Berlin:20270330T170000"],
+            "{gone:?}"
+        );
+        assert_eq!(gone.len(), 1 + 7, "{gone:?}");
+        assert!(details(&changed, Some("2027-03-16T16:00:00Z")).is_ok());
+        assert_eq!(
+            details(&changed, Some("2027-03-11T16:00:00Z")),
+            Err(Refusal::NoSuchDay)
+        );
+    }
+    // March 30 is the ninth day, and its own clock is an hour further from UTC.
+    for end in [
+        until("2027-03-30"),
+        until("2027-05-01"),
+        End::After(9),
+        End::After(400),
+        End::Never,
+    ] {
+        let changed = change(&source, None, now(), &edit(end)).unwrap();
+        let (gone, new) = differences(&source, &changed);
+        assert_eq!((gone.len(), new.len()), (1, 1), "{end:?} {gone:?} {new:?}");
+    }
+    assert_eq!(
+        change(&source, None, now(), &edit(End::After(8))),
+        Err(Refusal::ChangedDays(1))
+    );
+}
+
+/// A day belongs to the series by the date it had there.
+#[test]
+fn a_moved_day_counts_by_its_original_date() {
+    let moved = |from: &str, to: &str| {
+        let day = format!(
+            "END:VEVENT\nBEGIN:VEVENT\nUID:one\nSUMMARY:Moved\nRECURRENCE-ID;VALUE=DATE:{from}\nDTSTART;VALUE=DATE:{to}"
+        );
+        event(&format!(
+            "DTSTART;VALUE=DATE:20270301\nRRULE:FREQ=DAILY;COUNT=20\n{day}"
+        ))
+    };
+    let out = moved("20270305", "20270315");
+    let into = moved("20270315", "20270305");
+    for end in [until("2027-03-10"), End::After(10)] {
+        let changed = change(&out, None, now(), &until_or_after(&out, end)).unwrap();
+        let shown = days(&changed);
+        assert_eq!(shown.len(), 10, "{shown:?}");
+        assert!(shown[9].1.starts_with("2027-03-15"), "{shown:?}");
+
+        let mut edit = until_or_after(&into, end);
+        assert_eq!(
+            change(&into, None, now(), &edit),
+            Err(Refusal::ChangedDays(1))
+        );
+        edit.discard_changed_days = true;
+        let shown = days(&change(&into, None, now(), &edit).unwrap());
+        assert_eq!(shown.len(), 10, "{shown:?}");
+        assert!(
+            !shown.iter().any(|day| day.1.contains("Moved")),
+            "{shown:?}"
+        );
+    }
+}
+
+/// Half past midnight in Berlin is the day before in UTC, by one hour or by two.
+#[test]
+fn a_changed_day_ends_by_the_clocks_of_the_series() {
+    let other = |original: &str| {
+        format!(
+            "END:VEVENT\nBEGIN:VEVENT\nUID:one\nSUMMARY:Other\nRECURRENCE-ID{original}\nDTSTART:20270401T120000Z"
+        )
+    };
+    let berlin = ";TZID=Europe/Berlin:20270326T003000";
+    for (start, original) in [
+        (berlin, ":20270329T223000Z"),
+        (berlin, ";TZID=Europe/Berlin:20270330T003000"),
+        (berlin, ";VALUE=DATE:20270330"),
+        // The same time everywhere.
+        (":20270326T003000", ":20270330T003000"),
+    ] {
+        let source = event(&format!(
+            "DTSTART{start}\nRRULE:FREQ=DAILY\n{}",
+            other(original)
+        ));
+        for kept in [until("2027-03-30"), End::After(5)] {
+            let edit = until_or_after(&source, kept);
+            let changed = change(&source, None, now(), &edit).unwrap();
+            assert!(changed.contains("SUMMARY:Other"), "{original} {kept:?}");
+        }
+        for lost in [until("2027-03-29"), End::After(4)] {
+            let edit = until_or_after(&source, lost);
+            assert_eq!(
+                change(&source, None, now(), &edit),
+                Err(Refusal::ChangedDays(1)),
+                "{original} {lost:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn another_end_needs_the_same_repeat_and_a_day_that_is_left() {
+    let source = sample("weekly-changed");
+    let mut edit = until_or_after(&source, until("2027-03-25"));
+    let Some(Repeat::By(rule)) = &mut edit.repeat else {
+        panic!()
+    };
+    rule.interval = 2;
+    assert_eq!(
+        change(&source, None, now(), &edit),
+        Err(Refusal::ChangedDays(3))
+    );
+    let mut edit = until_or_after(&source, until("2027-03-25"));
+    edit.start = berlin("2027-03-02T17:30:00");
+    assert_eq!(
+        change(&source, None, now(), &edit),
+        Err(Refusal::ChangedDays(3))
+    );
+
+    let source = event(
+        "DTSTART;VALUE=DATE:20270301\nRRULE:FREQ=DAILY;COUNT=20\nEXDATE;VALUE=DATE:20270301,20270302",
+    );
+    for (end, field) in [
+        (until("2027-03-02"), "repeat/until"),
+        (End::After(2), "repeat/count"),
+    ] {
+        let refused = change(&source, None, now(), &until_or_after(&source, end));
+        assert_eq!(fields(&refused.unwrap_err()), [field]);
+    }
+    let changed = change(
+        &source,
+        None,
+        now(),
+        &until_or_after(&source, End::After(3)),
+    );
+    assert_eq!(days(&changed.unwrap()).len(), 1);
+}

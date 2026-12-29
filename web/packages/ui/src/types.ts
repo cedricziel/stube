@@ -37,6 +37,8 @@ export interface IconButtonProps extends Omit<
   tip?: string;
   /** Drawn in place of the icon, such as a person's initial. It must not be read aloud. */
   face?: Snippet | undefined;
+  /** A short name shown under the icon, for touch bars. `label` must contain it. */
+  caption?: string | undefined;
 }
 
 /** Attributes an overlay hands its trigger snippet; spread them on a `Button` or `IconButton`. */
@@ -124,6 +126,8 @@ export interface CollectionProps<T> {
   dragSource?: ((el: HTMLElement, item: T) => unknown) | undefined;
   /** The item keyboard focus starts on, such as the one a person came back from. */
   initialActiveKey?: string | undefined;
+  /** An item to focus and scroll to as soon as it is among `items`, once for each key. */
+  revealKey?: string | undefined;
   row: Snippet<[T, { selected: boolean; active: boolean }]>;
   /** Shown instead of the list when `items` is empty; usually an `EmptyState`. */
   empty?: Snippet | undefined;

@@ -54,6 +54,30 @@ void main() {
     return rig;
   }
 
+  testWidgets('selecting_replaces_the_top_bar_and_the_tab_bar', (tester) async {
+    final rig = await open(tester, tabs: true);
+    final top = rig.position.pixels;
+
+    await tester.longPress(find.byKey(rig.tile('2026-07', 0)));
+    await rig.settle();
+
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(find.byType(AppBar), findsOneWidget);
+    expect(tester.getTopLeft(find.byType(AppBar)).dy, 0);
+    final actions = find.byType(StubeSelectionActions);
+    expect(tester.getBottomLeft(actions).dy, 800);
+    expect(
+      tester.getBottomLeft(find.byType(CustomScrollView).first).dy,
+      lessThanOrEqualTo(tester.getTopLeft(actions).dy),
+    );
+
+    await tester.tap(find.byTooltip('Cancel'));
+    await rig.settle();
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(actions, findsNothing);
+    expect(rig.position.pixels, top);
+  });
+
   testWidgets('months_in_view_are_loaded', (tester) async {
     final rig = await open(
       tester,
@@ -108,13 +132,12 @@ void main() {
     expect(find.byKey(rig.tile('2026-07', 0)), findsOneWidget);
     expect(rig.indexReads, 1, reason: 'no refresh');
 
-    // While selecting, the tab leaves the place alone.
+    // While selecting there is no tab to tap, and the place stays.
     await tester.tap(find.text('Select').first);
     await rig.settle();
     rig.position.jumpTo(900);
     await rig.settle();
-    await tester.tap(find.widgetWithText(NavigationDestination, 'Library'));
-    await rig.settle();
+    expect(find.byType(NavigationBar), findsNothing);
     expect(rig.position.pixels, 900);
   });
 
@@ -175,11 +198,11 @@ void main() {
     }
 
     await toggle('2026-07', 0);
-    expect(find.text('Save ZIP to Files'), findsNothing);
+    expect(find.text('Save ZIP'), findsNothing);
     await toggle('2026-07', 1);
     await toggle('2026-06', 2);
     await toggle('2026-07', 1);
-    await tester.tap(find.text('Save ZIP to Files'));
+    await tester.tap(find.text('Save ZIP'));
     await rig.settle();
     expect(find.textContaining('location'), findsOneWidget);
     expect(rig.plan, isNull);
@@ -187,7 +210,7 @@ void main() {
     await rig.settle();
     expect(find.text('2 selected'), findsOneWidget);
     expect(rig.plan, isNull);
-    await tester.tap(find.text('Save ZIP to Files'));
+    await tester.tap(find.text('Save ZIP'));
     await rig.settle();
     await tester.tap(find.text('Prepare ZIP'));
     await settleOrFail(
@@ -282,7 +305,7 @@ void main() {
       await tester.tap(entry('Select'));
       await rig.settle();
       expect(find.text('1 selected'), findsOneWidget);
-      await tester.tap(find.text('Cancel'));
+      await tester.tap(find.byTooltip('Cancel'));
       await rig.settle();
 
       await rightClick(tester, rig, 1);
@@ -300,7 +323,7 @@ void main() {
       await tester.tap(entry('Add to album'));
       await rig.settle();
       expect(adding(tester), [rig._id('2026-07', 1)]);
-      await tester.tap(find.text('Back'));
+      await tester.tap(find.byTooltip('Back'));
       await rig.settle();
 
       expect(find.textContaining('selected'), findsNothing);
@@ -335,7 +358,7 @@ void main() {
       await tester.tap(entry('Add to album'));
       await rig.settle();
       expect(adding(tester), [rig._id('2026-07', 2)]);
-      await tester.tap(find.text('Back'));
+      await tester.tap(find.byTooltip('Back'));
       await rig.settle();
 
       expect(find.text('2 selected'), findsOneWidget);
@@ -395,11 +418,7 @@ void main() {
         if (leave == 'system') {
           await back();
         } else {
-          await tester.tap(
-            from == 'selection'
-                ? find.widgetWithText(TextButton, 'Back').first
-                : find.byTooltip('Back').first,
-          );
+          await tester.tap(find.byTooltip('Back').first);
           await rig.settle();
         }
         expect(picker, findsOneWidget, reason: leave);
@@ -541,10 +560,12 @@ void main() {
 
   /// The Retry beside Add to album, not the one in a month's place.
   Finder barRetry() => find.descendant(
-    of: find.ancestor(
-      of: find.text('Add to album'),
-      matching: find.byType(Wrap),
-    ),
+    of: find
+        .ancestor(
+          of: find.byType(StubeSelectionActions),
+          matching: find.byType(Column),
+        )
+        .first,
     matching: find.widgetWithText(TextButton, 'Retry'),
   );
 
@@ -677,7 +698,7 @@ void main() {
     );
     final held = rig.archiveHeld = Completer<void>();
     await select(tester, rig, ['2026-07', '2026-06']);
-    await tester.tap(find.text('Save ZIP to Files'));
+    await tester.tap(find.text('Save ZIP'));
     await rig.settle();
     await tester.tap(find.text('Prepare ZIP'));
     await settleOrFail(
@@ -692,7 +713,7 @@ void main() {
     await rig.settle();
     expect(picker.file, isNull);
     expect(find.text('1 selected'), findsOneWidget);
-    expect(find.text('Save ZIP to Files'), findsNothing);
+    expect(find.text('Save ZIP'), findsNothing);
   });
 
   testWidgets('a_refresh_closes_the_album_picker', (tester) async {

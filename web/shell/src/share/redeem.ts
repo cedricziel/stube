@@ -2,6 +2,9 @@
  * Redeeming a share link (design D27). The link's secret, its password and the access token
  * live in memory only: never in a cookie, in storage or in the address bar.
  */
+import { createApiClient } from "@stube/sdk/client";
+import type { components, paths } from "@stube/sdk/openapi";
+
 export class ClosedRequest extends Error {}
 export class PasswordRequired extends Error {}
 /** Nothing is wrong: try again after `retryAfter` seconds. */
@@ -21,16 +24,11 @@ export const options = {
   referrerPolicy: "no-referrer",
 } as const;
 
-export interface Grant {
-  readonly access_token: string;
-  /** Seconds the token still works. */
-  readonly expires_in: number;
-  /** The shared object's global id. */
-  readonly object: string;
-  readonly role: string;
-  /** Where an upload link takes files. */
-  readonly submission_url?: string;
-}
+/** `submission_url` is where an upload link takes files. */
+export type Grant = Pick<
+  components["schemas"]["RedeemedToken"],
+  "access_token" | "expires_in" | "object" | "role" | "submission_url"
+>;
 
 const OBJECT =
   /^stube:[a-z][a-z0-9-]*:[a-z][a-z0-9_-]*:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -41,21 +39,23 @@ export async function redeem(
   password?: string,
 ): Promise<Grant> {
   if (!secret) throw new ClosedRequest();
-  const response = await send("/api/v1/share-links/redeem", {
-    ...options,
+  const client = createApiClient<paths>({
+    async fetch(path, init) {
+      const response = await send(path, { ...init, ...options });
+      if (response.status === 401) throw new PasswordRequired();
+      if (response.status === 404) throw new ClosedRequest();
+      if (response.status === 429) {
+        const after = Number(response.headers.get("retry-after"));
+        throw new BusyRequest(after > 0 ? after : undefined);
+      }
+      return response;
+    },
+  });
+  const { data: grant } = await client.POST("/api/v1/share-links/redeem", {
+    body: { token: secret, ...(password === undefined ? {} : { password }) },
     // Opening a link never waits for good.
     signal: AbortSignal.timeout(20_000),
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ token: secret, password }),
   });
-  if (response.status === 401) throw new PasswordRequired();
-  if (response.status === 404) throw new ClosedRequest();
-  if (response.status === 429) {
-    const after = Number(response.headers.get("retry-after"));
-    throw new BusyRequest(after > 0 ? after : undefined);
-  }
-  if (!response.ok) throw new Error();
-  const grant = (await response.json()) as Grant;
   if (!grant.submission_url && !OBJECT.test(grant.object))
     throw new ClosedRequest();
   return grant;

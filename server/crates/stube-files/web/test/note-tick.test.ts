@@ -6,6 +6,7 @@ import { axeViolations } from "./axe.ts";
 import { fileId, problem } from "./fixtures.ts";
 import { type NotesServer, filled, notePath, openNotes } from "./notes-server.ts";
 import { open } from "./note-window.ts";
+import { saveNow, textOf, write } from "./writing.ts";
 
 const LIST = "# Shop\r\n\r\n- [ ] Milk\r\n- [x] **Eggs** from [Sam](https://sam.example)\r\n  * [X]\tBread\n";
 
@@ -48,8 +49,14 @@ const box = (win: { ui: Win["ui"] }, name: string) => win.ui.findByRole<HTMLInpu
 async function shop(text = "- [ ] Milk\n- [ ] Eggs\n", may = ["edit"]) {
   const win = open(may, null);
   win.file.text = text;
-  const [milk] = await win.ui.findAllByRole<HTMLInputElement>("checkbox");
-  if (!milk) throw new Error("no box");
+  // The page to write in takes the place of the formatted note.
+  await win.ui.findByRole("textbox", { name: /^Text of/ });
+  /** The first box, which is drawn anew when it changes. */
+  const milk = (): HTMLInputElement => {
+    const [first] = win.ui.getAllByRole<HTMLInputElement>("checkbox");
+    if (!first) throw new Error("no box");
+    return first;
+  };
   return { win, milk };
 }
 const said = (win: Win, words: RegExp) =>
@@ -63,28 +70,29 @@ describe("Ticking in Files", () => {
   it("a_tick_is_saved_in_place", async () => {
     const { win, milk } = await shop();
     expect(await axeViolations(win.el)).toEqual([]);
-    fireEvent.click(milk);
-    expect(milk.checked).toBe(true);
+    fireEvent.click(milk());
+    expect(milk().checked).toBe(true);
     await waitFor(() => {
       expect(win.file.text).toBe("- [x] Milk\n- [ ] Eggs\n");
     }, SOON);
     expect(win.server.puts.map((put) => put.ifMatch)).toEqual(['"1"']);
     // The next one is for the version the first one made.
     fireEvent.click(await box(win, "Eggs"));
-    fireEvent.click(milk);
+    fireEvent.click(milk());
     await waitFor(() => {
       expect(win.file.text).toBe("- [ ] Milk\n- [x] Eggs\n");
     }, SOON);
     expect(win.server.puts.map((put) => put.ifMatch)).toEqual(['"1"', '"2"']);
-    fireEvent.click(win.ui.getByRole("button", { name: "Source" }));
-    expect(win.el.querySelector("pre")?.textContent).toBe(win.file.text);
     expect(win.server.creates).toEqual([]);
   }, 12_000);
 
   it("a_line_added_meanwhile_stays", async () => {
     const { win, milk } = await shop();
-    Object.assign(win.file, { text: "Hello\n\n- [ ] Tea\n- [ ] Milk\n- [x] Eggs\n", version: 2 });
-    fireEvent.click(milk);
+    Object.assign(win.file, {
+      text: "Hello\n\n- [ ] Tea\n- [ ] Milk\n- [x] Eggs\n",
+      version: 2,
+    });
+    fireEvent.click(milk());
     await waitFor(() => {
       expect(win.file.text).toBe("Hello\n\n- [ ] Tea\n- [x] Milk\n- [x] Eggs\n");
     }, SOON);
@@ -103,7 +111,7 @@ describe("Ticking in Files", () => {
   ])("a_line_that_is_gone_writes_nothing (%s)", async (_, text) => {
     const { win, milk } = await shop();
     Object.assign(win.file, { text, version: 2 });
-    fireEvent.click(milk);
+    fireEvent.click(milk());
     await said(win, /changed meanwhile/);
     expect(win.file).toMatchObject({ text, version: 2 });
     expect(win.server.creates).toEqual([]);
@@ -113,14 +121,14 @@ describe("Ticking in Files", () => {
   it("a_line_that_was_there_twice_is_not_guessed", async () => {
     const { win, milk } = await shop("- [ ] Milk\n- [ ] Eggs\n- [ ] Milk\n");
     Object.assign(win.file, { text: "- [ ] Milk\n", version: 2 });
-    fireEvent.click(milk);
+    fireEvent.click(milk());
     await said(win, /changed meanwhile/);
     expect(win.file.text).toBe("- [ ] Milk\n");
   });
 
   it("quick_ticks_make_one_version", async () => {
     const { win, milk } = await shop();
-    fireEvent.click(milk);
+    fireEvent.click(milk());
     fireEvent.click(await box(win, "Eggs"));
     await waitFor(() => {
       expect(win.file.version).toBe(2);
@@ -128,8 +136,8 @@ describe("Ticking in Files", () => {
     expect(win.file.text).toBe("- [x] Milk\n- [x] Eggs\n");
     expect(win.server.puts).toHaveLength(1);
     // Ticked and cleared again is no change.
-    fireEvent.click(milk);
-    fireEvent.click(milk);
+    fireEvent.click(milk());
+    fireEvent.click(milk());
     await new Promise((resolve) => setTimeout(resolve, 2300));
     expect(win.server.puts).toHaveLength(1);
   }, 10_000);
@@ -138,32 +146,35 @@ describe("Ticking in Files", () => {
     const { win, milk } = await shop();
     let go = (): void => undefined;
     win.server.state.hold = new Promise<void>((resolve) => (go = resolve));
-    fireEvent.click(milk);
+    fireEvent.click(milk());
     await new Promise((resolve) => setTimeout(resolve, 2300));
     fireEvent.click(await box(win, "Eggs"));
-    fireEvent.click(milk);
+    fireEvent.click(milk());
     go();
     await waitFor(() => {
       expect(win.file.version).toBe(3);
     }, SOON);
     expect(win.file.text).toBe("- [ ] Milk\n- [x] Eggs\n");
-    expect(milk.checked).toBe(false);
+    expect(milk().checked).toBe(false);
   }, 10_000);
 
   it("a_lost_answer_makes_no_second_version", async () => {
     const { win, milk } = await shop();
     let lost = 2;
     win.server.state.fail = (method) => (method === "PUT" && lost-- > 0 ? "lost" : undefined);
-    fireEvent.click(milk);
+    fireEvent.click(milk());
     await said(win, /didn't confirm/);
-    expect(milk.checked).toBe(false);
+    expect(milk().checked).toBe(false);
     // Both tries and the person's own had one key.
-    fireEvent.click(milk);
+    fireEvent.click(milk());
     await new Promise((resolve) => setTimeout(resolve, 2300));
     await waitFor(() => {
-      expect(milk.checked).toBe(true);
+      expect(milk().checked).toBe(true);
     });
-    expect(win.file).toMatchObject({ text: "- [x] Milk\n- [ ] Eggs\n", version: 2 });
+    expect(win.file).toMatchObject({
+      text: "- [x] Milk\n- [ ] Eggs\n",
+      version: 2,
+    });
     expect(win.server.puts).toHaveLength(1);
   }, 10_000);
 
@@ -185,28 +196,22 @@ describe("Ticking in Files", () => {
   ])("without_access_the_tick_goes_back (%s)", async (status, type, words) => {
     const { win, milk } = await shop();
     win.server.state.fail = (method) => (method === "PUT" ? problem(status, type) : undefined);
-    fireEvent.click(milk);
+    fireEvent.click(milk());
     await said(win, words);
-    expect(milk.checked).toBe(false);
+    expect(milk().checked).toBe(false);
     expect(win.file.version).toBe(1);
-  });
-
-  it("the_editor_starts_from_the_ticked_note", async () => {
-    const { win, milk } = await shop();
-    fireEvent.click(milk);
-    fireEvent.click(win.ui.getByRole("button", { name: "Edit note" }));
-    expect(await win.ui.findByDisplayValue(/- \[x\] Milk/)).toBeTruthy();
-    expect(win.file.version).toBe(2);
   });
 
   it.each(["the app goes to the background", "the window closes"])("a_tick_is_saved_when %s", async (how) => {
     const { win, milk } = await shop();
-    fireEvent.click(milk);
+    fireEvent.click(milk());
     if (how === "the window closes") win.ctx.window.close();
     else {
       const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
       fireEvent(document, new Event("visibilitychange"));
       state.mockRestore();
+      hidden.mockRestore();
     }
     await waitFor(() => {
       expect(win.file.text).toContain("[x] Milk");
@@ -235,15 +240,14 @@ describe("Ticking in Notes", () => {
     await waitFor(() => {
       expect(file.text).toBe("- [x] Map\n- [ ] Shoes\n");
     }, SOON);
-    expect(map.checked).toBe(true);
+    expect((await box(app, "Map")).checked).toBe(true);
     expect(server.files.size).toBe(3);
-    // Edit goes on with the version the tick made.
+    // What is typed next goes on from the version the tick made.
     fireEvent.click(await box(app, "Shoes"));
-    fireEvent.click(app.ui.getByRole("button", { name: "Edit" }));
-    const area = await app.ui.findByRole<HTMLTextAreaElement>("textbox");
-    expect(area.value).toBe("- [x] Map\n- [x] Shoes\n");
-    fireEvent.input(area, { target: { value: "- [x] Map\n" } });
-    fireEvent.click(app.ui.getByRole("button", { name: "Done" }));
+    const note = app.ui.getByRole("textbox");
+    expect(textOf(note)).toBe("- [x] Map\n- [x] Shoes\n");
+    write(note, "- [x] Map\n");
+    saveNow(note);
     await waitFor(() => {
       expect(file.text).toBe("- [x] Map\n");
     });
@@ -258,7 +262,10 @@ describe("Ticking in Notes", () => {
     await app.ui.findByText("Beans in May");
     fireEvent.click(app.ui.getByRole("treeitem", { name: "Packing list" }));
     expect((await box(app, "Map")).checked).toBe(true);
-    expect(file).toMatchObject({ text: "- [x] Map\n- [ ] Shoes\n", version: 2 });
+    expect(file).toMatchObject({
+      text: "- [x] Map\n- [ ] Shoes\n",
+      version: 2,
+    });
     await app.unmount();
   });
 
@@ -278,11 +285,16 @@ describe("Ticking in Notes", () => {
   it("a_viewer_of_the_notebook_cannot_tick", async () => {
     const { app } = pack((server) => {
       const [book] = server.books;
-      if (book) server.books[0] = { ...book, own: false, shared: true, can_edit: false };
+      if (book)
+        server.books[0] = {
+          ...book,
+          own: false,
+          shared: true,
+          can_edit: false,
+        };
     });
     expect(await app.ui.findAllByRole("img", { name: "Not done" })).toHaveLength(2);
     expect(app.ui.queryByRole("checkbox")).toBeNull();
     await app.unmount();
   });
 });
-

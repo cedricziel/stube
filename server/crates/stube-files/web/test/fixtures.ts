@@ -43,6 +43,25 @@ export const pathPath = (id: string): string =>
   `GET /api/files/v1/nodes/${pathId(id)}/path`;
 export const SETTINGS = "GET /api/v1/settings/files";
 
+export const placedPath = (folder: string): string =>
+  `GET /api/files/v1/folders/${pathId(folder)}/children/placed`;
+
+/** Where children stand among `rows()`, which is their order for the asked sort. */
+export const placed =
+  (rows: (sort: string, order: string) => readonly FileNode[]) =>
+  (request: Request): Response => {
+    const query = new URL(request.url).searchParams;
+    const ids = new Set(query.get("ids")?.split(","));
+    const all = rows(query.get("sort") ?? "", query.get("order") ?? "");
+    return Response.json({
+      items: all.flatMap((row, i) =>
+        ids.has(pathId(row.id))
+          ? [{ ...row, previous: all[i - 1]?.id ?? null }]
+          : [],
+      ),
+    });
+  };
+
 /** A folder's fixtures: its stat, its ancestors and one page of children. */
 export function folder(
   self: FileNode,
@@ -57,6 +76,7 @@ export function folder(
       next_cursor: null,
       state: "s1",
     },
+    [placedPath(self.id)]: placed(() => children),
   };
 }
 
@@ -72,9 +92,11 @@ export const NO_CHANGES = {
   has_more: false,
 };
 
+export const HOME_CHANGES =
+  "GET /api/files/v1/spaces/sp_home/changes?since=s1&max_changes=500";
+
 export const SPACES = {
-  "GET /api/files/v1/spaces/sp_home/changes?since=s1&max_changes=500":
-    NO_CHANGES,
+  [HOME_CHANGES]: NO_CHANGES,
   "GET /api/files/v1/spaces/sp_family/changes?since=s1&max_changes=500":
     NO_CHANGES,
   [SPACES_PATH]: {
@@ -91,10 +113,41 @@ export const SPACES = {
   },
 };
 
+/** The first page of a folder without the rows that a `name` filter leaves out. */
+function named(api: Record<string, unknown>, key: string): unknown {
+  const [, name] = /&name=([^&]*)/.exec(key) ?? [];
+  const page = api[key.replace(/&name=[^&]*/, "")];
+  if (name === undefined || page === undefined) return undefined;
+  const wanted = decodeURIComponent(name).toLowerCase();
+  return async (request: Request): Promise<Response> => {
+    const answer: unknown =
+      typeof page === "function"
+        ? await (page as (request: Request) => unknown)(request)
+        : page;
+    if (answer instanceof Response && !answer.ok) return answer;
+    const body = (
+      answer instanceof Response ? await answer.json() : answer
+    ) as { items: readonly FileNode[] };
+    return Response.json({
+      ...body,
+      items: body.items.filter((row) => row.name.toLowerCase() === wanted),
+      next_cursor: null,
+    });
+  };
+}
+
 export function filesContext(options: Omit<TestContextOptions, "module"> = {}) {
   return createTestContext({
     module: { id: "files", version: "0.1.0" },
     ...options,
+    // The ids that are asked for differ, so placing answers every query.
+    api: new Proxy(options.api ?? {}, {
+      get: (api, key: string) =>
+        api[key] ??
+        (key.includes("/children/placed?")
+          ? api[key.split("?")[0] ?? ""]
+          : named(api, key)),
+    }),
   });
 }
 
@@ -205,7 +258,12 @@ export function longFolder(
   rows: () => readonly FileNode[],
   ancestors: readonly FileNode[] = [],
 ): Record<string, unknown> {
-  const api: Record<string, unknown> = { ...folder(self, [], ancestors) };
+  const api: Record<string, unknown> = {
+    ...folder(self, [], ancestors),
+    [placedPath(self.id)]: placed((sort, order) =>
+      ordered(rows(), sort, order),
+    ),
+  };
   const base = childrenPath(self.id).split("?")[0] ?? "";
   for (const sort of ["name", "modified", "size"])
     for (const order of ["asc", "desc"])

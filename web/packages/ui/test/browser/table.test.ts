@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { axeViolations } from "../axe.ts";
 import TableHarness from "../TableHarness.svelte";
 
@@ -35,6 +35,28 @@ describe("Table", () => {
     box.focus();
     await userEvent.keyboard(" ");
     expect(screen.getByRole("status").textContent).toContain("1 selected");
+  });
+
+  it("puts each total below its column, and lists them in a narrow window", async () => {
+    await page.viewport(1000, 700);
+    render(TableHarness, {
+      summary: { scope: "Total of 2 loaded", cells: { count: "42" } },
+    });
+    const total = screen.getByRole("cell", { name: "42" });
+    const header = screen.getByRole("columnheader", { name: "Count" });
+    const edges = (element: HTMLElement) => {
+      const { left, right } = element.getBoundingClientRect();
+      return [left, right];
+    };
+    expect(edges(total)).toEqual(edges(header));
+
+    await page.viewport(390, 700);
+    expect(total.checkVisibility()).toBe(false);
+    const listed = screen
+      .getAllByText("42")
+      .filter((element) => element.checkVisibility());
+    expect(listed.map((element) => element.tagName)).toEqual(["DD"]);
+    await page.viewport(1000, 700);
   });
 
   it("is axe clean", async () => {

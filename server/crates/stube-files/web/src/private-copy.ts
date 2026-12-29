@@ -1,6 +1,6 @@
 import { ProblemError, type ApiAccess } from "@stube/sdk";
 import { INSUFFICIENT_STORAGE, noSpaceMessage } from "@stube/upload";
-import { listChildren, appendUpload, startUpload, pathId, post, send, type FileNode } from "./api.ts";
+import { childrenNamed, appendUpload, startUpload, pathId, post, send, type FileNode } from "./api.ts";
 import { hashInWorker } from "./hash.ts";
 import { inspect, manifest, type Preview, type Source } from "./nextcloud.ts";
 
@@ -150,7 +150,7 @@ export async function copyPrivate(
         save();
       }
       if (!matches(await check(row.id), row, name, parent)) throw new Error("Private copy changed");
-      const listed = (await listChildren(api, parent, signal)).items.find((item) => item.id === row.id);
+      const listed = (await childrenNamed(api, parent, name, signal)).find((item) => item.id === row.id);
       if (!listed || !matches(listed, row, name, parent)) throw new Error("Listing mismatch");
       if (!file) folders.set(row.path, row);
       progress(index + 1);

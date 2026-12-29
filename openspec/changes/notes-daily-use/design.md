@@ -19,6 +19,8 @@ The text is parsed into a tree, and each kind of node becomes a fixed element of
 - A link says where it leads behind its words, unless the words are that address. An address with a name or password in it is shown as typed. A mail link names one person and carries no text.
 - No part of a note is a dialog or a layer above the page, and none is a control except the checkboxes of a person who may edit the note (D5). The parts have no fill, shadow or position of their own, and the note is drawn inside its own box.
 
+For a person who may write in the note, D6 replaces this view.
+
 **Source** switches to the text as typed. The parser is loaded only when a note is opened. It adds 114 KB to the bundle, in a file of its own. A library that produces HTML with a second one that cleans it was rejected: safety would then depend on the cleaner's list.
 
 The share page keeps its plain text.
@@ -37,17 +39,59 @@ On `412` Files reads the note again. If the same line stood there exactly once i
 
 Each save is a version of the note. Ticks within two seconds are saved together, and at once when the person leaves the note, starts to edit it, downloads it or switches to another app.
 
-## D6. Help with writing, not a second format
+## D6. One page to read and write
 
-The editor keeps the source and adds buttons for a heading, a list, a checkbox, bold text and a link, **Read** to see the result, and the next list sign on Enter. That is cheap and never changes a line the person did not touch.
+Changed on 29 December 2026. The user asked for a note that is one calm page, with the Markdown and the finished text blended. Before, a note was read formatted and edited as source text.
 
-An editor that hides the source was rejected. It rewrites the whole file in its own style, which hides the real change from other household members and from other apps that use the same files.
+Whoever may change a note can click or tap anywhere in it and write. Headings, bold, lists, checkboxes, links and code look finished while they write. The signs show only where the cursor or the selection is: in that part of a line, or in the whole line for a heading. In Notes there is no Edit, no Read and no Save. **Show Markdown** shows the source of the whole note.
+
+**The text stays the only truth.** The editor is CodeMirror 6 with decorations. It holds the Markdown itself and only draws it differently, so text nobody touched keeps every byte. An editor with a document model of its own stays rejected: it rewrites the whole file in its own style, which hides the real change from other household members and from other apps that use the same files.
+
+- The editor knows one kind of line end. A note with mixed ones keeps each of them, also after an undo, and a new line ends like most of the others. A byte order mark stays.
+- D2 holds while writing: no HTML is built, HTML shows as typed, and no address in a note is loaded.
+- While writing, a link shows its address beside the cursor and when the mouse rests on it, not behind its words. When the words name another address than the real one, the real one stands behind them. A click puts the cursor into a link. **Open** beside it, or Ctrl or Cmd with a click, follows it. A link whose words name another address follows only after **Open** has shown the real one.
+- The parser runs in the page, in short steps. A paragraph with more than 1,000 signs is shown as typed, because the parser would hold the page up for it. Measured on 29 December 2026 with 26 hostile notes of up to 1 MB, the longest step takes about 0.4 seconds.
+- A key press in a note of 200 KB is drawn in the next frame.
+- A table stays a table while someone writes in it. Its signs never show; Tab goes to the next cell and Enter to the row below, and both add a row at the end. A picture of the notebook shows its source above it while the cursor is in it. A picture from the internet is a link.
+- `/` at the beginning of a word offers a heading, a list, a checkbox, a table, a quote, code, a picture, a link to a note and the date of today. A bar for bold, italic and links stands over a selection. On a touch screen the bar stays at the bottom of the page while someone writes.
+- On a touch screen each checkbox line is as high as a finger, so the areas of two boxes never overlap. No words lie in the area of a box.
+
+**One title.** Agreed with pictures on 29 December 2026. The first heading, when the note begins with it, is the title of the page. The header shows the folders and the file name, and the title once it is scrolled away. The file name never changes by itself: when it differs from the title, **More** offers **Name the file "…"**, which is the present rename. A note without a first heading shows its file name above the text. That line is not a part of the text, and pressing it opens the rename. While the cursor is in the note, the room of that line stays when a heading takes its place, so nothing moves under the cursor. In a note whose first line gave the file its name, that line is the title.
+
+**Files** shows the same page for a Markdown file, under its own line with the name, **Source**, **Share** and **Download**. There is no **Edit note** there. It knows no other notes, so it offers none after `[[` and has no **Rename** of its own. The formatted note shows until the editor is loaded, and stays if the editor cannot be loaded; its boxes can be ticked meanwhile. **Edit note** in the list of files keeps the dialog with **Save note**, copies on the device and uploads, because that one works without a connection.
+
+People who may only read keep the formatted note of D2, where a click follows a link. They do not load the editor.
+
+The rules of D5 stay for a tick. Moving parts of a note by dragging comes later.
 
 ## D7. Leaving saves
 
 Unsaved text is lost today when the Files window closes or a phone stops the app. Group 6 saves a changed note in place when its editor closes, when its page, preview or window goes, and when the app goes to the background. A new note that has text is created in the same way once it can be started in one step. The rules of **Save note** stay: another person's change is never overwritten. An empty new note leaves nothing behind.
 
-It saves when leaving and not while typing, so an evening of writing makes a few versions instead of hundreds. Versions count toward storage.
+The dialog that the list of files opens saves when leaving and not while typing. The page of a Markdown file saves while writing, as Notes does. Versions count toward storage.
+
+**Saving while writing.** Changed on 29 December 2026, by the decision of the user that every save stays a version for ever. Notes, and the page of a Markdown file in Files, also save five seconds after the last key, and after 30 seconds at the latest while somebody writes without a pause. One save of a note runs at a time, for the version that was read, so the rules of a conflict stay as they are. Text that is back as it was makes no version.
+
+- The header says **Saving…**, **Saved** or **Not saved: no connection**. A screen reader is told only about a save the person asked for, a failure, and that saving works again.
+- A save without an answer is sent again after 5, 10, 20 and then every 30 seconds, with the next pause in typing, and when the browser is online again. It keeps its `Idempotency-Key`, so a lost answer makes no second file. A refusal is said once and is not repeated by itself.
+- A new note has no file while the cursor is in its first line, because that line gives the name. No "Untitled" file appears.
+- A save while writing does not read the notebook again. The look every 30 seconds does.
+- Text from another device replaces only what differs. The cursor stays in its words, and undo takes back only what was typed here.
+
+**The pause.** Measured on 29 December 2026. The typing is simulated: three people from fluent to halting, 20 hours each. The bytes, times and queries come from 1,100 real saves on a throwaway server on a busy host.
+
+| An hour of writing | 2 seconds | 5 seconds |
+| --- | --- | --- |
+| Versions | 169 to 206 | 114 to 117 |
+| Counted storage, note of 5 KB | 1.5 to 1.8 MB | 0.8 to 1.2 MB |
+| Counted storage, note of 100 KB | 17 to 21 MB | 12 MB |
+| Counted storage, note of 200 KB | 34 to 41 MB | 23 to 24 MB |
+
+Five seconds makes a third to almost a half fewer versions. Leaving a note, switching away and Ctrl or Cmd with S save at once, so nobody waits for the pause. Most saves then come from the limit of 30 seconds, so a longer pause gains little. One save took 0.23 seconds in the middle. A version of a small note takes about 34 KB on the disk of that host and 4 to 15 KB in the database, whatever its size. The first page of the history took 23 ms with 1,000 versions of a note, 42 ms with 11,000 and 60 ms with 51,000, so nothing changes there. Versions of large notes could be stored smaller later; none is dropped.
+
+**Two people in one note.** When a save finds a newer version, Notes compares both texts with the one they began as, line by line. Changes with at least one unchanged line between them are joined and saved over the newest version, up to three times when it moves again. A table, a code block, a block of HTML and the properties at the top count as one piece each, also one that a change begins. Everything else keeps both texts as before: one separate note, in which the person goes on. When the beginning is not known, or a text is over the limit, both are kept too. The editor takes only what differs, so the cursor, the selection and the undo of the person stay. The versions of both people stay as they saved them.
+
+**Sittings.** Every save stays a version for ever, by the decision of the user. The page groups them; the server sends the single saves as before, so nothing is counted twice and other clients see no change. Files reads pages of 200 until the newest sitting is whole. A later one that goes on in the next page is left out until **Show more versions** reads it. A sitting with more than 1,000 saves shows only when it ended. The list also answers `current`: the time, size and person of the present text. Without it the newest sitting would end one save early and restore another text than its last.
 
 A phone may stop the app before the save ends. The text is then still lost unless a locked copy exists; saving earlier by hand stays possible. A failed save keeps the draft as today.
 
@@ -74,9 +118,9 @@ Moved to `notes-app` (design D4).
 
 ## D10. Notes shared on their own
 
-A person who may edit a single note, but cannot see its folder, cannot edit it today. Group 2 offers **Edit note** there. When someone else changed the note, no separate file can be put beside it, so Files keeps the draft and offers to save a copy in the person's own **Notes** folder. The same holds when the person sees the folder but may not add files to it.
+A person who may edit a single note, but cannot see its folder, cannot edit it today. The page of the note lets them write there. When someone else changed the same place, no separate file can be put beside it, so Files keeps the text and offers to save a copy in the person's own **Notes** folder. The same holds when the person sees the folder but may not add files to it.
 
-The page asks the core what the person may do, and shows no button when that question fails. The editor there has no list of uploads, so it saves a copy itself and says where it is.
+The page asks the core what the person may do, and only shows the note when that question fails.
 
 ## Data, events and portability
 

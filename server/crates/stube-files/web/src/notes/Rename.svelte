@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { newKey } from "../api.ts";
   import NameDialog from "../NameDialog.svelte";
   import { type Entry, type Renamed, renameNote } from "./api.ts";
@@ -11,12 +11,15 @@
     ctx,
     note,
     shared,
+    suggest,
     open = $bindable(),
     onrenamed,
   }: {
     ctx: ModuleContext;
     note: Entry;
     shared: boolean;
+    /** The name to begin with, in place of the present one. */
+    suggest?: string | undefined;
     open: boolean;
     onrenamed: () => void;
   } = $props();
@@ -30,7 +33,10 @@
   let sent = { name: "", key: "" };
 
   $effect(() => {
-    if (open) return;
+    if (open) {
+      if (suggest) untrack(() => { count(suggest); });
+      return;
+    }
     stop();
     would = undefined;
     sent = { name: "", key: "" };
@@ -117,7 +123,7 @@
   bind:open
   title="Rename note"
   action="Rename"
-  initial={title}
+  initial={suggest ?? title}
   {description}
   oninput={count}
   submit={rename}
