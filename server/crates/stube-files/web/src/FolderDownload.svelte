@@ -2,7 +2,7 @@
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button } from "@stube/ui";
   import { type FileNode, folderArchive, folderArchiveUrl } from "./api.ts";
-  
+
   let {
     ctx,
     folder,

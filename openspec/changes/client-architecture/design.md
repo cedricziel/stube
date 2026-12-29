@@ -674,6 +674,8 @@ Rejected, measured in Safari (iOS 27.2 Simulator):
 - `showSaveFilePicker`: no Safari or Firefox, so it would not serve a phone.
 - A ticket in the URL or a cookie: both break the guest page's rules.
 
+The finished page in that Safari: a 2 GB file and a ZIP of 524288214 bytes arrived complete, two presses made one post, and a server stopping half way left an unfinished `.download`, not a complete-looking file. A ZIP with the app in the background finished too, in about twice the time. After the tap Safari also sends one `GET` without a token to the same address; a refusal of it does not disturb the download.
+
 Not measured: a physical iPhone, a locked screen, Android.
 
 ### D28. Webview session handoff
