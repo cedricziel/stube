@@ -281,12 +281,12 @@ async fn deleted_record_changes_follow_current_collection_grant() {
             .unwrap(),
         ids
     );
-    assert!(
+    assert_eq!(
         filter
             .visible(&mut h.tx().await, &h.carol, &ids)
             .await
-            .unwrap()
-            .is_empty()
+            .unwrap(),
+        []
     );
     records.delete(&h.admin, None, id, row.id, 1).await.unwrap();
     assert_eq!(
@@ -300,11 +300,11 @@ async fn deleted_record_changes_follow_current_collection_grant() {
         .grant(&h.admin, None, id, 2, bob, None)
         .await
         .unwrap();
-    assert!(
+    assert_eq!(
         filter
             .was_visible(&mut h.tx().await, &h.bob, &ids)
             .await
-            .unwrap()
-            .is_empty()
+            .unwrap(),
+        []
     );
 }
