@@ -329,6 +329,12 @@ Photos SHALL extract capture time and offset, GPS, dimensions, orientation, dura
 - **WHEN** a photo failed with `unsupported-format` and has no stored size, and the server starts with a release that reads the size of HEIF containers
 - **THEN** it is extracted again once, without the person doing anything; a photo with a stored size, one that failed for another reason, a video and a trashed photo are left alone, and delivering the same file again queues nothing more
 
+#### Scenario: Large HEIC photos that failed to decode are tried again
+
+- **WHEN** a HEIC or HEIF photo failed with `decode-failed`, and the server starts with a release that decodes large ones within the memory limit
+- **THEN** its thumbnail and preview are made again once, without the person doing anything and after the household's new uploads; a photo that is broken fails again the same way and is not tried a third time
+- **AND** a photo in another format, one that failed for another reason, a video, a trashed photo and another version of the file are left alone, and delivering the same file again queues nothing more
+
 #### Scenario: Video metadata
 
 - **WHEN** an iPhone `.MOV` with `com.apple.quicktime.creationdate` `2026-03-01T09:00:00-0500` and an ISO 6709 location is indexed

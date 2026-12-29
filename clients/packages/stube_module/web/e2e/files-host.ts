@@ -7,6 +7,8 @@ import { hostScript, renderHostPage } from "./render-host-page.ts";
 export type Posted = { id: number; method: string; args: Record<string, unknown> };
 
 export interface HostPageOptions {
+  /** The app to open: the module itself, or another app of its bundle. */
+  readonly app?: string;
   /** What the host page loads the module at; the module's own route. */
   readonly route?: string;
   /** The web contract version the host speaks. */
@@ -30,7 +32,7 @@ export function filesHostPage(options: HostPageOptions = {}): string {
     config: {
       contractVersion: options.contractVersion ?? "1.5.0",
       folderArchives: true,
-      module: { id: "files", version: "0.1.0" },
+      module: { id: options.app ?? "files", version: "0.1.0" },
       bundle: { entry: at(bundle.entry), css: bundle.css.map(at), contract: bundle.contract },
       route: options.route ?? "/",
       ...(options.intent ? { intent: options.intent } : {}),

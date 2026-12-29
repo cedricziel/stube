@@ -1,0 +1,110 @@
+/**
+ * Texts a person typed and that are not in their file yet. A note is saved when they leave it, and
+ * its pane is gone by then, so the window keeps the text until the server confirmed it.
+ */
+import type { ApiAccess } from "@stube/sdk";
+import { SvelteMap } from "svelte/reactivity";
+import type { Base, Report } from "../note-save.ts";
+import { save, saveCopy } from "../note-save.ts";
+
+export interface Draft {
+  /** The version it replaces; unset for a note that has no file yet. */
+  readonly base: Base | undefined;
+  /** The notebook it was started in. It is saved there or nowhere, unless the person says so. */
+  readonly book: string;
+  readonly parent: string;
+  /** The path of a folder in `parent` a new note goes into, made with it where it is missing. */
+  readonly within?: string | undefined;
+  readonly name: string;
+  readonly text: string;
+}
+
+interface Running {
+  /** What the save replaces. */
+  readonly from: Base | undefined;
+  readonly report: Promise<Report>;
+}
+
+const same = (a: Base | undefined, b: Base | undefined): boolean =>
+  a !== undefined && a.file === b?.file && a.etag === b.etag;
+
+export class Desk {
+  readonly #api: ApiAccess;
+  readonly #drafts = new SvelteMap<string, Draft>();
+  readonly #running = new SvelteMap<string, Running>();
+
+  constructor(api: ApiAccess) {
+    this.#api = api;
+  }
+
+  /** Whether some text is not confirmed yet. */
+  get waiting(): boolean {
+    return this.#drafts.size > 0;
+  }
+
+  /** Remembers a text without sending it. */
+  hold(id: string, draft: Draft): void {
+    this.#drafts.set(id, draft);
+  }
+
+  drop(id: string): void {
+    this.#drafts.delete(id);
+  }
+
+  /** Saves `draft`, after an earlier save of the same note. */
+  async save(id: string, draft: Draft): Promise<Report> {
+    this.hold(id, draft);
+    const before = this.#running.get(id);
+    const report = (async () => {
+      const last = (await before?.report)?.written?.base;
+      // What was typed during a save goes on where that save went, also into a separate note.
+      const base =
+        last &&
+        (!draft.base ||
+          draft.base.file === last.file ||
+          same(draft.base, before?.from))
+          ? last
+          : draft.base;
+      return base
+        ? save(this.#api, { ...draft, base })
+        : saveCopy(this.#api, draft);
+    })();
+    const run: Running = { from: draft.base, report };
+    this.#running.set(id, run);
+    const { written } = await report;
+    if (this.#running.get(id) === run) this.#running.delete(id);
+    if (written && this.#drafts.get(id)?.text === draft.text) this.drop(id);
+    return report;
+  }
+
+  /** What was typed into note `id` and could not be saved, once no save is running. */
+  async left(id: string): Promise<Draft | undefined> {
+    await this.#running.get(id)?.report;
+    return this.#drafts.get(id);
+  }
+
+  /** A new note of `book` that could not be saved, by its ID here. */
+  unsaved(book: string): string | undefined {
+    return this.#idle.find(([, one]) => !one.base && one.book === book)?.[0];
+  }
+
+  /** A text that could not be saved and whose notebook is not among `books` any more. */
+  astray(
+    books: readonly { readonly id: string }[],
+  ): [string, Draft] | undefined {
+    return this.#idle.find(
+      ([, one]) => !books.some(({ id }) => id === one.book),
+    );
+  }
+
+  get #idle(): [string, Draft][] {
+    return [...this.#drafts].filter(([id]) => !this.#running.has(id));
+  }
+
+  /** Tries every text again. False when one is still not saved. */
+  async saveAll(): Promise<boolean> {
+    await Promise.all([...this.#running.values()].map((run) => run.report));
+    for (const [id, draft] of [...this.#drafts]) await this.save(id, draft);
+    return !this.waiting;
+  }
+}

@@ -307,15 +307,15 @@ class _Body extends StatelessWidget {
                       context,
                       title: 'Too large for Stube · ${status.tooLargeCount}',
                       note:
-                          'Only on this ${deviceWord()}. Stube can’t take files this '
-                          'large, so don’t delete '
-                          '${status.tooLargeCount == 1 ? 'it' : 'them'}.',
+                          'Stube can’t take files this large, so don’t delete '
+                          '${status.tooLargeCount == 1 ? 'it' : 'them'} from this '
+                          '${deviceWord()}.',
                       icon: Icons.phone_android,
                       color: scheme.onSurfaceVariant,
                       count: status.tooLargeCount,
                       rows: [
                         for (final item in status.tooLarge)
-                          ('waiting-${item.id}', item.name, null),
+                          ('waiting-${item.id}', item.name, item.detail),
                       ],
                       moreKey: 'too-large',
                     ),
@@ -413,7 +413,11 @@ class _Headline extends StatelessWidget {
       _ => null,
     };
     if (selection != null && start is! BackupStartUnknown) {
-      return _selectionHeadline(selection!, start);
+      return _selectionHeadline(
+        selection!,
+        start,
+        videos: !range.videosLeftOut,
+      );
     }
     return switch (start) {
       BackupStartsAllTime() => switch (range) {
@@ -551,15 +555,18 @@ class _Headline extends StatelessWidget {
             ),
           ],
           if (status.phase == PhotosBackupPhase.idle &&
-              status.isAllConfirmed) ...<Widget>[
-            if (range?.selectedAlbums ?? false) ...<Widget>[
-              SizedBox(height: tokens.space1),
-              Text('Other photos aren’t included.', style: style.bodyMedium),
-            ],
-            if (range?.videosLeftOut ?? false) ...<Widget>[
-              SizedBox(height: tokens.space1),
-              Text('Videos aren’t included.', style: style.bodyMedium),
-            ],
+              status.isAllConfirmed &&
+              (range?.selectedAlbums ?? false)) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text('Other photos aren’t included.', style: style.bodyMedium),
+          ],
+          // With every headline that says something is backed up.
+          if (status.phase == PhotosBackupPhase.idle &&
+              (status.isAllConfirmed ||
+                  _idleHeadline(status).startsWith(_backedUp)) &&
+              (range?.videosLeftOut ?? false)) ...<Widget>[
+            SizedBox(height: tokens.space1),
+            Text(_videosLeftOut(), style: style.bodyMedium),
           ],
           if (start is BackupStartsOn &&
               status.phase == PhotosBackupPhase.idle &&
@@ -1062,14 +1069,19 @@ class _SectionHeader extends StatelessWidget {
 
 /// The words for a clean backup of a library the app may read only in part. The headline
 /// names the selection, never the phone: the rest of it is not backed up.
-String _selectionHeadline(PhotosBackupSelection selection, BackupStart start) {
+String _selectionHeadline(
+  PhotosBackupSelection selection,
+  BackupStart start, {
+  required bool videos,
+}) {
   final from = switch (start) {
     BackupStartsOn(:final day) => ' from ${photosBackupDay(day)} on',
     _ => '',
   };
   return switch (selection.count) {
     1 => 'The item you selected$from is backed up',
-    null => 'The photos and videos you selected$from are backed up',
+    null =>
+      'The photos ${videos ? 'and videos ' : ''}you selected$from are backed up',
     final n => 'The $n items you selected$from are backed up',
   };
 }
@@ -1083,7 +1095,7 @@ String _idleHeadline(PhotosBackupStatus status) {
   // Both are among the waiting ones, where those are counted.
   final waiting = max(status.waitingCount, sent + unread);
   if (failed == 0 && unread > 0 && sent == 0 && waiting <= unread) {
-    return 'Backed up, except ${_items(unread)}';
+    return '$_backedUp, except ${_items(unread)}';
   }
   // What is too large will never be sent, so it does not keep this from being said.
   if (failed == 0 && sent > 0 && unread == 0 && status.stillToSend <= sent) {
@@ -1104,6 +1116,17 @@ String _backingUp(PhotosBackupProgress progress) {
   return progress.doneItems == 0
       ? 'Looking through your photos'
       : 'Backing up, ${progress.doneItems} done so far';
+}
+
+const _backedUp = 'Backed up';
+
+/// What videos off leaves on the phone only; an iPhone's Live Photos have a video part.
+String _videosLeftOut() {
+  final keep = 'Keep them on this ${deviceWord()}.';
+  return defaultTargetPlatform == TargetPlatform.iOS
+      ? 'Videos aren’t included, and neither is the video part of Live Photos. '
+            '$keep'
+      : 'Videos aren’t included. $keep';
 }
 
 const _checking = 'Checking for photos that aren’t backed up yet…';

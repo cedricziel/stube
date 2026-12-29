@@ -129,7 +129,7 @@ final class _Reads extends QueryInterceptor {
   ) {
     selects++;
     // Each read of the status counts its items once, in a grouped query.
-    if (statement.contains('GROUP BY')) {
+    if (statement.contains('GROUP BY worst')) {
       _reading = true;
       _index = reads++;
       if (fail) {

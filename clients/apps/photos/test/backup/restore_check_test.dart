@@ -412,8 +412,9 @@ void main() {
       phone(covered: {'p1', 'p3'}, includeVideos: false),
     );
 
-    // p9 is not on the phone; p2 is not covered, nor is p3's paired video.
-    expect((status.resent, status.notOnPhone, status.notCovered), (2, 1, 2));
+    // p9 is not on the phone; p2 is not covered, nor is p3's paired video. p3 is one item and
+    // is counted once, as the worse of its parts: its photo goes again without being counted.
+    expect((status.resent, status.notOnPhone, status.notCovered), (1, 1, 2));
     expect((await ledger.asset(key('p1')))!.status, 'pending');
     // Forgotten, not left waiting: it counts as new once it is covered again.
     expect(await ledger.asset(key('p2')), isNull);

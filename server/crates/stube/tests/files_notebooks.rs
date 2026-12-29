@@ -7,70 +7,19 @@
 mod inprocess;
 #[path = "common/net.rs"]
 mod net;
+#[path = "common/notes.rs"]
+#[expect(dead_code, reason = "helpers the other test binaries use")]
+mod notes;
 #[path = "parity/mod.rs"]
 mod parity;
 
 use std::collections::BTreeSet;
 
-use parity::{Fixture, Reply};
+use notes::{BOOKS, Notes, local};
+use parity::Reply;
 use serde_json::{Value, json};
-use stube_sdk::AccountId;
-
-const SCOPES: &str = "core:read core:write files:read files:write";
-const BOOKS: &str = "/api/files/v1/notebooks";
-
-struct Notes {
-    f: Fixture,
-    user: String,
-    agent: String,
-    home: String,
-}
-
-fn local(id: &Value) -> &str {
-    id.as_str().unwrap().rsplit(':').next().unwrap()
-}
 
 impl Notes {
-    async fn new() -> Self {
-        let f = Fixture::with_modules_and_env(
-            vec![Box::new(stube_files::Files::default())],
-            &[("STUBE_MODULES__FILES__ENABLED", "true")],
-        )
-        .await;
-        let user = f.token("user", SCOPES, "/api", f.home);
-        let agent = f.token("agent", SCOPES, "/mcp", f.home);
-        let spaces = f.rest(&user, "GET", "/api/files/v1/spaces", None);
-        let home = spaces.body["items"][0]["root"].as_str().unwrap().to_owned();
-        Self {
-            f,
-            user,
-            agent,
-            home,
-        }
-    }
-
-    fn folder(&self, parent: &str, name: &str) -> String {
-        let made = self.f.rest(
-            &self.user,
-            "POST",
-            "/api/files/v1/folders",
-            Some(json!({"parent": parent, "name": name})),
-        );
-        assert_eq!(made.status, 201, "{}", made.text);
-        made.body["id"].as_str().unwrap().to_owned()
-    }
-
-    fn file(&self, parent: &str, name: &str) -> String {
-        let args = json!({"parent": parent, "name": name, "content": "Sunday"});
-        let made = self.f.mcp_call(&self.agent, "files_write", &args);
-        made.structured()["id"].as_str().unwrap().to_owned()
-    }
-
-    fn mark(&self, token: &str, folder: &str) -> Reply {
-        self.f
-            .rest(token, "POST", BOOKS, Some(json!({"folder": folder})))
-    }
-
     fn books(&self, token: &str) -> Vec<Value> {
         let reply = self.f.rest(token, "GET", BOOKS, None);
         assert_eq!(reply.status, 200, "{}", reply.text);
@@ -81,33 +30,6 @@ impl Notes {
         let id = local(&json!(book)).to_owned();
         self.f
             .rest(token, "GET", &format!("{BOOKS}/{id}/notes"), None)
-    }
-
-    fn share(&self, object: &str, with: AccountId, role: &str) -> String {
-        let subject = format!("stube:core:account:{}", with.uuid());
-        let made = self.f.rest(
-            &self.user,
-            "POST",
-            "/api/v1/shares",
-            Some(json!({"object": object, "subject": subject, "role": role})),
-        );
-        assert_eq!(made.status, 201, "{}", made.text);
-        made.body["id"].as_str().unwrap().to_owned()
-    }
-
-    fn trash(&self, id: &str) {
-        let path = format!("/api/files/v1/nodes/{}", local(&json!(id)));
-        assert_eq!(self.f.rest(&self.user, "DELETE", &path, None).status, 204);
-    }
-
-    async fn other(&self) -> (AccountId, String, String) {
-        let account = self.f.new_member().await;
-        self.f.approve_account(account).await;
-        (
-            account,
-            self.f.token_for(account, "user", SCOPES, "/api"),
-            self.f.token_for(account, "agent", SCOPES, "/mcp"),
-        )
     }
 }
 
@@ -128,7 +50,7 @@ fn set(names: &[&str]) -> BTreeSet<String> {
 async fn a_folder_becomes_a_notebook_and_back() {
     let n = Notes::new().await;
     let recipes = n.folder(&n.home, "Recipes");
-    n.file(&recipes, "Bread.md");
+    n.note(&recipes, "Bread.md", "Sunday");
 
     let made = n.mark(&n.user, &recipes);
     assert_eq!(made.status, 201, "{}", made.text);
@@ -146,7 +68,7 @@ async fn a_folder_becomes_a_notebook_and_back() {
     let left = n.f.rest(&n.user, "GET", &children, None);
     assert_eq!(names(&left), set(&["Bread.md"]));
 
-    let note = n.file(&n.home, "Loose.md");
+    let note = n.note(&n.home, "Loose.md", "Sunday");
     assert_eq!(n.mark(&n.user, &note).status, 409);
     assert_eq!(n.mark(&n.user, &n.home).status, 400);
     n.f.stop().await;
@@ -287,7 +209,7 @@ async fn revoked_access_removes_the_notebook() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_link_has_no_notebooks() {
+async fn a_link_has_no_notebooks_and_a_path_from_what_is_shared() {
     let n = Notes::new().await;
     let trips = n.folder(&n.home, "Trips");
     n.mark(&n.user, &trips);
@@ -306,6 +228,23 @@ async fn a_link_has_no_notebooks() {
     let token = redeemed.body["access_token"].as_str().unwrap();
     assert_eq!(n.f.rest(token, "GET", BOOKS, None).status, 403);
     assert_eq!(n.notes(token, &trips).status, 403);
+
+    // Files follows links with this instead: it begins at the folder that is shared.
+    let start = n.note(&trips, "Start.md", "Sunday");
+    let (account, other, _) = n.other().await;
+    n.share(&trips, account, "viewer");
+    let path = format!("/api/files/v1/nodes/{}/path", local(&json!(start)));
+    for guest in [token, &other] {
+        let seen = n.f.rest(guest, "GET", &path, None);
+        assert_eq!(seen.status, 200, "{}", seen.text);
+        let ids: Vec<&Value> = seen.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| &item["id"])
+            .collect();
+        assert_eq!(ids, [&json!(trips), &json!(start)]);
+    }
     n.f.stop().await;
 }
 
@@ -314,9 +253,9 @@ async fn notes_are_listed_with_their_folders() {
     let n = Notes::new().await;
     let book = n.folder(&n.home, "Notes");
     let house = n.folder(&book, "House");
-    let roof = n.file(&house, "Roof.MD");
-    n.file(&book, "Start.markdown");
-    n.file(&book, "Plan.pdf");
+    let roof = n.note(&house, "Roof.MD", "Sunday");
+    n.note(&book, "Start.markdown", "Sunday");
+    n.note(&book, "Plan.pdf", "Sunday");
     assert_eq!(n.notes(&n.user, &book).status, 404, "not a notebook yet");
     n.mark(&n.user, &book);
 
@@ -351,7 +290,7 @@ async fn an_unchanged_list_is_not_sent_again() {
     let n = Notes::new().await;
     let book = n.folder(&n.home, "Notes");
     let house = n.folder(&book, "House");
-    let roof = n.file(&house, "Roof.md");
+    let roof = n.note(&house, "Roof.md", "Sunday");
     n.mark(&n.user, &book);
     let path = format!("{BOOKS}/{}/notes?limit=1", local(&json!(book)));
     let mut etag = String::new();
@@ -364,9 +303,9 @@ async fn an_unchanged_list_is_not_sent_again() {
         reply.status
     };
     assert_eq!((ask(), ask()), (200, 304));
-    n.file(&n.home, "Elsewhere.md");
+    n.note(&n.home, "Elsewhere.md", "Sunday");
     assert_eq!(ask(), 304, "a change outside the notebook");
-    n.file(&house, "Cellar.md");
+    n.note(&house, "Cellar.md", "Sunday");
     assert_eq!((ask(), ask()), (200, 304));
     n.trash(&roof);
     assert_eq!((ask(), ask()), (200, 304));
@@ -379,9 +318,9 @@ async fn dot_folders_are_left_out() {
     let book = n.folder(&n.home, "Notes");
     let settings = n.folder(&book, ".settings");
     let deeper = n.folder(&settings, "themes");
-    n.file(&deeper, "Readme.md");
-    n.file(&book, ".draft.md");
-    n.file(&book, "Start.md");
+    n.note(&deeper, "Readme.md", "Sunday");
+    n.note(&book, ".draft.md", "Sunday");
+    n.note(&book, "Start.md", "Sunday");
     n.mark(&n.user, &book);
     assert_eq!(names(&n.notes(&n.user, &book)), set(&["Start.md"]));
     n.f.stop().await;
@@ -405,14 +344,14 @@ async fn the_list_is_what_each_item_answers() {
     let (deep_account, deep, _) = n.other().await;
     let book = n.folder(&n.home, "Notes");
     let house = n.folder(&book, "House");
-    let roof = n.file(&house, "Roof.md");
-    let start = n.file(&book, "Start.md");
-    let gone = n.file(&book, "Gone.md");
-    let early = n.file(&book, "Gone early.md");
+    let roof = n.note(&house, "Roof.md", "Sunday");
+    let start = n.note(&book, "Start.md", "Sunday");
+    let gone = n.note(&book, "Gone.md", "Sunday");
+    let early = n.note(&book, "Gone early.md", "Sunday");
     let old = n.folder(&book, "Old");
-    let old_note = n.file(&old, "Old note.md");
+    let old_note = n.note(&old, "Old note.md", "Sunday");
     let garden = n.folder(&book, "Garden");
-    let beans = n.file(&garden, "Beans.md");
+    let beans = n.note(&garden, "Beans.md", "Sunday");
     n.mark(&n.user, &book);
     n.mark(&n.user, &garden);
     // Trashed before the share: `view` reaches it, and still nobody is shown it.
@@ -449,7 +388,7 @@ async fn a_notebook_in_a_trashed_folder_is_not_listed() {
     let (account, other, _) = n.other().await;
     let old = n.folder(&n.home, "Old");
     let book = n.folder(&old, "Notes");
-    n.file(&book, "Start.md");
+    n.note(&book, "Start.md", "Sunday");
     n.mark(&n.user, &book);
     n.share(&book, account, "viewer");
     assert_eq!(n.books(&other).len(), 1);
@@ -495,7 +434,7 @@ async fn notebooks_rest_mcp_parity() {
         .clone();
     assert_eq!(call("files_create_notebook", args).structured(), &made);
     let id = made["id"].as_str().unwrap().to_owned();
-    n.file(&id, "Start.md");
+    n.note(&id, "Start.md", "Sunday");
     let trips = n.folder(&n.home, "Trips");
     let marked = call("files_create_notebook", json!({"folder": trips}));
     assert_eq!(marked.structured()["name"], "Trips");

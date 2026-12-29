@@ -14,4 +14,6 @@
 !/server/crates/*/web
 **/node_modules
 **/dist
+# Written by `make api-client`.
+/web/packages/sdk/src/generated
 pnpm-lock.yaml

@@ -22,6 +22,11 @@ mod mcp;
 pub mod mounts;
 pub mod names;
 pub mod nodes;
+pub mod note_index;
+pub mod note_links;
+pub mod note_marks;
+pub mod note_rename;
+pub mod note_tags;
 pub mod notebooks;
 mod notices;
 pub mod page_reader;
@@ -53,7 +58,7 @@ use std::sync::Arc;
 use stube_sdk::events::EventSubscriber;
 use stube_sdk::jobs::{JobKind, RecurringJob};
 use stube_sdk::snapshot::SnapshotSource;
-use stube_sdk::surface::ClientSurface;
+use stube_sdk::surface::{AppEntry, ClientSurface};
 use stube_sdk::{
     BoxFuture, Capability, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError,
     ObjectResolver,
@@ -161,6 +166,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "notebooks",
         sql: include_str!("../migrations/0019_notebooks.sql"),
     },
+    Migration {
+        version: 20,
+        name: "note_marks",
+        sql: include_str!("../migrations/0020_note_marks.sql"),
+    },
 ];
 
 /// The Files module.
@@ -182,7 +192,7 @@ impl Module for Files {
         // server refuses a declared capability it does not provide, and discovery would
         // advertise WebDAV before it is served (files design D1, amended).
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
-            .contract("^1.34")
+            .contract("^1.35")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
@@ -235,7 +245,7 @@ impl Module for Files {
         }
         add_history(contributions)?;
         add_sync_report(contributions)?;
-        add_notebooks(contributions)?;
+        add_notebooks(contributions, &self.context)?;
         for route in uploads::routes() {
             contributions.add(path_ids::describe(route));
         }
@@ -282,7 +292,8 @@ impl Module for Files {
                 .route("/files/mounts")
                 .route("/files/save")
                 .open_with("*/*", "/files/file/{id}")
-                .share_target("*/*", "/files/save"),
+                .share_target("*/*", "/files/save")
+                .app(notes_app()),
         );
         contributions.add(stube_web_embed::bundle!("web/dist"));
         contributions.add(settings::schema());
@@ -337,6 +348,9 @@ impl Module for Files {
                 "list_notebooks" | "create_notebook" | "remove_notebook" | "list_notes" => {
                     notebooks::call(module, ctx, action, args).await
                 }
+                "note_links" => note_links::call(module, ctx, &args).await,
+                "rename_note" => note_rename::call(module, ctx, args).await,
+                "list_note_tags" => note_tags::call(module, ctx, &args).await,
                 "versions" | "restore_version" => versions::call(module, ctx, action, args).await,
                 _ => mcp::call(module, ctx, action, args).await,
             }
@@ -412,7 +426,25 @@ fn add_other_forms(contributions: &mut Contributions, gate: &document_text::Gate
     }
 }
 
-fn add_notebooks(contributions: &mut Contributions) -> Result<(), ModuleError> {
+/// The app that opens notebooks. Its window is in the bundle of Files.
+fn notes_app() -> AppEntry {
+    AppEntry::new("notes", "Notes", "file-text")
+        .route("/notes")
+        .route("/notes/book/{book}")
+        .route("/notes/book/{book}/note/{note}")
+}
+
+fn add_notebooks(
+    contributions: &mut Contributions,
+    context: &jobs::Slot,
+) -> Result<(), ModuleError> {
+    note_index::contribute(contributions, context);
+    contributions.add(path_ids::describe(note_links::spec()));
+    contributions.add(note_links::tool().map_err(|error| ModuleError(error.to_string()))?);
+    contributions.add(path_ids::describe(note_rename::spec()));
+    contributions.add(note_rename::tool().map_err(|error| ModuleError(error.to_string()))?);
+    contributions.add(path_ids::describe(note_tags::spec()));
+    contributions.add(note_tags::tool().map_err(|error| ModuleError(error.to_string()))?);
     for route in notebooks::routes() {
         contributions.add(path_ids::describe(route));
     }
@@ -501,7 +533,7 @@ mod tests {
         let manifest = Files::default().manifest();
 
         assert_eq!(manifest.id, "files");
-        assert_eq!(manifest.contract, "^1.34");
+        assert_eq!(manifest.contract, "^1.35");
         assert!(manifest.default_enabled);
         assert_eq!(manifest.protocols, ["webdav"]);
         assert_eq!(

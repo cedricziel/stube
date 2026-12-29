@@ -27,6 +27,7 @@ http = { workspace = true }
 mime_guess = { workspace = true }
 percent-encoding = { workspace = true }
 prometheus-client.workspace = true
+pulldown-cmark = { workspace = true, default-features = false }
 rustix = { workspace = true, features = ["fs"] }
 serde.workspace = true
 serde_json.workspace = true

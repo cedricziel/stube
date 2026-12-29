@@ -7,7 +7,8 @@ import type { Definition, Nodes, Parents, PhrasingContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
-import { addressOf } from "./address.ts";
+import { type NoteLink, marks } from "./note-marks.ts";
+import { addressOf, decode } from "./address.ts";
 
 /** Parts that only hold other parts, named by their element. */
 export type Holder =
@@ -22,6 +23,12 @@ export type NotePart =
   | { readonly is: "table"; readonly plain?: true; readonly rows: readonly (readonly NoteCell[])[] }
   /** `target` is said behind the words unless they are the address themselves. */
   | { readonly is: "a"; readonly href: string; readonly target: string | null; readonly parts: readonly NotePart[] }
+  /** A link to another note, by its name; `NoteView` says what it leads to. */
+  | { readonly is: "note"; readonly link: NoteLink }
+  /** A `#tag`, without the sign. */
+  | { readonly is: "tag"; readonly tag: string }
+  /** A picture beside the note, by its relative address. */
+  | { readonly is: "picture"; readonly path: string; readonly words: string }
   | { readonly is: "text"; readonly text: string }
   | { readonly is: "code"; readonly text: string }
   | { readonly is: "pre"; readonly text: string }
@@ -91,6 +98,8 @@ function convert(source: string): NotePart[] {
   function picture(node: Nodes, url: string | undefined, alt: string | null | undefined, linked: boolean): NotePart[] {
     const said = alt?.trim() ?? "";
     const words = said === "" ? "Picture" : said;
+    const path = url !== undefined && addressOf(url) === "relative" && decode(url.replace(/[?#].*$/, ""));
+    if (path && !linked) return [{ is: "picture", path, words }];
     return link(node, url, [{ is: "text", text: words }], words, linked);
   }
 
@@ -122,7 +131,14 @@ function convert(source: string): NotePart[] {
             ),
           },
         ];
-      case "text": return [{ is: "text", text: node.value }];
+      case "text":
+        // A link in a link stays text, as above.
+        if (linked) return [{ is: "text", text: node.value }];
+        return marks(node.value, typed(node), source[(node.position?.start.offset ?? 0) - 1] ?? "").map((piece) => {
+          if (++count > MOST_PARTS) throw new TooMuch();
+          if (typeof piece === "string") return { is: "text", text: piece };
+          return "tag" in piece ? { is: "tag", tag: piece.tag } : { is: "note", link: piece };
+        });
       case "inlineCode": return [{ is: "code", text: node.value }];
       case "code": return [{ is: "pre", text: node.value }];
       case "break": return [{ is: "br" }];

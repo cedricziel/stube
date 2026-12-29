@@ -254,8 +254,8 @@ jobs:
           cache: true
       - run: ${{ matrix.run }}
 
-  # Generated artifacts (api-gateway group 17): the document, the utoipa fixture and
-  # stube_api's generated sources must match the code.
+  # Generated artifacts (api-gateway group 17, client-architecture group 5): the document, the
+  # utoipa fixture, stube_api's sources and the web client's types must match the code.
   api:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'api')
@@ -273,6 +273,12 @@ jobs:
           channel: stable
           cache: true
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # `api-check` also generates the web client's types.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
       - run: make api-check
 
   web:

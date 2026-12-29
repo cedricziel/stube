@@ -16,11 +16,13 @@ export interface AppearanceAccess {
   readonly saved: boolean;
 }
 
-/** The shell's account actions; both leave the page once the open windows agree. */
+/** The shell's account actions; they leave the page once the open windows agree. */
 export interface AccountAccess {
   /** Binds the session to household `id` and reloads; throws the problem when it fails. */
   switchTo(id: string): Promise<void>;
   signOut(): Promise<void>;
+  /** Loads Stube again; false when an open window refuses to close. */
+  restart(): Promise<boolean>;
 }
 
 /** The shell adds `appearance` and `account` only to its own Settings windows. */

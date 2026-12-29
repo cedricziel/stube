@@ -1,5 +1,5 @@
 /**
- * The small previews of the pictures and PDFs in view (spec `files-previews`, design D3): at most
+ * The small previews of the pictures, PDFs and videos in view (spec `files-previews`, design D3): at most
  * {@link MOST} are waited for, top of the view first, and a row that leaves is forgotten.
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
@@ -18,6 +18,7 @@ const TRIES = 3;
 const TYPES = new Set([
   ...["jpeg", "png", "webp", "gif", "avif", "heic", "heif"].map((type) => `image/${type}`),
   "application/pdf",
+  ...["mp4", "quicktime", "x-m4v", "3gpp", "webm", "x-matroska"].map((type) => `video/${type}`),
 ]);
 
 /** The problems that say no picture or text can be made. */
@@ -68,9 +69,9 @@ export async function madeByServer(api: ApiAccess, path: string, signal: AbortSi
   }
 }
 
-/** The picture of one open file, or null. */
+/** The large picture of one open file, or null. */
 export async function pictureOf(api: ApiAccess, item: FileNode, signal: AbortSignal): Promise<Blob | null> {
-  return (await madeByServer(api, pathOf(item), signal))?.blob() ?? null;
+  return (await madeByServer(api, `${pathOf(item)}&size=large`, signal))?.blob() ?? null;
 }
 
 const pause = (wait: number, signal: AbortSignal): Promise<void> =>

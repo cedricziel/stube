@@ -33,7 +33,7 @@ use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
 use stube_sdk::search::{Search, SearchError, SearchPage, SearchQuery};
 use stube_sdk::settings::{EffectiveSettings, Settings};
-use stube_sdk::thumbnails::{Thumbnail, Thumbnails};
+use stube_sdk::thumbnails::{Thumbnail, ThumbnailSize, Thumbnails};
 use stube_sdk::{
     AccountId, Authz, BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange,
     ByteStream, Capability, Content, ContentRead, CoreProblem, GlobalId, Grant, HouseholdId,
@@ -1711,7 +1711,7 @@ pub async fn send_raw(
 pub struct FakeThumbnails {
     answer: std::sync::Mutex<Option<Thumbnail>>,
     full: std::sync::atomic::AtomicBool,
-    asked: std::sync::Mutex<Vec<(GlobalId, BlobHash, String)>>,
+    asked: std::sync::Mutex<Vec<(GlobalId, BlobHash, String, ThumbnailSize)>>,
 }
 
 impl FakeThumbnails {
@@ -1726,7 +1726,7 @@ impl FakeThumbnails {
     }
 
     /// The requests so far.
-    pub fn asked(&self) -> Vec<(GlobalId, BlobHash, String)> {
+    pub fn asked(&self) -> Vec<(GlobalId, BlobHash, String, ThumbnailSize)> {
         self.asked.lock().unwrap().clone()
     }
 }
@@ -1734,16 +1734,27 @@ impl FakeThumbnails {
 impl Thumbnails for FakeThumbnails {
     fn request<'a>(
         &'a self,
+        scope: &'a TxScope,
+        owner: &'a GlobalId,
+        hash: &'a BlobHash,
+        media_type: &'a str,
+    ) -> BoxFuture<'a, Result<Thumbnail, BlobError>> {
+        self.request_sized(scope, owner, hash, media_type, ThumbnailSize::Small)
+    }
+
+    fn request_sized<'a>(
+        &'a self,
         _scope: &'a TxScope,
         owner: &'a GlobalId,
         hash: &'a BlobHash,
         media_type: &'a str,
+        size: ThumbnailSize,
     ) -> BoxFuture<'a, Result<Thumbnail, BlobError>> {
         Box::pin(async move {
             self.asked
                 .lock()
                 .unwrap()
-                .push((owner.clone(), *hash, media_type.to_owned()));
+                .push((owner.clone(), *hash, media_type.to_owned(), size));
             if self.full.load(std::sync::atomic::Ordering::Relaxed) {
                 return Err(BlobError::InsufficientStorage {
                     scope: stube_sdk::QuotaScope::Instance,

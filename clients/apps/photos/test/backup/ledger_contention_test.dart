@@ -98,7 +98,11 @@ void main() {
     other.execute('BEGIN EXCLUSIVE');
     releaseAfter(const Duration(milliseconds: 300));
 
-    final status = await ledger.readStatus('dev-1', listLimit: 10);
+    final status = await ledger.readStatus(
+      'dev-1',
+      listLimit: 10,
+      includeVideos: true,
+    );
 
     expect(status.total, 0);
   });

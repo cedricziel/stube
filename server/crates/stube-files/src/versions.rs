@@ -295,7 +295,7 @@ fn parameter(name: &str, location: ParameterIn, description: &str) -> Parameter 
         .build()
 }
 
-fn query(name: &str, schema: Type, description: &str) -> Parameter {
+pub(crate) fn query(name: &str, schema: Type, description: &str) -> Parameter {
     Parameter::builder()
         .name(name)
         .parameter_in(ParameterIn::Query)

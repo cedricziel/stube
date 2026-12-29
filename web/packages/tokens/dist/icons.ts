@@ -27,6 +27,7 @@ export const ICON_NAMES = [
   "household",
   "info",
   "key",
+  "language",
   "link",
   "list",
   "lock",
