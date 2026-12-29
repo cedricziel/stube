@@ -24,6 +24,7 @@
     listNotes,
     unchanged,
   } from "./api.ts";
+  import { inTime } from "../leave.ts";
   import type { NoteLink } from "../note-marks.ts";
   import Books from "./Books.svelte";
   import { Desk, type Draft } from "./desk.ts";
@@ -146,7 +147,7 @@
         if (left !== undefined) panes.set(left, newPane());
         left = undefined;
       }),
-      ctx.window.onBeforeClose(leave),
+      ctx.window.onBeforeClose(() => inTime(ctx, leave())),
     ];
     let timer: ReturnType<typeof setTimeout> | undefined;
     const later = (): void => {

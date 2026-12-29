@@ -5,11 +5,13 @@ slug: notes
 
 # Write and keep notes
 
-Open **Notes** on the web. The first time, you get a notebook called **Notes** that only you can see. Each note is a Markdown file in Files, so your notes keep their versions, turn up in search and stay readable without Stube.
+Open **Notes** on the web or in [Stube Hub](general-modules.md). The first time, you get a notebook called **Notes** that only you can see. Each note is a Markdown file in Files, so your notes keep their versions, turn up in search and stay readable without Stube.
 
 ![A notebook with folders on the left and the note Packing list on the right](images/notes/notebook.png)
 
 On a phone, the list and the note take turns. The arrow at the top brings you back to the list.
+
+<img src="images/notes/hub.png" alt="The note Garden in Hub on a phone, with an arrow back to the list" width="300">
 
 ## Write a note
 
@@ -103,6 +105,12 @@ The pictures use synthetic data and the real window. To render them again, run t
 
 ```sh
 VITE_CAPTURE=../../.shots pnpm exec vitest run --project files-browser notes.test
+```
+
+The picture `hub.png` comes from the page Hub loads. Run `make web` first:
+
+```sh
+GUIDE_SHOTS="$PWD/docs/images" pnpm exec vitest run clients/packages/stube_module/web/e2e/notes.test.ts
 ```
 
 `server/crates/stube-files/web/tests/browser/notes.test.ts` opens the same screens in every run.

@@ -359,6 +359,34 @@ describe("Editing a note", () => {
     expect(garden()?.text).toBe("Beans in June");
   });
 
+  it("a_slow_save_closes_the_window_when_it_is_done", async () => {
+    const server = filled();
+    const real = server.api;
+    let goOn = (): void => undefined;
+    const held = new Promise<void>((done) => (goOn = done));
+    server.api = {
+      ...real,
+      fetch: async (path, init) => {
+        if (init?.method === "PUT") await held;
+        return real.fetch(path, init);
+      },
+    };
+    const { type, close, calls, garden } = await edit(server);
+    type("Beans in June");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    // Hub closes the page itself when nobody answered within five seconds.
+    const answer = close();
+    await vi.advanceTimersByTimeAsync(4000);
+    vi.useRealTimers();
+    expect(await answer).toBe(false);
+    expect(calls.window).not.toContainEqual(["close"]);
+    goOn();
+    await waitFor(() => {
+      expect(calls.window).toContainEqual(["close"]);
+    });
+    expect(garden()?.text).toBe("Beans in June");
+  });
+
   it("reloading_with_unsaved_text_asks_first", async () => {
     const { type } = await edit();
     const asks = (): boolean =>

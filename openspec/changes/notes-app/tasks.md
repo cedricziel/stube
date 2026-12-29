@@ -77,9 +77,9 @@ Requires: notes-app group 6
 
 Requires: notes-app group 4
 
-- [ ] 9.1 Notes as a destination and on Home; prove with `clients/apps/general/test/home_test.dart` `notes_opens_inside_hub`, `without_files_there_is_no_notes` and `an_older_server_shows_no_notes`.
-- [ ] 9.2 The keyboard, Back and the layout on a phone; prove with `clients/packages/stube_module/web/e2e/notes.test.ts` `back_goes_from_the_note_to_the_list`.
-- [ ] 9.3 Update `docs/general-modules.md` with its picture and run `make check-dart-visuals`.
+- [x] 9.1 Notes as a destination and on Home; prove with `clients/apps/general/test/files_tab_test.dart` `notes_opens_inside_hub` and `clients/apps/general/test/home_test.dart` `without_files_there_is_no_notes` and `an_older_server_shows_no_notes`.
+- [x] 9.2 The keyboard, Back and the layout on a phone; prove with `clients/packages/stube_module/web/e2e/notes.test.ts` `back_goes_from_the_note_to_the_list`.
+- [x] 9.3 Update `docs/general-modules.md` with its picture and run `make check-dart-visuals`.
 
 ## 10. Proof
 
