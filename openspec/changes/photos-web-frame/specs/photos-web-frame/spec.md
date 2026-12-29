@@ -34,7 +34,7 @@ The sidebar SHALL end with one line that leads to Phone backups. It SHALL say th
 
 ### Requirement: Narrow window
 
-At 720 px or less there SHALL be no sidebar. The Timeline and Albums tabs SHALL stay, one line SHALL hold the title, Select and Upload, and one scrolling line SHALL hold All, Photos, Videos, Favourites and Archive. Phone backups SHALL be on the Albums tab, after the albums, or before them when a phone needs a look.
+At 720 px or less there SHALL be no sidebar. The Timeline and Albums tabs SHALL stay, one line SHALL hold the title, which names the view (Timeline, Favourites or Archive) and not the app again, Select and Upload. All, Photos, Videos, Favourites and Archive SHALL each be whole: on one line at 390 px, and on a further line where they do not fit. Phone backups SHALL be on the Albums tab, after the albums, or before them when a phone needs a look.
 
 #### Scenario: Phone width
 
