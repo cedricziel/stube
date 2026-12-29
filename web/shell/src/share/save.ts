@@ -2,7 +2,9 @@
  * `ctx.objects.save` of a link's page (design D27): the browser downloads the file or folder
  * itself, from a form that posts the link's token, so the page holds none of it.
  */
-import { ProblemError, type SaveResult } from "@stube/sdk";
+import { type ApiAccess, ProblemError, type SaveResult } from "@stube/sdk";
+import { createApiClient } from "@stube/sdk/client";
+import type { paths } from "@stube/sdk/openapi";
 
 const OBJECT = /^stube:files:(file|folder):([0-9a-f-]{36})$/;
 /** A second press within this time is the same wish as the first. */
@@ -32,23 +34,21 @@ function submit(action: string, token: string): void {
   form.remove();
 }
 
-/** `ask` requests an API path with the link's token; `token` is the one to post. */
+/** `api` sends the link's token; `token` is the one to post. */
 export function linkSave(
-  ask: (path: string) => Promise<Response>,
+  api: Pick<ApiAccess, "fetch">,
   token: () => Promise<string>,
 ): (object: string) => Promise<SaveResult> {
+  const client = createApiClient<paths>(api);
   const started = new Set<string>();
 
   async function send(kind: string, id: string): Promise<void> {
     // The form shows nothing when it is refused, so ask first what the page can say.
-    const answer = await ask(`/api/files/v1/nodes/${id}`);
-    if (!answer.ok)
-      throw (
-        (await ProblemError.fromResponse(answer)) ??
-        new ProblemError({}, answer)
-      );
-    const node = (await answer.json()) as { available?: boolean };
-    if (node.available === false) throw gone();
+    const { data: node } = await client.GET("/api/files/v1/nodes/{id}", {
+      params: { path: { id } },
+    });
+    if (!node.available) throw gone();
+    // eslint-disable-next-line stube/generated-client -- a form posts here, so the browser saves the bytes
     submit(`/api/files/v1/${kind}s/${id}/link-download`, await token());
   }
 

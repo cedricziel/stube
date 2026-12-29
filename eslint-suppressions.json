@@ -73,45 +73,5 @@
     "stube/generated-client": {
       "count": 2
     }
-  },
-  "server/crates/stube-photos/web/src/library-destination.ts": {
-    "stube/generated-client": {
-      "count": 3
-    }
-  },
-  "server/crates/stube-photos/web/src/library-import.ts": {
-    "stube/generated-client": {
-      "count": 3
-    }
-  },
-  "server/crates/stube-photos/web/src/library-stored.ts": {
-    "stube/generated-client": {
-      "count": 2
-    }
-  },
-  "server/crates/stube-photos/web/src/upload-destination.ts": {
-    "stube/generated-client": {
-      "count": 4
-    }
-  },
-  "server/crates/stube-photos/web/src/upload-queue.ts": {
-    "stube/generated-client": {
-      "count": 2
-    }
-  },
-  "web/packages/upload/src/resumable.ts": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "web/shell/src/context/api.ts": {
-    "stube/generated-client": {
-      "count": 3
-    }
-  },
-  "web/shell/src/share/save.ts": {
-    "stube/generated-client": {
-      "count": 2
-    }
   }
 }
