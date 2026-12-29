@@ -656,7 +656,8 @@ struct LockedNode {
 #[derive(Debug)]
 pub(crate) struct MoveRows(BTreeMap<Uuid, LockedNode>);
 
-/// Lock both paths from root to leaf, breaking ties between branches by UUID.
+/// Locks both paths in the order of [`crate::tree`]: folders from the root down, breaking ties
+/// between branches by UUID, then a file.
 pub(crate) async fn lock_move(
     tx: &mut HouseholdTx,
     source: Uuid,
@@ -756,10 +757,10 @@ async fn move_lock_order(
                 .iter()
                 .rev()
                 .enumerate()
-                .map(|(depth, node)| (depth, node.id)),
+                .map(|(depth, node)| (node.kind == Kind::File, depth, node.id)),
         );
     }
-    Ok(Some(order.into_iter().map(|(_, id)| id).collect()))
+    Ok(Some(order.into_iter().map(|(.., id)| id).collect()))
 }
 
 /// Checks the destination `parent` of `source` and returns its space.
