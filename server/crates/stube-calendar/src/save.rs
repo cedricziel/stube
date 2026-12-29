@@ -276,7 +276,7 @@ impl ObjectResolver for Resolver {
             .await
             .map_err(database_error)?;
             tx.commit().await?;
-            let kind = if added { ADDED.name } else { "calendar" };
+            let kind = if added { ADDED.name() } else { "calendar" };
             rows.into_iter()
                 .map(|(id, title, newest)| {
                     let id = GlobalId::from_parts("calendar", kind, id)

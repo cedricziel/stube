@@ -1,7 +1,6 @@
 //! Adding a calendar, and giving it another name or colour.
 use crate::{
     Place, Store,
-    added::LIMIT,
     api::{components, inline, json_body, operation, parameter, respond},
     calendars::{ADDED, CalendarColour, CalendarInfo, CalendarKind, schemas, short},
     edit::input,
@@ -20,6 +19,7 @@ use serde_json::{Value, json};
 use stube_sdk::{
     CoreProblem, IdempotencyCompletion, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec,
     StoredResponse,
+    collections::added::LIMIT,
     http::HouseholdPrincipal,
     mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec},
     openapi::{

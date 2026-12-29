@@ -341,7 +341,7 @@ impl EventHandler for Lost {
             let object = event.data["object"].as_str();
             let object = object.and_then(|id| id.parse::<GlobalId>().ok());
             let calendar = match object {
-                Some(id) if id.module() == ADDED.module && id.type_name() == ADDED.name => {
+                Some(id) if id.module() == "calendar" && id.type_name() == ADDED.name() => {
                     Some(id.uuid())
                 }
                 // A share of something else.

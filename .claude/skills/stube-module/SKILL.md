@@ -209,6 +209,10 @@ notes `left_at` from the membership events, and its daily job deletes the collec
 asks `private_of` for the collection of its account.
 Test with an owner, an admin, a guest, a former member and another household, as in
 `stube/tests/calendar_private.rs`.
+For collections that people add themselves, each with a name, use `collections::added::Added`
+(module contract 1.42) beside it, as Calendar does. It makes, changes, deletes and restores
+them, keeps the limit for each person and follows who leaves. The module decides about names,
+refuses guests before `create`, and passes columns of its own, such as a colour, as `Columns`.
 To make the items of a collection searchable, name the collection types with
 `SearchSource::audience` (module contract 1.28) and the collection of each document with
 `IndexDocument::audience`. An item without one is a mistake and an error, so index the items

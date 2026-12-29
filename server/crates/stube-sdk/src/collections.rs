@@ -31,6 +31,8 @@ use std::{
 };
 use uuid::Uuid;
 
+pub mod added;
+
 /// What a module calls its collections.
 #[derive(Debug, Clone, Copy)]
 pub struct Collections {
@@ -60,6 +62,18 @@ enum Actor<'a> {
     Module(&'a TxScope),
 }
 
+/// Stops the build for a table name that would need quotes.
+const fn plain(table: &str) {
+    let letters = table.as_bytes();
+    assert!(!letters.is_empty(), "a table has a name");
+    let mut at = 0;
+    while at < letters.len() {
+        let plain = letters[at].is_ascii_lowercase() || letters[at] == b'_';
+        assert!(plain, "a table name has only lower-case letters and _");
+        at += 1;
+    }
+}
+
 fn home(tx: &HouseholdTx) -> ObjectRef {
     ObjectRef::new("core/household", tx.household().uuid())
 }
@@ -72,14 +86,7 @@ impl Collections {
     /// When `table` is not a plain lower-case name. In a constant, that stops the build.
     #[must_use]
     pub const fn new(module: &'static str, name: &'static str, table: &'static str) -> Self {
-        let letters = table.as_bytes();
-        assert!(!letters.is_empty(), "a table has a name");
-        let mut at = 0;
-        while at < letters.len() {
-            let plain = letters[at].is_ascii_lowercase() || letters[at] == b'_';
-            assert!(plain, "a table name has only lower-case letters and _");
-            at += 1;
-        }
+        plain(table);
         Self {
             module,
             name,
