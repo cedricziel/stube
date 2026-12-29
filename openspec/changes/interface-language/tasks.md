@@ -39,7 +39,7 @@ desktop has it. A person finds their way around the desktop in German.
 - [x] 3.3 Start with `translated_name_is_published`. Add the names to `NavEntry` and its TypeScript type, and German names to each module. The Dart type follows in 4.1, where the apps can use it. Update the `stube-module` skill.
 - [x] 3.4a Give the general screens of Settings a catalogue in English, with `no-literal-text` turned on for them. Nothing a person sees changes.
 - [x] 3.4b The same for app passwords, tokens and connecting a phone.
-- [ ] 3.4c The same for Security.
+- [x] 3.4c The same for Security.
 - [ ] 3.4 Start with "shows a known and an unknown problem in German". Translate Settings, Search and Admin.
 
 ## 4. Connect the apps in German

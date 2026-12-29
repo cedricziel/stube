@@ -3,12 +3,15 @@
   import Passkeys from "./Passkeys.svelte";
   import Password from "./Password.svelte";
   import RecoveryCodes from "./RecoveryCodes.svelte";
+  import { texts } from "../../texts/index.ts";
+
+  const t = texts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 </script>
 
-<h2 class="type-title">Security</h2>
-<p class="intro type-body">What proves that it is you when you sign in.</p>
+<h2 class="type-title">{t.settings.sections.security}</h2>
+<p class="intro type-body">{t.security.intro}</p>
 <div class="sections">
   <Passkeys {ctx} />
   <Password {ctx} />
