@@ -551,6 +551,12 @@ Found while building this change:
   calendar of the whole household. Restoring takes shares away too, because the core checks
   a share before it has the lock.
 - Decision 10: the export asks for each calendar when it reads it.
+- Decision 5: `can_change` follows the scopes of the token too, so nobody is offered what
+  the server refuses. A token that may not read finds only the calendars that its person can
+  change, and learns nothing about the others. `people` leaves out the caller, and is there
+  only while `seen_by` is `people`.
+- Decision 9: the refusal of a phone's save names the privilege that is missing: `bind` for
+  a new event, `write-content` for a change and `unbind` for a deletion.
 - Tasks: groups 8 to 11 are built in another order, see there. The type gets its share roles
   last, so that no state of `main` has sharing without what makes it safe.
 

@@ -15,10 +15,10 @@ the fifth and sixth are merged together. Until then the core refuses every share
 tests write the access themselves.
 
 1. 11.1 and 8.4: a shared calendar outlives its owner, and the export of a guest.
-2. 8.1 without the roles, 10.1, and the audience in 9.3: see or change.
+2. 8.1, 10.1, and the audience in 9.3: see or change.
 3. 8.2: the end of a share, deletion and restore.
 4. 8.3: the tools of the core.
-5. The roles of 8.1, group 9 and 11.4: the panel, the screens and the guide.
+5. 8.5, group 9 and 11.4: the panel, the screens and the guide.
 6. 11.2, 11.3 and 11.5: take over, and the export of the household.
 
 ## 1. Add a calendar
@@ -93,10 +93,11 @@ About 490 lines. A person sees how full a day is.
 About 550 lines, in two pull requests if it grows: 8.4 comes first. A person can let a chosen member or the household see or change a calendar.
 The screens follow in group 9.
 
-- [ ] 8.1 Start with `chosen_member_sees_and_others_do_not`, `whole_household_without_guests`, `editor_cannot_share_or_rename`, `viewer_cannot_change_an_event`, `private_and_household_cannot_be_shared` and `share_moves_the_epoch`. Add the share roles, `seen_by`, owner and people in the list, and 403 for a write to a "can see" calendar.
+- [x] 8.1 Start with `chosen_member_sees_and_others_do_not`, `whole_household_without_guests`, `editor_cannot_share_or_rename`, `viewer_cannot_change_an_event` and `private_and_household_cannot_be_shared`. Add `seen_by`, `can_change`, owner and people to the list, and 403 for a write to a "can see" calendar. The questions and the import go by who sees the calendar.
 - [ ] 8.2 Start with `ended_share_answers_like_an_unknown_calendar`, over REST, MCP and CalDAV in one test, `deleted_calendar_loses_its_shares`, `ended_share_refuses_a_stored_answer` and `share_during_a_deletion_ends_with_it`, with both orders forced by the locks and not by time. Deletion and restore take the household lock first.
-- [ ] 8.3 Start with `calendar_share_parity`, `calendar_share_needs_calendar_write`, `share_question_names_the_person_or_household`, which fails when the number of events, the events marked private or the people who join later are missing or stand after a name, `share_question_without_a_count_says_all_its_events`, `share_question_shows_an_instruction_as_a_name` `files_share_question_is_unchanged`, byte for byte for a file and a folder, and `module_without_an_answer_is_asked_as_before`. Let the four core tools accept an added calendar and the household. Amend the sharing spec of `authorization`.
+- [ ] 8.3 Start with `calendar_share_parity`, `calendar_share_needs_calendar_write`, `share_question_names_the_person_or_household`, which fails when the number of events, the events marked private or the people who join later are missing or stand after a name, `share_question_without_a_count_says_all_its_events`, `share_question_shows_an_instruction_as_a_name`, `files_share_question_is_unchanged`, byte for byte for a file and a folder, and `module_without_an_answer_is_asked_as_before`. Let the four core tools accept an added calendar and the household. Amend the sharing spec of `authorization`.
 - [x] 8.4 Start with `guest_export_leaves_out_a_shared_calendar`: the owner becomes a guest, an editor adds an event, and the account export holds neither the events nor the name, also when it was asked for before. As a member again the owner gets it. Decide when the job reads.
+- [ ] 8.5 Start with `share_moves_the_epoch`. Add the share roles to the type, in the fifth step above. `editor_cannot_share_or_rename` then expects 403 for a share too.
 
 ## 9. Share a calendar on web and in Hub
 
@@ -111,7 +112,7 @@ About 450 lines. A person shares without an assistant and knows who gains what.
 
 About 220 lines. A chosen person has the calendar on the phone and cannot damage it.
 
-- [ ] 10.1 Start with `can_see_calendar_is_read_only_on_the_phone`, `can_change_calendar_lists_its_privileges` and `ended_share_leaves_the_phones_list`. Answer refused writes with `need-privileges`. Add the case to `sync-collection` when group 17 of `member-calendars` is there.
+- [x] 10.1 Start with `can_see_calendar_is_read_only_on_the_phone`, `can_change_calendar_lists_its_privileges` and `ended_share_leaves_the_phones_list`. Answer refused writes with `need-privileges`. Add the case to `sync-collection` when group 17 of `member-calendars` is there.
 
 ## 11. Shared calendars without their owner
 

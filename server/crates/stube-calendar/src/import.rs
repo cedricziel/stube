@@ -2,7 +2,7 @@
 use crate::{
     Place, Store,
     api::{components, inline, invalid, operation, parameter},
-    calendars::CalendarKind,
+    calendars::CalendarSeenBy,
     database_error, range,
 };
 use axum::{
@@ -100,7 +100,7 @@ struct Choices {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 enum CalendarImportReason {
-    /// Marked private or confidential, and the calendar is the shared one.
+    /// Marked private or confidential, and other people see the calendar.
     Private,
     /// A task.
     Task,
@@ -234,7 +234,7 @@ async fn open(
 ) -> Result<(Store, Place), Problem> {
     let store = Store::open(ctx, principal, true).await?;
     store.readable()?;
-    let place = store.named(calendar)?;
+    let place = store.named(calendar)?.editable()?;
     Ok((store, place))
 }
 
@@ -254,7 +254,8 @@ async fn import(
     let (mut store, place) = open(ctx, principal, calendar).await?;
     let private = file.events().iter().filter(|event| event.is_private());
     let private = private.count();
-    let public_only = place.kind() == CalendarKind::Shared && !choices.include_private;
+    let (seen_by, _) = store.seen_by(ctx, place).await?;
+    let public_only = seen_by != CalendarSeenBy::You && !choices.include_private;
     if !choices.dry_run {
         store.lock(place).await?;
     }
@@ -539,7 +540,7 @@ async fn receive(
     // connection to the database waits for it.
     let store = Store::open(&ctx, &p, true).await?;
     store.readable()?;
-    let calendar = store.numbered(id)?.global();
+    let calendar = store.numbered(id)?.editable()?.global();
     store.commit().await?;
     let Query(choices) =
         choices.map_err(|error| Problem::validation([FieldError::new("", error.body_text())]))?;
@@ -634,11 +635,11 @@ pub(crate) async fn question(
     if choices.dry_run {
         said.push("only a preview".to_owned());
     }
-    // Nobody else sees what is in their own calendar.
+    // It shares nothing in a calendar that nobody else sees.
     if choices.include_private
         && place
             .as_ref()
-            .is_none_or(|(kind, _)| *kind == CalendarKind::Shared)
+            .is_none_or(|(seen_by, _)| *seen_by != CalendarSeenBy::You)
     {
         said.push(counted("shares private events", |report| report.private));
     }
@@ -662,12 +663,14 @@ async fn target(
     ctx: &ModuleCtx,
     principal: &Principal,
     args: &Value,
-) -> Option<(CalendarKind, String)> {
-    let store = Store::open(ctx, principal, true).await.ok()?;
+) -> Option<(CalendarSeenBy, String)> {
+    let mut store = Store::open(ctx, principal, true).await.ok()?;
     let place = store.named(args["calendar"].as_str()?).ok()?;
-    let words = store.words(place);
+    let place = place.editable().ok()?;
+    let (seen_by, _) = store.seen_by(ctx, place).await.ok()?;
+    let words = store.words(ctx, place).await.ok()?;
     store.commit().await.ok()?;
-    Some((place.kind(), words))
+    Some((seen_by, words))
 }
 
 async fn preview(
@@ -725,7 +728,7 @@ pub(crate) fn route(slots: &Slots) -> RouteSpec {
         ),
         (
             "include_private",
-            "Also imports events marked private or confidential into the shared calendar",
+            "Also imports events marked private or confidential into a calendar that other people see",
         ),
     ] {
         let mut choice = parameter(name, ParameterIn::Query, Required::False);
@@ -758,7 +761,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "ical":{"type":"string","description":"The whole text of the .ics file"},
         "dry_run":{"type":"boolean","description":"True to only report what would happen"},
         "replace":{"type":"boolean","description":"Replace events that are already there and say something else. They stay as they are when left out"},
-        "include_private":{"type":"boolean","description":"Also import events marked private or confidential into the shared calendar, where every member of the household except guests sees them. Only when the person asked for it"}
+        "include_private":{"type":"boolean","description":"Also import events marked private or confidential into a calendar that other people see, such as the shared one. Only when the person asked for it"}
     },"required":["calendar","ical","dry_run"],"additionalProperties":false}))
     .output_schema(inline("CalendarImportReport", &schemas()))
     // Titles of what is left out come from the file.

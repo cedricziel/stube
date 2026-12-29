@@ -1526,6 +1526,10 @@
       "CalendarInfo": {
         "description": "A calendar that the caller can read.",
         "properties": {
+          "can_change": {
+            "description": "Whether the caller can change its events, with the scopes that they have here.",
+            "type": "boolean"
+          },
           "colour": {
             "$ref": "#/components/schemas/CalendarColour"
           },
@@ -1544,12 +1548,32 @@
           "name": {
             "type": "string"
           },
+          "owner": {
+            "description": "Only for one that a person added: the account whose it is. Missing once that is gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "people": {
+            "description": "The other accounts that see it. Only when `seen_by` is `people`, and only for a caller\nwho can change it, because they publish there.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "restorable_until": {
             "description": "Only for a deleted calendar: until when it can be restored (RFC 3339).",
             "type": [
               "string",
               "null"
             ]
+          },
+          "seen_by": {
+            "$ref": "#/components/schemas/CalendarSeenBy"
           }
         },
         "required": [
@@ -1557,7 +1581,9 @@
           "kind",
           "name",
           "colour",
-          "events"
+          "events",
+          "can_change",
+          "seen_by"
         ],
         "type": "object"
       },
@@ -1824,6 +1850,15 @@
           "event"
         ],
         "type": "object"
+      },
+      "CalendarSeenBy": {
+        "description": "Who sees a calendar now.",
+        "enum": [
+          "you",
+          "household",
+          "people"
+        ],
+        "type": "string"
       },
       "CalendarWeekday": {
         "description": "A day of the week.",
@@ -7701,7 +7736,7 @@
             }
           },
           {
-            "description": "Also imports events marked private or confidential into the shared calendar",
+            "description": "Also imports events marked private or confidential into a calendar that other people see",
             "in": "query",
             "name": "include_private",
             "required": false,

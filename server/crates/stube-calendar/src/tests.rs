@@ -1086,7 +1086,7 @@ async fn query_without_the_calendar_shows_too_little() {
         404
     );
     let listed = store.places().collect::<Vec<_>>();
-    assert_eq!(store.described(&listed).await.unwrap().len(), 2);
+    assert_eq!(store.described(&ctx, &listed).await.unwrap().len(), 2);
     drop(store);
 
     // Everyone else, with every query as it is.
@@ -1493,5 +1493,34 @@ fn phones_get_the_colours_of_the_screens() {
         let token = &tokens["color"][format!("swatch-{}", colour.name())];
         let edge = format!("#{:06x}", colour.edge());
         assert_eq!(token["$value"]["hex"], edge, "{}", colour.name());
+    }
+}
+
+/// While a file travels, a person who could change the calendar can lose that or all of it.
+#[tokio::test]
+async fn long_request_asks_again_what_the_caller_may_do() {
+    let (db, ctx) = setup().await;
+    let home = Households::new(db.db().clone()).create("A").await.unwrap();
+    let anna = joined(&db, home.id, Role::Member).await;
+    let ben = joined(&db, home.id, Role::Member).await;
+    let mut store = Store::open(&ctx, &anna, true).await.unwrap();
+    let club = crate::ADDED.create(&ctx, &mut store.tx, &anna, "Club", &[("colour", "red")]);
+    let club = club.await.unwrap().id;
+    store.commit().await.unwrap();
+    let scope = TxScope::for_job(home.id, "test");
+    for (role, status) in [("editor", None), ("viewer", Some(403)), ("", Some(404))] {
+        let mut tx = db.db().instance_tx().await.unwrap();
+        sqlx::query("DELETE FROM core.authz_tuples WHERE relation IN ('viewer','editor')")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        if !role.is_empty() {
+            let_in(&ctx, &scope, club, role, &ben).await;
+        }
+        let mut store = Store::open(&ctx, &ben, true).await.unwrap();
+        let place = crate::Place::new(club, crate::calendars::CalendarKind::Added, true);
+        let still = store.still(&ctx, &ben, place, "edit").await;
+        assert_eq!(still.err().map(|problem| problem.status().as_u16()), status);
     }
 }

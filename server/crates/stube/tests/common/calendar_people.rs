@@ -72,6 +72,37 @@ impl Person {
     pub(crate) fn text(&self, f: &Fixture, id: &str) -> Reply {
         self.rest(f, "GET", &format!("/events/{id}"), "", &Value::Null)
     }
+
+    /// What the assistant asks before a call, which must have an idempotency key.
+    pub(crate) fn asks(&self, f: &Fixture, name: &str, input: &Value) -> Reply {
+        let name = format!("calendar_{name}");
+        f.mcp_call_as(&self.callers.1, &name, input, &json!({"elicitation": {}}))
+    }
+
+    pub(crate) fn answered(&self, f: &Fixture, name: &str, input: &Value, answer: &Value) -> Reply {
+        let asked = self.asks(f, name, input);
+        let state = &asked.body["result"]["requestState"];
+        if state.is_null() {
+            return asked;
+        }
+        let params = json!({"arguments": input, "requestState": state,
+                            "inputResponses": {"confirm": answer}});
+        let name = format!("calendar_{name}");
+        f.mcp_call_params(&self.callers.1, &name, params, &json!({"elicitation": {}}))
+    }
+
+    /// A call with a yes to its question.
+    pub(crate) fn confirmed(&self, f: &Fixture, name: &str, input: &Value) -> Reply {
+        let mut input = input.clone();
+        if input["idempotency_key"].is_null() {
+            input["idempotency_key"] = Uuid::now_v7().to_string().into();
+        }
+        self.answered(f, name, &input, &yes())
+    }
+}
+
+pub(crate) fn yes() -> Value {
+    json!({"action": "accept", "content": {"confirm": true}})
 }
 
 pub(crate) fn event(calendar: &str, title: &str) -> Value {
@@ -172,4 +203,29 @@ pub(crate) async fn reaches(f: &Fixture, query: &'static str, wanted: i64) {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     assert_eq!(count(f, query).await, wanted, "{query}");
+}
+
+/// Lets one person, or everyone except guests, see or change an added calendar, as a share
+/// does.
+pub(crate) async fn let_in(f: &Fixture, calendar: &str, role: &str, who: Option<&Person>) {
+    let (kind, id, relation) = match who {
+        Some(person) => ("core/account", person.account.uuid(), None),
+        None => ("core/household", f.home.uuid(), Some("edit")),
+    };
+    let pool = f.admin_pool().await;
+    sqlx::query(
+        "INSERT INTO core.authz_tuples (id,household_id,object_type,object_id,relation,
+             subject_type,subject_id,subject_relation,created_at)
+         VALUES (gen_random_uuid(),$1,'calendar/added',$2::uuid,$3,$4,$5,$6,now())",
+    )
+    .bind(f.home.uuid())
+    .bind(calendar.rsplit(':').next())
+    .bind(role)
+    .bind(kind)
+    .bind(id)
+    .bind(relation)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
 }
