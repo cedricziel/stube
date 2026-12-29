@@ -318,6 +318,30 @@ test("says who would see an event that moves to a shared calendar", async () => 
   );
 });
 
+test.each([
+  {
+    to: "Club",
+    says: "You and 1 other person will see this. People who see it only in Household no longer see it. Copies on their phones go away at the next refresh.",
+  },
+  {
+    to: "Trips",
+    says: "Everyone in your household except guests will see this. People who can change it in Household may only see it there.",
+  },
+])("says what the others lose on a move to $to", async ({ to, says }) => {
+  const fake = new Fake();
+  fake.calendars.push(
+    place(club, "added", "Club", "red", {
+      seen_by: "people",
+      people: ["stube:core:account:b"],
+    }),
+    place(id, "added", "Trips", "pink", { seen_by: "household" }),
+  );
+  const { view } = await openEvent(calendar, fake);
+  await fireEvent.click(view.getByRole("button", { name: "Move to …" }));
+  await fireEvent.click(view.getByRole("menuitem", { name: to }));
+  expect((await view.findByRole("dialog")).textContent).toContain(says);
+});
+
 test("does not offer a calendar that they can only see", async () => {
   const { fake, view, form } = await openForm(
     withClub([
