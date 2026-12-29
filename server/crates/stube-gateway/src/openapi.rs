@@ -220,6 +220,11 @@ fn core_components() -> Value {
                     "search": {
                         "type": "object",
                         "properties": {
+                            "languages": {
+                                "type": "array",
+                                "items": { "type": "string" },
+                                "description": "The languages a household can choose for its search.",
+                            },
                             "source_types": {
                                 "type": "array",
                                 "description": "The `<module>/<type>` kinds registered by instance-enabled modules as search sources; the same for every caller, so per-household enablement stays on the household modules route. Absent means unsupported.",
