@@ -25,6 +25,9 @@ class _Server extends NativeServer {
   /// Older servers send no `deletable` and offer no corrections.
   bool modern = true;
 
+  /// Whether the lists say who sees them, with a private one among them.
+  bool kinds = false;
+
   /// Applies writes and drops their replies.
   bool lose = false;
 
@@ -95,6 +98,10 @@ class _Server extends NativeServer {
     if (row == null) {
       return null;
     }
+    if (path.last == 'move') {
+      rows.remove(row);
+      return {...row, 'id': 'new'};
+    }
     if (method == 'DELETE') {
       if (path.first != 'lists') {
         return _deletion(rows, (other) => other == row);
@@ -160,6 +167,16 @@ class _Server extends NativeServer {
                 if (modern)
                   'deletable':
                       list['legacy'] == null && list['kind'] != 'private',
+                if (kinds) 'kind': 'shared',
+              },
+            if (kinds)
+              {
+                'id': 'own',
+                'name': 'Private',
+                'legacy': null,
+                'revision': 1,
+                'deletable': false,
+                'kind': 'private',
               },
           ],
           'shopping' => home ? items : <_Row>[],
@@ -489,6 +506,92 @@ void main() {
     await tap(t, 'Save');
     expect(find.text('Tasks unavailable'), findsOneWidget);
     expect(find.text('Recycling'), findsNothing);
+  });
+
+  group('move', () {
+    setUp(() => server.kinds = true);
+    const lost = 'Only you will see it. It disappears for the others.';
+    Future<void> moveTo(WidgetTester t, String task, String list) async {
+      await edit(t, task);
+      await tap(t, 'Move to …');
+      await press(t, find.widgetWithText(ListTile, list));
+    }
+
+    testWidgets('asks when others gain or lose sight', (t) async {
+      await open(t);
+      await moveTo(t, 'Mlik', 'Private');
+      expect(find.text('Move “Mlik” to Private?'), findsOneWidget);
+      expect(find.text(lost), findsOneWidget);
+      await press(t, find.widgetWithText(TextButton, 'Cancel').last);
+      expect(server.writes, isEmpty);
+      await tap(t, 'Move to …');
+      await press(t, find.widgetWithText(ListTile, 'Private'));
+      await tap(t, 'Move to Private');
+      expect(find.text('Moved “Mlik” to Private.'), findsOneWidget);
+      expect(find.text('Mlik'), findsNothing);
+      expect(server.writes, ['POST shopping/milk/move']);
+      expect(server.bodies.single, {'list_id': 'own', 'revision': 1});
+    });
+
+    testWidgets('asks nothing between household lists', (t) async {
+      await open(t);
+      await moveTo(t, 'Bins', 'Trip');
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Moved “Bins” to Trip.'), findsOneWidget);
+      expect(server.writes, ['POST chores/bins/move']);
+    });
+
+    testWidgets('says that a weekly task becomes mine', (t) async {
+      await open(t);
+      await moveTo(t, 'Bins', 'Private');
+      expect(find.text('$lost It becomes your task.'), findsOneWidget);
+      await press(t, find.widgetWithText(TextButton, 'Cancel').last);
+      await tap(t, 'Cancel');
+      // Nobody has it, so it goes to the one who moves it in any list.
+      server.members = ['Alex'];
+      await tap(t, 'Refresh');
+      await moveTo(t, 'Bins', 'Trip');
+      expect(find.text('It becomes your task.'), findsOneWidget);
+    });
+
+    testWidgets('moves a task from its menu', (t) async {
+      await open(t);
+      await rightClick(t, find.text('Mlik'));
+      expect(offered(t), ['Done', 'Edit', 'Move to …', 'Delete']);
+      await choose(t, 'Move to …');
+      await press(t, find.widgetWithText(ListTile, 'Trip'));
+      expect(find.text('Moved “Mlik” to Trip.'), findsOneWidget);
+      expect(server.writes, ['POST shopping/milk/move']);
+    });
+
+    testWidgets('retries the same move', (t) async {
+      await open(t);
+      server.lose = true;
+      await moveTo(t, 'Mlik', 'Trip');
+      server.lose = false;
+      await tap(t, 'Retry');
+      expect(find.text('Moved “Mlik” to Trip.'), findsOneWidget);
+      expect(server.writes, ['POST shopping/milk/move']);
+    });
+
+    testWidgets('moves only what is saved', (t) async {
+      await open(t);
+      await edit(t, 'Mlik');
+      await name(t, 'Milk');
+      await tap(t, 'Move to …');
+      expect(
+        find.text('Save your changes before you move it.'),
+        findsOneWidget,
+      );
+      expect(find.byType(StubeSheet), findsNothing);
+    });
+
+    testWidgets('older server moves nothing', (t) async {
+      server.kinds = false;
+      await open(t);
+      await edit(t, 'Mlik');
+      expect(find.text('Move to …'), findsNothing);
+    });
   });
 
   testWidgets('delete, undo and clear', (t) async {

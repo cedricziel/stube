@@ -405,6 +405,17 @@ void main() {
 
     // Opt-in, for docs/household-tasks.md. The guide has the command.
     final shots = Platform.environment['GUIDE_SHOTS'];
+    Future<void> save(WidgetTester t, String name) async {
+      final screen = t.renderObject<RenderRepaintBoundary>(find.byKey(_screen));
+      await t.runAsync(() async {
+        final image = await screen.toImage(pixelRatio: 2);
+        final png = await image.toByteData(format: ui.ImageByteFormat.png);
+        await File('$shots/tasks/$name')
+            .writeAsBytes(png!.buffer.asUint8List());
+        image.dispose();
+      });
+    }
+
     testWidgets('household-tasks.md: the lists in Hub', (t) async {
       await t.runAsync(loadBundledFont);
       await open(t);
@@ -412,14 +423,21 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byType(DropdownButton<String>).first);
       await t.pumpAndSettle();
-      final screen = t.renderObject<RenderRepaintBoundary>(find.byKey(_screen));
-      await t.runAsync(() async {
-        final image = await screen.toImage(pixelRatio: 2);
-        final png = await image.toByteData(format: ui.ImageByteFormat.png);
-        await File('$shots/tasks/hub-lists.png')
-            .writeAsBytes(png!.buffer.asUint8List());
-        image.dispose();
-      });
+      await save(t, 'hub-lists.png');
+    }, skip: shots == null);
+
+    testWidgets('household-tasks.md: moving a task in Hub', (t) async {
+      await t.runAsync(loadBundledFont);
+      await open(t);
+      t.view.physicalSize = const Size(390, 560);
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.byTooltip('Edit Milk'));
+      await t.tap(find.byTooltip('Edit Milk'));
+      await t.pumpAndSettle();
+      await tap(t, 'Move to …');
+      await t.tap(find.widgetWithText(ListTile, 'Private'));
+      await t.pumpAndSettle();
+      await save(t, 'hub-move.png');
     }, skip: shots == null);
 
     testWidgets('says who sees a new task', (t) async {
