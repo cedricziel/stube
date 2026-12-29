@@ -148,6 +148,13 @@ the path without a gate, which has nobody to ask, `Always` is refused. An app th
 gets `urn:stube:problem:mcp:confirmation-required`, nothing is stored, and the text does not
 send the person to a choice that would not help.
 
+A yes counts only for what its question said. The host seals with the question whether the
+module required it. When the module requires one by the time of the yes and did not before, for
+example because the calendar was shared meanwhile, the host asks again, and a call that waited
+for its answer is refused with 409. Between the last check and the call itself a moment is left.
+The host and the module use separate transactions, so a share in exactly that moment is not
+seen.
+
 **Why in the core.** It serves a concern of every module: consent for effects on other people.
 An assistant acts for one person, and whether a call reaches others depends on its arguments.
 Calendar is the only user at first, so the answer has two values and no more.

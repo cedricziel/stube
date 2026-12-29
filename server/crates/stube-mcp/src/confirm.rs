@@ -18,7 +18,7 @@ use rmcp::service::RequestContext;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use stube_db::{Db, DbError, ModuleTxSource};
-use stube_sdk::mcp::{Exposure, ToolSpec};
+use stube_sdk::mcp::{CallConfirmation, Exposure, ToolSpec};
 use stube_sdk::principal::Scopes;
 use stube_sdk::scope::{TxScope, TxSource as _};
 use stube_sdk::sealer::Sealer;
@@ -179,6 +179,23 @@ struct State {
     tool: String,
     args: [u8; 32],
     exp: u64,
+    /// The module required the question for this call, so it said what it reaches. One from
+    /// before this was known counts as if it had not.
+    #[serde(default)]
+    always: bool,
+}
+
+impl State {
+    /// Whether an answer to this question is one to the question that `call` needs at `now`.
+    fn is_for(&self, call: &Self, now: u64) -> bool {
+        let same = Self {
+            nonce: self.nonce,
+            exp: self.exp,
+            always: self.always,
+            ..call.clone()
+        };
+        self.exp > now && (self.always || !call.always) && *self == same
+    }
 }
 
 /// Whose calls wait: one person's client in one household.
@@ -347,14 +364,34 @@ pub fn needs_confirmation(tool: &ToolSpec) -> bool {
     tool.always_confirm || deletes(tool) || exposes(tool)
 }
 
+/// Whether the module of `tool` requires the person's agreement for this call, which no
+/// standing approval covers. Only a tool that says so on the consent costs the question, and
+/// without a `target` to ask, the answer is yes.
+pub(crate) async fn always_asks(
+    tool: &ToolSpec,
+    owner: &str,
+    args: &Value,
+    target: Option<Target<'_>>,
+) -> bool {
+    if tool.may_always_confirm.is_none() {
+        return false;
+    }
+    let Some(Target { dispatch, ctx }) = target else {
+        return true;
+    };
+    dispatch.confirmation(owner, &tool.action, ctx, args).await != CallConfirmation::AsTool
+}
+
 /// The refusal for a client that cannot ask, in words the person can act on. A guest is
-/// not offered the choice on the consent, so the refusal does not send them there.
+/// not offered the choice on the consent, and it does not cover a call that `always` asks, so
+/// the refusal does not send them there.
 #[must_use]
-pub fn required(tool: &ToolSpec, role: Option<Role>) -> Problem {
+pub fn required(tool: &ToolSpec, role: Option<Role>, always: bool) -> Problem {
     let next = if exposes(tool) {
         "This tool can send data outside your household, so it needs an app that can ask."
             .to_owned()
-    } else if tool.always_confirm
+    } else if always
+        || tool.always_confirm
         || role == Some(Role::Guest)
         || matches!(
             tool.action.as_str(),
@@ -679,7 +716,10 @@ impl Confirm {
         now: SystemTime,
     ) -> Result<Decision, Problem> {
         let tool = request.tool;
-        if !needs_confirmation(tool) {
+        // A stored result asks nobody again, but still needs the approval.
+        let target = request.target.filter(|_| !request.replayed);
+        let always = always_asks(tool, request.owner, request.args, target).await;
+        if !always && !needs_confirmation(tool) {
             return Ok(Decision::Run);
         }
         let internal = || Problem::core(CoreProblem::Internal);
@@ -708,7 +748,8 @@ impl Confirm {
             .is_some_and(|role| role != Role::Guest);
         // A core grant alone cannot authorize an unattended change in a
         // linked module. Its identity is only known inside the transaction.
-        if !tool.always_confirm
+        if !always
+            && !tool.always_confirm
             && !exposes(tool)
             && !crate::core_tools::always_confirm(request.name)
             && approval.unattended_writes
@@ -722,6 +763,7 @@ impl Confirm {
             return Ok(Decision::Refuse(required(
                 tool,
                 caller.principal.membership_role(),
+                always,
             )));
         }
         if let Asking::Waiting(context) = caller.asking {
@@ -736,7 +778,7 @@ impl Confirm {
                 return Ok(Decision::Refuse(declined(tool)));
             }
             return self
-                .still_admitted(context, request, caller.principal)
+                .still_admitted(context, request, caller.principal, always)
                 .await;
         }
         let now = now
@@ -751,15 +793,10 @@ impl Confirm {
             tool: request.name.to_owned(),
             args: request.args_hmac,
             exp: now + STATE_TTL.as_secs(),
+            always,
         };
         if let Some(asked) = caller.state.and_then(|state| self.open(household, state))
-            && asked.exp > now
-            && asked
-                == (State {
-                    nonce: asked.nonce,
-                    exp: asked.exp,
-                    ..fresh.clone()
-                })
+            && asked.is_for(&fresh, now)
         {
             match answer(caller.responses) {
                 Some(false) => return Ok(Decision::Refuse(declined(tool))),
@@ -869,6 +906,7 @@ impl Confirm {
         context: &RequestContext<RoleServer>,
         request: Request<'_>,
         before: &Principal,
+        asked_always: bool,
     ) -> Result<Decision, Problem> {
         let recheck = context
             .extensions
@@ -896,10 +934,24 @@ impl Confirm {
             return Err(Problem::core(CoreProblem::Internal));
         };
         match self.approvals.lookup(household, account, client).await? {
-            Some(approval) if covers(&approval, request) => Ok(Decision::Run),
-            Some(_) => Ok(Decision::Unapproved),
-            None => Err(Problem::core(CoreProblem::Unauthenticated)),
+            Some(approval) if covers(&approval, request) => {}
+            Some(_) => return Ok(Decision::Unapproved),
+            None => return Err(Problem::core(CoreProblem::Unauthenticated)),
         }
+        // The question did not say what the module has a person confirm by now.
+        let Request {
+            tool, owner, args, ..
+        } = request;
+        if !asked_always && always_asks(tool, owner, args, request.target).await {
+            return Ok(Decision::Refuse(
+                Problem::core(CoreProblem::Conflict).with_detail(format!(
+                    "\"{}\" did not run, because it would do more by now than the question \
+                     said. Try again.",
+                    tool.title
+                )),
+            ));
+        }
+        Ok(Decision::Run)
     }
 
     /// Gives a confirmation back after the tool refused the call and changed nothing, so
