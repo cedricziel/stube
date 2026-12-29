@@ -295,7 +295,7 @@ class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
     if (summary == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
-    final label = _words(context, summary);
+    final label = backupSummaryWords(context, summary, widget.now());
     final (ink, soft, icon) = switch (summary.kind) {
       BackupPillKind.backedUp || BackupPillKind.backingUp => (
         Color(tokens.colors.success),
@@ -412,20 +412,24 @@ class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
         2 * tokens.space3;
     return others + pill <= MediaQuery.sizeOf(context).width;
   }
-
-  String _words(BuildContext context, BackupSummary summary) =>
-      switch (summary.kind) {
-        BackupPillKind.notSetUp => 'Set up backup',
-        BackupPillKind.unknown => 'Backup',
-        BackupPillKind.unreadable => 'Backup problem',
-        BackupPillKind.backingUp =>
-          summary.count > 0 ? 'Backing up ${summary.count}' : 'Backing up',
-        BackupPillKind.needsYou => 'Backup needs you',
-        BackupPillKind.failed => '${summary.count} failed',
-        BackupPillKind.check => 'Check backup',
-        BackupPillKind.overdue => 'Backup overdue',
-        BackupPillKind.waiting => '${summary.count} to back up',
-        BackupPillKind.backedUp =>
-          'Backed up ${whenWords(context, summary.at!, widget.now())}',
-      };
 }
+
+/// How the backup stands in words, as the pill and Settings say it.
+String backupSummaryWords(
+  BuildContext context,
+  BackupSummary summary,
+  DateTime now,
+) => switch (summary.kind) {
+  BackupPillKind.notSetUp => 'Set up backup',
+  BackupPillKind.unknown => 'Backup',
+  BackupPillKind.unreadable => 'Backup problem',
+  BackupPillKind.backingUp =>
+    summary.count > 0 ? 'Backing up ${summary.count}' : 'Backing up',
+  BackupPillKind.needsYou => 'Backup needs you',
+  BackupPillKind.failed => '${summary.count} failed',
+  BackupPillKind.check => 'Check backup',
+  BackupPillKind.overdue => 'Backup overdue',
+  BackupPillKind.waiting => '${summary.count} to back up',
+  BackupPillKind.backedUp =>
+    'Backed up ${whenWords(context, summary.at!, now)}',
+};

@@ -229,7 +229,11 @@ void main() {
 
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Bea on $_secondServer'));
+    await tester.tap(
+      find.byKey(
+        const ValueKey<String>('photos-account:Bea on $_secondServer'),
+      ),
+    );
     await settle(tester, done: () => store.kept!.active == scopeOf(bea));
     await elapse(tester);
 
@@ -253,7 +257,7 @@ void main() {
 
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+    await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
     await settle(tester, done: () => store.kept!.accounts.length == 1);

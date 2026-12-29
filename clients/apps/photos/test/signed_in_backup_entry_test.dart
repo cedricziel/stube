@@ -63,10 +63,10 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  final picker = find.byKey(const ValueKey<String>('photos-account-picker'));
+  final picker = find.byKey(const ValueKey<String>('photos-settings'));
   Finder backup() => find.descendant(
     of: picker,
-    matching: find.widgetWithText(TextButton, 'Backup'),
+    matching: find.widgetWithText(ListTile, 'Photo backup'),
   );
 
   group('from the account menu', () {

@@ -67,7 +67,7 @@ void main() {
     ),
   );
 
-  final entryInPicker = find.widgetWithText(TextButton, 'Imports');
+  final entryInPicker = find.widgetWithText(ListTile, 'Shared photos');
   final entryInDetails = find.text('Shared photos');
 
   Future<void> openPicker(WidgetTester tester) async {

@@ -643,3 +643,7 @@ Requires: photos-album-leave-household group 1
 ## 60. Photos app: no item waits without a reason (amendment A41, scope `app-photos`)
 
 - [x] 60.1 Give up a silent read of any item, name an item the phone says nothing about, forget an unsent one that left the library, fill the albums while an item waits, and say what to do. Failing tests `a_read_that_does_not_end_waits_and_holds_nothing_up`, `one_the_phone_says_nothing_about_is_named_as_waiting`, `one_gone_before_it_was_sent_no_longer_waits`, `an_item_that_waits_does_not_keep_others_out_of_albums`. Update the guide.
+
+## 61. Photos app: a Settings page behind the avatar (scope `app-photos`)
+
+- [x] 61.1 Replace the account sheet with a Settings page that keeps every entry of the sheet. Failing tests in `clients/apps/photos/test/photos_settings_page_test.dart`, for example `it_says_who_is_signed_in_and_where` and `back_from_backup_returns_to_settings`.

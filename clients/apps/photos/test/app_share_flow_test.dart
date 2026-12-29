@@ -1208,7 +1208,11 @@ void main() {
     Future<void> switchToBea(WidgetTester tester) async {
       await tester.tap(find.byTooltip('Account'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Bea on $_secondServer'));
+      await tester.tap(
+        find.byKey(
+          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+        ),
+      );
       await until(
         tester,
         () => find.text('Library for Bea').evaluate().isNotEmpty,
@@ -1522,7 +1526,11 @@ void main() {
         await start(tester, armed: setup());
         await tester.tap(find.byTooltip('Account'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Bea on $_secondServer'));
+        await tester.tap(
+          find.byKey(
+            const ValueKey<String>('photos-account:Bea on $_secondServer'),
+          ),
+        );
         await until(
           tester,
           () => find.text('Library for Bea').evaluate().isNotEmpty,
@@ -1544,7 +1552,11 @@ void main() {
     Future<void> switchToBea(WidgetTester tester) async {
       await tester.tap(find.byTooltip('Account'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Bea on $_secondServer'));
+      await tester.tap(
+        find.byKey(
+          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+        ),
+      );
       await until(
         tester,
         () => find.text('Library for Bea').evaluate().isNotEmpty,
@@ -2109,8 +2121,10 @@ void main() {
         await tester.pumpAndSettle();
         await until(
           tester,
-          () =>
-              find.widgetWithText(TextButton, 'Imports').evaluate().isNotEmpty,
+          () => find
+              .widgetWithText(ListTile, 'Shared photos')
+              .evaluate()
+              .isNotEmpty,
           'the Imports entry',
         );
 
@@ -2252,7 +2266,11 @@ void main() {
           // The person moves to the other account while a retry is pending.
           await tester.tap(find.byTooltip('Account'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Bea on $_secondServer'));
+          await tester.tap(
+            find.byKey(
+              const ValueKey<String>('photos-account:Bea on $_secondServer'),
+            ),
+          );
           await until(
             tester,
             () => find.text('Library for Bea').evaluate().isNotEmpty,
@@ -2289,7 +2307,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    final importsEntry = find.widgetWithText(TextButton, 'Imports');
+    final importsEntry = find.widgetWithText(ListTile, 'Shared photos');
 
     Future<void> goBack(WidgetTester tester) async {
       await tester.pageBack();
@@ -2305,7 +2323,11 @@ void main() {
 
     Future<void> switchToBea(WidgetTester tester) async {
       await openMenu(tester);
-      await tester.tap(find.text('Bea on $_secondServer'));
+      await tester.tap(
+        find.byKey(
+          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+        ),
+      );
       await until(
         tester,
         () => find.text('Library for Bea').evaluate().isNotEmpty,

@@ -6,6 +6,25 @@ Defines the Photos app's onboarding and the photo library experience in the `stu
 
 ## ADDED Requirements
 
+### Requirement: Photos has a Settings page
+
+The avatar SHALL open a full "Settings" page: name and server name, then Backup (Photo backup with its state in one line, Shared photos, Remove unfinished imports), Account (a "Switch to" row per other saved account), About (Licences, Server, Version) and Sign out last on its own. A row or group with nothing to offer SHALL be left out. Back from a page a row opened SHALL return to Settings.
+
+#### Scenario: Settings with one account
+
+- **WHEN** a person with one saved account and nothing shared opens Settings
+- **THEN** there is no Account group, no Shared photos row and no Remove unfinished imports row
+
+#### Scenario: Version
+
+- **WHEN** the app can read its own version
+- **THEN** Version shows the app's version and build number and the server's version, and otherwise the row is left out
+
+#### Scenario: Cancel sign-out
+
+- **WHEN** a person chooses Sign out and then Cancel
+- **THEN** they are on Settings and still signed in
+
 ### Requirement: Onboarding sets up sign-in and backup
 
 On first launch the Photos app SHALL guide the person through adding a server, signing in, granting photo library access, confirming the device name, and choosing the backup policy and start date, and SHALL let them skip backup setup and still browse the library.

@@ -281,8 +281,13 @@ void main() {
 
       await tester.tap(find.byTooltip('Account'));
       await tester.pumpAndSettle();
-      expect(find.text('Bea on $_secondServer'), findsOneWidget);
-      await tester.tap(find.text('Cancel'));
+      expect(
+        find.byKey(
+          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       expect(indexReads, 1, reason: 'account-picker rebuilds are not returns');
 
@@ -1706,7 +1711,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Account'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Bea on $_secondServer'));
+      await tester.tap(
+        find.byKey(
+          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+        ),
+      );
       await settle(
         tester,
         done: () =>
@@ -1788,7 +1797,11 @@ void main() {
 
       await tester.tap(find.byTooltip('Account'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Bea on $_secondServer'));
+      await tester.tap(
+        find.byKey(
+          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+        ),
+      );
       await settle(
         tester,
         done: () =>
@@ -1874,7 +1887,11 @@ void main() {
       await tester.tap(find.byTooltip('Account'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.text('Bea on $_secondServer'));
+      await tester.tap(
+        find.byKey(
+          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+        ),
+      );
       await settle(
         tester,
         done: () =>
@@ -1982,7 +1999,11 @@ void main() {
       await tester.tap(find.byTooltip('Account'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.text('Bea on $_secondServer'));
+      await tester.tap(
+        find.byKey(
+          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+        ),
+      );
       for (var i = 0; i < 80 && oldLibrary.mounted; i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 25)),
@@ -2257,8 +2278,13 @@ void main() {
 
       await tester.tap(find.byTooltip('Account'));
       await tester.pumpAndSettle();
-      expect(find.text('Bea on $_secondServer'), findsOneWidget);
-      await tester.tap(find.text('Cancel'));
+      expect(
+        find.byKey(
+          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
       expect(
         tester
@@ -2275,7 +2301,11 @@ void main() {
 
       await tester.tap(find.byTooltip('Account'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Bea on $_secondServer'));
+      await tester.tap(
+        find.byKey(
+          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+        ),
+      );
       await settle(
         tester,
         done: () => find.text('Library for Bea').evaluate().isNotEmpty,
@@ -2326,13 +2356,14 @@ void main() {
 
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+    await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
     await tester.pumpAndSettle();
     expect(find.text('Sign out of Stube Photos?'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
     await settle(
       tester,
-      done: () => find.text('Library for Alex').evaluate().isEmpty,
+      done: () =>
+          find.text('Library for Alex', skipOffstage: false).evaluate().isEmpty,
     );
 
     expect(find.byTooltip('Account'), findsNothing);
@@ -2355,7 +2386,7 @@ void main() {
 
       await tester.tap(find.byTooltip('Account'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+      await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
       await tester.pumpAndSettle();
 
       expect(
@@ -2387,7 +2418,11 @@ void main() {
 
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Bea on $_secondServer'));
+    await tester.tap(
+      find.byKey(
+        const ValueKey<String>('photos-account:Bea on $_secondServer'),
+      ),
+    );
     await settle(
       tester,
       done: () => find
@@ -2447,8 +2482,10 @@ void main() {
       await tester.tap(find.byTooltip('Account'));
       await tester.pumpAndSettle();
       final choice = tester.widget<ListTile>(
-        find.ancestor(
-          of: find.text('Bea on $_secondServer'),
+        find.descendant(
+          of: find.byKey(
+            const ValueKey<String>('photos-account:Bea on $_secondServer'),
+          ),
           matching: find.byType(ListTile),
         ),
       );
@@ -2471,7 +2508,12 @@ void main() {
       );
 
       expect(appSessions.signOutCalls, 1);
-      expect(find.text('Bea on $_secondServer'), findsNothing);
+      expect(
+        find.byKey(
+          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+        ),
+        findsNothing,
+      );
       expect(find.textContaining('Signed out'), findsOneWidget);
       staleChoice();
       await tester.pumpAndSettle();
@@ -2524,7 +2566,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(
         find.descendant(
-          of: find.byKey(const ValueKey<String>('photos-account-picker')),
+          of: find.byKey(const ValueKey<String>('photos-settings')),
           matching: find.text('Sign out'),
         ),
       );
@@ -2624,7 +2666,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(observer.pushes, routesBeforeStaleLaunch);
       expect(
-        find.byKey(const ValueKey<String>('photos-account-picker')),
+        find.byKey(const ValueKey<String>('photos-settings')),
         findsNothing,
       );
 
@@ -2647,13 +2689,15 @@ void main() {
       expect(observer.pushes, pickerRouteCount);
       expect(find.text('Sign out of Stube Photos?'), findsNothing);
       expect(
-        find.byKey(const ValueKey<String>('photos-account-picker')),
+        find.byKey(const ValueKey<String>('photos-settings')),
         findsOneWidget,
       );
       final pickerChoice = tester
           .widget<ListTile>(
-            find.ancestor(
-              of: find.text('Bea on $_secondServer'),
+            find.descendant(
+              of: find.byKey(
+                const ValueKey<String>('photos-account:Bea on $_secondServer'),
+              ),
               matching: find.byType(ListTile),
             ),
           )
@@ -2680,12 +2724,12 @@ void main() {
       await tester.tap(find.byType(IconButton));
       await tester.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey<String>('photos-account-picker')),
+        find.byKey(const ValueKey<String>('photos-settings')),
         findsOneWidget,
       );
       final stalePickerSignOut = tester
-          .widget<TextButton>(find.widgetWithText(TextButton, 'Sign out'))
-          .onPressed!;
+          .widget<ListTile>(find.widgetWithText(ListTile, 'Sign out'))
+          .onTap!;
       final signOutNavigator = tester.state<NavigatorState>(
         find.byType(Navigator),
       );
