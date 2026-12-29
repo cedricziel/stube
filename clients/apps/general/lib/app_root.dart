@@ -21,6 +21,7 @@ import 'shared_link.dart';
 import 'sharing/share_upload.dart' show UploadFile;
 import 'sharing/shared_files.dart';
 import 'sharing/shared_uploads_host.dart';
+import 'texts/hub_texts.dart';
 import 'watch_shopping.dart';
 import 'web_session_cleanup.dart';
 
@@ -72,15 +73,11 @@ class _SignedIn extends _Page {
   final AccountSession session;
 }
 
-const _welcome = (
-  title: 'Stube Hub',
-  line: "Your family's files and apps, kept on your own server at home.",
-);
-
 class _Services {
-  const _Services(this.registry, this.sessions);
+  const _Services(this.registry, this.sessions, this.directories);
   final ServerRegistry registry;
   final AccountSessions sessions;
+  final AccountDirectories directories;
 }
 
 /// General's start: opens the app's folder, restores its accounts and shows the page that fits
@@ -173,6 +170,9 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   StreamSubscription<void>? _arrivals;
   StreamSubscription<void>? _fileArrivals;
 
+  /// What the pages say while nobody is signed in.
+  HubTexts get _says => HubTexts.signedOutOf(context);
+
   late final WebSessionCleanup _webSession = WebSessionCleanup(
     widget.webviewCookies,
   );
@@ -261,6 +261,15 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
     if (Platform.isIOS && page is! _SignedIn) watchSignedOut();
     _choice++;
+    StubeLanguageHost.maybeOf(context)?.follow(
+      page is _SignedIn
+          ? AccountLanguage(
+              page.session,
+              directories: _services!.directories,
+              httpClient: widget.httpClient,
+            )
+          : null,
+    );
     setState(() => _page = page);
   }
 
@@ -275,11 +284,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       final folder = storage.accounts;
       if (folder is! AccountFolderGranted) {
         if (mounted && run == _run) {
-          _show(
-            const _TryAgain(
-              "Stube Hub can't keep your sign-in out of this device's backups, so it can't save it here. Nothing was stored.",
-            ),
-          );
+          _show(_TryAgain(_says.notPrivate));
         }
         return;
       }
@@ -293,11 +298,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _show(_route(result, services.registry));
     } on Object {
       if (mounted && run == _run) {
-        _show(
-          const _TryAgain(
-            "Stube Hub couldn't start. Nothing was changed. Try again.",
-          ),
-        );
+        _show(_TryAgain(_says.notStarted));
       }
     }
   }
@@ -316,6 +317,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         hooks: _webSession.hooks,
         httpClient: widget.httpClient,
       ),
+      AccountDirectories(base),
     );
   }
 
@@ -323,9 +325,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// opens in a fixed order: canonical origin, then account key.
   _Page _route(RestoreResult result, ServerRegistry registry) {
     if (result.storage != RestoreStorage.ok) {
-      return const _TryAgain(
-        "Stube Hub couldn't read the accounts saved on this phone right now. Nothing was changed. Try again.",
-      );
+      return _TryAgain(_says.accountsUnreadable);
     }
     final live = [...result.sessions]
       ..sort((a, b) {
@@ -338,14 +338,12 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       });
     if (live.isNotEmpty) return _SignedIn(live.first);
     if (result.unavailable.isNotEmpty) {
-      return const _TryAgain(
-        "An account on this phone can't be used right now. Nothing was removed. Try again.",
-      );
+      return _TryAgain(_says.accountUnavailable);
     }
     for (final gone in result.signedOut) {
       final server = _serverOf(gone, registry);
       if (server != null) {
-        return _SignIn(server, notice: 'Sign in again to continue.');
+        return _SignIn(server, notice: _says.signInAgain);
       }
     }
     final saved = registry.servers;
@@ -387,20 +385,27 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   );
 
   @override
-  Widget build(BuildContext context) {
-    final page = _page;
+  Widget build(BuildContext context) => switch (_page) {
+    // The pages of a signed-in person are in English until they are translated.
+    final _SignedIn page => _shell(page.session),
+    final page => StubeTranslated(
+      child: Builder(builder: (context) => _beforeSignIn(context, page)),
+    ),
+  };
+
+  Widget _beforeSignIn(BuildContext context, _Page page) {
     return switch (page) {
-      _Opening() => const Scaffold(body: StubeLoading()),
+      _Opening() => Scaffold(body: StubeLoading(label: _says.loading)),
       _TryAgain(:final message) => Scaffold(
         body: StubeActionPage(
           body: StubeMessageBlock.error(message: message),
           actions: <Widget>[
-            FilledButton(onPressed: _start, child: const Text('Try again')),
+            FilledButton(onPressed: _start, child: Text(_says.tryAgain)),
           ],
         ),
       ),
       _Connect(:final back, :final firstLaunch) => ServerConnectScreen(
-        welcome: firstLaunch ? _welcome : null,
+        welcome: firstLaunch ? (title: 'Stube Hub', line: _says.welcome) : null,
         openLink: widget.openInBrowser,
         showSavedServers: true,
         onGuestUpload: switch (Theme.of(context).platform) {
@@ -420,52 +425,50 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _SignIn(:final server, :final notice) => Scaffold(
         body: _panel(
           server,
-          'Sign in to ${canonicalOrigin(server.origin)}',
+          StubeTexts.of(context).signInTo('${canonicalOrigin(server.origin)}'),
           notice,
           () => _show(_Connect(back: server)),
         ),
       ),
-      _SignedIn(:final session) => ModuleShell(
-        nativeModules: hubModulesFor(
-          _services!.registry,
-          saveDialog: widget.saveDialog,
-        ),
-        key: ValueKey(session.record.accountKey),
-        session: session,
-        sessions: _services!.sessions,
-        discovery: () => DiscoveryAvailability(registry: _services!.registry),
-        notifications:
-            (session, {required isCurrent, required onAuthenticationFailure}) =>
-                NotificationsClient(
-                  session: session,
-                  httpClient: widget.httpClient,
-                  isCurrent: isCurrent,
-                  onAuthenticationFailure: onAuthenticationFailure,
-                ),
-        httpClient: widget.httpClient,
-        webSession: _webSession,
-        openInBrowser: widget.openInBrowser,
-        loadHostPage: widget.loadHostPage,
-        incomingLinks: widget.incomingLinks,
-        sharedLinks: _inbox,
-        stepUp: _services!.sessions.stepUp(
-          session,
-          app: _stepUpOAuthApp,
-          browser: widget.browser,
-        ),
-        sharedFiles: _filesInbox,
-        sharedUploads: widget.sharedUploads,
-        shareUpload: widget.shareUpload,
-        saveDialog: widget.saveDialog,
-        onSignInAgain: () => _show(
-          _SignIn(
-            session.server,
-            notice: 'Sign in again to let Stube Hub read your apps.',
-          ),
-        ),
-        onSignedOut: (server, notice) =>
-            _show(_SignIn(server, notice: _webSession.withNotice(notice))),
-      ),
+      _SignedIn(:final session) => _shell(session),
     };
   }
+
+  Widget _shell(AccountSession session) => ModuleShell(
+    nativeModules: hubModulesFor(
+      _services!.registry,
+      saveDialog: widget.saveDialog,
+    ),
+    key: ValueKey(session.record.accountKey),
+    session: session,
+    sessions: _services!.sessions,
+    discovery: () => DiscoveryAvailability(registry: _services!.registry),
+    notifications:
+        (session, {required isCurrent, required onAuthenticationFailure}) =>
+            NotificationsClient(
+              session: session,
+              httpClient: widget.httpClient,
+              isCurrent: isCurrent,
+              onAuthenticationFailure: onAuthenticationFailure,
+            ),
+    httpClient: widget.httpClient,
+    webSession: _webSession,
+    openInBrowser: widget.openInBrowser,
+    loadHostPage: widget.loadHostPage,
+    incomingLinks: widget.incomingLinks,
+    sharedLinks: _inbox,
+    stepUp: _services!.sessions.stepUp(
+      session,
+      app: _stepUpOAuthApp,
+      browser: widget.browser,
+    ),
+    sharedFiles: _filesInbox,
+    sharedUploads: widget.sharedUploads,
+    shareUpload: widget.shareUpload,
+    saveDialog: widget.saveDialog,
+    onSignInAgain: () =>
+        _show(_SignIn(session.server, notice: _says.signInAgainForApps)),
+    onSignedOut: (server, notice) =>
+        _show(_SignIn(server, notice: _webSession.withNotice(notice, _says))),
+  );
 }

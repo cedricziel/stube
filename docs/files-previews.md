@@ -95,7 +95,7 @@ If you may edit the note, its page is where you write. Click or tap anywhere in 
 
 If someone else changes other lines of the note while you write, Files puts both changes together. If you both changed the same place, their text stays, and yours goes on in a separate file beside it. If you can add no file there, as with a note shared with you on its own, your text stays on the page and **Save a copy in my Home** puts it in the folder **Notes** in your Home.
 
-If a save does not go through, your text stays on the page and Files says why. Without a connection it tries again by itself. Files asks before you leave the note without your text.
+If a save does not go through, your text stays on the page and Files says why. Without a connection, or without enough storage space, it tries again by itself. **Save note** tries again at once. Files asks before you leave the note without your text.
 
 ![The question Leave without saving? on a phone: there is not enough storage space, with the buttons Keep editing and Leave without saving](images/files/note-leave.png)
 

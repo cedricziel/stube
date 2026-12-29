@@ -218,6 +218,111 @@ describe("Saving while writing", () => {
     });
   });
 
+  it("without_space_writing_on_tries_again", async () => {
+    const server = filled();
+    const { sent, goOn } = slow(server);
+    const { area, garden, ui, said } = await edit(server);
+    server.fail = (method) =>
+      method === "PUT"
+        ? problem(507, "urn:stube:problem:insufficient-storage", "Full")
+        : undefined;
+    write(area, "Beans in June");
+    await pass(PAUSE_MS + 200);
+    goOn();
+    const alert = await ui.findByRole("alert");
+    expect(alert.textContent).toContain("There isn't enough storage space.");
+
+    await pass(1000);
+    write(area, "Beans in June and July");
+    await pass(PAUSE_MS + 200);
+    expect(sent).toHaveLength(2);
+    // What was said stands until the server answers, so it neither blinks nor is read out again.
+    expect(ui.getByRole("alert")).toBe(alert);
+    goOn();
+    await pass(200);
+    expect(ui.getByRole("alert")).toBe(alert);
+    expect(said()?.textContent.trim()).toBe("Not saved");
+
+    server.fail = undefined;
+    write(area, "Beans in June, July and August");
+    await pass(PAUSE_MS + 200);
+    goOn();
+    await vi.waitFor(() => {
+      expect(garden()).toMatchObject({
+        text: "Beans in June, July and August",
+        version: 2,
+      });
+      expect(said()?.textContent.trim()).toBe("Saved");
+    });
+    expect(said()?.getAttribute("aria-live")).toBe("polite");
+    expect(ui.queryByRole("alert")).toBeNull();
+    expect(textOf(area)).toBe("Beans in June, July and August");
+  });
+
+  it("space_that_is_free_later_is_found_without_writing", async () => {
+    const { area, server, garden, ui } = await edit();
+    const asked: number[] = [];
+    server.fail = (method) => {
+      if (method !== "PUT") return undefined;
+      asked.push(Date.now());
+      return problem(507, "urn:stube:problem:insufficient-storage", "Full");
+    };
+    write(area, "Beans in June");
+    for (let n = 0; n < 260; n++) await pass(500);
+    expect(
+      asked
+        .slice(1, 6)
+        .map((at, n) => Math.round((at - (asked[n] ?? 0)) / 1000)),
+    ).toEqual([5, 10, 20, 30, 30]);
+    const tries = asked.length;
+    // The person need not wait for that.
+    fireEvent.click(ui.getByRole("button", { name: "Save note" }));
+    await vi.waitFor(() => {
+      expect(asked).toHaveLength(tries + 1);
+    });
+    await ui.findByRole("alert");
+
+    server.fail = undefined;
+    await pass(LONGEST_MS + 1000);
+    await vi.waitFor(() => {
+      expect(garden()).toMatchObject({ text: "Beans in June", version: 2 });
+    });
+    expect(ui.queryByRole("alert")).toBeNull();
+  });
+
+  it("without_space_for_a_separate_file_there_is_one_in_the_end", async () => {
+    const { area, server, garden, ui } = await edit();
+    server.files.set(GARDEN, {
+      name: "Garden.md",
+      parent: BOOK,
+      text: "Theirs",
+      version: 2,
+    });
+    const others = () =>
+      [...server.files].filter(([id]) => id !== GARDEN).map(([, one]) => one);
+    const before = others().length;
+    let refused = 0;
+    server.fail = (method, path) => {
+      if (method !== "POST" || !path.endsWith("/files")) return undefined;
+      refused += 1;
+      return problem(507, "urn:stube:problem:insufficient-storage", "Full");
+    };
+    write(area, "Mine");
+    for (let n = 0; n < 80; n++) await pass(500);
+    expect(refused).toBeGreaterThan(2);
+    expect(others()).toHaveLength(before);
+    expect(garden()?.text).toBe("Theirs");
+    expect(textOf(area)).toBe("Mine");
+
+    server.fail = undefined;
+    await pass(LONGEST_MS + 1000);
+    expect(await ui.findByText("Garden (1)", { selector: ".file" })).toBeTruthy();
+    await pass(LONGEST_MS * 2);
+    expect(others()).toHaveLength(before + 1);
+    expect(others().at(-1)).toMatchObject({ name: "Garden (1).md", text: "Mine" });
+    expect(garden()?.text).toBe("Theirs");
+  });
+
   it("both_texts_are_kept_when_somebody_else_wrote", async () => {
     const { area, server, garden, ui } = await edit();
     server.files.set(GARDEN, {

@@ -148,7 +148,7 @@ change does not name SHALL keep its bytes, apart from `DTSTAMP`, `LAST-MODIFIED`
 #### Scenario: Read the fields
 
 - **WHEN** a member reads an event through `GET /events/{id}` or `calendar_get_event`, with or without `recurrence_id`
-- **THEN** both return the same fields that `PATCH` takes, whether the event has a reminder, and the stored text
+- **THEN** both return the same fields that `PATCH` takes, its reminders and whether it has one, and the stored text
 - **AND** a repeat that the fields cannot say is `custom`, and an event whose fields cannot be read has none
 
 #### Scenario: Move one day
@@ -179,7 +179,7 @@ change does not name SHALL keep its bytes, apart from `DTSTAMP`, `LAST-MODIFIED`
 - **THEN** the question first names the calendar and who sees it, as "Private, seen only by you" or "Household, seen by all but guests", then the date, and the title last
 - **AND** text that cannot be read leaves "A new event" after the calendar
 - **AND** a calendar that the caller cannot change, an unknown one and none all show as "Unknown calendar"
-- **AND** `calendar_create_event` runs without a question, and its answer names the calendar
+- **AND** `calendar_create_event` runs without a question, unless it sets a reminder that rings for others, and its answer names the calendar
 
 #### Scenario: Deletion without access or revision
 

@@ -1,9 +1,9 @@
-//! Folders before the files in them ("Lock order" in `src/tree.rs`), also when one write
-//! changes a whole folder.
+//! Folders before the files in them, and stored contents by hash ("Lock order" in
+//! `src/tree.rs`), also when one write changes a whole folder.
 //!
 //! Each test plays a write that holds the folder and then wants a file in it, whose ID is
-//! older than the folder's. PostgreSQL would end one of the two with SQLSTATE 40P01 if the
-//! other write already had the file.
+//! older than the folder's, or that holds one content and then wants another one. PostgreSQL
+//! would end one of the two with SQLSTATE 40P01 if the other write already had the second.
 
 #![expect(
     clippy::unwrap_used,
@@ -17,15 +17,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    FakeJobs, FixedSettings, Storage, app, begin, call, context_with_services, home, household,
-    linked_file, linked_folder, member, migrated,
+    FakeJobs, FixedSettings, RecordedJobs, Storage, app, begin, call, context_with_services, home,
+    household, linked_file, linked_folder, member, migrated,
 };
 use http::{Method, StatusCode};
+use serde_json::{Value, json};
 use stube_db::testing::TestDb;
+use stube_files::copy::{self, CopyPayload};
 use stube_files::purge::{self, PurgeRequest};
 use stube_files::subtree::{self, SyncRequest};
 use stube_sdk::scope::{HouseholdTx, TxScope};
-use stube_sdk::{HouseholdId, ModuleCtx, Principal};
+use stube_sdk::{BlobHash, HouseholdId, ModuleCtx, Principal};
 use uuid::Uuid;
 
 struct World {
@@ -50,7 +52,7 @@ impl World {
         let ctx = context_with_services(
             db.db(),
             Storage::unlimited(db.db()).handle(),
-            serde_json::Value::Null,
+            Value::Null,
             Arc::new(FixedSettings::default()),
             Arc::new(FakeJobs::default()),
         );
@@ -260,4 +262,383 @@ async fn a_move_takes_folders_first() {
     let moved = world.send(Method::PATCH, &up, Some(&body));
 
     assert_eq!(world.beside(moved).await, StatusCode::OK);
+}
+
+/// Files whose contents another write wants too.
+struct Contents {
+    db: TestDb,
+    storage: Storage,
+    jobs: Arc<RecordedJobs>,
+    ctx: ModuleCtx,
+    household: HouseholdId,
+    alice: Principal,
+    root: Uuid,
+}
+
+impl Contents {
+    async fn new() -> Self {
+        let db = migrated().await;
+        let household = household(db.db(), "A").await;
+        // Only an admin may create a shared space.
+        let alice = member(db.db(), household, "admin").await;
+        let storage = Storage::unlimited(db.db());
+        let jobs = Arc::new(RecordedJobs::default());
+        let ctx = context_with_services(
+            db.db(),
+            storage.handle(),
+            Value::Null,
+            Arc::new(FixedSettings::default()),
+            jobs.clone(),
+        );
+        let (_, root) = home(&ctx, &alice).await;
+        Self {
+            db,
+            storage,
+            jobs,
+            ctx,
+            household,
+            alice,
+            root,
+        }
+    }
+
+    async fn send(&self, method: Method, path: &str, body: Value) -> Value {
+        let app = app(&self.db, self.ctx.clone(), self.alice.clone(), "test");
+        let path = format!("/api/files/v1/{path}");
+        let body = (!body.is_null()).then(|| body.to_string());
+        let (status, answer) = call(app, method, &path, "test", None, body.as_deref()).await;
+        assert!(status.is_success(), "{path}: {status} {answer}");
+        answer
+    }
+
+    async fn folder(&self, name: &str) -> Uuid {
+        let body = json!({"parent": format!("stube:files:folder:{}", self.root), "name": name});
+        uuid_of(&self.send(Method::POST, "folders", body).await)
+    }
+
+    async fn create(&self, parent: Uuid, name: &str, text: &str) -> Uuid {
+        let hash = self
+            .storage
+            .upload(&self.alice, text.as_bytes(), None)
+            .await;
+        let body = json!({"parent": format!("stube:files:folder:{parent}"), "name": name,
+            "blob": hash.to_string()});
+        uuid_of(&self.send(Method::POST, "files", body).await)
+    }
+
+    async fn save(&self, file: Uuid, text: &str) {
+        let hash = self
+            .storage
+            .upload(&self.alice, text.as_bytes(), None)
+            .await;
+        let body = json!({"blob": hash.to_string()});
+        self.send(Method::PUT, &format!("files/{file}/content"), body)
+            .await;
+    }
+
+    async fn copy(&self, folder: Uuid) {
+        let body = json!({"parent": format!("stube:files:folder:{}", self.root), "name": "Again"});
+        self.send(Method::POST, &format!("nodes/{folder}/copy"), body)
+            .await;
+    }
+
+    /// Moves or copies `from` over `to`, as an editor that saves through `WebDAV` does.
+    async fn over(&self, method: &[u8], from: &str, to: &str) {
+        let target = format!("http://files.test/dav/files/home/{to}");
+        let (status, ..) = common::send(
+            app(&self.db, self.ctx.clone(), self.alice.clone(), "test"),
+            Method::from_bytes(method).unwrap(),
+            &format!("/dav/files/home/{from}"),
+            "test",
+            &[("host", "files.test"), ("destination", &target)],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+
+    async fn execute(&self, statement: &'static str) {
+        let mut tx = begin(self.db.db(), self.household).await;
+        sqlx::query(statement).execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// How many files and folders, permissions and references to contents there are.
+    async fn kept(&self) -> (i64, i64, i64) {
+        let mut tx = begin(self.db.db(), self.household).await;
+        sqlx::query_as(
+            "SELECT (SELECT count(*) FROM m_files.nodes), \
+               (SELECT count(*) FROM core.authz_tuples WHERE object_type LIKE 'files/%'), \
+               (SELECT count(*) FROM core.blob_refs)",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap()
+    }
+
+    async fn delete_for_good(&self, folder: Uuid) {
+        let path = format!("nodes/{folder}");
+        self.send(Method::DELETE, &path, Value::Null).await;
+        let left = purge::delete_permanently(&self.ctx, &self.alice, folder);
+        assert!(left.await.unwrap().is_none());
+    }
+
+    /// Runs `write` while another one holds the content `held` and, once `write` waits, takes
+    /// `wanted`, which comes later in the order. Both must get what they want.
+    async fn beside<T>(&self, held: &str, wanted: &str, write: impl Future<Output = T>) -> T {
+        assert!(hash(held) < hash(wanted));
+        let mut other = begin(self.db.db(), self.household).await;
+        assert_eq!(lock_content(&mut other, held).await.unwrap(), 1);
+        let other = async {
+            until(&mut other, WAITS_FOR_ME).await;
+            assert_eq!(lock_content(&mut other, wanted).await.unwrap(), 1);
+            other.commit().await.unwrap();
+        };
+        both(write, other).await
+    }
+}
+
+fn uuid_of(item: &Value) -> Uuid {
+    let id = item["id"].as_str().unwrap();
+    id.rsplit(':').next().unwrap().parse().unwrap()
+}
+
+fn hash(text: &str) -> BlobHash {
+    BlobHash::from_bytes(*blake3::hash(text.as_bytes()).as_bytes())
+}
+
+/// Three texts that begin with `text`, in the order of their hashes.
+fn texts(text: &str) -> [String; 3] {
+    let mut texts = [1, 2, 3].map(|n| format!("{text} {n}"));
+    texts.sort_by_key(|text| *hash(text).as_bytes());
+    texts
+}
+
+async fn lock_content(tx: &mut HouseholdTx, text: &str) -> Result<u64, sqlx::Error> {
+    sqlx::query("SELECT FROM core.blobs WHERE hash = $1 FOR UPDATE")
+        .bind(hash(text).as_bytes().as_slice())
+        .execute(tx.conn())
+        .await
+        .map(|locked| locked.rows_affected())
+}
+
+#[tokio::test]
+async fn a_save_takes_its_contents_in_order() {
+    let world = Contents::new().await;
+    let [low, high, _] = texts("Shoes");
+    let note = world.create(world.root, "List.md", &low).await;
+    world.create(world.root, "Other.md", &high).await;
+
+    world.beside(&low, &high, world.save(note, &high)).await;
+}
+
+/// Outside a notebook a file keeps one earlier save, which the next one replaces.
+#[tokio::test]
+async fn a_save_also_takes_the_earlier_one_in_order() {
+    let world = Contents::new().await;
+    let [low, middle, high] = texts("Shoes");
+    let list = world.create(world.root, "List.txt", &low).await;
+    world.save(list, &middle).await;
+
+    let upload = world.storage.upload(&world.alice, high.as_bytes(), None);
+    assert_eq!(upload.await, hash(&high));
+    world.beside(&low, &high, world.save(list, &high)).await;
+}
+
+#[tokio::test]
+async fn a_copied_folder_takes_its_contents_in_order() {
+    let world = Contents::new().await;
+    let [low, high, _] = texts("Shoes");
+    let folder = world.folder("Trip").await;
+    world.create(folder, "1.md", &high).await;
+    world.create(folder, "2.md", &low).await;
+
+    world.beside(&low, &high, world.copy(folder)).await;
+}
+
+/// A large folder is copied by a job, which holds the contents of one batch at a time.
+#[tokio::test]
+async fn the_job_that_copies_a_folder_takes_the_contents_of_a_batch_in_order() {
+    let world = Contents::new().await;
+    let [low, high, _] = texts("Shoes");
+    let folder = world.folder("Trip").await;
+    world.create(folder, "1.md", &high).await;
+    world.create(folder, "2.md", &low).await;
+    world
+        .execute(
+            "INSERT INTO m_files.nodes SELECT (jsonb_populate_record(n, jsonb_build_object( \
+               'id', gen_random_uuid(), 'parent_id', n.id, 'name', 'Day ' || g, \
+               'name_key', 'day ' || g))).* \
+             FROM m_files.nodes n, generate_series(1, 500) g WHERE n.name = 'Trip'",
+        )
+        .await;
+    world
+        .execute(
+            "INSERT INTO core.authz_tuples SELECT (jsonb_populate_record(t, jsonb_build_object( \
+               'id', gen_random_uuid(), 'object_id', day.id, 'subject_id', day.parent_id))).* \
+             FROM core.authz_tuples t \
+             JOIN m_files.nodes trip ON trip.id = t.object_id AND trip.name = 'Trip' \
+             JOIN m_files.nodes day ON day.parent_id = trip.id AND day.name LIKE 'Day %'",
+        )
+        .await;
+    world.copy(folder).await;
+    let queued = world.jobs.of_kind("files.copy-tree");
+    let payload: CopyPayload = serde_json::from_str(&queued[0].payload).unwrap();
+    let scope = TxScope::for_job(world.household, "files.copy-tree");
+
+    let step = copy::step(&world.ctx, &scope, &payload);
+    let done = world.beside(&low, &high, step).await;
+
+    assert!(!done.unwrap(), "some folders are left for the next batch");
+}
+
+#[tokio::test]
+async fn a_file_moved_over_a_note_takes_all_contents_in_order() {
+    let world = Contents::new().await;
+    let [low, high, _] = texts("Shoes");
+    world.create(world.root, "List.md", &high).await;
+    let new = world.create(world.root, "new.txt", &low).await;
+    world.save(new, "Boots").await;
+
+    let moved = world.over(b"MOVE", "new.txt", "List.md");
+    world.beside(&low, &high, moved).await;
+}
+
+#[tokio::test]
+async fn a_note_copied_over_a_note_takes_all_contents_in_order() {
+    let world = Contents::new().await;
+    let [low, high, _] = texts("Shoes");
+    world.create(world.root, "List.md", &low).await;
+    world.create(world.root, "New.md", &high).await;
+
+    let copied = world.over(b"COPY", "New.md", "List.md");
+    world.beside(&low, &high, copied).await;
+}
+
+/// The earlier save of a file stays behind when the file moves to a shared space.
+#[tokio::test]
+async fn a_move_to_another_space_takes_permissions_before_contents() {
+    let world = Contents::new().await;
+    let list = world.create(world.root, "List.txt", "Shoes").await;
+    world.save(list, "Boots").await;
+    let body = json!({"name": "Family", "audience": "members", "role": "editor"});
+    let family = world.send(Method::POST, "spaces", body).await;
+    let mut other = begin(world.db.db(), world.household).await;
+    sqlx::query("SELECT FROM core.authz_revisions FOR UPDATE")
+        .execute(other.conn())
+        .await
+        .unwrap();
+
+    let path = format!("nodes/{list}");
+    let moved = world.send(Method::PATCH, &path, json!({"parent": family["root"]}));
+    let other = async {
+        until(&mut other, WAITS_FOR_ME).await;
+        assert_eq!(lock_content(&mut other, "Shoes").await.unwrap(), 1);
+        other.commit().await.unwrap();
+    };
+    both(moved, other).await;
+}
+
+#[tokio::test]
+async fn the_earlier_saves_of_a_member_who_left_go_in_order() {
+    let world = Contents::new().await;
+    let [low, high, _] = texts("Shoes");
+    let first = world.create(world.root, "First.txt", &high).await;
+    world.save(first, "Boots").await;
+    let second = world.create(world.root, "Second.txt", &low).await;
+    world.save(second, "Socks").await;
+    let mut tx = world.db.db().instance_tx().await.unwrap();
+    sqlx::query("DELETE FROM core.memberships WHERE account_id = $1")
+        .bind(world.alice.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let before = world.kept().await;
+
+    let scope = TxScope::for_job(world.household, "files.trash-retention");
+    let expired = purge::expire(&world.ctx, &scope);
+    world.beside(&low, &high, expired).await.unwrap();
+
+    let after = world.kept().await;
+    assert_eq!(after, (before.0, before.1, before.2 - 2));
+}
+
+#[tokio::test]
+async fn deleting_files_for_good_takes_their_contents_in_order() {
+    let world = Contents::new().await;
+    let [low, high, _] = texts("Shoes");
+    let folder = world.folder("Trip").await;
+    world.create(folder, "First.md", &high).await;
+    world.create(folder, "Second.md", &low).await;
+
+    let deleted = world.delete_for_good(folder);
+    world.beside(&low, &high, deleted).await;
+}
+
+/// The permissions go first, and come back when a later step fails.
+#[tokio::test]
+async fn a_failed_delete_for_good_changes_nothing() {
+    let world = Contents::new().await;
+    let folder = world.folder("Trip").await;
+    let first = world.create(folder, "First.md", "Shoes").await;
+    world.save(first, "Boots").await;
+    world.create(folder, "Second.md", "Socks").await;
+    let path = format!("nodes/{folder}");
+    world.send(Method::DELETE, &path, Value::Null).await;
+    let before = world.kept().await;
+    world
+        .execute(
+            "CREATE FUNCTION m_files.refuse() RETURNS trigger LANGUAGE plpgsql \
+             AS $$ BEGIN RAISE 'refused'; END $$",
+        )
+        .await;
+    world
+        .execute(
+            "CREATE TRIGGER refuse BEFORE DELETE ON m_files.nodes \
+             FOR EACH ROW EXECUTE FUNCTION m_files.refuse()",
+        )
+        .await;
+
+    let deleted = purge::delete_permanently(&world.ctx, &world.alice, folder).await;
+
+    assert!(deleted.is_err());
+    assert_eq!(world.kept().await, before);
+
+    world.execute("DROP TRIGGER refuse ON m_files.nodes").await;
+    let deleted = purge::delete_permanently(&world.ctx, &world.alice, folder).await;
+    assert!(deleted.unwrap().is_none());
+    let (nodes, tuples, refs) = world.kept().await;
+    assert_eq!((nodes, refs), (before.0 - 3, 0));
+    assert!(tuples < before.1);
+}
+
+/// The note's version is locked with its content, not after it.
+#[tokio::test]
+async fn deleting_a_note_for_good_takes_its_versions_in_order() {
+    let world = Contents::new().await;
+    let [low, high, _] = texts("Shoes");
+    let folder = world.folder("Trip").await;
+    let note = world.create(folder, "List.md", &low).await;
+    world.save(note, &high).await;
+
+    let deleted = world.delete_for_good(folder);
+    world.beside(&low, &high, deleted).await;
+}
+
+#[tokio::test]
+async fn a_rename_takes_the_contents_of_its_notes_in_order() {
+    let world = Contents::new().await;
+    let [low, high, _] = texts("[[List]]");
+    let book = world.folder("Notes").await;
+    let list = world.create(book, "List.md", "Shoes").await;
+    world.create(book, "First.md", &high).await;
+    world.create(book, "Second.md", &low).await;
+    let body = json!({"folder": format!("stube:files:folder:{book}")});
+    world.send(Method::POST, "notebooks", body).await;
+
+    let path = format!("files/{list}/note-rename");
+    let rename = world.send(Method::POST, &path, json!({"name": "Shoes"}));
+    let renamed = world.beside(&low, &high, rename).await;
+    assert_eq!(renamed["changed"], 2, "{renamed}");
 }

@@ -30,6 +30,7 @@
     type Opened,
     type Outcome,
   } from "./api.ts";
+  import { clientOf, type Schemas } from "./client.ts";
   import Day from "./Day.svelte";
   import DeleteCalendar from "./DeleteCalendar.svelte";
   import Deleted from "./Deleted.svelte";
@@ -217,24 +218,22 @@
   async function load(from: string, to: string, all = hiding.needsAll) {
     const items: Occurrence[] = [];
     let missing = false;
-    let cursor: string | null = null;
+    let cursor = null as string | null;
     // More than this is not readable anyway, also in six weeks.
     for (let page = 0; page < 20; page++) {
-      const query = new URLSearchParams({
+      const query = {
         from,
         to,
         time_zone: zone,
-        limit: "200",
-        ...(all ? {} : { shown: "true" }),
+        limit: 200,
+        ...(all ? {} : { shown: true }),
         ...(cursor ? { cursor } : {}),
-      });
-      const answer = (await (
-        await request(ctx, "/api/calendar/v1/occurrences?" + query.toString())
-      ).json()) as {
-        items: Occurrence[];
-        next_cursor: string | null;
-        incomplete: boolean;
       };
+      const { data } = await clientOf(ctx).GET(
+        "/api/calendar/v1/occurrences",
+        { params: { query } },
+      );
+      const answer: Schemas["CalendarOccurrences"] = data;
       items.push(...answer.items);
       missing ||= answer.incomplete;
       cursor = answer.next_cursor;
@@ -334,8 +333,8 @@
   /** Without names the page says that there are other people, and how many. */
   async function learnNames() {
     const { accountId } = ctx.session;
-    const ids = (listed ?? []).flatMap(({ owner, people = [] }) =>
-      owner ? [owner, ...people] : people,
+    const ids = (listed ?? []).flatMap(({ owner, people }) =>
+      [owner, ...(people ?? [])].filter((id) => id != null),
     );
     if (ids.every((id) => id === accountId || names.has(id))) return;
     try {

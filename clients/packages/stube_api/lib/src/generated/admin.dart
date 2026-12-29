@@ -18,6 +18,25 @@ class AdminApi {
         decode: (json) => AdminJobItem.fromJson(json as Map<String, dynamic>),
       );
 
+  /// coreAdminListAudit
+  Future<InstanceAuditPage> coreAdminListAudit({String? cursor, int? limit}) =>
+      _client.get<InstanceAuditPage>(
+        '/api/v1/admin/audit',
+        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+        decode: (json) =>
+            InstanceAuditPage.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// coreAdminListAudit, all pages.
+  Stream<InstanceAuditItem> coreAdminListAuditAll({
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/v1/admin/audit',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    item: (json) => InstanceAuditItem.fromJson(json as Map<String, dynamic>),
+  );
+
   /// coreAdminListJobs
   Future<AdminJobPage> coreAdminListJobs({
     String? household,

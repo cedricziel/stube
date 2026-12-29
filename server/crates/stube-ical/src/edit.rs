@@ -119,8 +119,61 @@ pub fn details(source: &str, day: Option<&str>) -> Result<Details, Refusal> {
                 (day.part, file.day_fields(&day))
             }
         };
-        let reminders = alarms::reminders(&file.parts[part].alarms, &fields.start);
+        let reminders = alarms::reminders(&file.parts[part].alarms);
         Ok(Details { fields, reminders })
+    })
+}
+
+/// A reminder that rings and that the stored event does not have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewReminder {
+    /// The start of the series or the day that it belongs to, when it can be read.
+    pub start: Option<Point>,
+    /// How many minutes before that. `None` when only the text says when it rings.
+    pub minutes_before_start: Option<i32>,
+}
+
+/// The reminders in `source` that the same part of `stored`, the series or one changed day,
+/// does not have byte for byte. Without `stored`, all of them.
+///
+/// # Errors
+/// [`Refusal::Unreadable`] when either text cannot be told apart into its parts.
+pub fn new_reminders(source: &str, stored: Option<&str>) -> Result<Vec<NewReminder>, Refusal> {
+    guarded(|| {
+        let day = |file: &File<'_>, part: &Part<'_>| {
+            let line = part.first("RECURRENCE-ID")?;
+            Some(file.source[line.range.clone()].to_owned())
+        };
+        let present: Vec<_> = match stored {
+            None => Vec::new(),
+            Some(stored) => {
+                let file = File::read(stored)?;
+                let alarms = file.parts.iter().flat_map(|part| {
+                    let day = day(&file, part);
+                    let text = |alarm: &Alarm<'_>| stored[alarm.range.clone()].to_owned();
+                    part.alarms
+                        .iter()
+                        .map(move |alarm| (day.clone(), text(alarm)))
+                });
+                alarms.collect()
+            }
+        };
+        let file = File::read(source)?;
+        let mut found = Vec::new();
+        for part in &file.parts {
+            let day = day(&file, part);
+            let start = part.first("DTSTART").and_then(point);
+            for alarm in part.alarms.iter().filter(|alarm| alarm.rings()) {
+                let text = &source[alarm.range.clone()];
+                if !present.iter().any(|(of, old)| *of == day && old == text) {
+                    found.push(NewReminder {
+                        start: start.clone(),
+                        minutes_before_start: alarm.minutes(),
+                    });
+                }
+            }
+        }
+        Ok(found)
     })
 }
 
@@ -1075,7 +1128,12 @@ fn edit_alarms(
     (old, new): (&Point, &Point),
 ) -> Result<String, Vec<Fault>> {
     let Some(wanted) = &change.reminders else {
-        return Ok(String::new());
+        let wrong = alarms::left_behind(&part.alarms, old, new);
+        return if wrong.is_empty() {
+            Ok(String::new())
+        } else {
+            Err(wrong)
+        };
     };
     let found = alarms::edit(&part.alarms, wanted, old, new)?;
     edits.text.extend(found.old);

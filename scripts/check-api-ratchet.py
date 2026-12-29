@@ -7,7 +7,8 @@ Web: ESLint compares the sources with `eslint-suppressions.json`, but its own fl
 recorded count, so this compares the total of the record. Dart: this counts API paths, and uses
 of constants that hold one, in the `lib` folders of both commits. Totals, so a moved file changes
 nothing. A Dart request that stays hand-written (bytes, uploads, links) says why in a comment on
-its line or the one above: `// api-path: <reason>`. Python 3.9+, stdlib.
+its line or the one above: `// api-path: <reason>`. Swift: the apps have no such paths, and any
+new one fails unless it has that comment. Python 3.9+, stdlib.
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ RULE = "stube/generated-client"
 DART = re.compile(r"clients/(?:packages|apps)/[^/]+/lib/.+\.dart")
 GENERATED = "clients/packages/stube_api/"
 PATH = r"""["'](?:\$\w+|\$\{[^}]*\})?/api/(?:[a-z][a-z0-9-]*/)?v\d+\b"""
+SWIFT_PATH = re.compile(r'"[^"\n]*(?:\bapi/|\b[a-z][a-z-]*/v\d+/)[^"\n]*"')
 CONSTANT = re.compile(rf"\bconst\s+(?:String\s+)?(\w+)\s*=\s*{PATH}")
 EXCEPTION = re.compile(r"//\s*api-path:\s*\S")
 
@@ -52,6 +54,27 @@ def dart_problem(before: dict[str, str], now: dict[str, str]) -> str | None:
     return "\n".join(
         [f"{more} more hand-written API paths in Dart than on the base. Call them through `stube_api`.", *grown]
     )
+
+
+def swift_problem(sources: dict[str, str]) -> str | None:
+    """The hand-written API paths in the Swift sources (path to text)."""
+    found = []
+    for path, source in sorted(sources.items()):
+        before = ""
+        for number, line in enumerate(source.splitlines(), 1):
+            excused = line.lstrip().startswith("//") or EXCEPTION.search(line) or EXCEPTION.search(before)
+            if SWIFT_PATH.search(line) and not excused:
+                found.append(f"  {path}:{number}")
+            before = line
+    if not found:
+        return None
+    return "\n".join(["Hand-written API paths in Swift. Call them through `StubeAPI`.", *found])
+
+
+def swift_here() -> dict[str, str]:
+    paths = (path.relative_to(ROOT) for path in (ROOT / "clients/apps").rglob("*.swift"))
+    kept = (path for path in paths if not any(part.endswith("Tests") or part in {".build", "Pods"} for part in path.parts))
+    return {path.as_posix(): (ROOT / path).read_text() for path in kept}
 
 
 def is_dart(path: str) -> bool:
@@ -103,6 +126,7 @@ def main() -> int:
     problems = [
         problem(at(base, RECORD), path.read_text() if path.exists() else None),
         dart_problem(dart_at(base), dart_here()),
+        swift_problem(swift_here()),
     ]
     for found in filter(None, problems):
         print(found, file=sys.stderr)

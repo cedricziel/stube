@@ -16,7 +16,8 @@ use serde::Deserialize;
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::conditional::{ETag, IfMatch, IfNoneMatch, IfNoneMatchFailed};
 use stube_sdk::db::sqlx;
-use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder};
+use stube_sdk::openapi::openapi::{Response as ApiResponse, Schema};
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{
     BlobHash, ByteRange, CoreProblem, FieldError, GlobalId, IdError, ModuleCtx, Principal, Problem,
@@ -27,6 +28,8 @@ use time::macros::format_description;
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
 
+use crate::describe::{bytes, query, request_header, with_header};
+use crate::scan::problem_response;
 use crate::tree::{Chain, Kind, global_id};
 
 /// `Cross-Origin-Resource-Policy`, the web shell's origin is the only one that may embed
@@ -578,15 +581,70 @@ pub fn routes() -> Vec<RouteSpec> {
             } else {
                 "headFile"
             };
-            let op = OperationBuilder::new()
-                .operation_id(Some(operation_id))
-                .tag("files")
-                .build();
+            let op = operation(&method, operation_id);
             let meta = RouteMeta::rest(&method).streaming();
             RouteSpec::new(1, method, "/files/{id}/content", get(download_route), op)
                 .with_meta(meta)
         })
         .collect()
+}
+
+/// `downloadFile`, or `headFile`, which has the same answers without the content.
+fn operation(method: &Method, id: &str) -> Operation {
+    let content = |description: &str| {
+        let answer = if method == Method::HEAD {
+            ApiResponse::new(description)
+        } else {
+            bytes(description, OCTET_STREAM)
+        };
+        with_header(
+            with_header(answer, "ETag", "The version of the content"),
+            "Accept-Ranges",
+            "Always `bytes`",
+        )
+    };
+    let disposition = serde_json::from_value::<Schema>(
+        serde_json::json!({ "type": "string", "enum": ["inline", "attachment"] }),
+    )
+    .unwrap_or_default();
+    OperationBuilder::new()
+        .operation_id(Some(id))
+        .description(Some(
+            "The content of a file, with its own media type. A file of a mount is not served.",
+        ))
+        .tag("files")
+        .parameter(query(
+            "disposition",
+            "`inline` shows a type that is safe to show; `attachment`, the default, saves it",
+            disposition,
+        ))
+        .parameter(request_header("Range", "One range, such as `bytes=0-1023`"))
+        .parameter(request_header(
+            "If-Range",
+            "The range applies only while the content has this `ETag`",
+        ))
+        .parameter(request_header("If-Match", "Refuse other content than this"))
+        .parameter(request_header(
+            "If-None-Match",
+            "The `ETag` the client holds",
+        ))
+        .response("200", content("The whole content"))
+        .response(
+            "206",
+            with_header(
+                content("The range"),
+                "Content-Range",
+                "The bytes sent and the size of the file",
+            ),
+        )
+        .response("304", ApiResponse::new("Nothing changed since that `ETag`"))
+        .response("404", problem_response("No such file"))
+        .response(
+            "412",
+            problem_response("The content is not that of `If-Match`"),
+        )
+        .response("416", problem_response("The range is outside the file"))
+        .build()
 }
 
 #[cfg(test)]

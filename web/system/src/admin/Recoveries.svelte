@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
-  import { listAll } from "../api.ts";
+  import { apiClient } from "../api.ts";
   import { dateTime } from "../format.ts";
   import Loaded from "../Loaded.svelte";
-  import type { Named, RecoveryEntry } from "./api.ts";
+  import type { RecoveryEntry } from "./api.ts";
   import { adminTexts } from "../texts/admin/index.ts";
 
   const t = adminTexts();
@@ -12,15 +12,15 @@
 
   let entries: RecoveryEntry[] = $state([]);
   const when = (iso: string) => dateTime(ctx.session, iso);
-  const nameOf = (named: Named | null) =>
+  const nameOf = (named: RecoveryEntry["account"]) =>
     named?.display_name ?? t.recoveries.deletedAccount;
 
   async function load(): Promise<void> {
-    entries = await listAll<RecoveryEntry>(
-      ctx.api,
-      "/household/audit/recoveries",
-      ctx.signal,
-    );
+    entries = (
+      await apiClient(ctx.api).GET("/api/v1/household/audit/recoveries", {
+        signal: ctx.signal,
+      })
+    ).data.items;
   }
 </script>
 

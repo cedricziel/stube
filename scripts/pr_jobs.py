@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 
-ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image", "restore-drill"}
+ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image", "restore-drill", "swift"}
 SERVER = {"rust", "architecture", "api", "image"}
 WEB = {"web", "architecture", "image"}
 
@@ -53,11 +53,23 @@ def decodes(path: str) -> bool:
     }
 
 
+def embeds(path: str) -> bool:
+    """Whether a change can alter what the photo worker's published model answers. Not part of
+    `ALL`: a push to main does not run it, the weekly schedule of `ml-models.yml` does."""
+    if path.endswith(".md"):
+        return False
+    return path.startswith("server/crates/stube-ml") or path in {
+        ".github/workflows/ml-models.yml",
+        "Cargo.lock",
+    }
+
+
 def affected(path: str) -> set[str]:
     return (
         jobs_for(path)
         | ({"restore-drill"} if drills(path) else set())
         | ({"decoder-tests"} if decodes(path) else set())
+        | ({"ml-models"} if embeds(path) else set())
     )
 
 
@@ -83,6 +95,8 @@ def jobs_for(path: str) -> set[str]:
         return set()
     if path.startswith(("clients/packages/stube_module/assets/host/", "clients/packages/stube_module/web/")):
         return {"web", "dart", "architecture"}
+    if path.startswith("clients/swift/"):
+        return {"swift", "api"} if "/Generated/" in path else {"swift", "architecture"}
     if path.startswith("clients/"):
         if "/test/" in path or "/tests/" in path:
             return {"dart"}

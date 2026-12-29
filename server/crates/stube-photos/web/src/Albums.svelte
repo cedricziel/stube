@@ -44,6 +44,7 @@
     step = null,
     onstepped,
     phones,
+    tabs,
     phonesFirst = false,
   }: {
     /** The window's context, for what the shared components need of it. */
@@ -66,6 +67,8 @@
     onstepped?: () => void;
     /** The way to the phone backups, where the window has no sidebar to hold it. */
     phones?: Snippet | undefined;
+    /** On a phone, the two tabs that stand where the title would. */
+    tabs?: Snippet | undefined;
     /** Puts `phones` above the covers instead of after them. */
     phonesFirst?: boolean;
   } = $props();
@@ -289,7 +292,9 @@
     if (controller.signal.aborted || route.kind !== "list") return;
     // A list that was read late must not pull focus from where the member has gone meanwhile.
     const held = document.activeElement;
-    if (held !== null && held !== document.body && !section?.contains(held)) return;
+    // The two tabs stand on the title line, and count as gone elsewhere too.
+    const inside = section?.contains(held) === true && !held?.closest("nav");
+    if (held !== null && held !== document.body && !inside) return;
     (
       (album ? section?.querySelector<HTMLElement>(`[data-album-id="${album}"]`) : null) ??
       section?.querySelector<HTMLElement>("[data-albums-heading]")
@@ -667,8 +672,9 @@
       {/snippet}
     </Lazy>
   {:else}
-  <div class="head">
-    <h1 class="heading" tabindex="-1" data-albums-heading bind:this={heading}>Albums</h1>
+  <div class="head" class:tabbed={tabs}>
+    {@render tabs?.()}
+    <h1 class="heading" class:unseen={tabs} tabindex="-1" data-albums-heading bind:this={heading}>Albums</h1>
     <div class="actions">
       {#if offersDownload(ctx)}
         <Lazy load={() => import("./AlbumReview.svelte")}>
@@ -805,8 +811,13 @@
     justify-content: space-between;
     gap: var(--space-4);
   }
+  /* Tabs and actions share one line at 390 px. */
+  .head.tabbed {
+    gap: var(--space-2);
+  }
   .actions {
     display: flex;
+    align-items: center;
     gap: var(--space-2);
     margin-inline-start: auto;
     white-space: nowrap;
@@ -834,6 +845,14 @@
     outline: none;
     font: var(--type-heading);
     letter-spacing: var(--type-heading-tracking);
+  }
+  .heading.unseen {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .state {
     display: grid;

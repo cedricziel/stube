@@ -217,10 +217,23 @@ Renaming a note in Notes SHALL change the links to it in the notes of the notebo
 - **THEN** only the file is renamed, no other note changes, and the answer says that links were not checked, in the same words for both cases
 - **AND** it does not say whether a link to the note exists
 
+#### Scenario: Too many links
+
+- **WHEN** more than 200 notes that the person may edit link to the note
+- **THEN** the answer is `409` `urn:stube:problem:files:too-many-links` with their number, and neither the note nor any link changes
+- **AND** the question before the rename gives the number and says that links to the old name stop working when only the note is renamed
+- **AND** when the person chooses that (`change_links` false), only the note is renamed
+
+#### Scenario: A rename that is cut off
+
+- **WHEN** the request ends before the rename is done
+- **THEN** the note, the other notes and their versions are as before, and the same request sent again renames once
+
 #### Scenario: An assistant renames
 
 - **WHEN** an app without a standing approval calls `files_rename_note`
 - **THEN** the person is asked first, and nothing changes until they agree
+- **AND** the question says whether the links to the note change too or stop working
 
 #### Scenario: Denied
 

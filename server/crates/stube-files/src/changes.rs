@@ -12,12 +12,16 @@ use serde::Deserialize;
 use stube_sdk::authz::{Authz, MAX_BATCH, ObjectRef};
 use stube_sdk::db::sqlx;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::openapi::{PartialSchema as _, ToSchema};
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{
     BoxFuture, ChangeFilter, ChangeKind, ChangeSet, Changes, CoreProblem, FieldError, GlobalId,
     ModuleCtx, Principal, PrincipalKind, Problem, RouteSpec, SyncState, TxScope,
 };
 use uuid::Uuid;
+
+use crate::describe::{answer, query, required_query, schemas};
+use crate::scan::problem_response;
 
 /// The most changes one transaction may record: a page is `max_changes` ids, and a copy,
 /// purge or scan that records more than this per transaction could never be delivered
@@ -303,18 +307,57 @@ async fn changes_route(
     Ok(Json(set))
 }
 
+/// What changed in a space since a state: a `ChangeSet` for the API document.
+#[derive(ToSchema)]
+#[schema(as = FilesChanges)]
+#[expect(dead_code, reason = "only its schema is used")]
+struct ChangesBody {
+    /// The IDs of files and folders made since then.
+    created: Vec<String>,
+    /// The IDs of those that were there and changed.
+    updated: Vec<String>,
+    /// The IDs of those that are gone, or that the caller may no longer view.
+    destroyed: Vec<String>,
+    /// The state to ask with next time.
+    new_state: String,
+    /// Whether more changes follow from `new_state`.
+    has_more: bool,
+}
+
 /// The changes route of `/api/files/v1`.
 #[must_use]
 pub fn routes() -> Vec<RouteSpec> {
     let op = OperationBuilder::new()
         .operation_id(Some("listSpaceChanges"))
+        .description(Some(
+            "What changed in a space since a `state` that a listing or an earlier answer gave.",
+        ))
         .tag("files")
+        .parameter(required_query(
+            "since",
+            "The state the client holds",
+            String::schema(),
+        ))
+        .parameter(query(
+            "max_changes",
+            "At most 1000; 500 without it",
+            u32::schema(),
+        ))
+        .response("200", answer::<ChangesBody>("The changes"))
+        .response("404", problem_response("No such space"))
+        .response(
+            "410",
+            problem_response("`cannot-calculate-changes`: read the listings again"),
+        )
         .build();
-    vec![RouteSpec::new(
-        1,
-        Method::GET,
-        "/spaces/{id}/changes",
-        get(changes_route),
-        op,
-    )]
+    vec![
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/spaces/{id}/changes",
+            get(changes_route),
+            op,
+        )
+        .with_components(schemas::<ChangesBody>()),
+    ]
 }

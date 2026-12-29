@@ -9,6 +9,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use object_store::ObjectStoreExt as _;
 use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob};
 use stube_sdk::scope::TxScope;
 use stube_sdk::{
@@ -18,8 +19,9 @@ use uuid::Uuid;
 
 use crate::api::BlobsApiHandle;
 use crate::append::Held;
+use crate::layout::object_key;
 use crate::staging::{StageError, Staged, staging_path};
-use crate::store::{BlobStore, Completing, problem};
+use crate::store::{BlobStore, Completing, lock_key, problem, release_pending};
 use crate::usage::{self, backend};
 
 /// The job kind, and the name of its schedule.
@@ -63,15 +65,20 @@ impl JobHandler for ExpireUploads {
             let expired = store.expire_uploads().await;
             let claims = store.expire_claims().await;
             let purged = store.purge_uploads().await;
-            match recovered.and_then(|recovered| Ok((recovered, expired?, claims?, purged?))) {
-                Ok((recovered, expired, claims, purged)) => {
-                    if expired + claims + purged > 0 || recovered != Recovered::default() {
+            let pending = store.abandon_stale().await;
+            match recovered
+                .and_then(|recovered| Ok((recovered, expired?, claims?, purged?, pending?)))
+            {
+                Ok((recovered, expired, claims, purged, pending)) => {
+                    if expired + claims + purged + pending > 0 || recovered != Recovered::default()
+                    {
                         tracing::info!(
                             expired,
                             completed = recovered.completed,
                             failed = recovered.failed,
                             claims,
                             purged,
+                            pending,
                             "cleaned up uploads and claims"
                         );
                     }
@@ -314,6 +321,94 @@ impl BlobStore {
         failed.map_or(Ok(expired), Err)
     }
 
+    /// Gives up the `pending` rows that a stop of the server left behind: older than an
+    /// upload may take, referred to by nothing and not being committed by an upload. Their
+    /// bytes are given back. How many went.
+    ///
+    /// The object may be of use to somebody: after an older database was restored, the row of
+    /// an upload that finished since is `pending` again. So it stays unless `blobs.gc_delete`
+    /// is set, and the cleanup of orphans finds it. With the setting, row and object go
+    /// together once both are older than `blobs.gc_grace`.
+    ///
+    /// # Errors
+    ///
+    /// The last error met; the others are still given up.
+    pub async fn abandon_stale(&self) -> Result<u64, BlobError> {
+        let mut tx = self.instance_tx().await?;
+        let stale: Vec<(HouseholdId, Vec<u8>)> = sqlx::query_as(
+            "SELECT b.household_id, b.hash FROM core.blobs b \
+             WHERE b.state = 'pending' AND b.pending_since <= now() - $1 \
+               AND NOT EXISTS (SELECT 1 FROM core.uploads u \
+                                WHERE u.household_id = b.household_id \
+                                  AND u.result_hash = b.hash AND u.state = 'committing') \
+             LIMIT $2",
+        )
+        .bind(self.pending_expiry())
+        .bind(i64::try_from(BATCH).unwrap_or(i64::MAX))
+        .fetch_all(tx.conn())
+        .await
+        .map_err(backend)?;
+        tx.commit()
+            .await
+            .map_err(|error| BlobError::Backend(error.to_string()))?;
+        let mut gone = 0;
+        let mut failed = None;
+        for (household, hash) in stale {
+            let Ok(hash) = <[u8; 32]>::try_from(hash).map(BlobHash::from_bytes) else {
+                continue;
+            };
+            match self.abandon_if_stale(household, &hash).await {
+                Ok(went) => gone += u64::from(went),
+                Err(error) => {
+                    tracing::warn!(%household, %hash, %error, "could not give up a pending blob");
+                    failed = Some(error);
+                }
+            }
+        }
+        failed.map_or(Ok(gone), Err)
+    }
+
+    async fn abandon_if_stale(
+        &self,
+        household: HouseholdId,
+        hash: &BlobHash,
+    ) -> Result<bool, BlobError> {
+        let scope = TxScope::for_job(household, EXPIRE_UPLOADS_JOB);
+        let mut tx = self.begin(&scope).await?;
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(lock_key(household, hash))
+            .execute(tx.conn())
+            .await
+            .map_err(backend)?;
+        // Checked again under the lock: a commit that found the row since the listing has
+        // started its time again.
+        let stale: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM core.blobs WHERE household_id = $1 AND hash = $2 \
+               AND state = 'pending' AND pending_since <= now() - $3 FOR UPDATE",
+        )
+        .bind(household.uuid())
+        .bind(hash.as_bytes().as_slice())
+        .bind(self.pending_expiry())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(backend)?;
+        let key = object_key(household, hash);
+        let delete = self.settings().gc_delete;
+        if stale.is_none() || (delete && self.is_young(&key).await?) {
+            return Ok(false);
+        }
+        let gone = release_pending(tx.conn(), household, hash, None).await?;
+        if gone && delete {
+            // Before the commit: if either fails, the row is still there for the next run.
+            match self.backend().store().delete(&key).await {
+                Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
+                Err(error) => return Err(BlobError::Backend(error.to_string())),
+            }
+        }
+        tx.commit().await.map_err(problem)?;
+        Ok(gone)
+    }
+
     /// The uploads `query` lists from every household, with `age` as `$1`.
     async fn uploads(
         &self,
@@ -496,6 +591,29 @@ impl BlobStore {
             .await
             .map_err(|error| BlobError::Backend(error.to_string()))?;
         Ok(deleted.rows_affected())
+    }
+
+    /// Whether the object was written within `blobs.gc_grace`.
+    async fn is_young(&self, key: &object_store::path::Path) -> Result<bool, BlobError> {
+        match self.backend().store().head(key).await {
+            Ok(object) => Ok(!crate::orphans::older(
+                object.last_modified.into(),
+                self.settings().gc_grace,
+            )),
+            Err(object_store::Error::NotFound { .. }) => Ok(false),
+            Err(error) => Err(BlobError::Backend(error.to_string())),
+        }
+    }
+
+    /// How old a `pending` row is before [`Self::abandon_stale`] gives it up.
+    fn pending_expiry(&self) -> time::Duration {
+        let settings = self.settings();
+        let expiry = if settings.gc_delete {
+            settings.upload_expiry.max(settings.gc_grace)
+        } else {
+            settings.upload_expiry
+        };
+        time::Duration::try_from(expiry).unwrap_or(time::Duration::MAX)
     }
 
     fn upload_expiry(&self) -> time::Duration {

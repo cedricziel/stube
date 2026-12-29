@@ -27,6 +27,7 @@ export const isAdmin = (session: SessionInfo): boolean =>
 /** A place a route names; Trash belongs to one space. */
 export type PlaceTarget =
   | { readonly key: "shared" }
+  | { readonly key: "paperwork" }
   | { readonly key: "mounts" }
   | { readonly key: "trash"; readonly space: string };
 export type PlaceKey = PlaceTarget["key"];
@@ -35,6 +36,7 @@ const PLACES: Readonly<
   Record<PlaceKey, { route: string; label: string; icon: IconName }>
 > = {
   shared: { route: "/shared", label: "Shared with me", icon: "share" },
+  paperwork: { route: "/paperwork", label: "Paperwork", icon: "file-text" },
   trash: { route: "/trash/{space}", label: "Trash", icon: "trash" },
   mounts: { route: "/mounts", label: "Mounts", icon: "admin" },
 };
@@ -133,7 +135,7 @@ async function shared(ctx: ModuleContext, signal: AbortSignal): Promise<Listing>
   }
   const shares = [...byObject.values()];
   const sharerOf = (share: Share): string | null =>
-    share.created_by === null
+    !share.created_by
       ? null
       : share.created_by.startsWith("stube:")
         ? share.created_by
@@ -207,7 +209,7 @@ async function trash(
   return shown(await pages.first());
 }
 
-/** Mounts is a page of its own (`Mounts.svelte`), which reads what it shows. */
+/** A page of its own (`Mounts.svelte`, `PaperworkList.svelte`), which reads what it shows. */
 const MANAGED: Listing = { entries: [], empty: { title: "", description: "" } };
 
 /** Reads a place; `onChange` hears of it again when more rows were read. */
@@ -227,7 +229,7 @@ export async function loadPlace(
   return view(
     target.key === "shared"
       ? await shared(ctx, signal)
-      : target.key === "mounts"
+      : target.key !== "trash"
         ? MANAGED
         : await trash(ctx, target.space, formats, signal, (listing) => {
             onChange(view(listing));

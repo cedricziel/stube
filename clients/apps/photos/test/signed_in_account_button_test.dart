@@ -95,6 +95,9 @@ void main() {
         (
           accountKey: session.record.accountKey,
           label: 'Alex on home',
+          name: 'Alex',
+          email: null,
+          address: 'home',
           explanation: null,
           onSelected: () {},
         ),
@@ -145,4 +148,41 @@ void main() {
       expect(picker, findsOneWidget);
     },
   );
+
+  testWidgets('Settings is in German, its imports too', (tester) async {
+    final client = MockClient((_) async => http.Response('{}', 500));
+    addTearDown(client.close);
+    final session = await session_(tester);
+    final offered = ValueNotifier(true);
+    final recovery = ValueNotifier<AccountSession?>(session);
+    addTearDown(offered.dispose);
+    addTearDown(recovery.dispose);
+    await tester.pumpWidget(
+      StubeLanguageScope(
+        language: StubeLanguage.german,
+        child: MaterialApp(
+          theme: StubeTheme.light(),
+          home: SignedInScreen(
+            session: session,
+            httpClient: client,
+            isSessionActive: (_) => true,
+            onAuthenticationFailure: (_) async {},
+            importsOffered: (_) => offered,
+            onImports: (_) {},
+            recoveryOffered: recovery,
+            onRecoverImports: (_) {},
+            libraryContentBuilder: (_) => const Text('Timeline'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(accountButton);
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(ListTile, 'Geteilte Fotos'), findsOneWidget);
+    expect(
+      find.widgetWithText(ListTile, 'Unfertige Importe entfernen'),
+      findsOneWidget,
+    );
+  });
 }

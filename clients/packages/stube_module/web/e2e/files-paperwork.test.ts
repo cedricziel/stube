@@ -25,6 +25,31 @@ const letter = {
 const PAPERWORK = `/api/files/v1/nodes/${LETTER}/paperwork`;
 let values: unknown = { supplier: "Stadtwerke", document_date: "2026-11-03", amount_minor: 8240, currency: "EUR" };
 
+const bill = (n: number, name: string, supplier: string, document_date: string, amount_minor: number) => ({
+  ...letter,
+  id: `stube:files:file:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`,
+  name,
+  parent: id(1),
+  paperwork: { supplier, document_date, amount_minor, currency: "EUR" },
+});
+const BILLS = [
+  bill(21, "Water 2026.pdf", "Waterworks", "2026-02-14", 23310),
+  bill(22, "Electricity November.pdf", "Stadtwerke", "2026-11-03", 8420),
+  bill(23, "Dentist.pdf", "Dr. Example", "2025-06-30", 14600),
+];
+/** The core search, as far as the list of paperwork asks it. */
+function search(query: URLSearchParams): unknown {
+  const year = query.get("facet.paperwork_year") ?? "";
+  const items = BILLS.filter(({ paperwork }) => paperwork.document_date.startsWith(year));
+  const values = ["2025", "2026"].map((value) => ({ value, count: 1 }));
+  return {
+    items: items.map((each) => ({ id: each.id, type: "files/file", title: each.name })),
+    facets: query.has("facets") ? [{ key: "paperwork_year", values }] : [],
+    facets_exact: true,
+    next_cursor: null,
+  };
+}
+
 let pdf = "";
 const api: Api = ({ method, path, body }) => {
   const { pathname } = new URL(path, "http://stube.test");
@@ -38,6 +63,11 @@ const api: Api = ({ method, path, body }) => {
       return { status: 204, body: "" };
     }
     return { body: { paperwork: values, etag: '"1"', can_edit: true } };
+  }
+  if (pathname === "/api/v1/search") return { body: search(new URL(path, "http://stube.test").searchParams) };
+  if (pathname === "/api/files/v1/nodes/stat") {
+    const { ids } = JSON.parse(body) as { ids: string[] };
+    return { body: { items: BILLS.filter((bill) => ids.includes(bill.id)), not_found: [] } };
   }
   if (at === "GET /api/v1/activity") return { body: { orderedItems: [] } };
   if (at.endsWith("/changes")) return { body: { created: [], updated: [], destroyed: [], new_state: "s1", has_more: false } };
@@ -135,6 +165,30 @@ describe("Add paperwork in the real Files bundle in the host page", () => {
     // The bundle runs in a shadow root, so the button itself is asked.
     const edit = paperwork.getByRole("button", { name: "Edit" });
     await expect.poll(() => edit.evaluate((el) => el.matches(":focus"))).toBe(true);
+    expect(host.errors).toEqual([]);
+  });
+
+  it("paperwork_is_listed_on_a_phone", async () => {
+    const host = await openFilesHost(browser, backend, COMPACT);
+    page = host.page;
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByRole("menuitem", { name: "Paperwork", exact: true }).tap();
+    await page.getByRole("button", { name: "Dentist.pdf", exact: true }).waitFor();
+    await page.getByRole("combobox", { name: "Year" }).tap();
+    await page.getByRole("option", { name: "2026" }).tap();
+    await page.getByRole("button", { name: "Dentist.pdf", exact: true }).waitFor({ state: "detached" });
+    // The newest letter first, and what a narrow table hides in columns stands below the name.
+    const names = page.getByRole("table").getByRole("button", { name: /\.pdf$/ }).filter({ hasText: ".pdf" });
+    expect((await names.allTextContents()).map((name) => name.trim())).toEqual(["Electricity November.pdf", "Water 2026.pdf"]);
+    for (const text of ["Stadtwerke", "Nov 3, 2026", "€84.20"])
+      await page.getByText(text).filter({ visible: true }).waitFor();
+    // The app cannot save a table that the page made.
+    await page.getByText("To download this list, open Files in a browser.").waitFor();
+    expect(await page.getByRole("button", { name: "Download list" }).count()).toBe(0);
+    for (const control of await page.locator("table button, .paperwork button, .paperwork input").filter({ visible: true }).all()) {
+      const box = (await control.boundingBox())!;
+      expect(box.x >= 0 && box.x + box.width <= COMPACT.width).toBe(true);
+    }
     expect(host.errors).toEqual([]);
   });
 });

@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/pr_jobs.py"
-ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image", "restore-drill"}
+ALL = {"rust", "architecture", "deny", "dart", "api", "web", "specs", "machete", "semver", "image", "restore-drill", "swift"}
 
 
 class PullRequestJobs(unittest.TestCase):
@@ -37,6 +37,8 @@ class PullRequestJobs(unittest.TestCase):
             "server/crates/stube-sdk/src/web_contract.rs": "rust architecture api machete image semver dart",
             "web/packages/sdk/shared-specifiers.json": "rust architecture api image web",
             "openspec/changes/example/tasks.md": "specs",
+            "clients/swift/StubeAPI/Sources/StubeAPI/StubeClient.swift": "swift architecture",
+            "clients/swift/StubeAPI/Sources/StubeAPI/Generated/Models.swift": "swift api",
             "clients/apps/photos/lib/main.dart": "dart architecture",
             "clients/tools/stube_api_gen/lib/main.dart": "dart architecture api",
             "clients/packages/stube_tokens/lib/src/icons.g.dart": "dart architecture web",
@@ -47,7 +49,7 @@ class PullRequestJobs(unittest.TestCase):
             "pnpm-lock.yaml": "web architecture image",
             "server/crates/stube-files/src/lib.rs": "rust architecture api machete image",
             "server/crates/stube-sdk/src/icons.rs": "rust architecture api machete image semver web",
-            "Cargo.lock": "rust architecture api deny semver image",
+            "Cargo.lock": "rust architecture api deny semver image ml-models",
             "web/shell/src/page.svelte": "web architecture image",
             "server/crates/stube-files/web/src/App.svelte": "web architecture image",
             "design/icons/icons.json": "web dart",
@@ -77,6 +79,10 @@ class PullRequestJobs(unittest.TestCase):
             "deploy/image/runtime-packages.txt": "image architecture restore-drill decoder-tests",
             "deploy/tests/decoder_tests.sh": "image architecture restore-drill decoder-tests",
             ".github/workflows/decoder-tests.yml": "architecture decoder-tests",
+            "server/crates/stube-ml/src/inference.rs": "rust architecture api machete image ml-models",
+            "server/crates/stube-ml-proto/models.lock": "rust architecture api machete image ml-models",
+            "server/crates/stube-ml/tests/golden.rs": "rust machete ml-models",
+            ".github/workflows/ml-models.yml": "architecture ml-models",
             "server/crates/stube-photos/src/albums.rs": "rust architecture api machete image",
             "server/crates/stube-files/src/search.rs": "rust architecture api machete image",
         }.items():
@@ -130,11 +136,13 @@ class PullRequestJobs(unittest.TestCase):
         self.assertIn("if: always()", jobs["ci"])
         self.assertIn("changes", jobs["ci"])
         self.assertIn("decoder-tests", jobs["ci"])
+        self.assertIn("ml-models", jobs["ci"])
         # Without a status function GitHub adds `success()`, which is false once a run is
         # cancelled: the steps would be skipped and the required check would pass.
         for condition in re.findall(r"- if: (?:>-\n\s+)?(.*)", jobs["ci"]):
             self.assertTrue(condition.startswith("always() && "), condition)
         self.assertNotIn("decoder-tests", ALL, "a push to main does not run it; the schedule does")
-        for job in ALL | {"decoder-tests"}:
+        self.assertNotIn("ml-models", ALL, "a push to main does not run it; the schedule does")
+        for job in ALL | {"decoder-tests", "ml-models"}:
             self.assertIn("needs: changes", jobs[job])
             self.assertIn(f"contains(fromJSON(needs.changes.outputs.jobs), '{job}')", jobs[job])

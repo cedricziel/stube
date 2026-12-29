@@ -1,12 +1,17 @@
 //! Household transactions for the Records service, bound at registration.
+mod rows;
+mod schema;
 use crate::{Db, DbError, ModuleTxSource};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use stube_sdk::authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite};
-use stube_sdk::records::{Collection, Grant, Records, Role};
+use stube_sdk::records::{Collection, Field, Grant, Records, Role, SchemaChange};
+use stube_sdk::records::{Deleted, Row, Value};
 use stube_sdk::{
     AccountId, BoxFuture, CoreProblem, HouseholdTx, IdempotencyCompletion, Principal, Problem,
     StoredResponse, TxScope, TxSource,
 };
+use stube_sdk::{Changes, events::Events};
 use uuid::Uuid;
 
 /// One module's Records provider. Never accepts a namespace from the caller.
@@ -14,6 +19,8 @@ pub struct RecordStore {
     module: &'static str,
     source: ModuleTxSource,
     authz: Arc<dyn Authz>,
+    changes: Arc<dyn Changes>,
+    events: Arc<dyn Events>,
 }
 
 impl std::fmt::Debug for RecordStore {
@@ -29,10 +36,18 @@ impl RecordStore {
     ///
     /// # Errors
     /// Returns an error for an invalid module ID.
-    pub fn new(db: Db, module: &'static str, authz: Arc<dyn Authz>) -> Result<Self, DbError> {
+    pub fn new(
+        db: Db,
+        module: &'static str,
+        authz: Arc<dyn Authz>,
+        changes: Arc<dyn Changes>,
+        events: Arc<dyn Events>,
+    ) -> Result<Self, DbError> {
         Ok(Self {
             module,
             authz,
+            changes,
+            events,
             source: ModuleTxSource::new(db, module)?,
         })
     }
@@ -58,8 +73,14 @@ impl RecordStore {
     ) -> Result<Vec<Collection>, Problem> {
         // Private collections predating grants have an immutable owner_id but no
         // tuple. Membership is required even for the creator.
-        let rows: Vec<(Uuid, String, i64, bool, bool)> = sqlx::query_as(
-            "SELECT c.id, c.title, c.revision, c.owner_id = $2, COALESCE(t.relation = 'editor', false)
+        type Metadata = (Uuid, String, i64, bool, bool, sqlx::types::Json<Vec<Field>>);
+        let rows: Vec<Metadata> = sqlx::query_as(
+            "SELECT c.id, c.title, c.revision, c.owner_id = $2, COALESCE(t.relation = 'editor', false),
+               COALESCE((SELECT jsonb_agg(jsonb_build_object('id', f.id, 'name', f.name, 'kind', f.kind)
+                                          ORDER BY f.ordinal)
+                         FROM core.record_fields f
+                         WHERE f.household_id = c.household_id AND f.module = c.module
+                           AND f.collection_id = c.id), '[]'::jsonb)
              FROM core.record_collections c
              LEFT JOIN core.authz_tuples t ON t.household_id = c.household_id
                AND t.object_type = $1 || '/collection' AND t.object_id = c.id
@@ -79,7 +100,8 @@ impl RecordStore {
         .map_err(|e| Problem::internal(&e))?;
         Ok(rows
             .into_iter()
-            .map(|(id, title, revision, owner, editor)| Collection {
+            .map(|(id, title, revision, owner, editor, fields)| Collection {
+                fields: fields.0,
                 id,
                 title,
                 revision,
@@ -127,11 +149,11 @@ impl RecordStore {
         .map_err(|e| Problem::internal(&e))
     }
 
-    async fn finish(
+    async fn finish<T: serde::Serialize>(
         mut tx: HouseholdTx,
         completion: Option<&IdempotencyCompletion>,
-        created: Collection,
-    ) -> Result<Collection, Problem> {
+        created: T,
+    ) -> Result<T, Problem> {
         if let Some(ticket) = completion {
             let response = StoredResponse {
                 status: 200,
@@ -163,6 +185,82 @@ fn owner(collection: &Collection) -> Result<(), Problem> {
 }
 
 impl Records for RecordStore {
+    fn insert<'a>(
+        &'a self,
+        actor: &'a Principal,
+        completion: Option<&'a IdempotencyCompletion>,
+        id: Uuid,
+        cells: BTreeMap<Uuid, Value>,
+    ) -> BoxFuture<'a, Result<Row, Problem>> {
+        Box::pin(async move {
+            self.save(
+                actor,
+                completion,
+                id,
+                None,
+                cells.into_iter().map(|(k, v)| (k, Some(v))).collect(),
+            )
+            .await
+        })
+    }
+    fn get<'a>(
+        &'a self,
+        actor: &'a Principal,
+        id: Uuid,
+        row: Uuid,
+    ) -> BoxFuture<'a, Result<Row, Problem>> {
+        Box::pin(async move {
+            let (mut tx, account) = self.begin(actor).await?;
+            // Read schema and cells under the same lock as edits.
+            let table = self.authorized(&mut tx, account, id, true).await?;
+            let found = self.load(&mut tx, &table, row).await?;
+            tx.commit().await?;
+            Ok(found)
+        })
+    }
+    fn patch<'a>(
+        &'a self,
+        actor: &'a Principal,
+        completion: Option<&'a IdempotencyCompletion>,
+        id: Uuid,
+        row: Uuid,
+        revision: i64,
+        cells: BTreeMap<Uuid, Option<Value>>,
+    ) -> BoxFuture<'a, Result<Row, Problem>> {
+        Box::pin(async move {
+            self.save(actor, completion, id, Some((row, revision)), cells)
+                .await
+        })
+    }
+    fn delete<'a>(
+        &'a self,
+        actor: &'a Principal,
+        completion: Option<&'a IdempotencyCompletion>,
+        id: Uuid,
+        row: Uuid,
+        revision: i64,
+    ) -> BoxFuture<'a, Result<Deleted, Problem>> {
+        Box::pin(async move { self.erase(actor, completion, id, row, revision).await })
+    }
+
+    fn alter<'a>(
+        &'a self,
+        actor: &'a Principal,
+        completion: Option<&'a IdempotencyCompletion>,
+        id: Uuid,
+        revision: i64,
+        change: SchemaChange,
+    ) -> BoxFuture<'a, Result<Collection, Problem>> {
+        Box::pin(async move {
+            let (mut tx, account) = self.begin(actor).await?;
+            let table = self.authorized(&mut tx, account, id, true).await?;
+            self.edit_schema(&mut tx, table, revision, change, false)
+                .await?;
+            let updated = self.authorized(&mut tx, account, id, false).await?;
+            Self::finish(tx, completion, updated).await
+        })
+    }
+
     fn grants<'a>(
         &'a self,
         actor: &'a Principal,
@@ -251,15 +349,13 @@ impl Records for RecordStore {
             if !Self::member(&mut tx, owner).await? {
                 return Err(Problem::core(CoreProblem::Forbidden));
             }
-            let title = title.trim();
-            if title.is_empty() || title.len() > 256 || title.contains('\0') {
-                return Err(Problem::core(CoreProblem::Validation));
-            }
+            let title = schema::label(title)?;
             let created = Collection {
                 id: Uuid::now_v7(),
                 title: title.into(),
                 revision: 1,
                 role: Role::Owner,
+                fields: Vec::new(),
             };
             sqlx::query(
                 "INSERT INTO core.record_collections (household_id, module, id, owner_id, title)

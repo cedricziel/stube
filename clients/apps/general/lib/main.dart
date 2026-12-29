@@ -139,6 +139,8 @@ class _StubeAppState extends State<StubeApp> with WidgetsBindingObserver {
       theme: StubeTheme.light(),
       darkTheme: StubeTheme.dark(),
       themeMode: widget.themeMode,
+      builder: (_, child) =>
+          StubeLanguageHost(child: child ?? const SizedBox.shrink()),
       // Whatever route the platform starts with, the app starts on its own page and has no other
       // named route.
       onGenerateInitialRoutes: (_) => [_rootRoute()],

@@ -43,7 +43,7 @@ afterEach(() => {
 function saver(answer: () => Promise<Response> = () => node()) {
   const ask = vi.fn<(path: string) => Promise<Response>>(answer);
   const token = vi.fn(() => Promise.resolve("guest-token"));
-  return { save: linkSave(ask, token), ask, token };
+  return { save: linkSave({ fetch: ask }, token), ask, token };
 }
 
 it.each([
@@ -60,7 +60,9 @@ it.each([
       fields: "access_token=guest-token",
     },
   ]);
-  expect(ask.mock.calls).toEqual([[`/api/files/v1/nodes/${id}`]]);
+  expect(ask.mock.calls.map(([path]) => path)).toEqual([
+    `/api/files/v1/nodes/${id}`,
+  ]);
   // The token stays nowhere in the page.
   expect(document.querySelector("form")).toBeNull();
   expect(forms[0]?.querySelector("input")?.value).toBe("");

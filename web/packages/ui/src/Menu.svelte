@@ -201,7 +201,9 @@
     position-try-fallbacks:
       flip-block,
       flip-inline,
-      flip-block flip-inline;
+      flip-block flip-inline,
+      --low,
+      --low-end;
     min-width: 10rem;
     /* A long menu scrolls instead of leaving the window. */
     max-height: min(24rem, 70vh);
@@ -212,6 +214,14 @@
     border-radius: var(--radius-md);
     background: var(--surface-raised);
     box-shadow: var(--shadow-overlay);
+  }
+  /* A window too low for the menu above or below its button: along the bottom, over the button. */
+  @position-try --low {
+    top: auto;
+    bottom: 0;
+  }
+  @position-try --low-end {
+    inset: auto anchor(right) 0 auto;
   }
   .menu:focus {
     outline: none;

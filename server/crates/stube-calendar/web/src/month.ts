@@ -1,21 +1,7 @@
-/** One day of an event, as the server answers it (`GET /api/calendar/v1/occurrences`). */
-export interface Occurrence {
-  id: string;
-  /** The global ID of its calendar. */
-  calendar: string;
-  etag: string;
-  title: string;
-  place: string | null;
-  /** A date, or a time with the offset in the zone that was asked for. */
-  start: string;
-  /** Not part of the event any more. */
-  end: string;
-  all_day: boolean;
-  repeats: boolean;
-  changed: boolean;
-  recurrence_id: string | null;
-  too_often: boolean;
-}
+import type { Schemas } from "./client.ts";
+
+/** One day of an event, as the server answers it. */
+export type Occurrence = Schemas["CalendarOccurrence"];
 
 /** Date arithmetic is done in UTC, where every day has 24 hours. */
 const utc = (day: string) => new Date(day + "T00:00:00Z");

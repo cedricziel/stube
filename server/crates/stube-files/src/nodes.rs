@@ -17,22 +17,26 @@ use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::{
     Components, Content, ObjectBuilder, Ref, RefOr, Required, Response as ApiResponse, Schema, Type,
 };
+use stube_sdk::openapi::{PartialSchema as _, ToSchema};
 use stube_sdk::{
     ChangeKind, CoreProblem, ETag, FieldError, GlobalId, HouseholdTx, IfMatch, IfNoneMatch,
     ModuleCtx, Problem, RouteSpec, TxScope,
 };
 use uuid::Uuid;
 
+use crate::describe::{answer, body, exchanged, query, request_header, schemas, with_header};
 use crate::events::{self, OldPlace, Verb};
 use crate::items::{NODE_COLUMNS, NodeItem, NodeRow};
 use crate::names::Name;
+use crate::scan::problem_response;
 use crate::tree::{AuthzView, Chain, Kind, OnConflict, Resolved, global_id, resolve_name};
 
 /// The most ids one `POST /nodes/stat` accepts.
 pub const MAX_STAT_IDS: usize = 100;
 
 /// The body of `POST /nodes/stat`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
+#[schema(as = FilesNodeIds)]
 #[serde(deny_unknown_fields)]
 pub struct StatRequest {
     /// The global IDs to stat.
@@ -40,7 +44,8 @@ pub struct StatRequest {
 }
 
 /// The answer of `POST /nodes/stat`: the visible items and every other id unchanged.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
+#[schema(as = FilesNodesFound)]
 pub struct StatBody {
     /// The nodes the caller may view, in request order.
     pub items: Vec<NodeItem>,
@@ -49,7 +54,8 @@ pub struct StatBody {
 }
 
 /// The answer of `POST /nodes/exists`: every id as it was sent, in one of two lists.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
+#[schema(as = FilesNodesExist)]
 pub struct ExistsBody {
     /// The nodes that are still here and that the caller may know of.
     pub exists: Vec<String>,
@@ -58,18 +64,21 @@ pub struct ExistsBody {
 }
 
 /// One node of a path.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
+#[schema(as = FilesPathItem)]
 pub struct PathItem {
     /// The node's global ID.
     pub id: String,
     /// `folder` or `file`.
+    #[schema(value_type = String)]
     pub kind: &'static str,
     /// The name.
     pub name: String,
 }
 
 /// The answer of `GET /nodes/{id}/path`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
+#[schema(as = FilesPath)]
 pub struct PathBody {
     /// The visible chain, outermost first; the node itself is last.
     pub items: Vec<PathItem>,
@@ -960,12 +969,9 @@ pub fn routes() -> Vec<RouteSpec> {
             Method::GET,
             "/nodes/{id}",
             get(stat_route),
-            OperationBuilder::new()
-                .operation_id(Some("statNode"))
-                .description(Some("With private_home_only=true, require the caller’s private Home and confirm support for guarded creation with Stube-Private-Home: true."))
-                .tag("files")
-                .build(),
-        ),
+            stat_operation(),
+        )
+        .with_components(schemas::<NodeItem>()),
         RouteSpec::new(
             1,
             Method::POST,
@@ -978,8 +984,20 @@ pub fn routes() -> Vec<RouteSpec> {
                      a folder listing. An ID the caller may not view is in \
                      `not_found`, like one that does not exist.",
                 ))
+                .request_body(Some(body::<StatRequest>()))
+                .response(
+                    "200",
+                    answer::<StatBody>("The visible ones, and the IDs of the others"),
+                )
+                .response(
+                    "400",
+                    problem_response(
+                        "`validation`: more than 100 IDs, or one that is not a file or folder ID",
+                    ),
+                )
                 .build(),
-        ),
+        )
+        .with_components(exchanged::<StatRequest, StatBody>()),
         RouteSpec::new(
             1,
             Method::POST,
@@ -987,14 +1005,22 @@ pub fn routes() -> Vec<RouteSpec> {
             post(batch_exists_route),
             exists_operation(),
         )
-        .with_components(exists_components()),
+        .with_components(exchanged::<StatRequest, ExistsBody>()),
         RouteSpec::new(
             1,
             Method::GET,
             "/nodes/{id}/path",
             get(path_route),
-            op("nodePath").build(),
-        ),
+            op("nodePath")
+                .description(Some(
+                    "The folders that lead to a file or folder, outermost first, with itself \
+                     last. It starts at the highest folder the caller may view.",
+                ))
+                .response("200", answer::<PathBody>("The path"))
+                .response("404", problem_response(NOT_FOUND))
+                .build(),
+        )
+        .with_components(schemas::<PathBody>()),
         RouteSpec::new(
             1,
             Method::PATCH,
@@ -1006,9 +1032,47 @@ pub fn routes() -> Vec<RouteSpec> {
     ]
 }
 
+const NOT_FOUND: &str = "It does not exist, is in the trash, or the caller may not view it";
+
+/// The `statNode` operation.
+fn stat_operation() -> Operation {
+    let node = with_header(
+        answer::<NodeItem>("The file or folder"),
+        "ETag",
+        "Its version, for `If-Match`",
+    );
+    OperationBuilder::new()
+        .operation_id(Some("statNode"))
+        .description(Some(
+            "One file or folder. With private_home_only=true, require the caller’s private Home \
+             and confirm support for guarded creation with Stube-Private-Home: true.",
+        ))
+        .tag("files")
+        .parameter(query(
+            "private_home_only",
+            "Refuse anything that others can see",
+            bool::schema(),
+        ))
+        .parameter(request_header(
+            "If-None-Match",
+            "The `ETag` the client holds",
+        ))
+        .response(
+            "200",
+            with_header(
+                node,
+                "Stube-Private-Home",
+                "`true` with `private_home_only=true`; absent otherwise",
+            ),
+        )
+        .response("304", ApiResponse::new("Nothing changed since that `ETag`"))
+        .response("403", problem_response("It is not private to the caller"))
+        .response("404", problem_response(NOT_FOUND))
+        .build()
+}
+
 /// The `nodesExist` operation.
 fn exists_operation() -> Operation {
-    let schema = |name: &str| Content::new(Some(RefOr::Ref(Ref::from_schema_name(name))));
     OperationBuilder::new()
         .operation_id(Some("nodesExist"))
         .tag("files")
@@ -1017,47 +1081,18 @@ fn exists_operation() -> Operation {
              and visible to the caller. gone does not tell a node that never was from one \
              the caller may not see.",
         ))
-        .request_body(Some(
-            RequestBody::builder()
-                .required(Some(Required::True))
-                .content("application/json", schema("FilesNodeIds"))
-                .build(),
-        ))
+        .request_body(Some(body::<StatRequest>()))
         .response(
             "200",
-            ApiResponse::builder()
-                .description("Every ID as sent, in one of the two lists")
-                .content("application/json", schema("FilesNodesExist"))
-                .build(),
+            answer::<ExistsBody>("Every ID as sent, in one of the two lists"),
         )
         .response(
             "400",
-            crate::scan::problem_response(
+            problem_response(
                 "`validation`: more than 100 IDs, or one that is not a file or folder ID",
             ),
         )
         .build()
-}
-
-/// The schemas [`exists_operation`] references.
-fn exists_components() -> Components {
-    let ids = serde_json::json!({ "type": "array", "items": { "type": "string" } });
-    let value = serde_json::json!({
-        "schemas": {
-            "FilesNodeIds": {
-                "type": "object",
-                "required": ["ids"],
-                "additionalProperties": false,
-                "properties": { "ids": ids }
-            },
-            "FilesNodesExist": {
-                "type": "object",
-                "required": ["exists", "gone"],
-                "properties": { "exists": ids, "gone": ids }
-            }
-        }
-    });
-    serde_json::from_value(value).unwrap_or_default()
 }
 
 /// The `updateNode` operation: its body, the `If-Match` precondition and the node it
@@ -1109,28 +1144,6 @@ fn patch_operation() -> Operation {
 fn patch_components() -> Components {
     let value = serde_json::json!({
         "schemas": {
-            "FilesNode": {
-                "type": "object",
-                "required": ["id", "kind", "space", "name", "created_at", "modified_at",
-                             "version", "content_version", "origin", "available"],
-                "properties": {
-                    "id": { "type": "string" },
-                    "kind": { "type": "string" },
-                    "space": { "type": "string", "format": "uuid" },
-                    "parent": { "type": "string" },
-                    "name": { "type": "string" },
-                    "size": { "type": "integer", "format": "int64" },
-                    "media_type": { "type": "string" },
-                    "created_at": { "type": "string", "format": "date-time" },
-                    "modified_at": { "type": "string", "format": "date-time" },
-                    "modified_by": { "type": "string", "format": "uuid" },
-                    "version": { "type": "integer", "format": "int64" },
-                    "content_version": { "type": "integer", "format": "int64" },
-                    "origin": { "type": "string" },
-                    "blake3": { "type": "string" },
-                    "available": { "type": "boolean" }
-                }
-            },
             "FilesPatchNode": {
                 "type": "object",
                 "additionalProperties": false,
@@ -1142,7 +1155,9 @@ fn patch_components() -> Components {
             }
         }
     });
-    serde_json::from_value(value).unwrap_or_default()
+    let mut components: Components = serde_json::from_value(value).unwrap_or_default();
+    components.schemas.extend(schemas::<NodeItem>().schemas);
+    components
 }
 
 #[cfg(test)]

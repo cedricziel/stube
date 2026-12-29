@@ -12,6 +12,7 @@ mod import;
 mod index;
 mod manage;
 mod occurrences;
+mod reminders;
 mod save;
 mod search;
 mod take_over;
@@ -22,7 +23,7 @@ use std::sync::{Arc, OnceLock};
 use stube_ical::{Resource, Span};
 use stube_sdk::{
     Capability, CoreProblem, HouseholdTx, Manifest, Migration, Module, ModuleCtx, Principal,
-    PrincipalKind, Problem, TxScope, db::sqlx,
+    PrincipalKind, Problem, TxScope, db::sqlx, mcp::CallConfirmation,
 };
 use uuid::Uuid;
 
@@ -36,7 +37,7 @@ pub struct Calendar(Arc<OnceLock<ModuleCtx>>, import::Slots);
 impl Module for Calendar {
     fn manifest(&self) -> Manifest {
         Manifest::new("calendar", env!("CARGO_PKG_VERSION"))
-            .contract("^1.35")
+            .contract("^1.41")
             .default_enabled(false)
             .protocols(&["caldav"])
             .capabilities(&[
@@ -119,6 +120,23 @@ impl Module for Calendar {
                 return Some(import::question(ctx, &self.1, principal, args).await);
             }
             target::target(ctx, principal, action, args).await
+        })
+    }
+    fn call_confirmation<'a>(
+        &'a self,
+        call: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        action: &'a str,
+        args: &'a serde_json::Value,
+    ) -> stube_sdk::BoxFuture<'a, CallConfirmation> {
+        Box::pin(async move {
+            let Some(ctx) = self.0.get() else {
+                return CallConfirmation::Always;
+            };
+            let rings = reminders::for_others(ctx, call.principal(), action, args).await;
+            match rings {
+                Some(_) => CallConfirmation::Always,
+                None => CallConfirmation::AsTool,
+            }
         })
     }
     fn migrations(&self) -> &'static [Migration] {

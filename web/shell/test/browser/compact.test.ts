@@ -46,6 +46,7 @@ describe("compact mode", () => {
       props: {
         windows: windowsFixture(),
         onhome: vi.fn(),
+        onsearch: vi.fn(),
         end: createRawSnippet(() => ({
           render: () =>
             '<button type="button" role="switch" style="width: 40px; height: 24px"></button>',

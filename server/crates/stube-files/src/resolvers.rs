@@ -81,8 +81,8 @@ async fn resolve_nodes(
     kind: Kind,
 ) -> Result<Vec<ObjectSummary>, Problem> {
     let mut tx = ctx.begin(scope).await?;
-    let by_others = by_others(&mut tx, scope, ids).await?;
     let uuids: Vec<Uuid> = ids.iter().map(GlobalId::uuid).collect();
+    let by_others = by_others(&mut tx, scope, &uuids).await?;
     let sql = format!(
         "SELECT {NODE_COLUMNS} FROM m_files.nodes \
          WHERE household_id = core.current_household() AND id = ANY($1)"
@@ -128,10 +128,10 @@ async fn live_chains(
 /// Which of `ids` somebody other than the caller added or last changed. A managed node
 /// without a creator came from someone without an account, such as through a file request;
 /// nobody knows who named a node on a mount.
-async fn by_others(
+pub(crate) async fn by_others(
     tx: &mut stube_sdk::HouseholdTx,
     scope: &TxScope,
-    ids: &[GlobalId],
+    ids: &[Uuid],
 ) -> Result<HashSet<Uuid>, Problem> {
     let Actor::Principal(principal) = scope.actor() else {
         return Ok(HashSet::new());
@@ -144,7 +144,7 @@ async fn by_others(
          WHERE household_id = core.current_household() AND id = ANY($1) \
            AND origin = 'managed' AND (created_by IS DISTINCT FROM $2 OR modified_by <> $2)",
     )
-    .bind(ids.iter().map(GlobalId::uuid).collect::<Vec<_>>())
+    .bind(ids)
     .bind(account.uuid())
     .fetch_all(tx.conn())
     .await

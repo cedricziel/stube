@@ -197,10 +197,29 @@ pub async fn unreserve(
     account: Option<AccountId>,
     bytes: u64,
 ) -> Result<(), BlobError> {
-    let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
-    // One statement per level: a single one would lock the two rows in scan order.
-    let levels = std::iter::once(None).chain(account.map(|a| Some(a.uuid())));
-    for level in levels {
+    let account = account.map(|account| (Some(account.uuid()), bytes));
+    let levels = std::iter::once((None, bytes)).chain(account);
+    lower_reserved(conn, household, levels).await
+}
+
+/// Gives back `bytes` reserved for `account` alone, with the household's row locked first.
+pub(crate) async fn unreserve_account(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    account: AccountId,
+    bytes: u64,
+) -> Result<(), BlobError> {
+    lower_reserved(conn, household, [(None, 0), (Some(account.uuid()), bytes)]).await
+}
+
+/// One statement per level: a single one would lock the rows in scan order.
+async fn lower_reserved(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    levels: impl IntoIterator<Item = (Option<Uuid>, u64)>,
+) -> Result<(), BlobError> {
+    for (level, bytes) in levels {
+        let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
         sqlx::query(
             "UPDATE core.storage_usage SET reserved_bytes = greatest(reserved_bytes - $3, 0) \
              WHERE household_id = $1 AND account_id IS NOT DISTINCT FROM $2",

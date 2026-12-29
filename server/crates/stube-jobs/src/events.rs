@@ -81,6 +81,19 @@ pub struct ModuleEvents {
 }
 
 impl ModuleEvents {
+    /// Host-only Records publisher. No consuming module receives this registry.
+    #[must_use]
+    pub fn records() -> Self {
+        let mut types = EventTypes::default();
+        for name in ["created", "updated", "deleted"] {
+            types.register(
+                "records",
+                EventType::new(format!("dev.stube.records.record.{name}")),
+            );
+        }
+        Self::new("records", Arc::new(types))
+    }
+
     /// The service for `module`.
     #[must_use]
     pub const fn new(module: &'static str, types: Arc<EventTypes>) -> Self {

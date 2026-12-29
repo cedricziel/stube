@@ -151,6 +151,7 @@ describe("Files views", () => {
         "Home",
         "Family",
         "Shared with me",
+        "Paperwork",
         "Trash",
       ]);
       expect(found[0]?.getAttribute("aria-current")).toBe("page");
