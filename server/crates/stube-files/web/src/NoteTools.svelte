@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import { allowed, type FileNode } from "./api.ts";
   import type { Formats } from "./format.ts";
+  import type { Leaving, MayLeave } from "./leave.ts";
 
   let {
     ctx,
@@ -37,6 +38,10 @@
   let editing = $state(false);
   /** Kept while the editor is closed with unsaved text. */
   let draft = $state(false);
+  let editor = $state.raw<Leaving | null>();
+  export function mayLeave(): MayLeave {
+    return editor?.mayLeave() ?? true;
+  }
   let sharing = $state(false);
 </script>
 
@@ -63,6 +68,7 @@
 {#if draft}
   {#await import("./NoteEditor.svelte") then { default: NoteEditor }}
     <NoteEditor
+      bind:this={editor}
       {ctx}
       bind:open={editing}
       source={node}
