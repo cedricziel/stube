@@ -50,7 +50,7 @@ like Private.
 
 About 380 lines. "Club" is on the phone with its name and colour.
 
-- [ ] 4.1 Start with `phone_finds_added_calendars_with_name_and_colour`, `default_addresses_and_etags_are_unchanged` and `foreign_deleted_and_unknown_addresses_answer_alike`. Add the addresses, `calendar-color` and `current-user-privilege-set`.
+- [x] 4.1 Start with `phone_finds_added_calendars_with_name_and_colour`, `default_addresses_and_etags_are_unchanged` and `foreign_deleted_and_unknown_addresses_answer_alike`. Add the addresses, `calendar-color` and `current-user-privilege-set`.
 - [ ] 4.2 Start with `phone_colour_becomes_the_nearest_own_colour`, `phone_cannot_rename_a_calendar` and `mkcalendar_is_refused`. Add `PROPPATCH` and the table `calendar_display` with the own colour. Group 5 adds hiding.
 - [ ] 4.3 Update the setup steps with what a phone can and cannot change.
 

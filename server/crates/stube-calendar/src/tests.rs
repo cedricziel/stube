@@ -1279,3 +1279,14 @@ async fn account_export_holds_my_added_calendars() {
     membership(&db, &anna, LEAVE).await;
     assert_eq!(exported(&ctx, &anna, account).await, []);
 }
+
+#[test]
+fn phones_get_the_colours_of_the_screens() {
+    let tokens = include_str!("../../../../design/tokens/semantic.light.tokens.json");
+    let tokens: Value = serde_json::from_str(tokens).unwrap();
+    for colour in crate::calendars::CalendarColour::ALL {
+        let token = &tokens["color"][format!("swatch-{}", colour.name())];
+        let edge = format!("#{:06x}", colour.edge());
+        assert_eq!(token["$value"]["hex"], edge, "{}", colour.name());
+    }
+}

@@ -30,14 +30,7 @@ pub(crate) async fn target(
             let to = calendar(ctx, principal, args).await;
             let event = existing(ctx, principal, args, false).await;
             let to = to.as_deref().unwrap_or("another calendar");
-            // The event leaves the phone with the calendar that it was in.
-            let added = args["calendar"].as_str().unwrap_or_default();
-            let phone = if added.starts_with("stube:calendar:added:") {
-                ", not on phones yet"
-            } else {
-                ""
-            };
-            Some(format!("To {to}{phone}: {event}"))
+            Some(format!("To {to}: {event}"))
         }
         "delete_calendar" => Some(deleted::question(ctx, principal, args).await),
         "update_calendar" => Some(manage::changed_calendar(ctx, principal, args).await),

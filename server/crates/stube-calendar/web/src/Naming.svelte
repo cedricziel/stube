@@ -112,7 +112,7 @@
   {title}
   description={calendar
     ? "Its events stay as they are."
-    : "Only you see this calendar and what is in it. Your phone does not show it yet."}
+    : "Only you see this calendar and what is in it."}
 >
   <form
     bind:this={form}

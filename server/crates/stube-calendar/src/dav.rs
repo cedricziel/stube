@@ -1,6 +1,11 @@
 //! `CalDAV` discovery, and the calendars as collections of files.
 mod report;
-use crate::{Store, calendars::Place, import::MAX_EVENTS};
+use crate::{
+    Store,
+    calendars::{CalendarColour, CalendarKind, Place},
+    import::MAX_EVENTS,
+};
+use std::collections::HashMap;
 use stube_sdk::{ETag, IfMatch, IfNoneMatch, db::sqlx};
 use uuid::Uuid;
 const ICAL: &str = "text/calendar; charset=utf-8";
@@ -24,31 +29,51 @@ const HOUSEHOLD: &str = "/dav/calendar/household/";
 /// Everyone's own calendar has this address. Whose it is depends on who asks.
 const PRIVATE: &str = "/dav/calendar/private/";
 const CAL: &str = "urn:ietf:params:xml:ns:caldav";
+/// Where phones look for the colour of a calendar. No standard has one.
+const ICAL_NS: &str = "http://apple.com/ns/ical/";
 
 /// A calendar that the caller may use, at its address.
-#[derive(Clone, Copy)]
 struct Folder {
     place: Place,
-    path: &'static str,
+    path: String,
 }
 
 impl Folder {
-    /// The calendar that `path` is in. `None` for the pages above the calendars.
-    fn of(store: &Store, path: &str) -> Result<Option<Self>, Status> {
-        let (path, place) = if path.starts_with(HOUSEHOLD) {
-            (HOUSEHOLD, store.shared)
-        } else if path.starts_with(PRIVATE) {
-            (PRIVATE, store.private)
-        } else {
-            return Ok(None);
+    fn new(place: Place) -> Self {
+        let path = match place.kind() {
+            CalendarKind::Shared => HOUSEHOLD.to_owned(),
+            CalendarKind::Private => PRIVATE.to_owned(),
+            // The same for everyone who sees it, whatever its name is.
+            CalendarKind::Added => format!("{HOME}{}/", place.id()),
         };
-        let place = place.ok_or(Status::FORBIDDEN)?;
-        Ok(Some(Self { place, path }))
+        Self { place, path }
+    }
+
+    /// The calendar that `path` is in. `None` for the pages above the calendars. An added
+    /// calendar that the caller cannot use is missing, as if it had never been there.
+    fn of(store: &Store, path: &str) -> Result<Option<Self>, Status> {
+        let place = if path.starts_with(HOUSEHOLD) {
+            store.shared.ok_or(Status::FORBIDDEN)?
+        } else if path.starts_with(PRIVATE) {
+            store.private.ok_or(Status::FORBIDDEN)?
+        } else if matches!(path, HOME | ME) {
+            return Ok(None);
+        } else {
+            let name = path
+                .strip_prefix(HOME)
+                .and_then(|path| path.split_once('/'));
+            let (name, _) = name.ok_or(Status::NOT_FOUND)?;
+            let mut added = store.places();
+            added
+                .find(|place| place.kind() == CalendarKind::Added && place.id().to_string() == name)
+                .ok_or(Status::NOT_FOUND)?
+        };
+        Ok(Some(Self::new(place)))
     }
 
     /// The name of an event in this calendar.
-    fn name(self, path: &str) -> Option<&str> {
-        let name = path.strip_prefix(self.path)?;
+    fn name<'a>(&self, path: &'a str) -> Option<&'a str> {
+        let name = path.strip_prefix(self.path.as_str())?;
         (name.len() <= 255
             && name.len() > 4
             && std::path::Path::new(name)
@@ -93,6 +118,11 @@ async fn handle(
         Ok(s) => s,
         Err(e) => return e.status().into_response(),
     };
+    // Calendars are added in Stube, which says who sees them. The answer comes before the
+    // address, so that it does not tell which ones are taken.
+    if matches!(method.as_str(), "MKCALENDAR" | "MKCOL") {
+        return Status::FORBIDDEN.into_response();
+    }
     let folder = match Folder::of(&store, uri.path()) {
         Ok(folder) => folder,
         Err(status) => return status.into_response(),
@@ -106,9 +136,12 @@ async fn handle(
             ],
         )
             .into_response()),
-        "PROPFIND" => find(&mut store, folder, uri.path(), &headers, &bytes).await,
+        "PROPFIND" => {
+            let edits = principal.scopes().has("calendar:write");
+            find(&mut store, folder, uri.path(), &headers, &bytes, edits).await
+        }
         "REPORT" => match folder.filter(|folder| folder.path == uri.path()) {
-            Some(folder) => report::report(&mut store, folder, &bytes).await,
+            Some(folder) => report::report(&mut store, &folder, &bytes).await,
             None => Err(Status::METHOD_NOT_ALLOWED),
         },
         "PUT" => upload(&mut store, folder, uri.path(), &headers, matching, &bytes).await,
@@ -144,15 +177,9 @@ fn xml(result: &Multistatus) -> Response {
         .into_response()
 }
 
-fn collection(path: &str) -> Vec<Property> {
-    let calendar = r#"<D:collection/><C:calendar xmlns:C="urn:ietf:params:xml:ns:caldav"/>"#;
-    let (label, kind) = match path {
-        HOUSEHOLD => ("Household", calendar),
-        PRIVATE => ("Private", calendar),
-        ME => ("Me", "<D:principal/>"),
-        _ => ("Calendar", "<D:collection/>"),
-    };
-    let mut props = vec![
+/// What a phone needs to find its way, for a page or a calendar.
+fn page(label: &str, kind: &str) -> Vec<Property> {
+    vec![
         Property::xml(PropName::dav("resourcetype"), kind),
         Property::text(PropName::dav("displayname"), label),
         Property::xml(
@@ -167,20 +194,45 @@ fn collection(path: &str) -> Vec<Property> {
             PropName::new(CAL, "calendar-home-set"),
             format!("<D:href>{HOME}</D:href>"),
         ),
-    ];
-    if matches!(path, HOUSEHOLD | PRIVATE) {
-        props.push(Property::xml(PropName::dav("supported-report-set"),
-        ["calendar-query","calendar-multiget"].map(|name|format!(r#"<D:supported-report><D:report><C:{name} xmlns:C="{CAL}"/></D:report></D:supported-report>"#)).join("")));
+    ]
+}
 
-        props.push(Property::xml(
-            PropName::new(CAL, "supported-calendar-component-set"),
-            r#"<C:comp xmlns:C="urn:ietf:params:xml:ns:caldav" name="VEVENT"/>"#,
-        ));
-        props.push(Property::text(
-            PropName::new(CAL, "max-resource-size"),
-            stube_ical::MAX_BYTES.to_string(),
-        ));
-    }
+fn colour_name() -> PropName {
+    PropName::new(ICAL_NS, "calendar-color")
+}
+
+/// A calendar with its `name`, the `colour` that the caller sees, and what they may do.
+fn calendar(name: &str, colour: CalendarColour, edits: bool) -> Vec<Property> {
+    let kind = r#"<D:collection/><C:calendar xmlns:C="urn:ietf:params:xml:ns:caldav"/>"#;
+    let mut props = page(name, kind);
+    props.push(Property::xml(PropName::dav("supported-report-set"),
+        ["calendar-query","calendar-multiget"].map(|name|format!(r#"<D:supported-report><D:report><C:{name} xmlns:C="{CAL}"/></D:report></D:supported-report>"#)).join("")));
+    props.push(Property::xml(
+        PropName::new(CAL, "supported-calendar-component-set"),
+        r#"<C:comp xmlns:C="urn:ietf:params:xml:ns:caldav" name="VEVENT"/>"#,
+    ));
+    props.push(Property::text(
+        PropName::new(CAL, "max-resource-size"),
+        stube_ical::MAX_BYTES.to_string(),
+    ));
+    props.push(Property::text(
+        colour_name(),
+        format!("#{:06X}FF", colour.edge()),
+    ));
+    // Some phones take `write-properties` alone for the right to change events.
+    let writes: &[_] = if edits {
+        &["write-content", "write-properties", "bind", "unbind"]
+    } else {
+        &[]
+    };
+    let held = ["read", "read-current-user-privilege-set"]
+        .iter()
+        .chain(writes);
+    let held = held.map(|name| format!("<D:privilege><D:{name}/></D:privilege>"));
+    props.push(Property::xml(
+        PropName::dav("current-user-privilege-set"),
+        held.collect::<String>(),
+    ));
     props
 }
 
@@ -218,6 +270,7 @@ async fn find(
     path: &str,
     headers: &HeaderMap,
     body: &[u8],
+    edits: bool,
 ) -> Result<Response, Status> {
     let depth = parse_depth(headers.get("depth").and_then(|v| v.to_str().ok()))
         .map_err(|_| Status::BAD_REQUEST)?;
@@ -230,23 +283,34 @@ async fn find(
         return Err(Status::PAYLOAD_TOO_LARGE);
     }
     let mut result = Multistatus::new();
-    if matches!(path, HOME | ME | HOUSEHOLD | PRIVATE) {
-        result.push(entry(path, collection(path), &mode));
-    } else {
-        let (folder, name) = resource(folder, path)?;
-        let (_, tag, _) = store.lookup(folder, name).await?.ok_or(Status::NOT_FOUND)?;
-        result.push(entry(path, properties(tag), &mode));
-    }
-    if let Some(folder) = folder.filter(|folder| depth == Depth::One && folder.path == path) {
-        for (href, tag) in store.listing(folder).await? {
-            let path = format!("{path}{href}");
-            result.push(entry(&path, properties(tag), &mode));
+    let deep = depth == Depth::One;
+    match folder {
+        Some(folder) if folder.path == path => {
+            let colours = store.colours().await.map_err(|e| e.status())?;
+            let props = store.shown(&folder, &colours, edits);
+            result.push(entry(path, props, &mode));
+            if deep {
+                for (href, tag) in store.listing(&folder).await? {
+                    let path = format!("{path}{href}");
+                    result.push(entry(&path, properties(tag), &mode));
+                }
+            }
         }
-    }
-    if depth == Depth::One && path == HOME {
-        for (path, place) in [(HOUSEHOLD, store.shared), (PRIVATE, store.private)] {
-            if place.is_some() {
-                result.push(entry(path, collection(path), &mode));
+        Some(folder) => {
+            let name = folder.name(path).ok_or(Status::NOT_FOUND)?;
+            let found = store.lookup(&folder, name).await?;
+            let (_, tag, _) = found.ok_or(Status::NOT_FOUND)?;
+            result.push(entry(path, properties(tag), &mode));
+        }
+        None if path == ME => result.push(entry(path, page("Me", "<D:principal/>"), &mode)),
+        None => {
+            result.push(entry(path, page("Calendar", "<D:collection/>"), &mode));
+            if deep {
+                let colours = store.colours().await.map_err(|e| e.status())?;
+                for folder in store.places().map(Folder::new) {
+                    let props = store.shown(&folder, &colours, edits);
+                    result.push(entry(&folder.path, props, &mode));
+                }
             }
         }
     }
@@ -254,9 +318,9 @@ async fn find(
 }
 
 fn resource(folder: Option<Folder>, path: &str) -> Result<(Folder, &str), Status> {
-    folder
-        .and_then(|folder| Some((folder, folder.name(path)?)))
-        .ok_or(Status::NOT_FOUND)
+    let folder = folder.ok_or(Status::NOT_FOUND)?;
+    let name = folder.name(path).ok_or(Status::NOT_FOUND)?;
+    Ok((folder, name))
 }
 
 fn properties(tag: Uuid) -> Vec<Property> {
@@ -268,9 +332,20 @@ fn properties(tag: Uuid) -> Vec<Property> {
 }
 
 impl Store {
+    fn shown(
+        &self,
+        folder: &Folder,
+        colours: &HashMap<Uuid, CalendarColour>,
+        edits: bool,
+    ) -> Vec<Property> {
+        let colour = colours.get(&folder.place.id());
+        let colour = colour.copied().unwrap_or(CalendarColour::Grey);
+        calendar(self.name(folder.place), colour, edits)
+    }
+
     async fn lookup(
         &mut self,
-        folder: Folder,
+        folder: &Folder,
         href: &str,
     ) -> Result<Option<(Uuid, Uuid, String)>, Status> {
         sqlx::query_as(
@@ -284,7 +359,7 @@ impl Store {
         .await
         .map_err(|_| Status::INTERNAL_SERVER_ERROR)
     }
-    async fn listing(&mut self, folder: Folder) -> Result<Vec<(String, Uuid)>, Status> {
+    async fn listing(&mut self, folder: &Folder) -> Result<Vec<(String, Uuid)>, Status> {
         let rows = sqlx::query_as(
             "SELECT href,etag FROM events
              WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2
@@ -312,7 +387,10 @@ async fn download(
     none: IfNoneMatch,
 ) -> Result<Response, Status> {
     let (folder, href) = resource(folder, path)?;
-    let (_, tag, source) = store.lookup(folder, href).await?.ok_or(Status::NOT_FOUND)?;
+    let (_, tag, source) = store
+        .lookup(&folder, href)
+        .await?
+        .ok_or(Status::NOT_FOUND)?;
     let tag = ETag::new(tag.to_string()).ok_or(Status::INTERNAL_SERVER_ERROR)?;
     matching.check(&tag).map_err(|e| e.status())?;
     if let Err(unchanged) = none.check(&tag) {
@@ -359,7 +437,7 @@ async fn upload(
         }
         (Some(v), None) if ETag::parse(v).is_some() && edits.next().is_none() => {
             let (id, tag, _) = store
-                .lookup(folder, href)
+                .lookup(&folder, href)
                 .await?
                 .ok_or(Status::PRECONDITION_FAILED)?;
             let current = ETag::new(tag.to_string()).ok_or(Status::INTERNAL_SERVER_ERROR)?;
@@ -416,7 +494,7 @@ async fn remove(
     headers: &HeaderMap,
     matching: IfMatch,
 ) -> Result<Response, Status> {
-    if matches!(path, HOME | ME | HOUSEHOLD | PRIVATE) {
+    if folder.as_ref().is_none_or(|folder| folder.path == path) {
         return Err(Status::FORBIDDEN);
     }
     let (folder, href) = resource(folder, path)?;
@@ -426,7 +504,7 @@ async fn remove(
     }
     // A phone that repeats a deletion after a lost answer learns that nothing is left.
     let missing = store.refusal(Problem::core(CoreProblem::NotFound)).status();
-    let (id, tag, _) = store.lookup(folder, href).await?.ok_or(missing)?;
+    let (id, tag, _) = store.lookup(&folder, href).await?.ok_or(missing)?;
     let current = ETag::new(tag.to_string()).ok_or(Status::INTERNAL_SERVER_ERROR)?;
     matching.check(&current).map_err(|e| e.status())?;
     store.delete(id, tag).await.map_err(|e| e.status())?;

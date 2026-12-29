@@ -134,15 +134,16 @@ CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/c
 Add a calendar for events that belong together, such as those of a club. Choose **New
 calendar** above the month, give it a name and a colour, and select **Add calendar**.
 
-![The question New calendar with the name Allotment, eight colours of which Green is chosen, a line that says that only you see the calendar and your phone does not show it yet, and Cancel and Add calendar](calendar.png)
+![The question New calendar with the name Allotment, eight colours of which Green is chosen, a line that says that only you see the calendar and what is in it, and Cancel and Add calendar](calendar.png)
 
 - **Who sees it:** only you. Owners and admins of the household do not see its events.
   Whoever runs the server can reach the stored data.
 - **What others can tell:** Household owners and admins can see in the record of
   permissions that you added a calendar and when. They cannot see its name or what is in
   it.
-- **On your phone:** a connected phone does not show these calendars yet. An event that
-  you move into one goes away from your phone.
+- **On your phone:** a connected phone should find the calendar at a later refresh, with its
+  name and colour. [Which calendar to use](#which-calendar-to-use) says what to do if it does
+  not.
 - **How many:** you can add 20. Guests cannot add any.
 
 To change the name or the colour, or to save the calendar as a file, use the button with
@@ -320,8 +321,7 @@ to `/api/calendar/v1/calendars`, or call `calendar_create_calendar`. The colours
 blue, purple, pink, red, orange, green and grey. The answer has the calendar's ID, which
 events, moves and imports take like any other. PATCH `/api/calendar/v1/calendars/{id}` or
 `calendar_update_calendar` gives it another name or colour. Each person can add 20, and
-gets `urn:stube:problem:insufficient-storage` for more. Guests cannot add any. Phones do
-not find these calendars yet.
+gets `urn:stube:problem:insufficient-storage` for more. Guests cannot add any.
 
 To add a whole calendar file, send it with POST to `/api/calendar/v1/calendars/{id}/import`.
 `{id}` is the last part of the calendar's ID. Ask with `dry_run=true` first: the answer
@@ -447,8 +447,8 @@ first.
    **Connect a phone** and **Set up this device**, or scan the code from **Set up another device**.
 2. Check that the account on the next page is yours, and choose **Continue with DAVx5**.
 3. Choose **Open DAVx5**. The server, username and password are filled in. Finish adding
-   the account there. Then select **Private** and **Household** under CalDAV and under
-   CardDAV.
+   the account there. Then select **Private**, **Household** and the calendars that you
+   added under CalDAV, and **Private** and **Household** under CardDAV.
 4. Close the page. Its button holds a password for the apps you chose.
 
 The button opens only DAVx5, so no other app gets the password. If DAVx5 is not installed,
@@ -482,13 +482,14 @@ downloaded stays until the profile is removed.
      choose **Manual**.
    - **Android:** Android has no CalDAV account of its own. Install an app
      that syncs CalDAV and add the account there.
-4. Enter the server address, username and app password. Select **Private** and
-   **Household**. Leave the personal calendar as the default and decline any prompt to merge
+4. Enter the server address, username and app password. Select **Private**,
+   **Household** and the calendars that you added. Leave the personal calendar as the default and decline any prompt to merge
    or upload existing calendars.
 
 ### Which calendar to use
 
-Your device shows two calendars. Events in **Private** are only for you. Everyone in the
+Your device shows **Private**, **Household** and each calendar that you added. Only you see
+the added ones. Events in **Private** are only for you. Everyone in the
 household except guests sees and changes the events in **Household**. If you are a guest, your
 device shows no **Household**, and **Private** only if you were a member before.
 
@@ -496,7 +497,12 @@ Check which calendar the app uses for new events, because it may choose **Househ
 
 If you connected the device before Stube had private calendars, **Household** keeps working and
 **Private** may appear by itself. If it does not, remove the account from the device and set
-it up again. Events that are saved in Stube come back.
+it up again. Events that are saved in Stube come back. Do the same if a calendar that you
+added does not appear. In DAVx5, open the account, refresh its list of calendars and select
+the new one.
+
+On the device you can add, change and delete events in all of these calendars. Do the rest
+in Stube: the server refuses to add, rename or delete a calendar from a device.
 
 ### See and disconnect phones
 
@@ -513,7 +519,11 @@ Discovery and collection refresh use CalDAV protocol requests. Their
 `ParityExemption` covers client negotiation only. Event content has the
 REST and MCP counterparts above. `/dav/calendar/household/` is the shared calendar and
 `/dav/calendar/private/` the caller's own, so everyone uses the same address for their
-own calendar. Guests cannot browse the shared one.
+own calendar. Guests cannot browse the shared one. A calendar that someone added is
+`/dav/calendar/<id>/`, where the ID is the last part of its global ID. The address stays when
+the calendar is renamed or restored. An unknown, deleted or foreign one is 404.
+`calendar-color` holds its colour and `current-user-privilege-set` what the app password may
+do there. `MKCALENDAR` and `MKCOL` answer 403.
 
 Refresh uses full ETag listings and whole-event calendar-multiget or
 calendar-query with a VCALENDAR filter and optional VEVENT child, which may hold a

@@ -345,9 +345,7 @@ test("moves an event to the calendar that was chosen", async () => {
   await fireEvent.click(await view.findByRole("menuitem", { name: "Club" }));
   const dialog = await view.findByRole("dialog");
   expect(dialog.textContent).toContain("Only you see it there, as now.");
-  expect(dialog.textContent).toContain(
-    "Your phone does not show this calendar yet.",
-  );
+  expect(dialog.textContent).not.toContain("phone");
   await fireEvent.click(
     within(dialog).getByRole("button", { name: "Move to Club" }),
   );

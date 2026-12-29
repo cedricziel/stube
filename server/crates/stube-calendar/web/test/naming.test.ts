@@ -54,7 +54,7 @@ test("adds a calendar that only you see", async () => {
   expect(dialog.textContent).toContain(
     "Only you see this calendar and what is in it.",
   );
-  expect(dialog.textContent).toContain("Your phone does not show it yet.");
+  expect(dialog.textContent).not.toContain("phone");
   // Teal and blue are taken by the two that everyone has.
   const colour = view.getByRole("radio", { name: "Purple" });
   expect((colour as HTMLInputElement).checked).toBe(true);

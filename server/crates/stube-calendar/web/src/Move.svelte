@@ -36,8 +36,7 @@
       ? "Everyone in your household except guests will see and can change this."
       : from?.kind === "shared"
         ? "The others will no longer see it. Copies on their phones go away at the next refresh."
-        : "Only you see it there, as now.") +
-    (to.kind === "added" ? " Your phone does not show this calendar yet." : "")}
+        : "Only you see it there, as now.")}
   action={`Move to ${name}`}
   path={path(opened) + "/move"}
   method="POST"
