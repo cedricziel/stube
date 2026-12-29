@@ -108,9 +108,8 @@ impl CoreTools {
     }
 
     async fn share(&self, ctx: &dyn ToolCallCtx, args: Value) -> Result<Value, Problem> {
-        let request = serde_json::from_value(args).map_err(|_| {
-            Problem::validation([FieldError::new("", "expected a Files account grant")])
-        })?;
+        let request = serde_json::from_value(args)
+            .map_err(|_| Problem::validation([FieldError::new("", "expected a grant")]))?;
         let replay = ctx
             .replay()
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
@@ -122,9 +121,8 @@ impl CoreTools {
     }
 
     async fn update_share(&self, ctx: &dyn ToolCallCtx, args: Value) -> Result<Value, Problem> {
-        let request = serde_json::from_value(args).map_err(|_| {
-            Problem::validation([FieldError::new("", "expected a Files account role change")])
-        })?;
+        let request = serde_json::from_value(args)
+            .map_err(|_| Problem::validation([FieldError::new("", "expected a role change")]))?;
         let replay = ctx
             .replay()
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
@@ -136,9 +134,8 @@ impl CoreTools {
     }
 
     async fn unshare(&self, ctx: &dyn ToolCallCtx, args: Value) -> Result<Value, Problem> {
-        let grant = serde_json::from_value(args).map_err(|_| {
-            Problem::validation([FieldError::new("", "expected a direct Files grant")])
-        })?;
+        let grant = serde_json::from_value(args)
+            .map_err(|_| Problem::validation([FieldError::new("", "expected a direct grant")]))?;
         let replay = ctx
             .replay()
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;

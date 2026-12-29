@@ -569,6 +569,12 @@ Found while building this change:
 - Tasks: groups 8 to 11 are built in another order, see there. The type gets its share roles
   last, so that no state of `main` has sharing without what makes it safe.
 
+- Decision 5: the end of a share with the household says only that it ended. What is left
+  differs between its members.
+- Decision 5: the tools take the household only with the audience `members`, as REST does. The
+  server refuses a subject that the object cannot have before it asks anyone. The schema of
+  the tool cannot say so without a condition that some apps do not accept.
+
 Group 8 amends the sharing spec of the unarchived change `authorization` where it says
 that the sharing tools serve Files only, in the pull request that changes them.
 

@@ -866,7 +866,11 @@ async fn share_question(harness: &Harness, tool: &str, args: Value) -> String {
 }
 
 fn share(object: &str, subject: &str, role: &str) -> Value {
-    json!({"object": object, "subject": subject, "role": role})
+    let mut share = json!({"object": object, "subject": subject, "role": role});
+    if subject == HOME {
+        share["audience"] = "members".into();
+    }
+    share
 }
 
 fn change(object: &str, role: &str, new_role: &str) -> Value {

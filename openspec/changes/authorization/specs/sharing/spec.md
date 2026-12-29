@@ -416,6 +416,15 @@ For Files account grants, `core_share` is create-only. It SHALL return 409 `urn:
 - **WHEN** an agent acting for account Y, who lacks `share` on F, calls `core_share` on F
 - **THEN** the tool returns an error result with problem type `urn:stube:problem:forbidden`, as REST returns 403
 
+### Requirement: Share tools take files, folders and added calendars
+
+The share tools SHALL accept files, folders and added calendars. For an added calendar the subject can also be the caller's household with the audience `members`. For any other object or subject they SHALL return 400 `urn:stube:problem:validation` before anyone is asked. `core_unshare` says for an account what it can still do. For the household it says only that the share ended.
+
+#### Scenario: Subject that an object cannot have
+
+- **WHEN** an agent calls `core_share` with an album, with a file and the household, or with a calendar and a group, a link, `everyone` or the household without an audience
+- **THEN** the tool returns an error result with problem type `urn:stube:problem:validation`, nobody is asked and nothing is written
+
 ### Requirement: Exposing tools require confirmation
 
 `core_share`, `core_update_share`, `core_unshare` and `core_revoke_share_link` SHALL be annotated destructive, SHALL require an `idempotency_key` and user confirmation, and SHALL NOT place user-controlled text in the confirmation message, except the name of a person who gains access as described below. Confirmation protects honest clients from model mistakes, not against a malicious client.

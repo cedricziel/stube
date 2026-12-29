@@ -218,7 +218,7 @@ async fn editor_cannot_share_or_rename() {
     all_refused(&manages(&f, &ben, &club), FORBIDDEN);
     let share = json!({"object": club, "role": "viewer", "subject": account(&cleo)});
     let shared = f.rest(&ben.callers.0, "POST", "/api/v1/shares", Some(share));
-    assert!((400..500).contains(&shared.status), "{}", shared.text);
+    assert_eq!((shared.status, shared.problem()), (403, FORBIDDEN));
     assert_eq!(listed(&f, &cleo, &club), None);
     let info = listed(&f, &anna, &club).unwrap();
     assert_eq!(info["name"], "Club");

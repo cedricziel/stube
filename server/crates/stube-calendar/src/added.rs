@@ -101,6 +101,8 @@ impl Added {
             .permission("share", ["owner"])
             .permission("delete", ["owner"])
             .visibility("view")
+            .share_role("viewer", "view")
+            .share_role("editor", "edit")
     }
 
     pub(crate) fn object(self, id: Uuid) -> ObjectRef {
