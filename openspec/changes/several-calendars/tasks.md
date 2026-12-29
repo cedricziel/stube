@@ -74,7 +74,7 @@ About 460 lines. A person switches calendars on and off, and it stays so.
 
 About 490 lines. A person sees how full a day is.
 
-- [ ] 7.1 Start with the pure tests "puts overlapping events in lanes", "splits an event at midnight", "moves 24 hours and more above the hours", "places both hours of the autumn change" and "leaves the missing hour of spring empty". Add the layout functions.
+- [x] 7.1 Start with the pure tests "puts overlapping events in lanes", "splits an event at midnight", "moves 24 hours and more above the hours", "places both hours of the autumn change" and "leaves the missing hour of spring empty". Add the layout functions.
 - [ ] 7.2 Start with "shows one day with all-day events above", "opens the rest behind +n", "says when events are missing" and "reads as a list in order of time", with an axe check. Build the hour grid with one column, and the choice between Day and Month with `RadioGroup`.
 - [ ] 7.3 Start with "opens with the last view". Keep it in the browser for each household and account. Until group 12, Month is the first view on a wide screen.
 
