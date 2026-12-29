@@ -268,6 +268,30 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    #[ignore = "needs Linux with Landlock, vips and the sandbox launcher; run with --ignored"]
+    async fn real_large_heic_pictures_fit_the_memory_limit()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // One colour, 7008 by 4672 pixels, as a camera stores it: 10 bits, 4:2:2, in tiles
+        // that are decoded at the same time. Made with `heif-enc -b 10 -q 40 -p chroma=422
+        // -p x265:wpp=1 --cut-tiles 1600`.
+        const TILES: &[u8] = include_bytes!("../testdata/tiles.heic");
+        let work = tempfile::tempdir()?;
+        let input = work.path().canonicalize()?.join("input");
+        let output = work.path().canonicalize()?.join("out");
+        std::fs::write(&input, TILES)?;
+        std::fs::create_dir(&output)?;
+
+        Vips(DecoderSettings::default())
+            .preview(&input, &output, Box::pin(std::future::pending()))
+            .await
+            .map_err(|failure| format!("{failure:?}"))?;
+
+        let written = std::fs::read(output.join(OUTPUT))?;
+        assert_eq!(stube_image_size::size(&written), Some((512, 341)));
+        Ok(())
+    }
+
     #[test]
     fn the_sources_say_where_they_were_taken() {
         for (format, source, _) in SOURCES {
