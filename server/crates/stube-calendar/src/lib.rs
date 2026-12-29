@@ -4,6 +4,7 @@ mod api;
 mod calendars;
 mod dav;
 mod deleted;
+mod display;
 mod edit;
 mod export;
 mod fields;
@@ -72,6 +73,7 @@ impl Module for Calendar {
         c.add(ADDED.authz_type());
         COLLECTIONS.contribute(c, self.0.clone());
         ADDED.contribute(c, self.0.clone());
+        display::contribute(c, self.0.clone());
         index::contribute(c, self.0.clone());
         search::contribute(c, &self.0);
         for tool in api::tools().map_err(|e| stube_sdk::ModuleError(e.to_string()))? {
@@ -158,6 +160,11 @@ impl Module for Calendar {
                 name: "search",
                 sql: include_str!("../migrations/0008_search.sql"),
             },
+            Migration {
+                version: 9,
+                name: "hidden",
+                sql: include_str!("../migrations/0009_hidden.sql"),
+            },
         ]
     }
 }
@@ -171,6 +178,9 @@ pub struct Store {
     /// Missing for a guest.
     shared: Option<Place>,
     private: Option<Place>,
+    /// The private calendar, on which hangs what this person chose for themselves. It stays
+    /// when a request is only about deleted calendars.
+    own: Option<Uuid>,
     /// Those that a person added, the oldest first.
     added: Vec<added::Row>,
     caller: Uuid,
@@ -240,6 +250,7 @@ impl Store {
             ctx: ctx.clone(),
             tx,
             shared: opened.shared.map(place(CalendarKind::Shared)),
+            own: opened.private,
             private: opened.private.map(place(CalendarKind::Private)),
             added,
             caller,

@@ -134,6 +134,11 @@ colour. No row means shown, in the calendar's colour. So a calendar that is newl
 appears at once. It is on the server, so the choice is the same on every device. Nobody
 else can read it, and it changes no access.
 
+A choice ends with the access, so a calendar that somebody gets again appears as new. A
+deletion does that at once. After the end of a share, or when a member leaves or becomes a
+guest, it follows the event, and a daily job finds the shares that expired. What a person
+chose for their own calendars waits with those.
+
 Hiding is for the screens. The phone app has its own switches, so it still gets hidden
 calendars. The answers of an assistant contain them too, unless it asks with `shown`.
 The screens ask `GET /occurrences?shown=true`, so events that nobody looks at do not use
@@ -480,14 +485,17 @@ CREATE TABLE calendar_display (
 
 For an added calendar, `account_id` null means without an owner. `calendar_display` has
 forced row-level security. Its rows go with the person's private calendar: when the account
-is deleted, or 30 days after the membership ended. No existing row is rewritten: `calendar_id IS NULL`
+is deleted, or 30 days after the membership ended. A row for a calendar of somebody else, or
+for Household, goes when that person cannot see it any more. No existing row is rewritten: `calendar_id IS NULL`
 stays Household.
 
 **Rollback.** Restore the pre-upgrade backup and start the previous binary, as in
 `member-calendars`. The previous binary refuses the newer schema. It would not find added
 calendars, so export what was added since the backup first.
 
-**Events.** Emits none. Consumes the membership and account events it already does.
+**Events.** Emits none. Consumes the membership and account events it already does, and
+`share.updated`, `share.deleted` and `share.left` to forget what a person chose for a
+calendar that they lost.
 
 **On disk.** Exports hold RFC 5545 files and one `calendar.json` for each added calendar.
 
@@ -542,6 +550,12 @@ Found while building this change:
   became orange.
 - Decision 4 and Data: a choice hangs on the person's private calendar and not on the
   account, so it goes with it and the daily job has nothing to do.
+- Decision 4, group 5: a choice also ends with the access. Without that, a calendar that is
+  shared a second time could stay hidden from someone who does not remember why. The event
+  comes a moment after the end of the share. Who gets the calendar back within that moment
+  keeps the choice.
+- Decision 4, group 5: `shown` counts for a calendar that the request names too, so the
+  answer for a hidden one is empty.
 - Decision 12: the button for what is not drawn takes the last lane. Beside three full lanes
   of a week it had no width.
 - Tasks: groups 7 and 12, the views, come before groups 5 and 6. They need nothing of them,

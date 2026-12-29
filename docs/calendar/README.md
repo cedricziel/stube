@@ -428,6 +428,15 @@ events, moves and imports take like any other. PATCH `/api/calendar/v1/calendars
 `calendar_update_calendar` gives it another name or colour. Each person can add 20, and
 gets `urn:stube:problem:insufficient-storage` for more. Guests cannot add any.
 
+To hide a calendar on your screens, or to give it a colour that only you see, send
+`{"hidden": true}` or `{"colour": "pink"}` with PATCH to
+`/api/calendar/v1/calendars/{id}/display`, or call `calendar_set_display`. It works for every
+calendar in your list, also **Private** and **Household**, and `null` brings back the
+calendar's own colour. Nobody else can see your choice. It ends when you lose the calendar. A
+connected phone still shows a hidden calendar, because the phone has its own switches.
+`GET /api/calendar/v1/occurrences` and `calendar_list_occurrences` list its events too,
+unless you add `shown=true`.
+
 To share a calendar that you added, use the routes that files and albums use. Send POST to
 `/api/v1/shares` with the calendar's ID as `object`, an account ID as `subject` and
 `viewer` or `editor` as `role`. For the household, name its ID and add

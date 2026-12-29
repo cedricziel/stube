@@ -69,8 +69,8 @@ About 810 lines in two pull requests, half of them tests. "Club" is on the phone
 About 330 lines. An assistant or the API can hide a calendar for one person. Unblocks the
 list of group 6.
 
-- [ ] 5.1 Start with `display_parity`, `own_choice_is_invisible_to_others`, `hidden_events_do_not_use_up_the_answer` and `display_of_a_foreign_calendar_is_not_found`. Add `PATCH /calendars/{id}/display`, its tool, and `shown` on `GET /occurrences` and its tool.
-- [ ] 5.2 Start with `choices_go_with_the_account`: the row of a hidden calendar goes with the private calendar, as the own colour does.
+- [x] 5.1 Start with `display_parity`, `own_choice_is_invisible_to_others`, `hidden_events_do_not_use_up_the_answer` and `display_of_a_foreign_calendar_is_not_found`. Add `PATCH /calendars/{id}/display`, its tool, and `shown` on `GET /occurrences` and its tool.
+- [x] 5.2 Start with `choices_go_with_the_account` and `choices_end_with_the_access`: the row of a hidden calendar goes with the private calendar, as the own colour does, and both go when the person loses the calendar.
 
 ## 6. The list at the side
 
