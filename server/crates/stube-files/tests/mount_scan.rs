@@ -523,8 +523,25 @@ async fn watcher_rearms_after_module_enabled() {
     );
 }
 
+/// Files as a server runs it over `ctx`, with its watcher subscriber.
+async fn started(ctx: &ModuleCtx) -> Arc<dyn stube_sdk::events::EventHandler> {
+    let files = stube_files::Files::default();
+    stube_sdk::Module::start(&files, ctx.clone()).await.unwrap();
+    let contributions = common::contributions_of(files);
+    let mut subscribers = contributions.get::<stube_sdk::events::EventSubscriber>();
+    let (_, watcher) = subscribers
+        .find(|(_, subscriber)| subscriber.name == "files.watcher")
+        .unwrap();
+    Arc::clone(&watcher.handler)
+}
+
 /// Delivers a core lifecycle event for `module` to the Files watcher subscriber.
-async fn deliver_lifecycle(world: &World, type_: &str, module: &str) {
+async fn deliver_lifecycle(
+    world: &World,
+    watcher: &dyn stube_sdk::events::EventHandler,
+    type_: &str,
+    module: &str,
+) {
     let tx = common::begin(world.db.db(), world.household).await;
     let scope = TxScope::for_event(world.household, "test");
     let mut delivery = stube_sdk::events::DeliveryTx::household(tx, scope);
@@ -539,27 +556,35 @@ async fn deliver_lifecycle(world: &World, type_: &str, module: &str) {
         serde_json::json!({ "module": module }),
         time::OffsetDateTime::now_utc(),
     );
-    stube_sdk::events::EventHandler::handle(&stube_files::watch::Rearm, &mut delivery, &envelope)
-        .await
-        .unwrap();
+    watcher.handle(&mut delivery, &envelope).await.unwrap();
+}
+
+/// Waits until the watcher of `media` runs.
+async fn armed(world: &World) {
+    let started = std::time::Instant::now();
+    while !stube_files::watch::is_armed(world.household, world.mount) {
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "not armed"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn watcher_rearms_on_the_lifecycle_delivery() {
     let world = World::new().await;
-    // The subscriber handler reads the process context `Files::start` installs.
-    stube_sdk::Module::start(&stube_files::Files::default(), world.ctx.clone())
-        .await
-        .unwrap();
+    let watcher = started(&world.ctx).await;
     stube_files::watch::disarm(world.household);
     assert!(!stube_files::watch::is_armed(world.household, world.mount));
 
-    deliver_lifecycle(&world, "dev.stube.core.module.enabled", "files").await;
-    assert!(stube_files::watch::is_armed(world.household, world.mount));
+    let enabled = "dev.stube.core.module.enabled";
+    deliver_lifecycle(&world, &*watcher, enabled, "files").await;
+    armed(&world).await;
 
     // Another module's enable leaves Files' watchers alone.
     stube_files::watch::disarm(world.household);
-    deliver_lifecycle(&world, "dev.stube.core.module.enabled", "photos").await;
+    deliver_lifecycle(&world, &*watcher, enabled, "photos").await;
     assert!(!stube_files::watch::is_armed(world.household, world.mount));
 
     // A Files disable stops them.
@@ -568,8 +593,92 @@ async fn watcher_rearms_on_the_lifecycle_delivery() {
         .await
         .unwrap();
     assert!(stube_files::watch::is_armed(world.household, world.mount));
-    deliver_lifecycle(&world, "dev.stube.core.module.disabled", "files").await;
+    let disabled = "dev.stube.core.module.disabled";
+    deliver_lifecycle(&world, &*watcher, disabled, "files").await;
     assert!(!stube_files::watch::is_armed(world.household, world.mount));
+}
+
+/// `world`'s mount in a context that reads the settings from `pool`.
+fn context_reading_settings(world: &World, pool: &stube_db::Db) -> ModuleCtx {
+    let settings = common::MemoryInstanceSettings::reading_from(pool);
+    let media = serde_json::json!({
+        "path": world.path, "read_only": true, "households": ["*"],
+    });
+    common::context_with_instance_settings(
+        world.db.db(),
+        serde_json::json!({"external_mounts": {"media": media}}),
+        Arc::new(settings),
+    )
+}
+
+/// Every connection of the pool of 5 but `free`.
+async fn connections_but(world: &World, free: usize) -> Vec<stube_db::InstanceTx> {
+    let mut taken = Vec::new();
+    for _ in free..5 {
+        taken.push(world.db.db().instance_tx().await.unwrap());
+    }
+    taken
+}
+
+/// A delivery holds a connection. When it waits for a second one, deliveries can use up the
+/// pool and wait for each other.
+#[tokio::test(flavor = "multi_thread")]
+async fn turning_files_on_needs_one_connection_and_no_other_server() {
+    let world = World::new().await;
+    // The first server of this process has a database that no longer answers.
+    let other = TestDb::with_max_connections(1).await.unwrap();
+    let _silent = other.db().instance_tx().await.unwrap();
+    started(&context_reading_settings(&world, other.db())).await;
+    let watcher = started(&context_reading_settings(&world, world.db.db())).await;
+    stube_files::watch::disarm(world.household);
+    let taken = connections_but(&world, 1).await;
+
+    let enabled = "dev.stube.core.module.enabled";
+    let delivery = deliver_lifecycle(&world, &*watcher, enabled, "files");
+    tokio::time::timeout(std::time::Duration::from_secs(3), delivery)
+        .await
+        .expect("the delivery waits for no second connection");
+
+    drop(taken);
+    armed(&world).await;
+
+    // Files goes off again while the watchers still wait for a connection.
+    stube_files::watch::disarm(world.household);
+    let taken = connections_but(&world, 1).await;
+    deliver_lifecycle(&world, &*watcher, enabled, "files").await;
+    let last = world.db.db().instance_tx().await.unwrap();
+    stube_files::watch::disarm(world.household);
+    drop((taken, last));
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!stube_files::watch::is_armed(world.household, world.mount));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_asked_for_needs_one_connection() {
+    let world = World::new().await;
+    let ctx = context_reading_settings(&world, world.db.db());
+    let id = World::mount_gid(world.mount);
+    for accept_new_root in [None, Some(true)] {
+        let mut tx = common::begin(world.db.db(), world.household).await;
+        sqlx::query("UPDATE m_files.mounts SET state = 'unavailable' WHERE id = $1")
+            .bind(world.mount)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let _taken = connections_but(&world, 1).await;
+        let request = stube_files::scan::RescanRequest {
+            accept_new_root,
+            ..Default::default()
+        };
+
+        let scan = stube_files::scan::rescan(&ctx, &world.owner, &id, &request);
+
+        tokio::time::timeout(std::time::Duration::from_secs(3), scan)
+            .await
+            .expect("the request waits for no second connection")
+            .unwrap();
+    }
 }
 
 #[test]

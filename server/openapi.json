@@ -359,6 +359,30 @@
         ],
         "type": "object"
       },
+      "AddFolder": {
+        "additionalProperties": false,
+        "description": "The body of `POST /api/v1/admin/files/mounts`.",
+        "properties": {
+          "label": {
+            "description": "What people read.",
+            "type": "string"
+          },
+          "path": {
+            "description": "The folder's path below the top folder.",
+            "type": "string"
+          },
+          "root": {
+            "description": "The top folder's id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "label"
+        ],
+        "type": "object"
+      },
       "AddShoppingItem": {
         "additionalProperties": false,
         "properties": {
@@ -443,6 +467,35 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "AdminAdded": {
+        "description": "What only a folder added in the app has.",
+        "properties": {
+          "path": {
+            "description": "The folder's path below it.",
+            "type": "string"
+          },
+          "root": {
+            "description": "The top folder's id in the settings file.",
+            "type": "string"
+          },
+          "withheld": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Withheld",
+                "description": "Why no household can use it now; null while they can."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "root",
+          "path"
         ],
         "type": "object"
       },
@@ -591,6 +644,17 @@
       "AdminMount": {
         "description": "A configured mount as an instance admin sees it.",
         "properties": {
+          "added": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AdminAdded",
+                "description": "Where a folder that was added in the app lies; null for one of the settings file."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "admin_households": {
             "description": "The households an instance admin added.",
             "items": {
@@ -616,12 +680,16 @@
             "description": "The configuration key.",
             "type": "string"
           },
+          "label": {
+            "description": "What people read: the name given to an added folder, else the configuration key.",
+            "type": "string"
+          },
           "overlaps_server_folders": {
             "description": "Whether the folder overlaps one the server keeps its own data in, so that it is\nnever opened and stays unavailable for every household.",
             "type": "boolean"
           },
           "path": {
-            "description": "The configured host path; only instance admins see it.",
+            "description": "The host path; only instance admins see it. Below its top folder when the settings\nfile no longer names that.",
             "type": "string"
           },
           "read_only": {
@@ -629,7 +697,7 @@
             "type": "boolean"
           },
           "state_at_startup": {
-            "description": "`present` or `missing`, as the configured path was when the module started.",
+            "description": "`present` or `missing`, as the configured path was when the module started; an\nadded folder's is as it is now.",
             "type": "string"
           }
         },
@@ -641,7 +709,8 @@
           "admin_households",
           "effective_households",
           "state_at_startup",
-          "overlaps_server_folders"
+          "overlaps_server_folders",
+          "label"
         ],
         "type": "object"
       },
@@ -649,7 +718,7 @@
         "description": "The body of `GET /api/v1/admin/files/mounts`.",
         "properties": {
           "items": {
-            "description": "The configured mounts.",
+            "description": "The mounts of the settings file, then the added ones.",
             "items": {
               "$ref": "#/components/schemas/AdminMount"
             },
@@ -1260,7 +1329,7 @@
             "type": "string"
           },
           "label": {
-            "description": "A label safe to show: the configuration key.",
+            "description": "A label safe to show: what the server admin named an added folder, else the\nconfiguration key.",
             "type": "string"
           }
         },
@@ -4930,6 +4999,45 @@
         ],
         "type": "object"
       },
+      "HostFolder": {
+        "description": "A folder of the server's disks that can be added or looked into.",
+        "properties": {
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "path": {
+            "description": "Its path below the top folder.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path"
+        ],
+        "type": "object"
+      },
+      "HostFolders": {
+        "description": "The body of `GET /api/v1/admin/files/mount-roots/{root}/folders`.",
+        "properties": {
+          "items": {
+            "description": "The folders, by name.",
+            "items": {
+              "$ref": "#/components/schemas/HostFolder"
+            },
+            "type": "array"
+          },
+          "more": {
+            "description": "Whether there are more than the listing shows.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "more"
+        ],
+        "type": "object"
+      },
       "Household": {
         "additionalProperties": false,
         "properties": {
@@ -6166,6 +6274,40 @@
           "scan_failed"
         ],
         "type": "string"
+      },
+      "MountRoot": {
+        "description": "A top folder of the settings file.",
+        "properties": {
+          "id": {
+            "description": "Its id in the settings file.",
+            "type": "string"
+          },
+          "path": {
+            "description": "Its host path; only server admins see it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "path"
+        ],
+        "type": "object"
+      },
+      "MountRoots": {
+        "description": "The body of `GET /api/v1/admin/files/mount-roots`.",
+        "properties": {
+          "items": {
+            "description": "The top folders.",
+            "items": {
+              "$ref": "#/components/schemas/MountRoot"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
       },
       "MountScan": {
         "description": "What one scan did, stored as the attachment's `last_scan`.",
@@ -8716,6 +8858,20 @@
         ],
         "type": "object"
       },
+      "RenameFolder": {
+        "additionalProperties": false,
+        "description": "The body of `PUT /api/v1/admin/files/mounts/{id}`.",
+        "properties": {
+          "label": {
+            "description": "What people read.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "type": "object"
+      },
       "RenameNote": {
         "additionalProperties": false,
         "description": "The body of `POST /files/{id}/note-rename`.",
@@ -10492,6 +10648,14 @@
           "assignee"
         ],
         "type": "object"
+      },
+      "Withheld": {
+        "description": "Why an added folder is not offered, although nobody removed it.",
+        "enum": [
+          "top_folder_gone",
+          "restored"
+        ],
+        "type": "string"
       }
     },
     "securitySchemes": {
@@ -24290,19 +24454,19 @@
         ]
       }
     },
-    "/api/v1/admin/files/mounts": {
+    "/api/v1/admin/files/mount-roots": {
       "get": {
-        "operationId": "listAdminMounts",
+        "operationId": "listMountRoots",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AdminMounts"
+                  "$ref": "#/components/schemas/MountRoots"
                 }
               }
             },
-            "description": "Every configured mount with its configured, admin-set and effective households"
+            "description": "The top folders"
           },
           "401": {
             "content": {
@@ -24347,15 +24511,564 @@
         ]
       }
     },
+    "/api/v1/admin/files/mount-roots/{root}/folders": {
+      "get": {
+        "operationId": "listMountRootFolders",
+        "parameters": [
+          {
+            "description": "The top folder's id",
+            "in": "path",
+            "name": "root",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The folder to look into, below the top folder; the top folder itself without it",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostFolders"
+                }
+              }
+            },
+            "description": "The folders directly in it"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/files/mounts": {
+      "get": {
+        "operationId": "listAdminMounts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMounts"
+                }
+              }
+            },
+            "description": "Every configured mount with its configured, admin-set and effective households",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "operationId": "addAdminMount",
+        "parameters": [
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddFolder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMount"
+                }
+              }
+            },
+            "description": "The added folder",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "409": {
+            "description": "The folder was added already, or 50 folders are added"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/files/mounts/{id}": {
+      "delete": {
+        "operationId": "removeAdminMount",
+        "parameters": [
+          {
+            "description": "The mount's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the mounts were read with",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The folder is no longer offered"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "409": {
+            "description": "The settings file sets this folder"
+          },
+          "412": {
+            "description": "The mounts changed since they were read"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "operationId": "renameAdminMount",
+        "parameters": [
+          {
+            "description": "The mount's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the mounts were read with",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameFolder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMount"
+                }
+              }
+            },
+            "description": "The renamed folder",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "409": {
+            "description": "The settings file sets this folder"
+          },
+          "412": {
+            "description": "The mounts changed since they were read"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/files/mounts/{id}/confirm": {
+      "post": {
+        "operationId": "confirmAdminMount",
+        "parameters": [
+          {
+            "description": "The mount's id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the mounts were read with",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMount"
+                }
+              }
+            },
+            "description": "The confirmed folder",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "409": {
+            "description": "The settings file sets this folder"
+          },
+          "412": {
+            "description": "The mounts changed since they were read"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/files/mounts/{id}/households": {
       "put": {
         "operationId": "setAdminMountHouseholds",
         "parameters": [
           {
-            "description": "The mount's configuration key",
+            "description": "The mount's id",
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the mounts were read with",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -24380,7 +25093,14 @@
                 }
               }
             },
-            "description": "The mount with its new admin-set households"
+            "description": "The mount with its new admin-set households",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -24401,6 +25121,9 @@
               }
             },
             "description": "Missing scope or permission"
+          },
+          "412": {
+            "description": "The mounts changed since they were read"
           },
           "422": {
             "content": {

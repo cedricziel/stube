@@ -11,6 +11,25 @@ class AdminApi {
 
   final StubeClient _client;
 
+  /// addAdminMount
+  Future<AdminMount> addAdminMount({
+    String? ifMatch,
+    required AddFolder body,
+  }) => _client.post<AdminMount>(
+    '/api/v1/admin/files/mounts',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => AdminMount.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// confirmAdminMount
+  Future<AdminMount> confirmAdminMount({required String id, String? ifMatch}) =>
+      _client.post<AdminMount>(
+        '/api/v1/admin/files/mounts/${id}/confirm',
+        ifMatch: ifMatch,
+        decode: (json) => AdminMount.fromJson(json as Map<String, dynamic>),
+      );
+
   /// coreAdminCancelJob
   Future<AdminJobItem> coreAdminCancelJob({required String id}) =>
       _client.post<AdminJobItem>(
@@ -155,6 +174,34 @@ class AdminApi {
             IdentityProviders.fromJson(json as Map<String, dynamic>),
       );
 
+  /// listMountRootFolders
+  Future<HostFolders> listMountRootFolders({
+    required String root,
+    String? path,
+  }) => _client.get<HostFolders>(
+    '/api/v1/admin/files/mount-roots/${root}/folders',
+    query: {'path': path?.toString()},
+    decode: (json) => HostFolders.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listMountRoots
+  Future<MountRoots> listMountRoots() => _client.get<MountRoots>(
+    '/api/v1/admin/files/mount-roots',
+    decode: (json) => MountRoots.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// renameAdminMount
+  Future<AdminMount> renameAdminMount({
+    required String id,
+    String? ifMatch,
+    required RenameFolder body,
+  }) => _client.put<AdminMount>(
+    '/api/v1/admin/files/mounts/${id}',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => AdminMount.fromJson(json as Map<String, dynamic>),
+  );
+
   /// revokeRecoveryLink
   Future<void> revokeRecoveryLink({required String id}) =>
       _client.delete<void>('/api/v1/admin/accounts/${id}/recovery-link');
@@ -162,10 +209,12 @@ class AdminApi {
   /// setAdminMountHouseholds
   Future<AdminMount> setAdminMountHouseholds({
     required String id,
+    String? ifMatch,
     required HouseholdList body,
   }) => _client.put<AdminMount>(
     '/api/v1/admin/files/mounts/${id}/households',
     body: body.toJson(),
+    ifMatch: ifMatch,
     decode: (json) => AdminMount.fromJson(json as Map<String, dynamic>),
   );
 
