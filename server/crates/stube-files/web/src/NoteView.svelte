@@ -1,12 +1,26 @@
 <script lang="ts">
   import { Icon } from "@stube/ui";
+  import type { NoteLink } from "./note-marks.ts";
   import type { NotePart } from "./note-tree.ts";
 
   /**
    * A note, one fixed element for each part. Nothing from the note becomes an attribute besides
    * the address of a link, which `note-tree.ts` checked, and nothing here may look like a control.
    */
-  let { tree }: { tree: readonly NotePart[] } = $props();
+  let {
+    tree,
+    onfollow,
+    known,
+  }: {
+    tree: readonly NotePart[];
+    /** Opens what a link between notes names; without it, such a link is only its words. */
+    onfollow?: ((link: NoteLink) => void) | undefined;
+    /** Whether a link leads to a note the reader may open. */
+    known?: ((link: NoteLink) => boolean) | undefined;
+  } = $props();
+
+  const words = ({ text, name, heading }: NoteLink): string =>
+    text ?? [name, heading].filter(Boolean).join(" › ");
 
   /** How much of a long run of parts is drawn: the page stays usable while the rest follows. */
   const STEP = 200;
@@ -45,7 +59,16 @@
         rel="noopener noreferrer"
         >{@render show(part.parts)}{#if part.target}<span class="target">{` (${part.target})`}</span
           >{/if}</a
-      >{:else if part.is === "ol"}
+      >{:else if part.is === "note"}{#if onfollow && !part.link.embed}<button
+          type="button"
+          role="link"
+          class="note"
+          class:missing={known && !known(part.link)}
+          title={known && !known(part.link) ? "No note with this name yet" : undefined}
+          onclick={() => {
+            onfollow(part.link);
+          }}>{words(part.link)}</button
+        >{:else}{words(part.link)}{/if}{:else if part.is === "ol"}
       <ol start={part.start}>{@render show(part.parts)}</ol>
     {:else if part.is === "li"}
       <li class:task={part.done !== null}>
@@ -144,6 +167,25 @@
     color: var(--accent);
     unicode-bidi: isolate;
   }
+  .note {
+    display: inline;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    letter-spacing: inherit;
+    text-align: start;
+    text-decoration: underline;
+    white-space: inherit;
+    overflow-wrap: inherit;
+    cursor: pointer;
+  }
+  .missing {
+    color: var(--ink-muted);
+    text-decoration-style: dashed;
+  }
+  .note:focus-visible,
   a:focus-visible {
     border-radius: var(--radius-xs);
     outline: none;

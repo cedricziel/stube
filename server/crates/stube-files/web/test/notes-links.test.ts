@@ -1,0 +1,190 @@
+import { fireEvent, waitFor } from "@testing-library/dom";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { Tree } from "../src/notes/tree.ts";
+import { axeViolations } from "./axe.ts";
+import { fileId, folderId } from "./fixtures.ts";
+import { BOOK, type NotesServer, filled, notePath, openNotes } from "./notes-server.ts";
+
+const TRIPS = folderId(2);
+const PACKING = fileId(10);
+const GARDEN = fileId(11);
+beforeAll(async () => {
+  await import("../src/notes/Notes.svelte");
+});
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const off of cleanup.splice(0)) await off();
+  document.body.replaceChildren();
+});
+
+/** jsdom has no workers; this one runs the parser in the page. */
+beforeAll(async () => {
+  const { parseNote } = await import("../src/note-tree.ts");
+  class Here {
+    onmessage?: (event: { data: unknown }) => void;
+    postMessage(source: string): void {
+      queueMicrotask(() => this.onmessage?.({ data: parseNote(source) }));
+    }
+    terminate(): void {
+      delete this.onmessage;
+    }
+  }
+  Object.assign(globalThis, { Worker: Here });
+});
+
+function open(text: string, server: NotesServer = filled()) {
+  const garden = server.files.get(GARDEN);
+  if (garden) garden.text = text;
+  const app = openNotes(server, notePath(GARDEN));
+  cleanup.push(() => app.unmount());
+  return { ...app, server };
+}
+
+describe("Links between notes", () => {
+  it("a_link_opens_the_note", async () => {
+    const { ui, el, calls, server } = open("Take the [[packing list#shoes|list]].");
+    const packing = server.files.get(PACKING);
+    if (packing) packing.text = "# Packing list\n\n## Shoes\n\nTwo pairs";
+    const link = await ui.findByRole("link", { name: "list" });
+    expect(await axeViolations(el)).toEqual([]);
+    fireEvent.click(link);
+    expect(await ui.findByText("Two pairs")).toBeTruthy();
+    expect(calls.navigate.at(-1)?.path).toContain(`${PACKING}?at=shoes`);
+    await waitFor(() => {
+      expect(document.activeElement?.textContent).toBe("Shoes");
+    });
+  });
+
+  it("hidden_and_missing_look_the_same", async () => {
+    const server = filled();
+    // Somebody else's, outside of what this person may see: the list does not have it.
+    const { ui } = open("[[Hidden]] and [[Nowhere]]", server);
+    const hidden = await ui.findByRole("link", { name: "Hidden" });
+    const missing = ui.getByRole("link", { name: "Nowhere" });
+    expect(hidden.className).toBe(missing.className);
+    expect(hidden.title).toBe(missing.title);
+  });
+
+  it("a_missing_note_can_be_made", async () => {
+    const { ui, server } = open("[[Trips/Lake house]]");
+    fireEvent.click(await ui.findByRole("link", { name: "Trips/Lake house" }));
+    expect(await ui.findByRole("textbox", { name: "Text of the new note" })).toHaveProperty(
+      "value",
+      "# Lake house\n\n",
+    );
+    fireEvent.click(ui.getByRole("button", { name: "Done" }));
+    expect(await ui.findByRole("heading", { name: "Lake house", level: 1 })).toBeTruthy();
+    expect([...server.files.values()].at(-1)).toMatchObject({ name: "Lake house.md", parent: TRIPS });
+  });
+
+  it("a_missing_note_left_alone_is_not_made", async () => {
+    const { ui, server } = open("[[Later]]");
+    fireEvent.click(await ui.findByRole("link", { name: "Later" }));
+    await ui.findByRole("textbox", { name: "Text of the new note" });
+    fireEvent.click(ui.getByRole("treeitem", { name: "Backpack repair" }));
+    await ui.findByText("New strap");
+    expect(server.files.size).toBe(3);
+  });
+
+  it("a_viewer_is_told_that_there_is_no_such_note", async () => {
+    const server = filled();
+    server.books[0] = { id: BOOK, name: "House", own: false, shared: true, can_edit: false };
+    server.books.push({ id: folderId(9), name: "Mine", own: true, shared: false, can_edit: true });
+    const { ui, calls } = open("[[Later]]", server);
+    fireEvent.click(await ui.findByRole("link", { name: "Later" }));
+    expect(calls.toast.at(-1)?.message).toBe("There is no note called Later here.");
+    expect(ui.queryByRole("textbox")).toBeNull();
+  });
+});
+
+describe("Suggestions", () => {
+  async function edit(text = "") {
+    const app = open("Beans");
+    fireEvent.click(await app.ui.findByRole("button", { name: "Edit" }));
+    const area = await app.ui.findByRole<HTMLTextAreaElement>("textbox", { name: "Text of Garden" });
+    const type = (value: string, caret = value.length): void => {
+      area.value = value;
+      area.setSelectionRange(caret, caret);
+      fireEvent.input(area);
+    };
+    if (text) type(text);
+    const offered = (): string[] =>
+      app.ui.queryAllByRole("option").map((option) => option.textContent.trim());
+    return { ...app, area, type, offered };
+  }
+
+  it("suggestions_follow_typing", async () => {
+    const { type, offered, el } = await edit();
+    type("See [[");
+    await waitFor(() => {
+      expect(offered()).toHaveLength(3);
+    });
+    type("See [[pa");
+    await waitFor(() => {
+      expect(offered().map((name) => name.replace(/\s+/g, " "))).toEqual(["Packing list Trips", "Backpack repair"]);
+    });
+    expect(await axeViolations(el)).toEqual([]);
+    type("See [[pa]] and more");
+    await waitFor(() => {
+      expect(offered()).toEqual([]);
+    });
+  });
+
+  it("enter_puts_the_name_in", async () => {
+    const { area, offered } = await edit("See [[pa");
+    await waitFor(() => {
+      expect(offered()).toHaveLength(2);
+    });
+    fireEvent.keyDown(area, { key: "ArrowDown" });
+    fireEvent.keyDown(area, { key: "Enter" });
+    expect(area.value).toBe("See [[Backpack repair]]");
+    expect(area.selectionStart).toBe(area.value.length);
+    await waitFor(() => {
+      expect(offered()).toEqual([]);
+    });
+  });
+
+  it("escape_keeps_the_text", async () => {
+    const { area, type, offered } = await edit("See [[pa");
+    await waitFor(() => {
+      expect(offered()).toHaveLength(2);
+    });
+    fireEvent.keyDown(area, { key: "Escape" });
+    type("See [[pac");
+    expect(offered()).toEqual([]);
+    expect(area.value).toBe("See [[pac");
+  });
+});
+
+describe("What a name means", () => {
+  const entry = (n: number, name: string, parent: string, kind: "file" | "folder" = "file") => ({
+    id: kind === "file" ? fileId(n) : folderId(n),
+    name,
+    parent,
+    kind,
+    modified_at: "",
+  });
+  const tree = new Tree(BOOK, [
+    entry(2, "Trips", BOOK, "folder"),
+    entry(3, "2026", TRIPS, "folder"),
+    entry(1, "Plan.md", folderId(3)),
+    entry(4, "Plan.md", TRIPS),
+    entry(5, "plan.markdown", folderId(3)),
+    entry(6, "Straße.md", BOOK),
+  ]);
+
+  it("the_same_folder_then_the_shortest_path", () => {
+    expect(tree.resolve("plan", BOOK)?.id).toBe(fileId(4));
+    expect(tree.resolve("plan", folderId(3))?.parent).toBe(folderId(3));
+    expect(tree.resolve("2026/Plan", BOOK)?.id).toBe(fileId(1));
+    expect(tree.resolve("STRASSE.md", TRIPS)?.id).toBe(fileId(6));
+    expect(tree.resolve("House/Plan", BOOK)).toBeUndefined();
+  });
+
+  it("a_suggested_name_leads_to_its_note", () => {
+    const deep = tree.get(fileId(1));
+    if (!deep) throw new Error("no note");
+    expect(tree.nameFor(deep, BOOK)).toBe("2026/Plan");
+    expect(tree.nameFor(deep, folderId(3))).toBe("Plan");
+  });
+});

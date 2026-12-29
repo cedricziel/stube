@@ -9,14 +9,17 @@
   } from "@stube/ui";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { toProblem } from "../api.ts";
+  import { goToHeading } from "../note-heading.ts";
   import { readNote as parse } from "../note-read.ts";
   import { type Base, readNote, saveCopy } from "../note-save.ts";
   import type { NotePart } from "../note-tree.ts";
   import NoteView from "../NoteView.svelte";
   import type { Entry } from "./api.ts";
+  import type { NoteLink } from "../note-marks.ts";
   import type { Desk } from "./desk.ts";
+  import Editor from "./Editor.svelte";
   import { nameOf } from "./names.ts";
-  import { titleOf } from "./tree.ts";
+  import { type Tree, titleOf } from "./tree.ts";
 
   /** One note, read or edited in its place. The window gives each note a pane of its own. */
   let {
@@ -29,6 +32,10 @@
     who,
     canEdit,
     lost,
+    tree,
+    start = "",
+    heading,
+    onfollow,
     onback,
     onsaved,
     onclose,
@@ -47,6 +54,14 @@
     canEdit: boolean;
     /** The person may no longer open the notebook. */
     lost: boolean;
+    /** The notebook, for the links of the note and the names offered while typing. */
+    tree: Tree | undefined;
+    /** What a new note begins with; it is not saved until something is added. */
+    start?: string | undefined;
+    /** Where a note opens. */
+    heading: string | undefined;
+    /** Opens the note that a link names, or starts it. */
+    onfollow: (link: NoteLink, from: string) => void;
     /** Set where the note takes the place of the folders. */
     onback?: (() => void) | undefined;
     /**
@@ -73,7 +88,7 @@
   /** The person can add no file beside this note, so their text can only go to their Home. */
   let alone = $state(false);
   let said = $state("");
-  let area: HTMLTextAreaElement | undefined = $state();
+  let area: { focus: (caret: number) => void } | undefined = $state();
   let page: HTMLElement | undefined = $state();
   let gone = false;
   // The window may show another notebook by the time a text is saved. It must not go there.
@@ -85,11 +100,23 @@
   /** No file has the text yet. */
   const fresh = $derived(entry === undefined && base === undefined);
   const changed = $derived(
-    fresh ? typed.trim() !== "" : base !== undefined && typed !== base.text,
+    fresh
+      ? typed.trim() !== start.trim()
+      : base !== undefined && typed !== base.text,
   );
   const title = $derived(
     entry ? titleOf(entry.name) : named ? titleOf(named) : "New note",
   );
+
+  /** The folder the note is in, which its links start from. */
+  const place = $derived(entry?.parent ?? folder);
+
+  $effect(() => {
+    if (!heading || !parts || editing || phase !== "ready") return;
+    void tick().then(() => {
+      goToHeading(page, heading);
+    });
+  });
 
   onMount(() => {
     void open();
@@ -129,6 +156,7 @@
         return;
       }
       phase = "ready";
+      text = start;
       await edit();
       return;
     }
@@ -185,8 +213,8 @@
   }
 
   /** Puts what was typed into the file. True when nothing is left to save. */
-  async function keep(): Promise<boolean> {
-    if (!changed) return true;
+  async function keep(always = false): Promise<boolean> {
+    if (!changed && !always) return true;
     const sent = typed;
     const from = entry;
     const away = lost;
@@ -264,15 +292,14 @@
   async function edit(): Promise<void> {
     editing = true;
     await tick();
-    area?.focus();
-    area?.setSelectionRange(0, 0);
-    if (area) area.scrollTop = 0;
+    area?.focus(fresh ? text.length : 0);
   }
 
   async function done(): Promise<void> {
+    // Done is a wish for the note a link named, also when only its name is there yet.
+    if (!(await keep(fresh && typed.trim() !== ""))) return;
     // More may be typed while a save is on its way.
-    do if (!(await keep())) return;
-    while (changed);
+    while (changed) if (!(await keep())) return;
     if (fresh) {
       onclose();
       return;
@@ -304,7 +331,7 @@
     desk.drop(id);
     if (!entry) {
       base = undefined;
-      text = "";
+      text = start;
       onclose();
       return;
     }
@@ -420,17 +447,28 @@
         {/snippet}
       </EmptyState>
     {:else if editing}
-      <textarea
+      <Editor
         bind:this={area}
-        bind:value={text}
-        aria-label={entry ? `Text of ${title}` : "Text of the new note"}
+        bind:text
+        label={entry ? `Text of ${title}` : "Text of the new note"}
         placeholder={fresh ? "The first line is the name" : undefined}
-        spellcheck="true"
+        find={(words: string) => tree?.find(words) ?? []}
+        nameFor={(found: Entry) =>
+          tree?.nameFor(found, place) ?? titleOf(found.name)}
         oninput={() => {
           said = "";
-        }}></textarea>
+        }}
+      />
     {:else if parts?.length}
-      <NoteView tree={parts} />
+      <NoteView
+        tree={parts}
+        known={({ name }: NoteLink) =>
+          !name || tree?.resolve(name, place) !== undefined}
+        onfollow={(link: NoteLink) => {
+          if (link.name) onfollow(link, place);
+          else goToHeading(page, link.heading);
+        }}
+      />
     {:else if text.trim()}
       <pre>{text}</pre>
     {:else}
@@ -505,7 +543,6 @@
     display: grid;
     place-items: center;
   }
-  textarea,
   pre {
     box-sizing: border-box;
     inline-size: min(100%, 45rem);
@@ -514,16 +551,6 @@
     justify-self: center;
     font: var(--type-body-touch);
     letter-spacing: var(--type-body-touch-tracking);
-  }
-  textarea {
-    block-size: 100%;
-    border: 0;
-    background: none;
-    color: var(--ink);
-    resize: none;
-  }
-  textarea:focus-visible {
-    outline: none;
   }
   pre {
     white-space: pre-wrap;

@@ -141,4 +141,22 @@ describe("Notes in a browser", () => {
     fits(el);
     await shot("menu");
   });
+
+  it("names_are_offered_at_the_caret", async () => {
+    const { el, server } = await open(390, 760, notePath(PACKING));
+    await userEvent.click(page.getByRole("button", { name: "Edit" }));
+    await userEvent.keyboard("{Control>}{End}{/Control}{Enter}Bake [[[[br");
+    const offer = page.getByRole("option", { name: "Bread Recipes" });
+    await expect.element(offer).toBeVisible();
+    const box = offer.element().getBoundingClientRect();
+    expect(box.right).toBeLessThanOrEqual(390);
+    expect(box.bottom).toBeLessThanOrEqual(760);
+    fits(el);
+    await shot("suggest");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(page.getByRole("button", { name: "Done" }));
+    await userEvent.click(page.getByRole("link", { name: "Bread" }));
+    await expect.element(page.getByText("500 g flour")).toBeVisible();
+    expect(server.files.get(PACKING)?.text).toContain("Bake [[Bread]]");
+  });
 });

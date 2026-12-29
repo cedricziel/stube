@@ -7,6 +7,7 @@ import type { Definition, Nodes, Parents, PhrasingContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { type NoteLink, links } from "./note-marks.ts";
 
 /** Parts that only hold other parts, named by their element. */
 export type Holder =
@@ -20,6 +21,8 @@ export type NotePart =
   | { readonly is: "table"; readonly rows: readonly (readonly NoteCell[])[] }
   /** `target` is said behind the words unless they are the address themselves. */
   | { readonly is: "a"; readonly href: string; readonly target: string | null; readonly parts: readonly NotePart[] }
+  /** A link to another note, by its name; `NoteView` says what it leads to. */
+  | { readonly is: "note"; readonly link: NoteLink }
   | { readonly is: "text"; readonly text: string }
   | { readonly is: "code"; readonly text: string }
   | { readonly is: "pre"; readonly text: string }
@@ -120,7 +123,12 @@ function convert(source: string): NotePart[] {
             ),
           },
         ];
-      case "text": return [{ is: "text", text: node.value }];
+      case "text":
+        // A link in a link stays text, as above.
+        if (linked) return [{ is: "text", text: node.value }];
+        return links(node.value, typed(node)).map((piece) =>
+          typeof piece === "string" ? { is: "text", text: piece } : { is: "note", link: piece },
+        );
       case "inlineCode": return [{ is: "code", text: node.value }];
       case "code": return [{ is: "pre", text: node.value }];
       case "break": return [{ is: "br" }];

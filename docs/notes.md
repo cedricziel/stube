@@ -32,6 +32,24 @@ Press Ctrl+O, or Cmd+O on a Mac, or select the magnifying glass. Type a part of 
 
 To search in the text of your notes, use the household search.
 
+## Link one note to another
+
+Type `[[` while you edit. Notes offers the names of this notebook. Choose one with the arrow keys and Enter, and the link is complete.
+
+![Typing "[[br" offers the note Bread in Recipes](images/notes/suggest.png)
+
+| You write | You get |
+| --- | --- |
+| `[[Bread]]` | A link to the note Bread |
+| `[[Bread#Oven]]` | A link to the heading Oven in that note |
+| `[[Bread\|the recipe]]` | The same link, shown as "the recipe" |
+
+Select a link to open its note. If there is no such note yet, the link looks different, and selecting it starts one with that name. In a notebook you can only view, Notes tells you that there is no such note here. It says the same about a note that you are not allowed to open.
+
+If several notes share a name, a link leads to the one in the same folder first. Write the folder too, such as `[[Recipes/Bread]]`, to name another one. The suggestions do that for you.
+
+The links work in Files too, when you open the note there.
+
 ## Keep several notebooks
 
 Select the name of the notebook at the top of the list.
@@ -53,7 +71,7 @@ A folder that is on an external disk cannot be a notebook, because Stube only re
 
 <!-- contributors -->
 
-The pictures use synthetic data and the real window. To render them again, run this from the repository root and copy the files `notes-wide.png`, `notes-open-note.png` and `notes-menu.png` to `docs/images/notes/`:
+The pictures use synthetic data and the real window. To render them again, run this from the repository root and copy the files `notes-wide.png`, `notes-open-note.png`, `notes-menu.png` and `notes-suggest.png` to `docs/images/notes/`:
 
 ```sh
 VITE_CAPTURE=../../.shots pnpm exec vitest run --project files-browser notes.test

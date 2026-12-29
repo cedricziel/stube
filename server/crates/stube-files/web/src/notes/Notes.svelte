@@ -24,6 +24,7 @@
     listNotes,
     unchanged,
   } from "./api.ts";
+  import type { NoteLink } from "../note-marks.ts";
   import Books from "./Books.svelte";
   import { Desk, type Draft } from "./desk.ts";
   import Folders from "./Folders.svelte";
@@ -73,8 +74,12 @@
   });
   /** Names the pane of a new note, which stays the pane of that note once it has a file. */
   let fresh = $state<string>();
-  /** Where that note was started. It stays there, whatever the window shows by then. */
-  let begun = $state.raw<{ readonly book: string; readonly folder: string }>();
+  /** What it begins with, and where it was started. It stays there, whatever the window shows. */
+  let begun = $state.raw<{
+    readonly text?: string;
+    readonly book: string;
+    readonly folder: string;
+  }>();
   let count = 0;
   const panes = new SvelteMap<string, string>();
   const pane = $derived(fresh ?? (note && (panes.get(note) ?? note)));
@@ -249,15 +254,37 @@
 
   const newPane = (): string => `new:${String((count += 1))}`;
 
-  function show(id: string): void {
+  function show(id: string, heading?: string): void {
     fresh = undefined;
-    if (book)
-      ctx.navigate(fillRoute(ROUTES[0] ?? "", { book: book.id, note: id }));
+    if (!book) return;
+    const path = fillRoute(ROUTES[0] ?? "", { book: book.id, note: id });
+    ctx.navigate(heading ? `${path}?at=${encodeURIComponent(heading)}` : path);
   }
 
   function choose(id: string): void {
     fresh = undefined;
     ctx.navigate(fillRoute(ROUTES[1] ?? "", { book: id }));
+  }
+
+  function follow({ name, heading }: NoteLink, from: string): void {
+    if (!current) return;
+    const found = current.resolve(name, from);
+    if (found) {
+      show(found.id, heading);
+      return;
+    }
+    const title = name.split("/").at(-1)?.trim() ?? name;
+    if (!book?.can_edit) {
+      // The same words for a note that is missing and for one the person may not see.
+      ctx.toast(`There is no note called ${title} here.`);
+      return;
+    }
+    begun = {
+      book: book.id,
+      text: `# ${titleOf(title)}\n\n`,
+      folder: current.folderFor(name),
+    };
+    fresh = newPane();
   }
 
   /** An empty note at once, or the one of this notebook that could not be saved. */
@@ -444,6 +471,10 @@
               entry={fresh ? undefined : entry}
               book={(fresh && begun?.book) ?? loaded ?? ""}
               folder={(fresh && begun?.folder) ?? loaded ?? ""}
+              tree={current}
+              start={begun?.text}
+              heading={route.query.get("at") ?? undefined}
+              onfollow={follow}
               who={whoOf(home)}
               lost={lost || !home}
               canEdit={home?.can_edit ?? false}

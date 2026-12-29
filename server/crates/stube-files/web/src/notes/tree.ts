@@ -13,6 +13,12 @@ export const titleOf = (name: string): string =>
 const fold = (text: string): string =>
   text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 
+const keyOfFolder = (name: string): string =>
+  name.normalize("NFC").toUpperCase().toLowerCase().normalize("NFC");
+
+/** Names compared as the server compares them: without regard to case, and without the ending. */
+export const keyOf = (name: string): string => keyOfFolder(titleOf(name));
+
 export interface Row {
   readonly entry: Entry;
   readonly title: string;
@@ -37,11 +43,19 @@ interface Known extends Found {
   readonly path: string;
 }
 
+interface Keyed {
+  readonly entry: Entry;
+  /** The compared names of the folders above, the nearest first. */
+  readonly above: readonly string[];
+  readonly path: string;
+}
+
 export class Tree {
   readonly #byId = new Map<string, Entry>();
   readonly #children = new Map<string, Entry[]>();
   readonly #book: string;
   #notes: readonly Known[] | undefined;
+  #byKey: Map<string, Keyed[]> | undefined;
 
   constructor(book: string, entries: readonly Entry[]) {
     this.#book = book;
@@ -78,6 +92,85 @@ export class Tree {
       next = this.#byId.get(next.parent);
     }
     return found;
+  }
+
+  /**
+   * The note that `[[name]]` in a note of the folder `from` leads to (notes-app D4): the one in
+   * the same folder, then the one with the shortest path, then the first by path.
+   */
+  resolve(name: string, from: string): Entry | undefined {
+    const parts = name
+      .split("/")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    const last = parts.pop();
+    if (last === undefined) return undefined;
+    this.#byKey ??= this.#keys();
+    const folders = parts.map(keyOfFolder).reverse();
+    return this.#byKey
+      .get(keyOf(last))
+      ?.filter(({ above }) =>
+        folders.every((folder, at) => above[at] === folder),
+      )
+      .sort(
+        (a, b) =>
+          Number(b.entry.parent === from) - Number(a.entry.parent === from) ||
+          a.above.length - b.above.length ||
+          (a.path < b.path ? -1 : 1),
+      )[0]?.entry;
+  }
+
+  #keys(): Map<string, Keyed[]> {
+    const keys = new Map<string, Keyed[]>();
+    for (const entry of this.#byId.values()) {
+      if (entry.kind !== "file") continue;
+      const key = keyOf(entry.name);
+      const above = this.above(entry.id).map((folder) =>
+        folder.name.normalize("NFC"),
+      );
+      const path = [...above].reverse().concat(key).join("/");
+      const one = { entry, above: above.map(keyOfFolder), path };
+      const same = keys.get(key);
+      if (same) same.push(one);
+      else keys.set(key, [one]);
+    }
+    return keys;
+  }
+
+  /** The folder a link's path names, for a note that is not there yet; the notebook if none. */
+  folderFor(name: string): string {
+    const parts = name
+      .split("/")
+      .map((part) => keyOfFolder(part.trim()))
+      .filter(Boolean)
+      .slice(0, -1);
+    const wanted = parts.reverse();
+    if (!wanted.length) return this.#book;
+    for (const entry of this.#byId.values()) {
+      if (entry.kind !== "folder") continue;
+      const chain = [entry, ...this.above(entry.id)].map((folder) =>
+        keyOfFolder(folder.name),
+      );
+      if (wanted.every((part, at) => chain[at] === part)) return entry.id;
+    }
+    return this.#book;
+  }
+
+  /** What to write between the brackets in a note of the folder `from` to mean `entry`. */
+  nameFor(entry: Entry, from: string): string {
+    const title = titleOf(entry.name);
+    const above = this.above(entry.id).map((folder) => folder.name);
+    let name = title;
+    for (
+      let at = 0;
+      this.resolve(name, from)?.id !== entry.id && at < above.length;
+      at += 1
+    )
+      name = `${above
+        .slice(0, at + 1)
+        .reverse()
+        .join("/")}/${title}`;
+    return name;
   }
 
   /** The rows a person sees while the folders in `open` are open. */
