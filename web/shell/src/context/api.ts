@@ -20,7 +20,9 @@ export interface ApiEnv {
 
 const SAFE = new Set(["GET", "HEAD", "OPTIONS"]);
 const NETWORK_RETRIES = 2;
-const ADMIN_PREFIX = "/api/v1/admin/";
+const isAdminPath = (path: string): boolean =>
+  // eslint-disable-next-line stube/generated-client -- tells paths apart, requests nothing
+  path.startsWith("/api/v1/admin/");
 
 /** Same-origin absolute paths only: no scheme, no `//host`, no backslash tricks. */
 const isLocalPath = (path: string): boolean =>
@@ -44,7 +46,7 @@ async function reauthPurpose(
   if (response.status === 401) {
     const problem = await ProblemError.fromResponse(response);
     // `step_up` renews the household sign-in; admin paths use the admin one.
-    if (path.startsWith(ADMIN_PREFIX)) return ["admin"];
+    if (isAdminPath(path)) return ["admin"];
     return problem?.type === "urn:stube:problem:step-up-required"
       ? ["step_up"]
       : null;
@@ -52,7 +54,7 @@ async function reauthPurpose(
   if (response.status === 403) {
     const owner = missingScopeOwner(response);
     // The gateway picks the admin family by path; without one it uses the household's.
-    if (owner === "instance" && path.startsWith(ADMIN_PREFIX)) return ["admin"];
+    if (owner === "instance" && isAdminPath(path)) return ["admin"];
     if (owner && moduleIds.includes(owner)) return ["scope", owner];
   }
   return null;

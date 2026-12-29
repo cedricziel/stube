@@ -47,6 +47,7 @@ export async function startUpload(
   signal: AbortSignal,
   key?: string,
 ) {
+  // eslint-disable-next-line stube/generated-client -- the upload protocol answers in headers
   const response = await send(api, "/api/v1/uploads", {
     method: "POST",
     headers: {
