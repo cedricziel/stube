@@ -158,6 +158,40 @@ Notes SHALL save a changed note by itself after a short pause in typing, at leas
 - **WHEN** a member starts a note and is still in its first line
 - **THEN** no file is made until they leave that line or the note, and the file is named after that line and keeps its name when the line changes later
 
+### Requirement: Versions as sittings
+
+Files SHALL keep every save of a note as a version and SHALL list them as sittings: the saves of one person with less than 30 minutes between them are one line with the time it began, the time it ended, the person and the number of saves. A line SHALL open to its single saves. The list of versions SHALL also say when and by whom the present text was saved, over REST and MCP. A sitting SHALL never be shown with a wrong time or number because a part of it is on another page.
+
+#### Scenario: An evening of writing
+
+- **WHEN** a member wrote from 10:40 to 11:05 with pauses of less than 30 minutes and opens **Details**
+- **THEN** **Versions** has one line for it, such as "Today, 10:40 – 11:05, Anna · 60 saves", and it opens to the 60 saves
+
+#### Scenario: Back to a sitting
+
+- **WHEN** a member chooses **Restore** on the line of an earlier sitting
+- **THEN** the note holds the last text of that sitting, and the text it held before is a version
+
+#### Scenario: Back to before it
+
+- **WHEN** a member opens the line of a sitting
+- **THEN** the save from before the sitting is its last entry and can be restored
+
+#### Scenario: Two people in turn
+
+- **WHEN** two members save a note in turn within 30 minutes
+- **THEN** each change of the person begins a line of its own
+
+#### Scenario: More than one page
+
+- **WHEN** a sitting goes on in a page of versions that is not read yet
+- **THEN** Files reads on or leaves the line out until its beginning is known
+
+#### Scenario: No access
+
+- **WHEN** a person who may not see the history of a note asks for its versions
+- **THEN** the answer is `404` `urn:stube:problem:not-found`, and it says nothing about the present text either
+
 ### Requirement: Write in the finished text
 
 Notes SHALL show a note to a person who may change it as one page to write in, where headings, bold and italic text, lists, checkboxes, links and code look finished and their Markdown signs show only where the cursor or the selection is. The note SHALL stay the Markdown it is: nothing the person did not touch SHALL change by a single byte. Nothing in a note SHALL run or load while it is written.

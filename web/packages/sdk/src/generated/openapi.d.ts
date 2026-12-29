@@ -4303,6 +4303,13 @@ export interface components {
             /** @description 1 to 80 characters after trimming whitespace. */
             name: string;
         };
+        CurrentSave: {
+            saved_at: string;
+            /** @description The account that saved them, when known. */
+            saved_by?: string | null;
+            /** Format: int64 */
+            size: number;
+        };
         DeletedTaskList: {
             /** Format: uuid */
             id: string;
@@ -4498,6 +4505,8 @@ export interface components {
         };
         FileVersions: {
             content_etag: string;
+            /** @description The present contents, which are no earlier save yet. */
+            current: components["schemas"]["CurrentSave"];
             items: components["schemas"]["SavedVersion"][];
             /** @description Every save of this file is kept, not just the newest. */
             keeps_all: boolean;

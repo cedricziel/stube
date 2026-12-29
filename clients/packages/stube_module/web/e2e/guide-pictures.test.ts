@@ -184,8 +184,16 @@ const files: Api = ({ path }) => {
         keeps_all: true,
         next_cursor: null,
         previous: null,
+        current: { size: 412, saved_at: "2026-12-20T09:15:00Z", saved_by: SESSION.account_id },
         items: [
-          { version: 2, size: 371, saved_at: "2026-12-19T19:05:00Z", replaced_at: "2026-12-20T09:15:00Z", saved_by: GRACE },
+          // Grace wrote for an evening, and each save stays.
+          ...[371, 352, 330, 301, 275].map((size, at) => ({
+            version: 6 - at,
+            size,
+            saved_at: `2026-12-19T19:${String(25 - at * 5).padStart(2, "0")}:00Z`,
+            replaced_at: at ? `2026-12-19T19:${String(30 - at * 5)}:00Z` : "2026-12-20T09:15:00Z",
+            saved_by: GRACE,
+          })),
           { version: 1, size: 240, saved_at: "2026-12-14T11:30:00Z", replaced_at: "2026-12-19T19:05:00Z", saved_by: SESSION.account_id },
         ],
       },

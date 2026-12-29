@@ -3497,6 +3497,25 @@ class CreatedServiceAccount {
   };
 }
 
+class CurrentSave {
+  const CurrentSave({required this.savedAt, this.savedBy, required this.size});
+
+  factory CurrentSave.fromJson(Map<String, dynamic> json) => CurrentSave(
+    savedAt: json['saved_at'] as String,
+    savedBy: json['saved_by'] == null ? null : json['saved_by'] as String,
+    size: json['size'] as int,
+  );
+
+  final String savedAt;
+  final String? savedBy;
+  final int size;
+  Map<String, dynamic> toJson() => {
+    'saved_at': savedAt,
+    if (savedBy != null) 'saved_by': savedBy!,
+    'size': size,
+  };
+}
+
 class DeletedTaskList {
   const DeletedTaskList({required this.id});
 
@@ -3742,6 +3761,7 @@ class FailedIndex {
 class FileVersions {
   const FileVersions({
     required this.contentEtag,
+    required this.current,
     required this.items,
     required this.keepsAll,
     this.nextCursor,
@@ -3751,6 +3771,7 @@ class FileVersions {
 
   factory FileVersions.fromJson(Map<String, dynamic> json) => FileVersions(
     contentEtag: json['content_etag'] as String,
+    current: CurrentSave.fromJson(json['current'] as Map<String, dynamic>),
     items: (json['items'] as List<dynamic>)
         .map((item) => SavedVersion.fromJson(item as Map<String, dynamic>))
         .toList(),
@@ -3765,6 +3786,7 @@ class FileVersions {
   );
 
   final String contentEtag;
+  final CurrentSave current;
   final List<SavedVersion> items;
   final bool keepsAll;
   final String? nextCursor;
@@ -3772,6 +3794,7 @@ class FileVersions {
   final String? etag;
   Map<String, dynamic> toJson() => {
     'content_etag': contentEtag,
+    'current': current.toJson(),
     'items': items.map((item) => item.toJson()).toList(),
     'keeps_all': keepsAll,
     if (nextCursor != null) 'next_cursor': nextCursor!,
