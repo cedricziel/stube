@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ListView } from "../../src/index.ts";
+  import { ListView, type Point } from "../../src/index.ts";
 
   let {
     count = 100,
@@ -7,6 +7,7 @@
     selection = "multiple",
     onactivate,
     onpreview,
+    onmenu,
     onkey,
     dragSource,
     scrollTop = 0,
@@ -17,6 +18,7 @@
     selection?: "single" | "multiple";
     onactivate?: (item: string) => void;
     onpreview?: (item: string, event: KeyboardEvent) => boolean;
+    onmenu?: (item: string, at: Point) => boolean;
     onkey?: (event: KeyboardEvent, item: string | undefined) => void;
     dragSource?: (el: HTMLElement, item: string) => void;
     scrollTop?: number;
@@ -40,6 +42,7 @@
     bind:selected
     {onactivate}
     {onpreview}
+    {onmenu}
     {onkey}
     {dragSource}
     {scrollTop}

@@ -38,6 +38,10 @@ keeps but cannot read.
 
 ![The list with Private and Household selected and two contacts marked Private, beside the page of Ada Example with a line about who can see the contact and the buttons Move to Private, Delete and Edit](contacts/contact.png)
 
+Right-click a contact in the list to edit, move or delete it without opening it first. On a
+touch screen, press and hold it. With a keyboard, move to it and press Shift+F10 or the menu
+key. The names **Private** and **Household** above the list have a menu too.
+
 Choose **More actions → Refresh** to see a change from another device.
 
 <!-- contributors -->
