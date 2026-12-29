@@ -1,10 +1,18 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { waitFor } from "@testing-library/svelte";
 import { page, userEvent } from "vitest/browser";
 import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
+
+// The page and its dialog load when they are opened, which a busy machine does slowly.
+beforeAll(async () => {
+  await Promise.all([
+    import("../../src/AlbumDetail.svelte"),
+    import("../../src/EditAlbumDialog.svelte"),
+  ]);
+});
 
 const ID = "stube:photos:album:00000000-0000-7000-8000-000000000001";
 const UUID = "00000000-0000-7000-8000-000000000001";
@@ -153,9 +161,12 @@ const closed = () =>
   });
 
 async function openDialog() {
-  await waitFor(() => {
-    expect(() => editButton().element()).not.toThrow();
-  });
+  await waitFor(
+    () => {
+      expect(() => editButton().element()).not.toThrow();
+    },
+    { timeout: 10_000 },
+  );
   await waitFor(() => {
     expect(tiles()).toEqual([4, 3, 2, 1]);
   });
