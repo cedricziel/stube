@@ -161,6 +161,10 @@ async fn change(
     if let Some(known) = store.added.iter_mut().find(|known| known.id == row.id) {
         *known = row;
     }
+    // Their phone may have chosen another one before, which would hide this one from them.
+    if !colour.is_empty() {
+        store.choose_colour(place, None).await?;
+    }
     describe(store, place).await
 }
 

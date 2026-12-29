@@ -330,6 +330,11 @@ curl -s -o /dev/null -w '%{http_code}' -X DELETE \
   "http://127.0.0.1:$port/api/calendar/v1/calendars/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
 curl -s -o /dev/null -w '%{http_code}' -X POST \
   "http://127.0.0.1:$port/api/calendar/v1/calendars/0190aa00-0000-7000-8000-000000000001/restore" | grep -q '^401$'
+# So does a phone that looks into a calendar that someone added, or gives it a colour.
+for method in PROPFIND PROPPATCH; do
+  curl -s -o /dev/null -w '%{http_code}' -X "$method" \
+    "http://127.0.0.1:$port/dav/calendar/0190aa00-0000-7000-8000-000000000001/" | grep -q '^401$'
+done
 # So do importing a calendar file, which is not read before, and saving a calendar.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: text/calendar' -d 'BEGIN:VCALENDAR' \
   "http://127.0.0.1:$port/api/calendar/v1/calendars/0190aa00-0000-7000-8000-000000000001/import?dry_run=true" | grep -q '^401$'
