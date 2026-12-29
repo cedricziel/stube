@@ -39,7 +39,7 @@
         {#each part.rows as row, line (line)}
           <tr>
             {#each row as cell, column (column)}
-              {#if line === 0}
+              {#if line === 0 && !part.plain}
                 <th scope="col" class={cell.align}>{@render show(cell.parts)}</th>
               {:else}
                 <td class={cell.align}>{@render show(cell.parts)}</td>

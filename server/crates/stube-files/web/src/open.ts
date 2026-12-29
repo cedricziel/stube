@@ -29,8 +29,11 @@ export function openersFor(mime: string, openers: readonly Opener[]): Opener[] {
     .map(({ opener }) => opener);
 }
 
-/** How a file is shown; `picture` is one the server made of a type few browsers draw. */
-export type Preview = "image" | "picture" | "audio" | "video" | "pdf" | "text";
+/**
+ * How a file is shown; `picture` is one the server made of a type few browsers draw, `letter` the
+ * text it reads from an office document.
+ */
+export type Preview = "image" | "picture" | "audio" | "video" | "pdf" | "text" | "letter";
 
 const IMAGES = [
   "image/png",
@@ -44,6 +47,13 @@ const IMAGES = [
 const TEXTS = ["text/plain", "text/markdown", "text/x-markdown"];
 
 const MADE = ["image/heic", "image/heif"];
+
+/** What the server reads the text of; `document_text.rs` has the same names and types. */
+const LETTER_NAMES = /\.(?:docx|odt)$/i;
+const LETTERS = [
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.oasis.opendocument.text",
+];
 
 /** Read as text by a member whatever the stored type: some systems call CSV a spreadsheet and `.ts` a video. */
 const TEXT_NAMES = new Set(
@@ -74,6 +84,7 @@ export function memberPreviewOf(file: {
     return "text";
   const mime = bare(file.media_type ?? "");
   if (MADE.includes(mime)) return "picture";
+  if (LETTERS.includes(mime) || LETTER_NAMES.test(file.name)) return "letter";
   if (MEMBER_TEXTS.includes(mime)) return "text";
   return previewOf(mime);
 }

@@ -17,6 +17,7 @@
     getNode,
     toProblem,
   } from "./api.ts";
+  import type { Letter } from "./document-text.ts";
   import { Formats, iconOf } from "./format.ts";
   import { isNote, readNote } from "./note-read.ts";
   import type { NotePart } from "./note-tree.ts";
@@ -65,6 +66,8 @@
         readonly offer?: string | undefined;
         /** A note's parts; null when only its source is shown, unset for another file. */
         readonly note?: readonly NotePart[] | null | undefined;
+        /** The text of an office document, once it is there. */
+        readonly letter?: Letter;
       };
 
   /**
@@ -141,6 +144,14 @@
         if (!picture) return { kind: "file", node, preview: null, body: null } as const;
         url = URL.createObjectURL(picture);
         return { kind: "file", node, preview, body: url } as const;
+      }
+      if (preview === "letter") {
+        shown = { kind: "file", node, preview, body: null };
+        const { readLetter } = await import("./document-text.ts");
+        const letter = await readLetter(ctx.api, node, signal);
+        return letter
+          ? ({ kind: "file", node, preview, body: null, letter } as const)
+          : ({ kind: "file", node, preview: null, body: null } as const);
       }
       if (!streamed && (node.size ?? 0) > limit) {
         if (signed && played(preview))
@@ -297,7 +308,7 @@
     {/if}
     <ProblemView problem={shown.problem} />
   {:else}
-    {@const { node, preview, body, offer, note } = shown}
+    {@const { node, preview, body, offer, note, letter } = shown}
     {@const url = preview === "text" ? null : body}
     <header class="bar" class:many={!signed && preview === "text" && isNote(node)}>
       {@render backButton()}
@@ -367,10 +378,18 @@
           {/if}
           <pre>{body}</pre>
         </div>
-      {:else if preview === "picture" && !url}
+      {:else if letter}
+        {#await import("./LetterView.svelte")}
+          <Spinner />
+        {:then { default: LetterView }}
+          <LetterView {letter} />
+        {:catch}
+          <p>This preview could not be loaded. Download the file to open it.</p>
+        {/await}
+      {:else if (preview === "picture" && !url) || preview === "letter"}
         <div class="center waiting">
           <Spinner />
-          <p role="status">Preparing the picture…</p>
+          <p role="status">{preview === "letter" ? "Reading the text…" : "Preparing the picture…"}</p>
         </div>
       {:else if url && (preview === "image" || preview === "picture")}
         <img src={url} alt={node.name} />
