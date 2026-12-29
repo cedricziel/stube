@@ -113,6 +113,29 @@ export const SPACES = {
   },
 };
 
+/** The first page of a folder without the rows that a `name` filter leaves out. */
+function named(api: Record<string, unknown>, key: string): unknown {
+  const [, name] = /&name=([^&]*)/.exec(key) ?? [];
+  const page = api[key.replace(/&name=[^&]*/, "")];
+  if (name === undefined || page === undefined) return undefined;
+  const wanted = decodeURIComponent(name).toLowerCase();
+  return async (request: Request): Promise<Response> => {
+    const answer: unknown =
+      typeof page === "function"
+        ? await (page as (request: Request) => unknown)(request)
+        : page;
+    if (answer instanceof Response && !answer.ok) return answer;
+    const body = (
+      answer instanceof Response ? await answer.json() : answer
+    ) as { items: readonly FileNode[] };
+    return Response.json({
+      ...body,
+      items: body.items.filter((row) => row.name.toLowerCase() === wanted),
+      next_cursor: null,
+    });
+  };
+}
+
 export function filesContext(options: Omit<TestContextOptions, "module"> = {}) {
   return createTestContext({
     module: { id: "files", version: "0.1.0" },
@@ -123,7 +146,7 @@ export function filesContext(options: Omit<TestContextOptions, "module"> = {}) {
         api[key] ??
         (key.includes("/children/placed?")
           ? api[key.split("?")[0] ?? ""]
-          : undefined),
+          : named(api, key)),
     }),
   });
 }

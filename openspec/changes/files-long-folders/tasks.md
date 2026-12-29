@@ -20,8 +20,8 @@ One PR per group, commit scope `files`. Each task names the test that proves it.
 
 ## 3. Checks that need every row
 
-- [ ] 3.1 Name checks, folder pickers, search hits and note links are right for rows that are not loaded.
-- [ ] 3.2 Prove the whole with 20,000 files in a browser: requests, time to the first row, scrolling to the end, select all, one upload.
+- [x] 3.1 Name checks, folder pickers, search hits and note links are right for rows that are not loaded.
+- [x] 3.2 Prove the whole with 20,000 files in a browser: requests, time to the first row, scrolling to the end, select all, one upload.
 
 ## 4. Follow-up
 

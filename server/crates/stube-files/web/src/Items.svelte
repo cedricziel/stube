@@ -32,6 +32,7 @@
     previews,
     note,
     came,
+    reveal,
     more,
     onmore,
     onselectall,
@@ -82,6 +83,8 @@
      * of view lost, on that entry if it has it.
      */
     came?: string | undefined;
+    /** An entry to scroll to once it is listed. */
+    reveal?: string | undefined;
     /** Set while the folder has rows that are not loaded yet. */
     more?: More | undefined;
     onmore?: (() => void) | undefined;
@@ -220,6 +223,7 @@
     selection: "multiple" as const,
     dragSource: attach,
     initialActiveKey: came,
+    revealKey: reveal,
     more,
     onmore,
     onselectall,

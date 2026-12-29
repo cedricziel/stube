@@ -5,11 +5,11 @@
   import {
     type FileNode,
     type Space,
+    childrenNamed,
     createFolder,
     existingFolder,
     getNode,
     getPath,
-    listChildren,
     toProblem,
   } from "./api.ts";
   import FolderPicker from "./FolderPicker.svelte";
@@ -128,9 +128,9 @@
       const home = spaces.find((s) => s.kind === "home");
       if (last) path = last;
       else if (home) {
-        const [root, { items }] = await Promise.all([
+        const [root, items] = await Promise.all([
           getNode(ctx.api, home.root, signal),
-          listChildren(ctx.api, home.root, signal),
+          childrenNamed(ctx.api, home.root, PAPERWORK, signal),
         ]);
         const folder = items.find((node) => node.kind === "folder" && node.name === PAPERWORK);
         path = folder ? [root, folder] : [root];

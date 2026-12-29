@@ -39,3 +39,14 @@ The route has a `ParityExemption`: it exists to update a list on a screen, and `
 ## D5. Rows of folders that were left
 
 The window keeps the rows, the cursor and the change state of the last eight folders. On the way back it reads the folder and its path first, shows the rows only when both answered, and asks for the changes since that state. When the state expired or rights changed, the server answers 410 and the window reads the pages again. A folder whose space is not known cannot be followed, so its pages are read again before it shows. The rows are in memory only, and a window belongs to one account and household.
+
+## D6. Questions about rows that are not loaded
+
+What the window must know about a folder it asks the server, in place of looking at the loaded rows or reading every page:
+
+- A folder with a certain name, a copied file and the note behind a link are found with the `name` filter.
+- A folder picker reads pages up to the first file, because folders come first.
+- Items dropped or pasted into the shown folder are first looked up by ID with `placed`. The server takes a move into the same folder as a change and gives the item a new date, so items that are there already are left out. When the lookup fails, nothing moves.
+- A search hit is looked up by ID before pages are read for it. The list then scrolls to it.
+
+Export reads every page, as it needs every file.

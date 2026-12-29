@@ -197,6 +197,43 @@ export async function listChildren(
   return { items, state: first.state };
 }
 
+/**
+ * The folders in a folder, by name. Folders come first, so this stops at the first page that
+ * holds a file.
+ */
+export async function listFolders(
+  api: ApiAccess,
+  folder: string,
+  signal: AbortSignal,
+): Promise<readonly FileNode[]> {
+  const folders: FileNode[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await listPage(
+      api,
+      folder,
+      { sort: "name", descending: false },
+      cursor,
+      signal,
+    );
+    const found = page.items.filter(({ kind }) => kind === "folder");
+    folders.push(...found);
+    cursor = found.length < page.items.length ? null : page.next_cursor;
+  } while (cursor !== null);
+  return folders;
+}
+
+/** The children of a folder that the server takes for `name`, whatever its case. */
+export async function childrenNamed(
+  api: ApiAccess,
+  folder: string,
+  name: string,
+  signal: AbortSignal,
+): Promise<readonly FileNode[]> {
+  const path = `${childrenOf(folder, "name", false)}&name=${encodeURIComponent(name)}`;
+  return (await readPage<Page<FileNode>>(api, path, null, signal)).items;
+}
+
 /** What changed in a space since a state (spec `files-sync`), as global ids. */
 export interface Changes {
   readonly created: readonly string[];

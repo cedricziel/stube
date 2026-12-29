@@ -376,6 +376,7 @@
     const hadFocus = focusInside();
     view = { kind: "loading" };
     selected = [];
+    revealed = undefined;
     previewing = null;
     moving = [];
     moveOpen = false;
@@ -394,9 +395,10 @@
           const hit = shownHit;
           shownHit = null;
           // The rows show meanwhile; a hit further down is selected once it is loaded.
-          void listing?.seek(hit).then((there) => {
-            if (there && !signal.aborted && selected.length === 0) selected = [hit];
-          });
+          listing?.seek(hit).then((there) => {
+            if (there && !signal.aborted && selected.length === 0)
+              selected = [(revealed = hit)];
+          }, logged);
         }
         if (hadFocus) void tick().then(movedFocus);
       },
@@ -475,6 +477,8 @@
   let originName = $state<string | null>(null);
   /** A hit shown in its folder, selected once the folder is listed. */
   let shownHit: string | null = null;
+  /** The hit that the list scrolls to. */
+  let revealed = $state<string>();
   let searchInput: HTMLInputElement | undefined = $state();
 
   $effect(() => {
@@ -890,19 +894,42 @@
       accept: ACCEPT,
       effects: ["move", "copy"],
       onDrop: (payload, effect) => {
-        const here =
-          effect === "move" && folder === shownFolder
-            ? shown.map((node) => node.id)
-            : [];
-        const skip = new Set([...ancestorsOf(folder), ...here]);
-        void dropInto(ctx.api, folder, payload, effect, ctx.signal, skip).then(
-          (failure) => {
+        const above = ancestorsOf(folder);
+        void (effect === "move" ? alreadyIn(folder, payload.items) : none)
+          .then((here) =>
+            dropInto(
+              ctx.api,
+              folder,
+              payload,
+              effect,
+              ctx.signal,
+              new Set([...above, ...here]),
+            ),
+          )
+          .catch((error: unknown) => toProblem(error).title)
+          .then((failure) => {
+            if (ctx.signal.aborted) return;
             fileSearch.forgetPlaces();
             if (failure) ctx.toast(failure, { kind: "error" });
-          },
-        );
+          });
       },
     });
+  }
+
+  const none: Promise<ReadonlySet<string>> = Promise.resolve(new Set());
+
+  /**
+   * Those of `items` that `folder` holds, where it is the shown one. Moving them there again
+   * would only change their dates.
+   */
+  function alreadyIn(
+    folder: string,
+    items: readonly ObjectRef[],
+  ): Promise<ReadonlySet<string>> {
+    if (folder !== shownFolder || !listing) return none;
+    return listing.holds(
+      items.filter(({ type }) => ACCEPT.includes(type)).map(({ id }) => id),
+    );
   }
 
   /** Ids from the space root down to `folder`, as far as this window knows them. */
@@ -1327,8 +1354,19 @@
     }
     const folder = into.folder;
     const effect = clip.mode === "cut" ? "move" : "copy";
-    const here = new Set(shown.map((node) => node.id));
     const above = new Set(ancestorsOf(folder));
+    // The window can move on while the requests run; the message names where they went.
+    const where = view.kind === "folder" ? labelOf(view.folder) : "this folder";
+    pasting = true;
+    let here: ReadonlySet<string>;
+    try {
+      here = await (effect === "move" ? alreadyIn(folder, clip.items) : none);
+    } catch (error) {
+      if (!ctx.signal.aborted) ctx.toast(toProblem(error).title, { kind: "error" });
+      return;
+    } finally {
+      pasting = false;
+    }
     const items = clip.items.filter(
       (item) =>
         ACCEPT.includes(item.type) &&
@@ -1344,8 +1382,6 @@
       );
       return;
     }
-    // The window can move on while the requests run; the message names where they went.
-    const where = view.kind === "folder" ? labelOf(view.folder) : "this folder";
     pasting = true;
     try {
       const { done, failures } = await transfer(
@@ -2035,6 +2071,7 @@
           onmenu={askMenu}
           {formats}
           showHidden={settings.show_hidden}
+          reveal={revealed}
           more={view.more}
           onmore={() => void listing?.more()}
           onselectall={() => void selectAll()}

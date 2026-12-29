@@ -7,7 +7,7 @@
     type Space,
     allowed,
     getNode,
-    listChildren,
+    listFolders,
     toProblem,
   } from "./api.ts";
 
@@ -76,15 +76,13 @@
     const leave = new AbortController();
     const stop = AbortSignal.any([signal, gone.signal, leave.signal]);
     listing = { kind: "loading" };
-    listChildren(api, id, stop).then(
-      ({ items: children }) => {
+    listFolders(api, id, stop).then(
+      (children) => {
         if (stop.aborted) return;
         listing = {
           kind: "ready",
           folders: children.filter(
-            (node) =>
-              node.kind === "folder" &&
-              (showHidden || !node.name.startsWith(".")),
+            (node) => showHidden || !node.name.startsWith("."),
           ),
         };
         if (focusNext) {
