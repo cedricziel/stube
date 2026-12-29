@@ -2,7 +2,7 @@
 
 ### Requirement: Act on photos picked inside an album
 
-Inside an album, Photos web SHALL let a signed-in member pick any photo and SHALL offer **Add to album**, **Download** and **Remove from album**. An action that does not apply to every picked photo SHALL stay visible, disabled, with a short reason: a member adds only their own photos elsewhere and removes only what they may. Download SHALL follow the Library; the whole album's button SHALL read **Download album**. A link session SHALL get none of this.
+Inside an album, Photos web SHALL let a signed-in member pick any photo and SHALL offer **Add to album**, **Download** and **Remove from album**. An action that does not apply to every picked photo SHALL stay visible, disabled, with a short reason: a member adds only their own photos elsewhere and removes only what they may. Download SHALL follow the Library; the whole album's button, or on a narrow window its menu entry, SHALL read **Download album**. A link session SHALL get none of this.
 
 #### Scenario: Add my own photos to another album
 
@@ -28,7 +28,7 @@ Inside an album, Photos web SHALL let a signed-in member pick any photo and SHAL
 
 - **WHEN** B picks two photos, one of them A's, and chooses Download
 - **THEN** a ZIP of both is requested by their ids
-- **AND** the button for the whole album is named Download album
+- **AND** the action for the whole album is named Download album
 
 #### Scenario: A link visitor
 
@@ -67,3 +67,17 @@ When a removal from an album, a favourite or an archive of the picked photos is 
 
 - **WHEN** removing one photo from its menu fails
 - **THEN** the notice says why
+
+### Requirement: Keep an album's actions on one row on a narrow window
+
+Where an open album is narrower than the compact breakpoint, Photos web SHALL draw its actions on one row: **Back to Albums** as an arrow, **Add photos** and **Share** as buttons, and **Edit album**, **Download album** and **Leave album** in one menu named **More album actions**, each only for a member who has it on a wide window. A dialog opened from the menu SHALL return focus to the menu's button. A wide window SHALL keep every action as a button.
+
+#### Scenario: The owner on a phone
+
+- **WHEN** A opens their album on a 390 px window
+- **THEN** there is one row with Back to Albums, Add photos, Share and More album actions, and the menu offers Edit album and Download album
+
+#### Scenario: A viewer on a phone
+
+- **WHEN** B, who may only look, opens a shared album on a 390 px window
+- **THEN** there are Back to Albums and More album actions, and the menu offers Download album and Leave album
