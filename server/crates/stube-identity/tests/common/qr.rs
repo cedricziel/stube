@@ -2,6 +2,7 @@
 
 /// What a camera reads from the QR code in `svg`, whose dark squares are one path of
 /// `M<x> <y>h<width>v<height>h-<width>V<y>` steps.
+#[must_use]
 pub fn scan(svg: &str) -> String {
     let attribute = |name: &str| {
         let (_, after) = svg.split_once(&format!("{name}=\"")).unwrap();
