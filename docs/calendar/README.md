@@ -370,15 +370,17 @@ the assistant to change things unattended, it asks only before a move or an impo
 ## What happens when someone leaves
 
 What you add to the household's calendar stays when you leave. Nobody can read your private
-calendar then, not even the owner of the household or you. It is kept for 30 days: if you
-join the same household again in that time, it is yours as before. Connect your phone again,
-because old app passwords do not work any more. After 30 days it is deleted. To take your
+calendar and the calendars that you added then, not even the owner of the household or you.
+They are kept for 30 days: if you join the same household again in that time, they are yours
+as before. Connect your phone again, because old app passwords do not work any more. After 30
+days they are deleted. If you delete your account, they are deleted at once. To take your
 events with you, [save the calendar as a file](../calendar-import.md#save-a-calendar-from-stube)
 before you leave. To take everything that is yours, open **Settings → My data** on the web and
 choose **Export my data**.
 
 A guest keeps the private calendar that they had as a member, and does not see the
-household's calendar.
+household's calendar. The calendars that they added wait until they are a member again. What
+is in them is part of **Export my data** all the same.
 
 ## Connect a phone
 

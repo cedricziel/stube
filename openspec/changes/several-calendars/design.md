@@ -504,6 +504,8 @@ Found while building this change:
   the tool and the screen say so. Until group 8 there are no shares that a deletion ends.
 - Decision 8: a deletion and a restore change no permission, so the audit does not show
   them. It shows when a calendar is gone for good.
+- Decision 7: `added.rs` follows members with a subscriber and a daily job of its own,
+  `calendar.added`, because the ones of the SDK see only the default calendars.
 
 Group 8 amends the sharing spec of the unarchived change `authorization` where it says
 that the sharing tools serve Files only, in the pull request that changes them.

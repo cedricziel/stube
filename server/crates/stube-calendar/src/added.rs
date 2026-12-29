@@ -5,10 +5,17 @@
 //! The table has the columns of `stube_sdk::collections` and `added`, `name` and `deleted_at`,
 //! and those that the module needs beside them. The SDK gets a view of the rows that are not
 //! `added`.
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration as Lease,
+};
 use stube_sdk::{
-    CoreProblem, HouseholdTx, ModuleCtx, Principal, Problem,
+    AccountId, BoxFuture, Contributions, CoreProblem, GlobalId, HouseholdTx, ModuleCtx, Principal,
+    Problem, TxScope,
     authz::{AuthzTypeDef, MAX_BATCH, ObjectRef, SubjectRef, SubjectType, TupleKey, TupleWrite},
     db::sqlx::{self, AssertSqlSafe, QueryBuilder},
+    events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber},
+    jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob},
     time::{Duration, OffsetDateTime},
 };
 use uuid::Uuid;
@@ -24,7 +31,7 @@ pub(crate) struct Added {
 
 /// How many one person can have. Deleted ones count until they are gone for good.
 pub(crate) const LIMIT: i64 = 20;
-/// How long a deleted one can come back.
+/// How long a deleted one can come back, and one whose owner left waits for them.
 const KEPT_DAYS: i32 = 30;
 
 /// Columns that only the module knows, with their values.
@@ -276,4 +283,181 @@ impl Added {
         }
         Ok(())
     }
+}
+
+const REMOVED: &str = "dev.stube.core.membership.removed";
+const ACCOUNT_DELETED: &str = "dev.stube.core.account.deleted";
+
+/// What happens to them when people come and go. It follows the private ones of
+/// `stube_sdk::collections`, except that a guest cannot use what they added.
+impl Added {
+    /// Those that this account owns and has not deleted, while it belongs to the household,
+    /// also as a guest. For a job, which has no caller, such as an export.
+    pub(crate) async fn owned_by(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        account: AccountId,
+    ) -> Result<Vec<Row>, Problem> {
+        let home = [ObjectRef::new("core/household", tx.household().uuid())];
+        let belongs = ctx.authz()?.check_batch_as(tx, account, "view", &home);
+        if belongs.await? != [true] {
+            return Ok(Vec::new());
+        }
+        sqlx::query_as(self.sql(
+            "SELECT id,name,deleted_at FROM {table}
+             WHERE household_id=$1 AND account_id=$2 AND added AND deleted_at IS NULL ORDER BY id",
+        ))
+        .bind(tx.household().uuid())
+        .bind(account.uuid())
+        .fetch_all(tx.conn())
+        .await
+        .map_err(failed)
+    }
+
+    /// Notes who left, and forgets it for who is back. `gone` left just now. The caller holds
+    /// back changes of members.
+    async fn note_leavers(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        gone: Option<Uuid>,
+    ) -> Result<(), Problem> {
+        let home = ObjectRef::new("core/household", tx.household().uuid());
+        let members = ctx.authz()?.list_subjects(tx, &home, "view").await?;
+        sqlx::query(self.sql(
+            "UPDATE {table} SET left_at=CASE WHEN account_id=ANY($2) THEN NULL
+               WHEN account_id=$3 THEN now() ELSE coalesce(left_at,now()) END
+             WHERE household_id=$1 AND added AND account_id IS NOT NULL",
+        ))
+        .bind(home.id)
+        .bind(members.iter().map(|member| member.id).collect::<Vec<_>>())
+        .bind(gone)
+        .execute(tx.conn())
+        .await
+        .map_err(failed)?;
+        Ok(())
+    }
+
+    /// Removes for good what a deleted account had, or what was deleted or left too long ago,
+    /// with the access that the core keeps for a return.
+    async fn purge(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        scope: &TxScope,
+        account: Option<Uuid>,
+    ) -> Result<(), Problem> {
+        let ids: Vec<Uuid> = sqlx::query_scalar(self.sql(
+            "SELECT id FROM {table} WHERE household_id=$1 AND added
+               AND (account_id=$2 OR ($2 IS NULL
+                 AND least(left_at,deleted_at)<=now()-make_interval(days=>$3))) FOR UPDATE",
+        ))
+        .bind(tx.household().uuid())
+        .bind(account)
+        .bind(KEPT_DAYS)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(failed)?;
+        for id in ids {
+            let object = self.object(id);
+            ctx.authz()?
+                .remove_object_scoped(tx, scope, &object)
+                .await?;
+            sqlx::query(self.sql("DELETE FROM {table} WHERE household_id=$1 AND id=$2"))
+                .bind(tx.household().uuid())
+                .bind(id)
+                .execute(tx.conn())
+                .await
+                .map_err(failed)?;
+        }
+        Ok(())
+    }
+
+    /// Brings everything in line with who belongs to the household, also when an event about
+    /// it never came.
+    pub(crate) async fn tidy(self, ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Problem> {
+        let mut tx = ctx.begin(scope).await?;
+        // Holds back every change of members and access until this one is done.
+        ctx.authz()?.write_scoped(&mut tx, scope, &[], &[]).await?;
+        self.note_leavers(ctx, &mut tx, None).await?;
+        self.purge(ctx, &mut tx, scope, None).await?;
+        tx.commit().await
+    }
+
+    async fn follow(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        scope: &TxScope,
+        event: &EventEnvelope,
+    ) -> Result<(), Problem> {
+        let account = event.data["account"].as_str();
+        let account = account.and_then(|id| id.parse::<GlobalId>().ok());
+        let account = account
+            .ok_or_else(|| Problem::core(CoreProblem::Validation))?
+            .uuid();
+        ctx.authz()?.write_scoped(tx, scope, &[], &[]).await?;
+        if event.type_ == ACCOUNT_DELETED {
+            return self.purge(ctx, tx, scope, Some(account)).await;
+        }
+        let gone = (event.type_ == REMOVED).then_some(account);
+        self.note_leavers(ctx, tx, gone).await
+    }
+
+    /// Follows who belongs to the household, also while the module is off, and tidies up each
+    /// day. `ctx` is set when the module starts and when its worker is ready.
+    pub(crate) fn contribute(self, c: &mut Contributions, ctx: Arc<OnceLock<ModuleCtx>>) {
+        let name = format!("{}.{}", self.module, self.name);
+        let owners = Arc::new(Owners(self, ctx));
+        let types = [
+            "dev.stube.core.membership.created",
+            REMOVED,
+            ACCOUNT_DELETED,
+        ];
+        c.add(EventSubscriber::new(name.clone(), types, owners.clone()));
+        c.add(JobKind::new(&name, owners).lease(Lease::from_secs(300)));
+        c.add(RecurringJob::new(&name, &name, "47 3 * * *").per_household());
+    }
+}
+
+struct Owners(Added, Arc<OnceLock<ModuleCtx>>);
+
+impl EventHandler for Owners {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let ctx = self.1.get().ok_or_else(|| code("not-ready"))?;
+            let scope = delivery.household_scope().cloned();
+            let (Some(scope), Some(tx)) = (scope, delivery.household_tx()) else {
+                return Err(code("wrong-scope"));
+            };
+            let done = self.0.follow(ctx, tx, &scope, event).await;
+            done.map_err(|_| code("owners"))
+        })
+    }
+}
+
+impl JobHandler for Owners {
+    fn run(&self, job: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
+        let (added, ctx) = (self.0, self.1.clone());
+        Box::pin(async move {
+            if let (Some(ctx), Some(scope)) = (ctx.get(), job.scope())
+                && added.tidy(ctx, &scope).await.is_ok()
+            {
+                return JobOutcome::Done;
+            }
+            JobOutcome::Retry {
+                after: None,
+                code: code("owners"),
+            }
+        })
+    }
+}
+
+fn code(code: &'static str) -> ErrorCode {
+    ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED)
 }

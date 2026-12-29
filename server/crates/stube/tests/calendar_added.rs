@@ -19,7 +19,7 @@ mod phone;
 
 use household::{MARCH, demote, enabled, occurrences, shared_id};
 use parity::{Fixture, Reply};
-use people::{API, Person, audit, count, event, publish, reaches, role, set_role, shape};
+use people::{API, Person, audit, count, event, join, publish, reaches, role, set_role, shape};
 use serde_json::{Value, json};
 use std::{
     io,
@@ -960,5 +960,65 @@ async fn standing_approval_cannot_delete_a_calendar() {
         asked.contains("all 20000 events") && asked.contains("gue…)\""),
         "{asked}"
     );
+    f.stop().await;
+}
+
+const LEFT: &str = "SELECT count(*) FROM m_calendar.calendars WHERE added AND left_at IS NOT NULL";
+
+/// Anna's calendar with one event, after she was removed.
+async fn removed(f: &Fixture) -> (Person, Person, String, String) {
+    let anna = Person::new(f, f.new_member().await).await;
+    let owner = Person::new(f, f.account).await;
+    role(f, f.account, "owner").await;
+    let club = anna.add(f, NAME);
+    let (id, _) = anna.create(f, &club, SECRET);
+    f.leave_home(anna.account).await;
+    publish(f, "membership.removed", anna.account).await;
+    reaches(f, LEFT, 1).await;
+    (anna, owner, club, id)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn returning_owner_finds_added_calendars() {
+    let f = enabled().await;
+    let (anna, owner, club, id) = removed(&f).await;
+    let denied = anna.rest(&f, "GET", "/calendars", "", &Value::Null);
+    assert!(matches!(denied.status, 401 | 403), "{}", denied.text);
+    assert_eq!(owner.listed(&f).len(), 2);
+    assert_eq!(owner.step(&f, "DELETE", &club).status, 404);
+    // As a guest it is not theirs to use yet, and it is not deleted either.
+    join(&f, anna.account, "guest").await;
+    reaches(&f, LEFT, 0).await;
+    assert_eq!(anna.listed(&f).len(), 1);
+    assert_eq!(anna.text(&f, &id).status, 404);
+    set_role(&f, anna.account, "member").await;
+    assert_eq!(anna.calendar(&f, NAME), club);
+    let read = anna.text(&f, &id);
+    assert_eq!(read.body["event"]["title"], SECRET, "{}", read.text);
+    let renamed = json!({"name": "Chess"});
+    let path = format!("/calendars/{}", last(&club));
+    let renamed = anna.rest(&f, "PATCH", &path, "", &renamed);
+    assert_eq!(renamed.status, 200, "{}", renamed.text);
+    assert_eq!(owner.text(&f, &id).status, 404);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleted_account_leaves_no_added_calendar() {
+    const EVENTS: &str = "SELECT count(*) FROM m_calendar.events";
+    const RIGHTS: &str = "SELECT (SELECT count(*) FROM core.authz_tuples
+            WHERE object_type='calendar/added')
+        + (SELECT count(*) FROM core.authz_held_tuples WHERE object_type='calendar/added')";
+    let f = enabled().await;
+    let (anna, owner, ..) = removed(&f).await;
+    let work = owner.add(&f, "Work");
+    owner.create(&f, &work, "Review");
+    // Also while Calendar is off: this event comes once.
+    f.admin_sql(&["UPDATE core.household_modules SET enabled=false"])
+        .await;
+    publish(&f, "account.deleted", anna.account).await;
+    reaches(&f, ADDED, 1).await;
+    assert_eq!(count(&f, EVENTS).await, 1);
+    assert_eq!(count(&f, RIGHTS).await, 1);
     f.stop().await;
 }
