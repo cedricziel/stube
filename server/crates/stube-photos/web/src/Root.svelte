@@ -30,6 +30,8 @@
   import Viewer from "./Viewer.svelte";
   import { ALBUMS_PATH, addBlock, albumPath, canUseAlbums, parseAlbumRoute, type AlbumSummary } from "./albums.ts";
   import NewAlbum from "./NewAlbum.svelte";
+  import AlbumMenu from "./AlbumMenu.svelte";
+  import type { AlbumStep, AskAlbum } from "./album-actions.ts";
   import PhotosSidebar from "./PhotosSidebar.svelte";
   import { parseAssetRoute } from "./routes.ts";
   import { bulkLabels, bulkSummary, writeState } from "./bulk.ts";
@@ -172,6 +174,14 @@
   /** The New album dialog of the sidebar, and how many albums it has made. */
   let creating = $state(false);
   let created = $state(0);
+  let albumMenu: { ask: AskAlbum } | undefined = $state();
+  const askAlbum: AskAlbum = (album, at) => albumMenu?.ask(album, at) ?? false;
+  /** What the album the member goes to does once it is open; going elsewhere forgets it. */
+  let albumStep: AlbumStep | null = $state.raw(null);
+  function takeStep(step: AlbumStep): void {
+    albumStep = step;
+    if (openAlbum !== step.id) ctx.navigate(albumPath(step.id));
+  }
   function selectSection(section: "timeline" | "albums"): void {
     if (section === "albums") ctx.navigate(ALBUMS_PATH);
     else ctx.navigate(timelineQuery ? `${route.path}?${timelineQuery}` : route.path);
@@ -1462,6 +1472,7 @@
       }
       const cameFromAlbums = onAlbums || assetRoute !== null;
       current = next;
+      if (openAlbum !== albumStep?.id) albumStep = null;
       if (leaveAlbumsWithoutAccess(next)) return;
       if (parseAssetRoute(next.path) !== null) {
         // Like Albums: the timeline stays as it is, and its own viewer may not stay open under it.
@@ -1634,6 +1645,7 @@
       onnew={() => {
         creating = true;
       }}
+      onmenu={askAlbum}
       foot={albumsAllowed ? foot : undefined}
     />
   {/if}
@@ -1654,6 +1666,11 @@
       }}
       onchange={() => {
         changes += 1;
+      }}
+      onmenu={askAlbum}
+      step={albumStep}
+      onstepped={() => {
+        albumStep = null;
       }}
       phones={compact ? foot : undefined}
       phonesFirst={phoneStatus?.attention ?? false}
@@ -1928,6 +1945,14 @@
     {/await}
   {/if}
   {#if albumsAllowed}
+    <AlbumMenu
+      bind:this={albumMenu}
+      {ctx}
+      onopen={(id: string) => {
+        ctx.navigate(albumPath(id));
+      }}
+      onstep={takeStep}
+    />
     <NewAlbum
       bind:open={creating}
       api={ctx.api}

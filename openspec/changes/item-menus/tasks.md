@@ -15,7 +15,7 @@ A member does with a photo, or with all selected photos, what the bar offers.
 
 Requires: item-menus group 1
 
-- [ ] 2.1 The menu of an album in Photos; prove with a browser test for its owner and for a person it is shared with.
+- [x] 2.1 The menu of an album in Photos, in the lists and the sidebar; prove with `server/crates/stube-photos/web/tests/browser/album-menu.browser.test.ts`, for its owner, a person who may only look and a person who may add.
 - [x] 2.2 The menus of a person and an address book; prove with `server/crates/stube-contacts/web/test/menu.test.ts`, by mouse, keyboard and touch. Every member may change every contact they see, so the denied case is access that ended.
 - [x] 2.3 The menus of a task and a list; prove with `server/crates/stube-tasks/web/test/menu.test.ts`. A list that cannot be deleted does not offer it.
 - [x] 2.4 The menus of a track, an album and an artist; prove with `server/crates/stube-music/web/test/menu.test.ts`. They change nothing.

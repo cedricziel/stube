@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ApiAccess } from "@stube/sdk";
-  import { Icon } from "@stube/ui";
+  import { Icon, itemMenu } from "@stube/ui";
+  import type { AskAlbum } from "./album-actions.ts";
   import { coverUrl, newLabel, type AlbumSummary } from "./albums.ts";
 
   /** The albums of a list as tiles: cover, title and one line under them. */
@@ -10,6 +11,7 @@
     onopen,
     caption,
     marker = newLabel,
+    onmenu,
   }: {
     api: ApiAccess;
     items: readonly AlbumSummary[];
@@ -18,10 +20,20 @@
     caption: (album: AlbumSummary) => string;
     /** What the tile says is new, or null. */
     marker?: (album: AlbumSummary) => string | null;
+    onmenu?: AskAlbum | undefined;
   } = $props();
 </script>
 
-<ul class="grid">
+<ul
+  class="grid"
+  use:itemMenu={{
+    items: "[data-album-id]",
+    ask: (item, at) => {
+      const album = items.find(({ id }) => id === item.getAttribute("data-album-id"));
+      return album !== undefined && (onmenu?.(album, at) ?? false);
+    },
+  }}
+>
   {#each items as album (album.id)}
     <li>
       <button
