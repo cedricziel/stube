@@ -436,6 +436,35 @@ describe("Writing in a note", () => {
       inView(last);
     });
 
+  // Safari's page zoom, for larger text, raises the scale as two fingers do.
+  it.each([
+    ["upright", 268, 476, 256],
+    ["sideways", 500, 225, 31],
+  ])("the_line_one_writes_in_shows_at_150_percent: %s", async (_, width, height, left) => {
+    const seen = Object.assign(phone(width, height), { scale: 1.5 });
+    const { el } = await open(width, height);
+    const keyboard = (room: number): void => {
+      seen.height = room;
+      seen.dispatchEvent(new Event("resize"));
+    };
+    const line = (): DOMRect | undefined =>
+      document.getSelection()?.focusNode?.parentElement?.closest(".cm-line")?.getBoundingClientRect();
+    tap(el, "#trips");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    keyboard(left);
+    for (let n = 1; n <= 4; n++) {
+      await userEvent.keyboard(`{Enter}Line ${String(n)}`);
+      await expect.poll(() => line()?.bottom).toBeLessThanOrEqual(left);
+      expect(line()?.top).toBeGreaterThanOrEqual(0);
+    }
+    // Two fingers on top of that show a part of the page, and nothing follows them.
+    const before = line()?.top;
+    Object.assign(seen, { scale: 3, width: width / 2 });
+    keyboard(left / 2);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(line()?.top).toBe(before);
+  });
+
   it("without_room_for_a_menu_enter_is_a_new_line", async () => {
     const seen = phone(844, 390);
     const { el, saved } = await open(844, 390, "Start");
