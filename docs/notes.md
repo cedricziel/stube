@@ -90,7 +90,7 @@ Some notes can keep the old name: notes you may not change, notes somebody else 
 
 If you can open only a part of the notebook, only the note gets the new name. Links to it do not change, and Notes tells you so.
 
-Notes can change the links in at most 75 notes at a time. When more link here, it tells you the number and offers **Rename only the note**. Links to the old name then stop working.
+Notes can change the links in at most 200 notes at a time. When more link here, it tells you the number and offers **Rename only the note**. Links to the old name then stop working.
 
 A rename in Files, or by another program, changes no links.
 

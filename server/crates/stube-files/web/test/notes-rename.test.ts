@@ -129,6 +129,28 @@ describe("Renaming a note", () => {
     expect(ui.getByRole("heading", { name: "Garden", level: 1 })).toBeTruthy();
   });
 
+  it("a_rename_that_fails_is_told_and_can_be_sent_again", async () => {
+    const server = filled();
+    server.linked.set(GARDEN, [PACKING]);
+    server.fail = (_, path) =>
+      path.endsWith("/note-rename")
+        ? problem(
+            507,
+            "urn:stube:problem:insufficient-storage",
+            "Insufficient storage",
+          )
+        : undefined;
+    const { ui, field, send, calls } = await ask(server, "Vegetables");
+    send();
+    expect(await ui.findByText("Insufficient storage")).toBeTruthy();
+    expect(field).toHaveProperty("value", "Vegetables");
+    expect(server.files.get(GARDEN)?.name).toBe("Garden.md");
+    expect(calls.toast).toEqual([]);
+    server.fail = undefined;
+    send();
+    await ui.findByRole("heading", { name: "Vegetables", level: 1 });
+  });
+
   it("the_same_name_sends_nothing", async () => {
     const server = filled();
     const { ui, send } = await ask(server, " Garden ");
