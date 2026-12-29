@@ -71,7 +71,10 @@
     }
   });
 
-  /** A phone held sideways shows less than this above its keyboard. */
+  /**
+   * A phone held sideways shows less than this above its keyboard. The dialog has `data-low` then,
+   * so that its content gives up room as well.
+   */
   const LOW = 260;
   let low = $state(false);
 
@@ -93,17 +96,19 @@
       style.setProperty("--below", `${String(covered - above)}px`);
       low = covered > 0 && seen.height < LOW;
     };
-    // The dialog got smaller around the field that somebody is about to fill in.
+    // Little is seen of the dialog, and it has to be the field that somebody is about to fill in.
     const resized = (): void => {
       fit();
-      const field = dialog?.querySelector(":focus");
-      if (low)
-        void tick().then(() => field?.scrollIntoView({ block: "nearest" }));
+      void tick().then(() => {
+        if (low)
+          dialog?.querySelector(":focus")?.scrollIntoView({ block: "nearest" });
+      });
     };
     const over = new AbortController();
     seen.addEventListener("resize", resized, over);
     seen.addEventListener("scroll", fit, over);
-    fit();
+    // The keyboard may be open already, from the dialog before this one.
+    resized();
     return () => {
       over.abort();
     };
@@ -129,6 +134,7 @@
   class="dialog"
   class:fullscreen
   class:low
+  data-low={low ? "" : undefined}
   class:fill={fullscreen && fill}
   class:bottom={placement === "bottom"}
   class:panel={variant === "panel"}
