@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Icon } from "@stube/ui";
   import { colours, type Calendar } from "./api.ts";
+  import { keyOf } from "./item-actions.ts";
   import { timeWords, type Occurrence } from "./month.ts";
 
   let {
@@ -38,7 +39,7 @@
       <li>
         <button
           type="button"
-          data-event={`${event.id} ${event.recurrence_id ?? ""}`}
+          data-event={keyOf(event)}
           onclick={() => {
             open(event);
           }}
