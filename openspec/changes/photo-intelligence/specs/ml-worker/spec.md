@@ -82,6 +82,25 @@ Requests to `/v1/info`, `/v1/models`, `/v1/image-embeddings`, `/v1/text-embeddin
 - **WHEN** `texts` is `[""]` or holds 33 entries
 - **THEN** the response is 400 with problem type `urn:stube:problem:ml-worker:validation` and a JSON pointer to the offending member
 
+### Requirement: Text is prepared as the model was trained
+
+A text SHALL be filled to the model's context length with the padding token its tokenizer names, and truncation SHALL keep the end token. A model whose tokenizer names no padding token SHALL NOT load. The embedding of a text SHALL NOT depend on the other texts of the request.
+
+#### Scenario: Short text is filled with the model's padding token
+
+- **WHEN** a tokenizer uses 0 for its start token and 1 for `<pad>`, and `ein Hund` is tokenised
+- **THEN** every place after the end token holds 1, not 0
+
+#### Scenario: Tokenizer without a padding token
+
+- **WHEN** a model's `tokenizer.json` has neither a padding section nor a `<pad>` token
+- **THEN** the model does not load and the worker reports why
+
+#### Scenario: Neighbours do not change a vector
+
+- **WHEN** `ein Hund` is sent alone, and then in one request with a long text
+- **THEN** both responses hold the same embedding for `ein Hund`
+
 ### Requirement: Face detection and face embeddings
 
 `POST /v1/faces` SHALL accept the same multipart shape with a `model` of task `face` and return, per image, its decoded size and every detected face with a box normalised to [0, 1], five landmarks, a detection score, a quality score in [0, 1] and an L2-normalised embedding computed from the landmark-aligned face. Faces below the catalog entry's score threshold or minimum size SHALL be omitted.
@@ -103,7 +122,7 @@ Requests to `/v1/info`, `/v1/models`, `/v1/image-embeddings`, `/v1/text-embeddin
 
 ### Requirement: Model catalog pins production metadata
 
-The worker SHALL ship `models.lock` with each model's key, task, dimension, thresholds, SPDX licence, and each file's pinned URL, size and SHA-256. Image-text rows SHALL include context length, resize/crop policy and RGB mean/std. Licences SHALL be MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause or MIT AND Apache-2.0; face composite licences record each component's distinct licence.
+The worker SHALL ship `models.lock` with each model's key, task, dimension, thresholds, SPDX licence, and each file's pinned URL, size and SHA-256. Image-text rows SHALL include context length, resize/crop policy and RGB mean/std, and MAY state that the text tower expects lowercase text or reads its padding tokens. Licences SHALL be MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause or MIT AND Apache-2.0; face composite licences record each component's distinct licence.
 
 #### Scenario: Catalog licence gate
 
