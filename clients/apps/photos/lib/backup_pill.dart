@@ -470,3 +470,39 @@ String backupSummaryWords(
   BackupPillKind.backedUp =>
     'Backed up ${whenWords(context, summary.at!, now)}',
 };
+
+/// How many items are not backed up yet, for the sign-out question: waiting and failed ones.
+/// Zero with no backup set up, and null when it cannot be told; it never guesses zero.
+Future<int?> readWaitingToBackUp({
+  required Directory durable,
+  required AccountScope scope,
+  required OpenBackupLedger openLedger,
+  required DateTime now,
+}) async {
+  try {
+    final enrollment = await resolveBackupEnrollment(
+      durable: durable,
+      scope: scope,
+      openLedger: openLedger,
+    );
+    if (enrollment is BackupNotEnrolled) return 0;
+    if (enrollment is! BackupEnrolled) return null;
+    final controller = PhotosBackupStatusController(
+      ledger: enrollment.ledger,
+      deviceId: enrollment.deviceId,
+      listLimit: 1,
+      now: () => now,
+      includeVideos: () => backupIncludesVideos(durable, scope),
+    );
+    try {
+      await controller.refresh();
+      final status = controller.status.value;
+      return status == null ? null : status.waitingCount + status.failedCount;
+    } finally {
+      controller.dispose();
+      await enrollment.ledger.close();
+    }
+  } on Object {
+    return null;
+  }
+}

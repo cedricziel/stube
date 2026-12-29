@@ -8,9 +8,9 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup_pill.dart' show BackupSummary;
-import 'device_word.dart';
 import 'photos_library_navigation.dart';
 import 'photos_settings_page.dart';
+import 'photos_sign_out.dart';
 
 /// A saved account that Settings offers to switch to.
 typedef SignedInAccountChoice = ({
@@ -48,6 +48,8 @@ class SignedInScreen extends StatefulWidget {
     this.backupSummary,
     this.backupRunning,
     this.backupChanges,
+    this.waitingToBackUp,
+    this.sharedStillAdding,
     this.importsOffered,
     this.onImports,
     this.aboveNavigation,
@@ -131,6 +133,12 @@ class SignedInScreen extends StatefulWidget {
 
   /// Changes when a run started or ended.
   final Listenable? backupChanges;
+
+  /// How many items wait to be backed up, for the sign-out question; null when it cannot say.
+  final Future<int?> Function(AccountSession session)? waitingToBackUp;
+
+  /// Whether shared items are still being added; null when it cannot say.
+  final Future<bool?> Function(AccountSession session)? sharedStillAdding;
 
   /// Whether [session] has imports to show; null, or a listenable that is false, offers none.
   final ValueListenable<bool>? Function(AccountSession session)? importsOffered;
@@ -518,48 +526,18 @@ class _SignedInScreenState extends State<SignedInScreen> {
     // Over Settings, only from that very page.
     if (!identical(_settingsRoute, settings)) return;
     final navigator = Navigator.of(context, rootNavigator: true);
+    // Read while the question is up: it starts with what is true either way.
+    final waiting = widget.waitingToBackUp?.call(capturedSession);
+    final sharing = widget.sharedStillAdding?.call(capturedSession);
     late final DialogRoute<bool> route;
     route = DialogRoute<bool>(
       context: context,
-      builder: (_) => AlertDialog(
-        scrollable: true,
-        title: const Text('Sign out of Stube Photos?'),
-        content: Builder(
-          builder: (context) {
-            final tokens = Theme.of(context).extension<StubeTokens>();
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Stube Photos signs this ${deviceWord()} out and asks Stube '
-                  'to end its session, if Stube can be reached. It removes the '
-                  'sign-in and the copies kept for viewing from this '
-                  '${deviceWord()}. Your backup history stays, so signing in '
-                  'again won’t send the same photos and videos again.',
-                ),
-                SizedBox(height: tokens?.space3 ?? 0),
-                const Text(
-                  'Anything you shared to Stube Photos that is still being added '
-                  'stops. The originals stay where they are, and files already '
-                  'added stay in your library.',
-                ),
-              ],
-            );
-          },
-        ),
-        actions: [
-          TextButton(
-            onPressed: () =>
-                _completeSignOutConfirmation(route, navigator, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                _completeSignOutConfirmation(route, navigator, true),
-            child: const Text('Sign out'),
-          ),
-        ],
+      builder: (_) => StubeConfirmDialog(
+        title: 'Sign out of Stube Photos?',
+        body: PhotosSignOutWords(waiting: waiting, sharing: sharing),
+        confirmLabel: 'Sign out',
+        onCancel: () => _completeSignOutConfirmation(route, navigator, false),
+        onConfirm: () => _completeSignOutConfirmation(route, navigator, true),
       ),
       themes: InheritedTheme.capture(from: context, to: navigator.context),
       settings: const RouteSettings(name: 'photos.sign-out-confirmation'),

@@ -8,6 +8,7 @@ export 'src/account/sign_in_panel.dart';
 export 'src/account/sign_in_step.dart';
 export 'src/layout/stube_action_page.dart';
 export 'src/layout/stube_choice_sheet.dart';
+export 'src/layout/stube_confirm_dialog.dart';
 export 'src/layout/stube_count_badge.dart';
 export 'src/layout/stube_filter_field.dart';
 export 'src/layout/stube_item_menu.dart';

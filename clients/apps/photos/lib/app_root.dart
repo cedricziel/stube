@@ -60,6 +60,7 @@ import 'overdue_backup_notice.dart';
 import 'photos_backup_composition.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_page.dart';
+import 'photos_sign_out.dart';
 import 'sign_out_import_hook.dart';
 import 'sign_out_ledger.dart';
 import 'signed_in_screen.dart';
@@ -3763,6 +3764,35 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
+  Future<int?> _readWaitingToBackUp(AccountSession session) async {
+    final services = _services;
+    if (services == null || !_isActiveSession(session)) return null;
+    final record = session.record;
+    return readWaitingToBackUp(
+      durable: services.directories.durableFor(record.server, record.accountId),
+      scope: backupScopeFor(record.server, record.accountId),
+      openLedger:
+          widget.openPillLedger ??
+          widget.openBackupLedger ??
+          openExistingBackupLedger,
+      now: (widget.now ?? DateTime.now)(),
+    );
+  }
+
+  Future<bool?> _readSharedStillAdding(AccountSession session) async {
+    final services = _services;
+    if (services == null || !_isActiveSession(session)) return null;
+    final record = session.record;
+    return readSharedStillAdding(
+      file: importQueueFileFor(
+        services.directories.durableFor(record.server, record.accountId),
+      ),
+      scope: backupScopeFor(record.server, record.accountId),
+      open: widget.openImportQueue ?? openExistingImportQueue,
+      inbox: widget.shareImport?.inbox,
+    );
+  }
+
   Future<RestoreAttention?> _readRestoreAttention(
     AccountSession session,
   ) async {
@@ -4466,6 +4496,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           backupSummary: !_backupAllowed ? null : _readBackupSummary,
           backupRunning: _backupRunning,
           backupChanges: _openRunChanges,
+          waitingToBackUp: !_backupAllowed ? null : _readWaitingToBackUp,
+          sharedStillAdding: _readSharedStillAdding,
           importsOffered: (session) {
             _importsOf(session);
             return _importsOffer;
