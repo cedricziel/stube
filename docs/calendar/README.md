@@ -270,6 +270,9 @@ the start keeps the length. For whole days, select **All day** and choose the fi
 the last day. Times are in the time zone of your device: **Change time zone** picks
 another one, for example for a flight.
 
+In **Day**, **Work week** and **Week** you can also click or tap an empty hour: a new event of one
+hour opens there. With the keyboard, go to a day with the arrow keys and then choose **New event**.
+
 **Repeats** offers every day, week, month and year, or every few of them. A weekly event
 can have several days. It goes on forever unless **Stops** names a date or a number of
 times. **Place** and **Notes** are optional.

@@ -145,8 +145,8 @@ About 330 lines. The same calendar works on a phone in the browser and in Hub.
 
 About 150 lines. A person taps 15:00 on Thursday and types a title.
 
-- [ ] 14.1 Start with "opens the form at the hour that was chosen", in Day, Work week and Week, "ends at midnight after 23:00", "opens the hour after the missing one", "an event above the hour still opens itself" and "adds no tab stop and no name for empty hours". Pointer and touch only. The keyboard path is **New event** on the chosen day, with the test "New event starts on the chosen day in each view".
-- [ ] 14.2 Extend the guide by one sentence for touch and one for the keyboard.
+- [x] 14.1 Start with "opens the form at the hour that was chosen", in Day, Work week and Week, "ends at midnight after 23:00", "opens the hour after the missing one", "an event above the hour still opens itself" and "adds no tab stop and no name for empty hours". Pointer and touch only. The keyboard path is **New event** on the chosen day, with the test "New event starts on the chosen day in each view".
+- [x] 14.2 Extend the guide by one sentence for touch and one for the keyboard.
 
 ## 15. Show that it holds
 

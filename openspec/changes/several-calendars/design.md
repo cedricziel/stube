@@ -433,10 +433,13 @@ Day, Work week and Week are one component with one or more columns.
   first event of the days when that is earlier. A line marks the present time.
 
 **An empty hour.** A click or a tap on an empty place in the grid opens the form with that
-day and the full hour that was hit, one hour long, in Private. 23:00 ends at midnight. In the night when an hour is missing, that hour opens the next one,
-because the time does not exist. There is no dragging and no keyboard stop for each hour.
-With the keyboard **New event** starts on the chosen day, as it does today. The empty places
-have no role and no name, so a screen reader does not meet 24 silent targets for each day.
+day and the full hour that was hit, one hour long, in Private. 23:00 ends at midnight. In the
+night when an hour is missing, that hour opens the next one, because the time does not exist.
+The hour before it then ends an hour later by the clock, which is one hour long. A click that
+only closes a menu opens nothing, and neither does one while the events are not loaded.
+There is no dragging and no keyboard stop for each hour. With the keyboard **New event**
+starts on the chosen day, as it does today. The empty places have no role and no name, so a
+screen reader does not meet 24 silent targets for each day.
 
 **Keyboard and screen reader.** The column heads are one tab stop. Left and Right move by
 a day and Page Up and Page Down by the length of the view, as arrow keys do in the month.

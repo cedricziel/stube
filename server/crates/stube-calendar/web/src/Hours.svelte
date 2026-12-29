@@ -28,6 +28,7 @@
     enter,
     open,
     list,
+    add,
   }: {
     /** One day, or those of a week. */
     days: string[];
@@ -51,6 +52,8 @@
     open: (event: Occurrence) => void;
     /** Shows everything on a day as a list. */
     list: (day: string) => void;
+    /** Starts a new event at an hour. None for someone who can change no calendar. */
+    add: ((day: string, start: string) => void) | undefined;
   } = $props();
 
   /** Events beside each other, and lines above the hours, before the rest is counted. */
@@ -142,6 +145,30 @@
     scroller.querySelector<HTMLElement>('[data-day][tabindex="0"]')?.focus();
   }
 
+  /** What the press began on, or closed, is not an empty hour. */
+  let pressed = false;
+  function onpointerdown(event: PointerEvent) {
+    const [on] = event.composedPath();
+    const inside = scroller.getRootNode() as Document | ShadowRoot;
+    pressed =
+      on instanceof Element &&
+      on.matches("[data-hours]") &&
+      ![inside, document].some((root) =>
+        root.querySelector(
+          "[role=menu]:popover-open, [popover=auto]:popover-open",
+        ),
+      );
+  }
+
+  function addAt(event: MouseEvent, day: string) {
+    const column = event.currentTarget as HTMLElement;
+    if (!pressed || !events || event.target !== column) return;
+    const { top, height } = column.getBoundingClientRect();
+    const hit = Math.floor(((event.clientY - top) / height) * 24);
+    const start = String(Math.min(Math.max(hit, 0), 23)).padStart(2, "0");
+    add?.(day, `${start}:00`);
+  }
+
   onMount(() => {
     const move = () => (now = clockMinutes(Date.now(), zone));
     move();
@@ -176,6 +203,9 @@
     {#if where && height >= (days.length === 1 ? 50 : 120)}<span>{where.name}</span>{/if}
   </span>
 {/snippet}
+
+<!-- First of all listeners, so that a menu which this press closes is still open. -->
+<svelte:window onpointerdowncapture={onpointerdown} />
 
 <!-- The hours scroll with the arrow keys, also when no event is there to focus. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -264,7 +294,15 @@
             </div>
           {/if}
         </div>
-        <div class="day" data-hours={day}>
+        <!-- With the keyboard, New event starts on the chosen day. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <div
+          class="day"
+          data-hours={day}
+          onclick={(event) => {
+            addAt(event, day);
+          }}
+        >
           {#each hours.blocks as { event, top, height, lane, lanes, before, after } (keyOf(event))}
             <div
               role="listitem"

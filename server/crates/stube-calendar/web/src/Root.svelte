@@ -588,15 +588,16 @@
   let inList = $state<{ ask: (item: Element, at: Point) => boolean }>();
   const askMenu = (item: Element, at: Point) => menus?.ask(item, at) ?? false;
   const askListed = (item: Element, at: Point) => inList?.ask(item, at) ?? false;
+  function addOn(day: string, start?: string) {
+    selected = day;
+    openForm({ start });
+  }
   const menuProps = $derived({
     ctx,
     places: places ?? [],
     events,
     calendar: steps,
-    add: (day: string, start?: string) => {
-      selected = day;
-      openForm({ start });
-    },
+    add: addOn,
     open: (event: Occurrence, whole: boolean) => void open(event, whole),
     read: look,
     done: acted,
@@ -1003,6 +1004,7 @@
             enter={(day: string) => void enter(day)}
             open={pick}
             list={(day: string) => (listing = day)}
+            add={writable ? addOn : undefined}
           />
         {:else}
           <div class="view" aria-busy={!events}>
