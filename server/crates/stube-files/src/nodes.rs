@@ -953,6 +953,7 @@ async fn patch_route(
 #[must_use]
 pub fn routes() -> Vec<RouteSpec> {
     let op = |id: &str| OperationBuilder::new().operation_id(Some(id)).tag("files");
+    let schema = |name: &str| Content::new(Some(RefOr::Ref(Ref::from_schema_name(name))));
     vec![
         RouteSpec::new(
             1,
@@ -977,6 +978,19 @@ pub fn routes() -> Vec<RouteSpec> {
                      a folder listing. An ID the caller may not view is in \
                      `not_found`, like one that does not exist.",
                 ))
+                .request_body(Some(
+                    RequestBody::builder()
+                        .required(Some(Required::True))
+                        .content("application/json", schema("FilesNodeIds"))
+                        .build(),
+                ))
+                .response(
+                    "200",
+                    ApiResponse::builder()
+                        .description("The visible ones, and the IDs of the others")
+                        .content("application/json", schema("FilesNodesFound"))
+                        .build(),
+                )
                 .build(),
         ),
         RouteSpec::new(
@@ -1038,7 +1052,7 @@ fn exists_operation() -> Operation {
         .build()
 }
 
-/// The schemas [`exists_operation`] references.
+/// The schemas that `batchStatNodes` and [`exists_operation`] reference.
 fn exists_components() -> Components {
     let ids = serde_json::json!({ "type": "array", "items": { "type": "string" } });
     let value = serde_json::json!({
@@ -1048,6 +1062,15 @@ fn exists_components() -> Components {
                 "required": ["ids"],
                 "additionalProperties": false,
                 "properties": { "ids": ids }
+            },
+            "FilesNodesFound": {
+                "type": "object",
+                "required": ["items", "not_found"],
+                "properties": {
+                    "items": { "type": "array",
+                               "items": { "$ref": "#/components/schemas/FilesNode" } },
+                    "not_found": ids
+                }
             },
             "FilesNodesExist": {
                 "type": "object",
@@ -1127,7 +1150,8 @@ fn patch_components() -> Components {
                     "content_version": { "type": "integer", "format": "int64" },
                     "origin": { "type": "string" },
                     "blake3": { "type": "string" },
-                    "available": { "type": "boolean" }
+                    "available": { "type": "boolean" },
+                    "paperwork": { "$ref": "#/components/schemas/Paperwork" }
                 }
             },
             "FilesPatchNode": {

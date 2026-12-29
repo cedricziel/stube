@@ -90,6 +90,7 @@
   import MoveDialog from "./MoveDialog.svelte";
   import ReadScans from "./ReadScans.svelte";
   import NameDialog from "./NameDialog.svelte";
+  import type { PaperworkFile } from "./paperwork-list.ts";
   import PlaceList from "./PlaceList.svelte";
   import {
     type Entry,
@@ -366,6 +367,9 @@
     acting = null;
     sheetOpen = false;
     if (at.kind === "search") return;
+    // Its year and words are in the address; the page that is there follows them.
+    if (at.kind === "place" && at.place.key === "paperwork" && untrack(() => view.kind === "place" && view.key === "paperwork"))
+      return;
     const leave = new AbortController();
     const { signal } = leave;
     const stop = (): void => {
@@ -584,8 +588,11 @@
   }
 
   function showHit(row: Row): void {
-    shownHit = row.id;
-    if (row.parent) go(row.parent);
+    showIn(row.id, row.parent);
+  }
+  function showIn(id: string, folder: string | null | undefined): void {
+    shownHit = id;
+    if (folder) go(folder);
     else ctx.navigate("/shared");
   }
 
@@ -656,6 +663,7 @@
       folder: space.root,
     })),
     placeLink({ key: "shared" }),
+    placeLink({ key: "paperwork" }),
     ...(trashSpace ? [placeLink({ key: "trash", space: trashSpace })] : []),
     ...(admin ? [placeLink({ key: "mounts" })] : []),
   ]);
@@ -1734,8 +1742,8 @@
         ]
       : []),
   ]);
-  /** The Mounts page is no listing, so it has no list or grid view. */
-  const onMounts = $derived(view.kind === "place" && view.key === "mounts");
+  /** Pages of their own are no listing, so they have no list or grid view. */
+  const onPage = $derived(view.kind === "place" && (view.key === "mounts" || view.key === "paperwork"));
   const moreItems = $derived<MenuItem[]>([
     ...(alone ? places : []).map((place) => ({
       id: `place-${place.key}`,
@@ -1746,7 +1754,7 @@
       },
     })),
     { id: "search", label: "Search files", icon: "search", onselect: openSearch },
-    ...(onMounts
+    ...(onPage
       ? []
       : [
           {
@@ -1933,7 +1941,7 @@
           </Button>
         {/if}
         <Toolbar label="View">
-          {#if !onMounts}
+          {#if !onPage}
             <span class="switch">
               {#each ["list", "grid"] as const as choice (choice)}
                 <IconButton
@@ -2032,6 +2040,24 @@
               {labelOf}
               showHidden={settings.show_hidden}
               onopen={go}
+            />
+          {:catch error}
+            <ProblemView problem={toProblem(error)} onretry={retry} />
+          {/await}
+        {:else if view.key === "paperwork"}
+          {#await import("./PaperworkList.svelte")}
+            <div class="center"><Spinner label="Loading" /></div>
+          {:then { default: PaperworkList }}
+            <PaperworkList
+              {ctx}
+              {formats}
+              query={route.query}
+              onopen={(file: PaperworkFile) => {
+                openObject(file.id, file.name, file.media_type ?? null);
+              }}
+              onfolder={(file: PaperworkFile) => {
+                showIn(file.id, file.parent);
+              }}
             />
           {:catch error}
             <ProblemView problem={toProblem(error)} onretry={retry} />

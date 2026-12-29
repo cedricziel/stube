@@ -4048,6 +4048,7 @@ class FilesNode {
     this.modifiedBy,
     required this.name,
     required this.origin,
+    this.paperwork,
     this.parent,
     this.size,
     required this.space,
@@ -4069,6 +4070,9 @@ class FilesNode {
         : json['modified_by'] as String,
     name: json['name'] as String,
     origin: json['origin'] as String,
+    paperwork: json['paperwork'] == null
+        ? null
+        : Paperwork.fromJson(json['paperwork'] as Map<String, dynamic>),
     parent: json['parent'] == null ? null : json['parent'] as String,
     size: json['size'] == null ? null : json['size'] as int,
     space: json['space'] as String,
@@ -4087,6 +4091,7 @@ class FilesNode {
   final String? modifiedBy;
   final String name;
   final String origin;
+  final Paperwork? paperwork;
   final String? parent;
   final int? size;
   final String space;
@@ -4104,6 +4109,7 @@ class FilesNode {
     if (modifiedBy != null) 'modified_by': modifiedBy!,
     'name': name,
     'origin': origin,
+    if (paperwork != null) 'paperwork': paperwork!.toJson(),
     if (parent != null) 'parent': parent!,
     if (size != null) 'size': size!,
     'space': space,
@@ -4143,6 +4149,27 @@ class FilesNodesExist {
   };
 }
 
+class FilesNodesFound {
+  const FilesNodesFound({required this.items, required this.notFound});
+
+  factory FilesNodesFound.fromJson(Map<String, dynamic> json) =>
+      FilesNodesFound(
+        items: (json['items'] as List<dynamic>)
+            .map((item) => FilesNode.fromJson(item as Map<String, dynamic>))
+            .toList(),
+        notFound: (json['not_found'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+      );
+
+  final List<FilesNode> items;
+  final List<String> notFound;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'not_found': notFound.map((item) => item).toList(),
+  };
+}
+
 class FilesPatchNode {
   const FilesPatchNode({this.name, this.onConflict, this.parent});
 
@@ -4177,6 +4204,7 @@ class FilesPlacedChild {
     this.modifiedBy,
     required this.name,
     required this.origin,
+    this.paperwork,
     this.parent,
     this.size,
     required this.space,
@@ -4202,6 +4230,9 @@ class FilesPlacedChild {
         : json['modified_by'] as String,
     name: json['name'] as String,
     origin: json['origin'] as String,
+    paperwork: json['paperwork'] == null
+        ? null
+        : Paperwork.fromJson(json['paperwork'] as Map<String, dynamic>),
     parent: json['parent'] == null ? null : json['parent'] as String,
     size: json['size'] == null ? null : json['size'] as int,
     space: json['space'] as String,
@@ -4226,6 +4257,7 @@ class FilesPlacedChild {
   final String? modifiedBy;
   final String name;
   final String origin;
+  final Paperwork? paperwork;
   final String? parent;
   final int? size;
   final String space;
@@ -4245,6 +4277,7 @@ class FilesPlacedChild {
     if (modifiedBy != null) 'modified_by': modifiedBy!,
     'name': name,
     'origin': origin,
+    if (paperwork != null) 'paperwork': paperwork!.toJson(),
     if (parent != null) 'parent': parent!,
     if (size != null) 'size': size!,
     'space': space,

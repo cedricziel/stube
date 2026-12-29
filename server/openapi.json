@@ -4040,6 +4040,9 @@
           "origin": {
             "type": "string"
           },
+          "paperwork": {
+            "$ref": "#/components/schemas/Paperwork"
+          },
           "parent": {
             "type": "string"
           },
@@ -4103,6 +4106,27 @@
         "required": [
           "exists",
           "gone"
+        ],
+        "type": "object"
+      },
+      "FilesNodesFound": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FilesNode"
+            },
+            "type": "array"
+          },
+          "not_found": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "not_found"
         ],
         "type": "object"
       },
@@ -15190,7 +15214,27 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FilesNodeIds"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilesNodesFound"
+                }
+              }
+            },
+            "description": "The visible ones, and the IDs of the others"
+          },
           "401": {
             "content": {
               "application/problem+json": {
