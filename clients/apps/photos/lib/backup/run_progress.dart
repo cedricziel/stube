@@ -103,9 +103,10 @@ final class RunProgress {
       itemsTotal != null &&
       itemsActive == 0 &&
       itemsWaiting > 0 &&
-      // An item can be over without being done, skipped or failed.
-      (itemsLeft ?? itemsFound - itemsDone - itemsSkipped - itemsFailed) ==
-          itemsWaiting;
+      // A waiting item can have had its turn (left for a later run), and an item can be over
+      // without being done, skipped or failed: either count may be the one that says it.
+      (itemsFound - itemsDone - itemsSkipped - itemsFailed == itemsWaiting ||
+          itemsLeft == itemsWaiting);
 
   /// Items made done, by sending them or by linking content the server held.
   final int itemsDone;
