@@ -81,14 +81,37 @@ export function kindOf(node: FileNode): string {
   return "File";
 }
 
-export function iconOf(node: FileNode): IconName {
+const ARCHIVES = new Set([
+  "application/gzip",
+  "application/vnd.rar",
+  "application/x-7z-compressed",
+  "application/x-bzip2",
+  "application/x-gzip",
+  "application/x-rar-compressed",
+  "application/x-tar",
+  "application/x-xz",
+  "application/zip",
+  "application/zstd",
+]);
+
+/** The icon of a file's type; the server's `icon_for` gives other modules the same one. */
+export function iconOf(node: {
+  readonly kind: FileNode["kind"];
+  readonly media_type: string | null;
+}): IconName {
   if (node.kind === "folder") return "folder";
   const type = node.media_type ?? "";
   if (type.startsWith("image/")) return "photos";
   if (type.startsWith("audio/")) return "music";
   if (type.startsWith("video/")) return "video";
-  if (type.startsWith("text/") || type === "application/pdf")
+  if (type === "application/pdf") return "file-pdf";
+  if (
+    type.startsWith("text/") ||
+    type === "application/json" ||
+    type === "application/xml"
+  )
     return "file-text";
+  if (ARCHIVES.has(type)) return "archive";
   return "file";
 }
 

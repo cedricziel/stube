@@ -14,9 +14,10 @@ mod net;
 mod parity;
 
 use parity::{
-    Fixture, SearchNotes, create_item, item_id, project, route_extra_scopes, tool_names, tools,
+    Fixture, Reply, SearchNotes, create_item, item_id, project, route_extra_scopes, tool_names,
+    tools,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use stube_sdk::time::OffsetDateTime;
 
 /// Every tool the parity cases drive.
@@ -24,6 +25,7 @@ const CASES: &[&str] = &[
     "demo_get",
     "core_backup_status", // system_backup::backup_health_matches_across_first_party_sessions
     "core_whoami",
+    "core_set_language",
     "core_list_households",
     "core_list_household_members",
     "core_resolve",
@@ -156,6 +158,122 @@ async fn whoami_matches_rest() {
     rest.as_object_mut().unwrap().remove("kind");
     mcp.as_object_mut().unwrap().remove("kind");
     assert_eq!(mcp, rest, "the tool and the route disagree");
+    f.stop().await;
+}
+
+/// `PATCH /me` with `language`, on the account as `token` reads it now.
+fn patch_language(f: &Fixture, token: &str, language: &Value, key: &str) -> Reply {
+    let tag = f.rest(token, "GET", "/api/v1/me", None).headers["etag"].clone();
+    patch_language_at(f, token, language, key, tag)
+}
+
+fn patch_language_at(f: &Fixture, token: &str, language: &Value, key: &str, tag: String) -> Reply {
+    let headers = [
+        ("Content-Type", "application/json".to_owned()),
+        ("If-Match", tag),
+        ("Idempotency-Key", format!("\"{key}\"")),
+    ];
+    let body = json!({ "language": language }).to_string();
+    f.rest_with_headers(token, "PATCH", "/api/v1/me", &headers, Some(&body))
+}
+
+fn language_of(f: &Fixture, token: &str) -> Value {
+    f.rest(token, "GET", "/api/v1/me", None).body["language"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn language_parity() {
+    let f = fixture().await;
+    let scopes = "core:read core:write";
+    let other = f.new_member().await;
+    let user = f.token("user", scopes, "/api", f.home);
+    let other_user = f.token_for(other, "user", scopes, "/api");
+    let agent = f.token("agent", scopes, "/mcp", f.home);
+
+    let rest = patch_language(&f, &other_user, &json!("de-x-formal"), "formal");
+    let mcp = f.mcp_call(
+        &agent,
+        "core_set_language",
+        &json!({"language": "de-x-formal"}),
+    );
+
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(rest.body["language"], "de-x-formal");
+    assert_eq!(mcp.structured(), &json!({"language": "de-x-formal"}));
+    for token in [&user, &other_user] {
+        assert_eq!(language_of(&f, token), "de-x-formal");
+    }
+    let whoami = f.mcp_call(&agent, "core_whoami", &json!({}));
+    assert_eq!(whoami.structured()["language"], "de-x-formal");
+
+    let rest = patch_language(&f, &user, &json!("xx"), "unknown");
+    let mcp = f.mcp_call(&agent, "core_set_language", &json!({"language": "xx"}));
+    for problem in [&rest.body, mcp.tool_problem()] {
+        assert_eq!(problem["type"], "urn:stube:problem:validation");
+        assert_eq!(problem["status"], 400);
+        assert_eq!(problem["errors"][0]["pointer"], "/language");
+    }
+    assert_eq!(language_of(&f, &user), "de-x-formal");
+
+    let device = f.mcp_call(&agent, "core_set_language", &json!({"language": null}));
+    assert_eq!(device.structured(), &json!({"language": null}));
+    assert_eq!(language_of(&f, &user), json!(null));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn retried_language_change_applies_once() {
+    let f = fixture().await;
+    let user = f.token("user", "core:read core:write", "/api", f.home);
+    let tag = f.rest(&user, "GET", "/api/v1/me", None).headers["etag"].clone();
+    let send = || patch_language_at(&f, &user, &json!("de"), "once", tag.clone());
+
+    let (first, retried) = (send(), send());
+
+    assert_eq!(first.status, 200, "{}", first.text);
+    assert_eq!(retried.status, 200, "{}", retried.text);
+    assert_eq!(retried.body, first.body);
+    let now = f.rest(&user, "GET", "/api/v1/me", None);
+    assert_eq!(now.headers["etag"], first.headers["etag"]);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_account_sets_no_language() {
+    let f = fixture().await;
+    let scopes = "core:read core:write";
+    let service = f.new_member().await;
+    f.approve_account(service).await;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    stube_sdk::db::sqlx::query("UPDATE core.accounts SET kind = 'service' WHERE id = $1")
+        .bind(service)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let service_user = f.token_for(service, "user", scopes, "/api");
+    let service_agent = f.token_for(service, "agent", scopes, "/mcp");
+    let reader = f.token("user", "core:read", "/api", f.home);
+    let reading_agent = f.token("agent", "core:read", "/mcp", f.home);
+    let german = json!({"language": "de"});
+
+    let by_service = f.mcp_call(&service_agent, "core_set_language", &german);
+    let refused = [
+        patch_language(&f, &service_user, &json!("de"), "service"),
+        patch_language(&f, &reader, &json!("de"), "reader"),
+        f.mcp_call(&reading_agent, "core_set_language", &german),
+    ];
+
+    assert_eq!(
+        by_service.tool_problem()["type"],
+        "urn:stube:problem:forbidden"
+    );
+    for reply in &refused {
+        assert_eq!(reply.problem(), "urn:stube:problem:forbidden");
+    }
+    for token in [&service_user, &reader] {
+        assert_eq!(language_of(&f, token), json!(null));
+    }
     f.stop().await;
 }
 
@@ -422,7 +540,7 @@ async fn core_activity_matches_rest() {
 }
 
 /// The actor of the newest activity, over REST and over MCP.
-fn activity_actors(f: &Fixture) -> [serde_json::Value; 2] {
+fn activity_actors(f: &Fixture) -> [Value; 2] {
     let rest = f.rest(&user(f), "GET", "/api/v1/activity", None);
     let mcp = f.mcp_call(&agent(f), "core_activity", &json!({}));
     assert_eq!(rest.status, 200, "{}", rest.text);

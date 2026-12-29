@@ -54,9 +54,6 @@ pub const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; 
                        img-src 'self' data:; connect-src 'self'; form-action 'self'; \
                        frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
 
-/// The one generic message for every failed sign-in.
-const FAILED: &str = "Those details did not sign you in. Check them and try again.";
-
 /// The tokens, their typeface and the pages' own rules. The typeface's files are served
 /// beside it, so its addresses lose the `../` they have in the token package.
 static STYLESHEET: LazyLock<String> = LazyLock::new(|| {
@@ -583,6 +580,7 @@ async fn session_gate(State(pages): State<Pages>, request: Request, next: Next) 
 #[derive(Template)]
 #[template(path = "login.html")]
 struct LoginPage {
+    t: &'static Texts,
     message: Option<String>,
     passkeys: bool,
     providers: Vec<federation::ProviderLink>,
@@ -593,6 +591,7 @@ struct LoginPage {
 #[derive(Template)]
 #[template(path = "login_password.html")]
 struct PasswordPage {
+    t: &'static Texts,
     passkeys_available: bool,
     message: Option<String>,
     username: String,
@@ -603,6 +602,7 @@ struct PasswordPage {
 #[derive(Template)]
 #[template(path = "login_recovery.html")]
 struct RecoveryPage {
+    t: &'static Texts,
     message: Option<String>,
     login_link: String,
     next: String,
@@ -716,6 +716,7 @@ async fn login_page_with(
 ) -> Response {
     render(
         &LoginPage {
+            t: texts::current(),
             message: message.map(str::to_owned),
             passkeys: pages.0.passkeys.available(),
             providers: federation::provider_links(pages, &next).await,
@@ -744,6 +745,7 @@ async fn password_page(
         .to_owned();
     render(
         &PasswordPage {
+            t: texts::current(),
             passkeys_available: pages.0.passkeys.available(),
             message: None,
             username: query.username.chars().take(256).collect(),
@@ -761,6 +763,7 @@ async fn recovery_page(query: Result<Query<NextQuery>, QueryRejection>) -> Respo
 fn recovery_page_with(message: Option<&str>, next: String, status: StatusCode) -> Response {
     render(
         &RecoveryPage {
+            t: texts::current(),
             message: message.map(str::to_owned),
             login_link: login_link(&next),
             next,
@@ -828,8 +831,9 @@ async fn password_sign_in(State(pages): State<Pages>, request: Request) -> Respo
     let Ok(Form(form)) = Form::<PasswordForm>::from_request(request, &()).await else {
         return render(
             &PasswordPage {
+                t: texts::current(),
                 passkeys_available: pages.0.passkeys.available(),
-                message: Some(FAILED.into()),
+                message: Some(texts::current().sign_in.failed.into()),
                 username: String::new(),
                 next: String::new(),
                 login_link: login_link(""),
@@ -857,8 +861,9 @@ async fn password_sign_in(State(pages): State<Pages>, request: Request) -> Respo
         }
         Err(LoginError::Failed) => render(
             &PasswordPage {
+                t: texts::current(),
                 passkeys_available: pages.0.passkeys.available(),
-                message: Some(FAILED.into()),
+                message: Some(texts::current().sign_in.failed.into()),
                 username: String::new(),
                 next: authorize::valid_next(&form.next)
                     .unwrap_or_default()
@@ -889,7 +894,11 @@ async fn recovery_sign_in(State(pages): State<Pages>, request: Request) -> Respo
     };
     let headers = request.headers().clone();
     let Ok(Form(form)) = Form::<RecoveryForm>::from_request(request, &()).await else {
-        return recovery_page_with(Some(FAILED), String::new(), StatusCode::BAD_REQUEST);
+        return recovery_page_with(
+            Some(texts::current().sign_in.failed),
+            String::new(),
+            StatusCode::BAD_REQUEST,
+        );
     };
     let next = authorize::valid_next(&form.next).unwrap_or_default();
     match pages.0.login.recovery(&form.username, &form.code, ip).await {
@@ -909,9 +918,11 @@ async fn recovery_sign_in(State(pages): State<Pages>, request: Request) -> Respo
             }
             response
         }
-        Err(LoginError::Failed) => {
-            recovery_page_with(Some(FAILED), next.to_owned(), StatusCode::UNAUTHORIZED)
-        }
+        Err(LoginError::Failed) => recovery_page_with(
+            Some(texts::current().sign_in.failed),
+            next.to_owned(),
+            StatusCode::UNAUTHORIZED,
+        ),
         Err(LoginError::RateLimited(limited)) => rate_limited(&limited),
         Err(error) => {
             tracing::error!(%error, "recovery sign-in failed");
@@ -945,17 +956,14 @@ fn json_unavailable(error: &dyn std::fmt::Display) -> Response {
     tracing::error!(%error, "passkey sign-in failed");
     json_error(
         StatusCode::SERVICE_UNAVAILABLE,
-        "Passkey sign-in is unavailable.",
+        texts::current().sign_in.passkey_unavailable,
     )
 }
 
 /// The answer of passkey endpoints when `public_url` cannot be a relying
 /// party: expected, so neither counted nor logged.
 fn passkeys_off() -> Response {
-    json_error(
-        StatusCode::NOT_FOUND,
-        "Passkeys are not available at this server address.",
-    )
+    json_error(StatusCode::NOT_FOUND, texts::current().sign_in.passkey_off)
 }
 
 async fn passkey_start(State(pages): State<Pages>, request: Request) -> Response {
@@ -965,7 +973,7 @@ async fn passkey_start(State(pages): State<Pages>, request: Request) -> Response
     let Some(ip) = pages.request_ip(&request) else {
         return json_error(
             StatusCode::SERVICE_UNAVAILABLE,
-            "Passkey sign-in is unavailable.",
+            texts::current().sign_in.passkey_unavailable,
         );
     };
     match pages.0.login.passkey_start(ip).await {
@@ -993,12 +1001,15 @@ async fn passkey_finish(State(pages): State<Pages>, request: Request) -> Respons
     let Some(ip) = pages.request_ip(&request) else {
         return json_error(
             StatusCode::SERVICE_UNAVAILABLE,
-            "Passkey sign-in is unavailable.",
+            texts::current().sign_in.passkey_unavailable,
         );
     };
     let headers = request.headers().clone();
     let Ok(Json(finish)) = Json::<PasskeyFinish>::from_request(request, &()).await else {
-        return json_error(StatusCode::BAD_REQUEST, "That passkey did not sign you in.");
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            texts::current().sign_in.passkey_failed,
+        );
     };
     let attempt = match pages.0.login.passkey_attempt(ip).await {
         Ok(attempt) => attempt,
@@ -1015,7 +1026,7 @@ async fn passkey_finish(State(pages): State<Pages>, request: Request) -> Respons
         Err(PasskeyError::LoginFailed) => {
             return json_error(
                 StatusCode::UNAUTHORIZED,
-                "That passkey did not sign you in.",
+                texts::current().sign_in.passkey_failed,
             );
         }
         Err(error) => return json_unavailable(&error),
@@ -1039,7 +1050,7 @@ async fn passkey_finish(State(pages): State<Pages>, request: Request) -> Respons
             .into_response(),
         None => json_error(
             StatusCode::SERVICE_UNAVAILABLE,
-            "Passkey sign-in is unavailable.",
+            texts::current().sign_in.passkey_unavailable,
         ),
     }
 }
@@ -1246,6 +1257,8 @@ async fn upgrade_if_restricted(pages: &Pages, session: &Session, amr: &[Amr]) ->
 
 const SECURITY: &str = "/account/security";
 const RECOVERY_OFFER: &str = "/account/security/recovery-codes/offer";
+/// Stube itself, where somebody goes who has nothing left to set up.
+const DESKTOP: &str = "/";
 
 /// Where a person goes after adding a sign-in method. One who had to add it, and has no
 /// recovery code left, is offered to save some first.
@@ -1283,7 +1296,7 @@ async fn recovery_offer(State(pages): State<Pages>, headers: HeaderMap) -> Respo
         Ok(session) => session,
         Err(refused) => return refused,
     };
-    let next = resume::recall(&headers).unwrap_or_else(|| SECURITY.into());
+    let next = resume::recall(&headers).unwrap_or_else(|| DESKTOP.into());
     if session.restricted {
         return Redirect::to(SECURITY).into_response();
     }
@@ -1644,10 +1657,19 @@ async fn password_set(
     .await
 }
 
+#[derive(Deserialize)]
+struct RecoveryCodesForm {
+    #[serde(default)]
+    csrf: String,
+    /// Whether the offer after a first sign-in method sent it, not the security page.
+    #[serde(default)]
+    offered: bool,
+}
+
 async fn recovery_codes(
     State(pages): State<Pages>,
     headers: HeaderMap,
-    Form(form): Form<CsrfForm>,
+    Form(form): Form<RecoveryCodesForm>,
 ) -> Response {
     let session = match change_session(
         &pages,
@@ -1678,7 +1700,8 @@ async fn recovery_codes(
                 .collect();
             // Codes hold only letters, digits and hyphens.
             let download = format!("data:text/plain;charset=utf-8,{}", codes.join("%0A"));
-            let next = resume::recall(&headers).unwrap_or_else(|| SECURITY.into());
+            let after = if form.offered { DESKTOP } else { SECURITY };
+            let next = resume::recall(&headers).unwrap_or_else(|| after.into());
             let page = RecoveryCodesPage {
                 t: texts::current(),
                 codes,
@@ -1775,14 +1798,13 @@ async fn setup_page(State(pages): State<Pages>, request: Request) -> Response {
 
 #[derive(Template)]
 #[template(path = "recover.html")]
-struct RecoverPage;
+struct RecoverPage {
+    t: &'static Texts,
+}
 
 fn link_gone() -> Response {
-    message(
-        StatusCode::NOT_FOUND,
-        "This link does not work",
-        "It was used already, is older than an hour, was replaced by a newer one or was revoked.",
-    )
+    let t = texts::current();
+    message_in(t, StatusCode::NOT_FOUND, t.sign_in.link_gone)
 }
 
 /// `GET /recover/{token}`: changes nothing, so a link preview does not use the link up.
@@ -1794,7 +1816,12 @@ async fn recover_page(State(pages): State<Pages>, Path(token): Path<RecoverPath>
         .check_recovery_link(&token.token, now)
         .await
     {
-        Ok(true) => render(&RecoverPage, StatusCode::OK),
+        Ok(true) => render(
+            &RecoverPage {
+                t: texts::current(),
+            },
+            StatusCode::OK,
+        ),
         Ok(false) => link_gone(),
         Err(error) => {
             tracing::error!(%error, "could not check a recovery link");
@@ -1918,17 +1945,14 @@ async fn setup_submit(State(pages): State<Pages>, request: Request) -> Response 
 }
 
 async fn page_not_found() -> Response {
-    message(
+    message_in(
+        texts::current(),
         StatusCode::NOT_FOUND,
-        "Page not found",
-        "There is nothing at this address.",
+        texts::current().common.not_found,
     )
 }
 
 async fn method_not_allowed() -> Response {
-    message(
-        StatusCode::METHOD_NOT_ALLOWED,
-        "Not allowed",
-        "This page cannot be used that way.",
-    )
+    let t = texts::current();
+    message_in(t, StatusCode::METHOD_NOT_ALLOWED, t.common.not_allowed)
 }

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
@@ -60,6 +61,7 @@ void main() {
     SaveDialog? dialog,
     List<String> skipped = const [],
     int removeStatus = 200,
+    VoidCallback? onBack,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -198,7 +200,7 @@ void main() {
             onAuthenticationFailure: (_) async {},
             retryDeadline: (_) => null,
             onRetryAfter: (_, _) {},
-            onBack: () {},
+            onBack: onBack ?? () {},
           ),
         ),
       ),
@@ -284,6 +286,143 @@ void main() {
 
     expect(find.text('1 selected'), findsOneWidget);
     semantics.dispose();
+  });
+
+  group('the menu of a photo', () {
+    Future<void> rightClick(WidgetTester tester, int number) async {
+      await tester.tap(tile(number), buttons: kSecondaryButton);
+      await settle(tester);
+    }
+
+    List<String> offered(WidgetTester tester) => [
+      for (final item in tester.widgetList<PopupMenuItem<VoidCallback>>(
+        find.byType(PopupMenuItem<VoidCallback>),
+      ))
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: find.byWidget(item),
+                matching: find.byType(Text),
+              ),
+            )
+            .data!,
+    ];
+    Finder entry(String label) =>
+        find.widgetWithText(PopupMenuItem<VoidCallback>, label);
+
+    testWidgets('offers the actions of the bar for that photo', (tester) async {
+      await open(tester, dialog: _Picker());
+
+      await rightClick(tester, 2);
+
+      expect(offered(tester), [
+        'Open',
+        'Select',
+        'Share',
+        'Add to album',
+        'Remove from album',
+      ]);
+      await tap(tester, entry('Select'));
+      expect(find.text('1 selected'), findsOneWidget);
+    });
+
+    testWidgets('opens by keyboard on the photo that has the focus', (
+      tester,
+    ) async {
+      await open(tester, size: const Size(1200, 800));
+      Focus.of(
+        tester.element(
+          find.descendant(of: tile(1), matching: find.byType(Stack)).first,
+        ),
+      ).requestFocus();
+      await tester.pump();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+      await settle(tester);
+      expect(entry('Select'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+
+      expect(entry('Select'), findsNothing);
+      expect(tile(1), findsOneWidget);
+    });
+
+    testWidgets('of a chosen photo acts on all chosen ones', (tester) async {
+      final posts = await open(tester, dialog: _Picker());
+      await select(tester, [1, 2]);
+
+      await rightClick(tester, 1);
+      expect(offered(tester), [
+        'Share',
+        'Add to album',
+        'Save ZIP to Files',
+        'Remove from album',
+      ]);
+      await tap(tester, entry('Remove from album'));
+      await tap(tester, find.widgetWithText(TextButton, 'Remove'));
+
+      expect(posts.single.$2, ['${_asset}1', '${_asset}2']);
+    });
+
+    testWidgets('of another photo takes out that one and keeps the choice', (
+      tester,
+    ) async {
+      final posts = await open(tester);
+      await select(tester, [1, 2]);
+
+      await rightClick(tester, 3);
+      await tap(tester, entry('Remove from album'));
+      expect(
+        find.text('Remove 1 photo from “Summer”? It stays in your library.'),
+        findsOneWidget,
+      );
+      await tap(tester, find.widgetWithText(TextButton, 'Remove'));
+
+      expect(posts.single.$2, ['${_asset}3']);
+      expect(find.text('2 selected'), findsOneWidget);
+    });
+
+    testWidgets('keeps the choice when the question is answered with no', (
+      tester,
+    ) async {
+      final posts = await open(tester);
+      await select(tester, [1, 2]);
+      await rightClick(tester, 3);
+      await tap(tester, entry('Remove from album'));
+
+      await tap(tester, find.text('Cancel'));
+
+      expect(posts, isEmpty);
+      expect(find.text('2 selected'), findsOneWidget);
+    });
+
+    testWidgets('Escape answers the question and not the album', (
+      tester,
+    ) async {
+      var left = false;
+      await open(tester, onBack: () => left = true);
+      await rightClick(tester, 3);
+      await tap(tester, entry('Remove from album'));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+
+      expect(find.textContaining('Remove 1 photo'), findsNothing);
+      expect(left, isFalse);
+    });
+
+    testWidgets('offers a person who may only look no change', (tester) async {
+      await open(
+        tester,
+        role: 'viewer',
+        addedBy: [_robin, _robin],
+        dialog: _Picker(),
+      );
+
+      await rightClick(tester, 1);
+
+      expect(offered(tester), ['Open', 'Select']);
+    });
   });
 
   testWidgets('Escape ends the selection and keeps the album open', (

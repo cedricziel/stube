@@ -27,6 +27,18 @@ import 'photos_share_several_panel.dart';
 import 'photos_video_page.dart';
 import 'shared_album_leave.dart';
 
+/// What an album's page does as soon as its contents are there, asked for from the album's menu.
+enum AlbumStep {
+  /// Adds photos to the album.
+  add,
+
+  /// Opens who it is shared with.
+  share,
+
+  /// Asks whether to leave a shared album.
+  leave,
+}
+
 /// Lets a host's Back close what is open inside an album or the album picker first.
 class AlbumInnerBack {
   /// Set by the view inside.
@@ -53,6 +65,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     this.opened,
     this.onEdit,
     this.focusBackOnOpen = false,
+    this.step,
     this.onMembershipChanged,
     this.onCoverChanged,
     this.ownerName,
@@ -102,6 +115,9 @@ class OwnerAlbumContentsView extends StatefulWidget {
 
   /// Carry keyboard focus from the album list into its contents.
   final bool focusBackOnOpen;
+
+  /// What to do as soon as the contents are there, where the person may do it.
+  final AlbumStep? step;
 
   /// Requests fresh counts and permissions when the member returns.
   final VoidCallback? onMembershipChanged;
@@ -205,6 +221,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   /// The page that chooses another album for the chosen photos.
   Route<void>? _pickerRoute;
+
+  /// The photo whose own menu asked for a share or a removal, beside the chosen ones.
+  String? _single;
+
+  late AlbumStep? _step = widget.step;
   final _pickerBack = AlbumInnerBack();
 
   /// Holds the keyboard while photos are chosen, so Escape ends it.
@@ -1350,6 +1371,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     _cover?.dispose();
     _cover = null;
     _favouritesOnly = false;
+    _single = null;
     _endSelection();
     _assets.clear();
     _addedBy.clear();
@@ -1441,13 +1463,14 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   });
 
   void _endSelection() {
-    _chosen = null;
+    if (_single == null) _chosen = null;
     _sharingChosen = null;
     _keepChosen();
   }
 
   /// Closes the removal question.
   void _keepChosen() {
+    _single = null;
     _askingRemoval = false;
     _removingChosen = false;
     _removalProblem = null;
@@ -1479,13 +1502,131 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   }
 
   void _closeShare(List<String> keep) => setState(() {
-    if (keep.isEmpty) return _endSelection();
+    if (keep.isEmpty || _single != null) return _endSelection();
     _sharingChosen = null;
     _chosen = {...keep};
   });
 
+  /// What can be done with [items] now; the bar and the menus offer the same.
+  ({
+    VoidCallback? share,
+    VoidCallback? add,
+    VoidCallback? remove,
+    VoidCallback? save,
+  })
+  _actionsOn(List<PhotosTimelineBucketItem> items, {String? single}) {
+    final ids = [for (final asset in items) asset.id];
+    final own = ids.every(_own);
+    final idle = ids.isNotEmpty && _remaining == null && !_loading;
+    final copies = widget.copies;
+    void change(VoidCallback change) => setState(() {
+      _single = single;
+      change();
+    });
+    return (
+      share: idle && own && copies != null && ids.length <= photosShareMaxItems
+          ? () => change(
+              () => _sharingChosen = [
+                for (final asset in items)
+                  PhotosSendItem(
+                    assetId: asset.id,
+                    video: asset.kind == 'video',
+                  ),
+              ],
+            )
+          : null,
+      add: idle && own
+          ? () => unawaited(
+              _addChosen(
+                ids,
+                video: items.any((asset) => asset.kind == 'video'),
+                chosen: single == null,
+              ),
+            )
+          : null,
+      remove: idle && (_owned || own)
+          ? () => change(() => _askingRemoval = true)
+          : null,
+      save: idle && copies?.archiveDialog != null && ids.length >= 2
+          ? () => setState(() {
+              _savingChosen = List.unmodifiable(ids);
+              _savingGeneration = _generation;
+            })
+          : null,
+    );
+  }
+
+  /// The menu of a photo: the chosen ones it is part of, or that photo alone.
+  StubeMenu _photoMenu(
+    StubeMediaItem tile,
+    List<PhotosTimelineBucketItem> visible,
+  ) {
+    final chosen = _chosen;
+    final whole = chosen?.contains(tile.id) ?? false;
+    final items = [
+      for (final asset in visible)
+        if (whole ? chosen!.contains(asset.id) : asset.id == tile.id) asset,
+    ];
+    final video = items.any((asset) => asset.kind == 'video');
+    return (
+      label: 'Actions for ${albumItemWords(items.length, video: video)}',
+      actions: () {
+        // An answer of the server or a question is still due.
+        if (_accessLost || _removingChosen || _askingRemoval) return const [];
+        final actions = _actionsOn(items, single: whole ? null : tile.id);
+        final dialog = widget.copies?.archiveDialog;
+        return [
+          if (chosen == null)
+            StubeMenuAction(
+              label: 'Open',
+              onSelected: () =>
+                  tile.video ? _openVideo(tile.id) : _openStill(tile.id),
+            ),
+          if (!whole && !_loading)
+            StubeMenuAction(
+              label: 'Select',
+              onSelected: () => chosen == null
+                  ? _startChoosing(tile.id)
+                  : _toggleChosen(tile.id),
+            ),
+          if (actions.share case final share?)
+            StubeMenuAction(label: 'Share', onSelected: share),
+          if (actions.add case final add?)
+            StubeMenuAction(label: 'Add to album', onSelected: add),
+          if (actions.save case final save? when dialog != null)
+            StubeMenuAction(label: archiveAction(dialog), onSelected: save),
+          if (actions.remove case final remove?)
+            StubeMenuAction(
+              label: 'Remove from album',
+              destructive: true,
+              onSelected: remove,
+            ),
+        ];
+      },
+    );
+  }
+
+  /// Does what the album's menu asked for, once the page knows that the person may.
+  void _takeStep() {
+    final step = _step;
+    if (step == null || !_hasLoadedContents || _remaining != null) return;
+    if (step == AlbumStep.add && !_mayAdd) return;
+    _step = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _accessLost || !_hasLoadedContents) return;
+      switch (step) {
+        case AlbumStep.add:
+          unawaited(_openAdd());
+        case AlbumStep.share:
+          if (_owned) setState(() => _sharing = true);
+        case AlbumStep.leave:
+          if (!_owned && widget.onLeft != null) setState(() => _leaving = true);
+      }
+    });
+  }
+
   Widget _selectionBar(List<PhotosTimelineBucketItem> visible) {
-    final chosen = _chosen!;
+    final chosen = _single == null ? _chosen! : {_single!};
     // A photo that left the page is no longer counted.
     final items = [
       for (final asset in visible)
@@ -1493,7 +1634,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     ];
     final ids = [for (final asset in items) asset.id];
     final own = ids.every(_own);
-    final idle = ids.isNotEmpty && _remaining == null && !_loading;
+    final actions = _actionsOn(items);
     final dialog = widget.copies?.archiveDialog;
     final video = items.any((asset) => asset.kind == 'video');
     final words = albumItemWords(ids.length, video: video);
@@ -1506,29 +1647,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       onCancel: () => setState(_endSelection),
       cancelFocus: _cancelSelection,
       shares: widget.copies != null,
-      onShare: idle && own && !tooMany
-          ? () => setState(
-              () => _sharingChosen = [
-                for (final asset in items)
-                  PhotosSendItem(
-                    assetId: asset.id,
-                    video: asset.kind == 'video',
-                  ),
-              ],
-            )
-          : null,
-      onAdd: idle && own
-          ? () => unawaited(_addChosen(ids, video: video))
-          : null,
-      onRemove: idle && (_owned || own)
-          ? () => setState(() => _askingRemoval = true)
-          : null,
-      onSave: idle && zips
-          ? () => setState(() {
-              _savingChosen = List.unmodifiable(ids);
-              _savingGeneration = _generation;
-            })
-          : null,
+      onShare: actions.share,
+      onAdd: actions.add,
+      onRemove: actions.remove,
+      onSave: actions.save,
       saveLabel: zips ? archiveAction(dialog) : null,
       question: !_askingRemoval || ids.isEmpty
           ? null
@@ -1562,11 +1684,15 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     required bool video,
   }) async {
     final chosen = _chosen;
-    if (chosen == null || _removingChosen || _remaining != null) return;
+    final single = _single;
+    if ((chosen ?? single) == null || _removingChosen || _remaining != null) {
+      return;
+    }
     final session = widget.session;
     bool current() =>
         mounted &&
         identical(chosen, _chosen) &&
+        single == _single &&
         identical(session, widget.session) &&
         widget.isSessionActive(session);
     setState(() {
@@ -1590,6 +1716,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       if (skipped.isEmpty) {
         setState(() {
           _clearContents();
+          if (single != null) _chosen = chosen?..remove(single);
           _removalNotice = said;
         });
         unawaited(_reload = _loadPage());
@@ -1599,7 +1726,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       final gone = ids.toSet().difference(skipped);
       setState(() {
         _assets.removeWhere((asset) => gone.contains(asset.id));
-        _chosen = {...skipped};
+        if (single == null) _chosen = {...skipped};
         _keepChosen();
         _removalNotice = said;
       });
@@ -1628,7 +1755,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     }
   }
 
-  Future<void> _addChosen(List<String> ids, {required bool video}) async {
+  Future<void> _addChosen(
+    List<String> ids, {
+    required bool video,
+    bool chosen = true,
+  }) async {
     if (_pickerRoute != null || !widget.isSessionActive(widget.session)) return;
     final session = widget.session;
     bool current() =>
@@ -1644,7 +1775,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           addAssetIds: ids,
           addsVideo: video,
           onAdded: (failed) {
-            if (current() && _chosen != null && failed.isNotEmpty) {
+            if (chosen && current() && _chosen != null && failed.isNotEmpty) {
               setState(() => _chosen = {...failed});
             }
           },
@@ -1671,8 +1802,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   bool _closeInner() {
     if (_sharingChosen != null) {
-      setState(() => _sharingChosen = null);
-    } else if (_savingGeneration == null && _chosen != null) {
+      setState(() => _single = _sharingChosen = null);
+    } else if (_savingGeneration == null &&
+        (_chosen != null || _single != null)) {
       // Back waits for a removal that is on its way.
       if (!_removingChosen) {
         setState(_askingRemoval ? _keepChosen : _endSelection);
@@ -1750,7 +1882,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       child: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.escape): () {
-            if (_chosen == null || !_closeInner()) widget.onBack();
+            final choosing = _chosen != null || _single != null;
+            if (!choosing || !_closeInner()) widget.onBack();
           },
         },
         child: _buildContents(context),
@@ -1872,6 +2005,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         fills: widget.fillsPage,
       );
     }
+    _takeStep();
     final description = widget.album.description.trim();
     final error = _error;
     final matching = _assets.where(_matchesFilter);
@@ -2092,7 +2226,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                     : 'Photos its owner shares will appear here.',
               ),
     ];
-    final selection = _chosen == null || _accessLost
+    final selection = (_chosen == null && _single == null) || _accessLost
         ? null
         : _selectionBar(visibleAssets);
     final below = <Widget>[..._moreButton()];
@@ -2161,6 +2295,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             selected: _chosen ?? const {},
             onTap: (item) => _toggleChosen(item.id),
             longPressLabel: 'Select',
+            menuOf: (item) => _photoMenu(item, visibleAssets),
             onLongPress: _loading || _accessLost
                 ? null
                 : (item) => _startChoosing(item.id),

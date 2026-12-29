@@ -37,6 +37,6 @@ Requires: item-menus group 1
 
 Requires: item-menus group 2
 
-- [ ] 5.1 One menu in `stube_ui`, on photos and albums; prove with widget tests for right click, keyboard and named actions.
+- [x] 5.1 One menu in `stube_ui`, on photos and albums; prove with `clients/packages/stube_ui/test/layout/stube_item_menu_test.dart` for right click, keyboard, press and hold and named actions, and in the app with `album_menu_test.dart`, `album_selection_test.dart` and `photos_library_continuous_test.dart`.
 - [ ] 5.2 Press and hold in Hub's web view on a phone opens the web menu and no system menu; record what was checked in the pull request.
 - [ ] 5.3 Update the user guides, run the focused checks and the `verify` skill, and pass every applicable required CI check.

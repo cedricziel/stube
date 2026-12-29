@@ -200,3 +200,38 @@ In browsers that support it, the share page SHALL play audio and video through a
 
 - **WHEN** a visitor plays a video and seeks 20 times
 - **THEN** no request is refused by the rate limit
+
+### Requirement: A guest's download is saved by the browser
+
+The server SHALL offer a link's file and folder downloads as form posts that take the link's access token from the body, and the browser SHALL save the answer without the page holding it. A token in a body SHALL be accepted by these routes only and only for a share link. Every refusal SHALL be an empty `204`, and the token SHALL reach no log, error, trace or metric.
+
+#### Scenario: Save a large file
+
+- **WHEN** a link's guest submits the form of a shared file with the access token of the link
+- **THEN** the answer is that file as an attachment with its name, `nosniff`, a sandbox policy and `no-store`
+
+#### Scenario: Save a folder
+
+- **WHEN** the guest submits the form of a shared folder
+- **THEN** the answer is a ZIP of what the link may see, as an attachment
+
+#### Scenario: Press Download on the page
+
+- **WHEN** a guest presses Download on a shared file or folder
+- **THEN** the page submits the form, keeps the token in no field afterwards, reads none of the file and says the browser is downloading it, and a second press within five seconds starts nothing
+
+#### Scenario: Ended link or missing file
+
+- **WHEN** the file is gone or the link has ended before the press
+- **THEN** the page says so and submits nothing
+
+#### Scenario: Refused download
+
+- **WHEN** the link has ended, the file is outside the shared folder, the token has expired or the download is over a rate limit
+- **THEN** the answer is `204` with no body, and the guest's page stays
+
+#### Scenario: Another principal or place for the token
+
+- **WHEN** the body holds an account's or app's token, the request has an `Authorization` header, or `Sec-Fetch-Site` names another site
+- **THEN** the answer is `204` with no body and nothing is downloaded
+

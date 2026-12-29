@@ -2,11 +2,16 @@
 
 use stube_sdk::Role;
 
-use super::{Common, Invite, Passkey, Proceed, Recovery, Texts};
+use super::{Common, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
 
 pub(in crate::pages) const EN: Texts = Texts {
     lang: "en",
     common: Common {
+        proceed: "Continue",
+        username: "Username",
+        code: "Authenticator code",
+        not_found: ("Page not found", "There is nothing at this address."),
+        not_allowed: ("Not allowed", "This page cannot be used that way."),
         sign_in: "Sign in",
         open_stube: "Open Stube",
         unavailable: (
@@ -18,6 +23,37 @@ pub(in crate::pages) const EN: Texts = Texts {
         foreign_form: "This form was not sent from this Stube.",
         unreadable_form: "This form could not be read. Reload the page and try again.",
         expired_form: "This form has expired. Reload the page and try again.",
+    },
+    sign_in: SignIn {
+        with_provider: |provider| format!("Sign in with {provider}"),
+        intro: "Enter your username to continue.",
+        intro_passkey: "Use your passkey, or continue with your username.",
+        with_passkey: "Sign in with a passkey",
+        to_password: "Continue with password",
+        to_recovery: "Use a recovery code",
+        other_ways: "Other ways to sign in",
+        failed: "Those details did not sign you in. Check them and try again.",
+        password_title: "Sign in with password",
+        password_intro: "Enter your password and the code from your authenticator app.",
+        password: "Password",
+        recovery_intro: "A recovery code signs you in once, so you can add a new passkey or password.",
+        recovery_code: "Recovery code",
+        no_code: "No code? The person who runs this server can make you a recovery link.",
+        link_title: "Add a sign-in method",
+        link_intro: "This link gets you back into your account.",
+        link_effect: "Continue to add a passkey or a password with an authenticator. This signs the account out of browsers and Stube apps. Apps that use an app password or access token stay connected. This link works once.",
+        passkey_unavailable: "Passkey sign-in is unavailable.",
+        passkey_off: "Passkeys are not available at this server address.",
+        passkey_not_used: "No passkey was used.",
+        passkey_failed: "That passkey did not sign you in.",
+        provider_not_opened: "Open this address in the browser to sign in.",
+        provider_failed: "That sign-in did not work. Try again, or sign in another way.",
+        provider_not_fresh: "Stube needs to know it is still you, and the provider did not ask you to sign in again. Use your passkey or password for this.",
+        provider_unreachable: "The provider cannot be reached right now. Sign in another way.",
+        link_gone: (
+            "This link does not work",
+            "It was used already, is older than an hour, was replaced by a newer one or was revoked.",
+        ),
     },
     invite: Invite {
         join: |household| format!("Join {household}"),
@@ -39,7 +75,6 @@ pub(in crate::pages) const EN: Texts = Texts {
         create_account: "Create an account",
         once_passkey: "Your account is made only once you have created a passkey, or set a password with an authenticator app.",
         once_password: "Your account is made only once you have set a password with an authenticator app.",
-        username: "Username",
         your_name: "Your name",
         with_passkey: "Create a passkey and join",
         or_password: "Or use a password",
@@ -47,7 +82,6 @@ pub(in crate::pages) const EN: Texts = Texts {
         key: "Key",
         open_authenticator: "Open in authenticator app",
         password: "Password (12 to 128 characters)",
-        code: "Authenticator code",
         with_password: "Create account with a password",
         joined: (
             "You joined the household",

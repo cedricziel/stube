@@ -919,6 +919,23 @@ impl Fixture {
         request(&self.addr, method, path, &headers, body.as_deref())
     }
 
+    /// A form post without credentials in a header, as a guest's page submits a download.
+    pub fn form(&self, path: &str, body: &str, extra: &[(&str, &str)]) -> Reply {
+        let mut headers = vec![
+            (
+                "Content-Type".to_owned(),
+                "application/x-www-form-urlencoded".to_owned(),
+            ),
+            ("Content-Length".to_owned(), body.len().to_string()),
+        ];
+        headers.extend(
+            extra
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+        );
+        request(&self.addr, "POST", path, &headers, Some(body))
+    }
+
     /// A REST call with caller-supplied headers and an optional raw body.
     pub fn rest_with_headers(
         &self,

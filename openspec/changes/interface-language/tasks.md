@@ -13,7 +13,8 @@ and **Continue as** in German.
 
 - [x] 1.1 Start with `language_lookup_prefers_the_closest_match`, with `de-AT`, a list with weights, `fr`, a broken header and no header. Add the lookup and `Texts` for English and German to `stube-identity`.
 - [x] 1.2 Start with `invitation_is_german_for_a_german_browser` and `invitation_stays_english_for_others`. Move the texts of the pages for joining and recovery codes and of **Continue as** into `Texts`, with `lang` and `Vary`. Include the texts that `webauthn.js` shows.
-- [ ] 1.3 Start with `sign_in_is_german_for_a_german_browser`. Do the same for the other sign-in, setup, security and error pages, and for the pages that list what an app may do. A second pull request.
+- [x] 1.3 Start with `sign_in_is_german_for_a_german_browser`. Do the same for signing in, recovery links and the general error pages. A second pull request.
+- [ ] 1.5 Start with `account_security_is_german_for_a_german_browser`. Do the same for **Account security**, setup and linking a sign-in, then for the pages that list what an app may do and for setting up a device. Two pull requests.
 - [x] 1.4 Let `guide-pictures-live.test.ts` join once more with a German browser. Add the word list to the `stube-ui` skill.
 
 ## 2. Choose the language
@@ -21,7 +22,7 @@ and **Continue as** in German.
 Two pull requests: the account and its API, then the web. A person chooses "du", "Sie" or
 English in Settings, and the desktop follows.
 
-- [ ] 2.1 Start with `language_parity`, `unknown_language_is_refused`, `stale_language_change_is_refused`, `retried_language_change_applies_once` and `a_service_account_sets_no_language`. Add the column, `GET` and `PATCH /me`, `/me/session` with `core_whoami`, `core_set_language` and the data export. Run `make api-client`.
+- [x] 2.1 Start with `language_parity`, `unknown_language_is_refused`, `stale_language_change_is_refused`, `retried_language_change_applies_once` and `a_service_account_sets_no_language`. Add the column, `GET` and `PATCH /me`, `/me/session` with `core_whoami`, `core_set_language` and the data export. Run `make api-client`.
 - [ ] 2.2 Start with `account_choice_beats_the_browser` for **Continue as**, which knows the account. Add the texts with "Sie".
 - [ ] 2.3 Start with "follows the browser without a choice", "uses the account's choice" and "keeps the page when a window refuses to close". Give the shell its language and pass it on as `session.locale`.
 - [ ] 2.4 Start with "offers four languages and saves the choice". Add **Settings → Language** with the shared `RadioGroup`, and the sentence about apps that are still in English.

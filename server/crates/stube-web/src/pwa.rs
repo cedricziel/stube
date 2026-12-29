@@ -71,7 +71,6 @@ mod tests {
         let state = ShellState {
             shell: Shell::from_files(files).unwrap(),
             csp: HeaderValue::from_static("default-src 'none'"),
-            desktop_csp: HeaderValue::from_static("default-src 'none'"),
         };
         router(Arc::new(state))
     }

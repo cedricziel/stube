@@ -14,6 +14,7 @@ pub mod folders;
 mod history;
 pub mod items;
 mod jobs;
+mod link_download;
 mod mcp;
 pub mod mounts;
 pub mod names;
@@ -185,7 +186,7 @@ impl Module for Files {
         // server refuses a declared capability it does not provide, and discovery would
         // advertise WebDAV before it is served (files design D1, amended).
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
-            .contract("^1.29")
+            .contract("^1.30")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
@@ -206,10 +207,7 @@ impl Module for Files {
         for def in authz::types() {
             contributions.add(def);
         }
-        for route in spaces::routes() {
-            contributions.add(path_ids::describe(route));
-        }
-        for route in folders::routes() {
+        for route in spaces::routes().into_iter().chain(folders::routes()) {
             contributions.add(path_ids::describe(route));
         }
         for route in nodes::routes() {
@@ -226,6 +224,9 @@ impl Module for Files {
             contributions.add(path_ids::describe(route));
         }
         for route in archive::routes() {
+            contributions.add(path_ids::describe(route));
+        }
+        for route in link_download::routes() {
             contributions.add(path_ids::describe(route));
         }
         for route in mounts::routes() {
@@ -504,7 +505,7 @@ mod tests {
         let manifest = Files::default().manifest();
 
         assert_eq!(manifest.id, "files");
-        assert_eq!(manifest.contract, "^1.29");
+        assert_eq!(manifest.contract, "^1.30");
         assert!(manifest.default_enabled);
         assert_eq!(manifest.protocols, ["webdav"]);
         assert_eq!(

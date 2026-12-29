@@ -46,6 +46,42 @@ test("shows every field of a contact", async () => {
   await sound(container);
 });
 
+/** The route that a search result opens. */
+const found = (id: string) => `/contact/stube:contacts:card:${id}`;
+
+test("a search result opens the contact by its ID", async () => {
+  const fake = new Fake({ "shop.vcf": shop }, found("ada"));
+  fake.put("ada.vcf", ada, own);
+  const { container, view, press } = show(fake, 900);
+  await view.findByText("Ski hut");
+  const option = await view.findByRole("option", { name: /Ada/ });
+  await waitFor(() => {
+    expect(option.getAttribute("aria-selected")).toBe("true");
+  });
+  // The address names nobody.
+  expect(fake.ctx.route.path).toBe(found("ada"));
+  await sound(container);
+  await press("Edit");
+  await press("Save");
+  await view.findByText("Ski hut");
+  expect(fake.cards.get("ada.vcf")?.book).toBe(own);
+});
+
+test("a_link_to_a_foreign_and_to_a_deleted_contact_say_the_same", async () => {
+  const shown: string[] = [];
+  // The server gives both the same answer.
+  for (const id of ["foreign", "deleted"]) {
+    const fake = new Fake({ "shop.vcf": shop }, found(id));
+    const { container, view } = show(fake);
+    await view.findByText("This contact is not in the address book any more.");
+    await view.findByRole("option", { name: /Corner shop/ });
+    expect(fake.ctx.route.path).toBe("/");
+    shown.push(container.innerText);
+    cleanup();
+  }
+  expect(shown[0]).toBe(shown[1]);
+});
+
 test("shows the list beside the contact in a wide window", async () => {
   const fake = new Fake(
     { "ada.vcf": ada, "shop.vcf": shop },

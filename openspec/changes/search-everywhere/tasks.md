@@ -25,8 +25,8 @@ Two stacked pull requests: the server, then the web and the guide. Scope `contac
 
 - [x] 3.1 The migration, the source and the summaries of `contacts/card`; prove with a new `server/crates/stube/tests/contact_search.rs`: `a_contact_is_found_by_name_company_number_and_note`, `existing_contacts_are_found_after_the_upgrade`, `a_changed_or_deleted_contact_follows` and `rest_and_mcp_find_the_same_contacts`.
 - [x] 3.2 Nobody else learns of a private contact; prove with `owner_and_admin_find_no_private_contact_in_search` (results, facets, snippets, page size and cursor compared with a household without it), `a_guest_finds_only_their_own`, `without_contacts_read_nothing_is_found`, `a_contact_moved_to_private_is_gone_at_once`, `a_removed_member_finds_nothing`, `the_log_holds_no_name_or_query` and `the_audit_does_not_change`. Change `private_write_leaves_no_event_activity_or_search_document` to `private_write_leaves_no_event_or_activity_and_one_search_document`.
-- [ ] 3.3 Open the contact from the launcher by its ID, with the book in words; prove with `launcher.test.ts` `a_contact_shows_its_book_and_opens` and Contacts' web test `a_link_to_a_foreign_and_to_a_deleted_contact_say_the_same`.
-- [ ] 3.4 Amend `member-address-books` and the texts of `member-calendars` decision 3 that both share. Say in the contacts guide who finds what, and that the server keeps a copy for search.
+- [x] 3.3 Open the contact from the launcher by its ID, with the book in words; prove with `launcher.test.ts` `a_contact_shows_its_book_and_opens` and Contacts' web test `a_link_to_a_foreign_and_to_a_deleted_contact_say_the_same`.
+- [x] 3.4 Amend `member-address-books` and the texts of `member-calendars` decision 3 that both share. Say in the contacts guide who finds what, and that the server keeps a copy for search.
 
 ## 4. Find a contact in Hub
 

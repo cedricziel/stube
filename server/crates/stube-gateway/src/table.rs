@@ -22,6 +22,7 @@ use crate::deprecation::with_deprecation;
 use crate::household::{HouseholdBinding, with_household_binding};
 use crate::idempotency::with_idempotency;
 use crate::limits::{with_body_limit, with_timeout};
+use crate::link_form::with_link_form;
 use crate::lookup::{PathMeta, Paths, well_known_routes, with_lookup};
 use crate::ratelimit::{RateLimits, with_ip_limit, with_principal_limit};
 use crate::scope::with_scope_check;
@@ -208,7 +209,9 @@ impl RouteTable {
         );
         // Deprecation headers right inside the lookup, so every answer of a deprecated
         // route carries them, the pipeline's rejections included.
-        let outer = with_deprecation(with_ip_limit(with_body_limit(inner), limits.clone()));
+        let limited = with_ip_limit(with_body_limit(inner), limits.clone());
+        // Outside the limits, so their refusals of a form download are empty too.
+        let outer = with_deprecation(with_link_form(limited));
         with_lookup(with_stored_headers(outer), lookup)
             .merge(well_known_routes(&self.well_known))
             .fallback(|| async { Problem::core(CoreProblem::NotFound) })
@@ -328,13 +331,11 @@ fn meta_problem(meta: &RouteMeta, kind: RouteKind) -> Option<&'static str> {
         RouteKind::Rest if meta.error_format != ErrorFormat::Problem => {
             Some("REST routes render errors as problem documents")
         }
-        RouteKind::Rest
-            if !matches!(
-                meta.auth,
-                AuthMethods::Bearer | AuthMethods::BearerOrWebSession
-            ) =>
-        {
+        RouteKind::Rest if meta.auth == AuthMethods::BearerOrAppPassword => {
             Some("REST routes accept bearer tokens or the web session only")
+        }
+        RouteKind::Protocol if meta.auth == AuthMethods::LinkForm => {
+            Some("protocol routes take no token from a form body")
         }
         RouteKind::Protocol if meta.auth == AuthMethods::BearerOrWebSession => {
             Some("protocol routes never accept the web session cookie")
@@ -481,6 +482,14 @@ impl ContributionValidator for RestRouteValidator {
             }
             if let Some(reason) = meta_problem(&spec.meta, RouteKind::Rest) {
                 check.reject(owner, &item(), reason);
+            }
+            let form = spec.meta.auth == AuthMethods::LinkForm;
+            if form && (spec.method != http::Method::POST || spec.instance_admin) {
+                check.reject(
+                    owner,
+                    &item(),
+                    "only a `POST` route takes a token from a form",
+                );
             }
             if spec.meta.scope == ScopeLevel::ExtraOnly && owner != CORE_ID {
                 check.reject(

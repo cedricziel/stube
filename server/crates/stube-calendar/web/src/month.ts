@@ -124,3 +124,39 @@ export function dateFormat(
   });
   return (day: string) => format.format(utc(day));
 }
+
+/** When an event is, in words for one of its days. A date stands with a time of another day. */
+export function timeWords(locale: string, zone: string) {
+  const clock = new Intl.DateTimeFormat(locale, {
+    timeZone: zone,
+    timeStyle: "short",
+  });
+  const date = dateFormat(locale, { day: "numeric", month: "short" });
+  /** When the clocks go back, an hour comes twice. Its times say which one they mean. */
+  const twice = (at: number, time: string) =>
+    [-60, -30, 30, 60].some(
+      (minutes) => clock.format(at + minutes * 60_000) === time,
+    );
+  function moment(value: string, day: string) {
+    const at = Date.parse(value);
+    const time = clock.format(at);
+    const on = value.slice(0, 10);
+    return (
+      (on === day ? "" : `${date(on)}, `) +
+      time +
+      (twice(at, time) ? ` (UTC${value.slice(19)})` : "")
+    );
+  }
+  return (event: Occurrence, day: string) => {
+    if (event.too_often) return "Repeats too often to show";
+    if (event.all_day) {
+      const last = lastDay(event);
+      return last === event.start
+        ? "All day"
+        : `All day · ${date(event.start)} – ${date(last)}`;
+    }
+    return event.start === event.end
+      ? moment(event.start, day)
+      : `${moment(event.start, day)} – ${moment(event.end, day)}`;
+  };
+}

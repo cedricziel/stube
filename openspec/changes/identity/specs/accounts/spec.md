@@ -546,6 +546,7 @@ When a person who had to add a sign-in method has added it and has no unused rec
 
 - **WHEN** a new account adds its passkey or password
 - **THEN** the next page offers the codes; showing them offers copy, download and "I saved them"
+- **AND** "I saved them" and "Later" lead to Stube itself, unless an app's request resumes
 
 #### Scenario: Later
 
