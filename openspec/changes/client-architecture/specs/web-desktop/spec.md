@@ -215,12 +215,12 @@ The launcher SHALL show the subtitle the search sends, such as where a file lies
 
 ### Requirement: An empty desktop points to the apps
 
-While no window is open, the desktop SHALL say so and offer the launcher; when the household has no app with a navigation entry, it SHALL say that there are no apps to open and offer Admin to a person who may use it, or tell anyone else to ask a household admin. The shell reads the manifest at boot, so the hint tells the admin to reload after turning apps on.
+While no window is visible, the desktop SHALL show Home (change `web-home`) with a tile for each app; when the household has no app with a navigation entry, it SHALL instead say that there are no apps to open and offer Admin to a person who may use it, or tell anyone else to ask a household admin. The shell reads the manifest at boot, so the hint tells the admin to reload after turning apps on.
 
 #### Scenario: No window open
 
 - **WHEN** a member with Files enabled signs in on a fresh desktop
-- **THEN** the desktop says that no apps are open and a button opens the launcher
+- **THEN** the desktop shows Home with a Files tile that opens Files
 
 #### Scenario: No apps turned on
 
@@ -371,7 +371,7 @@ Admin and Settings navigation SHALL use the width of the app window, not the bro
 
 ### Requirement: Phones get one full-screen app at a time
 
-Below the compact breakpoint (720 CSS px) the shell SHALL show one app full screen, offer an app switcher, tray and launcher in a bottom bar, map back navigation to browser history, and neither save nor apply desktop window geometry. Each bottom-bar control SHALL show its name under its icon, and SHALL be marked as current where it stands for what is in front: the open apps for a window, else the launcher.
+Below the compact breakpoint (720 CSS px) the shell SHALL show one app full screen, offer Home, search, an app switcher and the tray in a bottom bar, map back navigation to browser history, and neither save nor apply desktop window geometry. Each bottom-bar control SHALL show its name under its icon, and SHALL be marked as current where it stands for what is in front: the open apps for a window, else Home.
 
 #### Scenario: Phone width
 

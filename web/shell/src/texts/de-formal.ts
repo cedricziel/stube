@@ -6,7 +6,6 @@ export const deFormal: Texts = {
   ...de,
   desktop: {
     ...de.desktop,
-    noneAdvice: "Öffnen Sie eine App über das Startmenü.",
     noAppsAdmin:
       "In diesem Haushalt gibt es noch keine Apps. Schalten Sie in der Verwaltung welche ein und laden Sie Stube dann neu.",
     noAppsMember:

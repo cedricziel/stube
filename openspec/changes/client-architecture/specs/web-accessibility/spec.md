@@ -55,7 +55,7 @@ The shell SHALL handle its shortcuts before module code, SHALL ignore them while
 
 ### Requirement: Focus is restored predictably
 
-Closing a window SHALL move focus to the next window in most-recently-used order, or to the dock when none remains. Closing a dialog, menu or popover SHALL return focus to the control that opened it.
+Closing a window SHALL move focus to the next window in most-recently-used order, or, when none remains, to Home's heading (to the dock where Home is not shown). Closing a dialog, menu or popover SHALL return focus to the control that opened it.
 
 #### Scenario: Close the last window
 
