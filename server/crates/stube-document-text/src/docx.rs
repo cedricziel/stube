@@ -77,7 +77,7 @@ pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>, out: &mut Out) -> Resul
                 "moveFrom" | "pPrChange" | "Fallback" => skipped += 1,
                 _ if skipped > 0 => {}
                 "p" => {
-                    out.start_paragraph();
+                    out.start_paragraph()?;
                     open.push(Paragraph::default());
                 }
                 "pPr" => described = true,
@@ -86,7 +86,7 @@ pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>, out: &mut Out) -> Resul
                         paragraph.describe(name, element);
                     }
                 }
-                "tbl" => out.start_table(),
+                "tbl" => out.start_table()?,
                 "tr" => out.start_row()?,
                 "tc" => out.start_cell()?,
                 "tab" => out.text("\t")?,
@@ -103,7 +103,7 @@ pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>, out: &mut Out) -> Resul
                     out.end_paragraph(paragraph.role(&styles))?;
                 }
                 "pPr" => described = false,
-                "tbl" => out.end_table()?,
+                "tbl" => out.end_table(),
                 "t" => in_text = false,
                 _ => {}
             },

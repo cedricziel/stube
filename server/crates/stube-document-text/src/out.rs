@@ -13,6 +13,10 @@ pub(crate) enum Role {
 
 /// A block's own JSON beside its text, rounded up.
 const BLOCK: usize = 48;
+/// The document's own JSON beside its blocks, rounded up.
+const FRAME: usize = 48;
+/// The quotes and the comma of a cell, or the brackets and the comma of a row.
+const CELL: usize = 3;
 
 #[derive(Default)]
 pub(crate) struct Out {
@@ -29,15 +33,18 @@ impl Out {
     /// Counts `bytes` of JSON.
     fn spend(&mut self, bytes: usize) -> Result<(), Stop> {
         self.used += bytes;
-        if self.used > MAX_OUTPUT {
+        if self.used > MAX_OUTPUT - FRAME {
             Err(Stop::Cut)
         } else {
             Ok(())
         }
     }
 
-    pub(crate) fn start_paragraph(&mut self) {
+    /// Opens a paragraph; its block is paid for now, so that it always fits when it ends.
+    pub(crate) fn start_paragraph(&mut self) -> Result<(), Stop> {
+        self.spend(BLOCK)?;
         self.open.push(String::new());
+        Ok(())
     }
 
     /// Adds `text` to the open paragraph; text outside one is no text of the document.
@@ -46,13 +53,7 @@ impl Out {
             return Ok(());
         }
         for char in text.chars() {
-            // A quote, a backslash and a line break take two bytes in JSON, other signs six.
-            let bytes = match char {
-                '"' | '\\' | '\n' | '\t' | '\r' => 2,
-                char if char.is_control() => 6,
-                char => char.len_utf8(),
-            };
-            self.spend(bytes)?;
+            self.spend(bytes(char))?;
             if let Some(paragraph) = self.open.last_mut() {
                 paragraph.push(char);
             }
@@ -72,6 +73,7 @@ impl Out {
     pub(crate) fn end_paragraph(&mut self, role: Role) -> Result<(), Stop> {
         let text = self.open.pop().unwrap_or_default();
         if text.trim().is_empty() {
+            self.used = self.used.saturating_sub(BLOCK);
             return Ok(());
         }
         let text = text.trim_end().to_owned();
@@ -82,6 +84,7 @@ impl Out {
                 }
                 cell.push_str(&text);
             }
+            self.used = self.used.saturating_sub(BLOCK);
             return self.spend(2);
         }
         self.blocks.push(match role {
@@ -89,38 +92,69 @@ impl Out {
             Role::Heading(level) => Block::Heading { level, text },
             Role::Item(level) => Block::Item { level, text },
         });
-        self.spend(BLOCK)
+        Ok(())
     }
 
-    pub(crate) fn start_table(&mut self) {
+    pub(crate) fn start_table(&mut self) -> Result<(), Stop> {
+        if self.tables == 0 {
+            self.spend(BLOCK)?;
+        }
         self.tables += 1;
+        Ok(())
     }
 
     pub(crate) fn start_row(&mut self) -> Result<(), Stop> {
         if self.tables != 1 {
             return Ok(());
         }
+        self.spend(CELL)?;
         self.rows.push(Vec::new());
-        self.spend(3)
+        Ok(())
     }
 
     pub(crate) fn start_cell(&mut self) -> Result<(), Stop> {
         if self.tables != 1 {
             return Ok(());
         }
+        self.spend(CELL)?;
         if let Some(row) = self.rows.last_mut() {
             row.push(String::new());
         }
-        self.spend(3)
+        Ok(())
     }
 
-    pub(crate) fn end_table(&mut self) -> Result<(), Stop> {
+    /// Makes the last cell `times` cells.
+    pub(crate) fn repeat_cell(&mut self, times: usize) -> Result<(), Stop> {
+        let last = self.rows.last().and_then(|row| row.last());
+        let Some(cell) = last.filter(|_| self.tables == 1).cloned() else {
+            return Ok(());
+        };
+        for _ in 1..times {
+            self.spend(cost(&cell))?;
+            if let Some(row) = self.rows.last_mut() {
+                row.push(cell.clone());
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes the last row `times` rows.
+    pub(crate) fn repeat_row(&mut self, times: usize) -> Result<(), Stop> {
+        let Some(row) = self.rows.last().filter(|_| self.tables == 1).cloned() else {
+            return Ok(());
+        };
+        for _ in 1..times {
+            self.spend(CELL + row.iter().map(|cell| cost(cell)).sum::<usize>())?;
+            self.rows.push(row.clone());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn end_table(&mut self) {
         self.tables = self.tables.saturating_sub(1);
         if self.tables == 0 {
             self.push_table();
-            self.spend(BLOCK)?;
         }
-        Ok(())
     }
 
     fn push_table(&mut self) {
@@ -142,4 +176,18 @@ impl Out {
             truncated,
         }
     }
+}
+
+/// What `char` takes in JSON: a quote, a backslash and a line break two bytes, other signs six.
+fn bytes(char: char) -> usize {
+    match char {
+        '"' | '\\' | '\n' | '\t' | '\r' => 2,
+        char if char.is_control() => 6,
+        char => char.len_utf8(),
+    }
+}
+
+/// What a cell takes in JSON.
+fn cost(cell: &str) -> usize {
+    CELL + cell.chars().map(bytes).sum::<usize>()
 }

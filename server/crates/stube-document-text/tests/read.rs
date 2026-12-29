@@ -188,11 +188,15 @@ fn a_long_document_is_cut_and_says_so() {
             "<table:table-cell><text:p>1</text:p></table:table-cell>".repeat(500_000)
         ))
         .unwrap(),
+        odt(&format!("<text:p>{}</text:p>", "x".repeat(MAX_OUTPUT))).unwrap(),
+        // Paragraphs in paragraphs, as text boxes put them, are all open at the end.
+        odt(&"<text:p>x".repeat(500_000)).unwrap(),
+        odt(r#"<table:table><table:table-row table:number-rows-repeated="4000000000"><table:table-cell table:number-columns-repeated="7"><text:p>"é</text:p></table:table-cell></table:table-row></table:table>"#).unwrap(),
     ] {
         assert!(document.truncated && !document.blocks.is_empty());
         let json = serde_json::to_vec(&document).unwrap().len();
         assert!(
-            (MAX_OUTPUT / 2..=MAX_OUTPUT + 1024).contains(&json),
+            (MAX_OUTPUT / 2..=MAX_OUTPUT).contains(&json),
             "{json}"
         );
     }
@@ -263,4 +267,37 @@ fn broken_xml_gives_what_was_read() {
     let document = read(pack(&[("content.xml", content)])).unwrap();
     assert!(document.truncated);
     assert_eq!(document.blocks[0], paragraph("first"));
+
+    let content = b"<d><office:text><text:p>first</text:p><text:p>second";
+    let document = read(pack(&[("content.xml", content)])).unwrap();
+    assert!(document.truncated);
+    assert_eq!(document.blocks, [paragraph("first"), paragraph("second")]);
+}
+
+#[test]
+fn a_repeated_row_or_cell_is_there_each_time() {
+    let document = odt(
+        r#"<table:table><table:table-row table:number-rows-repeated="2"><table:table-cell table:number-columns-repeated="2"><text:p>Free</text:p></table:table-cell><table:table-cell><text:p>Bus</text:p></table:table-cell></table:table-row></table:table>"#,
+    );
+    let row: &[&str] = &["Free", "Free", "Bus"];
+    assert_eq!(document.unwrap().blocks, [table(&[row, row])]);
+}
+
+#[test]
+fn a_numbered_paragraph_is_an_item() {
+    let document = odt(
+        r#"<text:numbered-paragraph text:level="2"><text:p>Boots</text:p></text:numbered-paragraph><text:p>Bye</text:p>"#,
+    );
+    assert_eq!(
+        document.unwrap().blocks,
+        [item(2, "Boots"), paragraph("Bye")]
+    );
+}
+
+#[test]
+fn a_footnote_is_left_out() {
+    let document = odt(
+        "<text:p>We leave<text:note><text:note-citation>1</text:note-citation><text:note-body><text:p>By bus.</text:p></text:note-body></text:note> on Monday.</text:p>",
+    );
+    assert_eq!(document.unwrap().blocks, [paragraph("We leave on Monday.")]);
 }

@@ -129,6 +129,13 @@ fn path(id: &Value) -> String {
     format!("/api/files/v1/files/{id}/text")
 }
 
+/// The tool failed with `problem`.
+fn refused(reply: &Reply, status: u16, problem: &str) {
+    assert_eq!(reply.body["result"]["isError"], true, "{}", reply.text);
+    assert_eq!(reply.tool_problem()["type"], problem, "{}", reply.text);
+    assert_eq!(reply.tool_problem()["status"], status, "{}", reply.text);
+}
+
 async fn until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !done() {
@@ -197,7 +204,7 @@ async fn without_view_no_reader_starts() {
         assert_eq!(reply.body["type"], NOT_FOUND);
     }
     let reply = w.tool(&w.f.token_for(member, "agent", SCOPES, "/mcp"), &id);
-    assert!(reply.text.contains(NOT_FOUND), "{}", reply.text);
+    refused(&reply, 404, NOT_FOUND);
     let blind = w.f.token("user", "core:read", "/api", w.f.home);
     assert_eq!(w.text(&blind, &id).status, 403);
     assert_eq!(w.started(), Vec::<PathBuf>::new());
@@ -242,7 +249,7 @@ async fn a_protected_file_has_no_text() {
         let reply = w.text(&w.owner, id);
         assert_eq!(reply.status, status, "{}", reply.text);
         assert_eq!(reply.body["type"], problem);
-        assert!(w.tool(&agent, id).text.contains(problem));
+        refused(&w.tool(&agent, id), status, problem);
     }
     // The picture was never given to the reader.
     assert_eq!(w.started().len(), 4);

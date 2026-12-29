@@ -250,8 +250,9 @@ Leave encrypted bytes intact and keep the key on the member's device.
 
 The original of a DOCX or ODT letter is a ZIP file. `files_read_text` and
 GET `/files/{id}/text` give its headings, paragraphs, lists and tables. A
-`{"waiting": true}` answer (`202`) means another document is being read;
-ask again after `Retry-After`. Only `stube-document-text` parses such
+`{"waiting": true}` answer (`202` over REST) means another document is
+being read. Ask again after `Retry-After`; an MCP client, which gets no
+interval, waits a few seconds. Only `stube-document-text` parses such
 files, in the sandbox launcher; extend it instead of parsing in the server.
 
 ### MCP resource reads

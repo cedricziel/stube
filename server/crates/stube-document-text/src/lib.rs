@@ -125,15 +125,22 @@ impl<R: Read + Seek> Parts<R> {
             left: &mut self.left,
         }));
         let mut buffer = Vec::new();
+        let mut open = 0_usize;
         loop {
             buffer.clear();
             match reader.read_event_into(&mut buffer).map_err(|_| Stop::Cut)? {
-                Event::Start(start) => on(&Node::Open(&start))?,
+                Event::Start(start) => {
+                    open += 1;
+                    on(&Node::Open(&start))?;
+                }
                 Event::Empty(start) => {
                     on(&Node::Open(&start))?;
                     on(&Node::Close(start.local_name().as_ref()))?;
                 }
-                Event::End(end) => on(&Node::Close(end.local_name().as_ref()))?,
+                Event::End(end) => {
+                    open = open.saturating_sub(1);
+                    on(&Node::Close(end.local_name().as_ref()))?;
+                }
                 Event::Text(text) => on(&Node::Text(&text.xml10_content()))?,
                 Event::CData(text) => on(&Node::Text(&text.xml10_content()))?,
                 Event::GeneralRef(name) => {
@@ -147,7 +154,9 @@ impl<R: Read + Seek> Parts<R> {
                     on(&Node::Text(text))?;
                 }
                 Event::DocType(_) => return Err(Stop::Refused),
-                Event::Eof => return Ok(()),
+                Event::Eof if open == 0 => return Ok(()),
+                // The file breaks off inside an element.
+                Event::Eof => return Err(Stop::Cut),
                 Event::Decl(_) | Event::PI(_) | Event::Comment(_) => {}
             }
         }
