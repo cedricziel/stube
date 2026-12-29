@@ -4,27 +4,76 @@ import Apps from "./Apps.svelte";
 import Invitations from "./Invitations.svelte";
 import HouseholdData from "./HouseholdData.svelte";
 import Members from "./Members.svelte";
-import Overview from "./Overview.svelte";
+import BackupsPage from "./BackupsPage.svelte";
 import Search from "./Search.svelte";
 import SignIn from "./SignIn.svelte";
 import Storage from "./Storage.svelte";
 
-/** The sections, named in the language of the page. */
-export function adminSections(): Sections {
-  const { sections } = adminTexts().admin;
+/**
+ * The sections, named in the language of the page. The backups are only for who runs the
+ * server, so nobody else is listed an empty page.
+ */
+export function adminSections(instanceAdmin: boolean): Sections {
+  const { groups, sections } = adminTexts().admin;
+  // What an admin looks at most comes first; a wide window still opens on the backups.
+  const backups = {
+    path: "/overview",
+    label: sections.backups,
+    group: groups.safe,
+    icon: "restore",
+    view: BackupsPage,
+  } as const;
   return [
-    { path: "/overview", label: sections.overview, view: Overview },
-    { path: "/members", label: sections.members, view: Members },
-    { path: "/invitations", label: sections.invitations, view: Invitations },
-    { path: "/apps", label: sections.apps, view: Apps },
-    { path: "/storage", label: sections.storage, view: Storage },
-    { path: "/search", label: sections.search, view: Search },
-    { path: "/sign-in", label: sections.signIn, view: SignIn },
+    {
+      path: "/members",
+      label: sections.members,
+      group: groups.people,
+      icon: "user",
+      view: Members,
+    },
+    {
+      path: "/invitations",
+      label: sections.invitations,
+      group: groups.people,
+      icon: "link",
+      view: Invitations,
+    },
+    ...(instanceAdmin ? [backups] : []),
+    {
+      path: "/storage",
+      label: sections.storage,
+      group: groups.safe,
+      icon: "archive",
+      view: Storage,
+    },
     {
       path: "/data",
       label: sections.data,
+      group: groups.safe,
+      icon: "download",
       view: HouseholdData,
       roles: ["owner"],
+    },
+    {
+      path: "/apps",
+      label: sections.apps,
+      group: groups.setup,
+      icon: "grid",
+      view: Apps,
+    },
+    {
+      path: "/search",
+      label: sections.search,
+      group: groups.setup,
+      icon: "search",
+      view: Search,
+    },
+    {
+      path: "/sign-in",
+      label: sections.signIn,
+      group: groups.setup,
+      icon: "key",
+      view: SignIn,
     },
   ];
 }

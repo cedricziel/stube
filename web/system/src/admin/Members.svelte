@@ -4,6 +4,7 @@
   import { SvelteSet } from "svelte/reactivity";
   import { apiClient, asProblem, explain } from "../api.ts";
   import Loaded from "../Loaded.svelte";
+  import HouseholdName from "./HouseholdName.svelte";
   import { adminTexts } from "../texts/admin/index.ts";
   import { texts } from "../texts/index.ts";
   import type { Schemas } from "../api.ts";
@@ -128,7 +129,15 @@
   }
 </script>
 
-{#if !readOnly}<h2 class="type-title">{t.admin.sections.members}</h2>{/if}
+{#if !readOnly}
+  <h2 class="type-title">{t.admin.sections.members}</h2>
+  <HouseholdName
+    {ctx}
+    onrenamed={(name: string) => {
+      household = name;
+    }}
+  />
+{/if}
 <Loaded {load}>
   {#if failure}
     <p class="error" role="alert">{failure}</p>

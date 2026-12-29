@@ -310,6 +310,30 @@ For instance admins, the Admin app SHALL list Files' external mounts without hos
 - **WHEN** a household owner without the instance-admin flag opens External storage
 - **THEN** the view shows the title of the server's 403 `urn:stube:problem:forbidden` answer and no mount
 
+### Requirement: Admin groups its sections and fits a phone
+
+Admin SHALL list its sections with icons under Household (Members, Invitations), Backups and storage (Backups, Storage, Household data) and Setup (Apps, Search, Sign-in), each only for who may use it. Below the compact breakpoint the root route SHALL show only that list and a section route only the section with a link back to it. Every section route SHALL keep working, `/overview` as the address of Backups. The household's name and the person's role SHALL be at the top of Members.
+
+#### Scenario: Wide window for who runs the server
+
+- **WHEN** an instance admin opens Admin in a wide window
+- **THEN** the grouped list is beside the Backups section
+
+#### Scenario: Wide window for an owner who does not run the server
+
+- **WHEN** a household owner who is not an instance admin opens Admin
+- **THEN** Backups is not listed and Members is shown
+
+#### Scenario: Phone
+
+- **WHEN** an admin opens Admin in a 390 px window
+- **THEN** only the grouped list shows, and choosing a section shows it with a way back
+
+#### Scenario: An address from before
+
+- **WHEN** an instance admin opens `/app/system/admin/overview`
+- **THEN** the Backups section shows
+
 ### Requirement: Settings groups its sections and fits a phone
 
 Settings SHALL list its sections with icons under You, This home and Stube. Below the compact breakpoint the root route SHALL show only that list, a section route only the section with a link back to it, and focus SHALL move with the view. Every section route SHALL keep working.

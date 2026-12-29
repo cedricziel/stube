@@ -10,8 +10,13 @@ export const en = {
   admin: {
     label: "Admin",
     forbidden: "Only household owners and admins can use Admin",
+    groups: {
+      people: "Household",
+      safe: "Backups and storage",
+      setup: "Setup",
+    },
     sections: {
-      overview: "Overview",
+      backups: "Backups",
       members: "Members",
       invitations: "Invitations",
       apps: "Apps",

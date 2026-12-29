@@ -29,8 +29,13 @@ export const de: AdminTexts = {
     label: "Verwaltung",
     forbidden:
       "Nur die Haushaltsleitung und Admins des Haushalts können die Verwaltung öffnen",
+    groups: {
+      people: "Haushalt",
+      safe: "Backups und Speicher",
+      setup: "Einrichtung",
+    },
     sections: {
-      overview: "Übersicht",
+      backups: "Backups",
       members: "Mitglieder",
       invitations: "Einladungen",
       apps: "Apps",

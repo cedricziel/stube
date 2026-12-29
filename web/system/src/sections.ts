@@ -15,7 +15,7 @@ export interface Section {
   readonly roles?: readonly string[];
 }
 
-/** A system app's sections; the first one opens by default. */
+/** A system app's sections; the first one opens by default, unless the app names another. */
 export type Sections = readonly [Section, ...Section[]];
 
 /** The sections `role` may see; the first section must be open to every role. */
@@ -25,8 +25,16 @@ export const visibleTo = (sections: Sections, role: string): Sections =>
     ...sections.slice(1).filter((s) => !s.roles || s.roles.includes(role)),
   ] as const;
 
-/** The section a route shows: its first segment, or the first section. */
-export function sectionAt(sections: Sections, path: string): Section {
+/** The section a route shows: its first segment, else `home`, else the first section. */
+export function sectionAt(
+  sections: Sections,
+  path: string,
+  home?: string,
+): Section {
   const first = `/${path.split("/")[1] ?? ""}`;
-  return sections.find((s) => s.path === first) ?? sections[0];
+  return (
+    sections.find((s) => s.path === first) ??
+    sections.find((s) => s.path === home) ??
+    sections[0]
+  );
 }
