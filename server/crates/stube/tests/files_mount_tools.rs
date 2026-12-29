@@ -110,8 +110,7 @@ impl World {
     }
 
     fn path(id: &Value) -> String {
-        let id = id.as_str().unwrap().rsplit(':').next().unwrap();
-        format!("{MOUNTS}/{id}")
+        format!("{MOUNTS}/{}", id.as_str().unwrap())
     }
 }
 
@@ -184,7 +183,8 @@ async fn the_tools_give_the_result_of_the_routes() {
     args["idempotency_key"] = json!("detach");
     let tool = w.confirmed(&w.agent, "files_mount_detach", &args, true);
     assert_eq!(shape(tool.structured()), shape(&rest.body), "{}", tool.text);
-    let again = w.confirmed(&w.agent, "files_mount_detach", &args, true);
+    // Nothing runs again, so nobody is asked again.
+    let again = w.f.mcp_call(&w.agent, "files_mount_detach", &args);
     assert_eq!(again.structured(), tool.structured());
     w.f.stop().await;
 }
@@ -286,12 +286,12 @@ async fn a_repeated_call_is_checked_again() {
     let mut args = w.attach_args("media");
     args["idempotency_key"] = json!("on");
     let made = w.confirmed(&w.agent, "files_mount_attach", &args, true);
-    let again = w.confirmed(&w.agent, "files_mount_attach", &args, true);
+    let again = w.f.mcp_call(&w.agent, "files_mount_attach", &args);
     assert_eq!(again.structured(), made.structured());
     w.f.admin_sql(&["UPDATE core.memberships SET role = 'member'"])
         .await;
 
-    let refused = w.confirmed(&w.agent, "files_mount_attach", &args, true);
+    let refused = w.f.mcp_call(&w.agent, "files_mount_attach", &args);
 
     assert_eq!(
         refused.tool_problem()["type"],
