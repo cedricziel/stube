@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 use crate::api::{self, Clear, EditChore, RenameItem, Revision, Write};
 use crate::deletions::Kind;
+use crate::moves::Move;
 
 type Id = Result<Path<Uuid>, PathRejection>;
 
@@ -136,6 +137,30 @@ async fn undo(
     api::write(ctx, p, completion, saved, Write::Restore(id(path)?)).await
 }
 
+async fn move_item(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Id,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+    Json(input): Json<Move>,
+) -> Result<Response, Problem> {
+    let input = Write::Move(Kind::Item, id(path)?, input);
+    api::write(ctx, p, completion, saved, input).await
+}
+
+async fn move_chore(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Id,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+    Json(input): Json<Move>,
+) -> Result<Response, Problem> {
+    let input = Write::Move(Kind::Chore, id(path)?, input);
+    api::write(ctx, p, completion, saved, input).await
+}
+
 /// One correction, declared once for REST and MCP.
 struct Correction {
     method: Method,
@@ -151,6 +176,8 @@ struct Correction {
     /// Whether the query string carries the revision the member saw.
     revision_query: bool,
     destructive: bool,
+    /// Whether an assistant asks before every call.
+    always_confirm: bool,
 }
 
 pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
@@ -175,6 +202,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
             reply: ("ShoppingItem", api::item_schema()),
             revision_query: false,
             destructive: false,
+            always_confirm: false,
         },
     )?;
     declare(
@@ -198,15 +226,62 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
             reply: ("WeeklyChore", api::chore_schema()),
             revision_query: false,
             destructive: false,
+            always_confirm: false,
         },
     )?;
+    move_routes(out)?;
     deletion_routes(out)
 }
 
+fn move_routes(out: &mut Contributions) -> Result<(), ModuleError> {
+    for (handler, path, operation_id, action, title, reply) in [
+        (
+            post(move_item),
+            "/shopping/{id}/move",
+            "moveShoppingItem",
+            "move_item",
+            "Move a task to another list",
+            ("ShoppingItem", api::item_schema()),
+        ),
+        (
+            post(move_chore),
+            "/chores/{id}/move",
+            "moveChore",
+            "move_chore",
+            "Move a weekly chore to another list",
+            ("WeeklyChore", api::chore_schema()),
+        ),
+    ] {
+        declare(
+            out,
+            handler,
+            Correction {
+                method: Method::POST,
+                path,
+                operation_id,
+                action,
+                title,
+                description: "Move it to list_id from tasks_list_lists, using its current revision. In a shared list everyone in the household except guests sees it, in a private list only the caller. It gets a new ID, which the answer names, and the old one names nothing. A weekly chore whose person cannot use the new list goes to the caller. The person is asked each time.",
+                body: Some((
+                    "MoveTask",
+                    json!({"type":"object","additionalProperties":false,"required":["list_id","revision"],
+                        "properties":{"list_id":{"type":"string","format":"uuid"},
+                            "revision":{"type":"integer","format":"int64"}}}),
+                )),
+                reply,
+                revision_query: false,
+                destructive: true,
+                always_confirm: true,
+            },
+        )?;
+    }
+    Ok(())
+}
+
 fn deletion_routes(out: &mut Contributions) -> Result<(), ModuleError> {
-    let count = json!({"type":"integer","format":"int64"});
     let deletion = json!({"type":"object","required":["deletion_id","count"],
-        "properties":{"deletion_id":{"type":"string","format":"uuid"},"count":count}});
+        "properties":{"deletion_id":{"type":"string","format":"uuid"},
+            "count":{"type":"integer","format":"int64"}}});
     for (handler, path, operation_id, action, title, description) in [
         (
             delete(delete_item),
@@ -239,6 +314,7 @@ fn deletion_routes(out: &mut Contributions) -> Result<(), ModuleError> {
                 reply: ("TaskDeletion", deletion.clone()),
                 revision_query: true,
                 destructive: true,
+                always_confirm: false,
             },
         )?;
     }
@@ -260,6 +336,7 @@ fn deletion_routes(out: &mut Contributions) -> Result<(), ModuleError> {
             reply: ("TaskDeletion", deletion),
             revision_query: false,
             destructive: true,
+            always_confirm: false,
         },
     )?;
     declare(
@@ -280,8 +357,13 @@ fn deletion_routes(out: &mut Contributions) -> Result<(), ModuleError> {
             ),
             revision_query: true,
             destructive: true,
+            always_confirm: false,
         },
     )?;
+    undo_route(out)
+}
+
+fn undo_route(out: &mut Contributions) -> Result<(), ModuleError> {
     declare(
         out,
         post(undo),
@@ -295,10 +377,12 @@ fn deletion_routes(out: &mut Contributions) -> Result<(), ModuleError> {
             body: None,
             reply: (
                 "RestoredTasks",
-                json!({"type":"object","required":["restored"],"properties":{"restored":count}}),
+                json!({"type":"object","required":["restored"],
+                    "properties":{"restored":{"type":"integer","format":"int64"}}}),
             ),
             revision_query: false,
             destructive: false,
+            always_confirm: false,
         },
     )
 }
@@ -354,16 +438,16 @@ fn declare(
                 RouteMeta::rest(&c.method).with_idempotency(IdempotencyMode::ReplayAuthorized),
             ),
     );
-    out.add(
-        ToolSpec::builder(c.action, c.title, c.description)
-            .input_schema(input)
-            .output_schema(c.reply.1)
-            .output_trust(OutputTrust::UserControlled)
-            .transactional_replay()
-            .annotations(ToolAnnotations::new(false, c.destructive, false, false))
-            .rest_counterpart(c.method.as_str(), c.path)
-            .build()
-            .map_err(|e| ModuleError(e.to_string()))?,
-    );
+    let mut tool = ToolSpec::builder(c.action, c.title, c.description)
+        .input_schema(input)
+        .output_schema(c.reply.1)
+        .output_trust(OutputTrust::UserControlled)
+        .transactional_replay()
+        .annotations(ToolAnnotations::new(false, c.destructive, false, false))
+        .rest_counterpart(c.method.as_str(), c.path);
+    if c.always_confirm {
+        tool = tool.always_confirm();
+    }
+    out.add(tool.build().map_err(|e| ModuleError(e.to_string()))?);
     Ok(())
 }
