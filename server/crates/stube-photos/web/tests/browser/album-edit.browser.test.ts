@@ -13,6 +13,7 @@ beforeAll(async () => {
     import("../../src/EditAlbumDialog.svelte"),
   ]);
 });
+import { editButton, editOpener, pressEdit } from "./album-head.ts";
 
 const ID = "stube:photos:album:00000000-0000-7000-8000-000000000001";
 const UUID = "00000000-0000-7000-8000-000000000001";
@@ -124,7 +125,6 @@ async function openAt(width: number, title = "Album 1") {
   return { ctx, state, patches, control, unmount: () => void handle.unmount() };
 }
 
-const editButton = () => page.getByRole("button", { name: "Edit album", exact: true });
 const titleField = () => page.getByRole("textbox", { name: "Title" });
 const dialogEl = () => document.querySelector<HTMLDialogElement>("dialog[open]");
 const heading = () => document.querySelector<HTMLElement>("h1");
@@ -133,7 +133,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
 const focusedName = () => {
   const el = document.activeElement;
   const label = el instanceof HTMLInputElement ? el.labels?.[0]?.textContent : undefined;
-  return (label ?? el?.textContent ?? "").trim();
+  return (label ?? el?.getAttribute("aria-label") ?? el?.textContent ?? "").trim();
 };
 const inDialog = () => dialogEl()?.contains(document.activeElement) === true;
 const valueOf = (name: string) =>
@@ -150,7 +150,7 @@ async function ready() {
 
 async function openDialog() {
   await ready();
-  await editButton().click();
+  await pressEdit();
   await waitFor(() => {
     expect(dialogEl()).not.toBeNull();
   });
@@ -203,7 +203,7 @@ describe.each([
     expect(patches[0]?.key).toMatch(/^"[0-9a-f-]{36}"$/);
     expect(patches[0]?.raw).toBe('{"title":"Alps"}');
     expect(heading()?.textContent).toBe("Alps");
-    expect(focusedName()).toBe("Edit album");
+    expect(focusedName()).toBe(editOpener(width));
   });
 
   it("escape_closes_an_idle_dialog_sends_nothing_and_returns_focus", async () => {
@@ -216,7 +216,7 @@ describe.each([
     await closed();
     expect(patches).toHaveLength(0);
     expect(heading()?.textContent).toBe("Album 1");
-    expect(focusedName()).toBe("Edit album");
+    expect(focusedName()).toBe(editOpener(width));
   });
 
   it("escape_and_cancel_are_refused_while_a_save_is_pending", async () => {

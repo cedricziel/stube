@@ -177,7 +177,7 @@ async function selectMonth(): Promise<void> {
   const month = /^Select [A-Z][a-z]+ 20\d\d$/;
   if (!screen.queryByRole("button", { name: month })) {
     // A narrow bar keeps it under "More".
-    await userEvent.click(await screen.findByRole("button", { name: "More" }));
+    await userEvent.click(await screen.findByRole("button", { name: "More album actions" }));
     await userEvent.click(screen.getByRole("menuitem", { name: month }));
     return;
   }
@@ -189,11 +189,29 @@ const place = (node: Element): number[] => {
   return [box.left, box.top, box.width, box.height].map(Math.round);
 };
 
+/** The album's download: its own button where there is room, else an entry of its "More". */
+async function pressAlbumDownload(width: number): Promise<void> {
+  if (width < 496) {
+    await userEvent.click(await screen.findByRole("button", { name: "More album actions" }));
+  }
+  await userEvent.click(
+    await screen.findByRole(width < 496 ? "menuitem" : "button", { name: "Download album" }),
+  );
+}
+
 /** Press Download and check that the note comes below every button, flush with the row's left edge, and moves none. */
-async function noteMovesNothing(row: string, name = "Download"): Promise<void> {
+async function noteMovesNothing(
+  row: string,
+  name = "Download",
+  press = async (): Promise<void> => {
+    await userEvent.click(screen.getByRole("button", { name }));
+  },
+): Promise<void> {
   const container = document.querySelector(row);
   if (!container) throw new Error(`no ${row}`);
-  const buttons = () => [...container.querySelectorAll(":scope > button")];
+  const own = row === ".head" ? ":scope > button, :scope > span > button" : ":scope > button";
+  const buttons = () =>
+    [...container.querySelectorAll(own)].filter((b) => !b.closest("[data-download-note]"));
   // The button is fetched when first shown, and the row is fitted again once it is there.
   await screen.findByRole("button", { name });
   await waitFor(() => {
@@ -202,7 +220,7 @@ async function noteMovesNothing(row: string, name = "Download"): Promise<void> {
   const before = buttons().map(place);
   expect(before.length).toBeGreaterThan(1);
 
-  await userEvent.click(screen.getByRole("button", { name }));
+  await press();
   const note = await screen.findByText(/Downloading 12 items/);
 
   expect(buttons().map(place)).toEqual(before);
@@ -236,9 +254,10 @@ describe.each([320, 414, 1280])("Download at %s px", (width) => {
 
   it("the_note_moves_no_button_in_the_album_header", async () => {
     await open(`/albums/${encodeURIComponent(ALBUM)}`, width);
-    await screen.findByRole("button", { name: "Download album" });
+    const name = width < 496 ? "More album actions" : "Download album";
+    await screen.findByRole("button", { name });
 
-    await noteMovesNothing(".head", "Download album");
+    await noteMovesNothing(".head", name, () => pressAlbumDownload(width));
   });
 
   it("a_selection_downloads_from_the_toolbar_and_fits", async () => {
@@ -267,10 +286,10 @@ describe.each([320, 414, 1280])("Download at %s px", (width) => {
 
   it("an_album_downloads_from_its_header_and_fits", async () => {
     await open(`/albums/${encodeURIComponent(ALBUM)}`, width);
-    const download = await screen.findByRole("button", { name: "Download album" });
+    await screen.findByRole("button", { name: width < 496 ? "More album actions" : "Download album" });
     fits();
 
-    await userEvent.click(download);
+    await pressAlbumDownload(width);
 
     await waitFor(() => {
       expect(handed).toHaveLength(1);

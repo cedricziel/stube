@@ -15,6 +15,7 @@
     locale,
     compact = false,
     label,
+    opener,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
@@ -24,18 +25,41 @@
     compact?: boolean;
     /** The button's words where "Download" alone would not say of what. */
     label?: string | undefined;
+    opener?: (() => HTMLElement | null | undefined) | undefined;
   } = $props();
 
   let button: { start: () => Promise<void> } | undefined = $state();
   /** The button is there: a menu may offer the same. */
   export const ready = (): boolean => button !== undefined;
+  /** Asked for before the part had come: it starts when it does. */
+  let asked = $state(false);
   export function start(): void {
-    void button?.start();
+    if (button) void button.start();
+    else asked = true;
   }
+  $effect(() => {
+    if (!asked || !button) return;
+    asked = false;
+    void button.start();
+  });
 </script>
 
-<Lazy load={() => import("./DownloadButton.svelte")}>
-  {#snippet children({ default: DownloadButton })}
-    <DownloadButton bind:this={button} {api} {signal} {target} {locale} {compact} {label} />
-  {/snippet}
-</Lazy>
+{#snippet part()}
+  <Lazy load={() => import("./DownloadButton.svelte")}>
+    {#snippet children({ default: DownloadButton })}
+      <DownloadButton bind:this={button} {api} {signal} {target} {locale} {compact} {label} {opener} />
+    {/snippet}
+  </Lazy>
+{/snippet}
+
+<!-- With no button of its own there is nothing a spinner would stand in for: it would only push. -->
+{#if opener}<span class="unseen">{@render part()}</span>{:else}{@render part()}{/if}
+
+<style>
+  .unseen {
+    display: contents;
+  }
+  .unseen > :global(.state:not([role="alert"])) {
+    display: none;
+  }
+</style>

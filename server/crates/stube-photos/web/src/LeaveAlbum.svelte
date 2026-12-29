@@ -14,6 +14,7 @@
     title,
     notShown = 0,
     behind = false,
+    button = true,
     onleft,
   }: {
     api: ApiAccess;
@@ -25,6 +26,8 @@
     notShown?: number | null | undefined;
     /** The album's owner left the household, so nobody can share it again. */
     behind?: boolean;
+    /** Off where the page's menu asks for it instead. */
+    button?: boolean;
     /** No share gives the member the album any more. */
     onleft: () => void;
   } = $props();
@@ -86,7 +89,7 @@
   }
 </script>
 
-<Button loading={checking} onclick={ask}>{albumLabels.leave}</Button>
+{#if button}<Button loading={checking} onclick={ask}>{albumLabels.leave}</Button>{/if}
 {#if notice && !open}<p class="notice" role="alert">{notice}</p>{/if}
 
 <Dialog bind:open title="Leave album" description={asked ? question(title, lost, behind) : undefined}>
