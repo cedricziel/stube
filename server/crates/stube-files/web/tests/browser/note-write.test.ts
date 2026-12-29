@@ -467,6 +467,39 @@ describe("Writing in a note", () => {
     expect(line()?.top).toBe(before);
   });
 
+  it("a_line_tapped_low_is_above_the_keyboard_before_a_letter_is_typed", async () => {
+    const seen = phone(390, 635);
+    const lines = Array.from({ length: 40 }, (_, n) => `Line ${String(n + 1)} of many`);
+    const { el } = await open(390, 635, lines.join("\n\n"));
+    // Safari moves the page up by this much, so that less of it is left than the keyboard leaves.
+    document.body.style.paddingBottom = "400px";
+    cleanup.push(() => {
+      document.body.style.paddingBottom = "";
+      window.scrollTo(0, 0);
+    });
+    const low = [...lines].reverse().find((words) => {
+      try {
+        return placeOf(el, words).bottom < 600;
+      } catch {
+        return false;
+      }
+    });
+    if (low === undefined) throw new Error("no line");
+    expect(placeOf(el, low).bottom).toBeGreaterThan(450);
+    tap(el, low);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    seen.height = 384;
+    window.scrollTo(0, 330);
+    seen.offsetTop = window.scrollY;
+    seen.dispatchEvent(new Event("resize"));
+    window.addEventListener("scroll", () => (seen.offsetTop = window.scrollY), { once: true });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    seen.dispatchEvent(new Event("scroll"));
+    await expect.poll(() => placeOf(el, low).bottom).toBeLessThanOrEqual(384);
+    expect(placeOf(el, low).top).toBeGreaterThanOrEqual(0);
+    expect(window.scrollY).toBe(0);
+  });
+
   it("without_room_for_a_menu_enter_is_a_new_line", async () => {
     const seen = phone(844, 390);
     const { el, saved } = await open(844, 390, "Start");

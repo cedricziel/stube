@@ -6,6 +6,7 @@
 <script lang="ts">
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import {
+    aboveKeyboard,
     Button,
     EmptyState,
     IconButton,
@@ -21,7 +22,6 @@
   import { type MayLeave, inTime } from "../leave.ts";
   import LeaveQuestion from "../LeaveQuestion.svelte";
   import { goToHeading } from "../note-heading.ts";
-  import { aboveKeyboard } from "../write/keyboard.ts";
   import { readNote as parse } from "../note-read.ts";
   import { type Base, exact, readNote, saveCopy } from "../note-save.ts";
   import { type Read, Ticks } from "../note-tick.ts";
@@ -1134,6 +1134,7 @@
     flex: 1;
     display: grid;
     min-block-size: 0;
+    margin-block-end: var(--keyboard, 0);
     overflow-y: auto;
   }
   /* The note takes the room there is, so a press below its text writes at its end. */
