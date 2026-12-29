@@ -3,7 +3,6 @@
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import {
     Button,
-    Checkbox,
     Dialog,
     IconButton,
     itemMenu,
@@ -18,12 +17,9 @@
   import {
     asked,
     calendars,
-    colours,
     FORM,
     linked,
     lost,
-    ofOther,
-    ownerless,
     path as eventPath,
     read,
     request,
@@ -44,7 +40,6 @@
   import Import from "./Import.svelte";
   import type { Result } from "./form.ts";
   import {
-    calendarActions,
     ITEMS,
     keyOf,
     type CalendarSteps,
@@ -66,6 +61,7 @@
     weekStart,
     type Occurrence,
   } from "./month.ts";
+  import Calendars from "./Calendars.svelte";
   import LeaveCalendar from "./LeaveCalendar.svelte";
   import Naming from "./Naming.svelte";
   import { save } from "./save.ts";
@@ -86,6 +82,8 @@
   let width = $state(0);
   /** No room for a line of buttons. Its scrollbar does not count, or it could flicker. */
   const narrow = $derived(width > 0 && width < 560);
+  /** Room for the calendars at the side. Else they are behind a button. */
+  const wide = $derived(width >= 860);
   /** The days that are shown. */
   const days = $derived(
     view === "day"
@@ -132,6 +130,8 @@
   const range = $derived(`${days[0] ?? ""} ${days.at(-1) ?? ""}`);
   let incomplete = $state(false);
   let problem = $state.raw<ProblemError>();
+  /** A guest with one calendar has nothing to choose. */
+  const beside = $derived(wide && !problem && places?.length !== 1);
   /** The form is open, for a new event or for this one, or the import of a file. */
   let form = $state.raw<{
     opened?: Opened;
@@ -152,7 +152,7 @@
   /** The day whose events are listed, when not all fit on its hours. */
   let listing = $state<string>();
   /** A calendar gets a name: a new one, or this one. */
-  let naming = $state.raw<{ calendar?: Calendar }>();
+  let naming = $state.raw<{ calendar?: Calendar; own?: boolean }>();
   /** The calendar that they are asked about before it is deleted. */
   let deleting = $state.raw<Calendar>();
   /** The calendar that they are asked about before they leave it. */
@@ -520,8 +520,27 @@
     leave: (calendar: Calendar) => (quitting = calendar),
     takeOver: (calendar: Calendar) => (taking = calendar),
     rename: (calendar: Calendar) => (naming = { calendar }),
+    recolour: (calendar: Calendar) => (naming = { calendar, own: true }),
     save: (calendar: Calendar) => void saveFile(calendar),
     remove: (calendar: Calendar) => (deleting = calendar),
+  });
+  /** What asks something, or says something on the page, comes after the panel. */
+  const panelSteps: CalendarSteps = $derived.by(() => {
+    const after = (step: (calendar: Calendar) => void) => (calendar: Calendar) =>
+      void closePanel().then(() => {
+        step(calendar);
+      });
+    return {
+      saving,
+      hide: steps.hide,
+      share: after(steps.share),
+      leave: after(steps.leave),
+      takeOver: after(steps.takeOver),
+      rename: after(steps.rename),
+      recolour: after(steps.recolour),
+      save: after(steps.save),
+      remove: after(steps.remove),
+    };
   });
   async function saveFile(place: Calendar) {
     saving = true;
@@ -605,6 +624,9 @@
   let menus = $state<{ ask: (item: Element, at: Point) => boolean }>();
   let inList = $state<{ ask: (item: Element, at: Point) => boolean }>();
   const askMenu = (item: Element, at: Point) => menus?.ask(item, at) ?? false;
+  let inPanel = $state<{ ask: (item: Element, at: Point) => boolean }>();
+  const askInPanel = (item: Element, at: Point) =>
+    inPanel?.ask(item, at) ?? false;
   const askListed = (item: Element, at: Point) => inList?.ask(item, at) ?? false;
   function addOn(day: string, start?: string) {
     selected = day;
@@ -672,6 +694,24 @@
     if (ctx.signal.aborted || isOpen() || ctx.route.path !== FORM) return;
     ctx.navigate(home, { replace: true });
   }
+
+  /** The calendars in a narrow window. Back closes them first, as it does a form. */
+  let panel = $state(false);
+  function openPanel() {
+    const { path, query } = ctx.route;
+    home = path + (query.size ? "?" + query.toString() : "");
+    panel = true;
+    ctx.navigate(FORM);
+  }
+  async function closePanel() {
+    if (!panel) return;
+    panel = false;
+    await leaveForm();
+  }
+  // The window became wide, or the page says why there is nothing to choose.
+  $effect(() => {
+    if (panel && (beside || problem)) void closePanel();
+  });
 
   const refuse = (denied: ProblemError) => (problem = denied);
   const gone = ({ title, recurrence }: Pick<Opened, "title" | "recurrence">) =>
@@ -757,7 +797,8 @@
     const offRoute = ctx.onRouteChange((route) => {
       const { path, query } = route;
       // Forward leads to a form that is closed.
-      if (path === FORM && !form) void leaveForm();
+      if (path !== FORM) panel = false;
+      if (path === FORM && !form && !panel) void leaveForm();
       const next = path === FORM ? address : path + "?" + query.toString();
       // Back from the form of an event leads to the link, which was followed already.
       if (next === address) return;
@@ -840,8 +881,8 @@
           label: "Connect a phone",
           onselect: connectPhone,
         },
-        ...(places ?? [])
-          .filter(({ kind }) => kind !== "added")
+        // Whoever has a list of calendars finds this there.
+        ...(places?.length === 1 ? places : [])
           .map((place) => ({
             id: place.id,
             label: `Save ${place.name} as a file`,
@@ -862,7 +903,7 @@
   </span>
 {/snippet}
 
-<section bind:this={root} bind:offsetWidth={width} aria-label="Calendar">
+<section bind:this={root} bind:offsetWidth={width} aria-label="Calendar" class:beside={beside && !form}>
   {#if form?.importing}
     <Import
       {ctx}
@@ -895,6 +936,19 @@
       ) => void closed(result, about, calendar, id)}
     />
   {:else}
+    {#if beside}
+      <aside use:itemMenu={{ items: ITEMS, ask: askMenu }}>
+        {@render add()}
+        <Calendars
+          places={places ?? []}
+          {hidden}
+          hide={(place: Calendar, away: boolean) => void hide(place, away)}
+          {steps}
+          add={member ? () => (naming = {}) : undefined}
+        />
+      </aside>
+    {/if}
+    <div class="main">
     <header class:narrow>
       <h2 aria-live="polite">{name}</h2>
       {#if narrow && !problem}{@render more()}{/if}
@@ -951,7 +1005,7 @@
         {/if}
         {#if !narrow && !problem}
           {@render more()}
-          {@render add()}
+          {#if !beside}{@render add()}{/if}
         {/if}
       </div>
     </header>
@@ -959,48 +1013,10 @@
       <ProblemView {problem} />
     {:else}
       <div class="about">
-        {#if places && places.length > 1}
-          <div
-            class="shown"
-            role="group"
-            aria-label="Calendars to show"
-            use:itemMenu={{ items: ITEMS, ask: askMenu }}
-          >
-            {#each places as place (place.id)}
-              <span class="calendar" data-calendar={place.id}>
-                <span class="dot" style={colours(place)}></span>
-                <Checkbox
-                  label={place.name}
-                  bind:checked={
-                    () => !hidden.includes(place.id),
-                    (show) => {
-                      void hide(place, !show);
-                    }
-                  }
-                />
-                {#if ofOther(place)}
-                  <span>
-                    {place.whose ? `from ${place.whose}` : "shared with you"}
-                  </span>
-                {:else if ownerless(place)}
-                  <span>its owner has left</span>
-                {/if}
-                {#if place.kind === "added"}
-                  <MenuButton
-                    label={`More for ${place.name}`}
-                    icon="more"
-                    size="sm"
-                    items={calendarActions(place, steps)}
-                  />
-                {/if}
-              </span>
-            {/each}
-            {#if member}
-              <Button size="sm" variant="quiet" onclick={() => (naming = {})}>
-                New calendar
-              </Button>
-            {/if}
-          </div>
+        {#if !beside && places && places.length > 1}
+          <Button size="sm" onclick={openPanel}>
+            Calendars{hidden.length ? `, ${String(hidden.length)} hidden` : ""}
+          </Button>
         {/if}
         <p>Local time · {zone}</p>
       </div>
@@ -1060,12 +1076,42 @@
       </div>
       <ItemMenus bind:this={menus} {...menuProps} />
     {/if}
+    </div>
+    {#if !beside}
+      <Dialog
+        bind:open={
+          () => panel,
+          (open) => {
+            if (!open) void closePanel();
+          }
+        }
+        title="Calendars"
+      >
+        {#if notice}<p role="alert">{notice}</p>{/if}
+        <div use:itemMenu={{ items: ITEMS, ask: askInPanel }}>
+          <Calendars
+            places={places ?? []}
+            {hidden}
+            hide={(place: Calendar, away: boolean) => void hide(place, away)}
+            steps={panelSteps}
+            add={member
+              ? () => void closePanel().then(() => (naming = {}))
+              : undefined}
+          />
+        </div>
+        <ItemMenus bind:this={inPanel} {...menuProps} calendar={panelSteps} />
+        {#snippet actions()}
+          <Button onclick={() => void closePanel()}>Close</Button>
+        {/snippet}
+      </Dialog>
+    {/if}
   {/if}
   {#if naming}
     <Naming
       {ctx}
       places={places ?? []}
       calendar={naming.calendar}
+      own={naming.own ?? false}
       done={(saved?: Calendar, denied?: ProblemError) =>
         void named(saved, denied)}
     />
@@ -1184,28 +1230,40 @@
   .about p {
     margin: 0;
   }
-  .about,
-  .shown {
+  .main {
+    display: contents;
+  }
+  /* Two columns, each as high as the window. What is inside goes by the width of its own. */
+  .beside {
+    flex-direction: row;
+    padding: 0;
+    overflow: hidden;
+  }
+  .beside > .main {
+    container: calendar / inline-size;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    padding: var(--space-4);
+    overflow: auto;
+  }
+  aside {
+    display: grid;
+    flex: none;
+    align-content: start;
+    gap: var(--space-4);
+    box-sizing: border-box;
+    width: 16rem;
+    padding: var(--space-4);
+    overflow: auto;
+    border-inline-end: 1px solid var(--line);
+  }
+  .about {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1) var(--space-4);
-  }
-  .calendar {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .dot {
-    flex: none;
-    width: var(--space-3);
-    height: var(--space-3);
-    border-radius: var(--radius-full);
-    background: var(--edge);
-  }
-  .about {
     justify-content: space-between;
     margin-block: var(--space-2);
     color: var(--ink-muted);

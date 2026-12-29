@@ -401,8 +401,14 @@ person's name. Its menu has what this person may do: colour, rename, share, save
 file, delete. At the right are the title, Today, previous and next, and the choice
 between Day, Work week, Week and Month.
 
+The width that counts is that of the window, and what is inside the right column goes by the
+width of that column. So the month has the list of the day beside it only where both fit.
+A guest with one calendar has nothing to choose: there is no column, and **New event** is
+beside the title.
+
 Below 860 pixels the list is a `Dialog` behind a **Calendars** button that says how many
-are hidden. Below 560 pixels the first view is Day, else Week. Week at that width scrolls
+are hidden. Back closes it before it leaves Calendar. An action that asks or says something
+closes it first, so that there is one dialog at a time. Below 560 pixels the first view is Day, else Week. Week at that width scrolls
 no page sideways: it shows the days as columns without titles on the blocks, and choosing
 a day opens it. Month stays as it is.
 
@@ -625,6 +631,14 @@ Found while building this change:
 
 Group 8 amends the sharing spec of the unarchived change `authorization` where it says
 that the sharing tools serve Files only, in the pull request that changes them.
+
+- Decision 11: **Change colour for you** is in the menu of Private, Household and every
+  calendar of someone else. The owner of an added one changes its colour for everyone. There
+  is no way back to "the calendar's own colour" on the page, only in the API: a person picks
+  that colour instead.
+- Decision 11: **Save as a file** for Private and Household moved from **More actions** into
+  their own menus. A guest, who has no list, still finds it in **More actions**.
+- Tasks: groups 6 and 13 are built together.
 
 ## Risks / Trade-offs
 

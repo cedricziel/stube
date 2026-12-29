@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
+import { page } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Calendar } from "../src/api.ts";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
@@ -14,11 +15,13 @@ import { action,
   place,
 } from "./fake.ts";
 
-beforeEach(() => {
+beforeEach(async () => {
+  await page.viewport(1100, 800);
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-17T10:00:00") });
 });
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await page.viewport(360, 740);
   vi.useRealTimers();
 });
 

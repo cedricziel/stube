@@ -78,9 +78,9 @@ list of group 6.
 
 About 460 lines. A person switches calendars on and off, and it stays so.
 
-- [ ] 6.1 Start with the shared component test "shows a colour and keeps the tick readable". Add `swatch` to `Checkbox` in `@stube/ui` and to the `ui-components` skill.
-- [ ] 6.2 Start with "groups calendars by who sees them" and "drops a calendar that is gone". Build the column, with own colour in the menu. Below 860 pixels it stays above the month until group 13.
-- [ ] 6.3 Start with the Hub test "hides a calendar inside Hub". Refresh the guide and its picture.
+- [x] 6.1 Start with the shared component test "shows a colour and keeps the tick readable". Add `swatch` to `Checkbox` in `@stube/ui` and to the `ui-components` skill.
+- [x] 6.2 Start with "groups calendars by who sees them" and "drops a calendar that is gone". Build the column, with own colour in the menu. Below 860 pixels it is the panel of group 13, which is built together with this group.
+- [x] 6.3 Start with the Hub test "hides a calendar inside Hub". Refresh the guide and its picture.
 
 ## 7. See a day by the hour
 
@@ -138,8 +138,8 @@ About 560 lines with tests. A person plans a week.
 
 About 330 lines. The same calendar works on a phone in the browser and in Hub.
 
-- [ ] 13.1 Start with "opens with Day at 360 pixels", "opens the calendars as a panel and returns the focus", "fits a week into 360 pixels" and "has touch targets of 44 pixels in Day".
-- [ ] 13.2 Extend `clients/packages/stube_module/web/e2e/calendar.test.ts` for Hub, with Back closing the panel first. Add pictures at phone width.
+- [x] 13.1 Start with "opens with Day at 360 pixels", "opens the calendars as a panel and returns the focus", "fits a week into 360 pixels" and "has touch targets of 44 pixels in Day".
+- [x] 13.2 Extend `clients/packages/stube_module/web/e2e/calendar.test.ts` for Hub, with Back closing the panel first. Add pictures at phone width.
 
 ## 14. Add an event at an empty hour
 

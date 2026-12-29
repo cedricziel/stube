@@ -92,7 +92,7 @@ The reader needs UTF-8 with CRLF line ends and `VERSION:2.0`. It refuses:
 The server image includes the web page. If you build the server yourself, run
 `make web` first. When Calendar is on, choose **Calendar**.
 
-![Calendar showing the week from March 14 to 20, 2027, with a column for each day, the hours from 7 AM at the left, a line at 10 AM on Wednesday, March 17, which is marked as today, the events of that day at their hours with two of them beside each other, and three events above the hours of other days](week.png)
+![Calendar showing the week from March 14 to 20, 2027, with a column for each day, the hours from 7 AM at the left, a line at 10 AM on Wednesday, March 17, which is marked as today, the events of that day at their hours with two of them beside each other, three events above the hours of other days, and the list of calendars at the left](week.png)
 
 Choose how much to see:
 
@@ -114,7 +114,7 @@ In a narrow window a week shows where events are, without their titles.
 
 ### The month
 
-![Calendar showing March 2027 with today, March 17, marked, titles on the days that have events with the colour of their calendar at the edge, a lock at private ones, a list of the four events of that day with the name of each calendar beside the month, and a checkbox each for Private, Household and Chess club and New calendar above it](month.png)
+![Calendar showing March 2027 with today, March 17, marked, titles on the days that have events with the colour of their calendar at the edge, a lock at private ones, a list of the four events of that day with the name of each calendar beside the month, and at the left New event and the calendars with a checkbox each: Private and Chess club under Only you, Household under Shared with the household, and New calendar](month.png)
 
 Today is marked. Choose a day to list its events with their times and places. On a narrow
 screen each day shows the number of its events, and the list is below the month.
@@ -125,12 +125,22 @@ You have two calendars. **Household** is the one that everyone except guests has
 **Private** is only yours. A lock marks private events. You can [add more](#add-a-calendar)
 and [share them](#share-a-calendar). A calendar that someone shares with you says whose it
 is, such as **from Anna**. The edge of an
-event has the colour of its calendar, and the list of the day names the calendar. Clear a
-calendar at the top to hide its events. It stays hidden for you on the web and in Hub, on all
+event has the colour of its calendar, and the list of the day names the calendar.
+
+Your calendars are at the side, in groups by who sees them. In a narrow window or on a phone,
+choose **Calendars** to open them. The button says how many are hidden.
+
+![The list Calendars on a phone with Private and Chess club under Only you, Household under Shared with the household, a checkbox in the colour of each calendar, a button with three dots beside each, New calendar and Close](calendars.png)
+
+Clear a calendar to hide its events. It stays hidden for you on the web and in Hub, on all
 your devices, until you select it again. Nobody else sees what you hide, and it stays visible
 to them. A connected phone still shows a hidden calendar: hide it in the phone's own calendar
 app too. When you save, move or import an event into a hidden calendar, that calendar shows
 again. A search result or a link shows its event until you leave Calendar. A guest sees only **Private**, if they were a member before.
+
+To see a calendar in another colour, use the button with three dots beside its name and choose
+**Change colour for you**. Nobody else sees a change. The owner of an added calendar chooses its
+colour for everyone with **Rename or change colour**.
 
 With a keyboard, move between days with the arrow keys and to the start or end of the week
 with Home and End. Page Up and Page Down move by a month in **Month** and by a week in the
@@ -150,7 +160,8 @@ on your device stay separate.
 The picture is the real page with synthetic events. To render it again, run `make web`,
 then this from the repository root, and copy `week-wide-light.png` to
 `docs/calendar/week.png`, `month-wide-light.png` to `docs/calendar/month.png`, `event-wide-light.png` to `docs/calendar/event.png` and
-`calendar-wide-light.png` to `docs/calendar/calendar.png`:
+`calendar-wide-light.png` to `docs/calendar/calendar.png` and `calendars-phone-light.png` to
+`docs/calendar/calendars.png`:
 
 ```sh
 CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/calendar-month.test.ts
@@ -188,7 +199,7 @@ background.
 ### Add a calendar
 
 Add a calendar for events that belong together, such as those of a club. Choose **New
-calendar** at the top, give it a name and a colour, and select **Add calendar**.
+calendar** in the list of calendars, give it a name and a colour, and select **Add calendar**.
 
 ![The question New calendar with the name Allotment, eight colours of which Green is chosen, a line that says that only you see the calendar and what is in it, and Cancel and Add calendar](calendar.png)
 
@@ -242,7 +253,7 @@ import events there. Ask the person whose calendar it is if you need to change s
 
 If it was shared with you by name, choose the button with three dots and **Leave calendar**
 to end that. Only its owner can share it with you again. You cannot leave a calendar that the
-whole household has. Hide it instead: clear its box at the top, or choose **Hide** in its
+whole household has. Hide it instead: clear its box, or choose **Hide** in its
 menu.
 
 ### Delete or restore a calendar

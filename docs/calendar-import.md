@@ -68,9 +68,9 @@ You can take your events out in the same way, to keep a copy or to move to anoth
 calendar.
 
 1. Open **Calendar** on the web or in Hub.
-2. Choose **More actions** (the button with three dots), then **Save Private as a file** or
-   **Save Household as a file**. For a calendar that you added, use the button with three
-   dots beside its name, then **Save as a file**.
+2. Use the button with three dots beside the name of the calendar, then **Save as a file**. In
+   a narrow window, choose **Calendars** first. A guest finds **Save Private as a file** in
+   **More actions**.
 3. In Hub, choose where the file goes. On the web, your browser downloads it.
 
 The file ends in .ics and holds every event of that calendar with its days, changes, reminders
