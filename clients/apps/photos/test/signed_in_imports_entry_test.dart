@@ -96,7 +96,7 @@ void main() {
       expect(opened, hasLength(1));
       expect(identical(opened.single, active), isTrue);
 
-      await openPicker(tester);
+      // Settings stays open behind what the row opened.
       offered.value = false;
       await tester.pump();
       expect(entryInPicker, findsNothing);

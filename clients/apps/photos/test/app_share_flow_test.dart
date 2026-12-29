@@ -2303,6 +2303,9 @@ void main() {
 
   group('review findings of the share wiring', () {
     Future<void> openMenu(WidgetTester tester) async {
+      // Back from what a row opened lands on Settings, which is already the menu.
+      final settings = find.byKey(const ValueKey<String>('photos-settings'));
+      if (settings.evaluate().isNotEmpty) return;
       await tester.tap(find.byTooltip('Account'));
       await tester.pumpAndSettle();
     }

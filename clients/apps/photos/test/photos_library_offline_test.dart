@@ -70,6 +70,10 @@ class _Home {
   /// Answers the month index with 401, which makes the client ask for a new token.
   var unauthorized = false;
 
+  /// Holds back the answers to the month index until completed.
+  Completer<void>? indexGate;
+  var indexReads = 0;
+
   /// Answers one month with a problem.
   (String, int)? monthProblem;
   var months = {'2026-07': 'july-1', '2026-06': 'june-1'};
@@ -102,6 +106,8 @@ class _Home {
       });
     }
     if (path == '/api/photos/v1/timeline/buckets') {
+      indexReads++;
+      if (indexGate case final gate?) await gate.future;
       if (unauthorized) {
         return _json({
           'type': 'urn:stube:problem:unauthenticated',
@@ -403,9 +409,8 @@ void main() {
       );
     });
 
-    testWidgets('sign_out_deletes_the_saved_photos', (tester) async {
-      await start(tester);
-
+    // Settings covers the Library, so only a finder that looks offstage too says it is gone.
+    Future<void> signOut(WidgetTester tester) async {
       await tester.tap(find.byTooltip('Account'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
@@ -413,9 +418,44 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
       await settleOrFail(
         tester,
-        done: () => find.byType(PhotosLibraryNavigation).evaluate().isEmpty,
+        done: () => find
+            .byType(PhotosLibraryNavigation, skipOffstage: false)
+            .evaluate()
+            .isEmpty,
         what: 'the sign-out',
       );
+    }
+
+    testWidgets('sign_out_deletes_the_saved_photos', (tester) async {
+      await start(tester);
+
+      await signOut(tester);
+
+      expect(savedPhotos(), isEmpty);
+    });
+
+    testWidgets('a_read_answered_after_sign_out_saves_nothing', (tester) async {
+      await start(tester);
+      // Coming back to the Library reads the list again; its answer is held back.
+      final gate = home.indexGate = Completer<void>();
+      final before = home.indexReads;
+      for (final destination in ['Albums', 'Library']) {
+        await tester.tap(find.text(destination).last);
+        await elapse(tester);
+      }
+      expect(
+        home.indexReads,
+        greaterThan(before),
+        reason: 'a read is under way',
+      );
+
+      await signOut(tester);
+      expect(savedPhotos(), isEmpty);
+
+      gate.complete();
+      await elapse(tester);
+      await elapse(tester);
+
       expect(savedPhotos(), isEmpty);
     });
   });

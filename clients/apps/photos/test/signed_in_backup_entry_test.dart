@@ -83,7 +83,8 @@ void main() {
 
       expect(opened, hasLength(1));
       expect(identical(opened.single, active), isTrue);
-      expect(picker, findsNothing);
+      // Settings stays, so Back from Backup returns to it.
+      expect(picker, findsOneWidget);
     });
 
     testWidgets('is absent when the app offers no backup screen', (
@@ -106,7 +107,7 @@ void main() {
           screen(active, onBackup: opened.add, isActive: (_) => live),
         );
         await openPicker(tester);
-        final tap = tester.widget<TextButton>(backup()).onPressed!;
+        final tap = tester.widget<ListTile>(backup()).onTap!;
 
         live = false;
         tap();

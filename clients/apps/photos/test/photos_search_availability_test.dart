@@ -558,7 +558,11 @@ void main() {
         final searches = net.searches.length;
 
         await app.accountSheetUnderSearch(tester);
-        await tester.tap(find.text('Bea on $secondOrigin'));
+        await tester.tap(
+          find.byKey(
+            const ValueKey<String>('photos-account:Bea on $secondOrigin'),
+          ),
+        );
         await settle(tester, done: () => app.shows('Bea'));
         await elapse(tester);
 
@@ -932,7 +936,11 @@ void main() {
         net.discoveryHold = discovery;
         net.bucketHolds[secondOrigin] = Completer<void>();
         await app.accountSheetUnderSearch(tester);
-        await tester.tap(find.text('Bea on $secondOrigin'));
+        await tester.tap(
+          find.byKey(
+            const ValueKey<String>('photos-account:Bea on $secondOrigin'),
+          ),
+        );
         await settle(tester, done: () => app.shows('Bea'));
         await app.frames(tester);
 
