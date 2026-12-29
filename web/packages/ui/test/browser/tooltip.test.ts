@@ -3,6 +3,7 @@ import { mount, unmount } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import { userEvent } from "vitest/browser";
 import { IconButton } from "../../src/index.ts";
+import OpenerHarness from "./OpenerHarness.svelte";
 import TooltipHarness from "./TooltipHarness.svelte";
 
 let close: (() => Promise<void>) | undefined;
@@ -118,5 +119,73 @@ describe("Tooltip in a dialog", () => {
     await expect.poll(() => tip(root)).toBe("Next photo");
     await userEvent.hover(info);
     await expect.poll(() => tip(root)).toBe("Info");
+  });
+});
+
+describe("Focus that comes back to an opener in an app window", () => {
+  const start = async (name: string) => {
+    const { root, target } = appWindow();
+    const harness = mount(OpenerHarness, { target });
+    const removeHost = close;
+    close = async () => {
+      await unmount(harness);
+      await removeHost?.();
+    };
+    const opener = find(root, `[aria-label="${name}"]`);
+    opener.focus();
+    await userEvent.keyboard("{Enter}");
+    return { root, opener };
+  };
+
+  it.each(["Escape", "Close button"])(
+    "a_dialog_closed_with_%s_shows_no_tooltip",
+    async (how) => {
+      const { root, opener } = await start("Open dialog");
+      const first = find(root, '[aria-label="Close dialog"]');
+      expect(root.activeElement).toBe(first);
+
+      await userEvent.keyboard(how === "Escape" ? "{Escape}" : "{Enter}");
+
+      await expect.poll(() => root.activeElement).toBe(opener);
+      await settle();
+      expect(tip(root)).toBeUndefined();
+      await userEvent.tab();
+      await expect.poll(() => tip(root)).toBe("Open popover");
+    },
+  );
+
+  it("a_dialog_taken_out_of_the_page_gives_the_focus_back", async () => {
+    const { root, opener } = await start("Open dialog");
+
+    find(root, "[data-remove]").focus();
+    await userEvent.keyboard("{Enter}");
+
+    await expect.poll(() => root.querySelector("dialog")).toBeNull();
+    await settle();
+    expect(root.activeElement).toBe(opener);
+    expect(tip(root)).toBeUndefined();
+  });
+
+  it("a_popover_that_opens_shows_no_tooltip", async () => {
+    const { root } = await start("Open popover");
+
+    await expect
+      .poll(() => root.activeElement)
+      .toBe(find(root, '[aria-label="Refresh"]'));
+    await settle();
+    expect(tip(root)).toBeUndefined();
+  });
+
+  it("a_popover_closed_with_Escape_shows_no_tooltip", async () => {
+    const { root, opener } = await start("Open popover");
+    await expect
+      .poll(() => root.activeElement)
+      .toBe(find(root, '[aria-label="Refresh"]'));
+
+    await userEvent.keyboard("{Escape}");
+
+    await expect.poll(() => root.activeElement).toBe(opener);
+    await settle();
+    expect(tip(root)).toBeUndefined();
   });
 });
