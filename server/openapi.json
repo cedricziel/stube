@@ -3235,7 +3235,7 @@
         ]
       },
       "FilesDocumentText": {
-        "description": "The text of a document. Pictures, page layout and list numbers are missing.",
+        "description": "The text of a document. Pictures, page layout and list numbers are missing. A sheet of a\nworkbook is a heading with its name and a table; the title of a slide is a heading.",
         "properties": {
           "blocks": {
             "description": "Its parts, in reading order.",
@@ -10003,7 +10003,7 @@
             ]
           }
         ],
-        "summary": "Read the text of a DOCX or ODT file",
+        "summary": "Read the text of an office document",
         "tags": [
           "files"
         ]

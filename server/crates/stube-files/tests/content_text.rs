@@ -208,7 +208,12 @@ async fn an_office_document_is_known_by_its_type_or_its_name() {
         (".docx", None, 10, false),
         ("Letter.docx.zip", Some("application/zip"), 10, false),
         ("docx", None, 10, false),
-        ("Table.xlsx", None, 10, false),
+        ("Table.xlsx", None, 10, true),
+        ("Table.ods", None, 10, true),
+        ("Trip.PPTX", None, 10, true),
+        ("Trip.odp", None, 10, true),
+        ("Table.xls", None, 10, false),
+        ("Table.csv", Some("application/vnd.ms-excel"), 10, false),
     ]
     .into_iter()
     .enumerate()

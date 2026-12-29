@@ -1,4 +1,4 @@
-//! Finding a DOCX or ODT letter by its words, through the whole server (household-paperwork
+//! Finding a letter or another office document by its words, through the whole server (household-paperwork
 //! group 5): upload, the job that reads it, the index and the search. A script stands in for
 //! the sandbox launcher and gives back the words the file holds. The `real_` test runs the real
 //! reader in the real launcher.

@@ -1,4 +1,4 @@
-//! `stube-document-text <file>`: writes the text of a DOCX or ODT file as JSON to standard
+//! `stube-document-text <file>`: writes the text of an office document as JSON to standard
 //! output (change `files-open-known-types`, design D4). The file is hostile until proven
 //! otherwise, so this program runs only inside the sandbox launcher, and says nothing about the
 //! file on standard error.

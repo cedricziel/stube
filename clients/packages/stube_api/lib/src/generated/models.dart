@@ -3247,7 +3247,8 @@ final class FilesDocumentBlockTable extends FilesDocumentBlock {
   };
 }
 
-/// The text of a document. Pictures, page layout and list numbers are missing.
+/// The text of a document. Pictures, page layout and list numbers are missing. A sheet of a
+/// workbook is a heading with its name and a table; the title of a slide is a heading.
 class FilesDocumentText {
   const FilesDocumentText({required this.blocks, required this.truncated});
 

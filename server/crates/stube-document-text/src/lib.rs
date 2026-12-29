@@ -1,11 +1,16 @@
-//! The text of an office document as headings, paragraphs, list items and tables.
+//! The text of an office document as headings, paragraphs, list items and tables. A sheet of a
+//! workbook is a heading and a table; the title of a slide is a heading.
 //!
 //! Only the named parts of the ZIP container are read. No address in the document is followed,
 //! no picture is loaded, no macro is run, and a document type declaration is refused.
 
 mod docx;
-mod odt;
+mod number;
+mod odf;
+mod ooxml;
 mod out;
+mod pptx;
+mod xlsx;
 
 use std::io::{BufReader, Read, Seek};
 
@@ -73,7 +78,7 @@ enum Stop {
     Refused,
 }
 
-/// Reads a DOCX or ODT file.
+/// Reads a DOCX, XLSX, PPTX, ODT, ODS or ODP file.
 ///
 /// # Errors
 ///
@@ -90,9 +95,9 @@ pub fn read(file: impl Read + Seek) -> Result<Document, NoText> {
     };
     let mut out = out::Out::default();
     let end = if parts.has("content.xml") {
-        odt::read(&mut parts, &mut out)
+        odf::read(&mut parts, &mut out)
     } else {
-        docx::read(&mut parts, &mut out)
+        ooxml::read(&mut parts, &mut out)
     };
     let document = out.finish(end.is_err());
     match end {

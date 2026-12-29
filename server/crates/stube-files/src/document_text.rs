@@ -1,4 +1,4 @@
-//! `GET /files/{id}/text` and `files_read_text`: the text of a DOCX or ODT file (change
+//! `GET /files/{id}/text` and `files_read_text`: the text of an office document (change
 //! `files-open-known-types`, design D4).
 //!
 //! The file is copied to scratch and read by `stube-document-text` in the sandbox launcher.
@@ -60,7 +60,8 @@ impl Default for Gate {
     }
 }
 
-/// The text of a document. Pictures, page layout and list numbers are missing.
+/// The text of a document. Pictures, page layout and list numbers are missing. A sheet of a
+/// workbook is a heading with its name and a table; the title of a slide is a heading.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 #[schema(as = FilesDocumentText)]
 struct DocumentText {
@@ -136,11 +137,15 @@ async fn read(
 
 /// The types there is a reader for, and the names files of an unknown type have.
 /// `content_text::pending_at` asks for the same ones.
-pub(crate) const TYPES: [&str; 2] = [
+pub(crate) const TYPES: [&str; 6] = [
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     "application/vnd.oasis.opendocument.text",
+    "application/vnd.oasis.opendocument.spreadsheet",
+    "application/vnd.oasis.opendocument.presentation",
 ];
-pub(crate) const EXTENSIONS: [&str; 2] = ["docx", "odt"];
+pub(crate) const EXTENSIONS: [&str; 6] = ["docx", "xlsx", "pptx", "odt", "ods", "odp"];
 
 /// Whether there is a reader for this type. The program looks at the content itself.
 pub(crate) fn readable(media_type: &str, name: &str) -> bool {
@@ -318,7 +323,7 @@ pub(crate) async fn call(
 
 pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
     let text = json!({"type":"string"});
-    ToolSpec::builder("read_text","Read document text","Reads the text of a DOCX or ODT file by global file ID: headings, paragraphs, list items and tables in order, without pictures and layout. truncated says that the document goes on. waiting says that another document is being read; ask again after a few seconds. Use files_read for other files.")
+    ToolSpec::builder("read_text","Read document text","Reads the text of a DOCX, XLSX, PPTX, ODT, ODS or ODP file by global file ID: headings, paragraphs, list items and tables in order, without pictures and layout. A sheet is a heading with its name and a table of its stored values; the title of a slide is a heading. Hidden sheets are left out. truncated says that the document goes on. waiting says that another document is being read; ask again after a few seconds. Use files_read for other files.")
         .input_schema(json!({"type":"object","required":["id"],"additionalProperties":false,
           "properties":{"id":text}}))
         .output_schema(json!({"type":"object","additionalProperties":false,
@@ -362,7 +367,7 @@ pub(crate) fn routes(gate: &Gate) -> Vec<RouteSpec> {
         .build();
     let op = OperationBuilder::new()
         .operation_id(Some("fileText"))
-        .summary(Some("Read the text of a DOCX or ODT file"))
+        .summary(Some("Read the text of an office document"))
         .tag("files")
         .response("200", ok)
         .response(

@@ -27,6 +27,10 @@ pub(crate) struct Out {
     /// Rows of the outermost table; a table inside a cell adds its words to that cell.
     rows: Vec<Vec<String>>,
     tables: usize,
+    /// The table is a sheet: what is empty at the end of a row or of the sheet is not there.
+    sheet: bool,
+    /// Empty cells of a sheet before the next one, paid for once there is a next one.
+    blanks: usize,
 }
 
 impl Out {
@@ -78,6 +82,7 @@ impl Out {
         }
         let text = text.trim_end().to_owned();
         if self.tables > 0 {
+            self.fill()?;
             if let Some(cell) = self.rows.last_mut().and_then(|row| row.last_mut()) {
                 if !cell.is_empty() {
                     cell.push('\n');
@@ -100,6 +105,46 @@ impl Out {
             self.spend(BLOCK)?;
         }
         self.tables += 1;
+        Ok(())
+    }
+
+    /// Opens a table that is a sheet.
+    pub(crate) fn start_sheet(&mut self) -> Result<(), Stop> {
+        self.sheet = true;
+        self.start_table()
+    }
+
+    /// Adds a paragraph of its own.
+    pub(crate) fn line(&mut self, text: &str, role: Role) -> Result<(), Stop> {
+        self.start_paragraph()?;
+        self.text(text)?;
+        self.end_paragraph(role)
+    }
+
+    /// Leaves the cells of a sheet's row empty up to `column`; a column that is behind the last
+    /// cell is no place to go to.
+    pub(crate) fn go_to(&mut self, column: usize) {
+        let there = self.rows.last().map_or(0, Vec::len);
+        self.blanks = self.blanks.max(column.saturating_sub(there));
+    }
+
+    /// Puts the empty cells before the open one, now that it holds something.
+    fn fill(&mut self) -> Result<(), Stop> {
+        if self.blanks == 0 {
+            return Ok(());
+        }
+        let Some(cell) = self.rows.last_mut().and_then(Vec::pop) else {
+            return Ok(());
+        };
+        for _ in 0..std::mem::take(&mut self.blanks) {
+            self.spend(CELL)?;
+            if let Some(row) = self.rows.last_mut() {
+                row.push(String::new());
+            }
+        }
+        if let Some(row) = self.rows.last_mut() {
+            row.push(cell);
+        }
         Ok(())
     }
 
@@ -129,6 +174,14 @@ impl Out {
         let Some(cell) = last.filter(|_| self.tables == 1).cloned() else {
             return Ok(());
         };
+        if self.sheet && cell.is_empty() {
+            if let Some(row) = self.rows.last_mut() {
+                row.pop();
+            }
+            self.used = self.used.saturating_sub(CELL);
+            self.blanks = self.blanks.saturating_add(times);
+            return Ok(());
+        }
         for _ in 1..times {
             self.spend(cost(&cell))?;
             if let Some(row) = self.rows.last_mut() {
@@ -143,6 +196,12 @@ impl Out {
         let Some(row) = self.rows.last().filter(|_| self.tables == 1).cloned() else {
             return Ok(());
         };
+        self.blanks = 0;
+        if self.sheet && row.is_empty() {
+            self.rows.pop();
+            self.used = self.used.saturating_sub(CELL);
+            return Ok(());
+        }
         for _ in 1..times {
             self.spend(CELL + row.iter().map(|cell| cost(cell)).sum::<usize>())?;
             self.rows.push(row.clone());
@@ -153,6 +212,7 @@ impl Out {
     pub(crate) fn end_table(&mut self) {
         self.tables = self.tables.saturating_sub(1);
         if self.tables == 0 {
+            self.sheet = false;
             self.push_table();
         }
     }

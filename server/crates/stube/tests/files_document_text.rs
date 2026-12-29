@@ -162,7 +162,14 @@ fn ask(w: &World, id: &Value) -> std::net::TcpStream {
 async fn text_rest_mcp_parity() {
     let w = World::new().await;
     let agent = w.agent();
-    for name in ["Letter.docx", "Letter.ODT"] {
+    for name in [
+        "Letter.docx",
+        "Letter.ODT",
+        "Budget.xlsx",
+        "Budget.ods",
+        "Trip.pptx",
+        "Trip.odp",
+    ] {
         let id = w.file(name, format!("LETTER {name}\n"));
         let rest = w.text(&w.owner, &id);
         assert_eq!(rest.status, 200, "{}", rest.text);
@@ -177,7 +184,7 @@ async fn text_rest_mcp_parity() {
         assert_eq!(mcp.structured(), &rest.body, "{}", mcp.text);
     }
     let started = w.started();
-    assert_eq!(started.len(), 4);
+    assert_eq!(started.len(), 12);
     // Nothing of a document stays behind.
     until("the scratch files are removed", || {
         started.iter().all(|work| !work.parent().unwrap().exists())

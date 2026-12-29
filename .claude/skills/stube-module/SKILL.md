@@ -248,13 +248,14 @@ the BLAKE3 hash from `files_list`. The 1 MiB limit applies before encoding.
 Use `resources/read` with the same URI through 4 MiB. Larger downloads use the authorized REST content path in the 413 problem.
 Leave encrypted bytes intact and keep the key on the member's device.
 
-The original of a DOCX or ODT letter is a ZIP file. `files_read_text` and
-GET `/files/{id}/text` give its headings, paragraphs, lists and tables. A
+The original of an office document (DOCX, XLSX, PPTX, ODT, ODS, ODP) is a ZIP file. `files_read_text` and
+GET `/files/{id}/text` give its headings, paragraphs, lists and tables; a sheet is a heading with
+its name and a table. A
 `{"waiting": true}` answer (`202` over REST) means another document is
 being read. Ask again after `Retry-After`; an MCP client, which gets no
 interval, waits a few seconds. Only `stube-document-text` parses such
 files, in the sandbox launcher; extend it instead of parsing in the server.
-The job `files.pdf-text` runs it too, so search finds a letter by its words.
+The job `files.pdf-text` runs it too, so search finds a document by its words.
 A new type goes into `TYPES` and `EXTENSIONS` of `document_text.rs`; raise
 `OFFICE_VERSION` in `content_text.rs` when stored words must be read again.
 

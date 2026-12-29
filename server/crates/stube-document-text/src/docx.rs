@@ -6,7 +6,7 @@ use std::io::{Read, Seek};
 use quick_xml::events::BytesStart;
 
 use crate::out::{Out, Role};
-use crate::{Node, Parts, Stop, attribute};
+use crate::{Node, Parts, Stop, attribute, ooxml};
 
 /// How many styles a style may be based on, one on the other.
 const STYLE_DEPTH: usize = 10;
@@ -61,17 +61,19 @@ impl Paragraph {
     }
 }
 
-pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>, out: &mut Out) -> Result<(), Stop> {
-    let main = main_part(parts)?;
-    let folder = main.rsplit_once('/').map_or("", |(folder, _)| folder);
-    let styles = styles(parts, &format!("{folder}/styles.xml"))?;
+pub(crate) fn read<R: Read + Seek>(
+    parts: &mut Parts<R>,
+    main: &str,
+    out: &mut Out,
+) -> Result<(), Stop> {
+    let styles = styles(parts, &format!("{}styles.xml", ooxml::folder(main)))?;
     // A text box puts a paragraph inside another.
     let mut open: Vec<Paragraph> = Vec::new();
     let mut described = false;
     let mut in_text = false;
     // Text that was moved elsewhere, the format before a tracked change, and the second copy of a text box for older programs.
     let mut skipped = 0_usize;
-    parts.each(&main, |node| {
+    parts.each(main, |node| {
         match node {
             Node::Open(element) => match element.local_name().as_ref() {
                 "moveFrom" | "pPrChange" | "Fallback" => skipped += 1,
@@ -112,28 +114,6 @@ pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>, out: &mut Out) -> Resul
         }
         Ok(())
     })
-}
-
-/// The part that holds the text. The container names it; most call it `word/document.xml`.
-fn main_part<R: Read + Seek>(parts: &mut Parts<R>) -> Result<String, Stop> {
-    let mut found = None;
-    parts.each("_rels/.rels", |node| {
-        if let Node::Open(element) = node
-            && attribute(element, "Type").is_some_and(|kind| kind.ends_with("/officeDocument"))
-            && attribute(element, "TargetMode").is_none_or(|mode| mode != "External")
-        {
-            found = attribute(element, "Target");
-        }
-        Ok(())
-    })?;
-    let name = found.ok_or(Stop::Refused)?;
-    let name = name.trim_start_matches('/').to_owned();
-    // A workbook or a presentation has another main part, which has no paragraphs to give.
-    if name.starts_with("word/") {
-        Ok(name)
-    } else {
-        Err(Stop::Refused)
-    }
 }
 
 /// The paragraph styles by their identifier, which is in the language of the program that wrote
