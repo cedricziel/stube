@@ -353,6 +353,7 @@ impl Module for Files {
             let module = self.context.get()?;
             match action {
                 "rename_note" => Some(note_rename::target(module, ctx.principal(), args).await),
+                "mount_attach" => Some(mount_tools::target(module, ctx.principal(), args).await),
                 _ => None,
             }
         })

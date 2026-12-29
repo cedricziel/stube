@@ -7,7 +7,7 @@
 
 use serde_json::{Value, json};
 use stube_sdk::mcp::{IncompleteTool, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec};
-use stube_sdk::{FieldError, ModuleCtx, Problem};
+use stube_sdk::{FieldError, ModuleCtx, Principal, Problem};
 
 use crate::mounts::{self, AttachRequest};
 use crate::scan::{self, RescanRequest};
@@ -45,6 +45,19 @@ pub(crate) async fn call(
         }
     };
     answer.map_err(|error| Problem::internal(&error))
+}
+
+/// What the person is asked to attach: the folder's label and the name it gets in Files.
+/// Someone who may not manage the household reads only what the call said.
+pub(crate) async fn target(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> String {
+    let said = |field: &str| args[field].as_str().unwrap_or_default().trim().to_owned();
+    let folder = said("config_id");
+    let offered = mounts::available(ctx, principal).await.unwrap_or_default();
+    let label = offered
+        .into_iter()
+        .find(|mount| mount.config_id == folder)
+        .map_or(folder, |mount| mount.label);
+    format!("{label}, shown in Files as {}", said("name"))
 }
 
 pub(crate) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {

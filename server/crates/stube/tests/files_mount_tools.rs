@@ -74,6 +74,13 @@ impl World {
         json!({"config_id": mount, "parent": self.home, "name": mount})
     }
 
+    /// The question that `tool` puts to the person before it runs.
+    fn question(&self, agent: &str, tool: &str, args: &Value) -> String {
+        let capabilities = json!({"elicitation": {"form": {}}});
+        let asked = self.f.mcp_call_as(agent, tool, args, &capabilities);
+        asked.body["result"]["inputRequests"]["confirm"].to_string()
+    }
+
     /// Calls `tool` and answers its question with `accept`.
     fn confirmed(&self, agent: &str, tool: &str, args: &Value, accept: bool) -> Reply {
         let capabilities = json!({"elicitation": {"form": {}}});
@@ -185,7 +192,10 @@ async fn the_tools_give_the_result_of_the_routes() {
 #[tokio::test(flavor = "multi_thread")]
 async fn attaching_and_detaching_wait_for_the_person() {
     let w = World::new().await;
-    let args = w.attach_args("media");
+    let mut args = w.attach_args("media");
+    args["name"] = json!("Films");
+    let asked = w.question(&w.agent, "files_mount_attach", &args);
+    assert!(asked.contains("media, shown in Files as Films"), "{asked}");
     let refused = w.f.mcp_call(&w.agent, "files_mount_attach", &args);
     assert_eq!(
         refused.tool_problem()["type"],
@@ -196,6 +206,8 @@ async fn attaching_and_detaching_wait_for_the_person() {
 
     w.confirmed(&w.agent, "files_mount_attach", &args, true);
     let args = json!({"id": w.mounts()[0]["id"], "idempotency_key": "off"});
+    let asked = w.question(&w.agent, "files_mount_detach", &args);
+    assert!(asked.contains("Films"), "{asked}");
     w.confirmed(&w.agent, "files_mount_detach", &args, false);
     assert_ne!(w.mounts()[0]["state"], "detaching");
     w.f.stop().await;
@@ -226,6 +238,29 @@ async fn a_member_and_another_household_are_refused_as_over_rest() {
         w.confirmed(&agent, "files_mount_attach", &w.attach_args("scans"), true),
     ];
     let detach = json!({"id": id, "idempotency_key": "off"});
+    // What a folder is called and whether it exists stay with the household's admins.
+    for (tool, args, unknown) in [
+        (
+            "files_mount_attach",
+            w.attach_args("media"),
+            w.attach_args("nothing"),
+        ),
+        (
+            "files_mount_detach",
+            detach.clone(),
+            json!({"id": format!("stube:files:mount:{}", uuid::Uuid::now_v7()), "idempotency_key": "off"}),
+        ),
+    ] {
+        let (asked, about) = (w.question(&agent, tool, &args), args.to_string());
+        let other = w.question(&agent, tool, &unknown);
+        let plain = |asked: &str, id: &Value| asked.replace(id.as_str().unwrap_or("-"), "ID");
+        let named = |asked: &str| asked.replace("nothing", "media");
+        assert_eq!(
+            plain(&asked, &args["id"]),
+            named(&plain(&other, &unknown["id"])),
+            "{about}"
+        );
+    }
     calls.push(w.confirmed(&agent, "files_mount_detach", &detach, true));
     for call in calls {
         assert_eq!(call.tool_problem()["type"], FORBIDDEN, "{}", call.text);
