@@ -6,7 +6,7 @@
 
 ## 2. Recently changed files (scope `ui`)
 
-- [ ] 2.1 "Pick up where you left off"; prove with `home.test.ts` (`recent_files_open_their_file`, `an_unreadable_list_hides_the_part`, `a_household_switch_drops_late_files`).
+- [x] 2.1 "Pick up where you left off"; prove with `home.test.ts` (`recent_files_open_their_file`, `an_unreadable_list_hides_the_part`, `a_household_switch_drops_late_files`, `nothing_is_read_without_the_files_app`, `the_list_is_read_again_when_the_page_comes_back`, `a_long_file_name_stays_on_a_narrow_screen`, `the_part_starts_at_the_greetings_edge_and_does_not_move_the_tiles`).
 
 ## 3. New photos (scope `ui`)
 

@@ -19,6 +19,14 @@ export const de: Texts = {
     admin: "Verwaltung",
   },
   home: {
+    recent: "Mach weiter, wo du warst",
+    changed: (age: string) => `Geändert ${age}`,
+    age: {
+      now: "gerade eben",
+      minutes: (n: number) => `vor ${String(n)} Min.`,
+      hours: (n: number) => `vor ${String(n)} Std.`,
+      days: (n: number) => `vor ${String(n)} ${n === 1 ? "Tag" : "Tagen"}`,
+    },
     morning: {
       named: (name: string) => `Guten Morgen, ${name}`,
       plain: "Guten Morgen",

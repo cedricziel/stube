@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Button, EmptyState, Icon } from "@stube/ui";
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import AppTile from "../apps/AppTile.svelte";
   import type { LauncherApp } from "../launcher/apps.ts";
   import { texts } from "../texts/index.ts";
@@ -13,6 +13,7 @@
     household,
     locale,
     onopen,
+    parts,
   }: {
     /** The launcher's apps; module apps first, then system apps. */
     apps: readonly LauncherApp[];
@@ -20,6 +21,8 @@
     household: string;
     locale: string;
     onopen: (app: LauncherApp) => void;
+    /** What is read after Home shows, below the tiles so that they do not move. */
+    parts?: Snippet;
   } = $props();
 
   const hasModules = $derived(apps.some((app) => app.module));
@@ -101,6 +104,7 @@
         description={t.desktop.noAppsMember}
       />
     {/if}
+    {@render parts?.()}
   </div>
 </div>
 

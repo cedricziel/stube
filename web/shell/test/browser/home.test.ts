@@ -41,12 +41,23 @@ afterEach(async () => {
   await page.viewport(1280, 800);
 });
 
-async function show(width: number, locale = "en") {
+const nothing = () =>
+  Promise.resolve(Response.json({ items: [], unread_count: 0 }));
+
+async function show(
+  width: number,
+  locale = "en",
+  answer: (url: URL) => Promise<Response> | undefined = () => undefined,
+  modules = manifest.modules,
+) {
   await page.viewport(width, 800);
   await loadTexts(locale);
-  const booted = inLanguage(manifest, locale);
+  const booted = inLanguage({ ...manifest, modules }, locale);
   const { shell } = shellFixture(
-    () => Promise.resolve(Response.json({ items: [], unread_count: 0 })),
+    (input) => {
+      const url = new URL(input, location.origin);
+      return answer(url) ?? nothing();
+    },
     {
       manifest: booted,
       compact: width < 720,
@@ -255,5 +266,159 @@ describe("Home", () => {
     } finally {
       manifest.household = household;
     }
+  });
+});
+
+const hit = (n: number, extra: Record<string, unknown> = {}) => ({
+  id: `stube:files:file:0000000${String(n)}-0000-7000-8000-000000000000`,
+  type: "files/file",
+  title: `Letter ${String(n)}`,
+  icon: "file-pdf",
+  subtitle: "Home \u203a Paperwork",
+  updated_at: new Date(Date.now() - n * 3_600_000).toISOString(),
+  deep_link: `/app/files/file/${String(n)}`,
+  snippet: "",
+  ...extra,
+});
+/** Answers the two reads of the recent files, with the session in household `current`. */
+function files_of(
+  items: unknown[],
+  current = () => "h",
+  asked: URL[] = [],
+): (url: URL) => Promise<Response> | undefined {
+  return (url) => {
+    if (url.pathname === "/api/v1/me/households")
+      return Promise.resolve(
+        Response.json({
+          items: [{ id: current(), name: "Ziel", current: true }],
+        }),
+      );
+    if (url.pathname !== "/api/v1/search") return undefined;
+    asked.push(url);
+    return Promise.resolve(Response.json({ items, next_cursor: null }));
+  };
+}
+const rows = () => [
+  ...(home()?.querySelectorAll<HTMLButtonElement>("[data-recent] button") ??
+    []),
+];
+const loaded = async () => {
+  await vi.waitFor(() => {
+    expect(rows().length).toBeGreaterThan(0);
+  });
+};
+
+describe("Home: recently changed files", () => {
+  it("recent_files_open_their_file", async () => {
+    const asked: URL[] = [];
+    const items = [1, 2, 3, 4].map((n) => hit(n));
+    const shell = await show(1280, "en", files_of(items, undefined, asked));
+    const open = vi.spyOn(shell.objects, "open").mockResolvedValue();
+    await loaded();
+
+    expect(asked[0]?.searchParams.get("type")).toBe("files/file");
+    expect(asked[0]?.searchParams.get("facet.origin")).toBe("managed");
+    expect(asked[0]?.searchParams.getAll("facet.media")).toEqual([
+      "application",
+      "text",
+    ]);
+    expect(asked[0]?.searchParams.get("limit")).toBe("4");
+    expect(asked[0]?.searchParams.has("query")).toBe(false);
+    expect(home()?.textContent).toContain("Pick up where you left off");
+    expect(rows()).toHaveLength(4);
+    expect(rows()[1]?.textContent.replaceAll(/\s+/g, " ")).toContain(
+      "Letter 2 Changed 2 h ago \u00b7 Paperwork",
+    );
+
+    rows()[0]?.click();
+    expect(open).toHaveBeenCalledWith(hit(1).id);
+  });
+
+  it("an_unreadable_list_hides_the_part", async () => {
+    let asked = 0;
+    await show(1280, "en", (url) => {
+      if (url.pathname !== "/api/v1/search") return undefined;
+      asked += 1;
+      return Promise.resolve(
+        Response.json(
+          { type: "urn:stube:problem:forbidden", status: 403 },
+          {
+            status: 403,
+            headers: { "content-type": "application/problem+json" },
+          },
+        ),
+      );
+    });
+    await vi.waitFor(() => {
+      expect(asked).toBeGreaterThan(0);
+    });
+    await settled();
+
+    expect(home()?.querySelector("[data-recent]")).toBeNull();
+    expect(tiles()).toContain("Files");
+  });
+
+  it("a_household_switch_drops_late_files", async () => {
+    let answered = false;
+    const late = files_of([hit(1)], () => "another");
+    await show(1280, "en", (url) => {
+      if (url.pathname === "/api/v1/me/households") answered = true;
+      return late(url);
+    });
+    await vi.waitFor(() => {
+      expect(answered).toBe(true);
+    });
+    await settled();
+
+    expect(home()?.textContent).not.toContain("Letter 1");
+  });
+
+  it("nothing_is_read_without_the_files_app", async () => {
+    const asked: URL[] = [];
+    await show(1280, "en", files_of([hit(1)], undefined, asked), [
+      app("photos", "Photos"),
+    ]);
+    await settled();
+
+    expect(asked).toHaveLength(0);
+    expect(home()?.querySelector("[data-recent]")).toBeNull();
+  });
+
+  it("the_list_is_read_again_when_the_page_comes_back", async () => {
+    let items = [hit(1)];
+    await show(1280, "en", (url) => files_of(items)(url));
+    await loaded();
+
+    items = [hit(2)];
+    document.dispatchEvent(new Event("visibilitychange"));
+
+    await vi.waitFor(() => {
+      expect(rows()[0]?.textContent).toContain("Letter 2");
+    });
+  });
+
+  it("a_long_file_name_stays_on_a_narrow_screen", async () => {
+    const title = "Versicherungsbescheinigung".repeat(5);
+    await show(320, "de", files_of([hit(1, { title })]));
+    await loaded();
+
+    expect(home()?.scrollWidth).toBeLessThanOrEqual(320);
+    expect(rows()[0]?.textContent).toContain(title);
+    expect(rows()[0]?.textContent).toContain("Geändert vor 1 Std.");
+  });
+
+  it("the_part_starts_at_the_greetings_edge_and_does_not_move_the_tiles", async () => {
+    await show(1440, "en", files_of([hit(1)]));
+    const before = home()?.querySelector("li")?.getBoundingClientRect().top;
+    await loaded();
+
+    const part = home()
+      ?.querySelector("[data-recent]")
+      ?.getBoundingClientRect();
+    expect(part?.left).toBe(heading()?.getBoundingClientRect().left);
+    expect(part?.width).toBeLessThanOrEqual(512);
+    expect(home()?.querySelector("li")?.getBoundingClientRect().top).toBe(
+      before,
+    );
   });
 });

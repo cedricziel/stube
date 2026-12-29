@@ -4,6 +4,7 @@ import type { Texts } from "./index.ts";
 /** German with "Sie": only the texts that differ from `de.ts`. */
 export const deFormal: Texts = {
   ...de,
+  home: { ...de.home, recent: "Machen Sie weiter, wo Sie waren" },
   desktop: {
     ...de.desktop,
     noAppsAdmin:
