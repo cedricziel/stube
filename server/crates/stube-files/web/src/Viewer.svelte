@@ -67,6 +67,8 @@
         readonly offer?: string | undefined;
         /** A note's parts; null when only its source is shown, unset for another file. */
         readonly note?: readonly NotePart[] | null | undefined;
+        /** A PDF's bytes, which `PdfView.svelte` draws. */
+        readonly paper?: ArrayBuffer;
       };
 
   /**
@@ -124,9 +126,7 @@
           : signed
             ? previewOf(node.media_type)
             : memberPreviewOf(node);
-      // The share page allows no frames, and a browser without a PDF viewer would leave one empty.
-      if (preview === "pdf" && (signed || !navigator.pdfViewerEnabled))
-        preview = null;
+      if (preview === "pdf" && signed) preview = null;
       // A host whose media elements send no credential may still have an address they can play.
       const address =
         signed && played(preview)
@@ -174,11 +174,10 @@
         const note = !signed && isNote(node) ? await readNote(text, signal) : undefined;
         return { kind: "file", node, preview, body: text, note } as const;
       }
-      let blob = await response.blob();
-      if (signal.aborted) return null;
-      // What is framed is typed here, never by the file or the server.
       if (preview === "pdf")
-        blob = new Blob([blob], { type: "application/pdf" });
+        return { kind: "file", node, preview, body: null, paper: await response.arrayBuffer() } as const;
+      const blob = await response.blob();
+      if (signal.aborted) return null;
       url = URL.createObjectURL(blob);
       return { kind: "file", node, preview, body: url } as const;
     })().then(
@@ -222,15 +221,6 @@
     if (shown === at) mediaFailed = lost ? "lost" : "unplayable";
   }
 
-  /** A page whose policy allows no frames refuses the PDF's: offer the download instead. */
-  function onrefused(event: SecurityPolicyViolationEvent): void {
-    if (shown.kind !== "file" || shown.preview !== "pdf") return;
-    if (event.violatedDirective !== "frame-src") return;
-    if (!event.blockedURI.startsWith("blob")) return;
-    if (shown.body) URL.revokeObjectURL(shown.body);
-    shown = { ...shown, preview: null, body: null };
-  }
-
   /**
    * Saves the file. A host with its own save dialog gets the id and nothing else, and no bytes
    * pass through the page; cancelling it is not an outcome. Otherwise the browser downloads the
@@ -255,7 +245,7 @@
       } else if (
         // Only bytes the page already holds; a media element's address is not for saving.
         held?.startsWith("blob:") &&
-        (preview === "image" || preview === "pdf" || played(preview))
+        (preview === "image" || played(preview))
       )
         saveUrl(held, node.name);
       else {
@@ -270,13 +260,6 @@
       downloading = false;
     }
   }
-  // Svelte types no attribute for this event, so it is added by hand.
-  $effect(() => {
-    document.addEventListener("securitypolicyviolation", onrefused);
-    return () => {
-      document.removeEventListener("securitypolicyviolation", onrefused);
-    };
-  });
 </script>
 
 {#snippet backButton()}
@@ -303,7 +286,7 @@
     {/if}
     <ProblemView problem={shown.problem} />
   {:else}
-    {@const { node, preview, body, offer, note } = shown}
+    {@const { node, preview, body, offer, note, paper } = shown}
     {@const url = preview === "text" ? null : body}
     <header class="bar" class:many={!signed && preview === "text" && isNote(node)}>
       {@render backButton()}
@@ -400,8 +383,14 @@
             onerror={(event) => void mediaStopped(event.currentTarget as HTMLMediaElement)}
           ></video>
         {/key}
-      {:else if url && preview === "pdf"}
-        <iframe src={url} title={node.name}></iframe>
+      {:else if paper}
+        {#await import("./PdfView.svelte")}
+          <Spinner label="Loading" />
+        {:then { default: PdfView }}
+          <PdfView bytes={paper} />
+        {:catch}
+          <p class="center" role="alert">This PDF could not be shown. Download it to open it.</p>
+        {/await}
       {:else}
         <div class="center">
           {#if offer}
@@ -421,9 +410,11 @@
             {#if withheld(node)}
               {NOT_FROM_LINK}.
             {:else}
-              {node.available
-                ? "This file can't be shown here. Download it to open it."
-                : "This file is on a disk that is not available right now."}
+              {!node.available
+                ? "This file is on a disk that is not available right now."
+                : !signed && previewOf(node.media_type) === "pdf"
+                  ? "This PDF is too large to show here. Download it to open it."
+                  : "This file can't be shown here. Download it to open it."}
             {/if}
           </p>
           {/if}
@@ -495,12 +486,6 @@
     max-inline-size: 100%;
     max-block-size: 100%;
     object-fit: contain;
-  }
-  iframe {
-    place-self: stretch;
-    border: 0;
-    inline-size: 100%;
-    block-size: 100%;
   }
   .center {
     display: grid;

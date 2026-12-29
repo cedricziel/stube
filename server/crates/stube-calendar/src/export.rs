@@ -36,8 +36,9 @@ async fn write_events(
     Ok(())
 }
 
-/// The calendars that this person added, each with its name and colour. A guest gets them
-/// too, although they cannot open them: nobody else sees what is in them.
+/// The calendars that this person added, each with its name and colour. A guest cannot open
+/// them and gets those that nobody else sees. Each is asked for when it is read, because an
+/// export can wait.
 async fn write_added(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -45,6 +46,9 @@ async fn write_added(
     out: &mut dyn ExportSink,
 ) -> Result<(), Problem> {
     for row in ADDED.owned_by(ctx, tx, account).await? {
+        if !ADDED.may_export(ctx, tx, account, row.id).await? {
+            continue;
+        }
         let folder = format!("calendar/added/{}", row.id);
         let colour: String =
             sqlx::query_scalar("SELECT colour FROM calendars WHERE household_id=$1 AND id=$2")

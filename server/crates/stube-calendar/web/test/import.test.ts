@@ -3,7 +3,7 @@ import { page } from "vitest/browser";
 import { afterEach, expect, test } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import type { Report } from "../src/import.ts";
-import { calendar, club, Fake, own, place } from "./fake.ts";
+import { action, calendar, club, Fake, own, place } from "./fake.ts";
 
 afterEach(async () => {
   cleanup();
@@ -54,12 +54,7 @@ async function open(...answers: Answer[]) {
     });
   };
   const view = fake.open();
-  const start = await waitFor(() => {
-    const button = view.getByRole("button", { name: "Import" });
-    if ((button as HTMLButtonElement).disabled) throw new Error("Loading");
-    return button;
-  });
-  await fireEvent.click(start);
+  await action(view, "Import");
   await view.findByRole("heading", { name: "Import a calendar" });
   const press = async (name: string | RegExp) =>
     fireEvent.click(await view.findByRole("button", { name }));

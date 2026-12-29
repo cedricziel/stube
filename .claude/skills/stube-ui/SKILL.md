@@ -247,7 +247,11 @@ The desktop window in `clients/apps/desktop/lib/main.dart` uses `StubeActionPage
 Calendar runs the same bundle in the shell and Hub. Keep the module opt-in,
 use the host session, and clear the month on denial, failed refresh or session end.
 The server works out the days: ask `GET /occurrences` for the weeks in view and never
-expand a rule in the browser to show it. `Month.svelte` is a grid with one tab stop whose
+expand a rule in the browser to show it. `Hours.svelte` draws one or more days by the hour, and `layout.ts` says without a page
+where each event lies: lanes, midnight, clock changes, and what goes above the hours. The place is only visual: each day is a
+list in order of time, and the words of an event say all that the picture shows. `view.ts` keeps the last view in the browser,
+for each household and account; the first time it is Week, or Day below 560 pixels. The dates above a week are one tab stop, and
+below 560 pixels its blocks have no text. `Month.svelte` is a grid with one tab stop whose
 button names say the full date, today and the number of events. It stays local until a
 second screen needs a month. Take week start and names from the session's locale.
 `EventForm.svelte` sends fields to the server and never writes iCalendar text; `form.ts` holds its rules without a page. An all-day end

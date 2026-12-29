@@ -68,14 +68,34 @@ When the browser cannot decode a recording, Files SHALL say that this browser ca
 - **WHEN** a member opens `birthday.avi` in a browser that cannot decode it
 - **THEN** the viewer says so, offers Download and does not suggest trying again
 
-### Requirement: Show a whole PDF or offer it
+### Requirement: Read a PDF in place
 
-Files SHALL frame a PDF only where the browser shows all its pages, and offer the download elsewhere.
+Files SHALL draw every page of a PDF of up to 64 MB for a signed-in member, on the web and in Hub, with the page number, zoom and text that can be selected and read aloud. Nothing in the PDF SHALL run, cause a request or open a file. A link SHALL say where it leads before it opens, and only web, mail and telephone addresses SHALL open. The window SHALL stay usable while a PDF is read.
 
-#### Scenario: Two pages on a phone
+#### Scenario: Three pages on a phone
 
-- **WHEN** a member opens a PDF of two pages in a phone's browser
-- **THEN** both pages can be read, or the viewer offers the download instead of half a document
+- **WHEN** a member opens a PDF of three pages on a phone
+- **THEN** each page fits the width of the screen, all three can be reached, and the page number is shown
+
+#### Scenario: A harmful PDF
+
+- **WHEN** a member opens a PDF with a script that runs on opening, a link that starts a program and a link to a website
+- **THEN** no script runs, nothing is requested, and only the link to the website can be used
+
+#### Scenario: A protected or damaged PDF
+
+- **WHEN** a member opens a PDF that needs a password, or a damaged one
+- **THEN** Files says which of the two it is and offers Download
+
+#### Scenario: A PDF that keeps the reader busy
+
+- **WHEN** a PDF takes longer than 20 seconds to open or to draw one page
+- **THEN** Files stops reading it, says so and offers Download, and the window could be used all the time
+
+#### Scenario: A PDF the member lost access to
+
+- **WHEN** a member presses Space on a PDF that is no longer shared with them
+- **THEN** the content route answers `404` `urn:stube:problem:not-found` and nothing of the PDF is shown
 
 ### Requirement: Open files with the device's viewer in Hub
 

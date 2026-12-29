@@ -31,7 +31,7 @@ Requires: item-menus group 1
 
 Requires: item-menus group 1
 
-- [ ] 4.1 The menus of an event, an empty time and a calendar in the list; prove with browser tests, with a person who may only look.
+- [x] 4.1 The menus of an event, a day, an empty time among the hours and a calendar in the list, in one component that every view uses; prove with `server/crates/stube-calendar/web/test/menu.test.ts`, with a person who has no calendar.
 
 ## 5. The Photos app and Hub (scope `app-photos`)
 

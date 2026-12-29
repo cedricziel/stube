@@ -784,6 +784,46 @@ class ArtistSummary {
   };
 }
 
+/// The body of `POST /mounts`.
+class AttachMount {
+  const AttachMount({
+    required this.configId,
+    required this.name,
+    required this.parent,
+  });
+
+  factory AttachMount.fromJson(Map<String, dynamic> json) => AttachMount(
+    configId: json['config_id'] as String,
+    name: json['name'] as String,
+    parent: json['parent'] as String,
+  );
+
+  final String configId;
+  final String name;
+  final String parent;
+  Map<String, dynamic> toJson() => {
+    'config_id': configId,
+    'name': name,
+    'parent': parent,
+  };
+}
+
+/// The body of the mount listings.
+class AttachedMounts {
+  const AttachedMounts({required this.items});
+
+  factory AttachedMounts.fromJson(Map<String, dynamic> json) => AttachedMounts(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => MountItem.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<MountItem> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
 /// Which roles a household audience covers.
 enum Audience {
   members('members'),
@@ -884,6 +924,49 @@ class AuditPage {
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
     if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// A configured mount the household may attach.
+class AvailableMount {
+  const AvailableMount({
+    required this.attached,
+    required this.configId,
+    required this.label,
+  });
+
+  factory AvailableMount.fromJson(Map<String, dynamic> json) => AvailableMount(
+    attached: json['attached'] as bool,
+    configId: json['config_id'] as String,
+    label: json['label'] as String,
+  );
+
+  final bool attached;
+  final String configId;
+  final String label;
+  Map<String, dynamic> toJson() => {
+    'attached': attached,
+    'config_id': configId,
+    'label': label,
+  };
+}
+
+/// The body of the mount listings.
+class AvailableMounts {
+  const AvailableMounts({required this.items});
+
+  factory AvailableMounts.fromJson(Map<String, dynamic> json) =>
+      AvailableMounts(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => AvailableMount.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+
+  final List<AvailableMount> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
   };
 }
 
@@ -1486,38 +1569,58 @@ class CalendarImportReport {
 /// A calendar that the caller can read.
 class CalendarInfo {
   const CalendarInfo({
+    required this.canChange,
     required this.colour,
     required this.events,
     required this.id,
     required this.kind,
     required this.name,
+    this.owner,
+    this.people,
     this.restorableUntil,
+    required this.seenBy,
   });
 
   factory CalendarInfo.fromJson(Map<String, dynamic> json) => CalendarInfo(
+    canChange: json['can_change'] as bool,
     colour: CalendarColour.fromJson(json['colour'] as String),
     events: json['events'] as int,
     id: json['id'] as String,
     kind: CalendarKind.fromJson(json['kind'] as String),
     name: json['name'] as String,
+    owner: json['owner'] == null ? null : json['owner'] as String,
+    people: json['people'] == null
+        ? null
+        : (json['people'] as List<dynamic>)
+              .map((item) => item as String)
+              .toList(),
     restorableUntil: json['restorable_until'] == null
         ? null
         : json['restorable_until'] as String,
+    seenBy: CalendarSeenBy.fromJson(json['seen_by'] as String),
   );
 
+  final bool canChange;
   final CalendarColour colour;
   final int events;
   final String id;
   final CalendarKind kind;
   final String name;
+  final String? owner;
+  final List<String>? people;
   final String? restorableUntil;
+  final CalendarSeenBy seenBy;
   Map<String, dynamic> toJson() => {
+    'can_change': canChange,
     'colour': colour.toJson(),
     'events': events,
     'id': id,
     'kind': kind.toJson(),
     'name': name,
+    if (owner != null) 'owner': owner!,
+    if (people != null) 'people': people!.map((item) => item).toList(),
     if (restorableUntil != null) 'restorable_until': restorableUntil!,
+    'seen_by': seenBy.toJson(),
   };
 }
 
@@ -1780,6 +1883,27 @@ class CalendarSavedEvent {
     'event': event.toJson(),
     'id': id,
   };
+}
+
+/// Who sees a calendar now.
+enum CalendarSeenBy {
+  you('you'),
+  household('household'),
+  people('people');
+
+  const CalendarSeenBy(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static CalendarSeenBy fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown CalendarSeenBy: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }
 
 /// A day of the week.
@@ -4268,6 +4392,139 @@ class ModulesPage {
   final List<ModuleItem> items;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// An attachment as household admins see it.
+class MountItem {
+  const MountItem({
+    required this.configId,
+    required this.entries,
+    required this.folder,
+    this.heldRemovals,
+    required this.id,
+    this.lastScan,
+    this.lastScanAt,
+    this.problem,
+    required this.rootChanged,
+    required this.state,
+  });
+
+  factory MountItem.fromJson(Map<String, dynamic> json) => MountItem(
+    configId: json['config_id'] as String,
+    entries: json['entries'] as int,
+    folder: json['folder'] as String,
+    heldRemovals: json['held_removals'] == null
+        ? null
+        : json['held_removals'] as int,
+    id: json['id'] as String,
+    lastScan: json['last_scan'] == null
+        ? null
+        : MountScan.fromJson(json['last_scan'] as Map<String, dynamic>),
+    lastScanAt: json['last_scan_at'] == null
+        ? null
+        : json['last_scan_at'] as String,
+    problem: json['problem'] == null
+        ? null
+        : MountProblem.fromJson(json['problem'] as String),
+    rootChanged: json['root_changed'] as bool,
+    state: json['state'] as String,
+  );
+
+  final String configId;
+  final int entries;
+  final String folder;
+  final int? heldRemovals;
+  final String id;
+  final MountScan? lastScan;
+  final String? lastScanAt;
+  final MountProblem? problem;
+  final bool rootChanged;
+  final String state;
+  Map<String, dynamic> toJson() => {
+    'config_id': configId,
+    'entries': entries,
+    'folder': folder,
+    if (heldRemovals != null) 'held_removals': heldRemovals!,
+    'id': id,
+    if (lastScan != null) 'last_scan': lastScan!.toJson(),
+    if (lastScanAt != null) 'last_scan_at': lastScanAt!,
+    if (problem != null) 'problem': problem!.toJson(),
+    'root_changed': rootChanged,
+    'state': state,
+  };
+}
+
+/// Why an attachment is `unavailable`, or its last scan incomplete, as far as the server
+/// can tell; clients say what a person can do about each.
+enum MountProblem {
+  notAllowed('not_allowed'),
+  missing('missing'),
+  unreadable('unreadable'),
+  empty('empty'),
+  replaced('replaced'),
+  scanFailed('scan_failed');
+
+  const MountProblem(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static MountProblem fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown MountProblem: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// What one scan did, stored as the attachment's `last_scan`.
+class MountScan {
+  const MountScan({
+    required this.created,
+    required this.deleted,
+    required this.moved,
+    required this.skippedInvalidNames,
+    required this.skippedOtherFilesystems,
+    required this.skippedSpecial,
+    required this.skippedSymlinks,
+    required this.skippedTooDeep,
+    required this.updated,
+  });
+
+  factory MountScan.fromJson(Map<String, dynamic> json) => MountScan(
+    created: json['created'] as int,
+    deleted: json['deleted'] as int,
+    moved: json['moved'] as int,
+    skippedInvalidNames: json['skipped_invalid_names'] as int,
+    skippedOtherFilesystems: json['skipped_other_filesystems'] as int,
+    skippedSpecial: json['skipped_special'] as int,
+    skippedSymlinks: json['skipped_symlinks'] as int,
+    skippedTooDeep: json['skipped_too_deep'] as int,
+    updated: json['updated'] as int,
+  );
+
+  final int created;
+  final int deleted;
+  final int moved;
+  final int skippedInvalidNames;
+  final int skippedOtherFilesystems;
+  final int skippedSpecial;
+  final int skippedSymlinks;
+  final int skippedTooDeep;
+  final int updated;
+  Map<String, dynamic> toJson() => {
+    'created': created,
+    'deleted': deleted,
+    'moved': moved,
+    'skipped_invalid_names': skippedInvalidNames,
+    'skipped_other_filesystems': skippedOtherFilesystems,
+    'skipped_special': skippedSpecial,
+    'skipped_symlinks': skippedSymlinks,
+    'skipped_too_deep': skippedTooDeep,
+    'updated': updated,
   };
 }
 

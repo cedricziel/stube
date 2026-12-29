@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import { mount } from "../src/index.ts";
 import { axeViolations } from "./axe.ts";
+import { silence } from "./silence.ts";
 
 const id = (kind: string, n: number) =>
   `stube:music:${kind}:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b1${String(n)}`;
@@ -18,35 +19,6 @@ const album = { id: id("album", 1), title: "Copper Arc" };
 const stream = (n: number) =>
   `HEAD /api/music/v1/tracks/${id("track", n)}/stream`;
 
-/** A silent mono 8-bit WAV. */
-function silence(seconds: number): string {
-  const samples = Math.round(8000 * seconds);
-  const view = new DataView(new ArrayBuffer(44 + samples));
-  const text = (at: number, value: string) => {
-    new Uint8Array(view.buffer).set(new TextEncoder().encode(value), at);
-  };
-  text(0, "RIFF");
-  view.setUint32(4, 36 + samples, true);
-  text(8, "WAVEfmt ");
-  for (const [at, value] of [
-    [16, 16],
-    [24, 8000],
-    [28, 8000],
-  ] as const)
-    view.setUint32(at, value, true);
-  for (const [at, value] of [
-    [20, 1],
-    [22, 1],
-    [32, 1],
-    [34, 8],
-  ] as const)
-    view.setUint16(at, value, true);
-  text(36, "data");
-  view.setUint32(40, samples, true);
-  new Uint8Array(view.buffer, 44).fill(128);
-  return URL.createObjectURL(new Blob([view], { type: "audio/wav" }));
-}
-
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of closers.splice(0)) await close();
@@ -55,7 +27,7 @@ afterEach(async () => {
 interface Options {
   seconds?: number;
   broken?: readonly number[];
-  status?: () => number;
+  status?: () => number | Promise<number>;
   route?: string;
 }
 
@@ -65,7 +37,7 @@ function open({
   status = () => 200,
   route = "/album/" + album.id,
 }: Options = {}) {
-  const head = () => new Response(null, { status: status() });
+  const head = async () => new Response(null, { status: await status() });
   const ctx = createTestContext({
     route,
     module: { id: "music", version: "1" },
@@ -206,6 +178,26 @@ test("music_retries_a_failure_it_cannot_explain", async () => {
   await vi.waitFor(() => {
     expect(player().getByRole("alert")).toBeTruthy();
   });
+});
+
+test("music_a_late_answer_about_a_failure_leaves_the_track_chosen_since", async () => {
+  let answer: (status: number) => void = () => undefined;
+  const { ctx, press, playing, player } = open({
+    broken: [1],
+    status: () => new Promise((resolve) => (answer = resolve)),
+  });
+  await press("Play Moss");
+  await vi.waitFor(() => {
+    expect(ctx.calls.api).toContain(stream(1));
+  });
+  await press("Play Sage");
+  await playing(3);
+  answer(404);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await playing(3);
+  expect(player().getByRole("status").textContent).toContain("Sage");
+  expect(player().queryByRole("alert")).toBeNull();
+  expect(ctx.calls.toast).toEqual([]);
 });
 
 test("music_stops_when_access_is_gone", async () => {
