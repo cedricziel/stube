@@ -81,4 +81,4 @@ Requires: notes-daily-use group 13
 
 Decided by the user on 29 December 2026: every save stays a version for ever. Nothing is merged or deleted.
 
-- [ ] 14.1 Show the saves of one person with less than about 30 minutes between them as one line that opens to the single saves, with right times and counts across pages.
+- [x] 14.1 Show the saves of one person with less than about 30 minutes between them as one line that opens to the single saves, with right times and counts across pages.

@@ -70,6 +70,16 @@ The links work in Files too, when you open the note there.
 
 ![The note Bread with a tag. Below it, Linked from names Packing list in Trips](images/notes/linked.png)
 
+## Go back to an earlier text
+
+Every save stays a version, for as long as the note exists. Versions use storage of the person who saved.
+
+1. Open the note in **Files** and select **Details**.
+2. Under **Versions**, find the time you want. The saves of one person with less than 30 minutes between them are one line, such as "Today, 10:40 – 11:05, Anna · 60 saves".
+3. Select **Restore** to get the last text of that time. To choose a single save, or the text from before, select the line to open it.
+
+The text you replace becomes a version too, so you can go back again.
+
 ## Rename a note
 
 Open the note and select **More** and **Rename**. While you type, Notes says how many notes link here and will get the new name. If the notebook is shared, that includes notes other people wrote.

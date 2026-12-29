@@ -714,6 +714,8 @@ export interface SavedVersion {
 
 export interface FileVersions {
   readonly content_etag: string;
+  /** The present contents. Absent from a server that does not say who saved them. */
+  readonly current?: Pick<SavedVersion, "size" | "saved_at" | "saved_by">;
   readonly previous: SavedVersion | null;
   /** Newest first. Absent from a server that keeps one previous save only. */
   readonly items?: readonly SavedVersion[];
@@ -728,8 +730,8 @@ export function versions(
   signal: AbortSignal,
   cursor?: string,
 ): Promise<FileVersions> {
-  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-  return get(api, `${BASE}/files/${pathId(id)}/versions${query}`, signal);
+  const query = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+  return get(api, `${BASE}/files/${pathId(id)}/versions?limit=200${query}`, signal);
 }
 
 export async function restoreVersion(
