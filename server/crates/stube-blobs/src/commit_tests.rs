@@ -294,6 +294,39 @@ async fn a_failed_publish_alone_takes_its_pending_row_back() {
     assert_eq!(fx.state(fx.household, id).await, "committing");
 }
 
+/// A sync that fails is a failed write of the store, and nothing counts as stored before it.
+#[tokio::test]
+async fn a_file_is_stored_only_once_it_is_on_the_disk() {
+    let (writes, mut asked) = mpsc::unbounded_channel();
+    let fx = Fixture::over(Arc::new(Asking {
+        inner: InMemory::new(),
+        writes,
+    }))
+    .await;
+    let id = fx.open(fx.household, 6, b"").await;
+    let staged = fx.staged(fx.household, id);
+
+    let (status, ()) = tokio::join!(fx.finish_upload(id, Body::from("photo!")), async {
+        let write = asked.recv().await.unwrap();
+        assert_eq!(fx.holdings().await.blobs, ["pending"]);
+        assert_eq!(std::fs::read(&staged).unwrap(), b"photo!");
+        write.send(false).unwrap();
+    });
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(fx.holdings().await.blobs.is_empty());
+    assert_eq!(std::fs::read(&staged).unwrap(), b"photo!");
+
+    let (recovered, ()) = tokio::join!(fx.recover(), async {
+        let write = asked.recv().await.unwrap();
+        assert_eq!(fx.holdings().await.blobs, ["pending"]);
+        assert!(staged.exists());
+        write.send(true).unwrap();
+    });
+    assert_eq!(recovered, (1, 0));
+    assert_eq!(fx.holdings().await.blobs, ["present"]);
+    assert!(!staged.exists());
+}
+
 #[tokio::test]
 async fn a_failed_finish_leaves_the_upload_whole_and_charges_nothing() {
     let fx = Fixture::new().await;
