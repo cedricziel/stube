@@ -512,7 +512,8 @@ async fn notebooks_rest_mcp_parity() {
     let denied =
         n.f.mcp_call(&other_agent, "files_remove_notebook", &json!({"id": trips}));
     assert_eq!(denied.tool_problem()["status"], 403);
-    call("files_remove_notebook", json!({"id": id})).structured();
+    let removed = call("files_remove_notebook", json!({"id": id}));
+    assert!(removed.tool_problem().is_null(), "{}", removed.text);
     assert_eq!(n.books(&n.user).len(), 1);
     n.f.stop().await;
 }
