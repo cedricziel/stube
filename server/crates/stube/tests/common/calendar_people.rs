@@ -23,7 +23,7 @@ impl Person {
             callers(f)
         } else {
             f.approve_account(account).await;
-            let scopes = "core:read calendar:read calendar:write";
+            let scopes = "core:read core:write calendar:read calendar:write";
             let token = |kind, path| f.token_for(account, kind, scopes, path);
             (token("user", "/api"), token("agent", "/mcp"))
         };

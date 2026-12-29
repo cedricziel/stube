@@ -232,7 +232,7 @@ impl Store {
             CalendarKind::Private => "Private, seen only by you".to_owned(),
             CalendarKind::Added => {
                 format!(
-                    "Added calendar, seen only by you ({})",
+                    "Added calendar, seen only by you, not on phones yet ({})",
                     short(self.name(place))
                 )
             }

@@ -170,25 +170,85 @@ async fn retried_creation_makes_one_calendar() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guest_adds_no_calendar() {
     let f = enabled().await;
-    let mut anna = Person::new(&f, f.new_member().await).await;
+    let anna = Person::new(&f, f.new_member().await).await;
     anna.listed(&f);
     let draft = json!({"name": NAME});
     set_role(&f, anna.account, "guest").await;
     anna.refused(&f, &draft, 403, FORBIDDEN);
-    set_role(&f, anna.account, "member").await;
+    assert_eq!(count(&f, ADDED).await, 0);
+    f.stop().await;
+}
+
+/// The answer names a calendar and counts its events, so a change needs both scopes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_scope_alone_adds_and_changes_nothing() {
+    let f = enabled().await;
+    let mut anna = Person::new(&f, f.new_member().await).await;
+    let club = anna.add(&f, "Club");
+    let whole = anna.callers.clone();
+    let path = format!("/calendars/{}", last(&club));
     for scopes in ["core:read calendar:read", "core:read calendar:write"] {
         let token = |kind, path| f.token_for(anna.account, kind, scopes, path);
         anna.callers = (token("user", "/api"), token("agent", "/mcp"));
-        let rest = anna.rest(&f, "POST", "/calendars", "", &draft);
-        assert_eq!(rest.status, 403, "{}", rest.text);
-        let tool = anna.tool(&f, "create_calendar", &draft);
-        assert!(
-            !tool.text.contains("stube:calendar:added:"),
-            "{}",
-            tool.text
-        );
+        for (method, path, tool) in [
+            ("POST", "/calendars", "create_calendar"),
+            ("PATCH", path.as_str(), "update_calendar"),
+        ] {
+            let mut body = json!({"name": NAME});
+            let rest = anna.rest(&f, method, path, "", &body);
+            assert_eq!(rest.status, 403, "{method}: {}", rest.text);
+            if method == "PATCH" {
+                body["calendar"] = club.as_str().into();
+            }
+            let tool = anna.tool(&f, tool, &body);
+            for answer in [rest, tool] {
+                let text = answer.text;
+                assert!(
+                    !text.contains(":added:") && !text.contains("Club"),
+                    "{text}"
+                );
+            }
+        }
     }
-    assert_eq!(count(&f, ADDED).await, 0);
+    anna.callers = whole;
+    assert_eq!(anna.calendar(&f, "Club"), club);
+    assert_eq!(count(&f, ADDED).await, 1);
+    f.stop().await;
+}
+
+/// Sharing comes later. Until then the core refuses it, also for the owner.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn owner_cannot_share_an_added_calendar_yet() {
+    const RELATIONS: &str = "SELECT count(*) FROM core.authz_tuples
+        WHERE object_type='calendar/added'";
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let club = anna.add(&f, NAME);
+    assert_eq!(count(&f, RELATIONS).await, 1);
+    let person = format!("stube:core:account:{}", ben.account.uuid());
+    let household = format!("stube:core:household:{}", f.home.uuid());
+    for subject in [&person, &household] {
+        for role in ["viewer", "editor", "owner"] {
+            let share = json!({"object": club, "subject": subject, "role": role});
+            let rest = f.rest(
+                &anna.callers.0,
+                "POST",
+                "/api/v1/shares",
+                Some(share.clone()),
+            );
+            let tool = f.mcp_call(&anna.callers.1, "core_share", &share);
+            for answer in [rest, tool] {
+                assert!(
+                    answer.text.contains("urn:stube:problem:validation"),
+                    "{share}: {}",
+                    answer.text
+                );
+            }
+        }
+    }
+    assert_eq!(count(&f, RELATIONS).await, 1);
+    assert_eq!(ben.listed(&f).len(), 2);
     f.stop().await;
 }
 
@@ -590,13 +650,13 @@ async fn assistant_says_who_sees_an_added_calendar() {
     let import = json!({"calendar": club, "ical": PICKUP, "dry_run": false,
                         "idempotency_key": fresh()});
     let asked = ask("calendar_import_events", &import);
-    let words = "Added calendar, seen only by you (Household, seen by all but gue…): 1 new";
+    let words = "Added calendar, seen only by you, not on phones yet (Household, seen by all but gue…): 1 new";
     assert!(asked.contains(words), "{asked}");
     let id = format!("stube:calendar:event:{}", fresh());
     let save = json!({"id": id, "ical": PICKUP, "calendar": club, "idempotency_key": fresh()});
     let asked = ask("calendar_put_event", &save);
     assert!(
-        asked.contains("\"Added calendar, seen only by you ("),
+        asked.contains("\"Added calendar, seen only by you, not on phones yet ("),
         "{asked}"
     );
     assert_eq!(count(&f, ADDED).await, 1);
