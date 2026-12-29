@@ -29,7 +29,7 @@ A letter has pages. Loose pictures lose their order and are not read. The page p
 - The name is proposed as `Letter 2026-12-28.pdf` and can be changed.
 - The PDF has no text layer, so the job that reads scans takes it, and Details says whether it was read. The server needs no change.
 
-The person downloads the PDF as the original. The photos stay where they were, on the phone. The dialog says both: "The photos become one PDF without place and camera data. Your photos stay on this device."
+The person downloads the PDF as the original. The photos stay where they were, on the phone. The dialog says both: "The photos become one PDF without place and camera data. The photos themselves are not changed or deleted."
 
 Alternatives: the server could read pictures that are marked as paperwork. That is a second way into the reader, a second rule for what is read, and pages of one letter would stay apart. Reading all pictures would read every photo of the household. Both are rejected for now.
 

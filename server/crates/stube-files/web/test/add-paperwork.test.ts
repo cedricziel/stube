@@ -270,7 +270,7 @@ it("it_says_that_the_photos_stay_and_place_data_goes", async () => {
   files();
   await openDialog();
   await says(
-    "The photos become one PDF without place and camera data. Your photos stay on this device.",
+    "The photos become one PDF without place and camera data. The photos themselves are not changed or deleted.",
   );
 });
 
