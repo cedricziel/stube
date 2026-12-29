@@ -168,6 +168,12 @@ without sideways scrolling of the page.
 - **THEN** it shows Day, a button opens the calendars as a panel, Escape or Close returns to that button, and what was hidden there counts at once
 - **AND** all this is the same in Hub
 
+#### Scenario: Room for the hours
+
+- **WHEN** a member opens Day at 320 or 390 pixels with more than one calendar
+- **THEN** a short date, **Calendars** and the menu share a line, with one line for moving and one for the views below it
+- **AND** the time zone is named only when the device has changed it since the page opened
+
 #### Scenario: Save on a phone
 
 - **WHEN** a member opens the form at 390 or 320 pixels, or the keyboard of the phone opens over it

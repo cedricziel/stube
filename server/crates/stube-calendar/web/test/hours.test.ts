@@ -57,7 +57,7 @@ test("shows one day with all-day events above", async () => {
   const fake = busy();
   const view = await openDay(fake);
   expect(view.getByRole("heading", { level: 2 }).textContent).toBe(
-    "Wednesday, 17 March 2027",
+    "Wed 17 Mar",
   );
   // Only this day is asked for.
   const asked = fake.asked.at(-1);
@@ -83,7 +83,7 @@ test("shows one day with all-day events above", async () => {
   await fireEvent.click(view.getByRole("button", { name: "Next day" }));
   await view.findByRole("button", { name: /^Night train.*from the day before/ });
   expect(view.getByRole("heading", { level: 2 }).textContent).toBe(
-    "Thursday, 18 March 2027",
+    "Thu 18 Mar",
   );
   await fireEvent.click(view.getByRole("button", { name: "Previous day" }));
   await view.findByRole("button", { name: /^Dentist/ });
@@ -210,7 +210,7 @@ test("starts the week where the person lives", async () => {
   const british = await openWeek(fake);
   expect(heads(british)).toEqual(["15", "16", "17", "18", "19", "20", "21"]);
   expect(british.getByRole("heading", { level: 2 }).textContent).toMatch(
-    /^15\s*–\s*21 March 2027$/,
+    /^15\s*–\s*21 Mar$/,
   );
   await waitFor(() => {
     expect(fake.asked.at(-1)?.get("from")).toBe("2027-03-15");
@@ -310,7 +310,7 @@ test("Enter opens the day", async () => {
   await fireEvent.click(day);
   await waitFor(() => {
     expect(view.getByRole("heading", { level: 2 }).textContent).toBe(
-      "Thursday, 18 March 2027",
+      "Thu 18 Mar",
     );
   });
   expect(focused()).toBe(view.getByRole("region", { name: "Hours" }));
@@ -374,7 +374,16 @@ test("the hours start high in a narrow window", async () => {
   const top = (element: HTMLElement | null) =>
     Math.round(element?.getBoundingClientRect().top ?? -1);
   expect(top(button("New event"))).toBe(top(button("Today")));
-  expect(top(hours)).toBeLessThan(230);
+  // Three lines: the day with the calendars, the way to other days, and the views.
+  expect(view.getByRole("heading", { level: 2 }).textContent).toBe("Wed 17 Mar");
+  const title = view.getByRole("heading", { level: 2 }).getBoundingClientRect();
+  const calendars = (
+    await view.findByRole("button", { name: "Calendars" })
+  ).getBoundingClientRect();
+  expect(calendars.top).toBeLessThan(title.bottom);
+  expect(calendars.bottom).toBeGreaterThan(title.top);
+  expect(view.queryByText(/Local time/)).toBeNull();
+  expect(top(hours)).toBeLessThan(190);
   expect(await axeViolations(view.container)).toEqual([]);
 
   // Both are in the menu, for the keyboard too.

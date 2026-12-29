@@ -69,7 +69,7 @@ test.skipIf(!existsSync(manifest) || !existsSync(join(SHELL_DIST, "importmap.jso
       const { page, errors } = await openFilesHost(browser, backend, { width: 390, height: 820, timezoneId: "Etc/UTC" });
       const chosen = page.locator('[data-event][aria-current="true"]');
       // A phone that was not used for Calendar before starts with one day.
-      await page.getByRole("heading", { name: /23 March 2027|March 23, 2027/ }).first().waitFor();
+      await page.getByRole("heading", { name: /23 Mar|Mar 23/ }).first().waitFor();
       await chosen.waitFor();
       expect(await page.getByRole("radio", { name: "Day", exact: true }).isChecked()).toBe(true);
       expect(await chosen.getAttribute("aria-label")).toMatch(/^Dentist/);
@@ -95,7 +95,7 @@ test.skipIf(!existsSync(manifest) || !existsSync(join(SHELL_DIST, "importmap.jso
       await page.getByRole("radiogroup").getByText("Month", { exact: true }).click();
       await page.getByRole("heading", { name: "May 2027" }).first().waitFor();
       await show(`/event/${id(2)}?day=2027-03-23`);
-      await page.getByRole("heading", { name: "March 2027" }).first().waitFor();
+      await page.getByRole("heading", { name: "Mar 2027" }).first().waitFor();
       await expect.poll(() => chosen.textContent().then((text) => text?.trim())).toMatch(/Dentist/);
 
       // Back.

@@ -651,6 +651,10 @@ Found on a phone with the finished screens:
   the form, because they would take the room of the fields.
 - Decision 11: the calendar of an event, who sees it and **Move to …** are right below the
   times in every window. At the end of the form a person saw them only after Save.
+- Decision 11: a narrow window has three lines above the hours instead of four. The title is
+  short, such as "Tue 29 Dec", and names the year only when it is another one. **Calendars**
+  is beside it. The page always uses the time zone of the device, so it names it there only
+  after the device has changed it while the page was open.
 
 ## Measured
 
