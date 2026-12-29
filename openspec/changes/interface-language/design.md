@@ -33,7 +33,8 @@ keep the full tag of the device, so that `de-AT` and `en-GB` keep their own form
 A chosen language keeps the device's region where it matches: English on an `en-GB` device
 stays `en-GB`.
 
-A sign-in page has no account yet. It uses `Accept-Language` and sends
+The server's own pages use the account's choice while a browser is signed in. A sign-in page
+has no account yet. It uses `Accept-Language` and sends
 `Vary: Accept-Language` and the matching `lang` attribute.
 
 ### D3. The compiler checks the catalogue

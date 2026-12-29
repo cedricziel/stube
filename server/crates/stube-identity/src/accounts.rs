@@ -160,7 +160,7 @@ impl Language {
 
     /// The choice in a row. A tag this server does not know follows the device, so that it
     /// never keeps a person out.
-    fn stored(tag: Option<&str>) -> Self {
+    pub(crate) fn stored(tag: Option<&str>) -> Self {
         Self::from_tag(tag).unwrap_or(Self::Device)
     }
 }
