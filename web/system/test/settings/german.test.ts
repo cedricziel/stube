@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadTexts, texts } from "../../src/texts/index.ts";
 import { axeViolations } from "../axe.ts";
+import { sayingDu } from "../german.ts";
 import { json, openSettings, problem } from "./fixtures.ts";
 
 let handle: MountHandle | undefined;
@@ -116,15 +117,6 @@ describe("Settings in German", () => {
 describe("the texts with Sie", () => {
   it("never say du", async () => {
     await loadTexts("de-x-formal");
-    const said = JSON.stringify(texts(), (_, value: unknown) =>
-      typeof value === "function"
-        ? (value as (...a: unknown[]) => unknown)("x", "CardDAV")
-        : value,
-    ).replaceAll("Deutsch (du)", "");
-    expect(
-      said.match(
-        /(?<!\p{L})(du|dich|dir|dein\p{L}*|bist|hast|kannst|willst|öffne|schließe|gib|wähle|versuche|warte|melde|sieh|erstelle|markiere|kopiere|tippe|klicke|installiere|füge|verwende|speichere|scanne|zeig|bewahre|trage|entferne|widerrufe|exportiere|nimm|lösche|lass|lehne|wechsle|bestätige)(?!\p{L})/giu,
-      ),
-    ).toBeNull();
+    expect(sayingDu(texts())).toBeNull();
   });
 });

@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Checkbox, Dialog, Select } from "@stube/ui";
-  import { untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { asProblem, call, explain, listAll } from "../api.ts";
   import Loaded from "../Loaded.svelte";
@@ -14,8 +13,8 @@
     $props();
 
   const t = adminTexts();
-  /** Settings shows the list too, in its own language. */
-  const roles = untrack(() => (readOnly ? texts() : t).roles);
+  /** From the texts of Settings, which shows the list too. */
+  const { roles } = texts();
   const roleOf = ({ id, role }: Member) =>
     id === ctx.session.accountId ? roles.yours(roles[role]) : roles[role];
 
@@ -268,7 +267,7 @@
   }
 
   .role {
-    inline-size: 10rem;
+    inline-size: 12rem;
   }
 
   .muted {

@@ -1,0 +1,126 @@
+import type { MountHandle } from "@stube/sdk";
+import type { TestContextOptions } from "@stube/sdk/testing";
+import { screen, within } from "@testing-library/svelte";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it } from "vitest";
+import { adminTexts, loadAdminTexts } from "../../src/texts/admin/index.ts";
+import { loadTexts } from "../../src/texts/index.ts";
+import { axeViolations } from "../axe.ts";
+import { sayingDu } from "../german.ts";
+import { json, members, openAdmin, problem } from "./fixtures.ts";
+
+let handle: MountHandle | undefined;
+afterEach(async () => {
+  await handle?.unmount();
+  handle = undefined;
+  await loadTexts("en");
+  await loadAdminTexts("en");
+});
+
+async function openGerman(options: TestContextOptions, locale = "de") {
+  const opened = openAdmin({
+    ...options,
+    session: { ...options.session, locale },
+  });
+  handle = await opened.handle;
+  return opened;
+}
+
+const module = (id: string, name: string, names?: Record<string, string>) => ({
+  id,
+  name,
+  ...(names && { names }),
+  version: "0.1.0",
+  enabled: false,
+  protocols: [],
+});
+
+describe("Admin in German", () => {
+  it("opens in German and says so", async () => {
+    const { el } = await openGerman({
+      route: "/members",
+      api: { "GET /api/v1/household/members": members },
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Mitglieder" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Verwaltung" })).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "Ada Lovelace entfernen" }),
+    ).toBeTruthy();
+    expect(el.lang).toBe("de");
+    expect(await axeViolations(el)).toEqual([]);
+  });
+
+  it("follows a person who chose Sie", async () => {
+    await openGerman(
+      {
+        route: "/overview",
+        session: { role: "owner" },
+        api: {
+          "GET /api/v1/household": json({ id: "h", name: "Zuhause" }),
+        },
+      },
+      "de-x-formal",
+    );
+    expect(
+      await screen.findByText("Ihre Rolle: Haushaltsleitung"),
+    ).toBeTruthy();
+  });
+
+  it("names an app that is off, and deletes its data by that name", async () => {
+    const user = userEvent.setup();
+    await openGerman({
+      route: "/apps",
+      session: { role: "owner" },
+      api: {
+        "GET /api/v1/household/modules": {
+          items: [
+            module("tasks", "Tasks", { de: "Aufgaben" }),
+            module("radio", "Radio"),
+          ],
+        },
+      },
+    });
+    expect(
+      await screen.findByRole("switch", { name: "Aufgaben" }),
+    ).toBeTruthy();
+    // An app without a German name keeps the one it has.
+    expect(screen.getByRole("switch", { name: "Radio" })).toBeTruthy();
+
+    await user.click(
+      screen.getByRole("button", { name: "Daten von Aufgaben löschen" }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.type(
+      dialog.getByRole("textbox", { name: "Gib zur Bestätigung Aufgaben ein" }),
+      "Aufgaben",
+    );
+    expect(
+      dialog.getByRole<HTMLButtonElement>("button", { name: "Daten löschen" })
+        .disabled,
+    ).toBe(false);
+  });
+
+  it("shows a refusal of the server in German", async () => {
+    await openGerman({
+      route: "/members",
+      api: {
+        "GET /api/v1/household/members": problem(
+          429,
+          "urn:stube:problem:rate-limited",
+          "Too many requests",
+        ),
+      },
+    });
+    expect(await screen.findByText(/Warte einen Moment/)).toBeTruthy();
+  });
+});
+
+describe("the texts of Admin with Sie", () => {
+  it("never say du", async () => {
+    await loadAdminTexts("de-x-formal");
+    expect(sayingDu(adminTexts())).toBeNull();
+  });
+});

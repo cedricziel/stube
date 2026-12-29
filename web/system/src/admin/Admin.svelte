@@ -1,6 +1,7 @@
 <script lang="ts">
   import { type ModuleContext, ProblemError } from "@stube/sdk";
-  import { ProblemView } from "@stube/ui";
+  import { ProblemView, provideUiTexts, type UiTexts } from "@stube/ui";
+  import { untrack } from "svelte";
   import Sectioned from "../Sectioned.svelte";
   import Backups from "./Backups.svelte";
   import { isInstanceAdmin } from "./instance.ts";
@@ -12,7 +13,10 @@
 
   const t = adminTexts();
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let { ctx, uiTexts }: { ctx: ModuleContext; uiTexts?: UiTexts } = $props();
+  untrack(() => {
+    if (uiTexts) provideUiTexts(uiTexts);
+  });
 
   // Members may read the member list, so the server would not refuse the first request; the
   // server still refuses every change they could send.

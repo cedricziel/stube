@@ -195,7 +195,7 @@ export const deFormal: Texts = {
     ...de.storage,
     intro: "So viel Platz verwenden Sie.",
     yours: "Ihr Speicher",
-    noLimit: "Für Ihr Konto gibt es keine Grenze.",
+    noLimit: "Für Ihr Konto gibt es kein Limit.",
     full: "Ihr Speicher ist voll.",
     nearlyFull: "Ihr Speicher ist fast voll.",
     fullEffect:
