@@ -555,7 +555,9 @@ A new reminder that rings for other people always asks, and so does another time
 through `calendar_create_event`, `calendar_update_event` and an alarm in the text of
 `calendar_put_event`. The question names the calendar, who sees it and the reminder. An app
 that cannot ask gets 403, and nothing is stored. The question before a move says when the
-event's reminder will ring for others.
+event's reminder will ring for others. A change that makes an existing reminder ring at another
+time or more often does not ask for that reason: a new start, a new repeat, or switching
+between an all-day event and one with a time.
 
 <!-- /contributors -->
 

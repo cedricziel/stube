@@ -170,8 +170,9 @@ Calendar is the only user at first, so the answer has two values and no more.
 "Others have the calendar" is Household, and every other calendar that someone else can see.
 When a call names a reminder and the calendar or event is unknown, not visible to the caller or
 cannot be read, Calendar answers `Always` too, so the answer does not tell which it is. Removing a reminder and
-keeping one need no question of their own, and neither does a new start of an event whose
-reminder stays: these calls ask as the tool does today.
+keeping one need no question of their own. Neither does a change that makes an existing reminder
+ring at another time or more often: a new start, a new repeat, or switching between whole days
+and a time. These calls ask as the tool does today.
 
 `calendar_move_event` always asks already. When the event has a reminder and others have the new
 calendar, its question says so, and Calendar answers `Always` for it. A yes to a question from
