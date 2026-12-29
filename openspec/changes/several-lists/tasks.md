@@ -24,8 +24,8 @@ else finds. Unblocks group 2.
 Two pull requests, web and Hub, about 250 and 300 lines. A person writes down a present.
 
 - [x] 2.1 Start with "groups lists by who sees them", "says who sees a new task" and "leaves out the person for a weekly task in Private", at 360 pixels and with an axe check. Change the web screens.
-- [ ] 2.2 Start with the same three tests in `tasks_tab_test.dart`, and `server without kinds shows one group`. Change Hub's native screens.
-- [ ] 2.3 Start with "says that private lists are deleted" for the dialogs of leaving, removing and deleting an account, in `web/system` and in Hub. Add "private list" to their sentences.
+- [x] 2.2 Start with the same three tests in `tasks_tab_test.dart`, and `server without kinds shows one group`. Change Hub's native screens.
+- [x] 2.3 Start with "says that private lists are deleted" for the dialogs of leaving, removing and deleting an account, in `web/system` and in Hub. Add "private list" to their sentences.
 
 ## 3. Move a task
 

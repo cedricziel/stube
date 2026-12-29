@@ -72,7 +72,9 @@ Sign in on a server with Tasks enabled. If you signed in before Hub supported Ta
 
 Named lists require a server build with [the Tasks list API (#1921)](https://github.com/cedricziel/stube/pull/1921). On older servers, Hub shows the original shopping items and weekly tasks together. You can still add and complete tasks.
 
-On a server with named lists, choose a list at the top. Existing shopping items and chores stay in their original lists. Each list can hold both simple and weekly tasks.
+On a server with named lists, choose a list at the top. The picker groups your lists into **Only you** and **Shared with the household**, and the line below it says who sees the open list. Existing shopping items and chores stay in their original lists. Each list can hold both simple and weekly tasks.
+
+![The list picker in Hub with Private under Only you and Shopping under Shared with the household](images/tasks/hub-lists.png)
 
 - Tap **New list**, enter up to 80 characters and tap **Create**. Use **Edit list** and **Save** to change the selected list’s name.
 - Enter a task and tap **Add**. Tap **Done** to move it to **Completed** below the open and weekly tasks. Tap **Undo** to return it to its original position.
@@ -101,6 +103,13 @@ These pictures use synthetic data. To render them again, run this from the repos
 make web
 GUIDE_SHOTS="$PWD/docs/images" \
   pnpm exec vitest run --project module-host-page-e2e guide-pictures
+```
+
+The picture of Hub shows its real widgets with a simulated server. Run this from `clients/apps/general`:
+
+```sh
+GUIDE_SHOTS="$PWD/../../../docs/images" \
+  flutter test test/tasks_tab_test.dart --plain-name household-tasks.md
 ```
 
 <!-- /contributors -->
