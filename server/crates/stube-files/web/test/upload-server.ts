@@ -40,6 +40,18 @@ export interface FakeServer {
   maxInFlight: number;
 }
 
+/** A stand-in for the BLAKE3 hex the server computes: a checksum (FNV-1a) and the length. */
+export function hashOf(parts: readonly Uint8Array[]): string {
+  let sum = 0x811c9dc5;
+  let length = 0;
+  for (const part of parts) {
+    length += part.length;
+    for (const byte of part) sum = Math.imul(sum ^ byte, 0x01000193) >>> 0;
+  }
+  const hex = (value: number) => value.toString(16).padStart(32, "0");
+  return hex(sum) + hex(length);
+}
+
 export function fakeServer(): FakeServer {
   let next = 0;
   let folderNo = 900;
@@ -133,8 +145,7 @@ export function fakeServer(): FakeServer {
                 return Response.json(
                   {
                     upload_id: id,
-                    // A stand-in for the BLAKE3 hex the server computes: the length, padded.
-                    blake3: stored.offset.toString(16).padStart(64, "0"),
+                    blake3: hashOf(stored.bytes),
                     size: stored.offset,
                   },
                   { status: 201, headers: { "upload-complete": "?1" } },
