@@ -16,11 +16,13 @@
     enabled,
     api,
     objects,
+    locale,
   }: {
     /** `features.notifications` of the manifest. */
     enabled: boolean;
     api: Pick<ApiAccess, "fetch">;
     objects: ModuleContext["objects"];
+    locale?: string | undefined;
   } = $props();
 
   const client = untrack(() => notificationClient(api));
@@ -140,6 +142,7 @@
             {stalled}
             {unopened}
             {client}
+            {locale}
             onopen={open}
             onread={() => change(() => client.markRead({ all: true }))}
             ondismiss={(id: string) => change(() => client.dismiss(id))}

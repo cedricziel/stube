@@ -87,8 +87,8 @@
       }}
     />
     <p class="note">
-      Most of Stube is still in English. Dates and times change now, and more
-      follows with each update.
+      The desktop is in German too. Settings, Admin and the apps are still in
+      English, and follow with later updates.
     </p>
     {#if problem}
       <p class="error" role="alert">{formMessage(problem, [])}</p>
