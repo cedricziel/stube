@@ -6,4 +6,5 @@
 - [x] 1.2 Phone backup line; prove with `frame.test.ts` (`says_up_to_date_only_when_every_phone_is`) and `tests/browser/frame.browser.test.ts` (`phone_backups_sit_below_the_albums_on_a_phone`, `phone_backups_sit_above_them_on_a_phone`).
 - [x] 1.3 One-line toolbar and narrow layout; prove with `tests/browser/frame.browser.test.ts` (`the_first_photo_is_high_on_a_phone`, `the_grid_uses_the_width_of_a_phone`, `the_sidebar_leaves_with_the_width`).
 - [x] 1.5 Whole filters and a title that names the view on a phone; prove with `tests/browser/frame.browser.test.ts` (`no_filter_is_cut_off_on_a_phone`, `the_phone_title_names_the_view_and_not_the_app_again`).
+- [x] 1.6 The two tabs in the title's place on a phone; prove with `tests/browser/albums-phone.browser.test.ts` (`the_tabs_take_the_titles_place_at_390px`, `the_first_tab_keeps_its_name_in_favourites`, `the_tabs_and_buttons_are_whole_at_320px_on_the_timeline`, `the_tabs_and_buttons_are_whole_at_320px_on_albums`, `an_opened_album_has_no_tabs`, `the_focus_stays_on_the_tab_that_was_chosen`).
 - [ ] 1.4 Run `make web-check`, `make spec-check` and the `verify` skill; every applicable required CI check passes.
