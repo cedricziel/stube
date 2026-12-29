@@ -44,19 +44,20 @@ fn read_slide<R: Read + Seek>(parts: &mut Parts<R>, name: &str, out: &mut Out) -
     let mut level = 0_u8;
     let mut plain = false;
     let mut in_text = false;
-    // A hidden slide, and the second copy of a shape for older programs.
-    let mut skipped = 0_usize;
+    let mut hidden = false;
+    let mut alternatives = ooxml::Alternatives::default();
     parts.each(name, |node| {
+        if hidden || alternatives.leave_out(node) {
+            return Ok(());
+        }
         match node {
             Node::Open(element) => match element.local_name().as_ref() {
-                "Fallback" => skipped += 1,
                 "sld"
                     if attribute(element, "show")
                         .is_some_and(|show| show == "0" || show == "false") =>
                 {
-                    skipped += 1;
+                    hidden = true;
                 }
-                _ if skipped > 0 => {}
                 "sp" | "graphicFrame" => place = Place::Other,
                 "ph" => {
                     place = match attribute(element, "type").as_deref() {
@@ -84,8 +85,6 @@ fn read_slide<R: Read + Seek>(parts: &mut Parts<R>, name: &str, out: &mut Out) -
                 _ => {}
             },
             Node::Close(name) => match *name {
-                "Fallback" => skipped = skipped.saturating_sub(1),
-                _ if skipped > 0 => {}
                 "p" if place != Place::Margin => out.end_paragraph(match place {
                     Place::Title => Role::Heading(1),
                     Place::Points if !plain => Role::Item(level.min(8) + 1),
@@ -95,7 +94,7 @@ fn read_slide<R: Read + Seek>(parts: &mut Parts<R>, name: &str, out: &mut Out) -
                 "t" => in_text = false,
                 _ => {}
             },
-            Node::Text(text) if in_text && skipped == 0 => out.text(text)?,
+            Node::Text(text) if in_text => out.text(text)?,
             Node::Text(_) => {}
         }
         Ok(())

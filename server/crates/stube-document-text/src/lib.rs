@@ -175,6 +175,17 @@ enum Node<'a> {
     Text(&'a str),
 }
 
+impl Node<'_> {
+    /// How many of the `open` elements are open after it.
+    fn still_open(&self, open: usize) -> usize {
+        match self {
+            Node::Open(_) => open + 1,
+            Node::Close(_) => open - 1,
+            Node::Text(_) => open,
+        }
+    }
+}
+
 /// The attribute `name`, whatever its prefix.
 fn attribute(element: &BytesStart<'_>, name: &str) -> Option<String> {
     let found = element

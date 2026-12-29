@@ -71,12 +71,16 @@ pub(crate) fn read<R: Read + Seek>(
     let mut open: Vec<Paragraph> = Vec::new();
     let mut described = false;
     let mut in_text = false;
-    // Text that was moved elsewhere, the format before a tracked change, and the second copy of a text box for older programs.
+    // Text that was moved elsewhere, and the format before a tracked change.
     let mut skipped = 0_usize;
+    let mut alternatives = ooxml::Alternatives::default();
     parts.each(main, |node| {
+        if alternatives.leave_out(node) {
+            return Ok(());
+        }
         match node {
             Node::Open(element) => match element.local_name().as_ref() {
-                "moveFrom" | "pPrChange" | "Fallback" => skipped += 1,
+                "moveFrom" | "pPrChange" => skipped += 1,
                 _ if skipped > 0 => {}
                 "p" => {
                     out.start_paragraph()?;
@@ -98,7 +102,7 @@ pub(crate) fn read<R: Read + Seek>(
                 _ => {}
             },
             Node::Close(name) => match *name {
-                "moveFrom" | "pPrChange" | "Fallback" => skipped = skipped.saturating_sub(1),
+                "moveFrom" | "pPrChange" => skipped = skipped.saturating_sub(1),
                 _ if skipped > 0 => {}
                 "p" => {
                     let paragraph = open.pop().unwrap_or_default();

@@ -684,3 +684,100 @@ fn a_hidden_slide_is_left_out() {
     let document = read(pack(&[("content.xml", content.as_bytes())]));
     assert_eq!(document.unwrap().blocks, [paragraph("Bring")]);
 }
+
+#[test]
+fn only_one_alternative_is_read() {
+    let line = |text: &str| format!("<a:p><a:r><a:t>{text}</a:t></a:r></a:p>");
+    let either = |choices: &[&str], fallback: &str| {
+        let choices = choices.join("</mc:Choice><mc:Choice>");
+        format!(
+            "<mc:AlternateContent><mc:Choice>{choices}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"
+        )
+    };
+    let old = format!(
+        "<mc:AlternateContent><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>",
+        line("only old")
+    );
+    let inner = either(&[&line("inner"), &line("inner again")], &line("inner old"));
+    let body = either(
+        &[
+            &(inner.clone() + &line("outer")),
+            &(inner + &line("outer again")),
+        ],
+        &line("outer old"),
+    ) + &old
+        + &line("end");
+    let expected = ["inner", "outer", "only old", "end"].map(paragraph);
+    assert_eq!(docx(&body).unwrap().blocks, expected);
+    let slides = package(
+        (
+            "ppt/presentation.xml",
+            r#"<p:presentation><p:sldId id="1" r:id="r1"/></p:presentation>"#,
+        ),
+        &[("slides/a.xml", &format!("<p:sld>{body}</p:sld>"))],
+        &[],
+    );
+    assert_eq!(slides.unwrap().blocks, expected);
+}
+
+#[test]
+fn the_title_field_is_text_and_a_pictures_title_is_not() {
+    let document = odt(
+        r#"<text:h text:outline-level="1"><text:title>Class trip</text:title></text:h><text:p><draw:frame><svg:title>A bus</svg:title><svg:desc>It is red</svg:desc></draw:frame>About <text:title>Class trip</text:title>.</text:p>"#,
+    );
+    assert_eq!(
+        document.unwrap().blocks,
+        [heading(1, "Class trip"), paragraph("About Class trip.")]
+    );
+}
+
+#[test]
+fn a_covered_cell_keeps_its_place() {
+    let cell = |text: &str| format!("<table:table-cell><text:p>{text}</text:p></table:table-cell>");
+    let covered = |times: u32| {
+        format!(r#"<table:covered-table-cell table:number-columns-repeated="{times}"/>"#)
+    };
+    let rows = |end: &str| {
+        format!(
+            r#"<table:table table:name="A"><table:table-row>{}{}{}{end}</table:table-row><table:table-row>{}{}</table:table-row></table:table>"#,
+            cell("A"),
+            covered(2),
+            cell("B"),
+            covered(1),
+            cell("C"),
+        )
+    };
+    let expected = table(&[&["A", "", "", "B"], &["", "C"]]);
+    assert_eq!(
+        odt(&rows("")).unwrap().blocks,
+        std::slice::from_ref(&expected)
+    );
+    // What is empty at the end of a sheet's row is not there, however often.
+    let sheet = ods("", &rows(&covered(4_000_000_000))).unwrap();
+    assert!(!sheet.truncated);
+    assert_eq!(sheet.blocks, [heading(1, "A"), expected]);
+    // In a text it counts up to the limit.
+    let document = odt(&rows(&covered(4_000_000_000))).unwrap();
+    assert!(document.truncated);
+    assert!(serde_json::to_vec(&document).unwrap().len() <= MAX_OUTPUT);
+}
+
+#[test]
+fn many_spaces_stay_or_the_text_is_cut() {
+    let spaced = |count: u64| odt(&format!(r#"<text:p>A<text:s text:c="{count}"/>B</text:p>"#));
+    let document = spaced(101).unwrap();
+    assert!(!document.truncated);
+    assert_eq!(
+        document.blocks,
+        [paragraph(&format!("A{}B", " ".repeat(101)))]
+    );
+    let document = spaced(u64::MAX).unwrap();
+    assert!(document.truncated);
+    assert_eq!(document.blocks, [paragraph("A")]);
+    // Outside a paragraph they are no text and take no time.
+    let document = odt(&format!(
+        r#"<text:s text:c="{}"/><text:p>B</text:p>"#,
+        u64::MAX
+    ));
+    assert_eq!(document.unwrap().blocks, [paragraph("B")]);
+}

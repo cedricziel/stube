@@ -8,9 +8,6 @@ use quick_xml::events::BytesStart;
 use crate::out::{Out, Role};
 use crate::{Node, Parts, Stop, attribute};
 
-/// The most spaces one element may stand for.
-const SPACES: usize = 100;
-
 pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>, out: &mut Out) -> Result<(), Stop> {
     // A text box puts a paragraph inside another.
     let mut open: Vec<Role> = Vec::new();
@@ -24,25 +21,25 @@ pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>, out: &mut Out) -> Resul
     let mut tables = 0_usize;
     let mut in_title = false;
     let mut styles = Styles::default();
-    // How many tables and slides are open in a hidden one, with it.
-    let mut hidden = 0_usize;
+    // How many elements are open in one that is hidden or left out, with it.
     let mut skipped = 0_usize;
     parts.each("content.xml", |node| {
-        if hidden > 0 {
-            hidden = still_open(node, hidden);
+        if skipped > 0 {
+            skipped = node.still_open(skipped);
             return Ok(());
         }
         match node {
             Node::Open(element) => match element.local_name().as_ref() {
-                name if left_out(name) => skipped += 1,
-                _ if skipped > 0 => {}
+                _ if left_out(element) => skipped = 1,
                 // A number style has a `text` too.
-                name @ ("text" | "presentation" | "spreadsheet") if is_office(element) => {
+                name @ ("text" | "presentation" | "spreadsheet")
+                    if has_prefix(element, "office") =>
+                {
                     in_body = true;
                     is_book = name == "spreadsheet";
                 }
                 _ if !in_body => styles.describe(element),
-                "page" if styles.hide(element) => hidden = 1,
+                "page" if styles.hide(element) => skipped = 1,
                 "frame" => {
                     in_title = attribute(element, "class").is_some_and(|class| class == "title");
                 }
@@ -64,7 +61,7 @@ pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>, out: &mut Out) -> Resul
                 "table" => {
                     if is_book && tables == 0 {
                         if styles.hide(element) {
-                            hidden = 1;
+                            skipped = 1;
                             return Ok(());
                         }
                         let name = attribute(element, "name").unwrap_or_default();
@@ -85,15 +82,11 @@ pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>, out: &mut Out) -> Resul
                 }
                 "tab" => out.text("\t")?,
                 "line-break" => out.text("\n")?,
-                "s" => {
-                    let count = number(element, "c").unwrap_or(1);
-                    out.text(&" ".repeat(count.min(SPACES)))?;
-                }
+                "s" => out.spaces(number(element, "c").unwrap_or(1))?,
                 _ => {}
             },
             Node::Close(name) => match *name {
-                name if left_out(name) => skipped = skipped.saturating_sub(1),
-                _ if skipped > 0 || !in_body => {}
+                _ if !in_body => {}
                 "h" | "p" => out.end_paragraph(open.pop().unwrap_or_default())?,
                 "list" => lists = lists.saturating_sub(1),
                 "numbered-paragraph" => numbered = None,
@@ -108,23 +101,11 @@ pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>, out: &mut Out) -> Resul
                 }
                 _ => {}
             },
-            Node::Text(text) if skipped == 0 => flow(out, text)?,
-            Node::Text(_) => {}
+            Node::Text(text) => flow(out, text)?,
         }
         Ok(())
     })?;
     if in_body { Ok(()) } else { Err(Stop::Refused) }
-}
-
-/// How many of the `open` tables and slides are open after `node`.
-fn still_open(node: &Node<'_>, open: usize) -> usize {
-    match node {
-        Node::Open(element) if matches!(element.local_name().as_ref(), "table" | "page") => {
-            open + 1
-        }
-        Node::Close("table" | "page") => open - 1,
-        _ => open,
-    }
 }
 
 /// Adds `text`, in which line breaks and runs of spaces are one space.
@@ -170,23 +151,24 @@ impl Styles {
 
 /// Deleted text, comments, footnotes, what a picture says about itself, the notes to a slide, and
 /// what a sheet says when a value does not fit or copies from another file.
-fn left_out(name: &str) -> bool {
+fn left_out(element: &BytesStart<'_>) -> bool {
     matches!(
-        name,
+        element.local_name().as_ref(),
         "tracked-changes"
             | "annotation"
             | "note"
-            | "title"
             | "desc"
             | "notes"
             | "content-validations"
             | "dde-links"
     )
+        // As a field in the text, the title of the document is text.
+        || element.local_name().as_ref() == "title" && !has_prefix(element, "text")
 }
 
-fn is_office(element: &BytesStart<'_>) -> bool {
+fn has_prefix(element: &BytesStart<'_>, name: &str) -> bool {
     let prefix = element.name().prefix();
-    prefix.is_some_and(|prefix| prefix.as_ref() == "office")
+    prefix.is_some_and(|prefix| prefix.as_ref() == name)
 }
 
 fn number<T: std::str::FromStr>(element: &BytesStart<'_>, name: &str) -> Option<T> {

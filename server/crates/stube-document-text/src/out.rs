@@ -65,6 +65,17 @@ impl Out {
         Ok(())
     }
 
+    /// Adds `count` spaces, or as many as fit, to the open paragraph.
+    pub(crate) fn spaces(&mut self, count: usize) -> Result<(), Stop> {
+        if self.open.is_empty() {
+            return Ok(());
+        }
+        for _ in 0..count {
+            self.text(" ")?;
+        }
+        Ok(())
+    }
+
     /// Adds a space unless the paragraph has none to add it to or ends in one (ODF).
     pub(crate) fn space(&mut self) -> Result<(), Stop> {
         let wanted = self

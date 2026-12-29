@@ -23,6 +23,43 @@ pub(crate) fn read<R: Read + Seek>(parts: &mut Parts<R>, out: &mut Out) -> Resul
     }
 }
 
+/// Which branches of `AlternateContent` count: the first `Choice`, whatever it requires, and the
+/// `Fallback` only when there is none.
+#[derive(Default)]
+pub(crate) struct Alternatives {
+    /// Whether each open `AlternateContent` had a `Choice`.
+    chosen: Vec<bool>,
+    /// How many elements are open in a branch that is left out, with it.
+    skipped: usize,
+}
+
+impl Alternatives {
+    /// Whether `node` is in a branch that is left out.
+    pub(crate) fn leave_out(&mut self, node: &Node<'_>) -> bool {
+        if self.skipped > 0 {
+            self.skipped = node.still_open(self.skipped);
+            return true;
+        }
+        match node {
+            Node::Open(element) => match element.local_name().as_ref() {
+                "AlternateContent" => self.chosen.push(false),
+                "Choice" => {
+                    if let Some(chosen) = self.chosen.last_mut() {
+                        self.skipped = usize::from(std::mem::replace(chosen, true));
+                    }
+                }
+                "Fallback" => self.skipped = usize::from(self.chosen.last() != Some(&false)),
+                _ => {}
+            },
+            Node::Close("AlternateContent") => {
+                self.chosen.pop();
+            }
+            _ => {}
+        }
+        self.skipped > 0
+    }
+}
+
 /// Another part of the container.
 pub(crate) struct Link {
     /// The last word of its type.
