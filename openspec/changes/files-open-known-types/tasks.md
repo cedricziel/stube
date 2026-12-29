@@ -40,7 +40,7 @@ A member can read a sign in an iPhone photo.
 
 ## 5. The text of letters through REST and MCP (scope `files`)
 
-A member's assistant can answer a question about a DOCX or ODT letter. Agree with the document search thread first which change adds the reader (design D4).
+A member's assistant can answer a question about a DOCX or ODT letter. `household-paperwork` group 5 uses the same reader for search (design D4).
 
 - [ ] 5.1 The confined reader for DOCX and ODT with its limits; prove with `reads_headings_paragraphs_and_lists`, `a_zip_bomb_stops_at_the_limit`, `an_outside_link_is_not_followed` and `a_document_type_declaration_is_refused`.
 - [ ] 5.2 `GET /files/{id}/text` and `files_read_text` from one service; prove with `text_rest_mcp_parity`, `without_view_no_reader_starts`, `a_share_link_gets_no_text`, `a_protected_file_has_no_text`, `a_second_reader_waits_its_turn` and `leaving_stops_the_reader`.
