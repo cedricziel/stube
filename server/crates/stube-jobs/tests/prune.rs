@@ -84,25 +84,45 @@ async fn prune_never_deletes_more_than_1000_rows_per_tx() {
     assert!(plan.join("\n").contains("jobs_finished"), "{plan:?}");
 }
 
-#[tokio::test]
-async fn prune_deletes_audit_entries_after_a_year_in_batches() {
-    let fx = Fixture::new().await;
+/// Inserts `n` audit entries, the first 364 days old and the others 366.
+async fn old_entries(fx: &Fixture, n: i64) {
     let mut tx = fx.db().instance_tx().await.unwrap();
     sqlx::query(
         "INSERT INTO core.instance_audit \
            (id, occurred_at, account_id, module_id, action, object_id, details) \
          SELECT gen_random_uuid(), now() - make_interval(days => 364 + (n > 1)::int * 2), \
                 gen_random_uuid(), 'files', 'x', 'y', '{}' \
-         FROM generate_series(1, 1501) AS n",
+         FROM generate_series(1, $1) AS n",
     )
+    .bind(n)
     .execute(tx.conn())
     .await
     .unwrap();
     tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn prune_deletes_audit_entries_after_a_year_in_batches() {
+    let fx = Fixture::new().await;
+    old_entries(&fx, 1501).await;
 
     let batches = prune(fx.db(), std::future::pending()).await.unwrap();
 
     assert_eq!(batches, Some(2));
+    let left = stube_db::instance_audit::list(fx.db(), None, 10).await;
+    assert_eq!(left.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn jobs_and_audit_entries_share_the_rows_of_a_transaction() {
+    let fx = Fixture::new().await;
+    old_jobs(&fx, 600, "succeeded", 10).await;
+    old_entries(&fx, 601).await;
+
+    let batches = prune(fx.db(), std::future::pending()).await.unwrap();
+
+    assert_eq!(batches, Some(2));
+    assert_eq!(counts(&fx).await, []);
     let left = stube_db::instance_audit::list(fx.db(), None, 10).await;
     assert_eq!(left.unwrap().len(), 1);
 }

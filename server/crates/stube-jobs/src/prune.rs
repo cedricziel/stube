@@ -1,7 +1,7 @@
 //! `core.prune` (D5): an hourly instance job that deletes finished jobs, succeeded and
 //! cancelled ones after 7 days and dead ones after 30, and the
 //! server's audit entries after a year. A transaction deletes at most [`BATCH`] rows of
-//! each, so none holds back the event sequencer's horizon for long.
+//! both together, so none holds back the event sequencer's horizon for long.
 
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome};
 /// The job kind.
 pub const KIND: &str = "core.prune";
 
-/// Rows of each table deleted per transaction.
+/// Rows deleted per transaction, of both tables together.
 pub const BATCH: i64 = 1000;
 
 /// Deletes up to [`BATCH`] expired finished jobs in `tx`; returns how many.
@@ -52,9 +52,10 @@ pub async fn prune(
         let batch = async {
             let mut tx = db.instance_tx().await?;
             let jobs = prune_batch(&mut tx).await?;
-            let entries = stube_db::instance_audit::prune_batch(&mut tx, BATCH).await?;
+            let left = BATCH.saturating_sub_unsigned(jobs);
+            let entries = stube_db::instance_audit::prune_batch(&mut tx, left).await?;
             tx.commit().await?;
-            Ok::<_, stube_db::DbError>(jobs.max(entries))
+            Ok::<_, stube_db::DbError>(jobs + entries)
         };
         // Dropping an unfinished batch rolls its transaction back.
         let deleted = tokio::select! {

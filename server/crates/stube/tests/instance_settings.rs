@@ -477,6 +477,31 @@ async fn a_change_based_on_an_old_version_is_refused() {
 }
 
 #[tokio::test]
+async fn a_change_back_to_the_default_answers_with_a_version_good_for_the_next() {
+    let fixture = Fixture::new().await;
+    let notes = fixture.ctx("notes");
+    let settings = notes.instance_settings().unwrap();
+    let admin = instance_admin();
+    let any = if_match(None).await;
+    settings
+        .change(&admin, &json!({"greeting": "hello"}), &any, &entry("set"))
+        .await
+        .unwrap();
+
+    let reset = settings
+        .change(&admin, &json!({"greeting": null}), &any, &entry("reset"))
+        .await
+        .unwrap();
+
+    assert_eq!(reset.value["greeting"], "hi");
+    let next = if_match(Some(&reset.version)).await;
+    settings
+        .change(&admin, &json!({"limit": 7}), &next, &entry("next"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn a_change_that_fails_leaves_no_audit_entry() {
     let fixture = Fixture::new().await;
     let notes = fixture.ctx("notes");

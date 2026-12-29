@@ -334,16 +334,22 @@ impl InstanceAuditEntry {
     ///
     /// # Errors
     ///
-    /// `internal` when `details` does not serialize.
+    /// `internal` when `details` does not serialize to a JSON object.
     pub fn new(
         action: &'static str,
         object_id: impl Into<String>,
         details: &impl Serialize,
     ) -> Result<Self, Problem> {
+        let details = serde_json::to_value(details).map_err(|error| Problem::internal(&error))?;
+        if !details.is_object() {
+            return Err(Problem::internal(&std::io::Error::other(
+                "the details of an audit entry are no JSON object",
+            )));
+        }
         Ok(Self {
             action,
             object_id: object_id.into(),
-            details: serde_json::to_value(details).map_err(|error| Problem::internal(&error))?,
+            details,
         })
     }
 
@@ -558,6 +564,14 @@ mod tests {
                 }
             }),
         )
+    }
+
+    #[test]
+    fn the_details_of_an_audit_entry_are_an_object() {
+        assert!(InstanceAuditEntry::new("mount.added", "a", &json!({"label": "Films"})).is_ok());
+        for details in [json!("Films"), json!(["Films"]), json!(null), json!(1)] {
+            assert!(InstanceAuditEntry::new("mount.added", "a", &details).is_err());
+        }
     }
 
     #[test]

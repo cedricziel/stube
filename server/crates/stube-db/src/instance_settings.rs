@@ -154,9 +154,13 @@ impl InstanceSettingsStore {
         if_match: &IfMatch,
         entry: &InstanceAuditEntry,
     ) -> Result<InstanceDocument, Problem> {
-        self.merge(db, module, patch, updated_by, Some((if_match, entry)))
-            .await
-            .map(InstanceDocument::new)
+        let stored = self
+            .merge(db, module, patch, updated_by, Some((if_match, entry)))
+            .await?;
+        // A member the patch removed has its default again, for the next reader and in
+        // the version the next change is checked against.
+        let document = self.module(module)?.effective(Some(&stored));
+        Ok(InstanceDocument::new(document))
     }
 
     async fn merge(
