@@ -216,6 +216,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The base commit is the first parent of what CI tests.
+          fetch-depth: 2
+      - run: python3 scripts/check-api-ratchet.py HEAD^1
       - run: make architecture
 
   deny:
