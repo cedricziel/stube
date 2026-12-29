@@ -56,6 +56,7 @@
     type SortKey,
     crumbsOf,
     nextSort,
+    sortItems,
     sortNodes,
   } from "./format.ts";
   import Items from "./Items.svelte";
@@ -1582,12 +1583,6 @@
         ]
       : []),
   ]);
-  /** Each sort, and what the active one says of its direction: ascending, then descending. */
-  const SORTS: readonly [SortKey, string, string, string][] = [
-    ["name", "Sort by name", "A to Z", "Z to A"],
-    ["modified", "Sort by date modified", "oldest first", "newest first"],
-    ["size", "Sort by size", "smallest first", "largest first"],
-  ];
   /** The Mounts page is no listing, so it has no list or grid view. */
   const onMounts = $derived(view.kind === "place" && view.key === "mounts");
   const moreItems = $derived<MenuItem[]>([
@@ -1613,14 +1608,7 @@
           },
         ]),
     ...(view.kind === "folder"
-      ? SORTS.map(([key, label, up, down]) => ({
-          id: `sort-${key}`,
-          label: key === sort ? `${label} (${descending ? down : up})` : label,
-          ...(key === sort ? { icon: "check" as const } : {}),
-          onselect: () => {
-            onsort(key);
-          },
-        }))
+      ? sortItems(sort, descending, onsort)
       : []),
     ...(view.kind === "place"
       ? []
@@ -1943,7 +1931,6 @@
           onmenu={askMenu}
           {formats}
           showHidden={settings.show_hidden}
-          sortInMenu
         />
       {/if}
     </div>

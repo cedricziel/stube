@@ -4,6 +4,7 @@
     type BreadcrumbItem,
     Breadcrumbs,
     IconButton,
+    MenuButton,
     ProblemView,
     Spinner,
     Toolbar,
@@ -21,6 +22,7 @@
     type SortKey,
     crumbsOf,
     nextSort,
+    sortItems,
     sortNodes,
   } from "./format.ts";
   import FolderDownload from "./FolderDownload.svelte";
@@ -192,9 +194,13 @@
     ({ sort, descending } = nextSort({ sort, descending }, key));
   }
 
+  /** Below it the list has one column, as `Items.svelte` says, and names the active sort alone. */
+  const NARROW = 560;
+  let width = $state(0);
+
 </script>
 
-<div class="link">
+<div class="link" bind:clientWidth={width}>
   <header class="bar">
     <div class="trail">
       {#if crumbs.length > 0}
@@ -227,6 +233,9 @@
           mode = mode === "list" ? "grid" : "list";
         }}
       />
+      {#if width > 0 && width < NARROW}
+        <MenuButton label="More" icon="more" items={sortItems(sort, descending, onsort)} />
+      {/if}
     </Toolbar>
   </header>
   <div role="status">
