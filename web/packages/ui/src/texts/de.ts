@@ -37,6 +37,11 @@ export const de: UiTexts = {
     loadingMore: "Mehr wird geladen …",
     loadingResults: "Weitere Ergebnisse werden geladen",
   },
+  list: {
+    selected: (count) => `${String(count)} ausgewählt`,
+    loadingMore: "Mehr wird geladen",
+    moreFailed: "Der Rest der Liste konnte nicht geladen werden.",
+  },
   uploads: {
     title: "Uploads",
     all: "Alle Uploads",

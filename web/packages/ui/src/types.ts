@@ -127,6 +127,15 @@ export interface CollectionProps<T> {
   row: Snippet<[T, { selected: boolean; active: boolean }]>;
   /** Shown instead of the list when `items` is empty; usually an `EmptyState`. */
   empty?: Snippet | undefined;
+  /**
+   * Set while `items` is only the start of the list: whether the rest waits, is loading, or
+   * failed to load. Leave it out once every item is there.
+   */
+  more?: "idle" | "loading" | "failed" | undefined;
+  /** Load the next items: called near the end while `more` is `idle`, and by "Try again". */
+  onmore?: (() => void) | undefined;
+  /** Select every item, also the ones to come: called by Ctrl or Cmd+A while `more` is set. */
+  onselectall?: (() => void) | undefined;
 }
 
 /** One row of `UploadPanel`. */
