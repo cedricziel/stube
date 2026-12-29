@@ -6,9 +6,9 @@ Each group is one pull request of about 500 changed lines or less, without tests
 
 Unblocks the Notes icon on the desktop and in Hub.
 
-- [ ] 1.1 The field `ClientSurface.apps: Vec<AppEntry>`, its builder `ClientSurface::app` and its checks; prove with `server/crates/stube-sdk/src/surface.rs` `an_app_with_a_taken_id_is_refused`, `an_app_route_outside_its_id_is_refused` and `an_unknown_app_icon_is_refused`.
-- [ ] 1.2 List apps in the UI manifest and in the default dock; prove with `server/crates/stube-web/tests/ui_manifest.rs` `an_app_is_listed_with_its_owners_bundle`, `an_app_leaves_with_its_owner` and `an_app_needs_its_owners_scope`.
-- [ ] 1.3 Raise the module contract and update the skills `stube-module` and `stube-core-extension`.
+- [x] 1.1 The field `ClientSurface.apps: Vec<AppEntry>`, its builder `ClientSurface::app` and its checks; prove with `server/crates/stube-sdk/src/surface.rs` `an_app_with_a_taken_id_is_refused`, `an_app_route_outside_its_id_is_refused` and `an_unknown_app_icon_is_refused`.
+- [x] 1.2 List apps in the UI manifest and in the default dock; prove with `server/crates/stube-web/tests/ui_manifest.rs` `an_app_is_listed_with_its_owners_bundle`, `an_app_leaves_with_its_owner` and `an_app_needs_its_owners_scope`.
+- [x] 1.3 Raise the module contract and update the skills `stube-module` and `stube-core-extension`.
 
 ## 2. Notebooks (scope `files`)
 
@@ -16,9 +16,9 @@ A person can make, list and remove notebooks through REST and an assistant.
 
 Requires: notes-app group 1
 
-- [ ] 2.1 The table and its services; prove with `server/crates/stube/tests/files_notebooks.rs` `a_folder_becomes_a_notebook_and_back`, `a_new_notebook_is_private`, `a_viewer_cannot_mark_a_folder` and `a_repeated_request_makes_one_notebook` and `listing_makes_nothing`.
-- [ ] 2.2 Access; prove with `another_member_sees_only_the_shared_notebook`, `revoked_access_removes_the_notebook` and `a_link_has_no_notebooks`.
-- [ ] 2.3 The flat list of notes; prove with `notes_are_listed_with_their_folders`, `dot_folders_are_left_out`, `the_list_is_what_each_item_answers` (a deeper note with its own share, one trashed before the share, one below a trashed folder, a nested notebook), `a_notebook_in_a_trashed_folder_is_not_listed`, `without_access_the_list_is_not_found` and `notebooks_rest_mcp_parity`.
+- [x] 2.1 The table and its services; prove with `server/crates/stube/tests/files_notebooks.rs` `a_folder_becomes_a_notebook_and_back`, `a_new_notebook_is_private`, `a_viewer_cannot_mark_a_folder` and `a_repeated_request_makes_one_notebook` and `listing_makes_nothing`.
+- [x] 2.2 Access; prove with `another_member_sees_only_the_shared_notebook`, `revoked_access_removes_the_notebook` and `a_link_has_no_notebooks_and_a_path_from_what_is_shared`.
+- [x] 2.3 The flat list of notes; prove with `notes_are_listed_with_their_folders`, `dot_folders_are_left_out`, `the_list_is_what_each_item_answers` (a deeper note with its own share, one trashed before the share, one below a trashed folder, a nested notebook), `a_notebook_in_a_trashed_folder_is_not_listed`, `an_unchanged_list_is_not_sent_again`, `without_access_the_list_is_not_found` and `notebooks_rest_mcp_parity`.
 
 ## 3. Notes on the desktop (scope `files`)
 
@@ -26,33 +26,35 @@ A person opens Notes from its own icon, reads and edits a note beside the folder
 
 Requires: notes-app group 2
 
-- [ ] 3.1 The app and its first notebook; prove with `web/test/notes-app.test.ts` `the_first_visit_makes_one_notebook`, `folders_and_note_are_side_by_side`, `a_phone_shows_one_at_a_time`, `losing_access_clears_the_window` and an axe check.
-- [ ] 3.2 Open a note by name with Mod+O; prove with `open_note_finds_by_name_and_folder` and `open_note_works_with_the_keyboard`.
-- [ ] 3.3 Edit beside the folders, saved in place and on leaving; prove with `leaving_a_note_saves_it`, `someone_elses_change_is_kept` and `a_viewer_gets_no_edit`.
-- [ ] 3.4 Measure a notebook of 10,000 notes and record the times here.
+- [x] 3.1 The app and its first notebook; prove with `web/test/notes-app.test.ts` `the_first_visit_makes_one_notebook`, `folders_and_note_are_side_by_side`, `a_phone_shows_one_at_a_time`, `losing_access_clears_the_window` and an axe check.
+- [x] 3.2 Open a note by name with Mod+O; prove with `open_note_finds_by_name_and_folder` and `open_note_works_with_the_keyboard`.
+- [x] 3.3 Edit beside the folders, saved in place and on leaving; prove with `leaving_a_note_saves_it`, `someone_elses_change_is_kept` and `a_viewer_gets_no_edit`.
+- [x] 3.4 Measure a notebook of 10,000 notes and record the times here. In 200 folders, with a debug build on a busy machine: the whole list (6 pages, 2.2 MB before compression) 4.0 s the first time and 1.3 to 1.5 s after that; a page with one entry 0.12 s. In Node: folders 12 ms, all rows 20 ms, finding a name 32 ms.
 
 ## 4. A new note and more notebooks (scope `files`)
 
 Requires: notes-app group 3
 
-- [ ] 4.1 New note named by its first line; prove with `web/test/notes-new.test.ts` `the_first_line_names_the_note`, `signs_and_forbidden_characters_are_left_out`, `an_empty_note_leaves_nothing`, `a_retry_makes_no_second_note` and `a_refused_create_keeps_the_text`.
-- [ ] 4.2 New notebook, an existing folder as notebook, share and remove; prove with `a_folder_can_be_chosen`, `sharing_opens_the_panel_for_the_folder` and `removing_keeps_the_files`.
-- [ ] 4.3 A user guide `docs/notes.md` with pictures, listed in `website/guides.mjs`.
+- [x] 4.1 New note named by its first line; prove with `web/test/notes-new.test.ts` `the_first_line_names_the_note`, `signs_and_forbidden_characters_are_left_out`, `an_empty_note_leaves_nothing`, `a_retry_makes_no_second_note` and `a_refused_create_keeps_the_text`.
+- [x] 4.2 New notebook, an existing folder as notebook, share and remove; prove with `a_folder_can_be_chosen`, `sharing_opens_the_panel_for_the_folder` and `removing_keeps_the_files`.
+- [x] 4.3 A user guide `docs/notes.md` with pictures, listed in `website/guides.mjs`.
 
 ## 5. Links between notes (scope `files`)
 
 Requires: notes-app group 3
 
-- [ ] 5.1 Read links in the shared Markdown reader; prove with `web/test/note-links.test.ts` over `web/test/note-marks.json`, and `a_link_in_code_stays_text`.
-- [ ] 5.2 Follow a link, also to a heading and to a note that is not there yet; prove with `a_link_opens_the_note`, `hidden_and_missing_look_the_same` and `a_missing_note_can_be_made`.
-- [ ] 5.3 Suggestions after `[[`; prove with `suggestions_follow_typing`, `enter_puts_the_name_in` and `escape_keeps_the_text`.
-- [ ] 5.4 The same links in Files' own viewer, inside the notebook of the note or its folder; prove with `files_viewer_follows_a_link`.
+- [x] 5.1 Read links in the shared Markdown reader; prove with `web/test/note-links.test.ts` over `web/test/note-marks.json`, and `a_link_in_code_stays_text`.
+- [x] 5.2 Follow a link, also to a heading and to a note that is not there yet; prove with `a_link_opens_the_note`, `hidden_and_missing_look_the_same` and `a_missing_note_can_be_made`.
+- [x] 5.3 Suggestions after `[[`; prove with `suggestions_follow_typing`, `enter_puts_the_name_in` and `escape_keeps_the_text`.
+- [x] 5.4 The same links in Files' own viewer, inside the notebook of the note or its folder; prove with `files_viewer_follows_a_link`.
 
 ## 6. Linked from (scope `files`)
 
 Requires: notes-app group 5
 
-- [ ] 6.1 The index and its job; prove with `server/crates/stube/tests/files_note_index.rs` `a_saved_note_is_indexed`, `a_late_event_changes_nothing`, `notes_from_before_are_indexed`, `a_deleted_note_leaves_no_rows` and the server's run over `note-marks.json`.
+Two pull requests: 6.1, then 6.2 with 6.3.
+
+- [x] 6.1 The index and its job; prove with `server/crates/stube/tests/files_note_index.rs` `a_saved_note_is_indexed`, `a_late_event_changes_nothing`, `notes_from_before_are_indexed`, `a_deleted_note_leaves_no_rows` and the server's run over `note-marks.json`.
 - [ ] 6.2 Links of a note; prove with `linked_from_names_only_visible_notes`, `a_hidden_note_of_the_same_name_is_not_told`, `links_are_what_each_note_answers` (with a note trashed before the share and one below a trashed folder), `without_access_links_are_not_found` and `links_rest_mcp_parity`.
 - [ ] 6.3 The list under the note; prove with `web/test/notes-links.test.ts` `linked_from_opens_the_other_note` and `an_empty_list_takes_no_room`.
 

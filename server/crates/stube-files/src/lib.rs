@@ -18,6 +18,8 @@ mod mcp;
 pub mod mounts;
 pub mod names;
 pub mod nodes;
+pub mod note_index;
+pub mod note_marks;
 pub mod notebooks;
 mod notices;
 pub mod page_reader;
@@ -156,6 +158,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "notebooks",
         sql: include_str!("../migrations/0019_notebooks.sql"),
     },
+    Migration {
+        version: 20,
+        name: "note_marks",
+        sql: include_str!("../migrations/0020_note_marks.sql"),
+    },
 ];
 
 /// The Files module.
@@ -233,7 +240,7 @@ impl Module for Files {
         }
         add_history(contributions)?;
         add_sync_report(contributions)?;
-        add_notebooks(contributions)?;
+        add_notebooks(contributions, &self.context)?;
         for route in uploads::routes() {
             contributions.add(path_ids::describe(route));
         }
@@ -392,7 +399,11 @@ fn notes_app() -> AppEntry {
         .route("/notes/book/{book}/note/{note}")
 }
 
-fn add_notebooks(contributions: &mut Contributions) -> Result<(), ModuleError> {
+fn add_notebooks(
+    contributions: &mut Contributions,
+    context: &jobs::Slot,
+) -> Result<(), ModuleError> {
+    note_index::contribute(contributions, context);
     for route in notebooks::routes() {
         contributions.add(path_ids::describe(route));
     }

@@ -42,7 +42,7 @@ Rollback: restore the backup made before the update with the previous image. Not
 - Access is checked once on the notebook, because everything below a folder can be viewed by whoever may view the folder. A test compares the list, and later the tags and links, with what the same person gets for each item alone. Its notebook has a deeper note with a share of its own, a note put in the trash before the notebook was shared, a note below a trashed folder and a nested notebook.
 - **Only live items.** `view` stays true for something in the trash, so it is not enough. An item counts only when neither it nor any folder above it is in the trash, the rule of `Chain::is_live`. That holds for every list, count, link, tag, picture and suggestion, and for the rename job. A note below a trashed folder has no mark of its own, so the folders above it decide. A notebook in the trash, or inside a trashed folder, is not listed and its address answers `404`.
 - Names that start with a dot are left out, with everything below them. Those are the settings folders of other programs. They are never read, listed or changed.
-- The window follows changes with the existing `/changes` of the space.
+- The answer has an `ETag` for the whole list, whichever page is asked for. The window asks at most every 30 seconds, not while it is hidden and at once when it shows again, with `If-None-Match`, and reads the list again only when it changed. The `/changes` of the space cannot serve here: a person with one shared folder may not read the changes of the Home around it.
 
 Searching in the words of notes uses the search that exists, limited to the notebook's folder.
 
@@ -62,6 +62,9 @@ The forms, everywhere outside code:
 - A name is compared as Files compares names: without regard to case, and without `.md`.
 - If several notes have the name, the one in the folder of the linking note wins, then the shortest path, then the first by path.
 - A link looks only inside its notebook, or, for a note in no notebook, in its folder. It looks only at what the reader may view. A link that finds nothing shows its words and the offer to make the note; it is the same for a missing and for a hidden note.
+- In Files, a link works within the folders the reader can see. That holds for a member with one shared folder and for a guest with a share link; for them the visible part of the path is all there is.
+- A link to a missing note in a missing folder, such as `[[Trips/New]]`, makes the folder together with the note when it is first saved, so the link works afterwards. A link to a name that begins with a dot makes no note, because the list would hide it.
+- A name that no link can hold, with `#`, `|`, `[` or `]` in it, is not suggested.
 - The web reader (`note-tree.ts`) and the server use the same table of cases, a JSON file both test suites read, so they cannot drift apart.
 
 ## D5. The index lives in Files and follows its events
