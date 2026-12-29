@@ -11,7 +11,15 @@ export default defineProject({
   plugins: [svelte({ configFile: false })],
   // As in `vite.config.ts`: the page's build of it asks a worker for a `document`.
   resolve: { alias: { "decode-named-character-reference": entities } },
-  optimizeDeps: { include: ["tesseract.js-core/tesseract-core-lstm.js"] },
+  // What a page or a worker loads later. A package found during the run reloads the page under a test.
+  optimizeDeps: {
+    include: [
+      "tesseract.js-core/tesseract-core-lstm.js",
+      "mdast-util-from-markdown",
+      "mdast-util-gfm",
+      "micromark-extension-gfm",
+    ],
+  },
   test: {
     name: "files-browser",
     include: ["tests/browser/**/*.test.ts"],
