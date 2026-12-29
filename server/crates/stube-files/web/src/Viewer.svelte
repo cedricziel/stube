@@ -21,7 +21,6 @@
   import { Formats, iconOf } from "./format.ts";
   import { type Leaving, type MayLeave, inTime } from "./leave.ts";
   import { isNote, readNote } from "./note-read.ts";
-  import { goToHeading } from "./note-heading.ts";
   import type { NoteLink } from "./note-marks.ts";
   import type { Ticks } from "./note-tick.ts";
   import type { NotePart } from "./note-tree.ts";
@@ -288,11 +287,12 @@
    */
   /** Opens the note that a link in this one names. */
   async function follow(from: FileNode, link: NoteLink): Promise<void> {
-    if (!link.name) {
-      goToHeading(article, link.heading);
-      return;
-    }
     try {
+      if (!link.name) {
+        const { goToHeading } = await import("./note-heading.ts");
+        if (id === from.id) goToHeading(article, link.heading);
+        return;
+      }
       const { target } = await import("./note-follow.ts");
       const found = await target(ctx.api, from, link, ctx.signal);
       if (id !== from.id) return;
