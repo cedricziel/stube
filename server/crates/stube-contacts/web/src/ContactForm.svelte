@@ -726,8 +726,9 @@
     {/if}
     <Button
       disabled={sending}
-      onclick={() => {
-        done(gone ? "gone" : "closed");
+      onclick={async () => {
+        if (gone) done("gone");
+        else if (await mayLeave()) done("closed");
       }}
     >
       {gone || (unconfirmed && !sending) ? "Close" : "Cancel"}
