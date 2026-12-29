@@ -1,20 +1,40 @@
 import { BlobReader, BlobWriter, ZipWriter } from "@zip.js/zip.js/index-native.js";
 import { expect, it } from "vitest";
 import { cdp } from "vitest/browser";
-import { archiveFolder } from "../../src/nextcloud-archive.ts";
+import {
+  ArchiveError,
+  type ArchiveRefusal,
+  archiveFolder,
+  archiveRefusal,
+} from "../../src/nextcloud-archive.ts";
 import { inspect } from "../../src/nextcloud.ts";
 
-async function archive(names: string[], symlink = false) {
+async function archive(
+  names: string[],
+  options: { symlink?: boolean; password?: string } = {},
+) {
   const zip = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
   for (const name of names)
     await zip.add(name, new BlobReader(new Blob([name.endsWith("/") ? "" : "abc"])), {
       directory: name.endsWith("/"),
-      ...(symlink ? { unixMode: 0o120777 } : {}),
+      ...(options.password ? { password: options.password } : {}),
+      ...(options.symlink ? { unixMode: 0o120777 } : {}),
     });
   return new File([await zip.close()], "Holiday.zip");
 }
 
 const signal = new AbortController().signal;
+
+async function refusalOf(work: Promise<unknown>): Promise<ArchiveRefusal> {
+  try {
+    await work;
+  } catch (error) {
+    expect(error).toBeInstanceOf(ArchiveError);
+    return (error as ArchiveError).refusal;
+  }
+  throw new Error("Expected an archive refusal");
+}
+
 it("includes empty folders and counts local bytes", async () => {
   const root = await archiveFolder(await archive(["Holiday/a.txt", "Holiday/Empty/"]), signal);
   expect(await inspect(root, signal)).toMatchObject({
@@ -27,16 +47,57 @@ it("includes empty folders and counts local bytes", async () => {
 });
 
 it.each([
-  ["Holiday/a", "Other/b"],
-  ["Holiday/../escape"],
-  ["Holiday/file", "Holiday/file/nested"],
-  ["Holiday//file"],
-  ["Holiday\\file"],
-  ["file.txt"],
-])("unsafe archive sends nothing (%s)", async (...names) => {
-  const source = await archive(names);
-  await expect(archiveFolder(source, signal)).rejects.toThrow();
+  [["Holiday/../escape"], "unsafe-path"],
+  [["Holiday//file"], "unsafe-path"],
+  [["Holiday\\file"], "unsafe-path"],
+  [["Holiday/control\u0001"], "unsafe-path"],
+  [["Holiday/file", "Holiday/file/nested"], "ambiguous-path"],
+])("refuses an unsafe or ambiguous path as %s", async (names, reason) => {
+  expect(await refusalOf(archiveFolder(await archive(names), signal))).toBe(reason);
 });
+
+it("refuses symlinks", async () => {
+  expect(await refusalOf(archiveFolder(await archive(["Holiday/link"], { symlink: true }), signal))).toBe(
+    "unsafe-path",
+  );
+});
+
+it.each([
+  [["Holiday/a", "Other/b"]],
+  [["file.txt"]],
+  [[]],
+])("refuses a ZIP without one top-level folder (%j)", async (names) => {
+  expect(await refusalOf(archiveFolder(await archive(names), signal))).toBe("one-folder");
+});
+
+it("refuses encrypted entries", async () => {
+  expect(
+    await refusalOf(archiveFolder(await archive(["Holiday/a.txt"], { password: "secret" }), signal)),
+  ).toBe("encrypted");
+});
+
+it("refuses a ZIP over the size limit", async () => {
+  const source = await archive(["Holiday/a.txt"]);
+  Object.defineProperty(source, "size", { value: 64 * 1024 * 1024 + 1 });
+  expect(await refusalOf(archiveFolder(source, signal))).toBe("too-large");
+});
+
+it("bounds implied folders as well as ZIP records", async () => {
+  const files = Array.from(
+    { length: 40 },
+    (_, i) => "Holiday/" + String(i) + "/" + "sub/".repeat(25) + "one",
+  );
+  expect(await refusalOf(archiveFolder(await archive(files), signal))).toBe("too-many-items");
+  const entries = Array.from({ length: 1001 }, (_, i) => `Holiday/${String(i)}.txt`);
+  expect(await refusalOf(archiveFolder(await archive(entries), signal))).toBe("too-many-items");
+});
+
+it("refuses corrupt bytes without exposing parser details", async () => {
+  const source = new File([new Uint8Array([1, 2, 3, 4])], "Broken.zip");
+  expect(await refusalOf(archiveFolder(source, signal))).toBe("unreadable");
+  expect(archiveRefusal(new Error("SENSITIVE parser detail"))).toBe("unreadable");
+});
+
 it.each([
   // Nextcloud stores only the DOS time, in UTC.
   ["DOS time alone", false],
@@ -64,15 +125,4 @@ it.each([
   } finally {
     await session.send("Emulation.setTimezoneOverride", { timezoneId: "" });
   }
-});
-it("refuses symlinks", async () => {
-  await expect(archiveFolder(await archive(["Holiday/link"], true), signal)).rejects.toThrow();
-});
-it("bounds implied folders as well as ZIP records", async () => {
-  const files = Array.from(
-    { length: 40 },
-    (_, i) => "Holiday/" + String(i) + "/" + "sub/".repeat(25) + "one",
-  );
-  const source = await archive(files);
-  await expect(archiveFolder(source, signal)).rejects.toThrow();
 });

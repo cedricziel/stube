@@ -1,5 +1,7 @@
 import {
   BlobReader,
+  ERR_AMBIGUOUS_ARCHIVE,
+  ERR_UNSAFE_FILENAME,
   Uint8ArrayWriter,
   ZipReader,
   type FileEntry,
@@ -7,6 +9,31 @@ import {
 import type { Directory, Entry } from "./nextcloud.ts";
 
 const limit = 64 * 1024 * 1024;
+
+/** Why a ZIP cannot be used for the trial, without exposing parser details. */
+export type ArchiveRefusal =
+  | "too-large"
+  | "too-many-items"
+  | "encrypted"
+  | "unsafe-path"
+  | "ambiguous-path"
+  | "one-folder"
+  | "unreadable";
+
+export class ArchiveError extends Error {
+  readonly refusal: ArchiveRefusal;
+
+  constructor(refusal: ArchiveRefusal) {
+    super(refusal);
+    this.name = "ArchiveError";
+    this.refusal = refusal;
+  }
+}
+
+/** The safe refusal kind for an error thrown while reading a ZIP. */
+export function archiveRefusal(error: unknown): ArchiveRefusal {
+  return error instanceof ArchiveError ? error.refusal : "unreadable";
+}
 
 function directory(name: string) {
   const children = new Map<string, Entry>();
@@ -39,7 +66,7 @@ function modified(entry: FileEntry) {
 
 /** The document picker grants a single read. Never extract paths onto the device. */
 export async function archiveFolder(source: File, signal: AbortSignal): Promise<Directory> {
-  if (source.size > limit) throw new Error("Archive too large");
+  if (source.size > limit) throw new ArchiveError("too-large");
   const reader = new ZipReader(new BlobReader(source), {
     useWebWorkers: false,
     strictness: "strict",
@@ -58,35 +85,36 @@ export async function archiveFolder(source: File, signal: AbortSignal): Promise<
       const path = entry.directory ? entry.filename.replace(/\/$/u, "") : entry.filename;
       const parts = path.split("/");
       const kind = (entry.externalFileAttributes >>> 16) & 0o170000;
+      if (total > limit) throw new ArchiveError("too-large");
+      if (entry.encrypted) throw new ArchiveError("encrypted");
       if (
-        seen.size >= 1000 ||
-        seen.has(path) ||
-        total > limit ||
-        entry.encrypted ||
         entry.symlink ||
         (kind !== 0 && kind !== (entry.directory ? 0o040000 : 0o100000)) ||
         (entry.directory && entry.uncompressedSize !== 0) ||
         parts.length > 33 ||
         parts.some((p) => !p || p === ".." || p === "." || /[\\\p{Cc}]/u.test(p))
       )
-        throw new Error("Unsupported archive");
+        throw new ArchiveError("unsafe-path");
+      if (seen.size >= 1000) throw new ArchiveError("too-many-items");
+      if (seen.has(path)) throw new ArchiveError("ambiguous-path");
       seen.add(path);
       let parent = top;
       let prefix = "";
       for (const name of parts) {
-        if (!parent.children.has(name) && ++nodes > 1000) throw new Error("Too many items");
+        if (!parent.children.has(name) && ++nodes > 1000)
+          throw new ArchiveError("too-many-items");
         prefix = prefix ? prefix + "/" + name : name;
         if (!entry.directory && prefix === path) {
-          if (parent.children.has(name)) throw new Error("Ambiguous path");
+          if (parent.children.has(name)) throw new ArchiveError("ambiguous-path");
           const bytes = await entry.getData(new Uint8ArrayWriter(), { signal });
           const lastModified = modified(entry);
-          if (!Number.isFinite(lastModified)) throw new Error("Invalid date");
+          if (!Number.isFinite(lastModified)) throw new ArchiveError("unreadable");
           const file = new File([bytes], name, { lastModified });
           parent.children.set(name, { name, kind: "file", getFile: () => Promise.resolve(file) });
         } else {
           let folder = folders.get(prefix);
           if (!folder) {
-            if (parent.children.has(name)) throw new Error("Ambiguous path");
+            if (parent.children.has(name)) throw new ArchiveError("ambiguous-path");
             folder = directory(name);
             parent.children.set(name, folder);
             folders.set(prefix, folder);
@@ -96,9 +124,18 @@ export async function archiveFolder(source: File, signal: AbortSignal): Promise<
       }
     }
     const root = top.children.values().next().value;
-    if (top.children.size !== 1 || root?.kind !== "directory") throw new Error("Choose one folder");
+    if (top.children.size !== 1 || root?.kind !== "directory")
+      throw new ArchiveError("one-folder");
     return root;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof ArchiveError) throw error;
+    if (error instanceof Error && error.message === ERR_UNSAFE_FILENAME)
+      throw new ArchiveError("unsafe-path");
+    if (error instanceof Error && error.message === ERR_AMBIGUOUS_ARCHIVE)
+      throw new ArchiveError("ambiguous-path");
+    throw new ArchiveError("unreadable");
   } finally {
-    await reader.close();
+    await reader.close().catch(() => undefined);
   }
 }
