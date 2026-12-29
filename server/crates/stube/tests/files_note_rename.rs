@@ -528,12 +528,12 @@ async fn too_many_links_are_refused_before_anything_changes() {
     let trip = n.note(&book, "Trip.md", "[[List]]");
     let dry = json!({"name": "Shoes", "dry_run": true});
     assert_eq!(counts(&n.rename(&n.user, &list, dry.clone())), (1, 0));
-    // The same note 75 times more, already read for links.
+    // The same note 200 times more, already read for links.
     n.f.admin_sql(&[
         "INSERT INTO m_files.nodes SELECT (jsonb_populate_record(n, jsonb_build_object( \
            'id', gen_random_uuid(), 'name', 'Trip ' || g || '.md', \
            'name_key', 'trip ' || g || '.md'))).* \
-         FROM m_files.nodes n, generate_series(1, 75) g WHERE n.name = 'Trip.md'",
+         FROM m_files.nodes n, generate_series(1, 200) g WHERE n.name = 'Trip.md'",
         "INSERT INTO core.authz_tuples SELECT (jsonb_populate_record(t, jsonb_build_object( \
            'id', gen_random_uuid(), 'object_id', copy.id))).* \
          FROM core.authz_tuples t \
@@ -548,7 +548,7 @@ async fn too_many_links_are_refused_before_anything_changes() {
     ])
     .await;
     let asked = n.rename(&n.user, &list, dry);
-    assert_eq!(counts(&asked), (0, 76));
+    assert_eq!(counts(&asked), (0, 201));
     assert_eq!(asked.body["too_many_links"], true);
     let refused = n.rename(&n.user, &list, json!({"name": "Shoes"}));
     assert_eq!(refused.status, 409, "{}", refused.text);
@@ -556,11 +556,11 @@ async fn too_many_links_are_refused_before_anything_changes() {
         refused.body["type"],
         "urn:stube:problem:files:too-many-links"
     );
-    assert_eq!(refused.body["notes"], 76);
-    assert_eq!(refused.body["limit"], 75);
+    assert_eq!(refused.body["notes"], 201);
+    assert_eq!(refused.body["limit"], 200);
     let args = json!({"id": list, "name": "Shoes", "idempotency_key": "many"});
     let refused = n.f.mcp_call(&n.agent, "files_rename_note", &args);
-    assert_eq!(refused.tool_problem()["notes"], 76);
+    assert_eq!(refused.tool_problem()["notes"], 201);
     assert_eq!(n.name(&list), "List.md");
 
     let alone = json!({"name": "Shoes", "change_links": false});

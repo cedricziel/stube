@@ -43,9 +43,10 @@ use crate::tree::{Chain, Kind, OnConflict, global_id};
 
 const PATH: &str = "/files/{id}/note-rename";
 
-/// The most notes whose links one rename changes. With more it is refused, as it could not
-/// finish in the time a request has on a slow disk: 75 took about 15 of its 30 seconds.
-const LIMIT: usize = 75;
+/// The most notes whose links one rename changes. With more it is refused: whoever saves one of
+/// these notes meanwhile waits for the rename. On a slow disk that is about 5 seconds for 200
+/// notes and 10 for 500, as long as an app waits for an answer.
+const LIMIT: usize = 200;
 /// The most bytes of text one rename reads and writes.
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 /// The notes read first, so that a link saved a moment ago is known.
@@ -554,7 +555,7 @@ pub(crate) fn spec() -> RouteSpec {
              into the `[[links]]` that lead to it, in every note there the caller may edit. Each \
              of those notes keeps its earlier version. Notes with a link that stay as they are \
              are counted. Otherwise, or with `change_links` false, only the note is renamed and \
-             `links_checked` is false. When more than 75 notes would change, nothing is renamed \
+             `links_checked` is false. When more than 200 notes would change, nothing is renamed \
              and the answer is `files:too-many-links` with their number in `notes`. `dry_run` \
              only counts, and says so in `too_many_links`.",
         ))
