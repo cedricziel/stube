@@ -179,6 +179,31 @@ async fn notes_from_before_are_indexed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_note_that_fails_does_not_stop_the_others() {
+    let n = Notes::new().await;
+    n.f.admin_sql(&["ALTER TABLE m_files.note_marks ADD CONSTRAINT refused CHECK (text <> 'Bad')"])
+        .await;
+    let old = n.note(&n.home, "Old.md", "[[Shoes]]");
+    n.wait_read(&[&old]).await;
+    let bad = n.note(&n.home, "Bad.md", "[[Bad]]");
+    n.wait_read(&[&bad]).await;
+    let mut tx = n.tx().await;
+    for table in ["note_marks", "note_index"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM m_files.{table}")))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    // The newest note is read first, then the bad one, then the old one.
+    let new = n.note(&n.home, "New.md", "Sunday");
+    n.wait_read(&[&new, &bad, &old]).await;
+    assert_eq!(n.marks(&bad).await, []);
+    assert_eq!(n.marks(&old).await, [mark("link", "shoes", "Shoes")]);
+    n.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_deleted_note_leaves_no_rows() {
     let n = Notes::new().await;
     let id = n.note(&n.home, "Plan.md", "[[Shoes]] #garden");

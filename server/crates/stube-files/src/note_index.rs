@@ -4,10 +4,11 @@
 //! A note's name and words never reach a log, an event or an error.
 
 use std::collections::{BTreeSet, HashMap};
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use futures_util::StreamExt as _;
+use futures_util::{FutureExt as _, StreamExt as _};
 use stube_sdk::authz::MAX_BATCH;
 use stube_sdk::db::sqlx;
 use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
@@ -39,7 +40,7 @@ const RUN_TIME: Duration = Duration::from_secs(30);
 const MAX_BYTES: i64 = 1024 * 1024;
 /// The longest link or tag kept, as the table checks.
 const MAX_TEXT: usize = 1000;
-/// How long a note waits that the storage could not give, or that is in a dot folder.
+/// How long a note waits that could not be read, or that is in a dot folder.
 const RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 
 /// SQL: from the notes `n` whose marks are not those of their content, by the rules `$1`.
@@ -93,16 +94,33 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope) -> Result<bool, Problem> {
             break;
         }
         let hidden = chains.get(&note.id).is_none_or(hidden);
-        let text = if hidden {
-            Some(String::new())
-        } else {
-            content(ctx, scope, note).await?
-        };
-        let again = hidden || text.is_none();
-        store(ctx, scope, note, text.as_deref(), again).await?;
+        let read = ended(async {
+            let text = if hidden {
+                Some(String::new())
+            } else {
+                content(ctx, scope, note).await?
+            };
+            let again = hidden || text.is_none();
+            store(ctx, scope, note, text.as_deref(), again).await
+        });
+        // One bad note must not keep the older ones from being read. Without a database this
+        // fails too, and the job is tried again.
+        if !read.await {
+            store(ctx, scope, note, None, true).await?;
+        }
         left -= 1;
     }
     Ok(left > 0)
+}
+
+/// Whether `work` came to its end, without an error or a panic.
+async fn ended(work: impl Future<Output = Result<(), Problem>>) -> bool {
+    match AssertUnwindSafe(work).catch_unwind().await {
+        Ok(Ok(())) => return true,
+        Ok(Err(problem)) => tracing::warn!(problem = ?problem, "A note could not be read"),
+        Err(_) => tracing::warn!("Reading a note panicked"),
+    }
+    false
 }
 
 /// Settings and rubbish of other programs are not read. A move can take a note out of them,
@@ -341,4 +359,16 @@ pub(crate) fn contribute(contributions: &mut Contributions, slot: &Slot) {
         ],
         Arc::new(Changed(Arc::clone(slot))),
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_panic_ends_only_its_note() {
+        assert!(ended(async { Ok(()) }).await);
+        assert!(!ended(async { Err(Problem::internal(&InvalidHash)) }).await);
+        assert!(!ended(async { panic!("a bad note") }).await);
+    }
 }

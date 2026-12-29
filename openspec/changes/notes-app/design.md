@@ -72,7 +72,7 @@ The forms, everywhere outside code:
 `m_files.note_marks` holds one row for each distinct link and tag: `household_id`, `note_id`, `kind` (`link`, `embed` or `tag`), `key` (the compared form) and `text` (as written). `m_files.note_index` holds the content version that was read for each note. Both have forced row-level security and are deleted with the file.
 
 - It is derived from the files and can be rebuilt. It is in no export.
-- The job `files.note-index` reads a note after `file.created`, `file.updated` and `file.restored`, usually within seconds. It compares the content version, so a repeated or late event changes nothing. The same job, on a schedule, reads notes that have no current row. That covers notes from before the update.
+- The job `files.note-index` reads a note after `file.created`, `file.updated` and `file.restored`, usually within seconds. It compares the content version, so a repeated or late event changes nothing. The same job, on a schedule, reads notes that have no current row. That covers notes from before the update. A note that cannot be read is noted and tried again an hour later, and the job goes on with the next one.
 - It covers managed Markdown files up to 1 MiB outside dot folders, whether they are in a notebook or not, so a folder that becomes a notebook works at once.
 - The index stores the written name and not the target. The target is found when someone asks, so a new, moved or renamed note needs no second pass.
 
