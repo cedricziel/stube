@@ -355,3 +355,12 @@ Each task replaces hand-written response types and literal-path calls of one app
 - [x] 43.8 Ratchet for the web: a lint rule counts the hand-written API calls, and CI lets the count only go down; prove with rule tests and `scripts/tests/test_api_ratchet.py`.
 - [x] 43.9 Ratchet for Dart: `scripts/check-api-ratchet.py` counts the hand-written API paths of packages and apps on both commits; prove with `scripts/tests/test_api_ratchet.py`.
 - [ ] 43.10 Turn the web rule into a plain ban: when 43.1 to 43.7 are done, `eslint-suppressions.json` is gone.
+
+## 44. Typed client in the native Apple apps
+
+Requires: client-architecture group 43 ("Typed client in the web apps")
+
+The Apple TV app writes its paths and response types by hand, so a change to the API shows only when a person opens the app.
+
+- [x] 44.1 `StubeAPI`, a Swift package generated with the Dart client from the operations an app lists; prove with `swift_test.dart` in `stube_api_gen` and the package's own tests (`make swift-check`, CI job `swift`).
+- [ ] 44.2 The Apple TV app reads through it, its existing tests stay green, and `scripts/check-api-ratchet.py` refuses hand-written API paths in Swift apps.

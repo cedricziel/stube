@@ -1,0 +1,91 @@
+import Foundation
+
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
+
+/// Reads a Stube server with a bearer token.
+///
+/// Every operation has a `…Request` function, for downloads the app runs itself. Operations that
+/// answer JSON also have a function that sends it. The caller owns the session.
+public struct StubeClient: Sendable {
+    private let origin: String
+    private let token: String
+    private let session: URLSession
+
+    /// Throws `StubeClientError.origin` unless `origin` is an HTTPS address without a path.
+    public init(origin: String, token: String, session: URLSession) throws {
+        guard let url = URL(string: origin, encodingInvalidCharacters: false),
+            url.scheme == "https", let host = url.host, !host.isEmpty,
+            url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+            ["", "/"].contains(url.path)
+        else { throw StubeClientError.origin }
+        self.origin = origin.hasSuffix("/") ? String(origin.dropLast()) : origin
+        self.token = token
+        self.session = session
+    }
+
+    func request(_ path: [String], query: [(String, String?)]) throws -> URLRequest {
+        guard !path.contains(where: { ["", ".", ".."].contains($0) }) else { throw StubeClientError.path }
+        var address = origin
+        for segment in path { address += try "/" + Self.encode(segment, keeping: ":") }
+        let given = try query.compactMap { name, value in
+            try value.map { try "\(Self.encode(name))=\(Self.encode($0))" }
+        }
+        if !given.isEmpty { address += "?" + given.joined(separator: "&") }
+        guard let url = URL(string: address) else { throw StubeClientError.path }
+        var request = URLRequest(url: url)
+        request.httpShouldHandleCookies = false
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    /// Escapes all but unreserved characters: a server reads a bare `+` in a query as a space.
+    private static func encode(_ text: String, keeping kept: String = "") throws -> String {
+        let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+        let allowed = CharacterSet(charactersIn: letters + "-._~" + kept)
+        guard let encoded = text.addingPercentEncoding(withAllowedCharacters: allowed) else {
+            throw StubeClientError.path
+        }
+        return encoded
+    }
+
+    func read<Answer: Decodable>(_ request: URLRequest) async throws -> Answer {
+        let (data, response) = try await session.data(for: request, delegate: NoRedirects())
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard http.statusCode == 200 else {
+            throw StubeResponseError(
+                status: http.statusCode, problem: try? JSONDecoder().decode(StubeProblem.self, from: data))
+        }
+        return try JSONDecoder().decode(Answer.self, from: data)
+    }
+}
+
+/// A redirect could carry the token to another server. Foundation on Linux (Swift 6.0) ignores this
+/// delegate, so there the session has to refuse redirects itself.
+final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+public enum StubeClientError: Error { case origin, path }
+
+/// The server answered with something other than success.
+public struct StubeResponseError: Error {
+    public let status: Int
+    /// Absent when the body is no problem document.
+    public let problem: StubeProblem?
+}
+
+/// An RFC 9457 problem document.
+public struct StubeProblem: Decodable, Sendable {
+    public let type: String
+    public let title: String
+    public let detail: String?
+}

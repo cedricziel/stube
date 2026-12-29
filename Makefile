@@ -1,4 +1,4 @@
-.PHONY: check fmt lint test rust-check machete dart-check dart-check-packages dart-check-general dart-check-photos check-dart-visuals deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check postgres-compatibility-check openapi api-client api-check
+.PHONY: check fmt lint test rust-check machete swift-check dart-check dart-check-packages dart-check-general dart-check-photos check-dart-visuals deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check postgres-compatibility-check openapi api-client api-check
 
 check: rust-check deny architecture dart-check check-dart-visuals spec-check semver web-check tokens-check deploy-check api-check
 
@@ -119,7 +119,7 @@ openapi:
 # Regenerates the document, the shape fixture, `stube_api`'s generated sources and the web client's types.
 api-client: openapi
 	cd clients && dart pub get
-	cd clients && dart run stube_api_gen ../server/openapi.json packages/stube_api/lib/src/generated
+	cd clients && dart run stube_api_gen ../server/openapi.json packages/stube_api/lib/src/generated swift/StubeAPI/Sources/StubeAPI/Generated
 	cd clients && dart format packages/stube_api/lib/src/generated
 	pnpm install --frozen-lockfile
 	pnpm --filter @stube/sdk run generate-openapi "$(CURDIR)/server/openapi.json" -o "$(CURDIR)/web/packages/sdk/src/generated/openapi.d.ts"
@@ -135,9 +135,14 @@ api-check:
 	diff -u web/packages/sdk/src/generated/openapi.d.ts "$$tmp/openapi.d.ts"; \
 	cd clients; \
 	dart pub get >/dev/null; \
-	dart run stube_api_gen "$$tmp/openapi.json" "$$tmp/generated"; \
+	dart run stube_api_gen "$$tmp/openapi.json" "$$tmp/generated" "$$tmp/swift"; \
 	dart format "$$tmp/generated" >/dev/null; \
-	diff -ru packages/stube_api/lib/src/generated "$$tmp/generated"
+	diff -ru packages/stube_api/lib/src/generated "$$tmp/generated"; \
+	diff -ru swift/StubeAPI/Sources/StubeAPI/Generated "$$tmp/swift"
+
+# The Swift client, on macOS or Linux. Not part of `check`, because it needs Swift 6.
+swift-check:
+	cd clients/swift/StubeAPI && swift test
 
 # Design tokens (design D19): docs/design/tokens.json is the only place values are edited.
 tokens: web
