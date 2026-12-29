@@ -370,7 +370,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/decoder-tests.yml
 
-  # The photo worker with its published model: only for a change to the worker
+  # The photo worker with its published model: only for a change to the worker or Cargo.lock
   # (scripts/pr_jobs.py `embeds`), and weekly on main by ml-models.yml itself.
   ml-models:
     needs: changes

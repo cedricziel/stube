@@ -47,7 +47,7 @@ class PullRequestJobs(unittest.TestCase):
             "pnpm-lock.yaml": "web architecture image",
             "server/crates/stube-files/src/lib.rs": "rust architecture api machete image",
             "server/crates/stube-sdk/src/icons.rs": "rust architecture api machete image semver web",
-            "Cargo.lock": "rust architecture api deny semver image",
+            "Cargo.lock": "rust architecture api deny semver image ml-models",
             "web/shell/src/page.svelte": "web architecture image",
             "server/crates/stube-files/web/src/App.svelte": "web architecture image",
             "design/icons/icons.json": "web dart",

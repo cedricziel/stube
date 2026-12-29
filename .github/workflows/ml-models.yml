@@ -1,6 +1,6 @@
 # The photo worker with its published default model, compared with vectors of the upstream
 # library (`server/crates/stube-ml/tests/golden.rs`). It downloads 610 MiB of model files, so
-# only a change to the worker runs it, through ci.yml, and once a week main does.
+# only a change to the worker or to Cargo.lock runs it, through ci.yml, and once a week main does.
 name: ml-models
 
 on:

@@ -51,7 +51,7 @@ Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)").
 ## 7. Golden vectors, thresholds and worker benchmark (`stube-ml`, `ci`)
 
 - [x] 7.1 Add the public-domain and CC0 fixture images with `fixtures/README.md` (source pages, licences) and generate golden vectors for the default model with `tools/ml-export/reference.py`; prove with failing test `tests/golden.rs::golden_vectors_match` (ignored unless `STUBE_ML_MODELS_DIR` is set)
-- [x] 7.2 Add CI job `ml-models` (on `server/crates/stube-ml*` changes and weekly) that fetches the pinned models, checks their SHA-256 and runs the golden and retrieval tests; actions pinned to full SHAs; prove by a run that fails on a deliberately altered golden vector
+- [x] 7.2 Add CI job `ml-models` (on changes to `server/crates/stube-ml*` or `Cargo.lock`, and weekly) that fetches the pinned models, checks their SHA-256 and runs the golden and retrieval tests; actions pinned to full SHAs; prove by a run that fails on a deliberately altered golden vector
 - [ ] 7.3 Calibrate `assign_distance`, `cluster_distance`, `min_quality` and the photos space `max_distance` on the fixtures and record them in `models.lock`; prove with failing tests `tests/golden.rs::same_person_pairs_below_assign_distance` and `tests/golden.rs::different_people_above_cluster_distance`
 - [ ] 7.4 Add `stube-ml bench` (throughput per route and model, p95 text latency, RSS) printing a JSON report; prove with failing test `bench::tests::report_contains_every_configured_model`
 

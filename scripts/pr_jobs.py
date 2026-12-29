@@ -58,7 +58,10 @@ def embeds(path: str) -> bool:
     `ALL`: a push to main does not run it, the weekly schedule of `ml-models.yml` does."""
     if path.endswith(".md"):
         return False
-    return path.startswith("server/crates/stube-ml") or path == ".github/workflows/ml-models.yml"
+    return path.startswith("server/crates/stube-ml") or path in {
+        ".github/workflows/ml-models.yml",
+        "Cargo.lock",
+    }
 
 
 def affected(path: str) -> set[str]:
