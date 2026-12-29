@@ -177,39 +177,36 @@ Future<BackupSummary> readBackupSummary({
   }
 }
 
-/// The small pill of the Library's header. It reads when it appears, when its page is in front
-/// again, when the app comes back, and every few seconds while a run goes.
-class BackupPill extends StatefulWidget {
-  /// Creates the pill; a null answer of [read] shows nothing.
-  const BackupPill({
+/// Reads how the backup stands and keeps it fresh: when it appears, when its page is in front
+/// again, when the app comes back, and every few seconds while a run goes. The pill and Settings
+/// both say what it reads.
+class BackupWatch extends StatefulWidget {
+  /// Creates the watch.
+  const BackupWatch({
     required this.read,
-    required this.running,
-    required this.onOpen,
+    required this.builder,
+    this.running,
     this.changes,
-    this.now = DateTime.now,
     super.key,
   });
 
   /// How the backup stands now.
   final Future<BackupSummary?> Function() read;
 
+  /// Builds from the last reading, which is null before the first.
+  final Widget Function(BuildContext context, BackupSummary? summary) builder;
+
   /// Whether a run goes, which is read more often.
-  final bool Function() running;
+  final bool Function()? running;
 
   /// Tells when a run started or ended, to read again at once.
   final Listenable? changes;
 
-  /// Opens the Backup screen.
-  final VoidCallback onOpen;
-
-  /// The clock "ago" is measured against.
-  final DateTime Function() now;
-
   @override
-  State<BackupPill> createState() => _BackupPillState();
+  State<BackupWatch> createState() => _BackupWatchState();
 }
 
-class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
+class _BackupWatchState extends State<BackupWatch> with WidgetsBindingObserver {
   static const _while = Duration(seconds: 5);
   static const _otherwise = Duration(seconds: 30);
 
@@ -227,7 +224,7 @@ class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
   }
 
   @override
-  void didUpdateWidget(BackupPill old) {
+  void didUpdateWidget(BackupWatch old) {
     super.didUpdateWidget(old);
     if (identical(old.changes, widget.changes)) return;
     old.changes?.removeListener(_changed);
@@ -277,7 +274,10 @@ class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
       return;
     }
     if (_inFront) {
-      _next = Timer(widget.running() ? _while : _otherwise, _read);
+      _next = Timer(
+        (widget.running?.call() ?? false) ? _while : _otherwise,
+        _read,
+      );
     }
   }
 
@@ -290,12 +290,49 @@ class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final summary = _summary;
+  Widget build(BuildContext context) => widget.builder(context, _summary);
+}
+
+/// The small pill of the Library's header.
+class BackupPill extends StatelessWidget {
+  /// Creates the pill; a null answer of [read] shows nothing.
+  const BackupPill({
+    required this.read,
+    required this.running,
+    required this.onOpen,
+    this.changes,
+    this.now = DateTime.now,
+    super.key,
+  });
+
+  /// How the backup stands now.
+  final Future<BackupSummary?> Function() read;
+
+  /// Whether a run goes, which is read more often.
+  final bool Function() running;
+
+  /// Tells when a run started or ended, to read again at once.
+  final Listenable? changes;
+
+  /// Opens the Backup screen.
+  final VoidCallback onOpen;
+
+  /// The clock "ago" is measured against.
+  final DateTime Function() now;
+
+  @override
+  Widget build(BuildContext context) => BackupWatch(
+    read: read,
+    running: running,
+    changes: changes,
+    builder: _pill,
+  );
+
+  Widget _pill(BuildContext context, BackupSummary? summary) {
     if (summary == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
-    final label = backupSummaryWords(context, summary, widget.now());
+    final label = backupSummaryWords(context, summary, now());
     final (ink, soft, icon) = switch (summary.kind) {
       BackupPillKind.backedUp || BackupPillKind.backingUp => (
         Color(tokens.colors.success),
@@ -336,7 +373,7 @@ class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
         message: words == null ? label : '',
         excludeFromSemantics: true,
         child: InkWell(
-          onTap: widget.onOpen,
+          onTap: onOpen,
           customBorder: const StadiumBorder(),
           child: ConstrainedBox(
             constraints: const BoxConstraints(
@@ -377,7 +414,7 @@ class _BackupPillState extends State<BackupPill> with WidgetsBindingObserver {
   String? _shortWords(BackupSummary summary) => switch (summary.kind) {
     BackupPillKind.needsYou => 'Needs you',
     BackupPillKind.unreadable => 'Problem',
-    BackupPillKind.backedUp => switch (widget.now().difference(summary.at!)) {
+    BackupPillKind.backedUp => switch (now().difference(summary.at!)) {
       < const Duration(days: 1) => 'Backed up',
       < const Duration(days: 2) => '1 day ago',
       final age => '${age.inDays} days ago',

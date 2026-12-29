@@ -4464,6 +4464,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
                   now: widget.now ?? DateTime.now,
                 ),
           backupSummary: !_backupAllowed ? null : _readBackupSummary,
+          backupRunning: _backupRunning,
+          backupChanges: _openRunChanges,
           importsOffered: (session) {
             _importsOf(session);
             return _importsOffer;

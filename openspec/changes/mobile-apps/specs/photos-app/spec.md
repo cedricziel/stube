@@ -8,7 +8,7 @@ Defines the Photos app's onboarding and the photo library experience in the `stu
 
 ### Requirement: Photos has a Settings page
 
-The avatar SHALL open a full "Settings" page: name and server name, then Backup (Photo backup with its state in one line, Shared photos, Remove unfinished imports), Account (a "Switch to" row per other saved account), About (Licences, Server, Version) and Sign out last on its own. A row or group with nothing to offer SHALL be left out. Back from a page a row opened SHALL return to Settings.
+The avatar SHALL open a full "Settings" page: name and server name, then Backup (Photo backup with its state in one line, Shared photos, Remove unfinished imports), Account (a "Switch to" row per other saved account), About (Licences, Server, Version) and Sign out last on its own. A row or group with nothing to offer SHALL be left out. Back from a page a row opened SHALL return to Settings. The page SHALL start under the bar, also when it is shorter than the screen.
 
 #### Scenario: Settings with one account
 
@@ -19,6 +19,16 @@ The avatar SHALL open a full "Settings" page: name and server name, then Backup 
 
 - **WHEN** the app can read its own version
 - **THEN** Version shows the app's version and build number and the server's version, and otherwise the row is left out
+
+#### Scenario: The backup line stays current
+
+- **WHEN** a backup run goes on, or ends, while Settings is open
+- **THEN** the Photo backup row says what the Library's pill would say, without reopening the page
+
+#### Scenario: A backup that cannot be told
+
+- **WHEN** how the backup stands is not yet read or unknown
+- **THEN** the Photo backup row says "What is backed up, and when"
 
 #### Scenario: Cancel sign-out
 

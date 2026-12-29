@@ -61,6 +61,9 @@ void main() {
     void Function(AccountSession)? onBackup,
     ValueNotifier<bool>? imports,
     ValueNotifier<AccountSession?>? recovery,
+    Future<BackupSummary?> Function()? summary,
+    bool Function()? running,
+    Listenable? changes,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -73,8 +76,11 @@ void main() {
           accountChoices: choices,
           onSignOut: (_) async {},
           onBackup: onBackup,
-          backupSummary: (_) async =>
-              const BackupSummary(BackupPillKind.waiting, count: 12),
+          backupSummary: (_) async => summary == null
+              ? const BackupSummary(BackupPillKind.waiting, count: 12)
+              : summary(),
+          backupRunning: running == null ? null : (_) => running(),
+          backupChanges: changes,
           importsOffered: (_) => imports,
           onImports: imports == null ? null : (_) {},
           recoveryOffered: recovery,
@@ -201,5 +207,60 @@ void main() {
       scrollable: find.descendant(of: page, matching: find.byType(Scrollable)),
     );
     expect(row('Sign out').hitTestable(), findsOne);
+  });
+
+  testWidgets('a_short_page_starts_under_the_bar', (tester) async {
+    tester.view.physicalSize = const Size(400, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await open(tester, session(), onBackup: (_) {});
+
+    final bar = tester
+        .getBottomLeft(find.widgetWithText(AppBar, 'Settings'))
+        .dy;
+    expect(tester.getTopLeft(find.text('Ada')).dy - bar, lessThan(48));
+  });
+
+  testWidgets('the_backup_line_follows_a_run_while_the_page_is_open', (
+    tester,
+  ) async {
+    var summary = const BackupSummary(BackupPillKind.backingUp, count: 3);
+    var running = true;
+    final changes = ValueNotifier(0);
+    await open(
+      tester,
+      session(),
+      onBackup: (_) {},
+      summary: () async => summary,
+      running: () => running,
+      changes: changes,
+    );
+    expect(find.text('Backing up 3'), findsOne);
+
+    summary = const BackupSummary(BackupPillKind.backingUp, count: 1);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(find.text('Backing up 1'), findsOne);
+
+    running = false;
+    summary = const BackupSummary(BackupPillKind.waiting, count: 7);
+    changes.value++;
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('7 to back up'), findsOne);
+  });
+
+  testWidgets('a_backup_that_cannot_be_told_says_what_the_row_opens', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      session(),
+      onBackup: (_) {},
+      summary: () async => const BackupSummary(BackupPillKind.unknown),
+    );
+
+    expect(find.text('What is backed up, and when'), findsOne);
   });
 }

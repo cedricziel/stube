@@ -46,6 +46,8 @@ class SignedInScreen extends StatefulWidget {
     this.onBackup,
     this.backupPill,
     this.backupSummary,
+    this.backupRunning,
+    this.backupChanges,
     this.importsOffered,
     this.onImports,
     this.aboveNavigation,
@@ -123,6 +125,12 @@ class SignedInScreen extends StatefulWidget {
 
   /// How the backup stands, for its row in Settings; null shows no state.
   final Future<BackupSummary?> Function(AccountSession session)? backupSummary;
+
+  /// Whether a backup run goes, and what tells when one started or ended.
+  final bool Function(AccountSession session)? backupRunning;
+
+  /// Changes when a run started or ended.
+  final Listenable? backupChanges;
 
   /// Whether [session] has imports to show; null, or a listenable that is false, offers none.
   final ValueListenable<bool>? Function(AccountSession session)? importsOffered;
@@ -433,7 +441,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
                       title: 'Photo backup',
                       value: widget.onBackup == null
                           ? 'Not available yet'
-                          : 'Set up, back up now and status',
+                          : 'What is backed up, and when',
                       icon: 'photos',
                       onTap: widget.onBackup == null || busy
                           ? null
@@ -678,6 +686,10 @@ class _SignedInScreenState extends State<SignedInScreen> {
       serverVersion: capturedSession.server.info.version,
       now: widget.now ?? DateTime.now,
       backupSummary: summary == null ? null : () => summary(capturedSession),
+      backupRunning: widget.backupRunning == null
+          ? null
+          : () => widget.backupRunning!(capturedSession),
+      backupChanges: widget.backupChanges,
       onBackup: from(
         widget.onBackup == null ? null : () => _openBackup(capturedSession),
       ),

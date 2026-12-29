@@ -647,3 +647,4 @@ Requires: photos-album-leave-household group 1
 ## 61. Photos app: a Settings page behind the avatar (scope `app-photos`)
 
 - [x] 61.1 Replace the account sheet with a Settings page that keeps every entry of the sheet. Failing tests in `clients/apps/photos/test/photos_settings_page_test.dart`, for example `it_says_who_is_signed_in_and_where` and `back_from_backup_returns_to_settings`.
+- [x] 61.2 Start the page under the bar, leave out an unreadable version's row, keep the backup line as fresh as the pill. Failing tests `a_short_page_starts_under_the_bar`, `a_version_that_cannot_be_read_leaves_no_row_and_no_line` and `the_backup_line_follows_a_run_while_the_page_is_open`.

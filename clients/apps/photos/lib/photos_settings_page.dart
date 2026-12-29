@@ -30,6 +30,8 @@ class PhotosSettingsPage extends StatefulWidget {
     required this.serverVersion,
     required this.now,
     required this.backupSummary,
+    this.backupRunning,
+    this.backupChanges,
     required this.onBackup,
     required this.imports,
     required this.onImports,
@@ -59,6 +61,12 @@ class PhotosSettingsPage extends StatefulWidget {
 
   /// Reads how the backup stands; null offers no state.
   final Future<BackupSummary?> Function()? backupSummary;
+
+  /// Whether a run goes, so the state is read more often.
+  final bool Function()? backupRunning;
+
+  /// Tells when a run started or ended.
+  final Listenable? backupChanges;
 
   /// Opens Backup; null leaves the row out.
   final VoidCallback? onBackup;
@@ -92,30 +100,22 @@ class PhotosSettingsPage extends StatefulWidget {
 }
 
 class _PhotosSettingsPageState extends State<PhotosSettingsPage> {
-  late final Future<PackageInfo?> _app = _readApp();
-  BackupSummary? _backup;
-  var _inFront = false;
-
-  static Future<PackageInfo?> _readApp() async {
-    try {
-      return await PackageInfo.fromPlatform();
-    } on Object {
-      return null;
-    }
-  }
+  PackageInfo? _app;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // Read when the page shows and again on the way back from Backup.
-    final inFront = ModalRoute.isCurrentOf(context) ?? true;
-    if (inFront && !_inFront) _readBackup();
-    _inFront = inFront;
+  void initState() {
+    super.initState();
+    _readApp();
   }
 
-  Future<void> _readBackup() async {
-    final summary = await widget.backupSummary?.call();
-    if (mounted) setState(() => _backup = summary);
+  /// A version that cannot be read leaves the row out.
+  Future<void> _readApp() async {
+    try {
+      final app = await PackageInfo.fromPlatform();
+      if (mounted) setState(() => _app = app);
+    } on Object {
+      return;
+    }
   }
 
   @override
@@ -124,7 +124,8 @@ class _PhotosSettingsPageState extends State<PhotosSettingsPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
       body: SafeArea(
-        child: Center(
+        child: Align(
+          alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
             child: ListenableBuilder(
@@ -195,18 +196,29 @@ class _PhotosSettingsPageState extends State<PhotosSettingsPage> {
     );
   }
 
+  /// The backup's row, with how it stands as the Library's pill says it.
+  Widget _backupRow() {
+    Widget row(BuildContext context, BackupSummary? summary) => StubeValueTile(
+      title: 'Photo backup',
+      value: summary == null || summary.kind == BackupPillKind.unknown
+          ? 'What is backed up, and when'
+          : backupSummaryWords(context, summary, widget.now()),
+      onTap: widget.onBackup,
+    );
+    final read = widget.backupSummary;
+    if (read == null) return Builder(builder: (context) => row(context, null));
+    return BackupWatch(
+      read: read,
+      running: widget.backupRunning,
+      changes: widget.backupChanges,
+      builder: row,
+    );
+  }
+
   List<Widget> _groups(BuildContext context) {
-    final summary = _backup;
-    final state = summary == null || summary.kind == BackupPillKind.unknown
-        ? 'Set up, back up now and status'
-        : backupSummaryWords(context, summary, widget.now());
+    final app = _app;
     final backup = <Widget>[
-      if (widget.onBackup != null)
-        StubeValueTile(
-          title: 'Photo backup',
-          value: state,
-          onTap: widget.onBackup,
-        ),
+      if (widget.onBackup != null) _backupRow(),
       if (widget.imports?.value ?? false)
         StubeValueTile(
           title: 'Shared photos',
@@ -242,19 +254,13 @@ class _PhotosSettingsPageState extends State<PhotosSettingsPage> {
             title: 'Server',
             value: [if (server.isNotEmpty) server, address].join('\n'),
           ),
-          // The row is left out whole when the app cannot say its own version.
-          FutureBuilder<PackageInfo?>(
-            future: _app,
-            builder: (context, read) => switch (read.data) {
-              null => const SizedBox.shrink(),
-              final app => StubeValueTile(
-                title: 'Version',
-                value:
-                    'App ${app.version} (${app.buildNumber})\n'
-                    'Stube ${widget.serverVersion}',
-              ),
-            },
-          ),
+          if (app != null)
+            StubeValueTile(
+              title: 'Version',
+              value:
+                  'App ${app.version} (${app.buildNumber})\n'
+                  'Stube ${widget.serverVersion}',
+            ),
         ],
       ),
       if (widget.signOutOffered)
