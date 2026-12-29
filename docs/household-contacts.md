@@ -75,11 +75,11 @@ disappear. Use a disposable household for this role change.
 ## Add, change or delete a contact
 
 Choose **New contact**, or open a contact and choose **Edit**. A new contact starts in
-**Private**. Choose **Household** under **Address book** to share it. The line beside
-**Save** says who will see it. A contact needs at
+**Private**. Choose **Household** under **Address book** to share it. The line below the
+choice says who will see it. A contact needs at
 least a name, a company, a number or an email address. Everything else is optional.
 
-![The form for a new contact with Private chosen as the address book, Choose photo, name, company and job title, and a line beside Save that only you see the contact](contacts/form.png)
+![The form for a new contact with Private chosen as the address book, a line that only you see the contact, name, company and job title, and Choose photo](contacts/form.png)
 
 - **Photo:** **Choose photo** takes a picture from your device. It is saved at most 512
   pixels wide and high, without the place and camera details of the file, and also

@@ -319,7 +319,7 @@ test("shows both books together or one", async () => {
   const ours = view.getByRole("option", { name: /Corner shop/ });
   expect(mine.textContent).toContain("Private");
   expect(ours.textContent).not.toContain("Private");
-  expect(view.getByText(/Only you see the contacts marked/)).toBeTruthy();
+  expect(view.getByText(/Only you see contacts marked/)).toBeTruthy();
   await sound(container);
   const toggle = (name: string) =>
     fireEvent.click(view.getByRole("checkbox", { name }));
