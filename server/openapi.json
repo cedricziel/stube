@@ -5181,6 +5181,9 @@
               "null"
             ]
           },
+          "password_sign_in": {
+            "type": "boolean"
+          },
           "username": {
             "type": "string"
           }

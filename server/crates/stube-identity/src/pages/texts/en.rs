@@ -81,7 +81,7 @@ pub(in crate::pages) const EN: Texts = Texts {
         your_name: "Your name",
         with_passkey: "Create a passkey and join",
         or_password: "Or use a password",
-        add_key: "Add this key to your authenticator app, then enter the code it shows.",
+        add_key: "Open your authenticator app and scan the QR code, or add the key by hand. Then enter the 6-digit number the app shows.",
         key: "Key",
         open_authenticator: "Open in authenticator app",
         qr_name: "QR code for your authenticator app",

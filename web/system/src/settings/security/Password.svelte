@@ -2,11 +2,13 @@
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, TextField } from "@stube/ui";
   import { tick, untrack } from "svelte";
-  import { asProblem, call, formMessage } from "../../api.ts";
+  import { asProblem, call, copyText, formMessage } from "../../api.ts";
   import type { Me } from "../api.ts";
+  import QrCode from "./QrCode.svelte";
   import { grouped, newSecret, otpauthUri } from "./totp.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
+  const id = $props.id();
 
   let password = $state("");
   let repeat = $state("");
@@ -15,10 +17,15 @@
   let done = $state(false);
   /** The authenticator entry's account: the username once `/me` answers. */
   let account = $state(untrack(() => ctx.session.displayName));
+  /** Whether a password already signs in; unknown until `/me` answers. */
+  let hasPassword: boolean | undefined = $state();
   $effect(() => {
     call<Me>(ctx.api, "GET", "/me", { signal: ctx.signal }).then(
-      ({ data }) => (account = data.username),
-      () => undefined,
+      ({ data }) => {
+        account = data.username;
+        hasPassword = data.password_sign_in ?? false;
+      },
+      () => (hasPassword = false),
     );
   });
   let code = $state("");
@@ -33,6 +40,9 @@
 
   const FIELDS = ["/password", "/totp_code", "/totp_secret"];
   const general = $derived(formMessage(problem, FIELDS));
+  const keyProblem = $derived.by(
+    () => problem?.errors.find((e) => e.pointer === "/totp_secret")?.detail,
+  );
 
   async function setUp(): Promise<void> {
     secret = newSecret();
@@ -56,6 +66,7 @@
       password = repeat = code = "";
       secret = null;
       done = true;
+      hasPassword = true;
       ctx.toast("Password and authenticator saved.");
     } catch (error) {
       problem = asProblem(error);
@@ -75,9 +86,13 @@
     {#if done}
       <p>Your password and authenticator are set.</p>
     {/if}
-    <div>
-      <Button onclick={setUp}>Set up authenticator app</Button>
-    </div>
+    {#if hasPassword !== undefined}
+      <div>
+        <Button onclick={setUp}>
+          {hasPassword ? "Change password" : "Set up a password"}
+        </Button>
+      </div>
+    {/if}
   {:else}
     <form class="form" bind:this={form} onsubmit={save}>
       <TextField
@@ -97,17 +112,36 @@
         autocomplete="new-password"
         required
       />
-      <TextField
-        label="Setup key"
-        value={grouped(secret)}
-        readonly
-        pointer="/totp_secret"
-        {problem}
-        description="Add this key to your authenticator app, or open the link on this device."
-      />
-      <a class="link" href={otpauthUri(account, secret)}>
-        Open in an authenticator app
-      </a>
+      <p>
+        Open your authenticator app and scan the QR code, or add the key by
+        hand. Then enter the 6-digit number the app shows.
+      </p>
+      <div class="authenticator">
+        <QrCode text={otpauthUri(account, secret)} />
+        <a class="link" href={otpauthUri(account, secret)}>
+          Open in an authenticator app
+        </a>
+        <!-- Text, not a field: a field would cut the key off on a phone. -->
+        <div role="group" aria-labelledby="{id}-key">
+          <span id="{id}-key" class="type-label">Setup key</span>
+          <code class="key">{grouped(secret)}</code>
+          {#if keyProblem}
+            <p class="error" role="alert">{keyProblem}</p>
+          {/if}
+        </div>
+        <div>
+          <Button
+            variant="quiet"
+            onclick={() =>
+              copyText(ctx, secret ?? "", {
+                copied: "Key copied.",
+                failed: "Could not copy. Select the key instead.",
+              })}
+          >
+            Copy key
+          </Button>
+        </div>
+      </div>
       <TextField
         label="Code from the app"
         bind:value={code}
@@ -154,5 +188,25 @@
 
   .link {
     color: var(--accent-ink);
+  }
+
+  /* Wraps between the groups of four. */
+  .key {
+    display: block;
+    font: var(--type-code);
+    user-select: all;
+  }
+
+  .authenticator {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  /* Nobody can scan their own screen: on a phone the link comes first. */
+  @media (pointer: coarse) {
+    .link {
+      order: -1;
+    }
   }
 </style>

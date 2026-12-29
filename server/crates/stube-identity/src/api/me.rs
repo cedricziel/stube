@@ -43,11 +43,14 @@ struct Me<'a> {
     email_verified: bool,
     instance_admin: bool,
     language: Option<&'static str>,
+    /// Whether a password signs in, so Settings can say "set up" or "change".
+    password_sign_in: bool,
 }
 
-impl<'a> From<&'a Account> for Me<'a> {
-    fn from(account: &'a Account) -> Self {
+impl<'a> Me<'a> {
+    fn new(account: &'a Account, password_sign_in: bool) -> Self {
         Self {
+            password_sign_in,
             id: account.id,
             username: &account.username,
             display_name: &account.display_name,
@@ -63,12 +66,18 @@ fn etag(account: &Account) -> ETag {
     ETag::strong(account.version.unsigned_abs())
 }
 
-fn with_etag(account: &Account) -> Response {
-    (
+async fn answer(handle: &ApiHandle, account: &Account) -> Result<Response, Problem> {
+    let password_sign_in = handle
+        .get()?
+        .passwords
+        .has_password(account.id)
+        .await
+        .map_err(internal)?;
+    Ok((
         [(header::ETAG, etag(account).header_value())],
-        Json(Me::from(account)),
+        Json(Me::new(account, password_sign_in)),
     )
-        .into_response()
+        .into_response())
 }
 
 async fn current(handle: &ApiHandle, principal: &Principal) -> Result<Account, Problem> {
@@ -86,7 +95,7 @@ async fn read(
     principal: Principal,
 ) -> Result<Response, Problem> {
     self_read(&principal)?;
-    Ok(with_etag(&current(&handle, &principal).await?))
+    answer(&handle, &current(&handle, &principal).await?).await
 }
 
 /// The fields `PATCH /me` may change; every other field is refused.
@@ -134,7 +143,7 @@ async fn update(
     let account = current(&handle, &principal).await?;
     if_match.check(&etag(&account))?;
     if display_name.is_none() && username.is_none() && language.is_none() {
-        return Ok(with_etag(&account));
+        return answer(&handle, &account).await;
     }
     let updated = handle
         .get()?
@@ -150,7 +159,7 @@ async fn update(
         )
         .await
         .map_err(account_problem)?;
-    Ok(with_etag(&updated))
+    answer(&handle, &updated).await
 }
 
 /// The language that `value` names, `null` for each device's own.

@@ -51,7 +51,7 @@ pub(super) const DE_FORMAL: Texts = Texts {
         once_passkey: "Ihr Konto entsteht erst, wenn Sie einen Passkey erstellt oder ein Passwort mit einer Authenticator-App festgelegt haben.",
         once_password: "Ihr Konto entsteht erst, wenn Sie ein Passwort mit einer Authenticator-App festgelegt haben.",
         your_name: "Ihr Name",
-        add_key: "Fügen Sie diesen Schlüssel in Ihrer Authenticator-App hinzu. Geben Sie dann den Code ein, den sie zeigt.",
+        add_key: "Öffnen Sie Ihre Authenticator-App und scannen Sie den QR-Code oder geben Sie den Schlüssel von Hand ein. Geben Sie dann die 6-stellige Zahl ein, die die App zeigt.",
         joined: (
             "Sie sind dem Haushalt beigetreten",
             "Im Kontomenü können Sie zwischen Haushalten wechseln.",

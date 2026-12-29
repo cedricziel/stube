@@ -5184,6 +5184,7 @@ class Me {
     required this.id,
     required this.instanceAdmin,
     required this.language,
+    this.passwordSignIn,
     required this.username,
     this.etag,
   });
@@ -5195,6 +5196,9 @@ class Me {
     id: json['id'] as String,
     instanceAdmin: json['instance_admin'] as bool,
     language: json['language'] == null ? null : json['language'] as String,
+    passwordSignIn: json['password_sign_in'] == null
+        ? null
+        : json['password_sign_in'] as bool,
     username: json['username'] as String,
     etag: json['etag'] == null ? null : json['etag'] as String,
   );
@@ -5205,6 +5209,7 @@ class Me {
   final String id;
   final bool instanceAdmin;
   final String? language;
+  final bool? passwordSignIn;
   final String username;
   final String? etag;
   Map<String, dynamic> toJson() => {
@@ -5214,6 +5219,7 @@ class Me {
     'id': id,
     'instance_admin': instanceAdmin,
     'language': language,
+    if (passwordSignIn != null) 'password_sign_in': passwordSignIn!,
     'username': username,
   };
 }
