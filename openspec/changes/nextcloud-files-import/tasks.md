@@ -34,4 +34,5 @@
 - [ ] 5.1c Run focused checks, verify and required CI for restart recovery.
 - [x] 5.2 Start with `previews in app`, `unsafe archive sends nothing` and `revocation stops transfer`. Read one local ZIP through the existing verified Files picker, reuse private copy and recovery, and document the outstanding device trial.
 - [x] 5.2a Start with `test_starts_read_only_with_cap_drop_all` and `test_runs_as_arbitrary_non_root_user_on_owned_volumes`. Keep the complete Files bundle including OCR and ZIP within the server’s 8 MiB limit and exercise a compressed archive in the built host.
+- [x] 5.2b Start with `says why a ZIP is refused and writes nothing` and `refuses an unsafe or ambiguous path as unsafe-path`. Keep each ZIP refusal reason and show a safe next step for it without raw errors or writes.
 - [ ] 5.3 Run focused checks, the verify skill and all applicable required CI checks. Document local device proof and outstanding limits.
