@@ -276,7 +276,7 @@ export const de: AdminTexts = {
     missing:
       "Dieser Ordner war beim Start von Stube nicht da. Prüfe die Festplatte.",
     overlaps:
-      "Stube öffnet diesen Ordner nicht, weil er sich mit dem Ordner überschneidet, in dem Stube die eigenen Daten hat. Trage in der Einstellungsdatei einen anderen Ordner ein und starte Stube dann neu.",
+      "Stube öffnet diesen Ordner nicht, weil er sich mit dem Ordner überschneidet, in dem Stube seine eigenen Daten speichert. Trage in der Einstellungsdatei einen anderen Ordner ein und starte Stube dann neu.",
     fixed: "In der Einstellungsdatei festgelegt",
     fixedHousehold: "In der Einstellungsdatei festgelegt.",
     choose: "Haushalte auswählen",
@@ -290,6 +290,56 @@ export const de: AdminTexts = {
     nobody: "Noch kein Haushalt",
     changed: (folder, households) => `${folder}: ${households}.`,
     notChanged: (folder, reason) => `${folder} wurde nicht geändert: ${reason}`,
+    noneYet: "Noch wird kein Ordner angeboten. Füge den ersten hinzu.",
+    addedOverlaps:
+      "Stube öffnet diesen Ordner nicht, weil er sich mit dem Ordner überschneidet, in dem Stube seine eigenen Daten speichert. Entferne ihn hier und füge einen anderen hinzu.",
+    diskGone: (disk) =>
+      `Niemand kann diesen Ordner jetzt verwenden. Seine Festplatte „${disk}“ steht nicht mehr in der Einstellungsdatei.`,
+    restored:
+      "Der Server wurde aus einem Backup wiederhergestellt. Prüfe, ob das noch der richtige Ordner ist. Bis dahin kann ihn niemand verwenden.",
+    missingNow: "Dieser Ordner ist gerade nicht da. Prüfe die Festplatte.",
+    use: "Diesen Ordner verwenden",
+    useFolder: (folder) => `Diesen Ordner verwenden: ${folder}`,
+    more: (folder) => `Mehr zu ${folder}`,
+    changedMeanwhile:
+      "Jemand hat inzwischen etwas geändert. Du siehst jetzt den aktuellen Stand. Prüfe ihn und versuche es noch einmal.",
+    goneMeanwhile: (folder) => `Jemand hat ${folder} inzwischen entfernt.`,
+    name: "Name",
+    addMenu: "Ordner hinzufügen…",
+    added: (folder) => `${folder} wurde hinzugefügt.`,
+    renameMenu: "Umbenennen…",
+    renameTitle: (folder) => `${folder} umbenennen`,
+    renameEffect:
+      "Haushalte, die den Ordner schon eingebunden haben, behalten ihren Namen dafür.",
+    rename: "Umbenennen",
+    removeMenu: "Entfernen…",
+    removeTitle: (folder) => `${folder} entfernen?`,
+    removeEffect: "Die Dateien auf der Festplatte bleiben, wie sie sind.",
+    unused: "Noch kein Haushalt kann diesen Ordner verwenden.",
+    used: (households) =>
+      `Das dürfen jetzt: ${households}. Danach geht es in Dateien nicht mehr.`,
+    addedAgain:
+      "Wenn du denselben Ordner später wieder hinzufügst, gilt er als neu. Haushalte müssen ihn wieder einbinden. Frühere Freigaben und Links kommen nicht zurück.",
+    remove: "Entfernen",
+    removed: (folder) =>
+      `${folder} wurde entfernt. Die Dateien auf der Festplatte bleiben.`,
+    adding: {
+      title: "Ordner hinzufügen",
+      intro:
+        "Wähle einen Ordner auf den Festplatten des Servers. Stube zeigt, was darin ist, und ändert es nie.",
+      chooseDisk: "Festplatte auswählen",
+      folder: "Ordner",
+      up: "Nach oben",
+      foldersIn: (place) => `Ordner in ${place}`,
+      loading: "Wird geladen…",
+      nothingHere: "Hier gibt es keinen Ordner zum Hinzufügen.",
+      nothingInside: "Darin sind keine Ordner.",
+      tooMany: "Es gibt mehr Ordner, als hier Platz haben.",
+      nameAdvice:
+        "Haushalte sehen diesen Namen, nicht den Ort auf der Festplatte.",
+      add: "Ordner hinzufügen",
+      addNamed: (folder) => `${folder} hinzufügen`,
+    },
   },
   backups: {
     title: "Backups",

@@ -266,6 +266,56 @@ export const en = {
       `${folder}: ${households}.`,
     notChanged: (folder: string, reason: string) =>
       `${folder} was not changed: ${reason}`,
+    noneYet: "No folder is offered yet. Add the first one.",
+    addedOverlaps:
+      "Stube does not open this folder, because it overlaps the one where Stube keeps its own data. Remove it here and add another one.",
+    diskGone: (disk: string) =>
+      `Nobody can use this folder now. The settings file no longer names the disk "${disk}" it is on.`,
+    restored:
+      "The server was restored from a backup. Check that this is still the right folder. Nobody can use it until then.",
+    missingNow: "This folder is not there now. Check its disk.",
+    use: "Use this folder",
+    useFolder: (folder: string) => `Use this folder: ${folder}`,
+    more: (folder: string) => `More for ${folder}`,
+    changedMeanwhile:
+      "Someone else made a change in the meantime. You now see the current state. Check it and try again.",
+    goneMeanwhile: (folder: string) => `Someone else has removed ${folder}.`,
+    name: "Name",
+    addMenu: "Add a folder…",
+    added: (folder: string) => `${folder} was added.`,
+    renameMenu: "Rename…",
+    renameTitle: (folder: string) => `Rename ${folder}`,
+    renameEffect:
+      "Households that attached the folder keep the name they gave it.",
+    rename: "Rename",
+    removeMenu: "Remove…",
+    removeTitle: (folder: string) => `Remove ${folder}?`,
+    removeEffect: "The files on the disk stay as they are.",
+    unused: "No household can use this folder yet.",
+    used: (households: string) =>
+      `May use it now: ${households}. They can then no longer use it in Files.`,
+    addedAgain:
+      "If you add the same folder again later, it counts as a new one. Households have to attach it again, and earlier shares and links do not come back.",
+    remove: "Remove",
+    removed: (folder: string) =>
+      `${folder} was removed. The files on the disk stay.`,
+    /** The dialog that looks into the disks. */
+    adding: {
+      title: "Add a folder",
+      intro:
+        "Choose a folder on the server's disks. Stube shows what is in it and never changes it.",
+      chooseDisk: "Choose a disk",
+      folder: "Folder",
+      up: "Up",
+      foldersIn: (place: string) => `Folders in ${place}`,
+      loading: "Loading…",
+      nothingHere: "There is no folder here to add.",
+      nothingInside: "No folders inside.",
+      tooMany: "There are more folders than fit here.",
+      nameAdvice: "Households see this name, not the place on the disk.",
+      add: "Add folder",
+      addNamed: (folder: string) => `Add ${folder}`,
+    },
   },
   backups: {
     title: "Backups",

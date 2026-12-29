@@ -67,9 +67,24 @@ export const deFormal: AdminTexts = {
     missing:
       "Dieser Ordner war beim Start von Stube nicht da. Prüfen Sie die Festplatte.",
     overlaps:
-      "Stube öffnet diesen Ordner nicht, weil er sich mit dem Ordner überschneidet, in dem Stube die eigenen Daten hat. Tragen Sie in der Einstellungsdatei einen anderen Ordner ein und starten Sie Stube dann neu.",
+      "Stube öffnet diesen Ordner nicht, weil er sich mit dem Ordner überschneidet, in dem Stube seine eigenen Daten speichert. Tragen Sie in der Einstellungsdatei einen anderen Ordner ein und starten Sie Stube dann neu.",
     effect:
       "Ein Haushalt, den Sie abwählen, kann den Ordner nicht mehr verwenden. Die Dateien auf der Festplatte bleiben.",
+    noneYet: "Noch wird kein Ordner angeboten. Fügen Sie den ersten hinzu.",
+    addedOverlaps:
+      "Stube öffnet diesen Ordner nicht, weil er sich mit dem Ordner überschneidet, in dem Stube seine eigenen Daten speichert. Entfernen Sie ihn hier und fügen Sie einen anderen hinzu.",
+    restored:
+      "Der Server wurde aus einem Backup wiederhergestellt. Prüfen Sie, ob das noch der richtige Ordner ist. Bis dahin kann ihn niemand verwenden.",
+    missingNow: "Dieser Ordner ist gerade nicht da. Prüfen Sie die Festplatte.",
+    changedMeanwhile:
+      "Jemand hat inzwischen etwas geändert. Sie sehen jetzt den aktuellen Stand. Prüfen Sie ihn und versuchen Sie es noch einmal.",
+    addedAgain:
+      "Wenn Sie denselben Ordner später wieder hinzufügen, gilt er als neu. Haushalte müssen ihn wieder einbinden. Frühere Freigaben und Links kommen nicht zurück.",
+    adding: {
+      ...de.serverFolders.adding,
+      intro:
+        "Wählen Sie einen Ordner auf den Festplatten des Servers. Stube zeigt, was darin ist, und ändert es nie.",
+    },
   },
   backups: {
     ...de.backups,

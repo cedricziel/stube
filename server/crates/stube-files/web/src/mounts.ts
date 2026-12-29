@@ -1,6 +1,6 @@
 /** What the Mounts page and the banner in a mounted folder say about a mount. */
 import { ProblemError } from "@stube/sdk";
-import type { Mount, MountScan, ScanRequest } from "./api.ts";
+import type { AvailableMount, Mount, MountScan, ScanRequest } from "./api.ts";
 
 export interface Advice {
   /** What is wrong and what a person can do about it. */
@@ -103,6 +103,10 @@ export function nameOf(configId: string): string {
   const words = configId.replaceAll("-", " ").trim() || configId;
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
+
+/** The name of a folder that can be attached: as the server admin wrote it, if they did. */
+export const offerName = ({ config_id, label }: AvailableMount): string =>
+  label === config_id ? nameOf(config_id) : label;
 
 /** What to say when a scan of `name` was refused. */
 export function refusalOf(error: unknown, name: string): string {
