@@ -236,7 +236,7 @@ async fn extract(
     } else {
         None
     };
-    let embedded_xmp = embedded_xmp(&original);
+    let embedded_xmp = embedded_xmp(asset, &original);
     let SidecarRead {
         metadata: sidecar,
         identity: observed,
@@ -706,17 +706,14 @@ async fn read_sidecar(
     })
 }
 
-fn embedded_xmp(bytes: &[u8]) -> Option<stube_xmp::Metadata> {
-    let start = bytes
-        .windows(b"<x:xmpmeta".len())
-        .position(|window| window == b"<x:xmpmeta")
-        .or_else(|| {
-            bytes
-                .windows(b"<xmpmeta".len())
-                .position(|window| window == b"<xmpmeta")
-        })?;
-    let bytes = &bytes[start..];
-    stube_xmp::parse(bytes).ok()
+/// What the XMP packet inside a file states. One that cannot be read counts as none; the
+/// log says so without a word from the file.
+fn embedded_xmp(asset: Uuid, bytes: &[u8]) -> Option<stube_xmp::Metadata> {
+    stube_xmp::embedded(bytes)?
+        .inspect_err(|error| {
+            tracing::warn!(%asset, reason = error.kind(), "embedded XMP not read");
+        })
+        .ok()
 }
 
 pub(crate) fn retry(code: &'static str) -> JobOutcome {
@@ -2983,6 +2980,58 @@ pub(crate) mod tests {
         assert!(jobs.0.lock().unwrap().is_empty());
     }
 
+    /// A JPEG whose XMP packet says `caption` and is followed by `rest` bytes of picture.
+    fn captioned_jpeg(caption: &str, rest: usize) -> Vec<u8> {
+        let mut bytes = vec![0xff, 0xd8, 0xff, 0xe1];
+        bytes.extend_from_slice(b"\x04\x00http://ns.adobe.com/xap/1.0/\0");
+        bytes.extend_from_slice(stube_xmp::render(&self::caption(caption)).as_bytes());
+        bytes.extend_from_slice(b"\xff\xda");
+        bytes.extend((0..rest).map(|at| u8::try_from(at * 37 % 251).unwrap()));
+        bytes
+    }
+
+    #[tokio::test]
+    async fn the_caption_in_a_small_and_in_a_large_picture_is_kept() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        for rest in [0, 59_000, 2_900_000] {
+            let bytes = captioned_jpeg("Lake at dawn", rest);
+            let (asset, _) =
+                insert_asset(db, home, None, "image/jpeg", "IMG_1.jpg", bytes.len()).await;
+            let outcome = run_job(
+                db,
+                home,
+                asset,
+                FixtureContent {
+                    bytes,
+                    etag: "etag-v1".to_owned(),
+                    media_type: "image/jpeg".to_owned(),
+                    offline: false,
+                    sidecars: vec![],
+                },
+                Arc::new(JobsRecorder::default()),
+            )
+            .await;
+
+            assert!(matches!(outcome, JobOutcome::Done), "{rest}");
+            let mut tx = ModuleTxSource::new(db.clone(), "photos")
+                .unwrap()
+                .begin(&TxScope::for_job(home, "photos.test"))
+                .await
+                .unwrap();
+            let description: Option<String> = sqlx::query_scalar(
+                "SELECT description FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+            )
+            .bind(home)
+            .bind(asset)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            assert_eq!(description.as_deref(), Some("Lake at dawn"), "{rest}");
+        }
+    }
+
     #[tokio::test]
     async fn oversized_xmp_truncated_not_failed() {
         let test_db = migrated().await;
@@ -3186,7 +3235,7 @@ pub(crate) mod tests {
             </mwg-rs:Regions>
           </rdf:Description></rdf:RDF></x:xmpmeta>"#;
 
-        let regions = embedded_xmp(packet).unwrap().regions;
+        let regions = embedded_xmp(Uuid::nil(), packet).unwrap().regions;
 
         assert_eq!(regions.len(), 1);
         assert_eq!(regions[0].name.as_deref(), Some("Alice"));
@@ -3213,7 +3262,7 @@ pub(crate) mod tests {
               </rdf:Bag></mwg-rs:RegionList>
             </mwg-rs:Regions>
           </rdf:Description></rdf:RDF></x:xmpmeta>"#;
-        let embedded = embedded_xmp(packet).unwrap();
+        let embedded = embedded_xmp(Uuid::nil(), packet).unwrap();
         assert_eq!(embedded.regions.len(), 2);
 
         let resolved = crate::meta::precedence::resolve(&crate::meta::precedence::Sources {
