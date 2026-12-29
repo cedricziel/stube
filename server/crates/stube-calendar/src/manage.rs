@@ -89,7 +89,7 @@ fn name(name: &str) -> Result<String, Problem> {
     Ok(name.to_owned())
 }
 
-fn colour(name: &str) -> Result<CalendarColour, Problem> {
+pub(crate) fn colour(name: &str) -> Result<CalendarColour, Problem> {
     let mut all = CalendarColour::ALL.into_iter();
     all.find(|colour| colour.name() == name).ok_or_else(|| {
         let detail = "Choose teal, blue, purple, pink, red, orange, green or grey.";
@@ -168,7 +168,7 @@ async fn change(
     }
     // Their phone may have chosen another one before, which would hide this one from them.
     if !colour.is_empty() {
-        store.choose_colour(place, None).await?;
+        store.choose(place, None, Some(None)).await?;
     }
     describe(ctx, store, place).await
 }

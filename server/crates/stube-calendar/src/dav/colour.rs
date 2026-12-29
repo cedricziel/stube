@@ -79,7 +79,7 @@ pub(super) async fn recolour(
             return Err(Status::BAD_REQUEST);
         }
         store
-            .choose_colour(folder.place, choice)
+            .choose(folder.place, None, Some(choice))
             .await
             .map_err(|e| e.status())?;
         stats.push(PropStat::ok(done));

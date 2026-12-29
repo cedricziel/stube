@@ -3,6 +3,7 @@ use crate::{
     Store,
     api::{components, inline, operation, parameter, respond},
     calendars::{ADDED, CalendarInfo, CalendarKind, CalendarSeenBy, schemas},
+    display::forget_lost,
     fields::invalid,
     manage::{answer, describe, open, still_theirs},
 };
@@ -58,7 +59,8 @@ async fn remove(
     }
     ADDED
         .delete(ctx, &mut store.tx, principal, place.id())
-        .await
+        .await?;
+    forget_lost(ctx, &mut store.tx, Some(place.id())).await
 }
 
 /// `store` has only the deleted calendars of the caller.

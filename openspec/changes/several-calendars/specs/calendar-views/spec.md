@@ -23,6 +23,16 @@ is hidden.
 - **WHEN** a member saves, moves or imports an event into a hidden calendar
 - **THEN** that calendar is shown again, and the other hidden ones stay hidden
 
+#### Scenario: A link into a hidden calendar
+
+- **WHEN** a member opens an event of a hidden calendar from the search or a link
+- **THEN** its calendar is shown on that page, and hidden again when Calendar is opened the next time
+
+#### Scenario: The choice cannot be saved
+
+- **WHEN** the server does not take the choice
+- **THEN** the switch and the events go back to what they were, and the page says so
+
 #### Scenario: Without colour
 
 - **WHEN** a member cannot tell the colours apart or uses a screen reader

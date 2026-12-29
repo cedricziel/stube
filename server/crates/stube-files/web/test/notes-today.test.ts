@@ -4,10 +4,7 @@ import { dayOf } from "../src/notes/names.ts";
 import { type NotesServer, filled, openNotes } from "./notes-server.ts";
 import { parseInPage } from "./parse-in-page.ts";
 
-beforeAll(async () => {
-  await parseInPage();
-  await import("../src/notes/Notes.svelte");
-});
+beforeAll(parseInPage);
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();

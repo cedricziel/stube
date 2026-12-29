@@ -2,9 +2,15 @@ import type { ObjectRef } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
 import { cleanup, render, screen, waitFor } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { SharePanel } from "../src/index.ts";
 import { axeViolations } from "./axe.ts";
+
+// The panel fetches its body when first drawn. On a busy machine that takes longer than a test
+// waits for an element.
+beforeAll(async () => {
+  await import("../src/SharePanelBody.svelte");
+}, 60_000);
 
 const OBJECT = "stube:files:file:0190aa00-0000-7000-8000-000000000051";
 const GRACE = "stube:core:account:0190aa00-0000-7000-8000-000000000009";

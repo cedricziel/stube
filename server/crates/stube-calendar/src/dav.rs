@@ -4,6 +4,7 @@ mod report;
 use crate::{
     Store,
     calendars::{CalendarColour, CalendarKind, Place},
+    display::Display,
     import::MAX_EVENTS,
 };
 use std::collections::HashMap;
@@ -290,8 +291,8 @@ async fn find(
     let deep = depth == Depth::One;
     match folder {
         Some(folder) if folder.path == path => {
-            let colours = store.colours().await.map_err(|e| e.status())?;
-            let props = store.shown(&folder, &colours);
+            let displays = store.displays().await.map_err(|e| e.status())?;
+            let props = store.shown(&folder, &displays);
             result.push(entry(path, props, &mode));
             if deep {
                 for (href, tag) in store.listing(&folder).await? {
@@ -310,9 +311,9 @@ async fn find(
         None => {
             result.push(entry(path, page("Calendar", "<D:collection/>"), &mode));
             if deep {
-                let colours = store.colours().await.map_err(|e| e.status())?;
+                let displays = store.displays().await.map_err(|e| e.status())?;
                 for folder in store.places().map(Folder::new) {
-                    let props = store.shown(&folder, &colours);
+                    let props = store.shown(&folder, &displays);
                     result.push(entry(&folder.path, props, &mode));
                 }
             }
@@ -336,9 +337,9 @@ fn properties(tag: Uuid) -> Vec<Property> {
 }
 
 impl Store {
-    fn shown(&self, folder: &Folder, colours: &HashMap<Uuid, CalendarColour>) -> Vec<Property> {
-        let colour = colours.get(&folder.place.id());
-        let colour = colour.copied().unwrap_or(CalendarColour::Grey);
+    fn shown(&self, folder: &Folder, displays: &HashMap<Uuid, Display>) -> Vec<Property> {
+        let display = displays.get(&folder.place.id());
+        let colour = display.map_or(CalendarColour::Grey, |display| display.colour);
         calendar(self.name(folder.place), colour, folder.place.edits())
     }
 

@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import type { Calendar } from "../src/api.ts";
@@ -19,6 +19,11 @@ const ANNA = "stube:core:account:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b21";
 const BERT = "stube:core:account:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b22";
 const GUEST = "stube:core:account:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b23";
 
+// The sharing panel fetches its body when first drawn. On a busy machine that takes longer than a
+// test waits for an element.
+beforeAll(async () => {
+  await import("../../../../../web/packages/ui/src/SharePanelBody.svelte");
+}, 60_000);
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-17T10:00:00") });
   await page.viewport(1100, 900);
@@ -329,12 +334,12 @@ test("offers Rename and Delete only to the owner", async () => {
   ]);
   cleanup();
   const annas = of(ANNA).open();
-  expect(await offered(annas, "More for Club")).toEqual(["Save as a file"]);
+  expect(await offered(annas, "More for Club")).toEqual(["Change colour for you", "Save as a file"]);
   expect((await annas.findByText("from Anna")).closest("[data-calendar]")).toBeTruthy();
   cleanup();
   // Nobody can share, rename or delete one whose owner has left.
   const left = household({ owner: undefined, seen_by: "people" } as never).open();
-  expect(await offered(left, "More for Club")).toEqual(["Save as a file"]);
+  expect(await offered(left, "More for Club")).toEqual(["Change colour for you", "Save as a file"]);
 });
 
 /** Club without an owner, which this person can take over. */
@@ -363,6 +368,7 @@ test("offers to take over a calendar without an owner", async () => {
   const said = await view.findByText("its owner has left");
   expect(said.closest("[data-calendar]")?.textContent).toContain("Club");
   expect(await offered(view, "More for Club")).toEqual([
+    "Change colour for you",
     "Save as a file",
     "Take over calendar",
   ]);
@@ -401,7 +407,7 @@ test("says that who could only see it can change it after taking it over", async
 test("does not offer it to who cannot take it over", async () => {
   const view = nobodys({ can_take_over: undefined } as never).open();
   await view.findByText("its owner has left");
-  expect(await offered(view, "More for Club")).toEqual(["Save as a file"]);
+  expect(await offered(view, "More for Club")).toEqual(["Change colour for you", "Save as a file"]);
 });
 
 test.each([
@@ -447,6 +453,7 @@ test("leaves a calendar that was shared by name", async () => {
   const view = fake.open();
   await waitFor(async () => {
     expect(await offered(view, "More for Club")).toEqual([
+      "Change colour for you",
       "Save as a file",
       "Leave calendar",
     ]);
@@ -481,6 +488,7 @@ test("says that I still see a household calendar after I leave it", async () => 
   const view = fake.open();
   await waitFor(async () => {
     expect(await offered(view, "More for Club")).toEqual([
+      "Change colour for you",
       "Save as a file",
       "Leave calendar",
     ]);
@@ -507,7 +515,10 @@ test("a calendar of the whole household is hidden and not left", async () => {
   }) as HTMLInputElement;
   expect(box.checked).toBe(false);
   expect(view.queryByRole("button", { name: "Chess" })).toBeNull();
-  expect(fake.sent).toEqual([]);
+  // Only their own choice is sent, and no share ends.
+  await waitFor(() => {
+    expect(fake.sent.map(({ path }) => path.split("/").at(-1))).toEqual(["display"]);
+  });
 });
 
 const menu = () => [
@@ -540,7 +551,7 @@ test("offers in a context menu only what I can do", async () => {
     "Delete event",
   ]);
   const listed = view.container.querySelector(`[data-calendar="${club}"]`);
-  expect(await inMenu(there(listed))).toEqual(["Save as a file"]);
+  expect(await inMenu(there(listed))).toEqual(["Change colour for you", "Save as a file"]);
   const day = there(view.container.querySelector('[data-day="2027-03-18"]'));
   expect(await inMenu(day)).toEqual(["New event here"]);
 

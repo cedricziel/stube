@@ -248,7 +248,7 @@ test("a calendar offers what its button does, and nothing more for one of the ho
   ]);
   await userEvent.keyboard("{Escape}");
   await rightClick(view.getByText("Household"));
-  expect(offered()).toEqual(["Save as a file"]);
+  expect(offered()).toEqual(["Change colour for you", "Save as a file"]);
   await userEvent.keyboard("{Escape}");
 
   await rightClick(view.getByText("Club"));

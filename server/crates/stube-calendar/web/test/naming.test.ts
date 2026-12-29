@@ -1,9 +1,12 @@
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
 import { page } from "vitest/browser";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import { action, club, Fake, own, place } from "./fake.ts";
 
+beforeEach(async () => {
+  await page.viewport(1100, 800);
+});
 afterEach(async () => {
   cleanup();
   await page.viewport(360, 740);
@@ -84,9 +87,15 @@ test("renames it and changes its colour", async () => {
   expect(fake.sent[0]?.init.method).toBe("PATCH");
   expect(fake.sent[0]?.path).toBe(`${API}/${club.slice(-36)}`);
   expect(fake.bodies).toEqual([{ name: "Chess", colour: "grey" }]);
-  // Private and Household keep their names, so they have no such menu.
-  expect(view.queryByRole("button", { name: "More for Private" })).toBeNull();
-  expect(view.queryByRole("button", { name: "More for Household" })).toBeNull();
+  // Private and Household keep their names.
+  for (const name of ["Private", "Household"]) {
+    await press(`More for ${name}`);
+    expect(
+      within(await view.findByRole("menu", { name: `More for ${name}` }))
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent.trim()),
+    ).toEqual(["Change colour for you", "Save as a file"]);
+  }
 });
 
 test("says which field is wrong", async () => {
@@ -163,10 +172,11 @@ test("a guest adds no calendar", async () => {
 });
 
 test("the dialog fits a phone in both themes", async () => {
-  await page.viewport(360, 740);
   const { view, press } = await open();
+  await page.viewport(360, 740);
+  await press("Calendars");
   await press("New calendar");
-  const dialog = await view.findByRole("dialog");
+  const dialog = await view.findByRole("dialog", { name: "New calendar" });
   for (const theme of ["light", "dark"]) {
     document.documentElement.dataset["theme"] = theme;
     expect(dialog.scrollWidth).toBeLessThanOrEqual(dialog.clientWidth);

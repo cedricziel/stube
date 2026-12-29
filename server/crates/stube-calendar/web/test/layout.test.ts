@@ -73,7 +73,7 @@ test("counts what does not fit", () => {
     ["Free", 0, 1],
   ]);
   expect(found.more).toEqual([
-    { top: 540, height: 60, lane: 2, lanes: 3, count: 8 },
+    { top: 540, height: 60, lane: 2, lanes: 3, held: ten.slice(2) },
   ]);
 });
 

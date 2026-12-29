@@ -117,6 +117,8 @@ export interface CalendarSteps {
   readonly leave: (calendar: Calendar) => void;
   readonly takeOver: (calendar: Calendar) => void;
   readonly rename: (calendar: Calendar) => void;
+  /** Another colour for this person alone. */
+  readonly recolour: (calendar: Calendar) => void;
   readonly save: (calendar: Calendar) => void;
   readonly remove: (calendar: Calendar) => void;
   /** A file is being saved now. */
@@ -126,7 +128,17 @@ export interface CalendarSteps {
 /** What a person can do with a calendar. Only its owner shares, renames and deletes it. */
 export function calendarActions(
   calendar: Calendar,
-  { share, hide, leave, takeOver, rename, save, remove, saving }: CalendarSteps,
+  {
+    share,
+    hide,
+    leave,
+    takeOver,
+    rename,
+    recolour,
+    save,
+    remove,
+    saving,
+  }: CalendarSteps,
 ): MenuItem[] {
   const file: MenuItem = {
     id: "save",
@@ -136,9 +148,23 @@ export function calendarActions(
       save(calendar);
     },
   };
-  if (calendar.kind !== "added") return [file];
+  // A server that does not say what is hidden keeps no colour for one person either.
+  const colour: MenuItem[] =
+    calendar.hidden === undefined
+      ? []
+      : [
+          {
+            id: "colour",
+            label: "Change colour for you",
+            onselect: () => {
+              recolour(calendar);
+            },
+          },
+        ];
+  if (calendar.kind !== "added") return [...colour, file];
   if (!calendar.mine)
     return [
+      ...colour,
       file,
       ...(calendar.can_take_over
         ? [

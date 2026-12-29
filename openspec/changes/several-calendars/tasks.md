@@ -69,16 +69,19 @@ About 810 lines in two pull requests, half of them tests. "Club" is on the phone
 About 330 lines. An assistant or the API can hide a calendar for one person. Unblocks the
 list of group 6.
 
-- [ ] 5.1 Start with `display_parity`, `own_choice_is_invisible_to_others`, `hidden_events_do_not_use_up_the_answer` and `display_of_a_foreign_calendar_is_not_found`. Add `PATCH /calendars/{id}/display`, its tool, and `shown` on `GET /occurrences` and its tool.
-- [ ] 5.2 Start with `choices_go_with_the_account`: the row of a hidden calendar goes with the private calendar, as the own colour does.
+- [x] 5.1 Start with `display_parity`, `own_choice_is_invisible_to_others`, `hidden_events_do_not_use_up_the_answer` and `display_of_a_foreign_calendar_is_not_found`. Add `PATCH /calendars/{id}/display`, its tool, and `shown` on `GET /occurrences` and its tool.
+- [x] 5.2 Start with `choices_go_with_the_account` and `choices_end_with_the_access`: the row of a hidden calendar goes with the private calendar, as the own colour does, and both go when the person loses the calendar.
+
+- [x] 5.3 Start with "keeps a hidden calendar hidden after a reload", "a choice that fails is put back", "shows only the calendar that was saved to", "a link shows its event and leaves the choice as it is" and "an older server is asked for nothing that it does not know". Keep the choice of today's list, and say in the guide that phones still show a hidden calendar.
 
 ## 6. The list at the side
 
 About 460 lines. A person switches calendars on and off, and it stays so.
 
-- [ ] 6.1 Start with the shared component test "shows a colour and keeps the tick readable". Add `swatch` to `Checkbox` in `@stube/ui` and to the `ui-components` skill.
-- [ ] 6.2 Start with "groups calendars by who sees them", "keeps a hidden calendar hidden after a reload", "shows only the calendar that was saved to" and "drops a calendar that is gone". Build the column, with own colour in the menu. Below 860 pixels it stays above the month until group 13.
-- [ ] 6.3 Start with the Hub test "hides a calendar inside Hub". Refresh the guide and its picture.
+- [x] 6.1 Start with the shared component test "shows a colour and keeps the tick readable". Add `swatch` to `Checkbox` in `@stube/ui` and to the `ui-components` skill.
+- [x] 6.2 Start with "groups calendars by who sees them" and "drops a calendar that is gone". Build the column, with own colour in the menu. Below 860 pixels it is the panel of group 13, which is built together with this group.
+- [x] 6.3 Start with the Hub test "hides a calendar inside Hub". Refresh the guide and its picture.
+- [ ] 6.4 Start with "goes back to the calendar's own colour": a person who once picked a colour can undo it on the page, and then follows the owner's changes again. The API has it already with a colour of null. The list has to say whether the colour is their own choice.
 
 ## 7. See a day by the hour
 
@@ -136,20 +139,20 @@ About 560 lines with tests. A person plans a week.
 
 About 330 lines. The same calendar works on a phone in the browser and in Hub.
 
-- [ ] 13.1 Start with "opens with Day at 360 pixels", "opens the calendars as a panel and returns the focus", "fits a week into 360 pixels" and "has touch targets of 44 pixels in Day".
-- [ ] 13.2 Extend `clients/packages/stube_module/web/e2e/calendar.test.ts` for Hub, with Back closing the panel first. Add pictures at phone width.
+- [x] 13.1 Start with "opens with Day at 360 pixels", "opens the calendars as a panel and returns the focus", "fits a week into 360 pixels" and "has touch targets of 44 pixels in Day".
+- [x] 13.2 Extend `clients/packages/stube_module/web/e2e/calendar.test.ts` for Hub, with Back closing the panel first. Add pictures at phone width.
 
 ## 14. Add an event at an empty hour
 
 About 150 lines. A person taps 15:00 on Thursday and types a title.
 
-- [ ] 14.1 Start with "opens the form at the hour that was chosen", in Day, Work week and Week, "ends at midnight after 23:00", "opens the hour after the missing one", "an event above the hour still opens itself" and "adds no tab stop and no name for empty hours". Pointer and touch only. The keyboard path is **New event** on the chosen day, with the test "New event starts on the chosen day in each view".
-- [ ] 14.2 Extend the guide by one sentence for touch and one for the keyboard.
+- [x] 14.1 Start with "opens the form at the hour that was chosen", in Day, Work week and Week, "ends at midnight after 23:00", "opens the hour after the missing one", "an event above the hour still opens itself" and "adds no tab stop and no name for empty hours". Pointer and touch only. The keyboard path is **New event** on the chosen day, with the test "New event starts on the chosen day in each view".
+- [x] 14.2 Extend the guide by one sentence for touch and one for the keyboard.
 
 ## 15. Show that it holds
 
 About 150 lines of guide and results.
 
-- [ ] 15.1 Measure a week over 12 calendars with 20,000 synthetic events in all. It answers within 3 seconds, or says that it is incomplete. Measure the list of these calendars too, and an import of 20,000 events: other changes of access in the household wait for it.
+- [x] 15.1 Measure a week over 12 calendars with 20,000 synthetic events in all. It answers within 3 seconds, or says that it is incomplete. Measure the list of these calendars too, and an import of 20,000 events: other changes of access in the household wait for it. The results are in `design.md` under "Measured".
 - [ ] 15.2 With synthetic data on two phones, web and Hub: go through the proof in the proposal. On each phone also change a name and a colour, try to add a calendar and write to a "can see" one. Record versions and results in #1829 and #2453.
 - [ ] 15.3 Run `make check`, the `verify` skill and applicable CI.

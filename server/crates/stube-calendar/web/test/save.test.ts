@@ -1,9 +1,12 @@
 import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { page } from "vitest/browser";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import { calendar, Fake, own, place } from "./fake.ts";
 
+beforeEach(async () => {
+  await page.viewport(1100, 800);
+});
 afterEach(async () => {
   cleanup();
   vi.restoreAllMocks();
@@ -18,8 +21,10 @@ async function open(fake = new Fake()) {
     if ((button as HTMLButtonElement).disabled) throw new Error("Loading");
   });
   const choose = async (name: string) => {
-    await fireEvent.click(view.getByRole("button", { name: "More actions" }));
-    await fireEvent.click(await view.findByRole("menuitem", { name }));
+    await fireEvent.click(view.getByRole("button", { name: `More for ${name}` }));
+    await fireEvent.click(
+      await view.findByRole("menuitem", { name: "Save as a file" }),
+    );
   };
   return { fake, view, choose };
 }
@@ -46,7 +51,7 @@ test("saves the calendar", async () => {
     asked.push(path);
     return new Response("BEGIN:VCALENDAR");
   };
-  await choose("Save Private as a file");
+  await choose("Private");
   await waitFor(() => {
     expect(links).toHaveLength(1);
   });
@@ -55,7 +60,7 @@ test("saves the calendar", async () => {
   expect(asked).toEqual([path(own)]);
   expect(links[0]).toEqual({ path: path(own), name: "Private calendar.ics" });
 
-  await choose("Save Household as a file");
+  await choose("Household");
   await waitFor(() => {
     expect(links[1]).toEqual({
       path: path(calendar),
@@ -68,7 +73,7 @@ test("a calendar that cannot be saved starts no download", async () => {
   const links = downloads();
   const { fake, choose } = await open();
   fake.event = () => Fake.problem(503, "Unavailable");
-  await choose("Save Private as a file");
+  await choose("Private");
   await waitFor(() => {
     expect(fake.ctx.calls.toast[0]?.message).toBe(
       "Private could not be saved. Try again.",
@@ -86,7 +91,7 @@ test("Hub saves with its own dialog and gets only the ID", async () => {
     saved.push(id as string);
     return answer();
   };
-  await choose("Save Private as a file");
+  await choose("Private");
   await waitFor(() => {
     expect(fake.ctx.calls.toast[0]?.message).toBe("Private saved.");
   });
@@ -94,7 +99,7 @@ test("Hub saves with its own dialog and gets only the ID", async () => {
 
   // Cancelling the dialog is no result to talk about.
   answer = () => Promise.resolve({ saved: false });
-  await choose("Save Private as a file");
+  await choose("Private");
   await waitFor(() => {
     expect(saved).toHaveLength(2);
   });
@@ -105,7 +110,7 @@ test("Hub saves with its own dialog and gets only the ID", async () => {
     Promise.reject(
       Object.assign(new Error("No file"), { code: "unsupported" }),
     );
-  await choose("Save Private as a file");
+  await choose("Private");
   await waitFor(() => {
     expect(fake.ctx.calls.toast[1]?.message).toBe(
       "This version of Hub cannot save a calendar. Update Hub, or open Stube in a browser.",
