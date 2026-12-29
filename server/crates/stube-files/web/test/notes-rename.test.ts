@@ -24,7 +24,9 @@ afterEach(async () => {
 async function ask(server: NotesServer, name: string) {
   const app = openNotes(server, notePath(GARDEN));
   cleanup.push(() => app.unmount());
-  fireEvent.click(await app.ui.findByRole("button", { name: "Rename" }));
+  fireEvent.click(
+    await app.ui.findByRole("menuitem", { name: "Rename", hidden: true }),
+  );
   const dialog = await app.ui.findByRole("dialog", { name: "Rename note" });
   const field = await app.ui.findByRole("textbox", { name: "Name" });
   expect(field).toHaveProperty("value", "Garden");

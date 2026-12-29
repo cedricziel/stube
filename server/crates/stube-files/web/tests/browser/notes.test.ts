@@ -117,9 +117,8 @@ describe("Notes in a browser", () => {
 
   it("typing_saves_on_leaving", async () => {
     const { server } = await open(980, 640, notePath(PACKING));
-    await userEvent.click(page.getByRole("button", { name: "Edit" }));
-    await expect.element(page.getByRole("textbox", { name: "Text of Packing list" })).toHaveFocus();
-    await userEvent.keyboard("New ");
+    await userEvent.click(page.getByRole("textbox", { name: "Text of Packing list" }));
+    await userEvent.keyboard("{Control>}{Home}{/Control}New ");
     await shot("edit");
     await userEvent.click(page.getByRole("treeitem", { name: "Garden" }));
     await expect.element(page.getByText("Beans in May")).toBeVisible();
@@ -131,12 +130,14 @@ describe("Notes in a browser", () => {
     await userEvent.click(page.getByRole("button", { name: "New note" }));
     await expect.element(page.getByRole("textbox", { name: "Text of the new note" })).toHaveFocus();
     await shot("new-empty");
-    await userEvent.keyboard("# Shopping{Enter}{Enter}- Milk{Enter}- Apples");
+    await userEvent.keyboard("# Shopping{Enter}{Enter}- Milk{Enter}Apples");
     fits(el);
-    await userEvent.click(page.getByRole("button", { name: "Done" }));
+    await userEvent.keyboard("{Control>}s{/Control}");
     await expect.element(page.getByRole("treeitem", { name: "Shopping" })).toBeVisible();
-    await expect.element(page.getByRole("listitem").first()).toBeVisible();
-    expect([...server.files.values()].at(-1)?.name).toBe("Shopping.md");
+    expect([...server.files.values()].at(-1)).toMatchObject({
+      name: "Shopping.md",
+      text: "# Shopping\n\n- Milk\n- Apples",
+    });
     await shot("new-saved");
   });
 
@@ -151,7 +152,7 @@ describe("Notes in a browser", () => {
 
   it("names_are_offered_at_the_caret", async () => {
     const { el, server } = await open(390, 760, notePath(PACKING));
-    await userEvent.click(page.getByRole("button", { name: "Edit" }));
+    await userEvent.click(page.getByRole("textbox", { name: "Text of Packing list" }));
     await userEvent.keyboard("{Control>}{End}{/Control}{Enter}Bake [[[[br");
     const offer = page.getByRole("option", { name: "Bread Recipes" });
     await expect.element(offer).toBeVisible();
@@ -161,10 +162,10 @@ describe("Notes in a browser", () => {
     fits(el);
     await shot("suggest");
     await userEvent.keyboard("{Enter}");
-    await userEvent.click(page.getByRole("button", { name: "Done" }));
-    await userEvent.click(page.getByRole("link", { name: "Bread" }));
+    await userEvent.keyboard("{ArrowLeft}");
+    await userEvent.click(page.getByRole("button", { name: "Open Bread" }));
     await expect.element(page.getByText(/500 g flour/)).toBeVisible();
-    expect(server.files.get(PACKING)?.text).toContain("Bake [[Bread]]");
+    await expect.poll(() => server.files.get(PACKING)?.text).toContain("Bake [[Bread]]");
   });
 
   it("a_note_shows_its_tag_and_what_links_to_it", async () => {
@@ -183,7 +184,8 @@ describe("Notes in a browser", () => {
   it("the_rename_says_what_it_changes", async () => {
     const { el, server } = await open(390, 760, notePath(BREAD));
     linked(server);
-    await userEvent.click(page.getByRole("button", { name: "Rename" }));
+    await userEvent.click(page.getByRole("button", { name: "More" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Rename" }));
     await expect.element(page.getByRole("textbox", { name: "Name" })).toHaveFocus();
     await userEvent.keyboard("Sourdough");
     await expect.element(page.getByText("1 note links here and will get the new name.")).toBeVisible();

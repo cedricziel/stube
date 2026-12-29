@@ -41,13 +41,43 @@ Built directly after group 2, because editing from the note's page made it easie
 - [x] 6.4 Amend `files-note-save-in-place` and the guides `docs/offline-directions.md` and `docs/files-previews.md`.
 - [ ] 6.5 Check it in Hub on the iPhone simulator and record the result.
 
-## 10. Help with writing (scope `files`)
+## 10. One page to read and write (scope `files`)
 
-Requires: notes-daily-use group 1
+Requires: notes-daily-use group 5, notes-daily-use group 6
 
-- [ ] 10.1 The buttons, lists on Enter and **Read**; prove with `web/test/note-write.test.ts` `each_button_changes_only_the_selected_lines`, `enter_continues_and_ends_a_list`, `undo_takes_back_one_step`, `reading_and_back_keeps_the_text_and_cursor` and an axe check.
+Groups 10 and 12 go live together, because tables, pictures and quotes look finished today.
+
+- [x] 10.1 Keep every byte; prove with `web/test/note-bytes.test.ts` `opening_and_moving_changes_nothing`, `typing_and_undoing_gives_the_same_bytes` and `a_change_leaves_every_other_byte` for a set of awkward notes.
+- [x] 10.2 Read links and tags as the server does, and stay quick with hostile text; prove with `web/test/note-grammar.test.ts` `links_and_tags_are_those_the_server_reads`, `a_hostile_paragraph_does_not_hold_the_page_up` and `a_link_poses_when_its_words_are_another_address`.
+- [x] 10.3 Write in the finished text in Notes; prove in Chromium with `web/tests/browser/note-write.test.ts` `a_note_is_a_page`, `signs_show_only_where_the_cursor_is`, `a_press_puts_the_cursor_where_it_was_made`, `looking_around_saves_nothing`, `a_box_is_ticked_with_the_mouse_and_the_keyboard`, `enter_goes_on_with_a_list_and_ends_it`, `a_link_opens_beside_the_cursor_or_with_a_key`, `words_that_name_another_address_show_the_real_one`, `nothing_in_a_note_runs_or_loads` and `typing_in_a_long_note_stays_quick`, and with the tests of the Notes window for denied access.
+- [ ] 10.4 Use the same editor for Markdown files in Files; prove with `web/test/note-page.test.ts` and `web/test/note-leave.test.ts`.
 
 ## 11. Move in and out (scope `files`)
 
 - [ ] 11.1 Upload a synthetic export with folders, pictures, spaces and umlauts in names and old dates, list it, and take it out as a ZIP; prove with `server/crates/stube/tests/files_notes.rs` `an_export_comes_in_and_goes_out_unchanged` and `without_access_nothing_moves`. Fix what the test finds.
 - [ ] 11.2 Write a guide for moving notes in and out, with the offline table of design D8, and add it to `website/guides.mjs`. Prove it by following it on the web with the synthetic export.
+
+## 12. The rest of the page (scope `files`)
+
+Requires: notes-daily-use group 10
+
+- [ ] 12.1 Tables, pictures and quotes look finished; prove with `note-write.test.ts` `a_table_is_a_table_until_the_cursor_is_in_it`, `a_picture_of_the_notebook_is_shown` and `a_quote_has_no_signs`, and that no picture from the internet is asked for.
+- [ ] 12.2 A `/` menu and a bar on a selection, above the keyboard on a phone; prove with `each_choice_changes_only_the_selected_lines`, `undo_takes_back_one_step` and an axe check.
+- [ ] 12.3 One title, after the user saw pictures of it.
+
+## 13. Saving while writing (scope `files`)
+
+Requires: notes-daily-use group 12
+
+Goes live together with group 14.
+
+- [ ] 13.1 Save after a pause and at least every 30 seconds, one save at a time, for the version that was read. Measure versions and storage for an hour of writing first and choose the pause with them. Amend D7.
+- [ ] 13.2 Show "Saved", "Saving…" and "Not saved: no connection", and keep the text on the device until the server has it.
+
+## 14. Versions as sittings (scope `files`)
+
+Requires: notes-daily-use group 13
+
+Decided by the user on 29 December 2026: every save stays a version for ever. Nothing is merged or deleted.
+
+- [ ] 14.1 Show the saves of one person with less than about 30 minutes between them as one line that opens to the single saves, with right times and counts across pages.

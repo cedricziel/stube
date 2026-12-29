@@ -12,6 +12,7 @@ import {
   notesServer,
   openNotes,
 } from "./notes-server.ts";
+import { saveNow, textOf, write as fill } from "./writing.ts";
 
 const GARDEN = fileId(11);
 const HOUSE = folderId(9);
@@ -37,17 +38,17 @@ async function write(server?: NotesServer) {
   const app = open(server);
   await app.ui.findByRole("tree");
   fireEvent.click(app.ui.getByRole("button", { name: "New note" }));
-  const area = await app.ui.findByRole<HTMLTextAreaElement>("textbox", {
+  const area = await app.ui.findByRole("textbox", {
     name: "Text of the new note",
   });
   const type = (value: string): void => {
-    fireEvent.input(area, { target: { value } });
+    fill(area, value);
   };
   return { ...app, area, type };
 }
 
 describe("A new note", () => {
-  it("done_saves_it_under_its_first_line", async () => {
+  it("a_save_names_it_by_its_first_line", async () => {
     const { ui, el, type, area, named, names, calls } = await write();
     expect(document.activeElement).toBe(area);
     expect(
@@ -55,7 +56,7 @@ describe("A new note", () => {
     ).toBeGreaterThan(1);
     expect(await axeViolations(el)).toEqual([]);
     type("# Shopping\n\n- Milk");
-    fireEvent.click(ui.getByRole("button", { name: "Done" }));
+    saveNow(area);
     expect(await ui.findByRole("heading", { name: "Shopping" })).toBeTruthy();
     await waitFor(() => {
       expect(names()).toContain("Shopping");
@@ -69,7 +70,7 @@ describe("A new note", () => {
   it("writing_goes_on_after_a_save", async () => {
     const { ui, type, area, named } = await write();
     type("Plans");
-    fireEvent.keyDown(area, { key: "s", ctrlKey: true });
+    saveNow(area);
     await ui.findByRole("treeitem", { name: "Plans" });
     expect(area.isConnected).toBe(true);
     type("Plans\n\nand more");
@@ -97,18 +98,16 @@ describe("A new note", () => {
   it("an_empty_note_leaves_nothing", async () => {
     const { ui, type, server, close } = await write();
     type("  \n");
-    fireEvent.click(ui.getByRole("button", { name: "Done" }));
-    expect(
-      await ui.findByRole("heading", { name: "Choose a note" }),
-    ).toBeTruthy();
+    fireEvent.click(ui.getByRole("treeitem", { name: "Garden" }));
+    await ui.findByText("Beans in May");
     expect(await close()).toBe(true);
     expect(server.log.filter((line) => line.endsWith("/files"))).toEqual([]);
   });
 
   it("a_taken_name_gets_a_number", async () => {
-    const { ui, type, named } = await write();
+    const { ui, type, area, named } = await write();
     type("Garden");
-    fireEvent.click(ui.getByRole("button", { name: "Done" }));
+    saveNow(area);
     expect(await ui.findByRole("heading", { name: "Garden (1)" })).toBeTruthy();
     expect(named("Garden.md")).toMatchObject([{ text: "Beans in May" }]);
   });
@@ -129,9 +128,9 @@ describe("A new note", () => {
         throw new TypeError("network");
       },
     };
-    const { ui, type } = await write(server);
+    const { ui, type, area } = await write(server);
     type("Once");
-    fireEvent.click(ui.getByRole("button", { name: "Done" }));
+    saveNow(area);
     fireEvent.click(await ui.findByRole("button", { name: "Save note" }));
     await waitFor(() => {
       expect(keys).toHaveLength(2);
@@ -154,7 +153,7 @@ describe("A new note", () => {
       expect(calls.toast.at(-1)?.message).toContain("New note opens it again");
     });
     fireEvent.click(ui.getByRole("button", { name: "New note" }));
-    expect(await ui.findByDisplayValue("Secret plan")).toBeTruthy();
+    expect(await ui.findByText("Secret plan")).toBeTruthy();
     expect([...server.files.values()]).toHaveLength(3);
   });
 
@@ -204,11 +203,11 @@ describe("A new note", () => {
     const area = await ui.findByRole("textbox", {
       name: "Text of the new note",
     });
-    expect(area).toHaveProperty("value", "");
+    expect(textOf(area)).toBe("");
     await change(ui, "Notes");
     await ui.findByRole("treeitem", { name: "Garden" });
     fireEvent.click(ui.getByRole("button", { name: "New note" }));
-    expect(await ui.findByDisplayValue("Secret plan")).toBeTruthy();
+    expect(await ui.findByText("Secret plan")).toBeTruthy();
     fireEvent.click(ui.getByRole("button", { name: "Save note" }));
     await waitFor(() => {
       expect(named("Secret plan.md")).toMatchObject([{ parent: BOOK }]);
@@ -255,7 +254,7 @@ describe("A new note", () => {
     });
     server.fail = undefined;
     fireEvent.click(await ui.findByRole("button", { name: "Show the text" }));
-    expect(await ui.findByDisplayValue("For the house")).toBeTruthy();
+    expect(await ui.findByText("For the house")).toBeTruthy();
     fireEvent.click(ui.getByRole("button", { name: "Save a copy in my Home" }));
     await waitFor(() => {
       expect(named("For the house.md")).toHaveLength(1);
@@ -278,8 +277,8 @@ describe("A new note", () => {
     const next = await ui.findByRole("textbox", {
       name: "Text of the new note",
     });
-    fireEvent.input(next, { target: { value: "Two" } });
-    fireEvent.click(ui.getByRole("button", { name: "Done" }));
+    fill(next, "Two");
+    saveNow(next);
     await ui.findByRole("heading", { name: "Two" });
     expect(named("One.md")).toMatchObject([{ text: "One" }]);
     expect(named("Two.md")).toMatchObject([{ text: "Two" }]);

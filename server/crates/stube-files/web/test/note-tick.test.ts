@@ -6,6 +6,7 @@ import { axeViolations } from "./axe.ts";
 import { fileId, problem } from "./fixtures.ts";
 import { type NotesServer, filled, notePath, openNotes } from "./notes-server.ts";
 import { open } from "./note-window.ts";
+import { saveNow, textOf, write } from "./writing.ts";
 
 const LIST = "# Shop\r\n\r\n- [ ] Milk\r\n- [x] **Eggs** from [Sam](https://sam.example)\r\n  * [X]\tBread\n";
 
@@ -83,7 +84,10 @@ describe("Ticking in Files", () => {
 
   it("a_line_added_meanwhile_stays", async () => {
     const { win, milk } = await shop();
-    Object.assign(win.file, { text: "Hello\n\n- [ ] Tea\n- [ ] Milk\n- [x] Eggs\n", version: 2 });
+    Object.assign(win.file, {
+      text: "Hello\n\n- [ ] Tea\n- [ ] Milk\n- [x] Eggs\n",
+      version: 2,
+    });
     fireEvent.click(milk);
     await waitFor(() => {
       expect(win.file.text).toBe("Hello\n\n- [ ] Tea\n- [x] Milk\n- [x] Eggs\n");
@@ -163,7 +167,10 @@ describe("Ticking in Files", () => {
     await waitFor(() => {
       expect(milk.checked).toBe(true);
     });
-    expect(win.file).toMatchObject({ text: "- [x] Milk\n- [ ] Eggs\n", version: 2 });
+    expect(win.file).toMatchObject({
+      text: "- [x] Milk\n- [ ] Eggs\n",
+      version: 2,
+    });
     expect(win.server.puts).toHaveLength(1);
   }, 10_000);
 
@@ -235,15 +242,14 @@ describe("Ticking in Notes", () => {
     await waitFor(() => {
       expect(file.text).toBe("- [x] Map\n- [ ] Shoes\n");
     }, SOON);
-    expect(map.checked).toBe(true);
+    expect((await box(app, "Map")).checked).toBe(true);
     expect(server.files.size).toBe(3);
-    // Edit goes on with the version the tick made.
+    // What is typed next goes on from the version the tick made.
     fireEvent.click(await box(app, "Shoes"));
-    fireEvent.click(app.ui.getByRole("button", { name: "Edit" }));
-    const area = await app.ui.findByRole<HTMLTextAreaElement>("textbox");
-    expect(area.value).toBe("- [x] Map\n- [x] Shoes\n");
-    fireEvent.input(area, { target: { value: "- [x] Map\n" } });
-    fireEvent.click(app.ui.getByRole("button", { name: "Done" }));
+    const note = app.ui.getByRole("textbox");
+    expect(textOf(note)).toBe("- [x] Map\n- [x] Shoes\n");
+    write(note, "- [x] Map\n");
+    saveNow(note);
     await waitFor(() => {
       expect(file.text).toBe("- [x] Map\n");
     });
@@ -258,7 +264,10 @@ describe("Ticking in Notes", () => {
     await app.ui.findByText("Beans in May");
     fireEvent.click(app.ui.getByRole("treeitem", { name: "Packing list" }));
     expect((await box(app, "Map")).checked).toBe(true);
-    expect(file).toMatchObject({ text: "- [x] Map\n- [ ] Shoes\n", version: 2 });
+    expect(file).toMatchObject({
+      text: "- [x] Map\n- [ ] Shoes\n",
+      version: 2,
+    });
     await app.unmount();
   });
 
@@ -278,11 +287,16 @@ describe("Ticking in Notes", () => {
   it("a_viewer_of_the_notebook_cannot_tick", async () => {
     const { app } = pack((server) => {
       const [book] = server.books;
-      if (book) server.books[0] = { ...book, own: false, shared: true, can_edit: false };
+      if (book)
+        server.books[0] = {
+          ...book,
+          own: false,
+          shared: true,
+          can_edit: false,
+        };
     });
     expect(await app.ui.findAllByRole("img", { name: "Not done" })).toHaveLength(2);
     expect(app.ui.queryByRole("checkbox")).toBeNull();
     await app.unmount();
   });
 });
-
