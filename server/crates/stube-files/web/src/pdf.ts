@@ -13,6 +13,7 @@ import {
   getDocument,
 } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { addressOf } from "./address.ts";
+import { MOST_DRAWING, MOST_STEPS, numbersIn } from "./pdf.limits.ts";
 
 export type PdfTrouble = "protected" | "broken" | "slow" | "long";
 export class PdfError extends Error {
@@ -35,18 +36,6 @@ const PICTURE_BYTES = 64 * 1024 * 1024;
 const MOST_TEXT = 10_000;
 const MOST_LINKS = 500;
 const MOST_SIDE = 8192;
-/**
- * Numbers in the lines and shapes drawn in one go. A worker told to end finishes that first: 600,000
- * take it some seconds. The window, which draws where no worker can, stands still meanwhile.
- */
-const MOST_DRAWING = { worker: 600_000, window: 100_000 };
-/**
- * Numbers in one filled shape or clip, three for each straight piece. With twice as many WebKit
- * takes 15 seconds to fill a shape and leaves the paper empty without an error. Lines are fine.
- */
-const MOST_FILLED = 150_000;
-/** Steps of one page. A step takes about 350 bytes, and a tab of a phone has little more than 1 GB. */
-const MOST_STEPS = 1_000_000;
 /** PDF.js lets the window work only after this many steps. */
 const STEPS = 10;
 
@@ -161,12 +150,8 @@ function bounded(
   const costs: number[] = Array<number>(STEPS).fill(0);
   return (step, { fnArray, argsArray }) => {
     if (step >= MOST_STEPS) throw new Error("Too many steps");
-    const [paint, [path]] =
-      fnArray[step] === OPS.constructPath ? (argsArray[step] as [number, [ArrayLike<number> | null]]) : [0, [null]];
-    const cost = path?.length ?? 0;
-    if (cost > MOST_FILLED && paint !== OPS.stroke && paint !== OPS.closeStroke) throw new Error("Too large a shape");
-    costs[step % STEPS] = cost;
-    if (costs.reduce((sum, one) => sum + one, 0) > MOST_DRAWING[inWorker() ? "worker" : "window"])
+    costs[step % STEPS] = numbersIn(OPS, fnArray[step], argsArray[step]);
+    if (costs.reduce((sum, cost) => sum + cost, 0) > MOST_DRAWING[inWorker() ? "worker" : "window"])
       throw new Error("Too much to draw");
     return true;
   };

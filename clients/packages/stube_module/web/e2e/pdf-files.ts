@@ -169,3 +169,69 @@ export const BUSY: Readonly<Record<string, () => Buffer>> = {
   "very many words": () =>
     pdf([{ content: Array.from({ length: 150_000 }, (_, n) => line(n % 842, 3, `w${String(n)}`)).join("") }]),
 };
+
+const steps = (count: number): string => "0 0 m 9 9 l S\n".repeat(count);
+const zigzag = (count: number): string =>
+  `0 0 m\n${Array.from({ length: count }, (_, n) => `${String(n % 595)} ${String((n * 7) % 842)} l\n`).join("")}f*\n`;
+const stream = (dict: string, content: string): Buffer => {
+  const data = deflateSync(content);
+  return Buffer.concat([
+    Buffer.from(`<< ${dict} /Length ${String(data.length)} /Filter /FlateDecode >>\nstream\n`),
+    data,
+    Buffer.from("\nendstream"),
+  ]);
+};
+/** Fills the page with each of `tiles`; one of them can use the one after it as `/Next`. */
+const tiled = (...tiles: readonly string[]): Buffer =>
+  pdf(
+    [
+      {
+        content: `/Pattern cs\n${tiles.map((_, n) => `/P${String(n)} scn 0 0 595 842 re f\n`).join("")}`,
+        more: `/Resources << /Pattern << ${tiles.map((_, n) => `/P${String(n)} ${String(7 + n)} 0 R`).join(" ")} >> >>`,
+      },
+    ],
+    {
+      objects: tiles.map((tile, n) =>
+        stream(
+          "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 595 842] /XStep 595 /YStep 842 " +
+            `/Resources << ${n + 1 < tiles.length ? `/Pattern << /Next ${String(8 + n)} 0 R >>` : ""} >>`,
+          tile,
+        ),
+      ),
+    },
+  );
+/** Writes `times` letters of a Type 3 font, whose one letter is `letter`, in lines of 60. */
+const lettered = (letter: string, times = 1, size = times > 1 ? 9 : 400): Buffer =>
+  pdf(
+    [
+      {
+        content: `BT /T3 ${String(size)} Tf ${String(size)} TL 20 ${times > 1 ? "820" : "300"} Td\n${`(${"a".repeat(Math.min(times, 60))}) Tj T*\n`.repeat(Math.ceil(times / 60))}ET\n`,
+        more: "/Resources << /Font << /T3 7 0 R >> >>",
+      },
+    ],
+    {
+      objects: [
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a 8 0 R >> " +
+          "/Encoding << /Type /Encoding /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [1000] /Resources << >> >>",
+        stream("", `1000 0 d0\n${letter}`),
+      ],
+    },
+  );
+/** A round letter of about 150 numbers, as some programs draw their text. */
+const round = `100 400 m\n${"100 700 400 900 600 700 c 800 500 500 100 100 400 c\n".repeat(10)}f\n`;
+
+/** Work inside a tile or a letter: too much of it, and as much as an ordinary page has. */
+export const INNER_REFUSED: Readonly<Record<string, () => Buffer>> = {
+  "a long tile": () => tiled(steps(1_200_000)),
+  "a long letter": () => lettered(steps(1_200_000)),
+  "a large shape in a tile": () => tiled(zigzag(190_000)),
+  "a large shape in a letter": () => lettered(zigzag(190_000)),
+  "a letter again and again": () => lettered(steps(50_000), 60),
+  "a tile in a tile": () => tiled("/Pattern cs /Next scn\n" + "0 0 595 842 re f\n".repeat(40), steps(50_000)),
+  "many small tiles": () => tiled(...Array.from({ length: 30 }, () => steps(5_000))),
+};
+export const INNER_DRAWN: Readonly<Record<string, () => Buffer>> = {
+  "an ordinary tile": () => tiled("0 0.4 0.4 rg 100 100 300 300 re f\n"),
+  "an ordinary letter": () => lettered("100 100 700 700 re f\n"),
+  "a page of drawn letters": () => lettered(round, 5_000),
+};

@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { type Backend, startBackend } from "./backend.ts";
 import { desktopPolicy, manifest } from "./desktop-host.ts";
 import { filesHostPage, openFilesHost } from "./files-host.ts";
-import { BUSY } from "./pdf-files.ts";
+import { BUSY, INNER_DRAWN, INNER_REFUSED } from "./pdf-files.ts";
 import { HOME, household } from "./pdf-household.ts";
 
 /**
@@ -64,6 +64,13 @@ async function start(host: Host, size = { width: 1100, height: 760 }): Promise<v
 const row = (name: string) => page.getByRole("option").filter({ hasText: `${name}.pdf` });
 /** Opens a file as a person does: with Space in the list. */
 async function open(name: string): Promise<void> {
+  // The list holds only the rows in view.
+  await page.getByRole("option").first().waitFor();
+  for (let tries = 0; tries < 20 && !(await row(name).count()); tries++) {
+    await page.getByRole("option").last().hover();
+    await page.mouse.wheel(0, 300);
+    await page.waitForTimeout(50);
+  }
   await row(name).click();
   await page.keyboard.press("Space");
 }
@@ -300,6 +307,41 @@ describe("Reading a PDF", () => {
       await sees(REFUSED);
     },
   );
+
+  it.each(Object.keys(INNER_REFUSED))("too_much_inside_a_page_is_refused_and_the_next_file_is_drawn: %s", async (name) => {
+    await start("Hub");
+    await watch();
+    await open(`Inside, ${name}`);
+    await sees(REFUSED);
+    const stood = await longest();
+    console.info(`${name}: the window stood still for ${String(Math.round(stood))} ms`);
+    expect(stood).toBeLessThan(3000);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.workers().length, { timeout: 15_000 }).toBe(0);
+    await open("Inside, an ordinary tile");
+    await drawn(1).waitFor();
+    expect(await ink(1)).toBeGreaterThan(0.01);
+  });
+
+  it.each(Object.keys(INNER_DRAWN))("ordinary_tiles_and_letters_are_drawn: %s", async (name) => {
+    await start("Hub");
+    await open(`Inside, ${name}`);
+    await drawn(1).waitFor();
+    expect(await ink(1)).toBeGreaterThan(0.01);
+  });
+
+  it("the_window_draws_no_large_shape_inside_a_page", async () => {
+    await start("Hub");
+    await page.evaluate(() => {
+      Reflect.deleteProperty(window, "OffscreenCanvas");
+    });
+    for (const name of ["a large shape in a tile", "a large shape in a letter"]) {
+      await open(`Inside, ${name}`);
+      await sees(REFUSED);
+      await page.keyboard.press("Escape");
+      await preview().waitFor({ state: "detached" });
+    }
+  });
 
   it.each(HOSTS)("a_refused_page_says_so_in_the_part_in_view: %s", async (host) => {
     await start(host, { width: 1280, height: 800 });
