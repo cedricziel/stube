@@ -45,7 +45,7 @@ interface Options {
 }
 
 /** A Files window opened at its share target with `files`. */
-function open(files: readonly File[] | null, options: Options = {}) {
+async function open(files: readonly File[] | null, options: Options = {}) {
   const el = document.createElement("div");
   document.body.append(el);
   const server = fakeServer();
@@ -99,6 +99,10 @@ function open(files: readonly File[] | null, options: Options = {}) {
   };
   const handle = mount(el, { ...base, api });
   cleanup.push(() => handle.unmount());
+  // The screen is loaded when it is opened.
+  await waitFor(() => {
+    expect(el.querySelector("h1, h2, button")).not.toBeNull();
+  });
   return { el, ctx: base, server, keys, checked };
 }
 
@@ -138,7 +142,7 @@ const PDF = (name = "scan.pdf") => fileOf(name, 12);
 
 describe("Files saves shared files", () => {
   it("save_shared_pdf_creates_it_in_the_chosen_folder", async () => {
-    const { el, ctx, server } = open([PDF()]);
+    const { el, ctx, server } = await open([PDF()]);
     expect(el.textContent).toContain("scan.pdf");
     await enter(el, "Docs");
     await waitFor(() => {
@@ -160,7 +164,7 @@ describe("Files saves shared files", () => {
   });
 
   it("cancel_during_folder_check_starts_no_upload", async () => {
-    const { el, server } = open([PDF()]);
+    const { el, server } = await open([PDF()]);
     await enter(el, "Docs");
     await waitFor(() => {
       expect(saveHere(el).disabled).toBe(false);
@@ -179,7 +183,7 @@ describe("Files saves shared files", () => {
   });
 
   it("cancel_sends_nothing", async () => {
-    const { el, ctx, server } = open([PDF()]);
+    const { el, ctx, server } = await open([PDF()]);
     await enter(el, "Docs");
     fireEvent.click(button(el, "Cancel"));
     await waitFor(() => {
@@ -189,7 +193,7 @@ describe("Files saves shared files", () => {
   });
 
   it("viewer_and_external_folders_cannot_be_saved_to", async () => {
-    const { el, server } = open([PDF()], {
+    const { el, server } = await open([PDF()], {
       denied: () => [`edit ${DOCS.id}`],
     });
     await enter(el, "Docs");
@@ -207,7 +211,7 @@ describe("Files saves shared files", () => {
 
   it("access_lost_after_choosing_uploads_nothing", async () => {
     let denied: readonly string[] = [];
-    const { el, server } = open([PDF()], { denied: () => denied });
+    const { el, server } = await open([PDF()], { denied: () => denied });
     await enter(el, "Docs");
     await waitFor(() => {
       expect(saveHere(el).disabled).toBe(false);
@@ -233,7 +237,7 @@ describe("Files saves shared files", () => {
 
   it("deleted_folder_uploads_nothing", async () => {
     let gone = false;
-    const { el, server } = open([PDF()], {
+    const { el, server } = await open([PDF()], {
       docs: () =>
         gone ? problem(404, "urn:stube:problem:not-found", "Not found") : undefined,
     });
@@ -251,7 +255,7 @@ describe("Files saves shared files", () => {
 
   it("refused_file_offers_try_again_and_another_folder", async () => {
     let refuse = true;
-    const { el, server } = open([PDF("a.pdf"), PDF("b.pdf")], {
+    const { el, server } = await open([PDF("a.pdf"), PDF("b.pdf")], {
       create: (body) =>
         refuse && body.name === "b.pdf"
           ? problem(403, "urn:stube:problem:forbidden", "Forbidden")
@@ -287,7 +291,7 @@ describe("Files saves shared files", () => {
   });
 
   it("same_name_is_renamed_not_replaced", async () => {
-    const { el, server, keys } = open([PDF(), PDF()]);
+    const { el, server, keys } = await open([PDF(), PDF()]);
     await enter(el, "Docs");
     await waitFor(() => {
       expect(saveHere(el).disabled).toBe(false);
@@ -302,7 +306,7 @@ describe("Files saves shared files", () => {
   it("try_again_after_lost_create_makes_one_file", async () => {
     const stored = new Map<string, Response>();
     let lose = true;
-    const { el, server, keys } = open([PDF()], {
+    const { el, server, keys } = await open([PDF()], {
       create: (body) => {
         const key = body.key ?? "";
         if (stored.has(key)) return stored.get(key)?.clone();
@@ -327,7 +331,7 @@ describe("Files saves shared files", () => {
   });
 
   it("second_save_activation_is_ignored", async () => {
-    const { el, server } = open([PDF()]);
+    const { el, server } = await open([PDF()]);
     await enter(el, "Docs");
     await waitFor(() => {
       expect(saveHere(el).disabled).toBe(false);
@@ -343,8 +347,8 @@ describe("Files saves shared files", () => {
   it.each([
     ["no_share_intent_offers_open_files", null],
     ["an_empty_share_offers_open_files", []],
-  ])("%s", (_name, files) => {
-    const { el, ctx, server } = open(files);
+  ])("%s", async (_name, files) => {
+    const { el, ctx, server } = await open(files);
     expect(el.textContent).toContain("Nothing to save");
     fireEvent.click(button(el, "Open Files"));
     expect(ctx.calls.navigate).toEqual([{ path: "/", replace: false }]);
@@ -368,7 +372,7 @@ describe("Files saves shared files", () => {
     };
 
     it("shared_claim_is_saved_without_a_second_upload", async () => {
-      const { el, ctx, server } = open(null, { uploads: [claim("scan.pdf")] });
+      const { el, ctx, server } = await open(null, { uploads: [claim("scan.pdf")] });
       expect(el.textContent).toContain("scan.pdf");
       await ready(el);
       expect(await axeViolations(el)).toEqual([]);
@@ -389,7 +393,7 @@ describe("Files saves shared files", () => {
     });
 
     it("claim_cannot_be_saved_into_a_folder_the_person_may_not_edit", async () => {
-      const { el, server } = open(null, {
+      const { el, server } = await open(null, {
         uploads: [claim("scan.pdf")],
         denied: () => [`edit ${DOCS.id}`],
       });
@@ -405,7 +409,7 @@ describe("Files saves shared files", () => {
 
     it("refused_claim_is_retried_in_another_folder_and_files_and_claims_mix", async () => {
       let refuse = true;
-      const { el, server } = open([PDF("a.pdf")], {
+      const { el, server } = await open([PDF("a.pdf")], {
         uploads: [claim("b.pdf")],
         create: (body) =>
           refuse && body.name === "b.pdf"
@@ -436,7 +440,7 @@ describe("Files saves shared files", () => {
     });
 
     it("double_activation_creates_each_claim_once", async () => {
-      const { el, server } = open(null, {
+      const { el, server } = await open(null, {
         uploads: [claim("a.pdf"), claim("b.pdf")],
       });
       await ready(el);
@@ -450,7 +454,7 @@ describe("Files saves shared files", () => {
     it("lost_claim_create_answer_makes_one_file", async () => {
       const stored = new Map<string, Response>();
       let lose = true;
-      const { el, server, keys } = open(null, {
+      const { el, server, keys } = await open(null, {
         uploads: [claim("scan.pdf")],
         create: (body) => {
           const key = body.key ?? "";
@@ -472,7 +476,7 @@ describe("Files saves shared files", () => {
     });
 
     it("expired_claims_are_left_out_and_say_to_share_again", async () => {
-      const { el, server } = open(null, {
+      const { el, server } = await open(null, {
         uploads: [claim("new.pdf"), claim("old.pdf", "2020-01-01T00:00:00Z")],
       });
       expect(el.textContent).toContain("1 file: new.pdf");
@@ -485,8 +489,8 @@ describe("Files saves shared files", () => {
       expect(server.files.map((f) => f.name)).toEqual(["new.pdf"]);
     });
 
-    it("only_expired_claims_offer_nothing_to_save", () => {
-      const { el, ctx, server } = open(null, {
+    it("only_expired_claims_offer_nothing_to_save", async () => {
+      const { el, ctx, server } = await open(null, {
         uploads: [claim("old.pdf", "2020-01-01T00:00:00Z")],
       });
       expect(el.textContent).toContain("Nothing left to save");
@@ -500,7 +504,7 @@ describe("Files saves shared files", () => {
     it("claim_that_ends_while_choosing_is_not_retried", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(Date.UTC(2026, 11, 19, 12));
-      const { el, server } = open(null, {
+      const { el, server } = await open(null, {
         uploads: [claim("scan.pdf", "2026-12-19T13:00:00Z")],
       });
       await ready(el);
@@ -520,7 +524,7 @@ describe("Files saves shared files", () => {
     it("another_folder_takes_only_the_claims_that_can_still_be_saved", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(Date.UTC(2026, 11, 19, 12));
-      const { el } = open(null, {
+      const { el } = await open(null, {
         uploads: [
           claim("gone.pdf", "2026-12-19T13:00:00Z"),
           claim("refused.pdf"),
@@ -544,7 +548,7 @@ describe("Files saves shared files", () => {
     });
 
     it("claim_the_server_does_not_know_says_to_share_again", async () => {
-      const { el } = open(null, {
+      const { el } = await open(null, {
         uploads: [claim("scan.pdf")],
         create: () => problem(404, "urn:stube:problem:not-found", "Not found"),
       });
@@ -557,8 +561,8 @@ describe("Files saves shared files", () => {
       expect(el.querySelector('[aria-label="Try scan.pdf again"]')).toBeNull();
     });
 
-    it("unreadable_claims_are_skipped_and_said", () => {
-      const { el } = open(null, {
+    it("unreadable_claims_are_skipped_and_said", async () => {
+      const { el } = await open(null, {
         uploads: [
           claim("ok.pdf"),
           { name: "bad.pdf", blake3: "xyz", size: 1, type: "", claimExpiresAt: "x" },

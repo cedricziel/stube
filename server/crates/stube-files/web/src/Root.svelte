@@ -1,9 +1,10 @@
 <script lang="ts">
   import { type ModuleContext, fillRoute, matchRoute } from "@stube/sdk";
+  import { ProblemView, Spinner } from "@stube/ui";
   import { untrack } from "svelte";
+  import { toProblem } from "./api.ts";
   import App from "./App.svelte";
   import LinkView from "./LinkView.svelte";
-  import SaveToFiles from "./SaveToFiles.svelte";
   import Viewer from "./Viewer.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -45,7 +46,13 @@
 {:else if link}
   <LinkView {ctx} root={link} id={folder ?? link} {came} />
 {:else if saving}
-  <SaveToFiles {ctx} />
+  {#await import("./SaveToFiles.svelte")}
+    <Spinner />
+  {:then { default: SaveToFiles }}
+    <SaveToFiles {ctx} />
+  {:catch error}
+    <ProblemView problem={toProblem(error)} />
+  {/await}
 {:else}
   <App {ctx} />
 {/if}

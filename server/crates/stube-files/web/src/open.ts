@@ -29,7 +29,8 @@ export function openersFor(mime: string, openers: readonly Opener[]): Opener[] {
     .map(({ opener }) => opener);
 }
 
-export type Preview = "image" | "audio" | "video" | "pdf" | "text";
+/** How a file is shown; `picture` is one the server made of a type few browsers draw. */
+export type Preview = "image" | "picture" | "audio" | "video" | "pdf" | "text";
 
 const IMAGES = [
   "image/png",
@@ -41,6 +42,41 @@ const IMAGES = [
 
 /** Shown as their source text: the viewer never renders Markdown or the HTML inside it. */
 const TEXTS = ["text/plain", "text/markdown", "text/x-markdown"];
+
+const MADE = ["image/heic", "image/heif"];
+
+/** Read as text by a member whatever the stored type: some systems call CSV a spreadsheet and `.ts` a video. */
+const TEXT_NAMES = new Set(
+  (
+    "txt md markdown csv tsv json jsonl yaml yml toml ini cfg conf env properties log ics vcf xml gpx srt vtt " +
+    "css js mjs cjs jsx ts tsx svelte vue py rb rs go java kt swift dart c h cc cpp hpp cs php lua sql sh bash zsh bat ps1 diff patch tex"
+  ).split(" "),
+);
+
+/** Further text types, for files whose name says nothing. */
+const MEMBER_TEXTS = [
+  "text/csv",
+  "text/tab-separated-values",
+  "text/calendar",
+  "text/vcard",
+  "text/x-vcard",
+  "application/json",
+  "application/yaml",
+];
+
+/** How a signed-in member sees `file` in place, or null for a download only. */
+export function memberPreviewOf(file: {
+  readonly name: string;
+  readonly media_type: string | null;
+}): Preview | null {
+  const dot = file.name.lastIndexOf(".");
+  if (dot >= 0 && TEXT_NAMES.has(file.name.slice(dot + 1).toLowerCase()))
+    return "text";
+  const mime = bare(file.media_type ?? "");
+  if (MADE.includes(mime)) return "picture";
+  if (MEMBER_TEXTS.includes(mime)) return "text";
+  return previewOf(mime);
+}
 
 /**
  * How the viewer shows `mime` in place, or null to offer a download only. Images, media and PDF

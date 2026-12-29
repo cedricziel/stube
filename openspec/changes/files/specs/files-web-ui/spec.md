@@ -254,6 +254,16 @@ Files SHALL navigate into opened folders and send a file's global ID to shell di
 - **WHEN** Music is enabled for audio but has no built web bundle
 - **THEN** the "Open with" menu omits Music and still offers Files' audio preview
 
+### Requirement: Further types for members
+
+Files SHALL show a signed-in member HEIC and HEIF photos as the picture the server makes for lists, and CSV, code and other plain text formats, known by extension or type, as source text (`files-known-types`). A guest SHALL be offered their download.
+
+#### Scenario: Open an iPhone photo as a member and as a guest
+
+- **WHEN** a signed-in member opens `IMG_4012.HEIC`
+- **THEN** Files' viewer shows the picture the server made, and Download saves the original
+- **AND** a guest who opens it through a view link is offered the download only
+
 ### Requirement: PDF preview
 
 A PDF preview SHALL frame a blob that Files typed `application/pdf` itself. Where the browser or the page cannot show it, Files SHALL offer the download instead.
