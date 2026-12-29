@@ -279,6 +279,14 @@ calendar already has an event with this UID. An assistant asks you before every 
 when you allowed it to change things unattended. Moving needs calendar:read and
 calendar:write.
 
+To add a calendar that only you see, send POST with a `name` and, if you like, a `colour`
+to `/api/calendar/v1/calendars`, or call `calendar_create_calendar`. The colours are teal,
+blue, purple, pink, red, orange, green and grey. The answer has the calendar's ID, which
+events, moves and imports take like any other. PATCH `/api/calendar/v1/calendars/{id}` or
+`calendar_update_calendar` gives it another name or colour. Each person can add 20, and
+gets `urn:stube:problem:insufficient-storage` for more. Guests cannot add any. Phones do
+not find these calendars yet.
+
 To add a whole calendar file, send it with POST to `/api/calendar/v1/calendars/{id}/import`.
 `{id}` is the last part of the calendar's ID. Ask with `dry_run=true` first: the answer
 counts the events that are new, already there or different, and lists what is left out with

@@ -1077,6 +1077,39 @@ class BlobUploadCompletion {
   };
 }
 
+/// What changes for everyone who sees the calendar.
+class CalendarChange {
+  const CalendarChange({this.colour, this.name});
+
+  factory CalendarChange.fromJson(Map<String, dynamic> json) => CalendarChange(
+    colour: json.containsKey('colour')
+        ? (json['colour'] == null
+              ? const Patch.clear()
+              : Patch.set(json['colour'] as String))
+        : null,
+    name: json.containsKey('name')
+        ? (json['name'] == null
+              ? const Patch.clear()
+              : Patch.set(json['name'] as String))
+        : null,
+  );
+
+  final Patch<String>? colour;
+  final Patch<String>? name;
+  Map<String, dynamic> toJson() => {
+    if (colour != null)
+      'colour': switch (colour!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+    if (name != null)
+      'name': switch (name!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+  };
+}
+
 /// The calendars that the caller can read.
 class CalendarCollections {
   const CalendarCollections({required this.items});
@@ -1118,6 +1151,23 @@ enum CalendarColour {
 
   /// Encodes the wire value.
   String toJson() => wire;
+}
+
+/// A calendar to add. Only the person who adds it sees it.
+class CalendarDraft {
+  const CalendarDraft({this.colour, required this.name});
+
+  factory CalendarDraft.fromJson(Map<String, dynamic> json) => CalendarDraft(
+    colour: json['colour'] == null ? null : json['colour'] as String,
+    name: json['name'] as String,
+  );
+
+  final String? colour;
+  final String name;
+  Map<String, dynamic> toJson() => {
+    if (colour != null) 'colour': colour!,
+    'name': name,
+  };
 }
 
 /// An event as it is stored, and as a form shows it.

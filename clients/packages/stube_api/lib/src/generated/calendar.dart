@@ -13,6 +13,14 @@ class CalendarApi {
 
   final StubeClient _client;
 
+  /// createCalendar
+  Future<CalendarInfo> createCalendar({required CalendarDraft body}) =>
+      _client.post<CalendarInfo>(
+        '/api/calendar/v1/calendars',
+        body: body.toJson(),
+        decode: (json) => CalendarInfo.fromJson(json as Map<String, dynamic>),
+      );
+
   /// createCalendarEvent
   Future<CalendarSavedEvent> createCalendarEvent({
     String? ifMatch,
@@ -117,6 +125,16 @@ class CalendarApi {
     body: body.toJson(),
     ifMatch: ifMatch,
     decode: (json) => CalendarRevision.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// updateCalendar
+  Future<CalendarInfo> updateCalendar({
+    required String id,
+    required CalendarChange body,
+  }) => _client.patch<CalendarInfo>(
+    '/api/calendar/v1/calendars/${id}',
+    body: body.toJson(),
+    decode: (json) => CalendarInfo.fromJson(json as Map<String, dynamic>),
   );
 
   /// updateCalendarEvent

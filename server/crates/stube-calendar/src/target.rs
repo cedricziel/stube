@@ -1,5 +1,5 @@
 //! What a person is asked before an assistant saves, changes, moves or deletes an event.
-use crate::{Store, api::named, calendars::short};
+use crate::{Store, api::named, calendars::short, manage};
 use serde_json::Value;
 use stube_ical::{Repeat, Resource, details, first_day};
 use stube_sdk::{ModuleCtx, Principal};
@@ -34,6 +34,7 @@ pub(crate) async fn target(
                 to.as_deref().unwrap_or("another calendar")
             ))
         }
+        "update_calendar" => Some(manage::changed_calendar(ctx, principal, args).await),
         _ => None,
     }
 }

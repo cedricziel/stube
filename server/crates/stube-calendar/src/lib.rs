@@ -8,6 +8,7 @@ mod export;
 mod fields;
 mod import;
 mod index;
+mod manage;
 mod occurrences;
 mod save;
 mod target;

@@ -21,8 +21,8 @@ else finds.
 
 - [x] 1.1 Start with `default_calendars_ignore_added_ones` and `existing_events_keep_calendar_and_etag`. Add the migration, the view, and hand the view to `Collections`.
 - [x] 1.2 Start with `query_without_the_calendar_shows_too_little`. Add the type `calendar/added` without share roles, its resolver, `added.rs`, name, colour and number of events in the list, and take `Store` from two places to any number.
-- [ ] 1.3 Start with `create_calendar_parity`, `retried_creation_makes_one_calendar`, `guest_adds_no_calendar`, `twenty_first_calendar_is_refused` and `misleading_names_are_refused`. Add `POST` and `PATCH /calendars`, their tools.
-- [ ] 1.4 Start with `import_move_and_export_reach_an_added_calendar` and `added_calendar_leaves_no_name_in_audit_events_or_logs`.
+- [x] 1.3 Start with `owner_finds_no_added_calendar` and the same for an admin and a member, which try every route, tool, CalDAV address and error text, and `create_calendar_parity`, `retried_creation_makes_one_calendar`, `guest_adds_no_calendar`, `twenty_first_calendar_is_refused` and `misleading_names_are_refused`. Add `POST` and `PATCH /calendars`, their tools.
+- [x] 1.4 Start with `import_move_and_export_reach_an_added_calendar` and `added_calendar_leaves_no_name_in_audit_events_or_logs`.
 
 ## 2. See calendars by name and colour
 

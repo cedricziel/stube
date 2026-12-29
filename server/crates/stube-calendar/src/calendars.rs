@@ -217,6 +217,13 @@ impl Store {
         self.look(place).0
     }
 
+    /// The first colour that none of the caller's calendars has.
+    pub(crate) fn free_colour(&self) -> CalendarColour {
+        let mut all = CalendarColour::ALL.into_iter();
+        all.find(|colour| self.places().all(|place| self.look(place).1 != *colour))
+            .unwrap_or(CalendarColour::Teal)
+    }
+
     /// Its name, and who sees what is in it. A name that somebody chose comes last, so that it
     /// cannot say something else about who sees it.
     pub(crate) fn words(&self, place: Place) -> String {

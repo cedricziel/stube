@@ -1,0 +1,604 @@
+//! Calendars that a person adds, and what everyone else learns about them.
+#![expect(
+    clippy::unwrap_used,
+    reason = "fixture failures abort the integration test"
+)]
+
+#[path = "common/calendar.rs"]
+mod household;
+#[path = "common/inprocess.rs"]
+mod inprocess;
+#[path = "common/net.rs"]
+mod net;
+#[path = "parity/mod.rs"]
+mod parity;
+#[path = "common/calendar_people.rs"]
+mod people;
+#[path = "common/phone.rs"]
+mod phone;
+
+use household::{MARCH, demote, enabled, occurrences, shared_id};
+use parity::{Fixture, Reply};
+use people::{API, Person, audit, count, event, publish, reaches, role, set_role, shape};
+use serde_json::{Value, json};
+use std::{
+    io,
+    sync::{Arc, LazyLock, Mutex},
+};
+use uuid::Uuid;
+
+const NAME: &str = "Chess club Morphy";
+const SECRET: &str = "Clinic appointment";
+const PICKUP: &str = include_str!("../../../../docs/calendar/pickup.ics");
+const ADDED: &str = "SELECT count(*) FROM m_calendar.calendars WHERE added";
+const INVALID: &str = "urn:stube:problem:validation";
+const FORBIDDEN: &str = "urn:stube:problem:forbidden";
+const FULL: &str = "urn:stube:problem:insufficient-storage";
+
+fn last(id: &str) -> &str {
+    id.rsplit(':').next().unwrap()
+}
+
+fn fresh() -> String {
+    Uuid::now_v7().to_string()
+}
+
+impl Person {
+    /// The calendars that REST and MCP both list.
+    fn listed(&self, f: &Fixture) -> Vec<Value> {
+        let listed = self.rest(f, "GET", "/calendars", "", &Value::Null);
+        assert_eq!(listed.status, 200, "{}", listed.text);
+        let tool = self.tool(f, "list_calendars", &json!({}));
+        assert_eq!(tool.structured(), &listed.body, "{}", tool.text);
+        listed.body["items"].as_array().unwrap().clone()
+    }
+
+    /// The ID of the listed calendar with this name.
+    fn calendar(&self, f: &Fixture, name: &str) -> String {
+        let listed = self.listed(f);
+        let found = listed.iter().find(|item| item["name"] == name).unwrap();
+        found["id"].as_str().unwrap().to_owned()
+    }
+
+    /// Adds a calendar and returns its ID.
+    fn add(&self, f: &Fixture, name: &str) -> String {
+        let made = self.rest(f, "POST", "/calendars", "", &json!({"name": name}));
+        assert_eq!(made.status, 201, "{}", made.text);
+        made.body["id"].as_str().unwrap().to_owned()
+    }
+
+    /// The same request through REST and MCP, which are refused alike.
+    fn refused(&self, f: &Fixture, body: &Value, status: u16, problem: &str) -> Value {
+        let rest = self.rest(f, "POST", "/calendars", "", body);
+        assert_eq!((rest.status, rest.problem()), (status, problem), "{body}");
+        let tool = self.tool(f, "create_calendar", body);
+        assert!(tool.text.contains(problem), "{body}: {}", tool.text);
+        rest.body["errors"][0]["pointer"].clone()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_calendar_parity() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let draft = json!({"name": "  Club ", "colour": "red"});
+    let club = anna.rest(&f, "POST", "/calendars", "", &draft);
+    assert_eq!(club.status, 201, "{}", club.text);
+    // Teal and blue are taken by Private and Household, and red by the first.
+    let work = anna.tool(&f, "create_calendar", &json!({"name": "Work"}));
+    let work = work.structured();
+    let look = |calendar: &Value| {
+        ["kind", "name", "colour", "events"].map(|field| calendar[field].clone())
+    };
+    assert_eq!(
+        look(&club.body),
+        [json!("added"), json!("Club"), json!("red"), json!(0)]
+    );
+    assert_eq!(
+        look(work),
+        [json!("added"), json!("Work"), json!("purple"), json!(0)]
+    );
+    let id = club.body["id"].as_str().unwrap();
+    assert!(id.starts_with("stube:calendar:added:"), "{id}");
+    anna.create(&f, id, SECRET);
+
+    let listed = anna.listed(&f);
+    let looks: Vec<_> = listed.iter().map(look).collect();
+    assert_eq!(
+        json!(looks),
+        json!([
+            ["shared", "Household", "blue", 0],
+            ["private", "Private", "teal", 0],
+            ["added", "Club", "red", 1],
+            ["added", "Work", "purple", 0],
+        ])
+    );
+    assert_eq!(
+        (&listed[2]["id"], &listed[3]["id"]),
+        (&club.body["id"], &work["id"])
+    );
+
+    let path = format!("/calendars/{}", last(id));
+    let renamed = anna.rest(&f, "PATCH", &path, "", &json!({"name": "Chess"}));
+    assert_eq!(renamed.status, 200, "{}", renamed.text);
+    assert_eq!(
+        look(&renamed.body),
+        [json!("added"), json!("Chess"), json!("red"), json!(1)]
+    );
+    let input = json!({"calendar": work["id"], "colour": "grey"});
+    let recoloured = anna.tool(&f, "update_calendar", &input);
+    assert_eq!(
+        recoloured.structured()["colour"],
+        "grey",
+        "{}",
+        recoloured.text
+    );
+    assert_eq!(anna.calendar(&f, "Chess"), id);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retried_creation_makes_one_calendar() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let headers = [
+        ("Content-Type", "application/json".to_owned()),
+        ("Idempotency-Key", "\"club\"".to_owned()),
+    ];
+    let body = json!({"name": NAME}).to_string();
+    let rest = || {
+        let path = format!("{API}/calendars");
+        f.rest_with_headers(&anna.callers.0, "POST", &path, &headers, Some(&body))
+    };
+    let made = rest();
+    assert_eq!((made.status, rest().body), (201, made.body));
+    let input = json!({"name": NAME, "idempotency_key": "club by assistant"});
+    let tool = || f.mcp_call(&anna.callers.1, "calendar_create_calendar", &input);
+    let made = tool();
+    assert_eq!(tool().structured(), made.structured());
+    assert_eq!(count(&f, ADDED).await, 2);
+
+    // The stored answer names a calendar that a guest does not see any more.
+    set_role(&f, anna.account, "guest").await;
+    for again in [rest(), tool()] {
+        assert!(again.text.contains(FORBIDDEN), "{}", again.text);
+        assert!(!again.text.contains(NAME), "{}", again.text);
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guest_adds_no_calendar() {
+    let f = enabled().await;
+    let mut anna = Person::new(&f, f.new_member().await).await;
+    anna.listed(&f);
+    let draft = json!({"name": NAME});
+    set_role(&f, anna.account, "guest").await;
+    anna.refused(&f, &draft, 403, FORBIDDEN);
+    set_role(&f, anna.account, "member").await;
+    for scopes in ["core:read calendar:read", "core:read calendar:write"] {
+        let token = |kind, path| f.token_for(anna.account, kind, scopes, path);
+        anna.callers = (token("user", "/api"), token("agent", "/mcp"));
+        let rest = anna.rest(&f, "POST", "/calendars", "", &draft);
+        assert_eq!(rest.status, 403, "{}", rest.text);
+        let tool = anna.tool(&f, "create_calendar", &draft);
+        assert!(
+            !tool.text.contains("stube:calendar:added:"),
+            "{}",
+            tool.text
+        );
+    }
+    assert_eq!(count(&f, ADDED).await, 0);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn twenty_first_calendar_is_refused() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.account).await;
+    for n in 1..20 {
+        anna.add(&f, &format!("Calendar {n}"));
+    }
+    // Two at once for the last place.
+    let mut statuses = std::thread::scope(|threads| {
+        let ask = [0, 1].map(|_| {
+            threads.spawn(|| {
+                let made = anna.rest(&f, "POST", "/calendars", "", &json!({"name": "Last"}));
+                made.status
+            })
+        });
+        ask.map(|one| one.join().unwrap())
+    });
+    statuses.sort_unstable();
+    assert_eq!(statuses, [201, 507]);
+    anna.refused(&f, &json!({"name": "More"}), 507, FULL);
+    assert_eq!(count(&f, ADDED).await, 20);
+    // Each person has their own limit.
+    ben.add(&f, "Work");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn misleading_names_are_refused() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let long = "x".repeat(61);
+    for name in [
+        "",
+        "  ",
+        &long,
+        "Private",
+        " household ",
+        "PRIVATE",
+        "Priv\u{200d}ate",
+        "Club\nHousehold",
+        "\u{202e}bulC",
+        "Clu\u{200b}b",
+        "\u{fe0f}",
+    ] {
+        let at = anna.refused(&f, &json!({"name": name}), 400, INVALID);
+        assert_eq!(at, "/name", "{name:?}");
+    }
+    let rest = json!({"name": "Club", "colour": "#ff0000"});
+    assert_eq!(anna.refused(&f, &rest, 400, INVALID), "/colour");
+    anna.refused(&f, &json!({"colour": "red"}), 400, INVALID);
+    assert_eq!(count(&f, ADDED).await, 0);
+
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} \u{2764}\u{fe0f} Zoë";
+    let club = anna.add(&f, family);
+    assert_eq!(anna.calendar(&f, family), club);
+    let path = format!("/calendars/{}", last(&club));
+    for change in [
+        json!({"name": "Private"}),
+        json!({"colour": "mauve"}),
+        json!({}),
+    ] {
+        let kept = anna.rest(&f, "PATCH", &path, "", &change);
+        assert_eq!((kept.status, kept.problem()), (400, INVALID), "{change}");
+    }
+    // Everyone has the other two, under names that say who sees them.
+    for name in ["Private", "Household"] {
+        let id = anna.calendar(&f, name);
+        let path = format!("/calendars/{}", last(&id));
+        let change = json!({"name": "Family"});
+        let kept = anna.rest(&f, "PATCH", &path, "", &change);
+        assert_eq!((kept.status, kept.problem()), (400, INVALID));
+        let input = json!({"calendar": id, "name": "Family"});
+        let kept = anna.tool(&f, "update_calendar", &input);
+        assert!(kept.text.contains(INVALID), "{}", kept.text);
+    }
+    assert_eq!(anna.calendar(&f, family), club);
+    f.stop().await;
+}
+
+/// Everything that names a calendar, with this one.
+fn ask(f: &Fixture, who: &Person, calendar: &str, own: &(String, String)) -> Vec<Reply> {
+    let id = last(calendar);
+    let mut answers = Vec::new();
+    for (method, path, tag, body) in [
+        (
+            "PATCH",
+            format!("/calendars/{id}"),
+            "",
+            json!({"name": "Mine"}),
+        ),
+        ("GET", format!("/calendars/{id}/export"), "", Value::Null),
+        ("POST", "/events".into(), "", event(calendar, "Mine")),
+        (
+            "PUT",
+            format!("/events/{}", fresh()),
+            "",
+            json!({"ical": PICKUP, "calendar": calendar}),
+        ),
+        (
+            "POST",
+            format!("/events/{}/move", own.0),
+            &own.1,
+            json!({"calendar": calendar}),
+        ),
+    ] {
+        answers.push(who.rest(f, method, &path, tag, &body));
+    }
+    let file = [("Content-Type", "text/calendar".to_owned())];
+    let path = format!("{API}/calendars/{id}/import");
+    answers.push(f.rest_with_headers(&who.callers.0, "POST", &path, &file, Some(PICKUP)));
+    let mut query = MARCH.to_vec();
+    query.push(("calendar", calendar));
+    answers.push(occurrences(f, &who.callers, &query));
+    for (name, input) in [
+        (
+            "update_calendar",
+            json!({"calendar": calendar, "name": "Mine"}),
+        ),
+        ("create_event", event(calendar, "Mine")),
+        (
+            "import_events",
+            json!({"calendar": calendar, "ical": PICKUP, "dry_run": true}),
+        ),
+    ] {
+        answers.push(who.tool(f, name, &input));
+    }
+    let share = json!({"object": calendar, "role": "viewer",
+                       "subject": format!("stube:core:account:{}", who.account.uuid())});
+    let resolve = json!({"ids": [calendar]});
+    for (path, body) in [
+        ("/api/v1/shares", share),
+        ("/api/v1/objects/resolve", resolve),
+    ] {
+        answers.push(f.rest(&who.callers.0, "POST", path, Some(body)));
+    }
+    let folder = format!("/dav/calendar/{id}/");
+    let file = format!("{folder}pickup.ics");
+    for (method, path) in [("PROPFIND", &folder), ("REPORT", &folder), ("GET", &file)] {
+        answers.push(who.phone.send(method, path, &[("Depth", "1")], ""));
+    }
+    answers
+}
+
+/// One person each, because the household's people share the MCP client's rate limit here.
+async fn finds_no_added_calendar(set: &str) {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let who = &Person::new(&f, f.new_member().await).await;
+    // An owner or admin also runs the server here; a member has no rights beyond their own.
+    if set != "member" {
+        role(&f, who.account, set).await;
+    }
+    let club = anna.add(&f, NAME);
+    let (id, tag) = anna.create(&f, &club, SECRET);
+    let nowhere = format!("stube:calendar:added:{}", fresh());
+    assert_eq!(who.listed(&f).len(), 2);
+    let private = who.calendar(&f, "Private");
+    let own = who.create(&f, &private, "Mine");
+    let seen = occurrences(&f, &who.callers, &MARCH);
+    assert_eq!(seen.body["items"].as_array().unwrap().len(), 1);
+    let events = who.rest(&f, "GET", "/events", "", &Value::Null);
+    assert_eq!(events.body, json!({"ids": []}));
+
+    let theirs = ask(&f, who, &club, &own);
+    let unknown = ask(&f, who, &nowhere, &own);
+    for (n, (theirs, unknown)) in theirs.iter().zip(&unknown).enumerate() {
+        assert_eq!(
+            shape(theirs, last(&club)),
+            shape(unknown, last(&nowhere)),
+            "{n}"
+        );
+        assert!(!theirs.text.contains(NAME) && !theirs.text.contains(SECRET));
+    }
+    assert!(theirs[..7].iter().all(|answer| answer.status == 404));
+    // The ID with the type of the default calendars names nothing either.
+    let other = club.replace(":added:", ":calendar:");
+    let mut query = MARCH.to_vec();
+    query.push(("calendar", &other));
+    assert_eq!(occurrences(&f, &who.callers, &query).status, 404);
+
+    for (method, body) in [
+        ("GET", Value::Null),
+        ("PATCH", json!({"title": "Mine"})),
+        ("DELETE", Value::Null),
+        ("PUT", json!({"ical": PICKUP})),
+    ] {
+        let ask = |id: &str| who.rest(&f, method, &format!("/events/{id}"), &tag, &body);
+        let (theirs, nothing) = (ask(&id), fresh());
+        assert_eq!(
+            shape(&theirs, &id),
+            shape(&ask(&nothing), &nothing),
+            "{method}"
+        );
+    }
+    for path in [
+        "/dav/calendar/",
+        "/dav/calendar/household/",
+        "/dav/calendar/private/",
+    ] {
+        let answer = who.phone.send("PROPFIND", path, &[("Depth", "1")], "");
+        assert_eq!(answer.status, 207);
+        assert!(!answer.text.contains(&id) && !answer.text.contains(NAME));
+    }
+    assert_eq!(anna.text(&f, &id).body["etag"], tag);
+    assert_eq!(anna.calendar(&f, NAME), club);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn owner_finds_no_added_calendar() {
+    finds_no_added_calendar("owner").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_finds_no_added_calendar() {
+    finds_no_added_calendar("admin").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn member_finds_no_added_calendar() {
+    finds_no_added_calendar("member").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_guest_loses_sight_of_what_they_added() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let club = anna.add(&f, NAME);
+    let (id, _) = anna.create(&f, &club, SECRET);
+    set_role(&f, anna.account, "guest").await;
+    publish(&f, "membership.updated", anna.account).await;
+    let names: Vec<_> = anna
+        .listed(&f)
+        .iter()
+        .map(|item| item["name"].clone())
+        .collect();
+    assert_eq!(names, ["Private"]);
+    assert_eq!(anna.text(&f, &id).status, 404);
+    // Someone who joins gets the default calendars, whatever others have added.
+    let joined = f.new_member().await;
+    publish(&f, "membership.created", joined).await;
+    let all = "SELECT count(*) FROM m_calendar.calendars";
+    reaches(&f, all, 5).await;
+    let never = Person::new(&f, f.new_member().await).await;
+    demote(&f, never.account).await;
+    let none = never.rest(&f, "GET", "/calendars", "", &Value::Null);
+    assert_eq!(none.status, 403);
+    set_role(&f, anna.account, "member").await;
+    assert_eq!(anna.calendar(&f, NAME), club);
+    assert_eq!(anna.text(&f, &id).body["event"]["title"], SECRET);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn import_move_and_export_reach_an_added_calendar() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.account).await;
+    let club = anna.add(&f, "Zoë’s \"Club\"");
+    let path = format!("{API}/calendars/{}", last(&club));
+    let private = PICKUP.replace("BEGIN:VEVENT\r\n", "BEGIN:VEVENT\r\nCLASS:PRIVATE\r\n");
+    let private = private.replace("BEGIN:VEVENT\nUID", "BEGIN:VEVENT\nCLASS:PRIVATE\nUID");
+    assert!(private.contains("CLASS:PRIVATE"));
+    let file = [("Content-Type", "text/calendar".to_owned())];
+    let import = format!("{path}/import");
+    let read = f.rest_with_headers(&anna.callers.0, "POST", &import, &file, Some(&private));
+    assert_eq!(read.status, 200, "{}", read.text);
+    // Nobody else sees the calendar, so nothing is left out.
+    assert_eq!(
+        (&read.body["new"], &read.body["calendar"]),
+        (&json!(1), &json!(club))
+    );
+
+    let mut query = MARCH.to_vec();
+    query.push(("calendar", &club));
+    let days = occurrences(&f, &anna.callers, &query);
+    let day = &days.body["items"][0];
+    assert_eq!(day["calendar"], club);
+    let saved = f.rest(&anna.callers.0, "GET", &format!("{path}/export"), None);
+    assert!(saved.text.contains("Practice pickup"), "{}", saved.text);
+    assert_eq!(
+        saved.headers["content-disposition"],
+        "attachment; filename=\"Zo__s _Club_.ics\"; \
+         filename*=UTF-8''Zo%C3%AB%E2%80%99s%20%22Club%22.ics"
+    );
+    let resolve = json!({"ids": [club]});
+    let named = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/objects/resolve",
+        Some(resolve),
+    );
+    assert_eq!(
+        named.body["items"][0]["title"], "Zoë’s \"Club\"",
+        "{}",
+        named.text
+    );
+    assert_eq!(named.body["items"][0]["type"], "calendar/added");
+
+    let old = last(day["id"].as_str().unwrap()).to_owned();
+    let tag = day["etag"].as_str().unwrap();
+    let to = json!({"calendar": shared_id(&f)});
+    let moved = anna.rest(&f, "POST", &format!("/events/{old}/move"), tag, &to);
+    assert_eq!(moved.status, 200, "{}", moved.text);
+    let new = last(moved.body["id"].as_str().unwrap()).to_owned();
+    assert_eq!(ben.text(&f, &new).status, 200);
+    assert_eq!(anna.text(&f, &old).status, 404);
+    let to = json!({"calendar": club});
+    let tag = moved.body["etag"].as_str().unwrap();
+    let back = anna.rest(&f, "POST", &format!("/events/{new}/move"), tag, &to);
+    assert_eq!(back.body["calendar"], club, "{}", back.text);
+    assert_eq!(ben.text(&f, &new).status, 404);
+    f.stop().await;
+}
+
+/// What the server wrote to its log.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+static LOG: LazyLock<Log> = LazyLock::new(|| {
+    let log = Log::default();
+    let writer = log.clone();
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(move || writer.clone())
+        .init();
+    log
+});
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn added_calendar_leaves_no_name_in_audit_events_or_logs() {
+    const TRACES: &str = "SELECT (SELECT count(*) FROM core.events)
+        + (SELECT count(*) FROM core.activities) + (SELECT count(*) FROM core.notifications)
+        + (SELECT count(*) FROM core.search_documents) + (SELECT count(*) FROM core.change_log)";
+    let secret = "Quiet matters";
+    LazyLock::force(&LOG);
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    role(&f, f.account, "owner").await;
+    anna.listed(&f);
+    let before = count(&f, TRACES).await;
+    let entries = audit(&f, f.account).len();
+    let id = anna.add(&f, secret);
+    let path = format!("/calendars/{}", last(&id));
+    let change = json!({"name": format!("{secret} two"), "colour": "pink"});
+    assert_eq!(anna.rest(&f, "PATCH", &path, "", &change).status, 200);
+    let bad = json!({"name": format!("{secret}\nx")});
+    assert_eq!(anna.rest(&f, "PATCH", &path, "", &bad).status, 400);
+    anna.create(&f, &id, SECRET);
+    f.rest(&anna.callers.0, "GET", &format!("{API}{path}/export"), None);
+    assert_eq!(count(&f, TRACES).await, before);
+
+    let after = audit(&f, f.account);
+    assert_eq!(after.len(), entries + 1);
+    let text = json!(after).to_string();
+    assert!(text.contains(last(&id)));
+    let log = String::from_utf8_lossy(&LOG.0.lock().unwrap()).into_owned();
+    assert_ne!(log, "");
+    for text in [text, log] {
+        assert!(!text.contains(secret) && !text.contains(SECRET), "{text}");
+    }
+    let token = f.token_for(anna.account, "user", "core:read", "/api");
+    let denied = f.rest(&token, "GET", "/api/v1/authz/audit", None);
+    assert_eq!(denied.status, 403, "{}", denied.text);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn assistant_says_who_sees_an_added_calendar() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let club = anna.add(&f, "Household, seen by all but guests");
+    f.admin_sql(&["UPDATE core.mcp_approvals SET unattended_writes = false"])
+        .await;
+    let ask = |tool: &str, args: &Value| {
+        let asked = f.mcp_call_as(&anna.callers.1, tool, args, &json!({"elicitation": {}}));
+        let message = &asked.body["result"]["inputRequests"]["confirm"]["params"]["message"];
+        assert!(message.is_string(), "{}", asked.text);
+        message.as_str().unwrap().to_owned()
+    };
+    let change = json!({"calendar": club, "name": "Work", "colour": "red",
+                        "idempotency_key": fresh()});
+    let asked = ask("calendar_update_calendar", &change);
+    assert!(asked.contains("new colour red, new name Work"), "{asked}");
+    let import = json!({"calendar": club, "ical": PICKUP, "dry_run": false,
+                        "idempotency_key": fresh()});
+    let asked = ask("calendar_import_events", &import);
+    let words = "Added calendar, seen only by you (Household, seen by all but gue…): 1 new";
+    assert!(asked.contains(words), "{asked}");
+    let id = format!("stube:calendar:event:{}", fresh());
+    let save = json!({"id": id, "ical": PICKUP, "calendar": club, "idempotency_key": fresh()});
+    let asked = ask("calendar_put_event", &save);
+    assert!(
+        asked.contains("\"Added calendar, seen only by you ("),
+        "{asked}"
+    );
+    assert_eq!(count(&f, ADDED).await, 1);
+    f.stop().await;
+}
