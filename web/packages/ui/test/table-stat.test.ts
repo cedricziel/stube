@@ -44,15 +44,21 @@ describe("Table", () => {
     expect((input as HTMLInputElement).value).toBe("");
   });
 
-  it("renders a summary row with its scope and zeroes for empty cells", () => {
+  it("renders a summary row with its scope", () => {
     render(TableHarness, {
       summary: { scope: "Total of 2 loaded", cells: { count: "4" } },
     });
     expect(
       screen.getByRole("rowheader", { name: "Total of 2 loaded" }),
     ).toBeTruthy();
-    expect(screen.getByText("4")).toBeTruthy();
-    expect(screen.getAllByText("0")).toHaveLength(1);
+    expect(screen.getByRole("cell", { name: "4" })).toBeTruthy();
+  });
+
+  it("shows zero for a total it was not given", () => {
+    render(TableHarness, {
+      summary: { scope: "Total of 0 loaded", cells: {} },
+    });
+    expect(screen.getByRole("cell", { name: "0" })).toBeTruthy();
   });
 
   it("selects rows with checkboxes and announces the count", async () => {
