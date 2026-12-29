@@ -100,7 +100,7 @@ void main() {
     final controller = PhotosBackupStatusController(
       ledger: ledger,
       deviceId: 'd',
-      includeVideos: () async => videos,
+      includeVideos: () => videos,
       sentConfirming: () =>
           ledger.sentItems('d', delivered, includeVideos: videos),
     );
