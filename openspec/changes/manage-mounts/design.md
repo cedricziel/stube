@@ -38,6 +38,57 @@ The routes know households by UUID only, and a server admin cannot choose from U
 
 Files D25 left mount administration out of MCP. This change amends that for what a household admin does: each tool calls the service function of its REST route, which holds the only check. The server admin's household list stays REST only, with a documented `ParityExemption`, because a tool call cannot carry a step-up.
 
+## D6. Folders added in the app (group 4)
+
+The settings file names the top folders the app may offer, once: `[modules.files.mount_roots.<id>]` with `path`. Without one, the app offers nothing. A server admin then picks a folder **inside** a top folder, never the top folder itself, so a whole disk is not offered by mistake. In a container the folder must be given to the container first; the screen says so.
+
+**Paths.** The app sends the top folder's ID and a relative path. Refused are an absolute path, `.` and `..`, a hidden folder (a name that starts with a dot), a link anywhere in the path, and another filesystem below the top folder. Paths are shown to server admins only; a household admin sees the label, everybody else neither.
+
+**Routes**, all `instance:admin`, the unsafe ones with step-up:
+
+| Route | Meaning |
+| --- | --- |
+| `GET /admin/files/mount-roots` | the top folders |
+| `GET /admin/files/mount-roots/{root}/folders?path=` | one level of folders, at most 1,000, without hidden ones and links |
+| `POST /admin/files/mounts` | adds a folder (`root`, `path`, `label`), with `Idempotency-Key`; the server makes the ID |
+| `PUT /admin/files/mounts/{id}` | changes the label, with `If-Match` |
+| `PUT /admin/files/mounts/{id}/households` | the existing route; it serves added folders too and stays the only way to set the list |
+| `DELETE /admin/files/mounts/{id}` | removes an added folder; one from the settings file answers 409 |
+
+The path of an added folder never changes, because shares, links and rights in the households hang on its files. Another path is another folder. Removing a folder makes it unavailable in the households that attached it; the question names their number first and says that adding the same path again makes a new folder, whose old attachments, shares and links do not come back. Files on the disk stay.
+
+A listing waits two seconds at most and two run at once, so a disk that hangs holds few threads.
+
+**Storage.** Added folders live in the instance settings of Files, beside the household lists: no migration. Their ID is random. Household admins see it, so it must not be derived from the path. At most 50 folders can be added; a label has at most 80 characters and a path at most 1,024 bytes. One function returns configured and added folders; attach, scan, watch and the opener use only that. A top folder that leaves the settings file makes its added folders unavailable and deletes no row.
+
+**Two admins at once.** Instance settings gain a conditional patch. `If-Match` with an old version answers 412. Callers without it work as before.
+
+**Check and use.** The checks while adding inform the person; they protect nothing by themselves. Each use opens the top folder without following links and resolves the rest below it with the limits of the opener (files D14). `one_filesystem` is always on for added folders. The allowed households are read again for each open and each batch of a scan. The scan walks with the opener before any folder can be added.
+
+**Restore.** An added folder records the ID of the newest restore (`core/restores`) at the time it was added. After a newer restore it is unavailable until a server admin confirms it: the database may now run on another computer, where the same path holds something else, and device and inode numbers can be equal there. Until then nothing in it is opened or listed, and nothing recorded for the households is deleted.
+
+**Audit.** Household owners and admins read both `GET /authz/audit` and `GET /household/audit/recoveries`, so paths must not go there. The core gains `core.instance_audit` for changes that only server admins may see: who, when, action, the object's ID and details, written in the transaction of the change.
+
+- Append only: the server's role may insert and read; only the daily clean-up deletes, after 365 days, as for `authz_audit`.
+- No foreign key to accounts, so an entry outlives its account.
+- Details come from a typed struct in the code, never from the request, and hold no secret.
+- One route for `instance:admin`, with a cursor. No screen yet. No MCP tool, with a documented `ParityExemption`, because MCP tokens never carry `instance:admin`.
+- First entries: added, changed and removed folders, and the households of any folder. Other admin actions move there later.
+
+## D7. The server's own folders
+
+A mount must not equal, contain or lie in a folder the server keeps its own data in: the data, blob, staging and scratch folders, the folder that holds the master key and the one that holds the settings file. Modules cannot know these paths and must not learn them. The core therefore answers one question, `ctx.overlaps_server_folders(&File) -> bool`.
+
+- **It takes the opened folder**, not a path, so the answer is about what is used. It is asked again for each use.
+- **It compares positions, not names.** One folder can have a second name through a bind mount or a disk mounted twice. The kernel's mount table gives the device and the folder inside it for both sides, and what is mounted below them counts as well.
+- **It names no folder**, and whatever cannot be told is an overlap.
+- For the key and the settings file, only a folder that contains the file overlaps. Refusing everything beside `/srv/stube.toml` would take away folders that hold nothing of the server.
+- Known limit: a network share mounted twice over two connections looks like two filesystems.
+
+The cross-cutting concern is privacy: a module that offers folders of the server's disks must not offer the server's own, whoever wrote the module. Files uses it first. The addition is a minor version of the module contract (1.29). In WIT it takes a `wasi:filesystem` descriptor.
+
+The overlaps found at start today go on stopping the server. An overlap that only this check finds makes that one folder unavailable, with a warning in the log and in Admin → Storage that says what to change: an update must not take away a household's calendar and photos because of one folder. The folder is never opened while it overlaps.
+
 ## Data, events and portability
 
-No schema change, no new event. Tables and events stay those of `external-mounts` (`m_files.mounts`, `dev.stube.files.mount.*`). Nothing is written to a mounted folder. Rollback: start the previous binary; only responses grew.
+Groups 1 to 3: no schema change, no new event. Group 4 adds the core table `instance_audit`; its way back is `DROP TABLE`. Tables and events stay those of `external-mounts` (`m_files.mounts`, `dev.stube.files.mount.*`). Nothing is written to a mounted folder. Rollback: start the previous binary; only responses grew.
