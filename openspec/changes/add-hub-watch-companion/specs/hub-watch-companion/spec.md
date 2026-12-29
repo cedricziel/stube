@@ -1,0 +1,76 @@
+# Spec Delta
+
+## Purpose
+
+Let a household member shop, finish a chore and check today's plans on a Watch paired with Hub.
+
+## ADDED Requirements
+
+### Requirement: Paired access
+
+The companion SHALL use the current Hub session and show the selected household. It SHALL accept only results matching the current server, account, household, session generation and request. The phone SHALL retain all server credentials.
+
+#### Scenario: Open with and without a session
+
+- **WHEN** a signed-in member opens the companion
+- **THEN** it loads authorized data through the paired iPhone
+- **AND** without a session or on HTTP 401 `urn:stube:problem:unauthenticated` it clears household content and directs the member to sign in on Hub.
+
+#### Scenario: Change household or lose access
+
+- **WHEN** Hub reports sign-out, a context switch, unpairing or an ACL epoch change
+- **THEN** discard prior views, drafts and pending retries, reject late replies and require fresh authorization before showing data.
+- **AND** Hub rejects any old-context command before issuing a server request.
+
+#### Scenario: Disconnect in the aisle
+
+- **WHEN** the phone or server becomes unreachable
+- **THEN** disable edits and show only the already open shared shopping list with its last refresh time until the view closes or five minutes from that refresh, whichever comes first.
+- **AND** hide chores and events, discard expired data and refresh before enabling actions on reconnect.
+
+### Requirement: Shared shopping
+
+Shopping SHALL offer household lists by stable ID, show the selected list's current name and support refresh, add, check and undo. It SHALL exclude private lists and require confirmation of the entered or dictated label before adding.
+
+#### Scenario: Shop together
+
+- **WHEN** a member adds milk and another adds bread on the web to the same renamed list
+- **THEN** refresh shows both, including items beyond the first page, and checking milk appears on web refresh.
+- **AND** undo sets milk unchecked using the latest confirmed revision.
+
+#### Scenario: Denied list or item
+
+- **WHEN** list discovery, reading, adding, checking or undoing returns HTTP 403 `urn:stube:problem:forbidden` or HTTP 404 `urn:stube:problem:not-found`
+- **THEN** remove affected data and actions, report unavailability without disclosing hidden names and never redirect the edit to another list.
+
+### Requirement: Assigned chores and Today
+
+Tasks SHALL show weekly chores assigned to the member in shared lists due today or overdue. Today SHALL summarize those chores and show the next visible timed occurrence starting today in the phone's local time zone. Both views SHALL distinguish empty, loading and unavailable states.
+
+#### Scenario: Review the day and finish a chore
+
+- **WHEN** a member opens Today with an overdue chore and a recurring event later today
+- **THEN** Today shows the event time and title and opens Tasks for the chore.
+- **AND** completing the displayed due date advances it by one week, refreshes both views and keeps the chore visible if still due.
+
+#### Scenario: Denied calendar or tasks
+
+- **WHEN** reading occurrences, reading chores or completing a chore returns HTTP 403 `urn:stube:problem:forbidden` or HTTP 404 `urn:stube:problem:not-found`
+- **THEN** clear affected entries on both views and show that section as unavailable while keeping independently authorized sections usable.
+- **AND** silently filtered records never contribute to counts or titles.
+
+### Requirement: Consistent outcomes across clients
+
+Hub SHALL preserve server authorization and concurrency controls for every Watch action. A write SHALL show success only after confirmation.
+
+#### Scenario: Compare equivalent operations
+
+- **WHEN** the same member uses each REST operation and matching MCP action in the proposal against equivalent fixtures
+- **THEN** visible lists, items, due dates and occurrences agree with refreshed web, Hub and Watch views within the Watch filters, and equivalent edits produce the same state.
+- **AND** repeating with access revoked yields no protected results or changes through any path.
+
+#### Scenario: Lose a reply or encounter a concurrent edit
+
+- **WHEN** a reply to add, check, undo or complete is lost
+- **THEN** show the uncertain outcome and allow retry with the identical payload and Idempotency-Key in the same context, producing one effect.
+- **AND** on HTTP 409 `urn:stube:problem:conflict` refresh and require a fresh decision without replaying against a newer revision or due date.
