@@ -7,6 +7,7 @@ use std::sync::Arc;
 use stube_sdk::authz::Authz;
 use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::household_modules::HouseholdModules;
+use stube_sdk::records::{Collection, Records};
 use stube_sdk::scratch::{Scratch, ScratchError, ScratchFile, ScratchUsage};
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
 use stube_sdk::search::{IndexDocument, Search, SearchError, SearchPage, SearchQuery};
@@ -164,6 +165,7 @@ pub fn context(manifest: &Manifest) -> Result<ModuleCtx, String> {
         stube_sdk::Capability::Authz,
         Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
     )
+    .service::<dyn Records>(stube_sdk::Capability::Records, Arc::new(NoRecords))
     .sealer(Arc::new(NoSealer))
     .household_modules(Arc::new(AllModulesOn))
     .cursors(Arc::new(NoCursors))
@@ -245,5 +247,32 @@ impl Scratch for TempScratch {
 
     fn usage(&self) -> ScratchUsage {
         ScratchUsage::new(0, self.quota)
+    }
+}
+
+/// A Records provider for manifest tests. It has no data and permits no writes.
+#[derive(Debug)]
+pub struct NoRecords;
+
+impl Records for NoRecords {
+    fn create<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: Option<&'a stube_sdk::IdempotencyCompletion>,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<Collection, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::Forbidden)) })
+    }
+
+    fn open<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: uuid::Uuid,
+    ) -> BoxFuture<'a, Result<Collection, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+    }
+
+    fn list<'a>(&'a self, _: &'a Principal) -> BoxFuture<'a, Result<Vec<Collection>, Problem>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
