@@ -83,6 +83,8 @@ Requires: notes-app group 4
 - [x] 9.2 The keyboard, Back and the layout on a phone; prove with `clients/packages/stube_module/web/e2e/notes.test.ts` `back_goes_from_the_note_to_the_list`.
 - [x] 9.3 Update `docs/general-modules.md` with its picture and run `make check-dart-visuals`.
 
+- [x] 9.4 Delete a note and undo it; prove with `web/test/notes-delete.test.ts` `a_deleted_note_comes_back_with_undo`, `text_typed_last_is_saved_before`, `text_that_cannot_be_saved_keeps_the_note`, `a_refusal_is_told_and_the_note_stays` and `who_may_only_view_cannot_delete`, and in the page of Hub with `e2e/notes.test.ts` `a_deleted_note_comes_back_in_hub`.
+
 ## 10. Proof
 
 - [x] 10.1 Move an existing folder of linked notes in, make it a notebook, follow links, share one of two notebooks and take the folder out unchanged; prove with `server/crates/stube/tests/files_notebooks.rs` `a_notebook_comes_in_and_goes_out_unchanged` and a cross-client run recorded in #2477.

@@ -231,6 +231,30 @@ Notes SHALL open the note for the person's local date with one action, and SHALL
 - **WHEN** the member may only view the notebook
 - **THEN** Today opens an existing note for the day and offers to write none
 
+### Requirement: Delete a note and take it back
+
+A person who may edit a note SHALL be able to delete it in Notes. The note SHALL go to the trash of Files with everything typed in it and with its versions. Notes SHALL offer to undo that in the same window, in every app that shows Notes, until the person closes the offer, deletes another note or leaves. Links to the note SHALL stay as they are written.
+
+#### Scenario: Delete and undo
+
+- **WHEN** a member types a line into the note Garden, deletes it at once and chooses Undo
+- **THEN** Garden is open again in its folder with that line, and the links to it work as before
+
+#### Scenario: Not saved
+
+- **WHEN** the text typed last cannot be saved, or a picture is not in the note yet
+- **THEN** the note is not deleted, and the member is told why
+
+#### Scenario: The place has changed
+
+- **WHEN** another note has the name by the time of Undo, or the folder is gone
+- **THEN** nothing is written over, and the member is told the new name, or to look for the note in Files
+
+#### Scenario: Denied
+
+- **WHEN** a person who may only view the notebook opens the note
+- **THEN** it offers no way to delete it, and the server answers `403` to one whose right ended meanwhile
+
 ### Requirement: Renaming keeps links working
 
 Renaming a note in Notes SHALL change the links to it in the notes of the notebook that the person may edit, and nothing else in them, when the person may view the whole notebook. Otherwise it SHALL rename only the file. REST and MCP SHALL do the same.

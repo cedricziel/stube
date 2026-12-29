@@ -94,6 +94,14 @@ Notes can change the links in at most 200 notes at a time. When more link here, 
 
 A rename in Files, or by another program, changes no links.
 
+## Delete a note
+
+Open the note and select **More** and **Delete**. The note goes to the trash with everything you typed. To take that back, select **Undo** at the bottom of Notes.
+
+![The note Garden is in the trash, with Undo beside it](images/notes/delete.png)
+
+After you close that line, delete another note or leave Notes, open **Trash** in Files to restore the note. It stays there for 30 days, unless your household changed that. Restoring brings back its earlier versions too. Links in other notes stay as they are, so they work again once the note is back.
+
 ## Sort notes with tags
 
 Write `#recipe` anywhere in a note. The tags of the notebook are listed below the folders, each with its number of notes. Select a tag there or in a note to list its notes.
@@ -144,6 +152,8 @@ VITE_CAPTURE=../../.shots pnpm exec vitest run --project files-browser notes.tes
 ```
 
 The picture `picture.png` is `add-desktop-light-coming.png` of the same command with `note-add-pictures` in place of `notes.test`.
+
+The picture `delete.png` is `delete-desktop-light.png` of that command with `notes-delete` in place of `notes.test`.
 
 The picture `hub.png` comes from the page Hub loads. Run `make web` first:
 

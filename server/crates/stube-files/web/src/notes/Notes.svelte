@@ -14,7 +14,7 @@
   } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
-  import { toProblem } from "../api.ts";
+  import { newKey, toProblem, trashNode } from "../api.ts";
   import {
     type Entry,
     type Notebook,
@@ -27,6 +27,7 @@
   import { uploads } from "../upload.ts";
   import type { NoteLink } from "../note-marks.ts";
   import Books from "./Books.svelte";
+  import Deleted from "./Deleted.svelte";
   import { Desk, type Draft } from "./desk.ts";
   import Folders from "./Folders.svelte";
   import NotePane from "./NotePane.svelte";
@@ -269,6 +270,50 @@
     void read(id).then(() => {
       if (other && into === id) made.delete(other.id);
     });
+  }
+
+  /** The note deleted last, until it is back or the person closes the line about it. */
+  let deleted = $state.raw<{ readonly note: Entry; readonly book: string }>();
+  /** One key for each time a note is deleted, also when the answer was lost and it is sent again. */
+  let sent = { id: "", key: "" };
+  async function remove(one: Entry): Promise<void> {
+    const from = loaded;
+    if (from === undefined) return;
+    if (sent.id !== one.id) sent = { id: one.id, key: newKey() };
+    try {
+      await trashNode(ctx.api, one.id, ctx.signal, sent.key);
+      deleted = { note: one, book: from };
+    } catch (error) {
+      if (ctx.signal.aborted) return;
+      const found = toProblem(error);
+      const title = titleOf(one.name);
+      // Somebody else was faster, or the person has no access any more.
+      if (found.status !== 404) {
+        // A refusal is kept for its key, and would be given again.
+        if (found.status < 500) sent = { id: "", key: "" };
+        ctx.toast(`${title} was not deleted. ${found.detail ?? found.title}`, {
+          kind: "error",
+        });
+        return;
+      }
+      ctx.toast(`${title} is not here any more.`);
+    }
+    sent = { id: "", key: "" };
+    made.delete(one.id);
+    if (note === one.id) choose(from);
+    await read(from);
+  }
+
+  async function back(here: boolean): Promise<void> {
+    const one = deleted;
+    deleted = undefined;
+    if (!one) return;
+    if (loaded === one.book) await read(one.book);
+    if (!here) return;
+    fresh = undefined;
+    ctx.navigate(
+      fillRoute(ROUTES[0] ?? "", { book: one.book, note: one.note.id }),
+    );
   }
 
   const newPane = (): string => `new:${String((count += 1))}`;
@@ -543,6 +588,7 @@
               lost={lost || !home}
               canEdit={home?.can_edit ?? false}
               onsaved={saved}
+              ondelete={remove}
               onclose={() => {
                 fresh = undefined;
               }}
@@ -587,6 +633,18 @@
         {/if}
       </main>
     {/if}
+    {#if deleted}
+      {#key deleted}
+        <Deleted
+          {ctx}
+          note={deleted.note}
+          onback={(here: boolean) => void back(here)}
+          onclose={() => {
+            deleted = undefined;
+          }}
+        />
+      {/key}
+    {/if}
   {/if}
 </div>
 
@@ -597,7 +655,10 @@
 <style>
   .notes {
     display: grid;
-    grid-template: minmax(0, 1fr) / clamp(13rem, 28%, 20rem) minmax(0, 1fr);
+    grid-template: minmax(0, 1fr) auto / clamp(13rem, 28%, 20rem) minmax(
+        0,
+        1fr
+      );
     block-size: 100%;
     background: var(--surface);
     color: var(--ink);

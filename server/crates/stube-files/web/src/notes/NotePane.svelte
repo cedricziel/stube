@@ -66,6 +66,7 @@
     onback,
     onopen = () => undefined,
     onsaved,
+    ondelete,
     onclose = () => undefined,
     source = $bindable(false),
   }: {
@@ -109,6 +110,8 @@
      * or the file of a new note, whose pane stays.
      */
     onsaved: (note?: Entry) => void;
+    /** Puts the note in the trash. The text on the page is saved by then. */
+    ondelete?: ((note: Entry) => Promise<void>) | undefined;
     /** The person gave a new note up. */
     onclose?: () => void;
     /** Shows the Markdown of the whole note. */
@@ -556,8 +559,9 @@
       desk.hold(id, { ...draft, base });
       await ticks.flush();
     }
-    const report = await desk.save(id, { ...draft, base });
-    saving = false;
+    const report = await desk.save(id, { ...draft, base }).finally(() => {
+      saving = false;
+    });
     offline = report.unsure === true;
     later = report.later === true;
     const { written } = report;
@@ -719,6 +723,32 @@
     suggest = to;
     renaming = true;
   }
+  let deleting = $state(false);
+  /** Deletes the note once its file has all that was typed, so that Undo brings everything back. */
+  async function remove(): Promise<void> {
+    const note = entry;
+    if (!note || !ondelete || deleting) return;
+    if (adding?.items.length) {
+      ctx.toast(
+        "Some pictures are not in this note yet. Wait for them or remove them, then delete the note.",
+      );
+      return;
+    }
+    deleting = true;
+    try {
+      await ticks?.flush();
+      // A save beside somebody else's change may have made this the page of another note.
+      const same = (): boolean => !gone && asNote().file() === note.id;
+      if ((await keep()) && same()) await ondelete({ ...note, parent: place });
+    } catch {
+      if (!ctx.signal.aborted)
+        ctx.toast(`${titleOf(note.name)} was not deleted. Try again.`, {
+          kind: "error",
+        });
+    } finally {
+      deleting = false;
+    }
+  }
   /** The file name the title would give, when it has another one. */
   const wanted = $derived.by(() => {
     if (!first?.heading) return undefined;
@@ -765,11 +795,23 @@
         source = !source;
       },
     },
+    ...(entry && ondelete
+      ? [
+          {
+            id: "delete",
+            label: "Delete",
+            danger: true,
+            onselect: () => {
+              void remove();
+            },
+          },
+        ]
+      : []),
   ]);
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="pane" {onkeydown}>
+<div class="pane" inert={deleting} {onkeydown}>
   {#if !bare && (!lost || changed)}
     <header>
       {#if onback}
