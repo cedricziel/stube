@@ -19,8 +19,8 @@ Each group is one PR. Start with the named failing tests. Extend Rust, WIT and t
 
 ## 4. Record mutations
 
-- [ ] 4.1 Fail `reader_cannot_write`, `stale_revision_preserves_winner` and `invalid_document_rolls_back` before implementing transactional create, get, patch and delete.
-- [ ] 4.2 Fail `retry_emits_one_change_and_event` and `rollback_emits_nothing` before exposing mutations with atomic change and event recording, including deletion.
+- [x] 4.1 Fail `reader_cannot_write`, `stale_revision_preserves_winner` and `invalid_document_rolls_back` before implementing transactional create, get, patch and delete.
+- [x] 4.2 Fail `retry_emits_one_change_and_event` and `rollback_emits_nothing` before exposing mutations with atomic change and event recording, including deletion.
 
 ## 5. Query inventory
 

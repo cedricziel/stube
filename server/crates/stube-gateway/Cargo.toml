@@ -47,6 +47,7 @@ http-body-util = { workspace = true, features = ["channel"] }
 # Trusted proxy networks for identity's client IP rule, which the IP limit uses.
 ipnet = { workspace = true }
 stube-authz.workspace = true
+stube-jobs.workspace = true
 stube-db = { workspace = true, features = ["testing"] }
 # Its migrations create `core.memberships`, which the household binding reads.
 stube-identity.workspace = true
