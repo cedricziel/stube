@@ -7,6 +7,7 @@
     Dialog,
     IconButton,
     itemMenu,
+    listMembers,
     MenuButton,
     ProblemView,
     RadioGroup,
@@ -18,9 +19,11 @@
     calendars,
     colours,
     FORM,
+    lost,
     read,
     request,
     signedOut,
+    withNames,
     type Calendar,
     type Opened,
     type Outcome,
@@ -28,6 +31,7 @@
   import Day from "./Day.svelte";
   import DeleteCalendar from "./DeleteCalendar.svelte";
   import Deleted from "./Deleted.svelte";
+  import Details from "./Details.svelte";
   import EventForm from "./EventForm.svelte";
   import Hours from "./Hours.svelte";
   import Import from "./Import.svelte";
@@ -51,6 +55,7 @@
   } from "./month.ts";
   import Naming from "./Naming.svelte";
   import { save } from "./save.ts";
+  import ShareCalendar from "./ShareCalendar.svelte";
   import { lastView, keepView, VIEWS, type View } from "./view.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -85,7 +90,11 @@
   );
 
   /** The calendars that this person can use. */
-  let places = $state.raw<Calendar[]>();
+  let listed = $state.raw<Calendar[]>();
+  /** The people of the household, once a calendar is about more than this person. */
+  let names = $state.raw<ReadonlyMap<string, string>>(new Map());
+  const places = $derived(listed?.map((one) => withNames(one, names)));
+  const writable = $derived(places?.some(({ can_change }) => can_change));
   /** A guest has no part in the household, and adds no calendar. */
   const member = $derived(places?.some(({ kind }) => kind === "shared"));
   /** The IDs of those that they do not want to see now. */
@@ -109,6 +118,12 @@
     start?: string | undefined;
     importing?: boolean;
   }>();
+  /** The calendar of the open event, when they can only see it. */
+  const readOnly = $derived(
+    places?.find(
+      ({ id, can_change }) => !can_change && id === form?.opened?.calendar,
+    ),
+  );
   /** Asked again after a wait, in which it may have opened. */
   const isOpen = () => form !== undefined;
   /** A repeating event that was chosen: one day of it, or all? */
@@ -119,6 +134,8 @@
   let naming = $state.raw<{ calendar?: Calendar }>();
   /** The calendar that they are asked about before it is deleted. */
   let deleting = $state.raw<Calendar>();
+  /** The calendar whose people are open. */
+  let sharing = $state.raw<Calendar>();
   /** The list of deleted calendars is open. */
   let restoring = $state(false);
   let opening = $state(false);
@@ -134,7 +151,8 @@
   function clear() {
     generation++;
     if (form) void leaveForm();
-    places = undefined;
+    listed = undefined;
+    names = new Map();
     hidden = [];
     found = undefined;
     loaded = undefined;
@@ -144,6 +162,7 @@
     listing = undefined;
     naming = undefined;
     deleting = undefined;
+    sharing = undefined;
     restoring = false;
     opening = false;
     notice = undefined;
@@ -180,10 +199,28 @@
     };
   }
 
+  /** Without names the page says that there are other people, and how many. */
+  async function learnNames() {
+    const { accountId } = ctx.session;
+    const ids = (listed ?? []).flatMap(({ owner, people = [] }) =>
+      owner ? [owner, ...people] : people,
+    );
+    if (ids.every((id) => id === accountId || names.has(id))) return;
+    try {
+      const all = await listMembers(ctx.api, ctx.signal);
+      // Not after the page was cleared.
+      if (listed)
+        names = new Map(all.map(({ id, display_name }) => [id, display_name]));
+    } catch {
+      // The next refresh asks again.
+    }
+  }
+
   /** Loads the days in view. What was loaded before stays until the answer. */
   async function refresh() {
     // What a person has typed is not thrown away by a refresh.
-    if (form || naming || deleting || restoring || ctx.signal.aborted) return;
+    if (form || naming || deleting || sharing || restoring || ctx.signal.aborted)
+      return;
     const now = deviceZone();
     if (now !== zone) {
       zone = now;
@@ -202,7 +239,8 @@
         load(from, addDays(days.at(-1) ?? from, 1)),
       ]);
       if (current !== generation) return;
-      places = mine;
+      listed = mine;
+      void learnNames();
       found = answer.found;
       loaded = wanted;
       incomplete = answer.missing;
@@ -279,6 +317,8 @@
   let saving = $state(false);
   const steps: CalendarSteps = $derived({
     saving,
+    share: (calendar: Calendar) => (sharing = calendar),
+    hide: ({ id }: Calendar) => (hidden = [...hidden, id]),
     rename: (calendar: Calendar) => (naming = { calendar }),
     save: (calendar: Calendar) => void saveFile(calendar),
     remove: (calendar: Calendar) => (deleting = calendar),
@@ -361,9 +401,9 @@
   }
 
   let menus = $state<{ ask: (item: Element, at: Point) => boolean }>();
-  let listed = $state<{ ask: (item: Element, at: Point) => boolean }>();
+  let inList = $state<{ ask: (item: Element, at: Point) => boolean }>();
   const askMenu = (item: Element, at: Point) => menus?.ask(item, at) ?? false;
-  const askListed = (item: Element, at: Point) => listed?.ask(item, at) ?? false;
+  const askListed = (item: Element, at: Point) => inList?.ask(item, at) ?? false;
   const menuProps = $derived({
     ctx,
     places: places ?? [],
@@ -382,8 +422,17 @@
     result: "moved" | "deleted" | "gone" | "changed",
     opened: Opened,
     denied?: ProblemError,
+    to?: Calendar,
   ) {
     if (denied) {
+      const from = places?.find(({ id }) => id === opened.calendar);
+      const one = await lost(ctx, from, to);
+      if (one) {
+        await refresh();
+        if (!problem)
+          notice = `You cannot change events in ${one.name} any more, so nothing was done.`;
+        return;
+      }
       clear();
       refuse(denied);
       return;
@@ -526,7 +575,7 @@
   <span data-new>
     <Button
       variant="primary"
-      disabled={!places}
+      disabled={!writable}
       onclick={() => {
         openForm({});
       }}
@@ -547,7 +596,7 @@
               {
                 id: "import",
                 label: "Import",
-                disabled: !places,
+                disabled: !writable,
                 onselect: () => {
                   openForm({ importing: true });
                 },
@@ -593,6 +642,14 @@
       places={(places ?? []).filter(({ can_change }) => can_change)}
       done={(result: Result, denied?: ProblemError) =>
         void closed(result, denied)}
+    />
+  {:else if form?.opened && readOnly}
+    <Details
+      {ctx}
+      opened={form.opened}
+      place={readOnly}
+      {zone}
+      done={() => void closed("closed")}
     />
   {:else if form}
     <EventForm
@@ -648,7 +705,7 @@
             <span data-import>
               <Button
                 variant="quiet"
-                disabled={!places}
+                disabled={!writable}
                 onclick={() => {
                   openForm({ importing: true });
                 }}
@@ -692,6 +749,7 @@
                     }
                   }
                 />
+                {#if place.whose}<span>from {place.whose}</span>{/if}
                 {#if place.kind === "added"}
                   <MenuButton
                     label={`More for ${place.name}`}
@@ -778,6 +836,17 @@
   {#if deleting}
     <DeleteCalendar {ctx} calendar={deleting} done={deleted} />
   {/if}
+  {#if sharing}
+    <ShareCalendar
+      {ctx}
+      calendar={sharing}
+      done={() => {
+        sharing = undefined;
+        void refresh();
+      }}
+      onchange={() => void refresh()}
+    />
+  {/if}
   {#if restoring}
     <Deleted
       {ctx}
@@ -800,7 +869,7 @@
         {@render rows(day)}
       </div>
       <!-- Under a dialog that is open, nothing else can be used: it has its own. -->
-      <ItemMenus bind:this={listed} {...menuProps} />
+      <ItemMenus bind:this={inList} {...menuProps} />
       {#snippet actions()}
         <Button onclick={() => (listing = undefined)}>Close</Button>
       {/snippet}

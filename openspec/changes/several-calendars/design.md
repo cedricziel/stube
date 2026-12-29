@@ -580,6 +580,14 @@ Found while building this change:
   server refuses a subject that the object cannot have before it asks anyone. The schema of
   the tool cannot say so without a condition that some apps do not accept.
 
+- Decision 5: an event that a person can only see opens as text, not as a form with disabled
+  fields, which a keyboard and a screen reader would skip. It names the owner to ask.
+- Decision 5: when a change is refused and the list of calendars says that only this calendar
+  is out of reach, the page stays, keeps what was typed and names the calendar. Any other
+  refusal clears the page, as before.
+- Decision 5: the menu of a calendar that the whole household has offers **Hide (you cannot
+  leave a household calendar)**. Leaving one that is shared by name has no button on the web.
+
 Group 8 amends the sharing spec of the unarchived change `authorization` where it says
 that the sharing tools serve Files only, in the pull request that changes them.
 

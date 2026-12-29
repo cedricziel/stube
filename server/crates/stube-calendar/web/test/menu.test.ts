@@ -241,6 +241,7 @@ test("a calendar offers what its button does, and nothing more for one of the ho
   await rightClick(view.getByText("Club"));
   expect(named()).toBe("Actions for Club");
   expect(offered()).toEqual([
+    "Share calendar",
     "Rename or change colour",
     "Save as a file",
     "Delete calendar",

@@ -114,8 +114,8 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
           return {
             body: {
               items: [
-                { id: CLUB.replace(/3$/, "4"), kind: "added", can_change: true, seen_by: "you", name: "Choir", colour: "purple", events: 38, restorable_until: "2027-04-12T09:00:00Z" },
-                { id: CLUB.replace(/3$/, "5"), kind: "added", can_change: true, seen_by: "you", name: "House move", colour: "orange", events: 1, restorable_until: "2027-03-24T09:00:00Z" },
+                { id: CLUB.replace(/3$/, "4"), kind: "added", owner: "stube:core:account:0190c1c2-0000-7000-8000-000000000001", can_change: true, seen_by: "you", name: "Choir", colour: "purple", events: 38, restorable_until: "2027-04-12T09:00:00Z" },
+                { id: CLUB.replace(/3$/, "5"), kind: "added", owner: "stube:core:account:0190c1c2-0000-7000-8000-000000000001", can_change: true, seen_by: "you", name: "House move", colour: "orange", events: 1, restorable_until: "2027-03-24T09:00:00Z" },
               ],
             },
           };
@@ -125,7 +125,7 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
               items: [
                 { id: HOUSEHOLD, kind: "shared", can_change: true, seen_by: "household", name: "Household", colour: "blue", events: 7 },
                 { id: PRIVATE, kind: "private", can_change: true, seen_by: "you", name: "Private", colour: "teal", events: 2 },
-                { id: CLUB, kind: "added", can_change: true, seen_by: "you", name: "Chess club", colour: "red", events: 3 },
+                { id: CLUB, kind: "added", owner: "stube:core:account:0190c1c2-0000-7000-8000-000000000001", can_change: true, seen_by: "you", name: "Chess club", colour: "red", events: 3 },
               ],
             },
           };

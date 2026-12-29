@@ -21,6 +21,14 @@ export interface Calendar {
   seen_by: "you" | "household" | "people";
   /** The other people who see it, when they are chosen ones and this person can change it. */
   people?: string[];
+  /** The account that added it. None for the default ones, and for one whose owner has left. */
+  owner?: string;
+  /** This person added it, so they can share, rename and delete it. */
+  mine?: boolean;
+  /** The name of its owner, when that is someone else. */
+  whose?: string;
+  /** The names of `people`, as far as they are known. */
+  named?: string[];
   /** Only for a deleted one: until when it can come back. */
   restorable_until?: string;
 }
@@ -28,18 +36,39 @@ export interface Calendar {
 export const count = ({ events }: Calendar, locale: string) =>
   `${events.toLocaleString(locale)} ${events === 1 ? "event" : "events"}`;
 /** The people who see a calendar that its owner shares with chosen ones. */
-export const people = ({ people }: Calendar) =>
-  people
-    ? `You and ${people.length === 1 ? "1 other person" : `${String(people.length)} other people`}`
-    : "You and other people";
+export function people({ people, named = [] }: Calendar) {
+  if (!people) return "You and other people";
+  const shown = named.slice(0, 3);
+  const rest = people.length - shown.length;
+  const others = `${String(rest)} other ${rest === 1 ? "person" : "people"}`;
+  const all = ["You", ...shown, ...(rest ? [others] : [])];
+  return `${all.slice(0, -1).join(", ")} and ${all.at(-1) ?? ""}`;
+}
+/** Adds the names of the people in it, by their account ID. */
+export function withNames(
+  place: Calendar,
+  names: ReadonlyMap<string, string>,
+): Calendar {
+  const { owner, mine, people } = place;
+  return {
+    ...place,
+    ...(owner && !mine ? { whose: names.get(owner) ?? "Someone else" } : {}),
+    ...(people ? { named: people.flatMap((id) => names.get(id) ?? []) } : {}),
+  };
+}
 /** Who sees `what` there. */
 export function audience(place: Calendar | undefined, what: string) {
+  const more =
+    place?.whose && place.can_change
+      ? ` ${place.whose} can share this calendar with more people.`
+      : "";
   if (place?.seen_by === "you")
     return `Only you see ${what} in Stube. Whoever runs the server can reach the stored data.`;
-  if (place?.seen_by === "people") return `${people(place)} can see ${what}.`;
+  if (place?.seen_by === "people")
+    return `${people(place)} can see ${what}.${more}`;
   // Everyone who sees Household can change it too.
   const change = place?.kind === "added" ? "" : " and change";
-  return `Everyone in your household except guests can see${change} ${what}.`;
+  return `Everyone in your household except guests can see${change} ${what}.${more}`;
 }
 
 /** For whom else a change there counts. */
@@ -69,7 +98,24 @@ export async function calendars(
   const which = deleted ? "?deleted=true" : "";
   const answer = await request(ctx, "/api/calendar/v1/calendars" + which);
   const { items } = (await answer.json()) as { items: Calendar[] };
-  return items.sort((a, b) => order[a.kind] - order[b.kind]);
+  return items
+    .map((one) => ({
+      ...one,
+      mine: one.owner !== undefined && one.owner === ctx.session.accountId,
+    }))
+    .sort((a, b) => order[a.kind] - order[b.kind]);
+}
+
+/** After a refusal: the first of these that this person cannot change now, if Calendar still answers. */
+export async function lost(ctx: ModuleContext, ...tried: (Calendar | undefined)[]) {
+  try {
+    const now = await calendars(ctx);
+    return tried.find(
+      (one) => one && !now.find(({ id }) => id === one.id)?.can_change,
+    );
+  } catch {
+    return undefined;
+  }
 }
 
 export async function request(

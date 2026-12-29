@@ -16,6 +16,7 @@
     audience,
     base,
     FORM,
+    lost as lostOne,
     path,
     read,
     request,
@@ -342,7 +343,8 @@
     done("saved", stays ? undefined : dayAt(draft, zone));
   }
 
-  async function answer(error: unknown) {
+  /** `target` is the calendar that the event would have moved to. */
+  async function answer(error: unknown, target?: Calendar) {
     const problem = error instanceof ProblemError ? error : undefined;
     const status = problem?.status ?? 0;
     const lost = Number(problem?.extensions["changed_days"] ?? 0);
@@ -357,9 +359,18 @@
         gone = typed;
         await focusAlert();
       }
-    } else if (problem && [401, 403, 404].includes(status))
-      done("denied", problem);
-    else if (status === 409 && lost > 0) {
+    } else if (problem && [401, 403, 404].includes(status)) {
+      // The share of one calendar may have ended, or allow less now.
+      const one = await lostOne(ctx, place, target);
+      if (ctx.signal.aborted) return;
+      if (!one) {
+        done("denied", problem);
+        return;
+      }
+      unconfirmed = undefined;
+      refused = `You cannot change events in ${one.name} any more, so nothing was saved.`;
+      void showProblem();
+    } else if (status === 409 && lost > 0) {
       unconfirmed = undefined;
       losing = lost;
     } else if (status === 412) {
@@ -410,7 +421,7 @@
       refused = `You cannot use ${target.name} any more, so nothing was moved.`;
       await focusAlert();
     } catch (error) {
-      await answer(error);
+      await answer(error, target);
     }
   }
 </script>
