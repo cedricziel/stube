@@ -37,7 +37,10 @@ type BodyOption<Found> = [Body<Found>] extends [never]
     : { readonly body: Body<Found> };
 
 /** What an operation leaves to its caller: caching, redirects and headers outside the document. */
-type FetchInit = Pick<RequestInit, "cache" | "redirect" | "headers">;
+type FetchInit = Pick<
+  RequestInit,
+  "cache" | "redirect" | "headers" | "keepalive"
+>;
 
 type Options<Found> = ParamsOption<Found> &
   BodyOption<Found> & {
@@ -120,7 +123,7 @@ function urlOf(template: string, params: AnyOptions["params"]): string {
  * through `api.fetch`, so the host adds credentials, CSRF and idempotency headers.
  */
 export function createApiClient<Paths extends object>(
-  api: ApiAccess,
+  api: Pick<ApiAccess, "fetch">,
 ): ApiClient<Paths> {
   const call =
     (method: string) =>

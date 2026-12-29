@@ -345,7 +345,7 @@ Requires: client-architecture group 5 ("Typed API client")
 
 Each task replaces hand-written response types and literal-path calls of one app with `createApiClient<paths>`, one PR per task. The existing tests of the app stay green unchanged. `ctx.api.fetch` stays for bytes, uploads and `/bff/*`.
 
-- [ ] 43.1 Shell (notifications, objects, households, desktop state, manifest, backup notice, launcher).
+- [x] 43.1 Shell (notifications, objects, households, desktop state, manifest, backup notice, launcher, opening a share link). Saving from a share link follows with 43.6, whose operations it uses.
 - [x] 43.2 Music.
 - [x] 43.3 Photos, apart from uploads and the library import, which use Files (43.6).
 - [x] 43.4 Describe the success answers and request bodies that `server/openapi.json` leaves out (identity, storage, desktop state and manifest); prove with a failing test that every core operation answers a 2xx in the document.

@@ -5,7 +5,9 @@
  * reloads by itself; windows of a module that left the manifest are marked turned off.
  */
 import { texts } from "../texts/index.ts";
-import type { Unsubscribe } from "@stube/sdk";
+import { ProblemError, type Unsubscribe } from "@stube/sdk";
+import { createApiClient } from "@stube/sdk/client";
+import type { paths } from "@stube/sdk/openapi";
 import type { Manifest } from "../boot/types.ts";
 import type { Toasts } from "../context/toasts.ts";
 import type { Windows } from "../context/windows.ts";
@@ -63,16 +65,12 @@ export class ManifestWatch {
   async check(): Promise<void> {
     const { fetch, manifest, windows, toasts, reload } = this.#options;
     try {
-      const response = await fetch("/api/v1/ui/manifest", {
-        credentials: "same-origin",
-        headers: {
-          accept: "application/json",
-          ...(this.#etag && { "if-none-match": this.#etag }),
-        },
+      const { data: latest, response } = await createApiClient<paths>({
+        fetch,
+      }).GET("/api/v1/ui/manifest", {
+        init: { headers: this.#etag ? { "If-None-Match": this.#etag } : {} },
       });
-      if (response.status === 304 || !response.ok) return;
       this.#etag = response.headers.get("etag");
-      const latest = (await response.json()) as Manifest;
       const enabled = new Set(latest.modules.map((m) => m.id));
       for (const module of manifest.modules)
         if (!enabled.has(module.id)) windows.turnOff(module.id);
@@ -84,6 +82,8 @@ export class ManifestWatch {
         });
       }
     } catch (error) {
+      // Refused, or the manifest is the same (304).
+      if (error instanceof ProblemError) return;
       console.error(error);
     }
   }

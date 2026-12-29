@@ -4,7 +4,8 @@
   import { tick, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import type { Shell } from "../context/shell.ts";
-  import { expectOk } from "../context/http.ts";
+  import { createApiClient } from "@stube/sdk/client";
+  import type { components, paths } from "@stube/sdk/openapi";
   import {
     Button,
     Dialog,
@@ -126,6 +127,7 @@
   const optionId = (index: number) => `${id}-option-${String(index)}`;
   const selected = $derived(options[active]);
 
+  const client = $derived(createApiClient<paths>(shell.api));
   const fresh = () => new Details(shell.api, shell.locale, new SvelteMap());
   let details = $state.raw(fresh());
   /** The pictures that did not load; their rows show the app's icon instead. */
@@ -148,27 +150,28 @@
 
   /** The first `want` hits, following the search's cursor past its largest page. */
   async function hits(
-    params: Record<string, string>,
+    params: { query: string; type?: string },
     want: number,
     signal: AbortSignal,
   ): Promise<{ items: Hit[]; more: boolean }> {
     const items: Hit[] = [];
     let cursor: string | null = null;
     do {
-      const query = new URLSearchParams({
-        ...params,
-        limit: String(Math.min(want - items.length, 100)),
-        ...(cursor !== null && { cursor }),
+      const {
+        data: page,
+      }: {
+        data: components["schemas"]["SearchResponse"];
+      } = await client.GET("/api/v1/search", {
+        params: {
+          query: {
+            ...params,
+            limit: String(Math.min(want - items.length, 100)),
+            ...(cursor ? { cursor } : {}),
+          },
+        },
+        signal,
+        failure: t.launcher.unavailable,
       });
-      const response = await shell.api.fetch(
-        `/api/v1/search?${query.toString()}`,
-        { signal },
-      );
-      await expectOk(response, "Search");
-      const page = (await response.json()) as {
-        items: Hit[];
-        next_cursor?: string | null;
-      };
       items.push(...page.items);
       cursor = page.items.length ? (page.next_cursor ?? null) : null;
     } while (cursor !== null && items.length < want);
