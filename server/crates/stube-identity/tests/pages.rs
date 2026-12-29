@@ -936,17 +936,14 @@ async fn a_first_sign_in_method_leads_to_saving_recovery_codes() {
     assert_eq!(saved.status(), StatusCode::SEE_OTHER);
     assert_eq!(saved.headers()[header::LOCATION], OFFER);
 
-    // The offer creates nothing; "Later" leaves a reminder on the security page.
+    // The offer creates nothing and leads on to Stube; "Later" leaves a reminder on the security page.
     let offer = get_page(&pages, OFFER, &cookie).await;
     assert_eq!(offer.status(), StatusCode::OK);
     let offer = body(offer).await;
     assert!(offer.contains("Show recovery codes"), "{offer}");
     assert!(offer.contains(r#"<p class="intro">"#), "{offer}");
     assert!(offer.contains(r#"<p class="alternatives">"#), "{offer}");
-    assert!(
-        offer.contains(r#"href="/account/security">Later<"#),
-        "{offer}"
-    );
+    assert!(offer.contains(r#"href="/">Later<"#), "{offer}");
     let security = body(get_page(&pages, "/account/security", &cookie).await).await;
     assert!(
         security.contains("You have no recovery codes"),
@@ -954,10 +951,14 @@ async fn a_first_sign_in_method_leads_to_saving_recovery_codes() {
     );
 
     let csrf = security_csrf(&pages, &cookie, "recovery-codes").await;
+    assert!(offer.contains(r#"name="offered" value="true""#), "{offer}");
     let shown = pages
         .clone()
         .oneshot(with_cookie(
-            post_form("/account/security/recovery-codes", &format!("csrf={csrf}")),
+            post_form(
+                "/account/security/recovery-codes",
+                &format!("csrf={csrf}&offered=true"),
+            ),
             &cookie,
         ))
         .await
@@ -967,7 +968,7 @@ async fn a_first_sign_in_method_leads_to_saving_recovery_codes() {
     for expected in [
         r#"download="stube-recovery-codes.txt""#,
         "Copy codes",
-        r#"href="/account/security">I saved them<"#,
+        r#"href="/">I saved them<"#,
     ] {
         assert!(shown.contains(expected), "{expected}: {shown}");
     }
@@ -988,8 +989,9 @@ async fn a_first_sign_in_method_leads_to_saving_recovery_codes() {
         "{security}"
     );
     let again = get_page(&pages, OFFER, &cookie).await;
-    assert_eq!(again.headers()[header::LOCATION], "/account/security");
+    assert_eq!(again.headers()[header::LOCATION], "/");
 
+    // Somebody who asks for new codes on the security page goes back to it.
     let csrf = security_csrf(&pages, &cookie, "recovery-codes").await;
     let replaced = pages
         .clone()
@@ -1002,6 +1004,10 @@ async fn a_first_sign_in_method_leads_to_saving_recovery_codes() {
     let replaced = body(replaced).await;
     assert!(
         replaced.contains("your old codes no longer work"),
+        "{replaced}"
+    );
+    assert!(
+        replaced.contains(r#"href="/account/security">I saved them<"#),
         "{replaced}"
     );
 }
