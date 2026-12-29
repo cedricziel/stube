@@ -1,7 +1,7 @@
 //! `core.prune` (D5): an hourly instance job that deletes finished jobs, succeeded and
-//! cancelled ones after 7 days and dead ones after 30, at most [`BATCH`] rows per
-//! transaction so no transaction holds back the event sequencer's horizon for long. It
-//! also drops the server's audit entries after a year.
+//! cancelled ones after 7 days and dead ones after 30, and the
+//! server's audit entries after a year. A transaction deletes at most [`BATCH`] rows of
+//! each, so none holds back the event sequencer's horizon for long.
 
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome};
 /// The job kind.
 pub const KIND: &str = "core.prune";
 
-/// Rows deleted per transaction.
+/// Rows of each table deleted per transaction.
 pub const BATCH: i64 = 1000;
 
 /// Deletes up to [`BATCH`] expired finished jobs in `tx`; returns how many.
@@ -51,9 +51,10 @@ pub async fn prune(
     loop {
         let batch = async {
             let mut tx = db.instance_tx().await?;
-            let deleted = prune_batch(&mut tx).await?;
+            let jobs = prune_batch(&mut tx).await?;
+            let entries = stube_db::instance_audit::prune_batch(&mut tx, BATCH).await?;
             tx.commit().await?;
-            Ok::<_, stube_db::DbError>(deleted)
+            Ok::<_, stube_db::DbError>(jobs.max(entries))
         };
         // Dropping an unfinished batch rolls its transaction back.
         let deleted = tokio::select! {
@@ -80,11 +81,7 @@ impl JobHandler for Prune {
     fn run(&self, ctx: JobCtx, _payload: String) -> BoxFuture<'static, JobOutcome> {
         let db = self.0.clone();
         Box::pin(async move {
-            let pruned = async {
-                stube_db::instance_audit::prune(&db).await?;
-                prune(&db, ctx.cancelled()).await
-            };
-            match pruned.await {
+            match prune(&db, ctx.cancelled()).await {
                 Ok(Some(_)) => JobOutcome::Done,
                 Ok(None) => JobOutcome::Retry {
                     after: None,

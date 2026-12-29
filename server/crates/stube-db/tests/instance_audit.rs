@@ -43,10 +43,7 @@ async fn an_entry_cannot_be_changed_or_removed() {
         let done = sqlx::query(sqlx::AssertSqlSafe(statement))
             .execute(tx.conn())
             .await;
-        assert!(
-            done.map_or(true, |done| done.rows_affected() == 0),
-            "{statement}"
-        );
+        assert!(done.is_err(), "{statement}");
     }
 
     assert_eq!(objects(test.db()).await, ["kept"]);
@@ -56,9 +53,15 @@ async fn an_entry_cannot_be_changed_or_removed() {
 async fn the_clean_up_drops_entries_after_a_year() {
     let test = TestDb::migrated().await.unwrap();
     written(test.db(), "old", 366).await;
+    written(test.db(), "older", 367).await;
     written(test.db(), "kept", 364).await;
 
-    assert_eq!(instance_audit::prune(test.db()).await.unwrap(), 1);
+    for deleted in [1, 1, 0] {
+        let mut tx = test.db().instance_tx().await.unwrap();
+        let batch = instance_audit::prune_batch(&mut tx, 1).await.unwrap();
+        assert_eq!(batch, deleted);
+        tx.commit().await.unwrap();
+    }
 
     assert_eq!(objects(test.db()).await, ["kept"]);
 }

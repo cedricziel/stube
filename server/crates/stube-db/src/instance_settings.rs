@@ -8,7 +8,7 @@ use stube_sdk::problem::{CoreProblem, Problem};
 use stube_sdk::settings::CompiledInstanceSettings;
 use stube_sdk::{AccountId, IfMatch, InstanceAuditEntry, InstanceDocument};
 
-use crate::{Db, DbError};
+use crate::{Db, DbError, InstanceTx};
 
 /// Stored instance settings for the modules that declare an `InstanceSettingsSchema`.
 ///
@@ -73,6 +73,7 @@ impl InstanceSettingsStore {
         let stored = compiled.merged(document);
         compiled.validate(&stored).map_err(Problem::validation)?;
         let mut tx = db.instance_tx().await.map_err(|e| problem(&e))?;
+        lock(&mut tx, module).await?;
         sqlx::query(
             "INSERT INTO core.module_instance_settings (module_id, value, updated_by) \
              VALUES ($1, $2, $3) \
@@ -168,11 +169,7 @@ impl InstanceSettingsStore {
     ) -> Result<Value, Problem> {
         let compiled = self.module(module)?;
         let mut tx = db.instance_tx().await.map_err(|e| problem(&e))?;
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
-            .bind(format!("core.module_instance_settings:{module}"))
-            .execute(tx.conn())
-            .await
-            .map_err(|e| problem(&e.into()))?;
+        lock(&mut tx, module).await?;
         let stored: Option<Value> = sqlx::query_scalar(
             "SELECT value FROM core.module_instance_settings WHERE module_id = $1",
         )
@@ -206,6 +203,16 @@ impl InstanceSettingsStore {
         tx.commit().await.map_err(|e| problem(&e))?;
         Ok(document)
     }
+}
+
+/// Makes the writers of the document of `module` wait for each other until `tx` ends.
+async fn lock(tx: &mut InstanceTx, module: &str) -> Result<(), Problem> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind(format!("core.module_instance_settings:{module}"))
+        .execute(tx.conn())
+        .await
+        .map_err(|e| problem(&e.into()))?;
+    Ok(())
 }
 
 /// Pool exhaustion is overload (`not-ready`, retryable); anything else is logged and

@@ -7,7 +7,7 @@ use sqlx::types::time::OffsetDateTime;
 use stube_sdk::{AccountId, InstanceAuditEntry};
 use uuid::Uuid;
 
-use crate::{Db, DbError};
+use crate::{Db, DbError, InstanceTx};
 
 /// One stored entry.
 #[derive(Debug, sqlx::FromRow)]
@@ -71,18 +71,20 @@ pub async fn list(db: &Db, before: Option<Uuid>, limit: i64) -> Result<Vec<Entry
     Ok(entries)
 }
 
-/// Deletes the entries older than 365 days, which is what the table's guard allows.
+/// Deletes up to `limit` entries older than 365 days in `tx`, which is what the table's
+/// guard allows; returns how many.
 ///
 /// # Errors
 ///
-/// [`DbError`] when the database fails.
-pub async fn prune(db: &Db) -> Result<u64, DbError> {
-    let mut tx = db.instance_tx().await?;
+/// The database failed.
+pub async fn prune_batch(tx: &mut InstanceTx, limit: i64) -> Result<u64, sqlx::Error> {
     let deleted = sqlx::query(
-        "DELETE FROM core.instance_audit WHERE occurred_at < now() - interval '365 days'",
+        "DELETE FROM core.instance_audit WHERE id IN ( \
+           SELECT id FROM core.instance_audit \
+           WHERE occurred_at < now() - interval '365 days' LIMIT $1)",
     )
+    .bind(limit)
     .execute(tx.conn())
     .await?;
-    tx.commit().await?;
     Ok(deleted.rows_affected())
 }

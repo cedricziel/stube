@@ -408,6 +408,21 @@ async fn a_folder_that_overlaps_the_servers_own_stays_unavailable() {
         .unwrap();
     assert_eq!(world.state().await, "unavailable");
 
+    // Whoever attaches it now is told the same.
+    let other = household(world.db.db(), "Other").await;
+    let owner = member(world.db.db(), other, "owner").await;
+    let (_space, root) = home(&world.ctx, &owner).await;
+    let request = stube_files::mounts::AttachRequest {
+        config_id: "media".to_owned(),
+        parent: format!("stube:files:folder:{root}"),
+        name: "Media".to_owned(),
+    };
+    let attached = stube_files::mounts::attach(&world.ctx, &owner, request).await;
+    assert_eq!(
+        attached.unwrap().problem,
+        Some(stube_files::mounts::MountProblem::ServerFolder)
+    );
+
     // It no longer overlaps: the recovery pass brings it back.
     std::fs::remove_dir(world.host(common::SERVER_FOLDER)).unwrap();
     world.age().await;
@@ -755,14 +770,15 @@ async fn household_removed_from_allow_list_becomes_unavailable() {
     );
 }
 
-/// Admits every household to `media` the first time it is asked, and none after that.
-/// Refuses every change.
-struct WithdrawnAfterOne(std::sync::atomic::AtomicBool);
+/// Admits every household to `media` the first two times it is asked, which is when a scan
+/// starts, and none after that. Refuses every change.
+#[derive(Default)]
+struct WithdrawnAfterTheStart(std::sync::atomic::AtomicUsize);
 
-impl stube_sdk::InstanceSettings for WithdrawnAfterOne {
+impl stube_sdk::InstanceSettings for WithdrawnAfterTheStart {
     fn get(&self) -> BoxFuture<'_, Result<Value, Problem>> {
-        let first = !self.0.swap(true, std::sync::atomic::Ordering::SeqCst);
-        let households: &[&str] = if first { &["*"] } else { &[] };
+        let asked = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let households: &[&str] = if asked < 2 { &["*"] } else { &[] };
         Box::pin(async move { Ok(serde_json::json!({"mounts": {"media": households}})) })
     }
 
@@ -807,7 +823,7 @@ async fn a_household_withdrawn_during_a_scan_gets_nothing_more() {
     let ctx = context_with_instance_settings(
         world.db.db(),
         section,
-        Arc::new(WithdrawnAfterOne(std::sync::atomic::AtomicBool::new(false))),
+        Arc::new(WithdrawnAfterTheStart::default()),
     );
 
     let scan = stube_files::scan::scan_attachment(&ctx, &world.scope(), world.mount, None).await;

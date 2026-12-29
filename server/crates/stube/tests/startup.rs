@@ -11,7 +11,7 @@ use std::net::TcpListener;
 use std::process::Output;
 use std::time::Duration;
 
-use common::{closed_port, get, server, spawn, wait_for};
+use common::{Killed, closed_port, get, server, spawn, wait_for};
 
 #[test]
 fn routes_return_not_ready_with_retry_after_during_startup() {
@@ -173,7 +173,7 @@ fn a_mount_that_overlaps_the_servers_own_folders_does_not_stop_the_start() {
     );
     std::fs::write(&config, mount).unwrap();
     let log = std::fs::File::create(&logs).unwrap();
-    let mut child = command
+    let child = command
         .arg("--config")
         .arg(&config)
         .env("STUBE_SERVER__DATA_DIR", data.path().join("data"))
@@ -181,12 +181,15 @@ fn a_mount_that_overlaps_the_servers_own_folders_does_not_stop_the_start() {
         .stderr(log)
         .spawn()
         .unwrap();
+    let running = Killed {
+        child,
+        _data_dir: dir,
+    };
 
     let ready = wait_for(&addr, "/readyz", Duration::from_secs(60), |response| {
         response.starts_with("HTTP/1.1 200")
     });
-    child.kill().unwrap();
-    child.wait().unwrap();
+    drop(running);
 
     let logs = std::fs::read_to_string(&logs).unwrap();
     assert!(ready.starts_with("HTTP/1.1 200"), "{logs}");

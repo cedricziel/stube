@@ -85,6 +85,29 @@ async fn prune_never_deletes_more_than_1000_rows_per_tx() {
 }
 
 #[tokio::test]
+async fn prune_deletes_audit_entries_after_a_year_in_batches() {
+    let fx = Fixture::new().await;
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.instance_audit \
+           (id, occurred_at, account_id, module_id, action, object_id, details) \
+         SELECT gen_random_uuid(), now() - make_interval(days => 364 + (n > 1)::int * 2), \
+                gen_random_uuid(), 'files', 'x', 'y', '{}' \
+         FROM generate_series(1, 1501) AS n",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let batches = prune(fx.db(), std::future::pending()).await.unwrap();
+
+    assert_eq!(batches, Some(2));
+    let left = stube_db::instance_audit::list(fx.db(), None, 10).await;
+    assert_eq!(left.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn cancelled_prune_stops_before_the_next_batch() {
     let fx = Fixture::new().await;
     old_jobs(&fx, 1500, "succeeded", 10).await;

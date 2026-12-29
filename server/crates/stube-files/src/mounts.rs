@@ -808,11 +808,11 @@ async fn attach_in(
     }
     // The configured path is the only place the host tree is consulted, and only for the
     // root's identity; a missing disk still attaches, `unavailable`.
-    let identity = read_root(ctx, &mount.path)
-        .await
-        .ok()
-        .map(|root| root.identity);
-    let state = if identity.is_some() {
+    let (identity, problem) = match read_root(ctx, &mount.path).await {
+        Ok(root) => (Some(root.identity), None),
+        Err(problem) => (None, Some(problem)),
+    };
+    let state = if problem.is_none() {
         "scanning"
     } else {
         "unavailable"
@@ -849,7 +849,7 @@ async fn attach_in(
         held_removals: None,
         root_changed: false,
         last_scan_at: None,
-        problem: (state == "unavailable").then_some(MountProblem::Missing),
+        problem,
         entries: 0,
         last_scan: None,
     })
