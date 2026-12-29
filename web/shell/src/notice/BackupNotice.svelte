@@ -3,6 +3,9 @@
   import { Button, Icon, IconButton } from "@stube/ui";
   import { untrack } from "svelte";
   import { backupNotices, type Notice, type NoticeStorage } from "./backup.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let {
     api,
@@ -61,9 +64,9 @@
     <div class="notice">
       <span class="mark"><Icon name="warning" /></span>
       <p class="type-body">{notice.text}</p>
-      <Button onclick={onopen}>Open Backups</Button>
+      <Button onclick={onopen}>{t.backup.open}</Button>
       <IconButton
-        label="Close backup notice"
+        label={t.backup.close}
         icon="close"
         onclick={() => {
           if (notice) notices.close(notice.alert, Date.now());

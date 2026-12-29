@@ -1,6 +1,9 @@
 <script lang="ts">
   import { Button, EmptyState } from "@stube/ui";
   import type { LauncherApp } from "../launcher/apps.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let {
     apps,
@@ -21,18 +24,18 @@
   {#if hasModules}
     <EmptyState
       icon="search"
-      title="No apps open"
-      description="Open an app from the launcher."
+      title={t.desktop.none}
+      description={t.desktop.noneAdvice}
     >
       {#snippet actions()}
-        <Button onclick={onlauncher}>Open launcher</Button>
+        <Button onclick={onlauncher}>{t.desktop.openLauncher}</Button>
       {/snippet}
     </EmptyState>
   {:else if admin}
     <EmptyState
       icon="admin"
-      title="No apps yet"
-      description="This household has no apps to open yet. Turn apps on in Admin, then reload Stube."
+      title={t.desktop.noApps}
+      description={t.desktop.noAppsAdmin}
     >
       {#snippet actions()}
         <Button
@@ -40,15 +43,15 @@
             onopen(admin);
           }}
         >
-          Open Admin
+          {t.desktop.openAdmin}
         </Button>
       {/snippet}
     </EmptyState>
   {:else}
     <EmptyState
       icon="info"
-      title="No apps yet"
-      description="This household has no apps to open yet. Ask a household admin to turn some on."
+      title={t.desktop.noApps}
+      description={t.desktop.noAppsMember}
     />
   {/if}
 </div>

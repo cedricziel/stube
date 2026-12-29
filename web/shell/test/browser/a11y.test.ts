@@ -36,7 +36,7 @@ function showDesktop(count: number): { windows: Windows; ids: string[] } {
   const target = document.createElement("div");
   target.style.cssText = "position: fixed; inset: 0 0 64px 0";
   const dock = document.createElement("nav");
-  dock.setAttribute("aria-label", "Dock");
+  dock.dataset["dock"] = "";
   dock.innerHTML =
     '<div role="toolbar"><button tabindex="0">Files</button></div>';
   document.body.append(target, dock);

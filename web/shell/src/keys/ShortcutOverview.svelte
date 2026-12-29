@@ -1,6 +1,9 @@
 <script lang="ts">
   import { Button, Dialog } from "@stube/ui";
   import { SHORTCUTS, keyLabel } from "./keys.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let {
     open = $bindable(false),
@@ -12,28 +15,31 @@
   } = $props();
 </script>
 
-<Dialog bind:open title="Keyboard shortcuts">
+<Dialog bind:open title={t.shortcuts.title}>
   <table>
     <thead>
-      <tr><th scope="col">Keys</th><th scope="col">Action</th></tr>
+      <tr>
+        <th scope="col">{t.shortcuts.keys}</th><th scope="col">
+          {t.shortcuts.action}
+        </th>
+      </tr>
     </thead>
     <tbody>
       {#each SHORTCUTS as shortcut (shortcut.action)}
         <tr>
           <td>
             {#each shortcut.keys as keys, i (keys)}
-              {#if i > 0}<span class="or">or</span>{/if}
+              {#if i > 0}<span class="or">{t.shortcuts.or}</span>{/if}
               <kbd>{keyLabel(keys, apple)}</kbd>
             {/each}
           </td>
-          <td>{shortcut.action}</td>
+          <td>{t.shortcuts[shortcut.action]}</td>
         </tr>
       {/each}
     </tbody>
   </table>
   <p class="note">
-    Shortcuts other than {keyLabel("Mod+K", apple)}, F6 and Escape do nothing
-    while you type in a text field.
+    {t.shortcuts.note(keyLabel("Mod+K", apple))}
   </p>
   {#snippet actions()}
     <Button
@@ -42,7 +48,7 @@
         open = false;
       }}
     >
-      Close
+      {t.common.close}
     </Button>
   {/snippet}
 </Dialog>
