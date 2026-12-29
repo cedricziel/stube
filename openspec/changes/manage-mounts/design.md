@@ -63,7 +63,7 @@ A listing waits two seconds at most and two run at once, so a disk that hangs ho
 
 **Storage.** Added folders live in the instance settings of Files, beside the household lists: no migration. Their ID is random. Household admins see it, so it must not be derived from the path. At most 50 folders can be added; a label has at most 80 characters and a path at most 1,024 bytes. One function returns configured and added folders; attach, scan, watch and the opener use only that. A top folder that leaves the settings file makes its added folders unavailable and deletes no row.
 
-**Two admins at once.** Instance settings gain a conditional patch. `If-Match` with an old version answers 412. Callers without it work as before. Module contract 1.36 has this and the audit entries below, together with the private Records operations of `structured-records`.
+**Two admins at once.** Instance settings gain a conditional patch. `If-Match` with an old version answers 412. Callers without it work as before. Module contract 1.37 has this and the audit entries below.
 
 **Check and use.** The checks while adding inform the person; they protect nothing by themselves. Each use opens the top folder without following links and resolves the rest below it with the limits of the opener (files D14). `one_filesystem` is always on for added folders. The allowed households are read again for each open and each batch of a scan. The scan walks with the opener before any folder can be added.
 
