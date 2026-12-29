@@ -23,7 +23,7 @@ hmac = { workspace = true }
 rustix = { workspace = true, features = ["process"] }
 serde_json.workspace = true
 sha2.workspace = true
-sqlx = { workspace = true, features = ["json", "postgres", "runtime-tokio", "time", "tls-rustls-ring-native-roots", "uuid"] }
+sqlx = { workspace = true, features = ["derive", "json", "postgres", "runtime-tokio", "time", "tls-rustls-ring-native-roots", "uuid"] }
 stube-sdk = { workspace = true, features = ["core-mint"] }
 thiserror = { workspace = true }
 time = { workspace = true }

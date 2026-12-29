@@ -13,7 +13,7 @@ import {
 
 const [, , ada] = members.items.map((m) => m.id) as [string, string, string];
 const api = storage;
-const adaPath = `PUT /api/v1/storage/quotas/accounts/${encodeURIComponent(ada)}`;
+const adaPath = `PUT /api/v1/storage/quotas/accounts/${ada}`;
 const adaDelete = adaPath.replace(/^PUT/, "DELETE");
 
 const row = async (name: string) => {

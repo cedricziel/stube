@@ -186,6 +186,7 @@ impl Loaded {
             schemas,
             authz_http,
             contributions,
+            household_jobs,
             module_purge,
             ..
         } = self;
@@ -234,6 +235,8 @@ impl Loaded {
             &search_config,
             server_folders,
         );
+        // The default queue carries the hourly prune.
+        household_jobs.set(services.db.clone());
         // Core jobs release blobs here too, such as the module purge's.
         blobs_api.set(services.blobs.clone());
         crate::thumbnails::start(&thumbnails, &services, &sections).await;
@@ -935,6 +938,10 @@ pub(crate) fn core_module(
         .with_part("thumbnails", stube_thumbnails::contribute(thumbnails))
         .with_part("jobs", stube_jobs::events::contribute)
         .with_part("jobs-purge", stube_jobs::module_purge::contribute)
+        .with_part(
+            "jobs-prune",
+            stube_jobs::prune::contribute(household_jobs.db_cell()),
+        )
         .with_part(
             "household-modules",
             crate::household_modules::contribute(household_modules),

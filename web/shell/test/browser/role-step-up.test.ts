@@ -11,7 +11,7 @@ const ADA = {
   email: null,
   role: "member",
 };
-const PATH = `/api/v1/household/members/${encodeURIComponent(ADA.id)}`;
+const PATH = `/api/v1/household/members/${ADA.id}`;
 
 const openMembers = (answer: () => boolean) =>
   openAdminWithStepUp({

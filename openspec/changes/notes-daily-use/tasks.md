@@ -74,6 +74,7 @@ Goes live together with groups 14 and 15.
 - [x] 13.1 Save after a pause and at least every 30 seconds, one save at a time, for the version that was read. Measure versions and storage for an hour of writing first and choose the pause with them. Amend D7.
 - [x] 13.2 Show "Saved", "Saving…" and "Not saved: no connection"; the text stays in the window and is tried again (`notes-saving.test.ts`). Keeping it on the device is #2659.
 - [x] 13.3 Write in the page of a Markdown file in Files, without a dialog; prove with `note-page.test.ts` `what_is_typed_is_saved_in_the_file`, `the_same_line_changed_twice_goes_on_in_a_file_of_its_own`, `access_that_ended_while_writing_keeps_the_text` and `the_save_dialog_of_the_app_comes_after_the_save`, with `note-no-editor.test.ts`, and in the page of Hub with `files-note.test.ts`. Amend D6, D7 and D10.
+- [x] 13.4 After a refusal for lack of space, try again as without an answer, and never after a lost right; prove with `notes-saving.test.ts` `without_space_writing_on_tries_again`, `space_that_is_free_later_is_found_without_writing`, `without_space_for_a_separate_file_there_is_one_in_the_end` and `a_refusal_is_said_once_and_not_repeated`.
 
 ## 14. Versions as sittings (scope `files`)
 

@@ -72,6 +72,7 @@ Requires: notes-app group 6
 
 - [x] 8.1 The rename and the links in one request; prove with `server/crates/stube/tests/files_note_rename.rs` `links_follow_a_rename`, `only_the_name_changes`, `a_note_of_the_same_name_keeps_its_links`, `notes_i_may_only_view_stay`, `notes_in_the_trash_stay`, `a_person_who_sees_only_a_part_renames_only_the_file`, `a_note_in_no_notebook_is_renamed_alone`, `a_note_saved_before_the_write_stays`, `an_assistant_asks_before_a_rename`, `a_change_meanwhile_is_kept`, `a_repeated_rename_changes_nothing` and `rename_rest_mcp_parity`.
 - [x] 8.2 Rename in Notes, with the question when notes of others change; prove with `web/test/notes-rename.test.ts` `the_question_says_how_many` and `a_person_who_sees_only_a_part_is_told`.
+- [x] 8.3 A rename that could not finish in time is refused before it changes anything, and only the note can be renamed instead; prove with `files_note_rename.rs` `too_many_links_are_refused_before_anything_changes` and `a_rename_that_is_cut_off_changes_nothing`, and with `web/test/notes-rename.test.ts` `too_many_links_offer_to_rename_only_the_note` and `too_many_links_are_told_before_the_count_is_there`.
 
 ## 9. Notes in Hub (scope `app-files`)
 

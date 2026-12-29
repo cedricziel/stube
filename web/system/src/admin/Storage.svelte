@@ -10,15 +10,10 @@
     type TableColumn,
     type TableSort,
   } from "@stube/ui";
-  import { call, explain, listAll } from "../api.ts";
+  import { apiClient, explain } from "../api.ts";
   import { bytes, GB } from "../format.ts";
   import Loaded from "../Loaded.svelte";
-  import {
-    householdStats,
-    type StorageLevel,
-    type StorageUsage,
-  } from "../storage.ts";
-  import type { AccountQuota, Member } from "./api.ts";
+  import { householdStats, type StorageLevel } from "../storage.ts";
   import { isInstanceAdmin } from "./instance.ts";
   import MountHouseholds from "./MountHouseholds.svelte";
   import { adminTexts } from "../texts/admin/index.ts";
@@ -146,13 +141,15 @@
 
   async function load(): Promise<void> {
     const [quotas, members, usage] = await Promise.all([
-      listAll<AccountQuota>(ctx.api, "/storage/quotas", ctx.signal),
-      listAll<Member>(ctx.api, "/household/members", ctx.signal),
-      call<StorageUsage>(ctx.api, "GET", "/storage/usage", {
-        signal: ctx.signal,
-      }),
+      apiClient(ctx.api)
+        .GET("/api/v1/storage/quotas", { signal: ctx.signal })
+        .then(({ data }) => data.items),
+      apiClient(ctx.api)
+        .GET("/api/v1/household/members", { signal: ctx.signal })
+        .then(({ data }) => data.items),
+      apiClient(ctx.api).GET("/api/v1/storage/usage", { signal: ctx.signal }),
     ]);
-    household = usage.data.household;
+    household = usage.data.household ?? null;
     // Rows come from the members, so someone without a quota entry can still get one.
     const byAccount = new Map(quotas.map((q) => [q.account_id, q]));
     accounts = members.map((m) => {
@@ -185,14 +182,21 @@
     refusal = null;
     failure = null;
     try {
-      await call(
-        ctx.api,
-        limit === null ? "DELETE" : "PUT",
-        `/storage/quotas/accounts/${encodeURIComponent(account.account_id)}`,
-        limit === null
-          ? { signal: ctx.signal }
-          : { body: { limit_bytes: limit }, signal: ctx.signal },
-      );
+      const { signal } = ctx;
+      const path = { account_id: account.account_id };
+      await (limit === null
+        ? apiClient(ctx.api).DELETE(
+            "/api/v1/storage/quotas/accounts/{account_id}",
+            { params: { path }, signal },
+          )
+        : apiClient(ctx.api).PUT(
+            "/api/v1/storage/quotas/accounts/{account_id}",
+            {
+              params: { path },
+              body: { limit_bytes: limit },
+              signal,
+            },
+          ));
       account.limit_bytes = limit;
       ctx.toast(
         limit === null

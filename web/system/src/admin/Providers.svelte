@@ -2,8 +2,8 @@
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, Dialog, Switch, TextField } from "@stube/ui";
   import {
+    apiClient,
     asProblem,
-    call,
     copyText,
     discover,
     explain,
@@ -18,7 +18,6 @@
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
-  const PATH = "/admin/identity-providers";
   const FIELDS = [
     "/display_name",
     "/slug",
@@ -51,27 +50,18 @@
   const redirect = $derived(
     `${publicUrl}/login/federated/${editing?.slug ?? slug.trim()}/callback`,
   );
-  const pathOf = (provider: IdentityProvider) =>
-    `${PATH}/${encodeURIComponent(provider.id)}`;
-
   async function isInstanceAdmin(): Promise<boolean> {
-    const { data } = await call<{ readonly instance_admin: boolean }>(
-      ctx.api,
-      "GET",
-      "/me",
-      { signal: ctx.signal },
-    );
+    const { data } = await apiClient(ctx.api).GET("/api/v1/me", {
+      signal: ctx.signal,
+    });
     return data.instance_admin;
   }
 
   async function load(): Promise<void> {
     const [{ data }, discovery] = await Promise.all([
-      call<{ readonly items: readonly IdentityProvider[] }>(
-        ctx.api,
-        "GET",
-        PATH,
-        { signal: ctx.signal },
-      ),
+      apiClient(ctx.api).GET("/api/v1/admin/identity-providers", {
+        signal: ctx.signal,
+      }),
       discover(ctx.api, ctx.signal),
     ]);
     providers = [...data.items];
@@ -95,11 +85,10 @@
     provider: IdentityProvider,
     settings: Partial<IdentityProvider> & { readonly client_secret?: string },
   ): Promise<void> {
-    const { data } = await call<IdentityProvider>(
-      ctx.api,
-      "PUT",
-      pathOf(provider),
+    const { data } = await apiClient(ctx.api).PUT(
+      "/api/v1/admin/identity-providers/{id}",
       {
+        params: { path: { id: provider.id } },
         body: {
           display_name: provider.display_name,
           client_id: provider.client_id,
@@ -146,11 +135,14 @@
       }
       const body = { ...settings, slug: slug.trim(), issuer: issuer.trim() };
       try {
-        const { data } = await call<IdentityProvider>(ctx.api, "POST", PATH, {
-          body,
-          idempotencyKey: retry.for(body),
-          signal: ctx.signal,
-        });
+        const { data } = await apiClient(ctx.api).POST(
+          "/api/v1/admin/identity-providers",
+          {
+            params: { header: { "Idempotency-Key": retry.for(body) } },
+            body,
+            signal: ctx.signal,
+          },
+        );
         providers = [...providers, data];
         retry.settle();
       } catch (error) {
@@ -164,7 +156,10 @@
   async function remove(provider: IdentityProvider): Promise<void> {
     failure = null;
     try {
-      await call(ctx.api, "DELETE", pathOf(provider), { signal: ctx.signal });
+      await apiClient(ctx.api).DELETE("/api/v1/admin/identity-providers/{id}", {
+        params: { path: { id: provider.id } },
+        signal: ctx.signal,
+      });
       providers = providers.filter((p) => p.id !== provider.id);
       ctx.toast(t.providers.removed(provider.display_name));
     } catch (error) {

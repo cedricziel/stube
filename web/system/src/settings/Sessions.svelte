@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Button, Checkbox, Dialog } from "@stube/ui";
-  import { asProblem, call, listAll } from "../api.ts";
+  import { apiClient, asProblem } from "../api.ts";
   import { dateTime } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import type { SessionItem } from "./api.ts";
@@ -23,7 +23,11 @@
   let refusal: string | null = $state(null);
 
   async function load(): Promise<void> {
-    sessions = await listAll<SessionItem>(ctx.api, "/me/sessions", ctx.signal);
+    sessions = (
+      await apiClient(ctx.api).GET("/api/v1/me/sessions", {
+        signal: ctx.signal,
+      })
+    ).data.items;
   }
 
   let selected = $state<SessionItem | null>(null);
@@ -45,12 +49,10 @@
     ending = new Set([...ending, session.id]);
     failure = null;
     try {
-      await call(
-        ctx.api,
-        "DELETE",
-        `/me/sessions/${encodeURIComponent(session.id)}`,
-        { signal: ctx.signal },
-      );
+      await apiClient(ctx.api).DELETE("/api/v1/me/sessions/{id}", {
+        params: { path: { id: session.id } },
+        signal: ctx.signal,
+      });
       sessions = sessions.filter((s) => s.id !== session.id);
       ctx.toast(t.sessions.signedOut(session.client));
     } catch (error) {
@@ -71,7 +73,7 @@
     busy = true;
     refusal = null;
     try {
-      await call(ctx.api, "POST", "/me/sign-out", {
+      await apiClient(ctx.api).POST("/api/v1/me/sign-out", {
         body: {
           keep_current: keepCurrent,
           revoke_app_credentials: revokeCredentials,

@@ -97,6 +97,8 @@ export interface Report {
   readonly why?: string;
   /** No answer came, so the change may have been made. */
   readonly unsure?: true;
+  /** The same save may be taken later, without anything the person decides about this note. */
+  readonly later?: true;
   /** Someone else changed the note, and the person can add no file beside it. */
   readonly alone?: true;
 }
@@ -307,5 +309,9 @@ function refusal(error: unknown): Report {
         : error.type === INSUFFICIENT_STORAGE
           ? "There isn't enough storage space."
           : `${error.title}.`;
-  return { message: `${why} Nothing was saved. Your text is still here.`, why };
+  return {
+    message: `${why} Nothing was saved. Your text is still here.`,
+    why,
+    ...(error.type === INSUFFICIENT_STORAGE && { later: true as const }),
+  };
 }

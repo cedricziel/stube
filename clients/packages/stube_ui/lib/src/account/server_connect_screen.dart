@@ -9,6 +9,7 @@ import '../layout/stube_action_page.dart';
 import '../layout/stube_choice_sheet.dart';
 import '../layout/touch_target.dart';
 import '../states/stube_message_block.dart';
+import '../texts/stube_texts.dart';
 import '../theme/tokens.dart';
 import 'found_server_scope.dart';
 import 'invitation_link.dart';
@@ -25,8 +26,7 @@ class ServerConnectScreen extends StatefulWidget {
   const ServerConnectScreen({
     required this.registry,
     required this.signIn,
-    this.intro =
-        'Type the address you use at home. Whoever set up Stube can tell you.',
+    this.intro,
     this.notice,
     this.welcome,
     this.openLink,
@@ -54,8 +54,8 @@ class ServerConnectScreen extends StatefulWidget {
   )
   signIn;
 
-  /// What the page says under its heading.
-  final String intro;
+  /// What the page says under its heading; where to find the address when null.
+  final String? intro;
 
   /// Why the person is here instead of signed in, when the app sent them back; null otherwise.
   final String? notice;
@@ -131,6 +131,13 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     super.dispose();
   }
 
+  StubeTexts get _says => StubeTexts.of(context);
+
+  /// What the person reads when something the registry does not map goes wrong; never the
+  /// exception's own text, which can name hosts and certificates.
+  String _unexpectedMessage(Object error) =>
+      error is TlsException ? _says.untrustedCertificate : _says.notConnected;
+
   bool get _inviting => _step == _Step.invitation;
 
   TextEditingController get _entry => _inviting ? _invitation : _address;
@@ -150,7 +157,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     if (_inviting) {
       link = invitationLink(_invitation.text, widget.registry.allowsOrigin);
       if (link == null) {
-        _fail("That isn't an invitation link. Paste the whole link.");
+        _fail(_says.notAnInvitation);
         return;
       }
       // Only the origin: the rest of the link is the secret.
@@ -187,7 +194,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
         if (link != null &&
             !await _open(server.origin.replace(path: link.path))) {
           if (mounted) {
-            _fail("Couldn't open your browser. Try again.");
+            _fail(_says.browserNotOpened);
           }
           return;
         }
@@ -204,14 +211,17 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
           _invitation.clear();
           setState(() {
             _connected = server;
-            _addedNotice = link == null
-                ? said
-                : "When you've joined, come back here and sign in.";
+            _addedNotice = link == null ? said : _says.joinedComeBack;
             _step = _Step.address;
           });
         }
       case AddServerRejected(:final problem, :final origin):
-        _fail(_messageFor(problem, origin));
+        _fail(
+          _says.addServerProblem(
+            problem,
+            origin == null ? null : '${canonicalOrigin(origin)}',
+          ),
+        );
       case ServerSwitchRequired():
         final confirmed = await showDialog<bool>(
           context: context,
@@ -270,12 +280,12 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     final choice =
         await showStubeChoiceSheet<String, ({String address, bool copy})>(
           context: context,
-          title: 'Saved servers',
+          title: _says.savedServers,
           choices: origins,
           labelOf: (origin) => origin,
-          filterLabel: 'Filter servers',
-          clearTooltip: 'Clear server filter',
-          emptyMessage: 'No matching servers',
+          filterLabel: _says.filterServers,
+          clearTooltip: _says.clearServerFilter,
+          emptyMessage: _says.noMatchingServers,
           row: (context, origin) => ListTile(
             title: Text(origin),
             onTap: () =>
@@ -283,7 +293,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
             trailing: widget.onCopySavedServer == null
                 ? null
                 : IconButton(
-                    tooltip: 'Copy $origin',
+                    tooltip: _says.copy(origin),
                     icon: const Icon(Icons.copy),
                     onPressed: () =>
                         Navigator.of(context)
@@ -389,7 +399,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
           : FoundServerScope(
               child: widget.signIn(
                 connected,
-                'Find your Stube',
+                _says.findYourStube,
                 _addedNotice,
                 _useAnotherAddress,
               ),
@@ -406,12 +416,15 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
       actions: <Widget>[
         FilledButton(
           onPressed: _canSubmit ? _connect : null,
-          child: Text(_busy ? 'Connecting…' : 'Connect'),
+          child: Text(
+            _busy ? _says.connecting : _says.connect,
+            textAlign: TextAlign.center,
+          ),
         ),
         if (widget.onGuestUpload case final open?)
           TextButton(
             onPressed: _busy || widget.holdBack ? null : open,
-            child: const Text('Send a file as a guest'),
+            child: Text(_says.sendAsGuest, textAlign: TextAlign.center),
           ),
       ],
     );
@@ -426,16 +439,13 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          _heading(tokens, text, 'Use your invitation'),
-          Text(
-            'Paste the link you were sent. You join in your browser.',
-            style: text.bodyLarge,
-          ),
+          _heading(tokens, text, _says.useInvitation),
+          Text(_says.invitationIntro, style: text.bodyLarge),
           SizedBox(height: tokens.space6),
           _field(
             context,
             controller: _invitation,
-            label: 'Invitation link',
+            label: _says.invitationLink,
             // The keyboard must not learn or suggest a secret.
             secret: true,
             onChanged: (_) {},
@@ -445,7 +455,10 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
       actions: <Widget>[
         FilledButton(
           onPressed: _canSubmit ? _connect : null,
-          child: Text(_busy ? 'Opening…' : 'Open invitation'),
+          child: Text(
+            _busy ? _says.opening : _says.openInvitation,
+            textAlign: TextAlign.center,
+          ),
         ),
       ],
     );
@@ -514,8 +527,8 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        _heading(tokens, text, 'Find your Stube'),
-        Text(widget.intro, style: text.bodyLarge),
+        _heading(tokens, text, _says.findYourStube),
+        Text(widget.intro ?? _says.addressIntro, style: text.bodyLarge),
         if (widget.notice case final notice?) ...<Widget>[
           SizedBox(height: tokens.space4),
           Semantics(
@@ -527,7 +540,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
         _field(
           context,
           controller: _address,
-          label: 'Server address',
+          label: _says.serverAddress,
           hint: 'home.example.org',
           autofillHints: const [AutofillHints.url],
           prefix: _address.text.contains('://')
@@ -543,30 +556,9 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
         if (widget.showSavedServers && widget.registry.servers.isNotEmpty)
           TextButton(
             onPressed: _busy ? null : _chooseServer,
-            child: const Text('Saved servers'),
+            child: Text(_says.savedServers),
           ),
       ],
     );
   }
 }
-
-/// What the person reads when something the registry does not map goes wrong; never the
-/// exception's own text, which can name hosts and certificates.
-String _unexpectedMessage(Object error) => error is TlsException
-    ? 'This server\'s security certificate can\'t be trusted.'
-    : 'Couldn\'t connect to this server. Try again.';
-
-/// What the person reads for each reason the registry refused an address.
-///
-/// A server that could not be saved is named by its canonical origin, never by what was typed:
-/// that can carry an invitation path, a query or a token.
-String _messageFor(AddServerProblem problem, Uri? origin) => switch (problem) {
-  AddServerProblem.storageFailed =>
-    "Couldn't save ${origin == null ? 'this server' : canonicalOrigin(origin)} "
-        'on this phone. Try again.',
-  AddServerProblem.httpsRequired =>
-    'This address is not secure. Use one that starts with https://.',
-  AddServerProblem.notAStubeServer => 'No Stube server answered at this address. Check the spelling and try again.',
-  AddServerProblem.signInConfigurationInvalid => 'This server answered, but its sign-in setup is not valid, so the app cannot trust it.',
-  AddServerProblem.unreachable => 'The app could not reach this server. Check the address and your connection, then try again.',
-};

@@ -55,6 +55,7 @@ IETF draft-ietf-oauth-browser-based-apps (BFF pattern), OAuth 2.1 with PKCE (RFC
 - `web-accessibility`: the keyboard model, focus management, screen-reader semantics and motion and contrast preferences of the shell and shared components.
 - `web-module-contract`: how a module ships web UI: the bundle format and `mount` contract, `ModuleContext`, contract and runtime versioning, the shared import map, the `WebBundle` contribution, bundle serving and the UI manifest endpoint.
 - `web-sdk`: the TypeScript packages for module authors: contract types, the generated API client, the Vite plugin and the shared component library.
+- `swift-client`: the generated Swift package for native Apple apps.
 - `design-tokens`: the import of the design handoff, token roles, generation into CSS, TypeScript and Dart, self-hosted fonts, the Lucide icon registry and contrast checks.
 - `browser-sessions`: BFF sign-in, the session cookie, CSRF protection, token refresh, household switching, step-up and instance-admin tokens, sign-out and the shell's security headers.
 - `system-apps`: the built-in Settings, Admin and Search apps.

@@ -194,4 +194,22 @@ describe("Notes in a browser", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByRole("heading", { name: "Sourdough", level: 1 })).toBeVisible();
   });
+
+  it("too_many_links_offer_to_rename_only_the_note", async () => {
+    const { el, server } = await open(390, 760, notePath(BREAD));
+    const packing = server.files.get(PACKING);
+    if (!packing) throw new Error("no note to copy");
+    const many = Array.from({ length: 120 }, (_, number) => fileId(1000 + number));
+    many.forEach((id, number) => {
+      server.files.set(id, { ...packing, name: `Trip ${String(number)}.md` });
+    });
+    server.linked.set(BREAD, many);
+    await userEvent.click(page.getByRole("button", { name: "More" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Rename" }));
+    await expect.element(page.getByRole("textbox", { name: "Name" })).toHaveFocus();
+    await userEvent.keyboard("Sourdough");
+    await expect.element(page.getByRole("button", { name: "Rename only the note" })).toBeVisible();
+    fits(el);
+    await shot("rename-only");
+  });
 });

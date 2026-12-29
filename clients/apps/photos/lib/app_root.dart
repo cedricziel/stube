@@ -63,6 +63,8 @@ import 'photos_backup_page.dart';
 import 'sign_out_import_hook.dart';
 import 'sign_out_ledger.dart';
 import 'signed_in_screen.dart';
+import 'texts/en.dart';
+import 'texts/photos_texts.dart';
 
 /// What Photos asks the server for when it signs in: its own callback and the scopes of
 /// the modules it shows.
@@ -72,10 +74,6 @@ const photosOAuthApp = OAuthApp(
 );
 
 /// What Photos says on a first launch.
-const photosWelcome = (
-  title: 'Stube Photos',
-  line: "Your family's photos, kept on your own server at home.",
-);
 
 /// What the app has once account storage is granted.
 class _Services {
@@ -1295,6 +1293,15 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   @visibleForTesting
   DiscoveryTrigger? get lastDiscoveryTrigger => _discoveryTrigger;
 
+  /// Kept, because an answer can come after this screen is gone.
+  PhotosTexts _says = const EnglishPhotosTexts();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _says = PhotosTexts.of(context);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -2066,12 +2073,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         }
       }
     } on Object {
-      _show(
-        turn,
-        _TryAgain(
-          "Stube Photos can't use this ${deviceWord()}'s storage. Try again.",
-        ),
-      );
+      _show(turn, _TryAgain(_says.noStorage));
       return;
     }
     final launch = _firstRestore;
@@ -2080,12 +2082,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     try {
       result = await services.sessions.restore(services.registry.servers);
     } on Object {
-      _show(
-        turn,
-        _TryAgain(
-          "Couldn't read your saved sign-in from this ${deviceWord()}. Try again.",
-        ),
-      );
+      _show(turn, _TryAgain(_says.signInUnreadable));
       return;
     }
     _retainNativeUploads(result);
@@ -2094,12 +2091,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       try {
         selection = await _usableSelection(services, result);
       } on SelectionUnavailable {
-        _show(
-          turn,
-          const _TryAgain(
-            "Couldn't read the saved account choice. Try again before opening an account.",
-          ),
-        );
+        _show(turn, _TryAgain(_says.choiceUnreadable));
         return;
       }
     } else {
@@ -2237,21 +2229,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           case AddServerProblem.notAStubeServer:
             // A proxy's 404 or a captive portal's page looks the same as a server that is gone,
             // so this is not said as if it were permanent.
-            return _TryAgain(
-              "$name didn't answer like a Stube server. If you're on a public "
-              'Wi-Fi or behind a proxy, sign in to the network and try again, '
-              'or use a different address.',
-              refresh: server,
-            );
+            return _TryAgain(_says.notStube(name), refresh: server);
           case AddServerProblem.signInConfigurationInvalid:
-            return _TryAgain(
-              "$name's sign-in setup didn't look right just now. Try again, "
-              'or use a different address.',
-              refresh: server,
-            );
+            return _TryAgain(_says.setupWrong(name), refresh: server);
           case AddServerProblem.httpsRequired:
             return _TryAgain(
-              "$name isn't secure, so the app won't use it.",
+              _says.insecure(name),
               refresh: server,
               canRetry: false,
             );
@@ -2287,22 +2270,16 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       barrierDismissible: false,
       builder: (context) => ServerSwitchDialog(
         proposal: proposal,
-        enteredLabel: 'Saved on this ${deviceWord()}:',
-        advertisedLabel: 'The server claims it is now at:',
-        keepLabel: 'Keep $old',
-        claim:
-            "$old says it's now at $moved. Only continue if you expect this.",
-        note:
-            'Your account on $old stays as it is. You would sign in again on '
-            '$moved.',
+        enteredLabel: _says.savedHere,
+        advertisedLabel: _says.claimsNow,
+        keepLabel: _says.keep(old),
+        claim: _says.moved(old, moved),
+        note: _says.accountStays(old, moved),
       ),
     );
     if (confirmed != true) {
       // Keeping the old address or going back is a choice, not a failure.
-      return _TryAgain(
-        'Kept $old. Try again to check it, or use a different address.',
-        refresh: server,
-      );
+      return _TryAgain(_says.kept(old), refresh: server);
     }
     if (!_isCurrent(turn)) {
       return _unchecked(server);
@@ -2317,10 +2294,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     try {
       switched = await registry.confirmSwitch(proposal);
     } on Object {
-      return _TryAgain(
-        "Couldn't switch $old to $moved right now. Try again.",
-        refresh: server,
-      );
+      return _TryAgain(_says.switchFailed(old, moved), refresh: server);
     }
     switch (switched) {
       case ServerAdded(server: final followed):
@@ -2335,33 +2309,21 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         }
         return _SignIn(
           followed,
-          'You chose to follow $old to $moved. Sign in to $moved.',
+          _says.followed(old, moved),
           const [],
           origin.toString(),
         );
       case ServerSwitchRequired():
-        return _TryAgain(
-          "Couldn't switch $old to $moved right now. Try again.",
-          refresh: server,
-        );
+        return _TryAgain(_says.switchFailed(old, moved), refresh: server);
       case AddServerRejected(:final problem):
         switch (problem) {
           case AddServerProblem.unreachable:
-            return _TryAgain(
-              "Couldn't reach $moved. Check your connection and try again.",
-              refresh: server,
-            );
+            return _TryAgain(_says.unreachable(moved), refresh: server);
           case AddServerProblem.notAStubeServer:
-            return _TryAgain(
-              "$moved didn't answer like a Stube server, so nothing changed. "
-              "If you're on a public Wi-Fi or behind a proxy, sign in to the "
-              'network and try again, or use a different address.',
-              refresh: server,
-            );
+            return _TryAgain(_says.movedNotStube(moved), refresh: server);
           case AddServerProblem.signInConfigurationInvalid:
             return _TryAgain(
-              "$moved's sign-in setup can't be used, so nothing changed. Use a "
-              'different address.',
+              _says.movedSetupWrong(moved),
               refresh: server,
               canRetry: false,
             );
@@ -2375,26 +2337,22 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   /// The server answered but this phone could not keep it: asking again can fix it, and so can
   /// another address.
-  static _TryAgain _notSaved(Uri name, Server server) => _TryAgain(
-    "Couldn't save $name on this ${deviceWord()}. Try again.",
-    refresh: server,
-  );
+  _TryAgain _notSaved(Uri name, Server server) =>
+      _TryAgain(_says.notSaved(name), refresh: server);
 
-  static _TryAgain _insecureClaim(Server server) => _TryAgain(
-    "${canonicalOrigin(server.origin)} pointed to an address that isn't "
-    'secure. Use a different address.',
+  _TryAgain _insecureClaim(Server server) => _TryAgain(
+    _says.insecureClaim(canonicalOrigin(server.origin)),
     refresh: server,
     canRetry: false,
   );
 
-  static _TryAgain _unchecked(Server server) => _TryAgain(
-    "Couldn't check ${canonicalOrigin(server.origin)} right now. Try again.",
+  _TryAgain _unchecked(Server server) => _TryAgain(
+    _says.unchecked(canonicalOrigin(server.origin)),
     refresh: server,
   );
 
-  static _TryAgain _unreachable(Server server) => _TryAgain(
-    "Couldn't reach ${canonicalOrigin(server.origin)}. "
-    'Check your connection and try again.',
+  _TryAgain _unreachable(Server server) => _TryAgain(
+    _says.unreachable(canonicalOrigin(server.origin)),
     refresh: server,
   );
 
@@ -2427,28 +2385,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
               session.record.accountKey != recovery.accountKey)
             session,
       ];
-      final open = _opens(
-        sessions,
-        (who, origin, email) =>
-            'Open $who${email == null ? '' : ' ($email)'} on $origin',
-      );
+      final open = _opens(sessions, _says.open);
       final target = _serverNamed(recovery.server, registry);
-      final notice =
-          signOutNotice ??
-          switch (recovery.status) {
-            SignOutRecoveryStatus.completed =>
-              'Signed out on this ${deviceWord()}. Choose an account to open or sign in again.',
-            SignOutRecoveryStatus.revocationUnconfirmed =>
-              'Signed out on this ${deviceWord()}, but Stube couldn’t confirm that the session has ended. Choose an account or sign in again.',
-            SignOutRecoveryStatus.revokedSecret =>
-              'Stube ended this session, but part of the saved sign-in couldn’t be removed from this ${deviceWord()}. Choose an account or sign in again.',
-            SignOutRecoveryStatus.record =>
-              'The session ended, but Stube Photos couldn’t finish removing the account from this ${deviceWord()}. Choose an account or sign in again.',
-            SignOutRecoveryStatus.cache => 'The session ended, but Stube Photos couldn’t finish removing the copies kept for viewing. Choose an account or sign in again.',
-            SignOutRecoveryStatus.pending ||
-            SignOutRecoveryStatus.interrupted => 'Sign-out may not have finished. Choose an account to open or sign in again.',
-            SignOutRecoveryStatus.secret => 'The account may still be signed in. Choose it to retry sign-out or choose another account.',
-          };
+      final notice = signOutNotice ?? _says.signOut(recovery.status);
       return target == null
           ? _Connect(notice, open, null, null, recovery.server)
           : _SignIn(target, notice, open);
@@ -2456,12 +2395,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final key = selection.account;
     if (key != null && selection.suppressedAccounts.contains(key)) {
       return _Connect(
-        'This account needs a new sign-in before it can be opened. Enter its server address or open another account.',
-        _opens(
-          result.sessions,
-          (who, origin, email) =>
-              'Open $who${email == null ? '' : ' ($email)'} on $origin',
-        ),
+        _says.accountNeedsSignIn,
+        _opens(result.sessions, _says.open),
       );
     }
     if (key != null) {
@@ -2477,31 +2412,20 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       final name = canonicalOrigin(target.origin);
       return _SignIn(
         target,
-        'You chose to follow this server.',
-        _opens(
-          [
-            for (final session in result.sessions)
-              if (canonicalOrigin(session.record.server) == name) session,
-          ],
-          (who, origin, email) =>
-              'Open $who${email == null ? '' : ' ($email)'} (already signed in on $origin)',
-        ),
+        _says.followsServer,
+        _opens([
+          for (final session in result.sessions)
+            if (canonicalOrigin(session.record.server) == name) session,
+        ], _says.openSignedIn),
         pending,
       );
     }
     if (key != null) {
-      final open = _opens(
-        result.sessions,
-        (who, origin, email) =>
-            'Open $who${email == null ? '' : ' ($email)'} on $origin',
-      );
+      final open = _opens(result.sessions, _says.open);
       for (final record in result.signedOut) {
         if (record.accountKey == key) {
-          return (_signInTo(
-                    _serverOf(record, registry),
-                    'You were signed out. Sign in again.',
-                  ) ??
-                  _Connect(_serverUnknown))
+          return (_signInTo(_serverOf(record, registry), _says.signedOut) ??
+                  _Connect(_says.serverUnknown))
               .withOpenable(open);
         }
       }
@@ -2533,47 +2457,27 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
     switch (result.storage) {
       case RestoreStorage.busy:
-        return const _TryAgain(
-          'Another task is using your saved accounts. Try again in a moment.',
-        );
+        return _TryAgain(_says.accountsBusy);
       case RestoreStorage.unreadable:
-        return _TryAgain(
-          "Couldn't read your saved accounts from this ${deviceWord()}. Try again.",
-        );
+        return _TryAgain(_says.accountsUnreadable);
       case RestoreStorage.ok:
         break;
     }
     return _firstOf(<_Page?>[
           for (final record in result.signedOut)
-            _signInTo(
-              _serverOf(record, registry),
-              'You were signed out. Sign in again.',
-            ),
+            _signInTo(_serverOf(record, registry), _says.signedOut),
           for (final entry in result.unavailable) _actionable(entry, registry),
         ]) ??
         _firstOf(<_Page?>[
           for (final entry in result.unavailable) _other(entry, registry),
-          for (final _ in result.signedOut) _Connect(_serverUnknown),
+          for (final _ in result.signedOut) _Connect(_says.serverUnknown),
         ]) ??
         (result.unreadableEntries > 0
-            ? _Connect(
-                "Some saved account data on this ${deviceWord()} couldn't be read.",
-              )
+            ? _Connect(_says.someAccountsUnreadable)
             : registry.servers.isEmpty && !_followsStored
             ? const _Connect.firstLaunch()
             : const _Connect());
   }
-
-  static String get _serverUnknown =>
-      "This account's server isn't saved on this ${deviceWord()}. "
-      'Enter its address to sign in again.';
-  static const _setupChanged =
-      "This server's sign-in setup is not the one you signed in to, so "
-      "the app won't use it. Check the address.";
-  static const _signInUnfinished =
-      "Your last sign-in didn't finish. Sign in again.";
-  static const _accountInUse =
-      'Another task is using your account. Try again in a moment.';
 
   static _Page? _firstOf(Iterable<_Page?> pages) {
     for (final page in pages) {
@@ -2588,16 +2492,16 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       server == null ? null : _SignIn(server, notice);
 
   /// The entries a tap fixes: sign in again, or try again.
-  static _Page? _actionable(UnavailableAccount entry, ServerRegistry registry) {
+  _Page? _actionable(UnavailableAccount entry, ServerRegistry registry) {
     final server = _serverOf(entry.record, registry);
     switch (entry.reason) {
       case UnavailableReason.pendingAdopt:
-        return _signInTo(server, _signInUnfinished);
+        return _signInTo(server, _says.signInUnfinished);
       case UnavailableReason.issuerMismatch:
       case UnavailableReason.endpointMismatch:
-        return _signInTo(server, _setupChanged);
+        return _signInTo(server, _says.setupChanged);
       case UnavailableReason.accountLocked:
-        return const _TryAgain(_accountInUse);
+        return _TryAgain(_says.accountInUse);
       case UnavailableReason.serverNotConfigured:
       case UnavailableReason.recordInvalid:
       case UnavailableReason.lockUnavailable:
@@ -2609,61 +2513,55 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
 
   /// Every reason, said plainly. A saved server that restore could not use is not "not saved":
   /// its sign-in setup could not be confirmed, and asking again may fix it.
-  static _Page _other(UnavailableAccount entry, ServerRegistry registry) {
+  _Page _other(UnavailableAccount entry, ServerRegistry registry) {
     final server = _serverOf(entry.record, registry);
     switch (entry.reason) {
       case UnavailableReason.serverNotConfigured:
-        return server == null ? _Connect(_serverUnknown) : _unchecked(server);
+        return server == null
+            ? _Connect(_says.serverUnknown)
+            : _unchecked(server);
       case UnavailableReason.recordInvalid:
-        return _Connect(
-          "A saved account on this ${deviceWord()} can't be used. "
-          'Enter your server address to sign in again.',
-        );
+        return _Connect(_says.accountUnusable);
       case UnavailableReason.issuerMismatch:
       case UnavailableReason.endpointMismatch:
-        return const _Connect(_setupChanged);
+        return _Connect(_says.setupChanged);
       case UnavailableReason.pendingAdopt:
-        return _Connect(
-          "Your last sign-in didn't finish, and its server isn't saved on "
-          'this ${deviceWord()}. Enter its address to sign in again.',
-        );
+        return _Connect(_says.signInUnfinishedServerUnknown);
       case UnavailableReason.accountLocked:
-        return const _TryAgain(_accountInUse);
+        return _TryAgain(_says.accountInUse);
       case UnavailableReason.lockUnavailable:
       case UnavailableReason.keystoreUnavailable:
-        return _TryAgain(
-          "Couldn't read your saved sign-in from this ${deviceWord()}. Try again.",
-        );
+        return _TryAgain(_says.signInUnreadable);
       case UnavailableReason.storageUnavailable:
-        return _TryAgain(
-          "Couldn't read your saved accounts from this ${deviceWord()}. Try again.",
-        );
+        return _TryAgain(_says.accountsUnreadable);
     }
   }
 
   /// Every session as an explicit choice, in the order given. [say] combines a sanitized local
   /// name and canonical server origin, adding email only when the shared label policy needs it.
   /// Choices whose labels still collide stay disabled instead of being distinguished by order.
-  static List<_Open> _opens(
+  List<_Open> _opens(
     List<AccountSession> sessions,
     String Function(String who, String origin, String? email) say,
   ) {
-    final labels = buildAccountLabels([
-      for (final session in sessions)
-        (
-          name: session.record.name,
-          email: session.record.email,
-          origin: canonicalOrigin(session.record.server).toString(),
-        ),
-    ], compose: say);
+    final labels = buildAccountLabels(
+      [
+        for (final session in sessions)
+          (
+            name: session.record.name,
+            email: session.record.email,
+            origin: canonicalOrigin(session.record.server).toString(),
+          ),
+      ],
+      unnamed: _says.unnamedAccount,
+      compose: say,
+    );
     return [
       for (var i = 0; i < sessions.length; i++)
         _Open(
           sessions[i],
           labels[i].label,
-          labels[i].ambiguous
-              ? 'This account looks like another saved account and cannot be distinguished.'
-              : null,
+          labels[i].ambiguous ? _says.accountLooksAlike : null,
         ),
     ];
   }
@@ -3120,10 +3018,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           canonicalOrigin(replacement.record.server);
 
   /// Signs [expected]'s account in again, over whatever shows; true once it is open on the new
-  /// sign-in. [title] heads the dialog and [mismatch] answers another account.
+  /// sign-in. [title] heads the dialog, the library's own when null, and [mismatch] answers another account.
   Future<bool> _reauthenticateLibrary(
     AccountSession expected, {
-    String title = 'Sign in again to view your library',
+    String? title,
     String? mismatch,
   }) async {
     final services = _services;
@@ -3165,63 +3063,66 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             return matches;
           }
 
-          return PopScope<Object?>(
-            canPop: true,
-            onPopInvokedWithResult: (didPop, _) {
-              if (didPop) routeDismissed = true;
-            },
-            child: Scaffold(
-              appBar: AppBar(
-                title: Text(title),
-                leading: IconButton(
-                  tooltip: 'Cancel sign-in',
-                  onPressed: routeIsCurrent()
-                      ? () {
-                          routeDismissed = true;
-                          Navigator.of(dialogContext).pop();
-                        }
-                      : null,
-                  icon: const Icon(Icons.close),
-                ),
-              ),
-              body: SafeArea(
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 480),
-                    child: SignInPanel(
-                      key: const ValueKey<String>('photos-library-reauth'),
-                      app: photosOAuthApp,
-                      server: expected.server,
-                      title:
-                          'Sign in to ${canonicalOrigin(expected.server.origin)}',
-                      sessions: services.sessions,
-                      browser: widget.browser,
-                      httpClient: widget.httpClient,
-                      flow: _flow,
-                      busy: _saving,
-                      canAdopt: canAdopt,
-                      mismatch: mismatch,
-                      isAttemptCurrent: routeIsCurrent,
-                      onCommitAccepted: () {
-                        if (!commitAccepted.isCompleted) {
-                          commitAccepted.complete();
-                        }
-                      },
-                      onSignedIn: (session) {
-                        if (!committedSession.isCompleted) {
-                          committedSession.complete(session);
-                        }
-                        if (!_isLibraryReplacement(expected, session)) {
-                          wrongAccount = true;
-                          if (routeIsCurrent()) {
+          return StubeTranslated(
+            child: PopScope<Object?>(
+              canPop: true,
+              onPopInvokedWithResult: (didPop, _) {
+                if (didPop) routeDismissed = true;
+              },
+              child: Scaffold(
+                appBar: AppBar(
+                  title: Text(title ?? _says.signInAgainForLibrary),
+                  leading: IconButton(
+                    tooltip: _says.cancelSignIn,
+                    onPressed: routeIsCurrent()
+                        ? () {
+                            routeDismissed = true;
                             Navigator.of(dialogContext).pop();
                           }
-                          return;
-                        }
-                        if (routeIsCurrent()) {
-                          Navigator.of(dialogContext).pop(session);
-                        }
-                      },
+                        : null,
+                    icon: const Icon(Icons.close),
+                  ),
+                ),
+                body: SafeArea(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 480),
+                      child: SignInPanel(
+                        key: const ValueKey<String>('photos-library-reauth'),
+                        app: photosOAuthApp,
+                        server: expected.server,
+                        title: StubeTexts.of(dialogContext).signInTo(
+                          '${canonicalOrigin(expected.server.origin)}',
+                        ),
+                        sessions: services.sessions,
+                        browser: widget.browser,
+                        httpClient: widget.httpClient,
+                        flow: _flow,
+                        busy: _saving,
+                        canAdopt: canAdopt,
+                        mismatch: mismatch,
+                        isAttemptCurrent: routeIsCurrent,
+                        onCommitAccepted: () {
+                          if (!commitAccepted.isCompleted) {
+                            commitAccepted.complete();
+                          }
+                        },
+                        onSignedIn: (session) {
+                          if (!committedSession.isCompleted) {
+                            committedSession.complete(session);
+                          }
+                          if (!_isLibraryReplacement(expected, session)) {
+                            wrongAccount = true;
+                            if (routeIsCurrent()) {
+                              Navigator.of(dialogContext).pop();
+                            }
+                            return;
+                          }
+                          if (routeIsCurrent()) {
+                            Navigator.of(dialogContext).pop(session);
+                          }
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -3696,10 +3597,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             backup: backup,
             onSignIn: () => _reauthenticateLibrary(
               session,
-              title: 'Sign in again to carry on backing up',
-              mismatch:
-                  'That was a different account. Sign in as '
-                  '${record.name} to carry on this ${deviceWord()}’s backup.',
+              title: _says.signInAgainForBackup,
+              mismatch: _says.otherAccountForBackup('${record.name}'),
             ),
             overdueNotice: OverdueBackupNotice(
               key: ObjectKey(session),
@@ -4031,8 +3930,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         saved?.resume();
         if (serverConfirmedRevocation) {
           recoveryStatus = SignOutRecoveryStatus.revokedSecret;
-          recoveryNotice =
-              'Stube ended this session, but Stube Photos couldn’t check or remove part of the saved sign-in on this ${deviceWord()}. Choose an account or sign in again.';
+          recoveryNotice = _says.signOutUnchecked;
         } else {
           final markerRestored = await rollbackAttempt();
           if (markerRestored && wasAuthenticatedThisRun) {
@@ -4053,8 +3951,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         if (leftover == SignOutLeftover.secret) {
           if (serverConfirmedRevocation) {
             recoveryStatus = SignOutRecoveryStatus.revokedSecret;
-            recoveryNotice =
-                'Stube ended this session, but part of the saved sign-in couldn’t be removed from this ${deviceWord()}. Choose an account or sign in again.';
+            recoveryNotice = _says.signOut(recoveryStatus);
           } else {
             saved?.resume();
             final markerRestored = await rollbackAttempt();
@@ -4077,23 +3974,14 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             SignOutLeftover.cache => SignOutRecoveryStatus.cache,
             SignOutLeftover.secret => SignOutRecoveryStatus.secret,
           };
-          recoveryNotice = switch (leftover) {
-            SignOutLeftover.revokedSecret =>
-              'Stube ended this session, but part of the saved sign-in couldn’t be removed from this ${deviceWord()}. Choose an account or sign in again.',
-            SignOutLeftover.record =>
-              'The session ended, but Stube Photos couldn’t finish removing the account from this ${deviceWord()}. Choose an account or sign in again.',
-            SignOutLeftover.cache => 'The session ended, but Stube Photos couldn’t finish removing the copies kept for viewing. Choose an account or sign in again.',
-            SignOutLeftover.secret => '',
-          };
+          recoveryNotice = _says.signOut(recoveryStatus);
         }
       } else if (outcome case AccountSignedOut(:final revoked)) {
         final revocationConfirmed = revoked || serverConfirmedRevocation;
         recoveryStatus = revocationConfirmed
             ? SignOutRecoveryStatus.completed
             : SignOutRecoveryStatus.revocationUnconfirmed;
-        recoveryNotice = revocationConfirmed
-            ? 'Signed out on this ${deviceWord()}. Choose an account to open or sign in again.'
-            : 'Signed out on this ${deviceWord()}, but Stube couldn’t confirm that the session has ended. Choose an account or sign in again.';
+        recoveryNotice = _says.signOut(recoveryStatus);
       }
       if (recoveryStatus != null) {
         var outcomeSaved = true;
@@ -4123,12 +4011,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           }
         }
         if (!outcomeSaved) {
-          recoveryNotice = 'Sign-out may not have finished. Choose an account to open or sign in again.';
+          recoveryNotice = _says.signOut(SignOutRecoveryStatus.interrupted);
         }
       }
     } on Object {
       recoveryStatus = SignOutRecoveryStatus.interrupted;
-      recoveryNotice = 'Sign-out may not have finished. Choose an account to open or sign in again.';
+      recoveryNotice = _says.signOut(SignOutRecoveryStatus.interrupted);
       try {
         await store.updateSignOutStatus(
           attempt,
@@ -4193,12 +4081,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       store.noteUnusable('selection_write_failed');
       _show(
         turn,
-        _SignIn(
-          page.server,
-          "Couldn't save your choice on this ${deviceWord()}. Try again.",
-          page.openable,
-          page.pending,
-        ),
+        _SignIn(page.server, _says.choiceNotSaved, page.openable, page.pending),
       );
       return;
     } finally {
@@ -4224,8 +4107,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       await store.dropPending();
     } on Object {
       store.noteUnusable('selection_write_failed');
-      return "Added $origin. This phone couldn't forget that you were moving "
-          'to $pending.';
+      return _says.addedStillMoving(origin, pending);
     }
     return null;
   }
@@ -4260,7 +4142,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   );
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _page is _SignedIn
+      // The pages of a signed-in person are in English until they are translated.
+      ? _screen(context)
+      : StubeTranslated(child: _screen(context));
+
+  Widget _screen(BuildContext context) {
     final open = _page.openable;
     final body = _body(context);
     if (open.isEmpty) {
@@ -4364,12 +4251,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _keepSchedule(page);
     _backUpAfterFirstFrame(page);
     return switch (page) {
-      _Opening() => const Scaffold(
-        body: StubeLoading(label: 'Opening Stube Photos'),
-      ),
+      _Opening() => Scaffold(body: StubeLoading(label: _says.opening)),
       _NotPrivate() => _Message(
-        message:
-            "Can't keep your account private on this ${deviceWord()} right now. Try again.",
+        message: _says.notPrivate,
         onRetry: () => _start(retryGrant: true),
       ),
       _TryAgain(:final message, :final refresh, :final canRetry) => _Message(
@@ -4382,7 +4266,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _Connect(:final notice, :final back, :final pending) =>
         ServerConnectScreen(
           registry: services!.registry,
-          welcome: page.firstLaunch ? photosWelcome : null,
+          welcome: page.firstLaunch
+              ? (title: 'Stube Photos', line: _says.welcome)
+              : null,
           openLink: widget.openInBrowser,
           signIn: (server, title, notice, useAnotherAddress) =>
               _panel(services, server, title, notice, useAnotherAddress),
@@ -4399,12 +4285,13 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           body: _panel(
             services!,
             page.server,
-            'Sign in to ${canonicalOrigin(page.server.origin)}',
+            StubeTexts.of(context)
+                .signInTo('${canonicalOrigin(page.server.origin)}'),
             page.notice,
             () => _useAnotherAddress(page),
             declineLabel: page.pending == null
                 ? null
-                : "Don't follow ${canonicalOrigin(page.server.origin)}",
+                : _says.dontFollow(canonicalOrigin(page.server.origin)),
             onDecline: page.pending == null ? null : () => _dontFollow(page),
           ),
         ),
@@ -4562,7 +4449,10 @@ class _Message extends StatelessWidget {
             FilledButton(
               onPressed: onRetry,
               style: touchTarget(),
-              child: const Text('Try again'),
+              child: Text(
+                PhotosTexts.of(context).tryAgain,
+                textAlign: TextAlign.center,
+              ),
             ),
           if (onUseAnotherAddress != null) ...<Widget>[
             if (onRetry != null) SizedBox(height: tokens.space2),
@@ -4570,13 +4460,19 @@ class _Message extends StatelessWidget {
               FilledButton(
                 onPressed: onUseAnotherAddress,
                 style: touchTarget(),
-                child: const Text('Use a different address'),
+                child: Text(
+                  PhotosTexts.of(context).useDifferentAddress,
+                  textAlign: TextAlign.center,
+                ),
               )
             else
               TextButton(
                 onPressed: onUseAnotherAddress,
                 style: touchTarget(),
-                child: const Text('Use a different address'),
+                child: Text(
+                  PhotosTexts.of(context).useDifferentAddress,
+                  textAlign: TextAlign.center,
+                ),
               ),
           ],
         ],

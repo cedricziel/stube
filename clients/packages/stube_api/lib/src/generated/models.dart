@@ -560,6 +560,7 @@ class AdminMount {
     required this.configuredHouseholds,
     required this.effectiveHouseholds,
     required this.id,
+    required this.overlapsServerFolders,
     required this.path,
     required this.readOnly,
     required this.stateAtStartup,
@@ -576,6 +577,7 @@ class AdminMount {
         .map((item) => item as String)
         .toList(),
     id: json['id'] as String,
+    overlapsServerFolders: json['overlaps_server_folders'] as bool,
     path: json['path'] as String,
     readOnly: json['read_only'] as bool,
     stateAtStartup: json['state_at_startup'] as String,
@@ -585,6 +587,7 @@ class AdminMount {
   final List<String> configuredHouseholds;
   final List<String> effectiveHouseholds;
   final String id;
+  final bool overlapsServerFolders;
   final String path;
   final bool readOnly;
   final String stateAtStartup;
@@ -593,6 +596,7 @@ class AdminMount {
     'configured_households': configuredHouseholds.map((item) => item).toList(),
     'effective_households': effectiveHouseholds.map((item) => item).toList(),
     'id': id,
+    'overlaps_server_folders': overlapsServerFolders,
     'path': path,
     'read_only': readOnly,
     'state_at_startup': stateAtStartup,
@@ -4054,6 +4058,7 @@ class FilesNode {
     this.modifiedBy,
     required this.name,
     required this.origin,
+    this.paperwork,
     this.parent,
     this.size,
     required this.space,
@@ -4075,6 +4080,9 @@ class FilesNode {
         : json['modified_by'] as String,
     name: json['name'] as String,
     origin: json['origin'] as String,
+    paperwork: json['paperwork'] == null
+        ? null
+        : Paperwork.fromJson(json['paperwork'] as Map<String, dynamic>),
     parent: json['parent'] == null ? null : json['parent'] as String,
     size: json['size'] == null ? null : json['size'] as int,
     space: json['space'] as String,
@@ -4093,6 +4101,7 @@ class FilesNode {
   final String? modifiedBy;
   final String name;
   final String origin;
+  final Paperwork? paperwork;
   final String? parent;
   final int? size;
   final String space;
@@ -4110,6 +4119,7 @@ class FilesNode {
     if (modifiedBy != null) 'modified_by': modifiedBy!,
     'name': name,
     'origin': origin,
+    if (paperwork != null) 'paperwork': paperwork!.toJson(),
     if (parent != null) 'parent': parent!,
     if (size != null) 'size': size!,
     'space': space,
@@ -4149,6 +4159,27 @@ class FilesNodesExist {
   };
 }
 
+class FilesNodesFound {
+  const FilesNodesFound({required this.items, required this.notFound});
+
+  factory FilesNodesFound.fromJson(Map<String, dynamic> json) =>
+      FilesNodesFound(
+        items: (json['items'] as List<dynamic>)
+            .map((item) => FilesNode.fromJson(item as Map<String, dynamic>))
+            .toList(),
+        notFound: (json['not_found'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+      );
+
+  final List<FilesNode> items;
+  final List<String> notFound;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'not_found': notFound.map((item) => item).toList(),
+  };
+}
+
 class FilesPatchNode {
   const FilesPatchNode({this.name, this.onConflict, this.parent});
 
@@ -4183,6 +4214,7 @@ class FilesPlacedChild {
     this.modifiedBy,
     required this.name,
     required this.origin,
+    this.paperwork,
     this.parent,
     this.size,
     required this.space,
@@ -4208,6 +4240,9 @@ class FilesPlacedChild {
         : json['modified_by'] as String,
     name: json['name'] as String,
     origin: json['origin'] as String,
+    paperwork: json['paperwork'] == null
+        ? null
+        : Paperwork.fromJson(json['paperwork'] as Map<String, dynamic>),
     parent: json['parent'] == null ? null : json['parent'] as String,
     size: json['size'] == null ? null : json['size'] as int,
     space: json['space'] as String,
@@ -4232,6 +4267,7 @@ class FilesPlacedChild {
   final String? modifiedBy;
   final String name;
   final String origin;
+  final Paperwork? paperwork;
   final String? parent;
   final int? size;
   final String space;
@@ -4251,6 +4287,7 @@ class FilesPlacedChild {
     if (modifiedBy != null) 'modified_by': modifiedBy!,
     'name': name,
     'origin': origin,
+    if (paperwork != null) 'paperwork': paperwork!.toJson(),
     if (parent != null) 'parent': parent!,
     if (size != null) 'size': size!,
     'space': space,
@@ -4874,6 +4911,74 @@ class IdentityProviders {
   final List<IdentityProvider> items;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// One change a server admin made.
+class InstanceAuditItem {
+  const InstanceAuditItem({
+    required this.accountId,
+    required this.action,
+    required this.details,
+    required this.id,
+    required this.module,
+    required this.objectId,
+    required this.occurredAt,
+  });
+
+  factory InstanceAuditItem.fromJson(Map<String, dynamic> json) =>
+      InstanceAuditItem(
+        accountId: json['account_id'] as String,
+        action: json['action'] as String,
+        details: (json['details'] as Map<String, dynamic>).map(
+          (key, item) => MapEntry(key, item as Object?),
+        ),
+        id: json['id'] as String,
+        module: json['module'] as String,
+        objectId: json['object_id'] as String,
+        occurredAt: json['occurred_at'] as String,
+      );
+
+  final String accountId;
+  final String action;
+  final Map<String, Object?> details;
+  final String id;
+  final String module;
+  final String objectId;
+  final String occurredAt;
+  Map<String, dynamic> toJson() => {
+    'account_id': accountId,
+    'action': action,
+    'details': details.map((key, item) => MapEntry(key, item)),
+    'id': id,
+    'module': module,
+    'object_id': objectId,
+    'occurred_at': occurredAt,
+  };
+}
+
+/// One page of the server's audit log, newest first.
+class InstanceAuditPage {
+  const InstanceAuditPage({required this.items, this.nextCursor});
+
+  factory InstanceAuditPage.fromJson(Map<String, dynamic> json) =>
+      InstanceAuditPage(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) =>
+                  InstanceAuditItem.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<InstanceAuditItem> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
   };
 }
 
@@ -5543,6 +5648,7 @@ class MimeRoute {
 /// One item of `GET /household/modules` (design D14).
 class ModuleItem {
   const ModuleItem({
+    this.contentReads,
     required this.enabled,
     required this.id,
     this.name,
@@ -5553,6 +5659,11 @@ class ModuleItem {
   });
 
   factory ModuleItem.fromJson(Map<String, dynamic> json) => ModuleItem(
+    contentReads: json['content_reads'] == null
+        ? null
+        : (json['content_reads'] as List<dynamic>)
+              .map((item) => item as String)
+              .toList(),
     enabled: json['enabled'] as bool,
     id: json['id'] as String,
     name: json['name'] == null ? null : json['name'] as String,
@@ -5572,6 +5683,7 @@ class ModuleItem {
     version: json['version'] as String,
   );
 
+  final List<String>? contentReads;
   final bool enabled;
   final String id;
   final String? name;
@@ -5580,6 +5692,8 @@ class ModuleItem {
   final Map<String, Object?>? surface;
   final String version;
   Map<String, dynamic> toJson() => {
+    if (contentReads != null)
+      'content_reads': contentReads!.map((item) => item).toList(),
     'enabled': enabled,
     'id': id,
     if (name != null) 'name': name!,
@@ -5690,6 +5804,7 @@ enum MountProblem {
   unreadable('unreadable'),
   empty('empty'),
   replaced('replaced'),
+  serverFolder('server_folder'),
   scanFailed('scan_failed');
 
   const MountProblem(this.wire);
@@ -8173,16 +8288,21 @@ class ReindexRun {
 
 /// The body of `POST /files/{id}/note-rename`.
 class RenameNote {
-  const RenameNote({this.dryRun, required this.name});
+  const RenameNote({this.changeLinks, this.dryRun, required this.name});
 
   factory RenameNote.fromJson(Map<String, dynamic> json) => RenameNote(
+    changeLinks: json['change_links'] == null
+        ? null
+        : json['change_links'] as bool,
     dryRun: json['dry_run'] == null ? null : json['dry_run'] as bool,
     name: json['name'] as String,
   );
 
+  final bool? changeLinks;
   final bool? dryRun;
   final String name;
   Map<String, dynamic> toJson() => {
+    if (changeLinks != null) 'change_links': changeLinks!,
     if (dryRun != null) 'dry_run': dryRun!,
     'name': name,
   };
@@ -8223,6 +8343,7 @@ class RenamedNote {
     required this.linksChecked,
     required this.name,
     required this.notChanged,
+    required this.tooManyLinks,
   });
 
   factory RenamedNote.fromJson(Map<String, dynamic> json) => RenamedNote(
@@ -8231,6 +8352,7 @@ class RenamedNote {
     linksChecked: json['links_checked'] as bool,
     name: json['name'] as String,
     notChanged: json['not_changed'] as int,
+    tooManyLinks: json['too_many_links'] as bool,
   );
 
   final int changed;
@@ -8238,12 +8360,14 @@ class RenamedNote {
   final bool linksChecked;
   final String name;
   final int notChanged;
+  final bool tooManyLinks;
   Map<String, dynamic> toJson() => {
     'changed': changed,
     'id': id,
     'links_checked': linksChecked,
     'name': name,
     'not_changed': notChanged,
+    'too_many_links': tooManyLinks,
   };
 }
 

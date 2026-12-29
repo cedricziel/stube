@@ -41,7 +41,7 @@ const json = (body: unknown) =>
   new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag: '"x"' } });
 
 /** Opens this route at this width: `tiles` photos in one month and two pages of albums. */
-async function openAt(width: number, route = "/", tiles = 60) {
+async function openAt(width: number, route = "/", tiles = 60, news = 0) {
   await page.viewport(width, 844);
   const element = document.createElement("div");
   document.body.append(element);
@@ -51,7 +51,15 @@ async function openAt(width: number, route = "/", tiles = 60) {
     const url = new URL(path, location.origin);
     // The switch's number reads the shared list beside every visit; these tests are about the own one.
     // The sidebar's reads, in the largest pages, are not the ones counted here.
-    if (url.searchParams.has("limit")) return Promise.resolve(new Response('{"items":[],"next_cursor":null}'));
+    if (url.searchParams.has("limit")) {
+      const items = news && url.searchParams.get("filter") !== "shared" ? [{ ...album(1), new_count: news }] : [];
+      return Promise.resolve(json({ items, next_cursor: null }));
+    }
+    // Upload shows to a member with a home space.
+    if (url.pathname === "/api/files/v1/spaces")
+      return Promise.resolve(json({ items: [{ id: "s1", kind: "home", root: "stube:files:folder:f1" }] }));
+    if (url.pathname === "/api/v1/me/households")
+      return Promise.resolve(json({ items: [{ id: "h1", current: true }] }));
     if (url.searchParams.get("filter") === "shared") return Promise.resolve(json({ items: [], next_cursor: null }));
     requests.push(url.pathname);
     if (url.pathname === "/api/photos/v1/timeline/buckets")
@@ -89,7 +97,34 @@ const grid = (): HTMLElement => {
 const albumRequests = (requests: string[]) => requests.filter((path) => path === "/api/photos/v1/albums");
 
 describe("Photos tabs at phone width", () => {
-  it("bottom_tabs_at_390px", async () => {
+  /** The two tabs and the buttons beside them: all on the screen, none over another. */
+  const controls = () => [
+    ...navEl().querySelectorAll<HTMLElement>("button"),
+    ...[...document.querySelectorAll<HTMLElement>("button")].filter(
+      (b) => ["Select", "Upload", "New album"].includes(b.textContent.trim()) && b.checkVisibility(),
+    ),
+  ];
+  function expectWhole(width: number) {
+    const boxes = controls().map((b) => b.getBoundingClientRect());
+    for (const [index, box] of boxes.entries()) {
+      expect(box.left).toBeGreaterThanOrEqual(0);
+      expect(box.right).toBeLessThanOrEqual(width);
+      for (const other of boxes.slice(index + 1))
+        expect(
+          other.left >= box.right - 0.5 ||
+            other.right <= box.left + 0.5 ||
+            other.top >= box.bottom - 0.5 ||
+            other.bottom <= box.top + 0.5,
+        ).toBe(true);
+    }
+  }
+  const heading = () => {
+    const shown = [...document.querySelectorAll<HTMLElement>("h1")].filter((h) => h.checkVisibility());
+    if (shown.length !== 1 || !shown[0]) throw new Error("expected one heading");
+    return shown[0];
+  };
+
+  it("the_tabs_take_the_titles_place_at_390px", async () => {
     const { element } = await openAt(390);
     await waitFor(() => {
       expect(options().length).toBeGreaterThan(0);
@@ -97,37 +132,99 @@ describe("Photos tabs at phone width", () => {
     const host = element.getBoundingClientRect();
 
     const nav = navEl().getBoundingClientRect();
-    expect(nav.bottom).toBeCloseTo(host.bottom, 0);
-    expect(nav.top).toBeGreaterThan(host.top + host.height / 2);
+    expect(nav.bottom).toBeLessThan(options()[0]?.getBoundingClientRect().top ?? 0);
+    expect(nav.top - host.top).toBeLessThan(16);
     expect(navButton("Timeline")?.getAttribute("aria-current")).toBe("page");
     for (const button of navEl().querySelectorAll("button")) {
       expect(button.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
     }
-
-    await page.viewport(1280, 844);
-    await waitFor(() => {
-      expect(navEl().getBoundingClientRect().top).toBeLessThan(host.top + 100);
-    });
+    // The heading still names the view to a screen reader, and takes no room.
+    expect(heading().textContent).toBe("Timeline");
+    expect(heading().getBoundingClientRect().width).toBeLessThanOrEqual(1);
+    expectWhole(390);
+    // Nothing of Photos' own lies under the content.
+    expect(grid().getBoundingClientRect().bottom).toBeCloseTo(host.bottom, 0);
   });
 
-  it("tabs_do_not_cover_scrubber_or_last_row", async () => {
+  it("the_first_tab_keeps_its_name_in_favourites", async () => {
+    await openAt(390, "/?view=favourites");
+    await waitFor(() => {
+      expect(options().length).toBeGreaterThan(0);
+    });
+
+    expect(navButton("Timeline")?.getAttribute("aria-current")).toBe("page");
+    expect(heading().textContent).toBe("Favourites");
+  });
+
+  for (const route of ["/", "/albums"]) {
+    it(`the_tabs_and_buttons_are_whole_at_320px_on_${route === "/" ? "the_timeline" : "albums"}`, async () => {
+      await openAt(320, route);
+      await waitFor(() => {
+        expect(route === "/" ? options().length : document.body.textContent.indexOf("Album 2")).toBeGreaterThan(0);
+      });
+
+      expectWhole(320);
+      // What does not fit beside the tabs moves down together.
+      const tops = controls()
+        .filter((b) => !b.closest("nav") && b.textContent.trim() !== "")
+        .filter((b) => ["Select", "Upload"].includes(b.textContent.trim()))
+        .map((b) => Math.round(b.getBoundingClientRect().top));
+      expect(new Set(tops).size).toBeLessThanOrEqual(1);
+    });
+  }
+
+  for (const route of ["/", "/albums"]) {
+    it(`a_count_of_new_albums_keeps_one_title_line_at_390px_on_${route === "/" ? "the_timeline" : "albums"}`, async () => {
+      await openAt(390, route, 60, 120);
+      await waitFor(() => {
+        expect(document.querySelector('nav[aria-label="Photos sections"] .new')).not.toBeNull();
+        expect(route === "/" ? options().length : document.body.textContent.indexOf("Album 2")).toBeGreaterThan(0);
+      });
+      const tabs = navEl().getBoundingClientRect();
+      const wanted = route === "/" ? ["Select", "Upload"] : ["New album"];
+      const beside = () =>
+        controls().filter((b) => wanted.includes(b.textContent.trim()));
+      await waitFor(() => {
+        expect(beside().map((b) => b.textContent.trim())).toEqual(wanted);
+      });
+
+      for (const button of beside()) {
+        const box = button.getBoundingClientRect();
+        const offset = Math.abs((box.top + box.bottom) / 2 - (tabs.top + tabs.bottom) / 2);
+        expect(offset).toBeLessThanOrEqual(2);
+        expect(box.left).toBeGreaterThanOrEqual(tabs.right);
+      }
+      expectWhole(390);
+    });
+  }
+
+  it("an_opened_album_has_no_tabs", async () => {
+    await openAt(390, `/albums/${album(1).id.split(":").at(-1) ?? ""}`);
+    await waitFor(() => {
+      expect(document.querySelector("[data-albums-heading], .head, h1")).not.toBeNull();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect(sections()).toHaveLength(0);
+  });
+
+  it("the_focus_stays_on_the_tab_that_was_chosen", async () => {
     await openAt(390);
     await waitFor(() => {
       expect(options().length).toBeGreaterThan(0);
     });
-    const top = navEl().getBoundingClientRect().top;
-    const slider = document.querySelector<HTMLElement>('.rail input[type="range"]');
-    expect(slider).not.toBeNull();
-    expect(slider?.getBoundingClientRect().bottom).toBeLessThanOrEqual(top + 0.5);
-    expect(grid().getBoundingClientRect().bottom).toBeLessThanOrEqual(top + 0.5);
 
-    grid().scrollTop = grid().scrollHeight;
+    navButton("Albums")?.focus();
+    await userEvent.keyboard("{Enter}");
     await waitFor(() => {
-      expect(options().at(-1)?.getAttribute("aria-label")).toContain("10:01");
+      expect(document.activeElement).toBe(navButton("Albums"));
     });
-    const last = options().at(-1)?.getBoundingClientRect();
-    expect(last?.bottom).toBeLessThanOrEqual(top + 0.5);
-    expect(last?.top).toBeGreaterThanOrEqual(grid().getBoundingClientRect().top);
+    expect(navButton("Albums")?.getAttribute("aria-current")).toBe("page");
+    navButton("Timeline")?.focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(navButton("Timeline"));
+    });
   });
 
   it("switching_tabs_keeps_timeline_position", async () => {
@@ -156,7 +253,7 @@ describe("Photos tabs at phone width", () => {
   });
 
   it("resize_across_compact_keeps_albums", async () => {
-    const { element, requests } = await openAt(1280, "/albums");
+    const { requests } = await openAt(1280, "/albums");
     await waitFor(() => {
       expect(document.body.textContent).toContain("Album 2");
     });
@@ -165,14 +262,14 @@ describe("Photos tabs at phone width", () => {
       expect(document.body.textContent).toContain("Album 4");
     });
     expect(albumRequests(requests)).toHaveLength(2);
-    const host = element.getBoundingClientRect();
-    const atTop = () => navEl().getBoundingClientRect().top < host.top + 100;
+    // The sidebar on a wide window, the two tabs on a phone.
+    const narrow = () => navEl().querySelectorAll("button").length === 2;
 
     // Focus on the navigation moves to the same item in the other variant.
     navButton("All albums")?.focus();
     await page.viewport(390, 844);
     await waitFor(() => {
-      expect(atTop()).toBe(false);
+      expect(narrow()).toBe(true);
     });
     await waitFor(() => {
       expect(document.activeElement).toBe(navButton("Albums"));
@@ -187,7 +284,7 @@ describe("Photos tabs at phone width", () => {
     heading?.focus();
     await page.viewport(1280, 844);
     await waitFor(() => {
-      expect(atTop()).toBe(true);
+      expect(narrow()).toBe(false);
     });
     expect(document.activeElement).toBe(heading);
     expect(navButton("All albums")?.getAttribute("aria-current")).toBe("page");
