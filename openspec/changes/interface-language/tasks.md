@@ -35,7 +35,7 @@ desktop has it. A person finds their way around the desktop in German.
 
 - [x] 3.1 Start with a failing case for `no-literal-text` in `web/tools/lint`. Add the rule and turn it on for each package as its texts move into a catalogue. The desktop is the first.
 - [x] 3.1a Start with "speaks the language its window provides". Give the texts of `@stube/ui` a catalogue in English and German, used by a window that provides it. The sharing panel follows with Files (group 6), and the list and grid with the first app that shows them.
-- [ ] 3.2 Start with "opens the launcher in German" and "names the state of the connection in German". Translate the shell, provide the texts of `@stube/ui` in it, and load German on demand. "Shows the translated name of a module" belongs here: the desktop picks a German name once its own texts are German.
+- [x] 3.2 Start with "opens the launcher in German". Translate the shell, provide the texts of `@stube/ui` in it, and load German on demand. "Shows the translated name of a module" belongs here: the desktop picks a German name once its own texts are German.
 - [x] 3.3 Start with `translated_name_is_published`. Add the names to `NavEntry` and its TypeScript type, and German names to each module. The Dart type follows in 4.1, where the apps can use it. Update the `stube-module` skill.
 - [ ] 3.4 Start with "shows a known and an unknown problem in German". Translate Settings, Search and Admin.
 

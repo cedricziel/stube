@@ -9,7 +9,13 @@
   import ToastRegion from "./context/ToastRegion.svelte";
   import Desktop from "./desktop/Desktop.svelte";
   import EmptyDesktop from "./desktop/EmptyDesktop.svelte";
-  import { Button, EmptyState, IconButton } from "@stube/ui";
+  import {
+    Button,
+    EmptyState,
+    IconButton,
+    provideUiTexts,
+    type UiTexts,
+  } from "@stube/ui";
   import AccountMenu from "./dock/AccountMenu.svelte";
   import BottomBar from "./dock/BottomBar.svelte";
   import BackupNotice from "./notice/BackupNotice.svelte";
@@ -38,6 +44,7 @@
     shell,
     desktop,
     loaderOptions,
+    uiTexts,
     apple,
   }: {
     booted: Booted;
@@ -45,9 +52,13 @@
     /** The restored desktop state, for the dock. */
     desktop: DesktopState;
     loaderOptions: LoaderOptions;
+    /** The texts of the shared components, in the desktop's language. */
+    uiTexts: UiTexts;
     /** Whether `Mod` is ⌘ rather than Ctrl. */
     apple: boolean;
   } = $props();
+
+  provideUiTexts(untrack(() => uiTexts));
 
   const pinned = $derived(desktop.dock.pinned);
   /** The dock position chosen in Settings; compact mode always uses the bottom bar. */
@@ -206,6 +217,7 @@
       enabled={booted.manifest.features.notifications}
       api={shell.api}
       objects={shell.objects}
+      locale={shell.locale}
     />
     <AccountMenu
       account={shell.account}

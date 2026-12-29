@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import GithubSlugger from "github-slugger";
 import { Marked } from "marked";
 import { parse } from "yaml";
+import { check } from "./compatibility.mjs";
 import { groups } from "./guides.mjs";
 
 const site = dirname(fileURLToPath(import.meta.url));
@@ -77,6 +78,7 @@ function resolve(guide, attribute, url) {
     errors.push(`docs/${guide.src}: missing ${url}`);
     return url;
   }
+  if (target === "docs/compatibility.md") return "../../compatibility/";
   if (attribute === "src") {
     const image = target.replace(/^docs\//, "docs/media/");
     copy(target, image);
@@ -113,6 +115,7 @@ const page = ({ title, summary, up, body }) => `<!doctype html>
 </html>
 `;
 
+check();
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out);
 for (const file of ["index.html", "style.css"]) copy(`website/${file}`, file);
@@ -123,6 +126,25 @@ for (const file of readdirSync(join(root, "web/packages/tokens/fonts"))) {
 copy("docs/design/stube-mark-candidate.svg", "images/stube.svg");
 copy("docs/calendar/month.png", "images/calendar.png");
 copy("docs/contacts/contact.png", "images/contacts.png");
+
+copy("website/filter.js", "compatibility/filter.js");
+const matrix = load("docs/compatibility.md");
+const controls = `<div id="filters" hidden>
+  <label>Search <input type="search" placeholder="App or protocol" /></label>
+  <label>Status <select><option value="">All statuses</option></select></label>
+  <button type="button">Clear</button>
+  <span role="status"></span>
+</div>`;
+const [intro, ...sections] = marked.parser(matrix.tokens)
+  .replace('href="roadmap.md"', 'href="../docs/roadmap/"')
+  .split(/(?=<h2 )/);
+const content = intro + controls + sections.map(html => `<section>${html}</section>`).join("");
+write("compatibility/index.html", page({
+  title: "Compatibility",
+  summary: "Check client tests and protocol support before moving your data to Stube.",
+  up: "../",
+  body: `<main id="main" class="wrap guides prose matrix">${content}</main><script src="filter.js"></script>`,
+}));
 
 const list = (up, current) =>
   groups
@@ -165,7 +187,7 @@ for (const guide of guides) {
 }
 
 // Every local link in the finished site must lead somewhere.
-const pages = ["index.html", "docs/index.html", ...guides.map((g) => `docs/${g.slug}/index.html`)];
+const pages = ["index.html", "compatibility/index.html", "docs/index.html", ...guides.map((g) => `docs/${g.slug}/index.html`)];
 const built = Object.fromEntries(pages.map((path) => [path, readFileSync(join(out, path), "utf8")]));
 for (const [path, html] of Object.entries(built)) {
   for (const [, url] of html.matchAll(/<[^>]*?\b(?:href|src)="([^"]*)"/g)) {
@@ -182,4 +204,4 @@ if (errors.length) {
   console.error([...new Set(errors)].join("\n"));
   process.exit(1);
 }
-console.log(`Built the homepage and ${guides.length} guides in website/_site`);
+console.log(`Built the homepage, compatibility matrix and ${guides.length} guides in website/_site`);

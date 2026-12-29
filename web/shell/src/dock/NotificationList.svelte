@@ -18,6 +18,7 @@
     stalled,
     unopened,
     client,
+    locale,
     onopen,
     onread,
     ondismiss,
@@ -30,6 +31,8 @@
     stalled: boolean;
     unopened: boolean;
     client: NotificationClient;
+    /** How times are written; the browser's way without it. */
+    locale?: string | undefined;
     onopen: (notice: Notice) => Promise<boolean>;
     onread: () => Promise<boolean>;
     ondismiss: (id: string) => Promise<boolean>;
@@ -111,12 +114,14 @@
 
   const name = (notice: Notice): string =>
     notice.subject?.title ?? notice.title;
-  const when = new Intl.DateTimeFormat(undefined, {
-    day: "numeric",
-    month: "short",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  const when = $derived(
+    new Intl.DateTimeFormat(locale, {
+      day: "numeric",
+      month: "short",
+      hour: "numeric",
+      minute: "2-digit",
+    }),
+  );
 </script>
 
 <div class="panel" bind:this={list} tabindex="-1">

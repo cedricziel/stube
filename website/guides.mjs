@@ -6,6 +6,7 @@ export const groups = [
   {
     title: "Get started",
     guides: [
+      "roadmap.md",
       "invite-someone.md",
       "join-a-household.md",
       "app-permissions.md",

@@ -3,7 +3,7 @@
  * before module code, also from inside a module's shadow root, and ignores shortcuts while a text
  * field has focus, except `Mod+K` and `Escape`.
  */
-import type { Texts } from "../texts/index.ts";
+import { type Texts, texts } from "../texts/index.ts";
 import type { ManifestModule } from "../boot/types.ts";
 import type { Windows } from "../context/windows.ts";
 import * as wm from "../wm/index.ts";
@@ -62,8 +62,11 @@ export const SHORTCUTS: readonly Shortcut[] = [
 
 /** A shortcut's keys with this platform's names, such as `⌘K` or `Ctrl+K`. */
 export function keyLabel(keys: string, apple: boolean): string {
-  if (!apple) return keys.replace("Mod", "Ctrl");
-  return keys
+  const names = texts().keys;
+  const named = keys.replace("Space", names.space);
+  if (!apple)
+    return named.replace("Mod", names.ctrl).replace("Shift", names.shift);
+  return named
     .replaceAll("Mod+", "⌘")
     .replaceAll("Alt+", "⌥")
     .replaceAll("Shift+", "⇧");
