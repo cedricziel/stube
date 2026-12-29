@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Icon, ProgressBar, StatGrid } from "@stube/ui";
-  import { call } from "../api.ts";
+  import { apiClient } from "../api.ts";
   import { bytes } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import { householdStats, type StorageUsage } from "../storage.ts";
@@ -16,7 +16,7 @@
   /** What the server still admits: used and reserved bytes count alike. */
   function space({ account }: StorageUsage) {
     const { used_bytes, reserved_bytes, limit_bytes } = account;
-    if (limit_bytes === null) return null;
+    if (typeof limit_bytes !== "number") return null;
     const taken = used_bytes + reserved_bytes;
     return {
       limit: limit_bytes,
@@ -28,12 +28,9 @@
   }
 
   async function load(): Promise<StorageUsage> {
-    const { data } = await call<StorageUsage>(
-      ctx.api,
-      "GET",
-      "/storage/usage",
-      { signal: ctx.signal },
-    );
+    const { data } = await apiClient(ctx.api).GET("/api/v1/storage/usage", {
+      signal: ctx.signal,
+    });
     return data;
   }
 </script>

@@ -1,31 +1,38 @@
 import Foundation
+import StubeAPI
 
 enum MediaError: Error { case invalid, denied, unavailable }
 
-struct Page: Decodable {
+struct Page {
     let items: [Entry]
     let nextCursor: String?
-    enum CodingKeys: String, CodingKey {
-        case items
-        case nextCursor = "next_cursor"
-    }
 }
 
-struct Entry: Decodable, Identifiable {
-    struct Artist: Decodable { let name: String }
+struct Entry: Identifiable {
     let id: String
-    let title, cover, kind, takenLocal: String?
-    enum CodingKeys: String, CodingKey {
-        case id, title, cover, kind, artists
-        case takenLocal = "taken_local"
-    }
-    let artists: [Artist]?
+    var title, cover, kind, takenLocal: String?
+    var artists: [String] = []
 }
 
-enum Route: Hashable {
+extension Entry {
+    init(_ album: PhotosAlbumSummary) {
+        self.init(id: album.id, title: album.title, cover: album.cover)
+    }
+    init(_ asset: PhotosTimelineBucketItem) {
+        self.init(id: asset.id, kind: asset.kind, takenLocal: asset.takenLocal)
+    }
+    init(_ track: TrackSummary) {
+        self.init(id: track.id, title: track.title, artists: track.artists.map(\.name))
+    }
+}
+
+enum Listing: Hashable {
     case albums
     case contents(String)
     case tracks
+}
+
+enum Route: Hashable {
     case preview(String)
     case thumb(String)
     case video(String)
@@ -44,59 +51,63 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 final class Media: Sendable {
-    private let origin: URL
-    private let token: String
+    private let client: StubeClient
     private let session: URLSession
 
     init(server: String, token: String, config: URLSessionConfiguration = .ephemeral) throws {
-        guard let url = URL(string: server, encodingInvalidCharacters: false),
-            url.scheme == "https", url.host?.isEmpty == false,
-            url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
-            ["", "/"].contains(url.path), token.hasPrefix("stube_pat_"),
-            !token.contains(where: { $0.isWhitespace || $0.isNewline })
+        guard token.hasPrefix("stube_pat_"), !token.contains(where: { $0.isWhitespace || $0.isNewline })
         else { throw MediaError.invalid }
-        origin = url
-        self.token = token
         config.urlCache = nil
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
-        session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        do {
+            client = try StubeClient(origin: server, token: token, session: session)
+        } catch {
+            session.invalidateAndCancel()
+            throw MediaError.invalid
+        }
+        self.session = session
     }
 
     func close() { session.invalidateAndCancel() }
 
-    func request(_ route: Route, cursor: String? = nil) throws -> URLRequest {
-        func local(_ id: String, _ prefix: String) throws -> String {
-            let suffix = String(id.dropFirst(prefix.count))
-            guard id.hasPrefix(prefix), UUID(uuidString: suffix) != nil else { throw MediaError.invalid }
-            return suffix
+    /// The UUID of a full ID: Photos paths take it alone, Music's the full ID.
+    private func local(_ id: String, _ prefix: String) throws -> String {
+        let suffix = String(id.dropFirst(prefix.count))
+        guard id.hasPrefix(prefix), UUID(uuidString: suffix) != nil else { throw MediaError.invalid }
+        return suffix
+    }
+
+    func page(_ listing: Listing, cursor: String? = nil) async throws -> Page {
+        do {
+            switch listing {
+            case .albums:
+                let page = try await client.listAlbums(filter: "all", cursor: cursor)
+                return Page(items: page.items.map(Entry.init), nextCursor: page.nextCursor)
+            case .contents(let id):
+                let page = try await client.listAlbumAssets(id: local(id, "stube:photos:album:"), cursor: cursor)
+                return Page(items: page.items.map(Entry.init), nextCursor: page.nextCursor)
+            case .tracks:
+                let page = try await client.listTracks(cursor: cursor, sort: "title")
+                return Page(items: page.items.map(Entry.init), nextCursor: page.nextCursor)
+            }
+        } catch let refusal as StubeResponseError {
+            try Self.validate(refusal.status, ranged: false)
+            throw MediaError.unavailable
         }
-        let path: String
-        var query: [URLQueryItem] = []
+    }
+
+    func request(_ route: Route) throws -> URLRequest {
+        func asset(_ id: String) throws -> String { try local(id, "stube:photos:asset:") }
         switch route {
-        case .albums:
-            path = "photos/v1/albums"
-            query.append(.init(name: "filter", value: "all"))
-        case .contents(let id):
-            path = try "photos/v1/albums/\(local(id, "stube:photos:album:"))/assets"
-        case .tracks:
-            path = "music/v1/tracks"
-            query.append(.init(name: "sort", value: "title"))
+        case .preview(let id): return try client.getAssetThumbnailRequest(id: asset(id), variant: "preview")
+        case .thumb(let id): return try client.getAssetThumbnailRequest(id: asset(id), variant: "thumb")
+        case .video(let id): return try client.getAssetOriginalRequest(id: asset(id))
         case .track(let id):
             _ = try local(id, "stube:music:track:")
-            path = "music/v1/tracks/\(id)/stream"
-        case .thumb(let id), .preview(let id), .video(let id):
-            let asset = try local(id, "stube:photos:asset:")
-            let variant =
-                route == .video(id) ? "original" : route == .thumb(id) ? "thumbnail/thumb" : "thumbnail/preview"
-            path = "photos/v1/assets/\(asset)/\(variant)"
+            return try client.streamTrackRequest(id: id)
         }
-        if let cursor { query.append(.init(name: "cursor", value: cursor)) }
-        var url = origin.appending(path: "api/\(path)")
-        if !query.isEmpty { url.append(queryItems: query) }
-        var request = URLRequest(url: url)
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        return request
     }
 
     static func validate(_ status: Int, ranged: Bool) throws {
@@ -113,10 +124,8 @@ final class Media: Sendable {
         return size
     }
 
-    func read(_ route: Route, cursor: String? = nil, range: Range<Int64>? = nil) async throws -> (
-        Data, HTTPURLResponse
-    ) {
-        var request = try request(route, cursor: cursor)
+    func read(_ route: Route, range: Range<Int64>? = nil) async throws -> (Data, HTTPURLResponse) {
+        var request = try request(route)
         if let range {
             request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
         }

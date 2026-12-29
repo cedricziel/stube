@@ -64,9 +64,16 @@ void main() {
     Future<BackupSummary?> Function()? summary,
     bool Function()? running,
     Listenable? changes,
+    ValueNotifier<StubeLanguage>? language,
   }) async {
+    final says = language ?? ValueNotifier(StubeLanguage.english);
     await tester.pumpWidget(
       MaterialApp(
+        builder: (_, navigator) => ValueListenableBuilder(
+          valueListenable: says,
+          builder: (_, language, _) =>
+              StubeLanguageScope(language: language, child: navigator!),
+        ),
         theme: StubeTheme.light(),
         home: SignedInScreen(
           session: active,
@@ -124,6 +131,9 @@ void main() {
         (
           accountKey: 'other',
           label: 'Alex on https://other.example.org',
+          name: 'Alex',
+          email: null,
+          address: 'https://other.example.org',
           explanation: null,
           onSelected: () => switched++,
         ),
@@ -262,5 +272,72 @@ void main() {
     );
 
     expect(find.text('What is backed up, and when'), findsOne);
+  });
+
+  testWidgets('a_language_arriving_while_the_page_is_open_changes_its_words', (
+    tester,
+  ) async {
+    final language = ValueNotifier(StubeLanguage.english);
+    await open(
+      tester,
+      session(),
+      onBackup: (_) {},
+      language: language,
+      choices: [
+        (
+          accountKey: 'other',
+          label: 'Alex on https://other.example.org',
+          name: 'Alex',
+          email: null,
+          address: 'https://other.example.org',
+          explanation: null,
+          onSelected: () {},
+        ),
+      ],
+    );
+
+    language.value = StubeLanguage.german;
+    await tester.pumpAndSettle();
+
+    for (final words in [
+      'Einstellungen',
+      'Sicherung',
+      'Fotosicherung',
+      '12 noch zu sichern',
+      'Konto',
+      'Zu Alex wechseln',
+      'Info',
+      'Lizenzen',
+      'Open-Source-Software und Schriften',
+      'Abmelden',
+    ]) {
+      expect(
+        find.descendant(of: page, matching: find.text(words)),
+        findsOne,
+        reason: words,
+      );
+    }
+    for (final english in ['Settings', 'About', 'Licences', 'Sign out']) {
+      expect(find.text(english), findsNothing, reason: english);
+    }
+  });
+
+  testWidgets('it_fits_a_narrow_phone_at_twice_the_text_size_in_german', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    await open(
+      tester,
+      session(),
+      onBackup: (_) {},
+      language: ValueNotifier(StubeLanguage.germanFormal),
+    );
+
+    expect(tester.takeException(), isNull);
   });
 }

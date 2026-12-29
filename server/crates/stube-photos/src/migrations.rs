@@ -2,8 +2,8 @@
 
 use stube_sdk::Migration;
 
-/// The migrations of schema `m_photos`. Photo-intelligence appends its own after these
-/// through the `PhotoIntelligence` hook (design D13).
+/// The migrations of schema `m_photos`. The tables of photo intelligence belong
+/// here too, with the next free numbers (design SA-11).
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,

@@ -1,10 +1,9 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Dialog, TextField } from "@stube/ui";
-  import { asProblem, call, explain, RetryKey } from "../api.ts";
+  import { apiClient, asProblem, explain, RetryKey } from "../api.ts";
   import Export from "../Export.svelte";
   import Loaded from "../Loaded.svelte";
-  import type { Me } from "./api.ts";
   import { texts } from "../texts/index.ts";
 
   const t = texts();
@@ -20,7 +19,7 @@
   const deletion = new RetryKey();
 
   async function load(): Promise<void> {
-    const { data } = await call<Me>(ctx.api, "GET", "/me", {
+    const { data } = await apiClient(ctx.api).GET("/api/v1/me", {
       signal: ctx.signal,
     });
     username = data.username;
@@ -31,8 +30,8 @@
     busy = true;
     refusal = null;
     try {
-      await call(ctx.api, "DELETE", "/me", {
-        idempotencyKey: deletion.for(null),
+      await apiClient(ctx.api).DELETE("/api/v1/me", {
+        params: { header: { "Idempotency-Key": deletion.for(null) } },
         signal: ctx.signal,
       });
       deletion.settle();

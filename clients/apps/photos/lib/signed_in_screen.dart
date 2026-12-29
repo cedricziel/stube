@@ -11,11 +11,15 @@ import 'backup_pill.dart' show BackupSummary, WaitingToBackUp;
 import 'photos_library_navigation.dart';
 import 'photos_settings_page.dart';
 import 'photos_sign_out.dart';
+import 'texts/photos_texts.dart';
 
 /// A saved account that Settings offers to switch to.
 typedef SignedInAccountChoice = ({
   String accountKey,
   String label,
+  String name,
+  String? email,
+  String address,
   String? explanation,
   VoidCallback? onSelected,
 });
@@ -244,6 +248,13 @@ class _SignedInScreenState extends State<SignedInScreen> {
         !_sameChoices(oldWidget.accountChoices, widget.accountChoices) ||
         (oldWidget.onSignOut == null) != (widget.onSignOut == null)) {
       _scheduleDismissOwnedRoutes();
+    } else if (_settingsRoute case final route?) {
+      // The page is a route of its own: it hears of new words only when told.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(_settingsRoute, route)) {
+          route.changedExternalState();
+        }
+      });
     }
   }
 
@@ -283,8 +294,10 @@ class _SignedInScreenState extends State<SignedInScreen> {
       final a = left[index];
       final b = right[index];
       if (a.accountKey != b.accountKey ||
-          a.label != b.label ||
-          a.explanation != b.explanation ||
+          a.name != b.name ||
+          a.email != b.email ||
+          a.address != b.address ||
+          (a.explanation == null) != (b.explanation == null) ||
           (a.onSelected == null) != (b.onSelected == null)) {
         return false;
       }
@@ -533,12 +546,19 @@ class _SignedInScreenState extends State<SignedInScreen> {
     late final DialogRoute<bool> route;
     route = DialogRoute<bool>(
       context: context,
-      builder: (_) => StubeConfirmDialog(
-        title: 'Sign out of Stube Photos?',
-        body: PhotosSignOutWords(waiting: waiting, sharing: sharing),
-        confirmLabel: 'Sign out',
-        onCancel: () => _completeSignOutConfirmation(route, navigator, false),
-        onConfirm: () => _completeSignOutConfirmation(route, navigator, true),
+      builder: (context) => StubeTranslated(
+        child: Builder(
+          builder: (context) => StubeConfirmDialog(
+            title: PhotosTexts.of(context).signOutQuestion,
+            body: PhotosSignOutWords(waiting: waiting, sharing: sharing),
+            cancelLabel: StubeTexts.of(context).cancel,
+            confirmLabel: StubeTexts.of(context).signOut,
+            onCancel: () =>
+                _completeSignOutConfirmation(route, navigator, false),
+            onConfirm: () =>
+                _completeSignOutConfirmation(route, navigator, true),
+          ),
+        ),
       ),
       themes: InheritedTheme.capture(from: context, to: navigator.context),
       settings: const RouteSettings(name: 'photos.sign-out-confirmation'),
@@ -614,7 +634,8 @@ class _SignedInScreenState extends State<SignedInScreen> {
     final navigator = Navigator.of(screenContext);
     late final MaterialPageRoute<void> route;
     route = MaterialPageRoute<void>(
-      builder: (_) => _settingsPage(capturedSession, route),
+      builder: (_) =>
+          StubeTranslated(child: _settingsPage(capturedSession, route)),
       settings: const RouteSettings(name: 'photos.settings'),
     );
     _settingsRoute = route;
@@ -680,6 +701,9 @@ class _SignedInScreenState extends State<SignedInScreen> {
         for (final choice in accountChoices)
           (
             label: choice.label,
+            name: choice.name,
+            email: choice.email,
+            address: choice.address,
             explanation: choice.explanation,
             onTap: choice.onSelected == null || busy
                 ? null
@@ -705,8 +729,9 @@ class _SignedInScreenState extends State<SignedInScreen> {
     SignedInAccountChoice? currentChoice;
     for (final candidate in accountChoices) {
       if (candidate.accountKey == displayedChoice.accountKey &&
-          candidate.label == displayedChoice.label &&
-          candidate.explanation == displayedChoice.explanation) {
+          candidate.name == displayedChoice.name &&
+          candidate.email == displayedChoice.email &&
+          candidate.address == displayedChoice.address) {
         currentChoice = candidate;
         break;
       }

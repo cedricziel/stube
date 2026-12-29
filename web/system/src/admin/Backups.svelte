@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Button } from "@stube/ui";
-  import { call } from "../api.ts";
+  import { apiClient, type Schemas } from "../api.ts";
   import { age } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import { isInstanceAdmin } from "./instance.ts";
@@ -9,22 +9,8 @@
 
   const t = adminTexts();
 
-  interface Backup {
-    readonly last_success_at: string | null;
-    readonly last_outcome: "ok" | "full" | "failed";
-  }
-
-  interface LastUpdate {
-    readonly at: string;
-    readonly outcome: "copied" | "no_destination" | "without_copy" | "no_step";
-    readonly reason: string | null;
-  }
-
-  interface Report {
-    readonly backup: Backup | null;
-    readonly alert: "stopped" | "full" | "failing" | null;
-    readonly last_update?: LastUpdate | null;
-  }
+  type Report = Schemas["BackupReport"];
+  type LastUpdate = Schemas["LastUpdate"];
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -36,7 +22,7 @@
   }
 
   async function load() {
-    const { data } = await call<Report>(ctx.api, "GET", "/system/backup", {
+    const { data } = await apiClient(ctx.api).GET("/api/v1/system/backup", {
       signal: ctx.signal,
     });
     return data;
@@ -53,7 +39,7 @@
       case "no_step":
         return t.backups.update.noStep(when);
       default:
-        return t.backups.update.withoutCopy(when, update.reason);
+        return t.backups.update.withoutCopy(when, update.reason ?? null);
     }
   }
 </script>

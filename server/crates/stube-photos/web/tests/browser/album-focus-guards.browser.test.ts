@@ -76,8 +76,11 @@ describe.each([
       expect(document.querySelector("h1")?.textContent).toBe("Album 2");
     });
     await userEvent.click(back());
-    const nav = document.querySelector<HTMLElement>('nav[aria-label="Photos sections"] button');
-    nav?.focus();
+    // A sidebar, or on a phone, where an opened album has no tabs, something of the page around Photos.
+    const nav =
+      document.querySelector<HTMLElement>('nav[aria-label="Photos sections"] button') ??
+      document.body.appendChild(document.createElement("button"));
+    nav.focus();
     expect(document.activeElement).toBe(nav);
 
     release();

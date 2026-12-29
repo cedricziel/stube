@@ -238,6 +238,29 @@ impl Blobs for ModuleBlobs {
         Box::pin(self.put_inner(scope, body, expect, media_type))
     }
 
+    fn put_all<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        contents: Vec<bytes::Bytes>,
+        media_type: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<(BlobMeta, PutReceipt)>, BlobError>> {
+        Box::pin(async move {
+            stube_sdk::blobs::check_batch(&contents)?;
+            let household = scope.household();
+            let metas = self
+                .store
+                .put_batch(household, account_of(scope), contents, media_type)
+                .await?;
+            Ok(metas
+                .into_iter()
+                .map(|meta| {
+                    let receipt = PutReceipt::mint(meta.hash, household, self.module);
+                    (meta, receipt)
+                })
+                .collect())
+        })
+    }
+
     fn read<'a>(
         &'a self,
         scope: &'a TxScope,
@@ -254,6 +277,14 @@ impl Blobs for ModuleBlobs {
             tx.commit().await.map_err(crate::store::problem)?;
             self.store.read(scope, hash, range).await
         })
+    }
+
+    fn lock<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        hashes: &'a [BlobHash],
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(refs::lock(tx, hashes))
     }
 
     fn reference<'a>(

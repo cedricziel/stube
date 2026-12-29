@@ -2,7 +2,7 @@ import { createRawSnippet, flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
 import Desktop from "../../src/desktop/Desktop.svelte";
-import EmptyDesktop from "../../src/desktop/EmptyDesktop.svelte";
+import Home from "../../src/desktop/Home.svelte";
 import { type LauncherApp, launcherApps } from "../../src/launcher/apps.ts";
 import { filesFixture, manifestFixture, windowsFixture } from "../fixtures.ts";
 
@@ -13,16 +13,15 @@ afterEach(async () => {
 });
 
 function show(apps: LauncherApp[]) {
-  const onlauncher = vi.fn();
   const onopen = vi.fn();
   views.push(
-    mount(EmptyDesktop, {
+    mount(Home, {
       target: document.body,
-      props: { apps, onlauncher, onopen },
+      props: { apps, name: "Ada", household: "Ziel", locale: "en", onopen },
     }),
   );
   flushSync();
-  return { onlauncher, onopen };
+  return { onopen };
 }
 
 const heading = () => document.querySelector("h2")?.textContent;
@@ -39,11 +38,12 @@ const withoutModules = (systemApps = manifestFixture.system_apps) =>
   launcherApps({ ...manifestFixture, modules: [], system_apps: systemApps });
 
 describe("empty desktop", () => {
-  it("launcher_button_without_windows", async () => {
-    const { onlauncher } = show(withModules());
-    expect(heading()).toBe("No apps open");
-    await userEvent.click(button("Open launcher"));
-    expect(onlauncher).toHaveBeenCalledOnce();
+  it("a_tile_per_app_opens_it", () => {
+    const { onopen } = show(withModules());
+    button("Files").click();
+    expect(onopen).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "files" }),
+    );
   });
 
   it("hidden_while_a_window_is_open", () => {

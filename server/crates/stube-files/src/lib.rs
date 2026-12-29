@@ -8,6 +8,7 @@ pub mod config;
 pub mod content_text;
 pub mod copy;
 pub mod dav;
+mod describe;
 mod document_text;
 pub mod download;
 pub mod events;
@@ -203,7 +204,7 @@ impl Module for Files {
         // server refuses a declared capability it does not provide, and discovery would
         // advertise WebDAV before it is served (files design D1, amended).
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
-            .contract("^1.35")
+            .contract("^1.38")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
@@ -339,6 +340,21 @@ impl Module for Files {
         })
     }
 
+    fn call_target<'a>(
+        &'a self,
+        ctx: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        action: &'a str,
+        args: &'a serde_json::Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async move {
+            let module = self.context.get()?;
+            match action {
+                "rename_note" => Some(note_rename::target(module, ctx.principal(), args).await),
+                _ => None,
+            }
+        })
+    }
+
     fn call_tool<'a>(
         &'a self,
         ctx: &'a dyn stube_sdk::mcp::ToolCallCtx,
@@ -389,6 +405,21 @@ impl Module for Files {
             let config: FilesConfig = ctx.config().map_err(|e| ModuleError(e.to_string()))?;
             for warning in config.validate(&config::system_paths())? {
                 tracing::warn!(module = MODULE_ID, "{warning}");
+            }
+            // At the same time: each hung disk takes its look's whole patience.
+            let looks = config.external_mounts.values();
+            let looks = looks.map(|mount| mounts::overlaps(&ctx, mount));
+            let overlapping = futures_util::future::join_all(looks).await;
+            for ((id, mount), overlaps) in config.external_mounts.iter().zip(overlapping) {
+                if overlaps {
+                    tracing::warn!(
+                        module = MODULE_ID,
+                        "modules.files.external_mounts.{id}.path: {} holds the server's own \
+                         data, contains it or lies inside it; the mount stays unavailable. \
+                         Name another folder",
+                        mount.path.display()
+                    );
+                }
             }
             // The admin listing reports the mount paths' presence as startup found it.
             mounts::record_presence(&config);
@@ -548,7 +579,7 @@ mod tests {
         let manifest = Files::default().manifest();
 
         assert_eq!(manifest.id, "files");
-        assert_eq!(manifest.contract, "^1.35");
+        assert_eq!(manifest.contract, "^1.38");
         assert!(manifest.default_enabled);
         assert_eq!(manifest.protocols, ["webdav"]);
         assert_eq!(

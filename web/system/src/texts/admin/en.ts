@@ -249,6 +249,8 @@ export const en = {
     none: 'The server\'s settings file names no folders yet. The guide "Mounted folders" describes how to add one.',
     list: "Folders",
     missing: "This folder was not there when Stube started. Check its disk.",
+    overlaps:
+      "Stube does not open this folder, because it overlaps the one where Stube keeps its own data. Name another folder in the settings file, then restart Stube.",
     fixed: "Set in the settings file",
     fixedHousehold: "Set in the settings file.",
     choose: "Choose households",

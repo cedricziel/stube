@@ -6,10 +6,14 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'backup_pill.dart';
 import 'photos_library_navigation.dart' show PhotosAccountCircle;
+import 'texts/photos_texts.dart';
 
 /// Another saved account, as `buildAccountLabels` names it: `name on origin`.
 typedef PhotosSettingsAccount = ({
   String label,
+  String name,
+  String? email,
+  String address,
   String? explanation,
   VoidCallback? onTap,
 });
@@ -118,11 +122,13 @@ class _PhotosSettingsPageState extends State<PhotosSettingsPage> {
     }
   }
 
+  PhotosTexts get _says => PhotosTexts.of(context);
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
+      appBar: AppBar(title: Text(_says.settings)),
       body: SafeArea(
         child: Align(
           alignment: Alignment.topCenter,
@@ -163,7 +169,7 @@ class _PhotosSettingsPageState extends State<PhotosSettingsPage> {
         Semantics(
           header: true,
           child: Text(
-            name.isEmpty ? 'Signed in' : name,
+            name.isEmpty ? _says.signedIn : name,
             style: text.titleLarge,
             textAlign: large ? TextAlign.center : null,
           ),
@@ -199,10 +205,15 @@ class _PhotosSettingsPageState extends State<PhotosSettingsPage> {
   /// The backup's row, with how it stands as the Library's pill says it.
   Widget _backupRow() {
     Widget row(BuildContext context, BackupSummary? summary) => StubeValueTile(
-      title: 'Photo backup',
+      title: PhotosTexts.of(context).photoBackup,
       value: summary == null || summary.kind == BackupPillKind.unknown
-          ? 'What is backed up, and when'
-          : backupSummaryWords(context, summary, widget.now()),
+          ? PhotosTexts.of(context).whatIsBackedUp
+          : backupSummaryWords(
+              context,
+              summary,
+              widget.now(),
+              PhotosTexts.of(context),
+            ),
       onTap: widget.onBackup,
     );
     final read = widget.backupSummary;
@@ -221,14 +232,14 @@ class _PhotosSettingsPageState extends State<PhotosSettingsPage> {
       if (widget.onBackup != null) _backupRow(),
       if (widget.imports?.value ?? false)
         StubeValueTile(
-          title: 'Shared photos',
-          value: 'Progress and what was left out',
+          title: _says.sharedPhotos,
+          value: _says.sharedPhotosValue,
           onTap: widget.onImports,
         ),
       if (identical(widget.recovery?.value, widget.recoveryFor))
         StubeValueTile(
-          title: 'Remove unfinished imports',
-          value: 'Stube Photos is holding copies it cannot use',
+          title: _says.removeUnfinishedImports,
+          value: _says.unusableCopies,
           onTap: widget.onRecover,
         ),
     ];
@@ -236,27 +247,38 @@ class _PhotosSettingsPageState extends State<PhotosSettingsPage> {
     final server = widget.serverName.trim();
     return <Widget>[
       if (backup.isNotEmpty)
-        StubeSettingsGroup(title: 'Backup', card: true, children: backup),
+        StubeSettingsGroup(title: _says.backup, card: true, children: backup),
       if (widget.accounts.isNotEmpty)
         StubeSettingsGroup(
-          title: 'Account',
+          title: _says.account,
           card: true,
           children: <Widget>[
             for (final account in widget.accounts) _account(account),
           ],
         ),
       StubeSettingsGroup(
-        title: 'About',
+        title: _says.about,
         card: true,
         children: <Widget>[
-          const StubeLicensesTile(appName: 'Stube Photos', icon: null),
+          // Not StubeLicensesTile, which only speaks English so far.
           StubeValueTile(
-            title: 'Server',
+            title: _says.licences,
+            value: _says.licencesValue,
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const StubeTranslated(
+                  child: LicensePage(applicationName: 'Stube Photos'),
+                ),
+              ),
+            ),
+          ),
+          StubeValueTile(
+            title: _says.server,
             value: [if (server.isNotEmpty) server, address].join('\n'),
           ),
           if (app != null)
             StubeValueTile(
-              title: 'Version',
+              title: _says.version,
               value:
                   'App ${app.version} (${app.buildNumber})\n'
                   'Stube ${widget.serverVersion}',
@@ -268,7 +290,7 @@ class _PhotosSettingsPageState extends State<PhotosSettingsPage> {
           card: true,
           children: <Widget>[
             StubeValueTile(
-              title: 'Sign out',
+              title: StubeTexts.of(context).signOut,
               destructive: true,
               onTap: widget.onSignOut,
             ),
@@ -278,18 +300,18 @@ class _PhotosSettingsPageState extends State<PhotosSettingsPage> {
   }
 
   Widget _account(PhotosSettingsAccount account) {
-    // The label's last " on " splits the person from the server.
-    final at = account.label.lastIndexOf(' on ');
-    final who = at < 0 ? account.label : account.label.substring(0, at);
-    final where = at < 0
-        ? null
-        : _shortAddress(account.label.substring(at + ' on '.length));
-    final value = [?where, ?account.explanation].join('\n');
+    final name = account.name.isEmpty ? _says.unnamedAccount : account.name;
+    final email = account.email;
+    final who = email == null ? name : '$name ($email)';
+    final value = [
+      _shortAddress(account.address),
+      ?account.explanation,
+    ].join('\n');
     return StubeValueTile(
       key: ValueKey<String>('photos-account:${account.label}'),
       enabled: account.onTap != null,
-      title: 'Switch to $who',
-      value: value.isEmpty ? null : value,
+      title: _says.switchTo(who),
+      value: value,
       onTap: account.onTap,
     );
   }

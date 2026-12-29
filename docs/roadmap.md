@@ -31,6 +31,7 @@ These are delivery priorities. The Linux pilot is still the reference for safe f
 | P0 | Open common files in place, use notes daily, and find paperwork and everything else in one search | [Files](https://github.com/cedricziel/stube/issues/1834) · [Notes](https://github.com/cedricziel/stube/issues/1827) · [Documents](https://github.com/cedricziel/stube/issues/1831) · [Search](https://github.com/cedricziel/stube/issues/1832) |
 | P1 | Complete shared shopping and chores | [Tasks](https://github.com/cedricziel/stube/issues/1830) |
 | P1 | Manage access and browse a music library | [Administration](https://github.com/cedricziel/stube/issues/1835) · [Music](https://github.com/cedricziel/stube/issues/1836) |
+| P1 | Find a family member's photos by name | [People in photos](https://github.com/cedricziel/stube/issues/2666) |
 
 ### When a workflow is ready
 
@@ -90,6 +91,7 @@ Sharing a whole library to get a few holiday photos gives away too much. Partici
 
 - **P0 · Collect holiday photos from multiple family members** [#1606](https://github.com/cedricziel/stube/issues/1606). Invite a contributor, see their name beside a photo, let them remove it and verify an unrelated private photo stays hidden. [OpenSpec](../openspec/changes/photos-album-contributors/proposal.md)
 - **P0 · Request files from a guest and review active shares** [#1607](https://github.com/cedricziel/stube/issues/1607). Create an expiring upload-only request, collect two submissions and revoke it from a central list. Neither guest can list or retrieve submissions.
+- **P1 · Find a family member's photos by name** [#2666](https://github.com/cedricziel/stube/issues/2666). Turn on face recognition for the household, name one person and open their photos. Verify another member sees only photos they may already see. Turn it off, delete all face data and confirm the photos remain. Keep processing on the home server. [OpenSpec](../openspec/changes/photo-intelligence/proposal.md)
 
 ### P0 Calendar, Contacts and Notes · P1 Tasks [#1608](https://github.com/cedricziel/stube/issues/1608)
 
@@ -106,6 +108,7 @@ Bills, receipts and memories are scattered across devices. A member finds a scan
 
 - **P0 · Scan and find a bill by its contents while keeping the original** [#1614](https://github.com/cedricziel/stube/issues/1614). Scan, recognize text locally, correct the suggested supplier and find the bill by a printed phrase. Export the original and exclude private results from other accounts. [OpenSpec](../openspec/changes/private-bill-scan/proposal.md) [Linux guide](private-bill-scan.md)
 - **P0 · Search across family files, photos and plans in one place** [#1615](https://github.com/cedricziel/stube/issues/1615). Search for one trip, open a matching photo and document, and verify revoked results disappear from previews and counts. Add events and notes as available. [OpenSpec](../openspec/changes/search-and-activity/proposal.md)
+- **P2 · Find a photo by describing what is in it** [#2667](https://github.com/cedricziel/stube/issues/2667). After people in photos works, search for a dog on the beach in German and English and open a matching photo. Verify private photos stay out of results and ordinary search still works with the feature off. [OpenSpec](../openspec/changes/photo-intelligence/proposal.md)
 - **P2 · Ask an assistant about warranties and approve reminders** [#1616](https://github.com/cedricziel/stube/issues/1616). Find the source document, confirm a proposed reminder before saving and verify declining leaves no change. Keep manual use available with AI off. [Discovery proposal](warranty-reminders.md)
 
 ### P2 · Collaborate with guests and small groups [#1617](https://github.com/cedricziel/stube/issues/1617)

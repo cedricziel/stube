@@ -1,9 +1,10 @@
 <script lang="ts">
   /**
-   * A short description on hover and keyboard focus. What is drawn loads on first use, since
-   * everything exported from `@stube/ui` is part of the shell's initial load (design D18).
+   * A short description on hover and keyboard focus. Nothing of it loads later: an app's window
+   * copies the page's stylesheets when it mounts, and one that arrives afterwards never reaches it.
    */
   import type { Snippet } from "svelte";
+  import { focusIsMoved } from "./focus.ts";
   import type { TriggerProps } from "./types.ts";
 
   let {
@@ -31,6 +32,17 @@
   const hide = (): void => {
     set(false);
   };
+  function show(tip: HTMLElement): () => void {
+    // jsdom has no popovers.
+    if ("popover" in tip) tip.showPopover();
+    const onkeydown = ({ key }: KeyboardEvent): void => {
+      if (key === "Escape") hide();
+    };
+    document.addEventListener("keydown", onkeydown);
+    return () => {
+      document.removeEventListener("keydown", onkeydown);
+    };
+  }
   /** Leaves time to move the pointer onto the tooltip (WCAG 1.4.13). */
   const leave = (): void => {
     set(false, 100);
@@ -41,8 +53,10 @@
   "aria-describedby": named ? undefined : `${id}-tip`,
   style: `anchor-name: --${id}`,
   onfocus: (event) => {
-    // A tap or click focuses too; only the keyboard needs to be told where it is.
-    if (event.currentTarget.matches(":focus-visible")) set(true);
+    // A tap or click focuses too; only the keyboard needs to be told where it is. And only when
+    // somebody went there: a dialog that opens puts the focus on its first control by itself.
+    if (!focusIsMoved() && event.currentTarget.matches(":focus-visible"))
+      set(true);
   },
   onblur: hide,
   onpointerdown: hide,
@@ -53,15 +67,36 @@
 })}
 {#if !named}<span id="{id}-tip" hidden>{text}</span>{/if}
 {#if open}
-  {#await import("./TooltipBody.svelte") then { default: Body }}
-    <Body
-      {text}
-      anchor="--{id}"
-      onhide={hide}
-      onenter={() => {
-        set(true);
-      }}
-      onleave={leave}
-    />
-  {:catch}<!-- Without it, the control still has its name. -->{/await}
+  <!-- The control's name or description says it already, so a screen reader does not hear it twice. -->
+  <div
+    class="tooltip"
+    popover="manual"
+    aria-hidden="true"
+    style:position-anchor="--{id}"
+    onpointerenter={() => {
+      set(true);
+    }}
+    onpointerleave={leave}
+    {@attach show}
+  >
+    {text}
+  </div>
 {/if}
+
+<style>
+  .tooltip {
+    inset: auto;
+    /* Centred on the control, and moved in from the edge of the window. */
+    position-area: bottom;
+    position-try-fallbacks: flip-block;
+    max-width: 18rem;
+    margin: var(--space-1) 0;
+    padding: var(--space-1) var(--space-2);
+    border: none;
+    border-radius: var(--radius-sm);
+    background: var(--ink);
+    color: var(--surface);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
+  }
+</style>

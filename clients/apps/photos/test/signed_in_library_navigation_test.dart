@@ -2055,6 +2055,10 @@ void main() {
       final fixture = await _phone(tester);
       final requests = <http.Request>[];
       final client = MockClient((request) async {
+        // The app asks once for the account's language, whatever tab shows.
+        if (request.url.path == '/api/v1/me/session') {
+          return http.Response('', 404);
+        }
         _record(requests, request);
         if (request.url.path == '/api/photos/v1/albums') {
           final cursor = request.url.queryParameters['cursor'];
@@ -2391,9 +2395,8 @@ void main() {
 
       expect(
         find.text(
-          'Anything you shared to Stube Photos that is still being added stops. '
-          'The originals stay where they are, and files already added stay '
-          'in your library.',
+          'Shared items still being added stop, and you’d need to share them '
+          'again. The originals stay where they are.',
         ),
         findsOneWidget,
       );
@@ -2637,6 +2640,9 @@ void main() {
                   (
                     accountKey: fixture.bea.record.accountKey,
                     label: 'Bea on $_secondServer',
+                    name: 'Bea',
+                    email: null,
+                    address: _secondServer,
                     explanation: 'A separate server',
                     onSelected: () => choiceCalls++,
                   ),

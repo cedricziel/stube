@@ -6,6 +6,8 @@
 pub mod common;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use bytes::Bytes;
 use common::Views;
@@ -19,6 +21,7 @@ use stube_blobs::usage::DefaultQuotas;
 use stube_db::Db;
 use stube_db::testing::TestDb;
 use stube_sdk::principal::{Jti, PrincipalKind, Scopes};
+use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{
     AccountId, BlobError, BlobHash, Blobs, ByteStream, GlobalId, Grant, HouseholdId, Principal,
     PutReceipt, TxScope,
@@ -28,9 +31,9 @@ use uuid::Uuid;
 
 const SETTINGS: StoreSettings = StoreSettings {
     max_size: 1 << 30,
-    claim_ttl: std::time::Duration::from_secs(86_400),
-    upload_expiry: std::time::Duration::from_secs(86_400),
-    gc_grace: std::time::Duration::from_secs(7 * 86_400),
+    claim_ttl: Duration::from_secs(86_400),
+    upload_expiry: Duration::from_secs(86_400),
+    gc_grace: Duration::from_secs(7 * 86_400),
     gc_delete: false,
     quotas: DefaultQuotas {
         household: Quota::Unlimited,
@@ -393,7 +396,7 @@ async fn concurrent_references_of_unreferenced_blob_both_succeed() {
                 .reference(&mut tx, &m, &hash, &owner, Grant::Claim, None)
                 .await;
             // Hold the row lock a moment, so the other attach has to wait for it.
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
             tx.commit().await.unwrap();
             result
         })
@@ -875,7 +878,7 @@ async fn release_locks_account_usage_in_account_order() {
         if waiting > 0 {
             break;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
 
     // It must not hold the later account's row meanwhile.
@@ -1227,4 +1230,150 @@ async fn keep_past_the_actors_quota_fails_and_changes_nothing() {
     tx.commit().await.unwrap();
     assert_eq!(fx.used(&editor).await, 0);
     assert_eq!(fx.refs().await.len(), 1);
+}
+
+/// Whether another transaction waits for `tx`.
+async fn waited_for(tx: &mut HouseholdTx) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_locks \
+         WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+    )
+    .fetch_one(tx.conn())
+    .await
+    .unwrap()
+}
+
+/// Two saves that meet, always in the same order: the second begins once the first has
+/// attached its new content, and the first goes on once the second did too or waits for it.
+#[derive(Default)]
+struct Meeting(AtomicUsize);
+
+impl Meeting {
+    /// Puts `new` in place of `old` in `owner`, as a save of a file does.
+    async fn save(
+        &self,
+        fx: &Fixture,
+        p: &Principal,
+        owner: &GlobalId,
+        new: &PutReceipt,
+        old: Option<&BlobHash>,
+    ) -> Result<(), BlobError> {
+        let blobs = fx.blobs("files");
+        let mut tx = common::tx(fx.db(), fx.household).await;
+        let grant = Grant::Receipt(new);
+        let contents: Vec<BlobHash> = old.into_iter().chain([new.hash()]).copied().collect();
+        blobs.lock(&mut tx, &contents).await?;
+        blobs
+            .reference(&mut tx, p, new.hash(), owner, grant, None)
+            .await?;
+        self.0.fetch_add(1, Ordering::SeqCst);
+        while self.0.load(Ordering::SeqCst) < 2 {
+            if waited_for(&mut tx).await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        if let Some(old) = old {
+            assert_eq!(blobs.release(&mut tx, owner, Some(old)).await?, 1);
+        }
+        tx.commit().await.unwrap();
+        Ok(())
+    }
+
+    /// Both must end well. PostgreSQL would end one of them with `deadlock detected`.
+    async fn both(
+        &self,
+        first: impl Future<Output = Result<(), BlobError>>,
+        second: impl Future<Output = Result<(), BlobError>>,
+    ) {
+        let second = async {
+            while self.0.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            second.await
+        };
+        let met = async { tokio::join!(first, second) };
+        let (first, second) = tokio::time::timeout(Duration::from_secs(20), met)
+            .await
+            .unwrap();
+        assert!(first.is_ok() && second.is_ok(), "{first:?} {second:?}");
+    }
+}
+
+/// One file goes from X to Y while another goes from Y to X.
+#[tokio::test]
+async fn two_saves_that_swap_their_contents_both_end() {
+    let fx = Fixture::new().await;
+    let member = fx.member();
+    let text_x = fx.put_job("files", b"text x").await;
+    let text_y = fx.put_job("files", b"text y").await;
+    let (first_file, second_file) = (file(), file());
+    for (receipt, owner) in [(&text_x, &first_file), (&text_y, &second_file)] {
+        fx.reference(&member, receipt.hash(), owner, Grant::Receipt(receipt))
+            .await
+            .unwrap();
+    }
+
+    let meeting = Meeting::default();
+    let first = meeting.save(&fx, &member, &first_file, &text_y, Some(text_x.hash()));
+    let second = meeting.save(&fx, &member, &second_file, &text_x, Some(text_y.hash()));
+    meeting.both(first, second).await;
+
+    assert_eq!(fx.refs().await.len(), 2);
+}
+
+/// A rename locks the contents of all its notes, and each of its saves asks for some again.
+#[tokio::test]
+async fn contents_already_locked_are_not_waited_for() {
+    let fx = Fixture::new().await;
+    let blobs = fx.blobs("files");
+    let x = *fx.put_job("files", b"text x").await.hash();
+    let y = *fx.put_job("files", b"text y").await.hash();
+    let mut tx = common::tx(fx.db(), fx.household).await;
+    blobs.lock(&mut tx, &[x, y]).await.unwrap();
+
+    let other = async {
+        let mut other = common::tx(fx.db(), fx.household).await;
+        blobs.lock(&mut other, &[x]).await.unwrap();
+        other.commit().await.unwrap();
+    };
+    let again = async {
+        while !waited_for(&mut tx).await {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        sqlx::query("SET LOCAL lock_timeout = '1ms'")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        blobs.lock(&mut tx, &[x]).await.unwrap();
+        blobs.lock(&mut tx, &[y, x]).await.unwrap();
+        assert!(waited_for(&mut tx).await, "the other one still waits");
+        tx.commit().await.unwrap();
+    };
+    let met = async { tokio::join!(other, again) };
+    tokio::time::timeout(Duration::from_secs(20), met)
+        .await
+        .unwrap();
+}
+
+/// A member replaces the text X of somebody else's file, and adds a file with the text X.
+/// Both charge that member.
+#[tokio::test]
+async fn a_save_and_a_new_file_with_the_old_content_both_end() {
+    let fx = Fixture::new().await;
+    let (author, member) = (fx.member(), fx.member());
+    let text_x = fx.put_job("files", b"text x").await;
+    let text_y = fx.put_job("files", b"text y").await;
+    let (first_file, second_file) = (file(), file());
+    fx.reference(&author, text_x.hash(), &first_file, Grant::Receipt(&text_x))
+        .await
+        .unwrap();
+
+    let meeting = Meeting::default();
+    let first = meeting.save(&fx, &member, &first_file, &text_y, Some(text_x.hash()));
+    let second = meeting.save(&fx, &member, &second_file, &text_x, None);
+    meeting.both(first, second).await;
+
+    assert_eq!(fx.refs().await.len(), 2);
+    assert_eq!((fx.used(&author).await, fx.used(&member).await), (0, 12));
 }

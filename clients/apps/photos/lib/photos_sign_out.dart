@@ -7,6 +7,7 @@ import 'backup_pill.dart' show WaitingToBackUp;
 import 'import/import_queue.dart';
 import 'import/import_queue_file.dart' show OpenImportQueue;
 import 'import/inbox_takeover.dart' show ShareInboxOf;
+import 'texts/photos_texts.dart';
 
 /// The states an imported item no longer leaves on its own.
 const _settled = {'done', 'skipped', 'failed', 'cancelled'};
@@ -59,18 +60,12 @@ class PhotosSignOutWords extends StatelessWidget {
   final Future<bool?>? sharing;
 
   // Null is a read that has not answered or cannot: nothing is claimed about a count.
-  static String? _backup(WaitingToBackUp? waiting) {
-    const stops = 'Nothing is backed up while you’re signed out.';
-    if (waiting == null) return stops;
+  static String? _backup(PhotosTexts says, WaitingToBackUp? waiting) {
+    if (waiting == null) return says.signOutStopsBackup;
     if (!waiting.setUp) return null;
     return switch (waiting.items) {
-      null || 0 => stops,
-      1 =>
-        '1 item isn’t backed up yet. Signing out doesn’t delete it, and '
-            'nothing is backed up while you’re signed out.',
-      final count =>
-        '$count items aren’t backed up yet. Signing out doesn’t delete them, '
-            'and nothing is backed up while you’re signed out.',
+      null || 0 => says.signOutStopsBackup,
+      final count => says.signOutWaiting(count),
     };
   }
 
@@ -82,13 +77,11 @@ class PhotosSignOutWords extends StatelessWidget {
       builder: (context, count) => FutureBuilder<bool?>(
         future: sharing,
         builder: (context, adding) {
+          final says = PhotosTexts.of(context);
           final paragraphs = <String>[
-            ?_backup(count.data),
-            'Photos already in Stube stay there. If you sign in again, they '
-                'aren’t sent twice.',
-            if (adding.data != false)
-              'Shared items still being added stop, and you’d need to share '
-                  'them again. The originals stay where they are.',
+            ?_backup(says, count.data),
+            says.signOutKeeps,
+            if (adding.data != false) says.signOutStopsShares,
           ];
           return Column(
             mainAxisSize: MainAxisSize.min,

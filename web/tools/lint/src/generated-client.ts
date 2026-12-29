@@ -47,11 +47,17 @@ const isSender = ({ arguments: args }: Of<"CallExpression">): boolean =>
     return next.type !== "Literal" || typeof next.value === "string";
   });
 
+/** `import type { … }` or `import { type … }`: it is gone at run time, so it is no path. */
+const isTypeImport = (node: object | null): boolean =>
+  node !== null && "importKind" in node && node.importKind === "type";
+
 /** Whether `variable` stands for an API path: a constant here, or a `base` of another file. */
 const isPathConstant = ({ defs }: Scope.Variable): boolean =>
   defs.some((def) =>
     def.type === "ImportBinding"
       ? def.node.type === "ImportSpecifier" &&
+        !isTypeImport(def.node) &&
+        !isTypeImport(def.parent) &&
         def.node.imported.type === "Identifier" &&
         /^base$/i.test(def.node.imported.name)
       : def.type === "Variable" && holdsPath(def.node.init),

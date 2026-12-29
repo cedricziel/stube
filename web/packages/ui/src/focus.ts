@@ -18,6 +18,21 @@ export function tabbable(root: Element): HTMLElement[] {
   );
 }
 
+let moved = false;
+
+/** Runs `move`, which puts the focus somewhere that nobody went to, as a dialog that opens does. */
+export function moveFocus(move: () => void): void {
+  moved = true;
+  try {
+    move();
+  } finally {
+    moved = false;
+  }
+}
+
+/** True inside {@link moveFocus}, so also in the focus events it causes. */
+export const focusIsMoved = (): boolean => moved;
+
 /** Keeps Tab and Shift+Tab inside `root`, wrapping at either end. */
 export function trapTab(root: Element, event: KeyboardEvent): void {
   if (event.key !== "Tab") return;
@@ -28,7 +43,9 @@ export function trapTab(root: Element, event: KeyboardEvent): void {
     event.preventDefault();
     return;
   }
-  const active = document.activeElement;
+  // An app is in a shadow root, and `document` names only the host of that.
+  const tree = root.getRootNode() as Document | ShadowRoot;
+  const active = tree.activeElement;
   if (event.shiftKey && (active === first || !root.contains(active))) {
     event.preventDefault();
     last.focus();

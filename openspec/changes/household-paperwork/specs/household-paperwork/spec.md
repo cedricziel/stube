@@ -123,7 +123,7 @@ Search SHALL find a file by its supplier, date and amount, beside its name and t
 
 ### Requirement: All paperwork in one place
 
-Files SHALL list the files with these values that the person can view, on the web and in Hub, with a filter by year, and SHALL let them download the list as a table.
+Files SHALL list the files with these values that the person can view, on the web and in Hub, with a filter by year, and in a browser SHALL let them download the list as a table. In Hub it SHALL say where the table can be downloaded.
 
 #### Scenario: Bills of a year
 

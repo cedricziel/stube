@@ -135,8 +135,8 @@ fn every_path_id_states_its_form() {
 /// A generated client types an operation without a success answer as one that returns
 /// nothing, so its caller cannot read what the server sent.
 #[test]
-fn every_core_operation_describes_its_success() {
-    let modules: Vec<Box<dyn stube_sdk::Module>> = Vec::new();
+fn every_core_and_files_operation_describes_its_success() {
+    let modules: Vec<Box<dyn stube_sdk::Module>> = vec![Box::new(stube_files::Files::default())];
     let document: serde_json::Value =
         serde_json::from_str(&stube::server::openapi_document(modules, "0.0.0").unwrap()).unwrap();
     let mut missing = Vec::new();

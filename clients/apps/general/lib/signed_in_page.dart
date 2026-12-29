@@ -4,6 +4,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'copy_address_button.dart';
 import 'share_address_button.dart';
+import 'texts/hub_texts.dart';
 
 /// What General shows once an account is signed in, until its destinations arrive: who is signed
 /// in to which server, and Sign out after a confirmation that can be cancelled.
@@ -80,7 +81,7 @@ class _SignedInPageState extends State<SignedInPage> with AddressSharing {
               said = "Couldn't remove your sign-in from this phone. Try signing out again.";
             case SignOutLeftover.record || SignOutLeftover.cache:
               signedOut = true;
-              said = "You're signed out, but some saved data couldn't be removed from this phone.";
+              said = HubTexts.signedOutOf(context).signedOutDataLeft;
           }
       }
     } on Object {
@@ -175,23 +176,23 @@ class _ConfirmSignOut extends StatelessWidget {
   final String origin;
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text('Sign out of $origin?'),
-    scrollable: true,
-    content: const Text(
-      'Stube Hub forgets your sign-in on this phone. Your data stays on the server.',
+  Widget build(BuildContext context) => StubeTranslated(
+    child: AlertDialog(
+      title: Text(HubTexts.of(context).signOutOf(origin)),
+      scrollable: true,
+      content: Text(HubTexts.of(context).signOutMeaning),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          style: touchTarget(),
+          child: Text(StubeTexts.of(context).cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          style: touchTarget(),
+          child: Text(StubeTexts.of(context).signOut),
+        ),
+      ],
     ),
-    actions: <Widget>[
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(false),
-        style: touchTarget(),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.of(context).pop(true),
-        style: touchTarget(),
-        child: const Text('Sign out'),
-      ),
-    ],
   );
 }

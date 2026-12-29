@@ -329,6 +329,7 @@ pub fn collect(
             .any(|c| c.name() == Capability::Records.name())
         {
             contributions.add(crate::records::collection_type());
+            contributions.add(crate::records::record_type(manifest.id));
         }
         modules.push(contributions);
     }

@@ -25,6 +25,10 @@ JSONB scans can be costly. Use bounded pages, document size limits and statement
 
 Apply schema-only migrations and grants before enabling the capability. On rollback disable consumers and retain the schema. Drop rows, fields and collections in that order only on an empty installation or after verified export and explicit destructive approval.
 
+## Bounds
+
+Allow 256 fields with trimmed names and titles of up to 256 UTF-8 bytes. Even fully JSON-escaped labels leave room for IDs and types under the 1 MiB gateway replay budget. Limit individual text values to 64 KiB, signed decimal strings to 256 bytes without exponents, and the serialized cell map to 256 KiB. Preserve decimal scale and require valid YYYY-MM-DD dates.
+
 ## Open Questions
 
-Choose document byte limits against the existing gateway budgets before exposing Tables. Defer destructive schema evolution until a recoverable conversion is specified.
+Defer destructive schema evolution until a recoverable conversion is specified.

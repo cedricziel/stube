@@ -2,9 +2,8 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Dialog, Switch, TextField } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
-  import { call, explain, listAll } from "../api.ts";
+  import { apiClient, explain } from "../api.ts";
   import Loaded from "../Loaded.svelte";
-  import type { HouseholdModule } from "./api.ts";
   import { adminTexts } from "../texts/admin/index.ts";
 
   const t = adminTexts();
@@ -29,14 +28,12 @@
   let purgeFailure: string | null = $state(null);
   let busy = $state(false);
 
-  const path = (app: App) => `/household/modules/${encodeURIComponent(app.id)}`;
-
   async function load(): Promise<void> {
-    const items = await listAll<HouseholdModule>(
-      ctx.api,
-      "/household/modules",
-      ctx.signal,
-    );
+    const items = (
+      await apiClient(ctx.api).GET("/api/v1/household/modules", {
+        signal: ctx.signal,
+      })
+    ).data.items;
     apps = items.map((m) => ({
       id: m.id,
       name: m.names?.[t.language] ?? m.name ?? m.id,
@@ -56,7 +53,8 @@
     saving.add(app.id);
     failure = null;
     try {
-      await call(ctx.api, "PUT", path(app), {
+      await apiClient(ctx.api).PUT("/api/v1/household/modules/{id}", {
+        params: { path: { id: app.id } },
         body: { enabled },
         signal: ctx.signal,
       });
@@ -81,7 +79,8 @@
     busy = true;
     purgeFailure = null;
     try {
-      await call(ctx.api, "DELETE", `${path(app)}/data`, {
+      await apiClient(ctx.api).DELETE("/api/v1/household/modules/{id}/data", {
+        params: { path: { id: app.id } },
         signal: ctx.signal,
       });
       ctx.toast(t.apps.deleting(app.name));

@@ -23,11 +23,6 @@ export interface CreationOptionsJson extends Omit<
   readonly excludeCredentials?: readonly DescriptorJson[];
 }
 
-export interface RegistrationStart {
-  readonly ceremony: string;
-  readonly options: { readonly publicKey: CreationOptionsJson };
-}
-
 /** The `credential` that `POST /api/v1/me/passkeys/registration/finish` takes. */
 export interface RegistrationCredential {
   readonly id: string;

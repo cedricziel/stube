@@ -90,5 +90,5 @@ local time. They SHALL name who can see an event before it is saved.
 
 #### Scenario: An event the form cannot say in full
 
-- **WHEN** a member opens an event with a rule that the form cannot show, a reminder, or fields that cannot be read
+- **WHEN** a member opens an event with a rule or a reminder that the form cannot show, or fields that cannot be read
 - **THEN** the form names the rule and the reminder as kept, sends only what the member changed, and offers only deletion when the fields cannot be read

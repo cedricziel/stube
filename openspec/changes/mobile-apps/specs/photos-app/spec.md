@@ -8,7 +8,7 @@ Defines the Photos app's onboarding and the photo library experience in the `stu
 
 ### Requirement: The sign-out question says what happens to waiting photos
 
-Before Photos signs out it SHALL say, in at most three short paragraphs: how many items are not backed up and that signing out does not delete them, when any are; that nothing is backed up while signed out, when a backup is set up or that cannot be told; that photos already in Stube stay and are not sent twice; and that shared items still being added stop. It SHALL NOT claim a count it cannot read, and SHALL say the shared paragraph whenever it cannot tell.
+Before Photos signs out it SHALL say, in at most three short paragraphs: how many items are not backed up and that signing out does not delete them, when any are; that nothing is backed up while signed out, when a backup is set up or that cannot be told; that photos already in Stube stay and are not sent twice; and that shared items still being added stop. It SHALL NOT claim a count it cannot read, and SHALL say the shared paragraph whenever it cannot tell. The question SHALL be in the account's language.
 
 #### Scenario: Items wait
 
@@ -32,7 +32,7 @@ Before Photos signs out it SHALL say, in at most three short paragraphs: how man
 
 ### Requirement: Photos has a Settings page
 
-The avatar SHALL open a full "Settings" page: name and server name, then Backup (Photo backup with its state in one line, Shared photos, Remove unfinished imports), Account (a "Switch to" row per other saved account), About (Licences, Server, Version) and Sign out last on its own. A row or group with nothing to offer SHALL be left out. Back from a page a row opened SHALL return to Settings. The page SHALL start under the bar, also when it is shorter than the screen.
+The avatar SHALL open a full "Settings" page: name and server name, then Backup (Photo backup with its state in one line, Shared photos, Remove unfinished imports), Account (a "Switch to" row per other saved account), About (Licences, Server, Version) and Sign out last on its own. A row or group with nothing to offer SHALL be left out. Back from a page a row opened SHALL return to Settings. Its words SHALL be in the account's language.
 
 #### Scenario: Settings with one account
 
@@ -53,6 +53,16 @@ The avatar SHALL open a full "Settings" page: name and server name, then Backup 
 
 - **WHEN** how the backup stands is not yet read or unknown
 - **THEN** the Photo backup row says "What is backed up, and when"
+
+#### Scenario: German arrives while Settings is open
+
+- **WHEN** the account's language turns out to be German while Settings is open
+- **THEN** the page's words change to German and the page stays open
+
+#### Scenario: A short page
+
+- **WHEN** the page is shorter than the screen
+- **THEN** it starts under the bar
 
 #### Scenario: Cancel sign-out
 

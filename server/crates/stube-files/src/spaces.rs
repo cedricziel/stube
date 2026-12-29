@@ -10,12 +10,16 @@ use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
+use stube_sdk::openapi::ToSchema;
+use stube_sdk::openapi::openapi::Response as ApiResponse;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem, RouteSpec};
 use uuid::Uuid;
 
+use crate::describe::{answer, body, exchanged, schemas};
 use crate::names::{Name, name_key};
+use crate::scan::problem_response;
 
 /// The root folder of a home space carries this name; clients render "Home".
 const HOME_ROOT: &str = "Home";
@@ -24,25 +28,30 @@ const HOME_ROOT: &str = "Home";
 const ORPHANED_HOME: &str = "Former member's home";
 
 /// One space of the listing.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[schema(as = FilesSpace)]
 pub struct Space {
     /// The space id.
+    #[schema(value_type = String, format = "uuid")]
     pub id: Uuid,
     /// Home, shared or a handed-over home.
     pub kind: SpaceKind,
-    /// The display name; `None` for the caller's own home, which clients render "Home".
+    /// The display name; `null` for the caller's own home, which clients render "Home".
+    #[schema(required)]
     pub name: Option<String>,
     /// The root folder's global ID, `stube:files:folder:<uuid>`.
     pub root: String,
-    /// The space's change collection state, to pass to `GET /spaces/{id}/changes` (D11).
+    /// The space's change collection state, to pass to `GET /spaces/{id}/changes`.
     pub state: String,
-    /// Who a shared space is for; `None` for a home.
+    /// Who a shared space is for; left out for a home.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     pub audience: Option<Audience>,
 }
 
 /// What a space is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[schema(as = FilesSpaceKind)]
 #[serde(rename_all = "snake_case")]
 pub enum SpaceKind {
     /// The caller's own home.
@@ -54,7 +63,8 @@ pub enum SpaceKind {
 }
 
 /// Who a shared space gives access to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[schema(as = FilesSpaceAudience)]
 #[serde(rename_all = "snake_case")]
 pub enum Audience {
     /// Owners, admins and members; guests are excluded.
@@ -64,7 +74,8 @@ pub enum Audience {
 }
 
 /// What a new shared space grants.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[schema(as = FilesSpaceRole)]
 #[serde(rename_all = "snake_case")]
 pub enum SpaceRole {
     /// Read and write.
@@ -94,7 +105,8 @@ impl Audience {
 }
 
 /// The body of `POST /spaces`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
+#[schema(as = FilesNewSpace)]
 #[serde(deny_unknown_fields)]
 pub struct NewSpace {
     /// The display name, unique per household by case-insensitive comparison.
@@ -106,7 +118,8 @@ pub struct NewSpace {
 }
 
 /// The body of `PATCH /spaces/{id}`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
+#[schema(as = FilesRenameSpace)]
 #[serde(deny_unknown_fields)]
 pub struct RenameSpace {
     /// The new display name.
@@ -114,7 +127,8 @@ pub struct RenameSpace {
 }
 
 /// The listing's body.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
+#[schema(as = FilesSpaces)]
 pub struct SpacesBody {
     /// The caller's spaces.
     pub items: Vec<Space>,
@@ -610,36 +624,76 @@ async fn delete_route(
 /// The space operations of `/api/files/v1`.
 #[must_use]
 pub fn routes() -> Vec<RouteSpec> {
+    let op = |id: &str, description: &str| {
+        OperationBuilder::new()
+            .operation_id(Some(id))
+            .tag("files")
+            .description(Some(description))
+    };
+    let list = op(
+        "listSpaces",
+        "The caller's Home, made on first use, the shared spaces the caller may view, and the \
+         homes of former members that were handed over.",
+    )
+    .response("200", answer::<SpacesBody>("The spaces"))
+    .build();
+    let create = op(
+        "createSpace",
+        "Makes a shared space, for a manager of the household.",
+    )
+    .request_body(Some(body::<NewSpace>()))
+    .response("201", answer::<Space>("The new space"))
+    .response("403", problem_response(NO_MANAGER))
+    .response("409", problem_response(NAME_TAKEN))
+    .build();
+    let rename = op(
+        "renameSpace",
+        "Renames a shared space, for a manager of the household.",
+    )
+    .request_body(Some(body::<RenameSpace>()))
+    .response("200", answer::<Space>("The renamed space"))
+    .response("403", problem_response(NO_MANAGER))
+    .response("404", problem_response(NO_SPACE))
+    .response("409", problem_response(NAME_TAKEN))
+    .build();
+    let remove = op(
+        "deleteSpace",
+        "Removes an empty shared space, for a manager of the household.",
+    )
+    .response("204", ApiResponse::new("The space is gone"))
+    .response("403", problem_response(NO_MANAGER))
+    .response("404", problem_response(NO_SPACE))
+    .response(
+        "409",
+        problem_response("`files:space-not-empty`: something is still in it, or in its trash"),
+    )
+    .build();
     vec![
-        route(Method::GET, "/spaces", "listSpaces", get(list_route)),
-        route(Method::POST, "/spaces", "createSpace", post(create_route)),
-        route(
+        RouteSpec::new(1, Method::GET, "/spaces", get(list_route), list)
+            .with_components(schemas::<SpacesBody>()),
+        RouteSpec::new(1, Method::POST, "/spaces", post(create_route), create)
+            .with_components(exchanged::<NewSpace, Space>()),
+        RouteSpec::new(
+            1,
             Method::PATCH,
             "/spaces/{id}",
-            "renameSpace",
             patch(rename_route),
-        ),
-        route(
+            rename,
+        )
+        .with_components(exchanged::<RenameSpace, Space>()),
+        RouteSpec::new(
+            1,
             Method::DELETE,
             "/spaces/{id}",
-            "deleteSpace",
             delete(delete_route),
+            remove,
         ),
     ]
 }
 
-fn route(
-    method: Method,
-    path: &'static str,
-    operation_id: &str,
-    handler: axum::routing::MethodRouter<ModuleCtx>,
-) -> RouteSpec {
-    let op = OperationBuilder::new()
-        .operation_id(Some(operation_id))
-        .tag("files")
-        .build();
-    RouteSpec::new(1, method, path, handler, op)
-}
+const NO_MANAGER: &str = "The caller does not manage the household";
+const NO_SPACE: &str = "No such space";
+const NAME_TAKEN: &str = "`files:name-conflict`: another shared space has the name";
 
 /// The caller's home root, created on first use; `None` for principals that get no home.
 pub(crate) async fn home_root(

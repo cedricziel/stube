@@ -37,7 +37,7 @@ Files SHALL offer household owners and admins a page, on the web and in Hub, tha
 
 ### Requirement: A mount says what is wrong with it
 
-`GET /api/files/v1/mounts` and `GET /api/files/v1/mounts/{id}` SHALL report `problem` (`not_allowed`, `missing`, `unreadable`, `empty`, `replaced`, `scan_failed` or null), `entries` and, after a finished full scan, `last_scan`. An empty directory where entries were known SHALL be `empty` even when its identity changed. No response SHALL contain a host path.
+`GET /api/files/v1/mounts` and `GET /api/files/v1/mounts/{id}` SHALL report `problem` (`not_allowed`, `server_folder`, `missing`, `unreadable`, `empty`, `replaced`, `scan_failed` or null), `entries` and, after a finished full scan, `last_scan`. An empty directory where entries were known SHALL be `empty` even when its identity changed. No response SHALL contain a host path.
 
 #### Scenario: Disk unmounted
 

@@ -26,9 +26,12 @@ void main() {
     int? waiting,
     bool setUp = true,
     bool? sharing,
+    StubeLanguage language = StubeLanguage.english,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
+        builder: (_, child) =>
+            StubeLanguageScope(language: language, child: child!),
         theme: StubeTheme.light(),
         home: Scaffold(
           body: PhotosSignOutWords(
@@ -74,6 +77,35 @@ void main() {
     expect(
       words.first,
       startsWith('1 item isn’t backed up yet. Signing out doesn’t delete it,'),
+    );
+  });
+
+  testWidgets('it_says_it_in_german', (tester) async {
+    final words = await said(
+      tester,
+      waiting: 12,
+      sharing: true,
+      language: StubeLanguage.german,
+    );
+    expect(words, [
+      '12 Objekte sind noch nicht gesichert. Beim Abmelden werden sie nicht '
+          'gelöscht, und solange du abgemeldet bist, wird nichts gesichert.',
+      'Fotos, die schon in Stube sind, bleiben dort. Wenn du dich wieder '
+          'anmeldest, werden sie nicht noch einmal gesendet.',
+      'Geteiltes, das noch hinzugefügt wird, bricht ab, und du musst es noch '
+          'einmal teilen. Die Originale bleiben, wo sie sind.',
+    ]);
+  });
+
+  testWidgets('one_item_and_none_waiting_in_formal_german', (tester) async {
+    const formal = StubeLanguage.germanFormal;
+    expect(
+      (await said(tester, waiting: 1, sharing: false, language: formal)).first,
+      startsWith('1 Objekt ist noch nicht gesichert.'),
+    );
+    expect(
+      (await said(tester, waiting: 0, sharing: false, language: formal)).first,
+      'Solange Sie abgemeldet sind, wird nichts gesichert.',
     );
   });
 

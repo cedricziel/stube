@@ -172,7 +172,7 @@ describe.each([
     });
     expect(viewer()).toBeNull();
     expect(document.querySelector('section[aria-label="Albums"]')?.closest("[inert]")).toBeNull();
-    const nav = document.querySelector<HTMLElement>('nav[aria-label="Photos sections"] button');
+    const nav = document.querySelector<HTMLElement>('nav[aria-label="Photos sections"] [data-section="albums"]');
     if (!nav) throw new Error("no nav");
     await userEvent.click(nav);
     expect(document.activeElement).toBe(nav);

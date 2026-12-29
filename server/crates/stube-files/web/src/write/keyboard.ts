@@ -1,3 +1,5 @@
+import { zoomedIn } from "@stube/ui";
+
 /**
  * Ends a scroll area where the keyboard begins, while somebody writes in it. Safari lays its
  * keyboard over the page and moves the whole window instead, which hides the line one writes in. An
@@ -13,8 +15,7 @@ export function aboveKeyboard(area: HTMLElement): (() => void) | undefined {
   if (!seen || !room || !window.matchMedia("(pointer: coarse)").matches) return;
   let under = 0;
   const fit = (): void => {
-    // Somebody who zooms in moves the window on purpose.
-    if (seen.scale > 1.01) return;
+    if (zoomedIn(seen)) return;
     // A field elsewhere, such as in a dialog, is brought into view by moving the window.
     const here = area.matches(":focus-within");
     room.toggleAttribute("data-low", here && seen.height < LOW);

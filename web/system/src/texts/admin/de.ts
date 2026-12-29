@@ -275,6 +275,8 @@ export const de: AdminTexts = {
     list: "Ordner",
     missing:
       "Dieser Ordner war beim Start von Stube nicht da. Prüfe die Festplatte.",
+    overlaps:
+      "Stube öffnet diesen Ordner nicht, weil er sich mit dem Ordner überschneidet, in dem Stube die eigenen Daten hat. Trage in der Einstellungsdatei einen anderen Ordner ein und starte Stube dann neu.",
     fixed: "In der Einstellungsdatei festgelegt",
     fixedHousehold: "In der Einstellungsdatei festgelegt.",
     choose: "Haushalte auswählen",

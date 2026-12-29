@@ -195,12 +195,17 @@ Tools that were not in an approval's tool snapshot SHALL NOT be listed or callab
 
 ### Requirement: Consent says what asks first
 
-The consent SHALL say, for the listed tools: that the client asks before it uses a tool that can delete or overwrite, that other changes happen without asking each time, and that tools which expose data outside the household always ask. It SHALL leave out each sentence that applies to no listed tool.
+The consent SHALL say, for the listed tools: that the client asks before it uses a tool that can delete or overwrite, that other changes happen without asking each time, and that tools which expose data outside the household always ask. It SHALL say of each tool built with `may_always_confirm` when Stube always asks, and SHALL then name this exception where it says that other changes happen without asking. It SHALL leave out each sentence that applies to no listed tool.
 
 #### Scenario: Client that only adds data
 
 - **WHEN** a member reaches consent for a scope whose tools can change but not delete or overwrite
 - **THEN** the page says "It can make these changes without asking you each time." and offers no unattended-writes choice
+
+#### Scenario: Client with a tool that asks for some calls
+
+- **WHEN** a member reaches consent for a tool that adds data and always asks "when it sets a reminder that rings for other people"
+- **THEN** the tool says "Stube always asks when it sets a reminder that rings for other people.", and the page says "It can make these changes without asking you each time, except where a tool above says that Stube always asks."
 
 ### Requirement: Unattended write approval
 

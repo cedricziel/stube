@@ -3,21 +3,20 @@
   import { Button, Dialog, TextField } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
   import {
+    apiClient,
     asProblem,
-    call,
     copyText,
     discover,
-    explain,
     type Discovery,
+    explain,
     isStoredRefusal,
-    listAll,
     readDiscovery,
     RetryKey,
   } from "../api.ts";
   import { dateTime, scopeApps } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import AppChoices from "./AppChoices.svelte";
-  import type { AppPassword, CreatedAppPassword, Me } from "./api.ts";
+  import type { AppPassword, CreatedAppPassword } from "./api.ts";
   import DeviceSetup from "./DeviceSetup.svelte";
   import { type PhoneApp, serverUrl, unusable } from "./phone.ts";
   import PhoneSetup from "./PhoneSetup.svelte";
@@ -62,7 +61,7 @@
   let passwords: AppPassword[] = $state([]);
   /** Apps that serve a client protocol under `/dav/`, the only place app passwords work. */
   let apps: readonly string[] = $state([]);
-  let discovery: Discovery = $state({});
+  let discovery: Partial<Discovery> = $state({});
   let username = $state("");
   let failure: string | null = $state(null);
   const revoking = new SvelteSet<string>();
@@ -113,14 +112,16 @@
 
   async function load(): Promise<void> {
     const [items, found, me] = await Promise.all([
-      listAll<AppPassword>(ctx.api, "/me/app-passwords", ctx.signal),
+      apiClient(ctx.api)
+        .GET("/api/v1/me/app-passwords", { signal: ctx.signal })
+        .then(({ data }) => data.items),
       (phone ? readDiscovery : discover)(ctx.api, ctx.signal),
-      call<Me>(ctx.api, "GET", "/me", { signal: ctx.signal }),
+      apiClient(ctx.api).GET("/api/v1/me", { signal: ctx.signal }),
     ]);
     passwords = items;
     discovery = found;
     apps = (found.modules ?? [])
-      .filter((m) => m.protocols.length > 0)
+      .filter((m) => (m.protocols ?? []).length > 0)
       .map((m) => m.id);
     username = me.data.username;
   }
@@ -130,11 +131,11 @@
     unseen = name;
     const now = ++version;
     try {
-      const items = await listAll<AppPassword>(
-        ctx.api,
-        "/me/app-passwords",
-        ctx.signal,
-      );
+      const items = (
+        await apiClient(ctx.api).GET("/api/v1/me/app-passwords", {
+          signal: ctx.signal,
+        })
+      ).data.items;
       if (now === version) passwords = items;
     } catch {
       // The notice stays; the list is as old as before.
@@ -175,13 +176,11 @@
         .flatMap((app) => [`${app}:read`, `${app}:write`]),
     };
     try {
-      const { data } = await call<CreatedAppPassword>(
-        ctx.api,
-        "POST",
-        "/me/app-passwords",
+      const { data } = await apiClient(ctx.api).POST(
+        "/api/v1/me/app-passwords",
         {
+          params: { header: { "Idempotency-Key": retry.for(body) } },
           body,
-          idempotencyKey: retry.for(body),
           signal: AbortSignal.any([ctx.signal, sent.signal]),
         },
       );
@@ -216,12 +215,10 @@
     revoking.add(password.id);
     failure = null;
     try {
-      await call(
-        ctx.api,
-        "DELETE",
-        `/me/app-passwords/${encodeURIComponent(password.id)}`,
-        { signal: ctx.signal },
-      );
+      await apiClient(ctx.api).DELETE("/api/v1/me/app-passwords/{id}", {
+        params: { path: { id: password.id } },
+        signal: ctx.signal,
+      });
       version++;
       passwords = passwords.filter((p) => p.id !== password.id);
       // A repeated creation would show the value of the password that is gone.

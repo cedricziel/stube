@@ -6,14 +6,12 @@
 import type { ApiAccess } from "@stube/sdk";
 import type { TableColumn } from "@stube/ui";
 import { type FileNode, pathId } from "./api.ts";
+import type { Schemas } from "./client.ts";
 import type { Holder, NotePart } from "./note-tree.ts";
 import { isWorkbook } from "./open.ts";
 import { madeByServer } from "./previews.ts";
 
-export type LetterBlock =
-  | { readonly kind: "heading" | "item"; readonly level: number; readonly text: string }
-  | { readonly kind: "paragraph"; readonly text: string }
-  | { readonly kind: "table"; readonly rows: readonly (readonly string[])[] };
+export type LetterBlock = Schemas["FilesDocumentBlock"];
 
 export interface Letter {
   readonly parts: readonly NotePart[];
@@ -43,9 +41,10 @@ const LAYOUT = "Text only. Download the file for its layout and pictures.";
 
 /** The text of `file`, asked for until it is there; null when the server has none. */
 export async function readLetter(api: ApiAccess, file: FileNode, signal: AbortSignal): Promise<Letter | null> {
+  // eslint-disable-next-line stube/generated-client -- asked for again until it is there
   const response = await madeByServer(api, `/api/files/v1/files/${pathId(file.id)}/text`, signal);
   if (!response) return null;
-  const { blocks, truncated } = (await response.json()) as { blocks: LetterBlock[]; truncated: boolean };
+  const { blocks, truncated } = (await response.json()) as Schemas["FilesDocumentText"];
   if (blocks.length === 0) return null;
   return isWorkbook(file) ? workbookOf(blocks, truncated) : letterOf(blocks, truncated);
 }

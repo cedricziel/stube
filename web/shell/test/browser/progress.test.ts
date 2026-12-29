@@ -142,9 +142,7 @@ describe("progress tray", () => {
     progress.report("files", "upload", null);
     flushSync();
     await vi.waitFor(() => {
-      expect(document.activeElement?.getAttribute("aria-label")).toBe(
-        "Launcher",
-      );
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Home");
     });
 
     progress.report("files", "upload", task);

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/webview_handoff.dart';
 
+import 'texts/hub_texts.dart';
+
 /// Ends the web session General's webviews hold when the account signs out or the household
 /// changes (mobile-apps task 25.1).
 ///
@@ -52,10 +54,9 @@ final class WebSessionCleanup {
   );
 
   /// [notice] with a sentence that says web sign-in data stayed behind, when it did.
-  String? withNotice(String? notice) {
+  String? withNotice(String? notice, HubTexts says) {
     if (!_pending) return notice;
-    const left =
-        "Web sign-in data couldn't be removed from this phone yet. Stube Hub will try again.";
+    final left = says.webDataLeft;
     return notice == null ? left : '$notice $left';
   }
 

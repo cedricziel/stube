@@ -14,6 +14,7 @@ class StubeConfirmDialog extends StatelessWidget {
     required this.confirmLabel,
     required this.onConfirm,
     required this.onCancel,
+    this.cancelLabel = 'Cancel',
     super.key,
   });
 
@@ -25,6 +26,9 @@ class StubeConfirmDialog extends StatelessWidget {
 
   /// What the button that goes on says.
   final String confirmLabel;
+
+  /// What the button that leaves things says.
+  final String cancelLabel;
 
   /// Goes on.
   final VoidCallback onConfirm;
@@ -59,7 +63,7 @@ class StubeConfirmDialog extends StatelessWidget {
         child: DefaultTextStyle(style: theme.textTheme.bodyLarge!, child: body),
       ),
       actions: <Widget>[
-        TextButton(onPressed: onCancel, child: const Text('Cancel')),
+        TextButton(onPressed: onCancel, child: Text(cancelLabel)),
         FilledButton(onPressed: onConfirm, child: Text(confirmLabel)),
       ],
     );

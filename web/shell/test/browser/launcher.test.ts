@@ -82,6 +82,38 @@ describe("launcher", () => {
     }
   });
 
+  it.each([
+    ["a phone held sideways", 750, 338],
+    ["a tablet", 1024, 768],
+  ])("a_finger_or_escape_closes_it_on %s", async (_, width, height) => {
+    const touch = (enabled: boolean) =>
+      (
+        cdp() as unknown as {
+          send: (method: string, params: object) => Promise<unknown>;
+        }
+      ).send("Emulation.setTouchEmulationEnabled", { enabled });
+    await touch(true);
+    await page.viewport(width, height);
+    try {
+      showLauncher();
+      const close = page.getByRole("button", { name: "Close" });
+      await expect.element(close).toBeVisible();
+      expect(await axeViolations(document.body)).toEqual([]);
+      expect(close.elements()).toHaveLength(1);
+      await userEvent.click(close);
+      expect(document.querySelector("dialog")?.open).toBe(false);
+
+      // A keyboard may be attached.
+      for (const view of views.splice(0)) await unmount(view);
+      showLauncher();
+      await userEvent.keyboard("{Escape}");
+      expect(document.querySelector("dialog")?.open).toBe(false);
+    } finally {
+      await touch(false);
+      await page.viewport(1280, 800);
+    }
+  });
+
   it("click_opens_an_app", async () => {
     const { onopen } = showLauncher();
     const files = document.querySelector("[role=option]");

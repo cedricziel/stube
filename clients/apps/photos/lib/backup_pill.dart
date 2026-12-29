@@ -14,6 +14,8 @@ import 'backup/overdue_backup.dart';
 import 'backup/restore_attention.dart';
 import 'photos_backup_status.dart';
 import 'photos_backup_status_controller.dart';
+import 'texts/en.dart';
+import 'texts/photos_texts.dart';
 import 'when_words.dart';
 
 /// What the pill says about the backup.
@@ -332,7 +334,13 @@ class BackupPill extends StatelessWidget {
     if (summary == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
-    final label = backupSummaryWords(context, summary, now());
+    // English like the Library around it, which is not translated yet.
+    final label = backupSummaryWords(
+      context,
+      summary,
+      now(),
+      const EnglishPhotosTexts(),
+    );
     final (ink, soft, icon) = switch (summary.kind) {
       BackupPillKind.backedUp || BackupPillKind.backingUp => (
         Color(tokens.colors.success),
@@ -451,24 +459,25 @@ class BackupPill extends StatelessWidget {
   }
 }
 
-/// How the backup stands in words, as the pill and Settings say it.
+/// How the backup stands in words, as the pill and Settings say it, in [says].
 String backupSummaryWords(
   BuildContext context,
   BackupSummary summary,
   DateTime now,
+  PhotosTexts says,
 ) => switch (summary.kind) {
-  BackupPillKind.notSetUp => 'Set up backup',
-  BackupPillKind.unknown => 'Backup',
-  BackupPillKind.unreadable => 'Backup problem',
-  BackupPillKind.backingUp =>
-    summary.count > 0 ? 'Backing up ${summary.count}' : 'Backing up',
-  BackupPillKind.needsYou => 'Backup needs you',
-  BackupPillKind.failed => '${summary.count} failed',
-  BackupPillKind.check => 'Check backup',
-  BackupPillKind.overdue => 'Backup overdue',
-  BackupPillKind.waiting => '${summary.count} to back up',
-  BackupPillKind.backedUp =>
-    'Backed up ${whenWords(context, summary.at!, now)}',
+  BackupPillKind.notSetUp => says.setUpBackup,
+  BackupPillKind.unknown => says.backup,
+  BackupPillKind.unreadable => says.backupProblem,
+  BackupPillKind.backingUp => says.backingUp(summary.count),
+  BackupPillKind.needsYou => says.backupNeedsYou,
+  BackupPillKind.failed => says.backupFailed(summary.count),
+  BackupPillKind.check => says.checkBackup,
+  BackupPillKind.overdue => says.backupOverdue,
+  BackupPillKind.waiting => says.toBackUp(summary.count),
+  BackupPillKind.backedUp => says.backedUp(
+    whenWords(context, summary.at!, now, says),
+  ),
 };
 
 /// Whether a backup is set up, and how many items it has not backed up yet: null when that

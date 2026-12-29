@@ -1,5 +1,10 @@
 import type { ModuleContext } from "@stube/sdk";
 import { request, type Calendar } from "./api.ts";
+import { local } from "./client.ts";
+
+const exportOf = (id: string) =>
+  // eslint-disable-next-line stube/generated-client -- the browser downloads a file from here
+  `/api/calendar/v1/calendars/${local(id)}/export`;
 
 /**
  * Saves a whole calendar as one .ics file. Hub gets the ID and shows its own dialog. A browser
@@ -14,7 +19,7 @@ export async function save(ctx: ModuleContext, { id, kind, name }: Calendar) {
         ctx.toast(`${name} saved.`, { kind: "success" });
       return;
     }
-    const path = `/api/calendar/v1/calendars/${id.slice(-36)}/export`;
+    const path = exportOf(id);
     await (await request(ctx, path)).body?.cancel();
     if (ctx.signal.aborted) return;
     const link = document.createElement("a");

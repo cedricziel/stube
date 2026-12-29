@@ -9,7 +9,10 @@ pub mod common;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use common::{FakeBlobs, app_with_tokens, call, context_with_section, household, member, migrated};
+use common::{
+    MemoryInstanceSettings, app_with_tokens, call, call_with, context_with_instance_settings,
+    household, member, migrated,
+};
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use stube_db::testing::TestDb;
@@ -23,6 +26,7 @@ const OWNER: &str = "owner-token";
 const ADMIN: &str = "admin-token";
 
 struct World {
+    settings: Arc<MemoryInstanceSettings>,
     db: TestDb,
     household: HouseholdId,
     owner: Principal,
@@ -52,8 +56,14 @@ impl World {
                 "gone": {"path": missing, "read_only": true},
             }
         });
-        let ctx = context_with_section(db.db(), Arc::new(FakeBlobs::default()), section);
+        let settings = Arc::new(MemoryInstanceSettings::default());
+        let ctx = context_with_instance_settings(
+            db.db(),
+            section,
+            Arc::<MemoryInstanceSettings>::clone(&settings),
+        );
         Self {
+            settings,
             db,
             household,
             owner,
@@ -335,6 +345,51 @@ async fn put_households_for_unknown_mount_is_not_found() {
     assert_eq!(problem_type(&body), "urn:stube:problem:not-found");
 }
 
+/// Two server admins have the list open; the second one does not undo the first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_put_from_an_old_list_is_refused_and_not_audited() {
+    let world = World::new(&[]).await;
+    let household = world.household.uuid().to_string();
+    let put = async |if_match: &str| {
+        call_with(
+            world.app(),
+            Method::PUT,
+            "/api/v1/admin/files/mounts/media/households",
+            ADMIN,
+            None,
+            &[("if-match", if_match)],
+            Some(&json!({"households": [household]}).to_string()),
+        )
+        .await
+    };
+    let (_, listed, _) = call_with(
+        world.app(),
+        Method::GET,
+        "/api/v1/admin/files/mounts",
+        ADMIN,
+        None,
+        &[],
+        None,
+    )
+    .await;
+    let read = listed["etag"].to_str().unwrap();
+
+    let (status, changed, body) = put(read).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, body) = put(read).await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{body}");
+    assert_eq!(body["type"], "urn:stube:problem:precondition-failed");
+
+    let audit = world.settings.audit.lock().unwrap().clone();
+    assert_eq!(audit.len(), 1, "{audit:?}");
+    assert_eq!(audit[0].action(), "mount.households");
+    assert_eq!(audit[0].object_id(), "media");
+    assert_eq!(audit[0].details(), &json!({"households": [household]}));
+
+    let (status, _, body) = put(changed["etag"].to_str().unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn repeated_put_keeps_same_list() {
     let world = World::new(&["*"]).await;
@@ -412,6 +467,24 @@ async fn effective_households_are_unique() {
     assert_eq!(effective.len(), 2, "{media}");
     assert!(effective.contains(&json!(household)), "{media}");
     assert!(effective.contains(&json!(other)), "{media}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_admin_sees_which_folder_overlaps_the_servers_own() {
+    let world = World::new(&["*"]).await;
+    assert_eq!(world.media().await["overlaps_server_folders"], false);
+
+    std::fs::create_dir(world.path.join(common::SERVER_FOLDER)).unwrap();
+
+    assert_eq!(world.media().await["overlaps_server_folders"], true);
+    let (_, body) = world.admin_mounts().await;
+    let gone = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == "gone")
+        .unwrap();
+    assert_eq!(gone["overlaps_server_folders"], false, "a missing folder");
 }
 
 #[tokio::test(flavor = "multi_thread")]
