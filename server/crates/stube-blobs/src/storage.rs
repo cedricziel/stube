@@ -15,6 +15,11 @@ use serde::{Deserialize, Serialize};
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::openapi::openapi::request_body::{RequestBody, RequestBodyBuilder};
+use stube_sdk::openapi::openapi::response::Response as ApiResponse;
+use stube_sdk::openapi::openapi::schema::{ArrayBuilder, ObjectBuilder, Schema, SchemaType, Type};
+use stube_sdk::openapi::openapi::{Components, Content, Ref, Required};
+use stube_sdk::openapi::{PartialSchema as _, ToSchema};
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{
     AccountId, CoreProblem, HouseholdId, ModuleCtx, Page, Principal, Problem, RouteMeta, RouteSpec,
@@ -34,7 +39,8 @@ pub const STEP_UP_MAX_AGE: Duration = Duration::minutes(10);
 const MANAGE: &str = "manage";
 
 /// One usage level: bytes held and bytes reserved for open uploads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[schema(as = StorageLevel)]
 pub struct Level {
     /// The logical bytes the account holds, or the household's physical bytes.
     pub used_bytes: i64,
@@ -45,7 +51,8 @@ pub struct Level {
 }
 
 /// The body of `GET /storage/usage`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[schema(as = StorageUsage)]
 pub struct Usage {
     /// The caller's own usage.
     pub account: Level,
@@ -54,9 +61,10 @@ pub struct Usage {
 }
 
 /// One item of `GET /storage/quotas`: a member's quota and usage.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 pub struct AccountQuota {
     /// The member.
+    #[schema(value_type = String)]
     pub account_id: AccountId,
     /// The quota in bytes; `null` when unlimited.
     pub limit_bytes: Option<i64>,
@@ -67,35 +75,155 @@ pub struct AccountQuota {
 }
 
 /// The body of the household-quota responses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 pub struct HouseholdQuota {
     /// The household.
+    #[schema(value_type = String)]
     pub household_id: HouseholdId,
     /// The quota in bytes.
     pub limit_bytes: i64,
 }
 
 /// The body of a quota `PUT`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
+#[schema(as = QuotaLimit)]
 #[serde(deny_unknown_fields)]
 struct Limit {
+    /// The quota in bytes, zero or more.
+    #[schema(minimum = 0)]
     limit_bytes: i64,
+}
+
+/// The page of quotas, as [`Page`] writes it.
+fn account_quotas_schema() -> Schema {
+    ObjectBuilder::new()
+        .property(
+            "items",
+            ArrayBuilder::new().items(Ref::from_schema_name("AccountQuota")),
+        )
+        .required("items")
+        .property(
+            "next_cursor",
+            ObjectBuilder::new()
+                .schema_type(SchemaType::from_iter([Type::String, Type::Null]))
+                .description(Some("Always `null`: one page lists every member")),
+        )
+        .required("next_cursor")
+        .build()
+        .into()
+}
+
+/// The `OpenAPI` components of the storage routes.
+fn components() -> Components {
+    let mut components = Components::new();
+    for (name, schema) in [
+        ("StorageLevel", Level::schema()),
+        ("StorageUsage", Usage::schema()),
+        ("AccountQuota", AccountQuota::schema()),
+        ("AccountQuotas", account_quotas_schema().into()),
+        ("HouseholdQuota", HouseholdQuota::schema()),
+        ("QuotaLimit", Limit::schema()),
+    ] {
+        components.schemas.insert(name.to_owned(), schema);
+    }
+    components
+}
+
+/// JSON content of the component `name`.
+fn content(name: &str) -> Content {
+    Content::new(Some(Ref::from_schema_name(name)))
+}
+
+/// The JSON answer `name`.
+fn answer(description: &str, name: &str) -> ApiResponse {
+    ApiResponse::builder()
+        .description(description)
+        .content("application/json", content(name))
+        .build()
+}
+
+/// The body of a quota `PUT`.
+fn limit_body() -> RequestBody {
+    RequestBodyBuilder::new()
+        .content("application/json", content("QuotaLimit"))
+        .required(Some(Required::True))
+        .build()
 }
 
 /// The routes, served by the store `handle` holds for its configured default quotas.
 #[must_use]
 pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
-    let op = |id: &str| {
-        OperationBuilder::new()
-            .operation_id(Some(id))
-            .tag("storage")
-    };
     let account = || {
         path_parameter(
             "account_id",
             "The member's full ID, `stube:core:account:<uuid>`; the UUID alone is not found",
         )
     };
+    vec![
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/storage/usage",
+            get(usage_route).layer(Extension(handle.clone())),
+            op("getStorageUsage")
+                .response(
+                    "200",
+                    answer(
+                        "What the caller holds; the household's usage for its managers",
+                        "StorageUsage",
+                    ),
+                )
+                .build(),
+        )
+        .with_meta(RouteMeta::rest(&Method::GET)),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/storage/quotas",
+            get(quotas_route).layer(Extension(handle.clone())),
+            op("listStorageQuotas")
+                .response(
+                    "200",
+                    answer("Every member's quota and usage", "AccountQuotas"),
+                )
+                .build(),
+        )
+        .with_meta(RouteMeta::rest(&Method::GET).with_extra_scope("core:admin")),
+        RouteSpec::new(
+            1,
+            Method::PUT,
+            "/storage/quotas/accounts/{account_id}",
+            put(set_account_quota_route).layer(Extension(handle.clone())),
+            op("setAccountQuota")
+                .parameter(account())
+                .request_body(Some(limit_body()))
+                .response(
+                    "200",
+                    answer("The member's new quota and usage", "AccountQuota"),
+                )
+                .build(),
+        )
+        .with_meta(RouteMeta::rest(&Method::PUT).with_extra_scope("core:admin")),
+        RouteSpec::new(
+            1,
+            Method::DELETE,
+            "/storage/quotas/accounts/{account_id}",
+            axum::routing::delete(delete_account_quota_route).layer(Extension(handle.clone())),
+            op("deleteAccountQuota")
+                .parameter(account())
+                .response("204", ApiResponse::new("The member has the default quota"))
+                .build(),
+        )
+        .with_meta(RouteMeta::rest(&Method::DELETE).with_extra_scope("core:admin")),
+    ]
+    .into_iter()
+    .chain(household_routes(handle))
+    .map(|route| route.with_components(components()))
+    .collect()
+}
+
+/// The instance admin's routes of a household's quota.
+fn household_routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
     let household = || {
         path_parameter(
             "household_id",
@@ -105,42 +233,14 @@ pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
     vec![
         RouteSpec::new(
             1,
-            Method::GET,
-            "/storage/usage",
-            get(usage_route).layer(Extension(handle.clone())),
-            op("getStorageUsage").build(),
-        )
-        .with_meta(RouteMeta::rest(&Method::GET)),
-        RouteSpec::new(
-            1,
-            Method::GET,
-            "/storage/quotas",
-            get(quotas_route).layer(Extension(handle.clone())),
-            op("listStorageQuotas").build(),
-        )
-        .with_meta(RouteMeta::rest(&Method::GET).with_extra_scope("core:admin")),
-        RouteSpec::new(
-            1,
-            Method::PUT,
-            "/storage/quotas/accounts/{account_id}",
-            put(set_account_quota_route).layer(Extension(handle.clone())),
-            op("setAccountQuota").parameter(account()).build(),
-        )
-        .with_meta(RouteMeta::rest(&Method::PUT).with_extra_scope("core:admin")),
-        RouteSpec::new(
-            1,
-            Method::DELETE,
-            "/storage/quotas/accounts/{account_id}",
-            axum::routing::delete(delete_account_quota_route).layer(Extension(handle.clone())),
-            op("deleteAccountQuota").parameter(account()).build(),
-        )
-        .with_meta(RouteMeta::rest(&Method::DELETE).with_extra_scope("core:admin")),
-        RouteSpec::new(
-            1,
             Method::PUT,
             "/admin/households/{household_id}/quota",
             put(set_household_quota_route).layer(Extension(handle.clone())),
-            op("setHouseholdQuota").parameter(household()).build(),
+            op("setHouseholdQuota")
+                .parameter(household())
+                .request_body(Some(limit_body()))
+                .response("200", answer("The household's new quota", "HouseholdQuota"))
+                .build(),
         )
         .with_meta(
             RouteMeta::rest(&Method::PUT)
@@ -152,7 +252,13 @@ pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
             Method::DELETE,
             "/admin/households/{household_id}/quota",
             axum::routing::delete(delete_household_quota_route).layer(Extension(handle.clone())),
-            op("deleteHouseholdQuota").parameter(household()).build(),
+            op("deleteHouseholdQuota")
+                .parameter(household())
+                .response(
+                    "204",
+                    ApiResponse::new("The household has the default quota"),
+                )
+                .build(),
         )
         .with_meta(
             RouteMeta::rest(&Method::DELETE)
@@ -160,6 +266,13 @@ pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
                 .with_extra_scope("instance:admin"),
         ),
     ]
+}
+
+/// A storage operation.
+fn op(id: &str) -> OperationBuilder {
+    OperationBuilder::new()
+        .operation_id(Some(id))
+        .tag("storage")
 }
 
 /// The default limit of `scope`, when the configuration sets one.

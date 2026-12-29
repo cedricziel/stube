@@ -5401,6 +5401,7 @@ dependencies = [
  "stube-gateway",
  "stube-identity",
  "stube-sdk",
+ "stube-testkit",
  "tempfile",
  "thiserror 2.0.24",
  "time",
@@ -6052,6 +6053,7 @@ dependencies = [
  "stube-gateway",
  "stube-identity",
  "stube-sdk",
+ "stube-testkit",
  "subtle",
  "tempfile",
  "thiserror 2.0.24",
@@ -6060,6 +6062,7 @@ dependencies = [
  "tower",
  "tracing",
  "url",
+ "utoipa",
  "uuid",
  "zeroize",
 ]

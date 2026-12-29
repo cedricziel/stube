@@ -1875,11 +1875,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description The blob's bytes, which never change. Honours one byte `Range`, `If-Range` and `If-None-Match`. */
         get: operations["getBlob"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
+        /** @description The blob's bytes, which never change. Honours one byte `Range`, `If-Range` and `If-None-Match`. */
         head: operations["headBlob"];
         patch?: never;
         trace?: never;
@@ -2979,6 +2981,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description What the web shell boots from. Honours `If-None-Match`. */
         get: operations["getUiManifest"];
         put?: never;
         post?: never;
@@ -3029,6 +3032,31 @@ export interface components {
         AcceptedInvitation: {
             household_id: string;
             role: string;
+        };
+        /** @description One item of `GET /storage/quotas`: a member's quota and usage. */
+        AccountQuota: {
+            /** @description The member. */
+            account_id: string;
+            /**
+             * Format: int64
+             * @description The quota in bytes; `null` when unlimited.
+             */
+            limit_bytes?: number | null;
+            /**
+             * Format: int64
+             * @description Bytes reserved by the member's open uploads.
+             */
+            reserved_bytes: number;
+            /**
+             * Format: int64
+             * @description The logical bytes the member holds.
+             */
+            used_bytes: number;
+        };
+        AccountQuotas: {
+            items: components["schemas"]["AccountQuota"][];
+            /** @description Always `null`: one page lists every member */
+            next_cursor: string | null;
         };
         /** @description One `ActivityStreams` actor. */
         ActivityActor: {
@@ -3295,6 +3323,19 @@ export interface components {
              */
             track_number?: number | null;
         };
+        /**
+         * @description An app a module offers beside its own navigation entry (notes-app design D1). Clients
+         *     show it like a module of its own, with the module's web bundle; it is on exactly when
+         *     the module is, and reading the module is what it takes to open it.
+         */
+        AppEntry: {
+            /** @description The app's id, unique among modules and apps; the bundle finds it in `ctx.module.id`. */
+            id: string;
+            /** @description Its navigation entry. */
+            nav: components["schemas"]["NavEntry"];
+            /** @description Its deep-link route patterns, `/<id>` or below it. */
+            routes: string[];
+        };
         AppPassword: {
             created_at: string;
             household_id: string;
@@ -3435,6 +3476,44 @@ export interface components {
         AvailableMounts: {
             /** @description The items. */
             items: components["schemas"]["AvailableMount"][];
+        };
+        /**
+         * @description Who the UI manifest lists a provider for. Listing grants nothing: the read operation
+         *     authorizes every request.
+         * @enum {string}
+         */
+        BackgroundActivityAudience: "module_reader" | "household_manager";
+        /**
+         * @description What a module advertises so the shell can show its background work.
+         *
+         *     Unlike other contributions, an invalid or over-budget provider does not abort
+         *     startup: the registry leaves it out and reports it in
+         *     [`Collected::refused`](crate::contributions::Collected::refused). As WIT it is
+         *     `contribution { kind: "background-activity", key: id, payload-json }`.
+         */
+        BackgroundActivityProvider: {
+            /** @description Who the UI manifest lists the provider for. */
+            audience: components["schemas"]["BackgroundActivityAudience"];
+            /** @description The module's app route that shows the work. */
+            details?: string | null;
+            /** @description An icon from [`crate::icons::NAMES`]. */
+            icon: string;
+            /** @description `<module>.<slug>`, such as `files.mount-scan`. */
+            id: string;
+            /** @description What the work is called, as plain text. */
+            label: string;
+            /** @description Plain-text labels a snapshot row selects by key. */
+            phase_labels?: {
+                [key: string]: string;
+            };
+            /**
+             * @description The full path of the module's GET operation that returns a
+             *     [`BackgroundActivitySnapshot`] as `background_activity`. The operation requires
+             *     no parameter and no body.
+             */
+            read: string;
+            /** @description The MCP tool mirroring `read`. */
+            tool: string;
         };
         /**
          * @description Why an instance admin should hear about the backups without looking.
@@ -3824,6 +3903,18 @@ export interface components {
         ClearCompletedTasks: {
             /** Format: uuid */
             list_id?: string;
+        };
+        /** @description A module's client surface; one per module. */
+        ClientSurface: {
+            /** @description Further apps of the module, each with an icon of its own. */
+            apps?: components["schemas"]["AppEntry"][];
+            nav?: components["schemas"]["NavEntry"] | null;
+            /** @description Routes that open content of a MIME type. */
+            open_with: components["schemas"]["MimeRoute"][];
+            /** @description Deep-link route patterns, such as `/calendar/event/{id}`. */
+            routes: string[];
+            /** @description Routes that accept shared content of a MIME type. */
+            share_targets: components["schemas"]["MimeRoute"][];
         };
         CompleteChore: {
             /** Format: date */
@@ -4471,6 +4562,16 @@ export interface components {
         HouseholdName: {
             name: string;
         };
+        /** @description The body of the household-quota responses. */
+        HouseholdQuota: {
+            /** @description The household. */
+            household_id: string;
+            /**
+             * Format: int64
+             * @description The quota in bytes.
+             */
+            limit_bytes: number;
+        };
         HouseholdRoleChange: {
             role: string;
         };
@@ -4741,6 +4842,13 @@ export interface components {
         MemberSignOutRequest: {
             revoke_app_credentials?: boolean;
         };
+        /** @description A route that handles a MIME type; `type/*` matches every subtype. */
+        MimeRoute: {
+            /** @description The MIME type. */
+            mime: string;
+            /** @description The route pattern. */
+            route: string;
+        };
         /** @description One item of `GET /household/modules` (design D14). */
         ModuleItem: {
             /** @description Whether the module is on for the caller's household. */
@@ -4929,6 +5037,16 @@ export interface components {
         MySignIns: {
             items: components["schemas"]["MySignIn"][];
             next_cursor: string | null;
+        };
+        /** @description A navigation entry. */
+        NavEntry: {
+            /**
+             * @description An icon name from the shared icon set, [`crate::icons::NAMES`]; the
+             *     `ClientSurface` validator refuses any other name at startup.
+             */
+            icon: string;
+            /** @description The label. */
+            name: string;
         };
         /** @description The body of `POST /notebooks`: a new one by `name`, or an existing `folder`. */
         NewNotebook: {
@@ -5614,6 +5732,14 @@ export interface components {
             /** @description The job that deletes the subtree. */
             job: string;
         };
+        /** @description The body of a quota `PUT`. */
+        QuotaLimit: {
+            /**
+             * Format: int64
+             * @description The quota in bytes, zero or more.
+             */
+            limit_bytes: number;
+        };
         RecoveryAudit: {
             items: components["schemas"]["RecoveryEntry"][];
             next_cursor: string | null;
@@ -5897,6 +6023,21 @@ export interface components {
             /** @description The new share role. */
             role?: string | null;
         };
+        /** @description What the web shell boots from. */
+        ShellManifest: {
+            /** @description Changes with the shell's build and every bundle's metadata. */
+            build: string;
+            /** @description The version of the web contract the shell offers. */
+            contract: string;
+            features: components["schemas"]["UiFeatures"];
+            household: components["schemas"]["UiHousehold"];
+            import_map?: components["schemas"]["UiImportMap"] | null;
+            /** @description The enabled modules in dock order. */
+            modules: components["schemas"]["UiModule"][];
+            runtime: components["schemas"]["UiRuntime"];
+            /** @description The system apps the caller may open: `search`, `settings` and `admin`. */
+            system_apps: string[];
+        };
         ShoppingItem: {
             checked: boolean;
             /** Format: uuid */
@@ -5912,6 +6053,30 @@ export interface components {
         SignOutRequest: {
             keep_current?: boolean;
             revoke_app_credentials?: boolean;
+        };
+        /** @description One usage level: bytes held and bytes reserved for open uploads. */
+        StorageLevel: {
+            /**
+             * Format: int64
+             * @description The quota in bytes; `null` when unlimited.
+             */
+            limit_bytes?: number | null;
+            /**
+             * Format: int64
+             * @description Bytes reserved by open uploads at that level.
+             */
+            reserved_bytes: number;
+            /**
+             * Format: int64
+             * @description The logical bytes the account holds, or the household's physical bytes.
+             */
+            used_bytes: number;
+        };
+        /** @description The body of `GET /storage/usage`. */
+        StorageUsage: {
+            /** @description The caller's own usage. */
+            account: components["schemas"]["StorageLevel"];
+            household?: components["schemas"]["StorageLevel"] | null;
         };
         /** @description One resolved object. */
         SummaryDto: {
@@ -6093,6 +6258,114 @@ export interface components {
             size: number;
             /** @description Track title. */
             title: string;
+        };
+        /** @description What the shell loads a module's web UI from. */
+        UiBundle: {
+            /** @description The object types a window may accept. */
+            accepts: string[];
+            backgrounds: components["schemas"]["UiBundleBackground"][];
+            /** @description The web contract range the bundle supports, such as `^1`. */
+            contract: string;
+            /** @description The absolute paths of the stylesheets. */
+            css: string[];
+            /** @description The absolute path of the entry module. */
+            entry: string;
+            /** @description `shared` or `bundled`. */
+            runtime: string;
+            windows: components["schemas"]["UiBundleWindows"];
+        };
+        /** @description A surface that runs without a window, such as a mini-player. */
+        UiBundleBackground: {
+            autostart: boolean;
+            id: string;
+            slot: string;
+            title: string;
+        };
+        /** @description How a module's windows open; sizes are width and height in CSS pixels. */
+        UiBundleWindows: {
+            default_size?: number[] | null;
+            min_size?: number[] | null;
+            multi: boolean;
+        };
+        UiDesktop: {
+            dock: components["schemas"]["UiDesktopDock"];
+            focused: string | null;
+            order: string[];
+            preferences: components["schemas"]["UiDesktopPreferences"];
+            v: number;
+            windows: components["schemas"]["UiDesktopWindow"][];
+        };
+        /** @enum {string} */
+        UiDesktopContrast: "system" | "more";
+        UiDesktopDock: {
+            pinned: string[];
+            position: components["schemas"]["UiDesktopDockPosition"];
+        };
+        /** @enum {string} */
+        UiDesktopDockPosition: "bottom" | "left" | "right";
+        /** @enum {string} */
+        UiDesktopMotion: "system" | "reduced";
+        UiDesktopPreferences: {
+            contrast: components["schemas"]["UiDesktopContrast"];
+            motion: components["schemas"]["UiDesktopMotion"];
+            theme: components["schemas"]["UiDesktopTheme"];
+        };
+        /** @enum {string} */
+        UiDesktopSnap: "left" | "right" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "maximized";
+        /** @enum {string} */
+        UiDesktopTheme: "system" | "light" | "dark";
+        UiDesktopWindow: {
+            app: string;
+            h: number;
+            id: string;
+            route: string;
+            snap: null | components["schemas"]["UiDesktopSnap"];
+            state: components["schemas"]["UiDesktopWindowState"];
+            w: number;
+            x: number;
+            y: number;
+        };
+        /** @enum {string} */
+        UiDesktopWindowState: "normal" | "minimized";
+        /** @description The features the server offers, from discovery (design D6). */
+        UiFeatures: {
+            /** @description A `notify` provider is present. */
+            notifications: boolean;
+            /** @description `search.semantic_spaces` is not empty. */
+            semantic_search: boolean;
+            /** @description The `notify` provider advertises a VAPID key. */
+            web_push: boolean;
+        };
+        /** @description The caller's household. */
+        UiHousehold: {
+            id: string;
+            name: string;
+        };
+        /** @description The import map of the shell's build. */
+        UiImportMap: {
+            imports: {
+                [key: string]: string;
+            };
+        };
+        /** @description One enabled module. */
+        UiModule: {
+            /** @description The module this app belongs to, when it is not one itself. */
+            app_of?: string | null;
+            /** @description Whether the session may read the module. */
+            authorized: boolean;
+            background_activity?: components["schemas"]["BackgroundActivityProvider"] | null;
+            bundle?: components["schemas"]["UiBundle"] | null;
+            content_reads: string[];
+            id: string;
+            /** @description Why a module that has a web UI lists no bundle. */
+            reason?: string | null;
+            surface: components["schemas"]["ClientSurface"];
+            version: string;
+        };
+        /** @description The framework the shell shares with bundles. */
+        UiRuntime: {
+            /** @description The Svelte version. */
+            svelte: string;
         };
         /**
          * @description Whether the update had a copy made first.
@@ -15069,8 +15342,21 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuotaLimit"];
+            };
+        };
         responses: {
+            /** @description The household's new quota */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HouseholdQuota"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -15124,6 +15410,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The household has the default quota */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -15805,7 +16098,10 @@ export interface operations {
     };
     getBlob: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description The global ID of an object that references the blob and that the caller may view */
+                via: string;
+            };
             header?: never;
             path: {
                 /** @description The content's BLAKE3 hash in lowercase hex */
@@ -15815,6 +16111,31 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The whole blob */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The requested byte range */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The caller holds the blob */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -15826,6 +16147,24 @@ export interface operations {
             };
             /** @description Missing scope or permission */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such blob, or `via` does not let the caller read it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The range starts after the blob's end */
+            416: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15846,7 +16185,10 @@ export interface operations {
     };
     headBlob: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description The global ID of an object that references the blob and that the caller may view */
+                via: string;
+            };
             header?: never;
             path: {
                 /** @description The content's BLAKE3 hash in lowercase hex */
@@ -15856,6 +16198,31 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The whole blob */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The requested byte range */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The caller holds the blob */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -15867,6 +16234,24 @@ export interface operations {
             };
             /** @description Missing scope or permission */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such blob, or `via` does not let the caller read it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The range starts after the blob's end */
+            416: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20538,6 +20923,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Every member's quota and usage */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountQuotas"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -20580,8 +20974,21 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuotaLimit"];
+            };
+        };
         responses: {
+            /** @description The member's new quota and usage */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountQuota"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -20635,6 +21042,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The member has the default quota */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -20682,6 +21096,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description What the caller holds; the household's usage for its managers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageUsage"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -20767,6 +21190,17 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The caller's desktop; the default one, not stored yet, has no `ETag` */
+            200: {
+                headers: {
+                    /** @description The version of the document */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UiDesktop"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -20802,12 +21236,27 @@ export interface operations {
             header?: {
                 /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
                 "Idempotency-Key"?: string;
+                /** @description The `ETag` of the desktop to replace; without it any version is replaced */
+                "If-Match"?: string;
             };
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UiDesktop"];
+            };
+        };
         responses: {
+            /** @description The desktop is stored */
+            204: {
+                headers: {
+                    /** @description The version of the document */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -20855,6 +21304,24 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The manifest of the caller's household */
+            200: {
+                headers: {
+                    /** @description The version of the document */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShellManifest"];
+                };
+            };
+            /** @description The manifest is unchanged */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {

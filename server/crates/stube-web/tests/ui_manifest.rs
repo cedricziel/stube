@@ -31,6 +31,7 @@ use stube_sdk::{
     ModuleError, ModulesConfig, Principal, PrincipalKind, Problem, Registry, Role, RouteSpec,
     WEB_CONTRACT_VERSION,
 };
+use stube_testkit::documented::{Documented, Exchange};
 use stube_web::Shell;
 use stube_web::manifest::{Features, ManifestBuild, ManifestHandle, ManifestModule};
 use tower::ServiceExt as _;
@@ -271,6 +272,14 @@ async fn get(fx: &Fixture, principal: Option<Principal>, headers: &[(&str, &str)
     let response = fx.router.clone().oneshot(request).await.unwrap();
     let (parts, body) = response.into_parts();
     let body = body.collect().await.unwrap().to_bytes();
+    Documented::new(&stube_web::manifest::routes(&ManifestHandle::default())).check(Exchange {
+        method: &Method::GET,
+        path: "/ui/manifest",
+        request: &serde_json::Value::Null,
+        status: parts.status,
+        headers: &parts.headers,
+        answer: &serde_json::from_slice(&body).unwrap_or_default(),
+    });
     Answer {
         status: parts.status,
         headers: parts.headers,

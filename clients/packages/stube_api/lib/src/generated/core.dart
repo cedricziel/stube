@@ -3,6 +3,8 @@
 
 // ignore_for_file: type=lint
 
+import 'dart:async';
+
 import '../runtime/stube_client.dart';
 import 'models.dart';
 
@@ -268,8 +270,13 @@ class CoreApi {
   );
 
   /// getBlob
-  Future<void> getBlob({required String blake3}) =>
-      _client.get<void>('/api/v1/blobs/${blake3}');
+  Future<Stream<List<int>>> getBlob({
+    required String blake3,
+    required String via,
+  }) => _client.getStream(
+    '/api/v1/blobs/${blake3}',
+    query: {'via': via.toString()},
+  );
 
   /// getDiscovery
   Future<Discovery> getDiscovery() => _client.get<Discovery>(
@@ -338,13 +345,22 @@ class CoreApi {
       );
 
   /// getStorageUsage
-  Future<void> getStorageUsage() => _client.get<void>('/api/v1/storage/usage');
+  Future<StorageUsage> getStorageUsage() => _client.get<StorageUsage>(
+    '/api/v1/storage/usage',
+    decode: (json) => StorageUsage.fromJson(json as Map<String, dynamic>),
+  );
 
   /// getUiDesktop
-  Future<void> getUiDesktop() => _client.get<void>('/api/v1/ui/desktop');
+  Future<UiDesktop> getUiDesktop() => _client.get<UiDesktop>(
+    '/api/v1/ui/desktop',
+    decode: (json) => UiDesktop.fromJson(json as Map<String, dynamic>),
+  );
 
   /// getUiManifest
-  Future<void> getUiManifest() => _client.get<void>('/api/v1/ui/manifest');
+  Future<ShellManifest> getUiManifest() => _client.get<ShellManifest>(
+    '/api/v1/ui/manifest',
+    decode: (json) => ShellManifest.fromJson(json as Map<String, dynamic>),
+  );
 
   /// leaveShare
   Future<void> leaveShare({required String id}) =>
@@ -629,8 +645,17 @@ class CoreApi {
   );
 
   /// listStorageQuotas
-  Future<void> listStorageQuotas() =>
-      _client.get<void>('/api/v1/storage/quotas');
+  Future<AccountQuotas> listStorageQuotas() => _client.get<AccountQuotas>(
+    '/api/v1/storage/quotas',
+    decode: (json) => AccountQuotas.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listStorageQuotas, all pages.
+  Stream<AccountQuota> listStorageQuotasAll() => _client.pages(
+    '/api/v1/storage/quotas',
+
+    item: (json) => AccountQuota.fromJson(json as Map<String, dynamic>),
+  );
 
   /// markNotificationsRead
   Future<MarkedRead> markNotificationsRead({required MarkRead body}) =>
@@ -677,7 +702,12 @@ class CoreApi {
       );
 
   /// putUiDesktop
-  Future<void> putUiDesktop() => _client.put<void>('/api/v1/ui/desktop');
+  Future<void> putUiDesktop({String? ifMatch, required UiDesktop body}) =>
+      _client.put<void>(
+        '/api/v1/ui/desktop',
+        body: body.toJson(),
+        ifMatch: ifMatch,
+      );
 
   /// redeemShareLink
   Future<RedeemedToken> redeemShareLink({required RedeemRequest body}) =>
@@ -789,8 +819,14 @@ class CoreApi {
   );
 
   /// setAccountQuota
-  Future<void> setAccountQuota({required String accountId}) =>
-      _client.put<void>('/api/v1/storage/quotas/accounts/${accountId}');
+  Future<AccountQuota> setAccountQuota({
+    required String accountId,
+    required QuotaLimit body,
+  }) => _client.put<AccountQuota>(
+    '/api/v1/storage/quotas/accounts/${accountId}',
+    body: body.toJson(),
+    decode: (json) => AccountQuota.fromJson(json as Map<String, dynamic>),
+  );
 
   /// setHouseholdModule
   Future<ModuleItem> setHouseholdModule({
@@ -803,8 +839,14 @@ class CoreApi {
   );
 
   /// setHouseholdQuota
-  Future<void> setHouseholdQuota({required String householdId}) =>
-      _client.put<void>('/api/v1/admin/households/${householdId}/quota');
+  Future<HouseholdQuota> setHouseholdQuota({
+    required String householdId,
+    required QuotaLimit body,
+  }) => _client.put<HouseholdQuota>(
+    '/api/v1/admin/households/${householdId}/quota',
+    body: body.toJson(),
+    decode: (json) => HouseholdQuota.fromJson(json as Map<String, dynamic>),
+  );
 
   /// setMyPassword
   Future<void> setMyPassword({required PasswordChange body}) =>

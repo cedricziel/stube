@@ -49,7 +49,8 @@ const TOO_LARGE: &str = "the providers would exceed 8 KiB together";
 
 /// Who the UI manifest lists a provider for. Listing grants nothing: the read operation
 /// authorizes every request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[schema(as = BackgroundActivityAudience)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Audience {
@@ -65,7 +66,7 @@ pub enum Audience {
 /// startup: the registry leaves it out and reports it in
 /// [`Collected::refused`](crate::contributions::Collected::refused). As WIT it is
 /// `contribution { kind: "background-activity", key: id, payload-json }`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct BackgroundActivityProvider {
