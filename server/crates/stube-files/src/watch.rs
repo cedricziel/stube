@@ -363,7 +363,7 @@ impl EventHandler for Rearm {
             let Some(ctx) = self.0.get().cloned() else {
                 return Err(ErrorCode::new("not-ready").unwrap_or(ErrorCode::PANICKED));
             };
-            let Some(household_tx) = tx.household_tx() else {
+            let Some(scope) = tx.household_scope().cloned() else {
                 return Ok(());
             };
             // The producer names the affected module; another module's lifecycle change
@@ -371,7 +371,7 @@ impl EventHandler for Rearm {
             if ev.data.get("module").and_then(|module| module.as_str()) != Some(crate::MODULE_ID) {
                 return Ok(());
             }
-            let household = household_tx.household();
+            let household = scope.household();
             if ev.type_ == "dev.stube.core.module.disabled" {
                 disarm(household);
                 return Ok(());
@@ -379,7 +379,6 @@ impl EventHandler for Rearm {
             // Beside the delivery, which holds a connection: arming takes others, and
             // deliveries that wait for them can use up the pool. The periodic tick arms what
             // fails here.
-            let scope = TxScope::for_event(household, ev.id.to_string());
             let seen_disarms = disarms(household);
             tokio::spawn(async move {
                 if let Err(error) = arm_since(&ctx, &scope, seen_disarms).await {
