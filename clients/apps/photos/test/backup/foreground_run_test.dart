@@ -3691,7 +3691,7 @@ void main() {
       expect((card.failedCount, card.failed.length, report.failed), (1, 1, 1));
       expect((card.waitingCount, report.queued, report.done), (0, 0, 2));
 
-      expect(await ledger.retryFailed('dev-1'), 1);
+      expect(await ledger.retryFailed('dev-1', includeVideos: true), 1);
       card = await backupScreen();
       expect((card.failedCount, card.waitingCount), (0, 1));
       await watchedRun();

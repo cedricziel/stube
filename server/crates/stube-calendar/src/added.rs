@@ -42,7 +42,21 @@ pub(crate) type Columns<'a> = &'a [(&'static str, &'a str)];
 pub(crate) struct Row {
     pub(crate) id: Uuid,
     pub(crate) name: String,
+    /// Whose it is. None once their account is gone.
+    #[sqlx(rename = "account_id")]
+    pub(crate) owner: Option<Uuid>,
     pub(crate) deleted_at: Option<OffsetDateTime>,
+    /// Whether the caller can change what is in it now.
+    #[sqlx(default)]
+    pub(crate) edits: bool,
+}
+
+/// Who sees one now. A guest sees none, whatever names them.
+#[derive(Debug)]
+pub(crate) struct Audience {
+    /// Everyone in the household except guests, also who joins later.
+    pub(crate) household: bool,
+    pub(crate) accounts: Vec<Uuid>,
 }
 
 impl Row {
@@ -57,6 +71,11 @@ fn failed(error: sqlx::Error) -> Problem {
     // A diagnostic can contain the name.
     drop(error);
     Problem::core(CoreProblem::Internal)
+}
+
+fn keep(rows: Vec<Row>, held: Vec<bool>) -> Vec<Row> {
+    let rows = rows.into_iter().zip(held);
+    rows.filter_map(|(row, held)| held.then_some(row)).collect()
 }
 
 fn account(principal: &Principal) -> Result<Uuid, Problem> {
@@ -92,24 +111,40 @@ impl Added {
         AssertSqlSafe(statement.replace("{table}", self.table))
     }
 
-    /// Those on which the caller holds `permission`, the oldest first. All other access goes
-    /// through these. The caller checks the scopes of the token.
+    /// Those that the caller can use, the oldest first. All other access goes through these.
+    /// `reads` and `edits` are what the token may do. One that may not read finds only those
+    /// that the caller can change, so that it does not learn of the others.
     pub(crate) async fn open(
         self,
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
         principal: &Principal,
-        permission: &str,
+        (reads, edits): (bool, bool),
     ) -> Result<Vec<Row>, Problem> {
         let rows = sqlx::query_as(self.sql(
-            "SELECT id,name,deleted_at FROM {table}
+            "SELECT id,name,account_id,deleted_at FROM {table}
              WHERE household_id=$1 AND added AND deleted_at IS NULL ORDER BY id",
         ))
         .bind(tx.household().uuid())
         .fetch_all(tx.conn())
         .await
         .map_err(failed)?;
-        self.held(ctx, tx, principal, permission, rows).await
+        let mut rows = if reads {
+            let held = self.held(ctx, tx, principal, "view", &rows).await?;
+            keep(rows, held)
+        } else {
+            rows
+        };
+        let held = if edits {
+            self.held(ctx, tx, principal, "edit", &rows).await?
+        } else {
+            vec![false; rows.len()]
+        };
+        for (row, held) in rows.iter_mut().zip(held) {
+            row.edits = held;
+        }
+        rows.retain(|row| reads || row.edits);
+        Ok(rows)
     }
 
     /// Those that the caller deleted and can still bring back, the oldest first.
@@ -120,7 +155,7 @@ impl Added {
         principal: &Principal,
     ) -> Result<Vec<Row>, Problem> {
         let rows = sqlx::query_as(self.sql(
-            "SELECT id,name,deleted_at FROM {table}
+            "SELECT id,name,account_id,deleted_at FROM {table}
              WHERE household_id=$1 AND added AND deleted_at>now()-make_interval(days=>$2)
              ORDER BY id",
         ))
@@ -129,7 +164,8 @@ impl Added {
         .fetch_all(tx.conn())
         .await
         .map_err(failed)?;
-        self.held(ctx, tx, principal, "delete", rows).await
+        let held = self.held(ctx, tx, principal, "delete", &rows).await?;
+        Ok(keep(rows, held))
     }
 
     async fn held(
@@ -138,8 +174,8 @@ impl Added {
         tx: &mut HouseholdTx,
         principal: &Principal,
         permission: &str,
-        rows: Vec<Row>,
-    ) -> Result<Vec<Row>, Problem> {
+        rows: &[Row],
+    ) -> Result<Vec<bool>, Problem> {
         let objects: Vec<_> = rows.iter().map(|row| self.object(row.id)).collect();
         let mut held = Vec::with_capacity(rows.len());
         for objects in objects.chunks(MAX_BATCH) {
@@ -150,8 +186,7 @@ impl Added {
                     .await?,
             );
         }
-        let rows = rows.into_iter().zip(held);
-        Ok(rows.filter_map(|(row, held)| held.then_some(row)).collect())
+        Ok(held)
     }
 
     /// Makes one that only the caller sees. The caller of this function refuses guests.
@@ -204,7 +239,9 @@ impl Added {
         Ok(Row {
             id,
             name: name.to_owned(),
+            owner: Some(account),
             deleted_at: None,
+            edits: true,
         })
     }
 
@@ -230,11 +267,11 @@ impl Added {
         update.push(" AND id=").push_bind(id);
         update.push(" AND account_id=");
         update.push_bind(account(principal)?);
-        update.push(" AND added AND deleted_at IS NULL RETURNING id,name,deleted_at");
+        update.push(" AND added AND deleted_at IS NULL RETURNING id,name,account_id,deleted_at");
         let changed = update.build_query_as().fetch_optional(tx.conn()).await;
-        changed
-            .map_err(failed)?
-            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))
+        let row: Option<Row> = changed.map_err(failed)?;
+        let row = row.ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+        Ok(Row { edits: true, ..row })
     }
 
     /// Deletes one that the caller can see. It is unknown from then on, and everything in it
@@ -305,7 +342,7 @@ impl Added {
             return Ok(Vec::new());
         }
         sqlx::query_as(self.sql(
-            "SELECT id,name,deleted_at FROM {table}
+            "SELECT id,name,account_id,deleted_at FROM {table}
              WHERE household_id=$1 AND account_id=$2 AND added AND deleted_at IS NULL ORDER BY id",
         ))
         .bind(tx.household().uuid())
@@ -339,8 +376,86 @@ impl Added {
         Ok(())
     }
 
-    /// Removes for good what a deleted account had, or what was deleted or left too long ago,
-    /// with the access that the core keeps for a return.
+    /// Who sees it now.
+    pub(crate) async fn audience(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        id: Uuid,
+    ) -> Result<Audience, Problem> {
+        let (authz, object) = (ctx.authz()?, self.object(id));
+        let everyone = SubjectRef::new("core/household", tx.household().uuid());
+        let everyone = everyone.with_relation("edit");
+        let household = authz.has_subject(tx, &object, &everyone).await?;
+        let viewers = authz.list_subjects(tx, &object, "view").await?;
+        let accounts = viewers.iter().map(|viewer| viewer.id).collect();
+        Ok(Audience {
+            household,
+            accounts,
+        })
+    }
+
+    /// Whether anyone but `owner` can see it now. A guest cannot, whatever names them.
+    async fn seen_by_others(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        id: Uuid,
+        owner: Option<Uuid>,
+    ) -> Result<bool, Problem> {
+        let object = self.object(id);
+        let viewers = ctx.authz()?.list_subjects(tx, &object, "view").await?;
+        Ok(viewers.iter().any(|viewer| Some(viewer.id) != owner))
+    }
+
+    /// Whether the export of its owner may hold it. A guest reads nothing that others can go
+    /// on adding to. One that nobody else sees is only theirs.
+    pub(crate) async fn may_export(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        owner: AccountId,
+        id: Uuid,
+    ) -> Result<bool, Problem> {
+        let object = [self.object(id)];
+        let reads = ctx.authz()?.check_batch_as(tx, owner, "view", &object);
+        if reads.await? == [true] {
+            return Ok(true);
+        }
+        let shared = self.seen_by_others(ctx, tx, id, Some(owner.uuid()));
+        Ok(!shared.await?)
+    }
+
+    /// Notes since when nobody sees one that has no owner. It is kept as long as one whose
+    /// owner left, so that a person who is a guest for a day finds it again.
+    async fn note_unseen(self, ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), Problem> {
+        let ids: Vec<Uuid> =
+            sqlx::query_scalar(self.sql(
+                "SELECT id FROM {table} WHERE household_id=$1 AND added AND account_id IS NULL",
+            ))
+            .bind(tx.household().uuid())
+            .fetch_all(tx.conn())
+            .await
+            .map_err(failed)?;
+        for id in ids {
+            let seen = self.seen_by_others(ctx, tx, id, None).await?;
+            sqlx::query(self.sql(
+                "UPDATE {table} SET left_at=CASE WHEN $3 THEN NULL ELSE coalesce(left_at,now()) END
+                 WHERE household_id=$1 AND id=$2",
+            ))
+            .bind(tx.household().uuid())
+            .bind(id)
+            .bind(seen)
+            .execute(tx.conn())
+            .await
+            .map_err(failed)?;
+        }
+        Ok(())
+    }
+
+    /// Ends what a deleted account had, and what was deleted or left too long ago. One that
+    /// others can see stays for them without an owner. The rest is removed for good. The
+    /// access that the core keeps for a return goes in both cases.
     async fn purge(
         self,
         ctx: &ModuleCtx,
@@ -348,8 +463,9 @@ impl Added {
         scope: &TxScope,
         account: Option<Uuid>,
     ) -> Result<(), Problem> {
-        let ids: Vec<Uuid> = sqlx::query_scalar(self.sql(
-            "SELECT id FROM {table} WHERE household_id=$1 AND added
+        let ended: Vec<(Uuid, Option<Uuid>, bool)> = sqlx::query_as(self.sql(
+            "SELECT id,account_id,deleted_at IS NOT NULL FROM {table}
+             WHERE household_id=$1 AND added
                AND (account_id=$2 OR ($2 IS NULL
                  AND least(left_at,deleted_at)<=now()-make_interval(days=>$3))) FOR UPDATE",
         ))
@@ -359,8 +475,25 @@ impl Added {
         .fetch_all(tx.conn())
         .await
         .map_err(failed)?;
-        for id in ids {
+        for (id, owner, deleted) in ended {
             let object = self.object(id);
+            if let (Some(owner), false) = (owner, deleted)
+                && self.seen_by_others(ctx, tx, id, Some(owner)).await?
+            {
+                let owner = SubjectRef::new("core/account", owner);
+                let owns = [TupleKey::new(object, "owner", owner)];
+                ctx.authz()?.write_scoped(tx, scope, &[], &owns).await?;
+                sqlx::query(self.sql(
+                    "UPDATE {table} SET account_id=NULL,left_at=NULL
+                     WHERE household_id=$1 AND id=$2",
+                ))
+                .bind(tx.household().uuid())
+                .bind(id)
+                .execute(tx.conn())
+                .await
+                .map_err(failed)?;
+                continue;
+            }
             ctx.authz()?
                 .remove_object_scoped(tx, scope, &object)
                 .await?;
@@ -378,11 +511,21 @@ impl Added {
     /// it never came.
     pub(crate) async fn tidy(self, ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Problem> {
         let mut tx = ctx.begin(scope).await?;
-        // Holds back every change of members and access until this one is done.
-        ctx.authz()?.write_scoped(&mut tx, scope, &[], &[]).await?;
-        self.note_leavers(ctx, &mut tx, None).await?;
-        self.purge(ctx, &mut tx, scope, None).await?;
+        self.tidy_in(ctx, &mut tx, scope).await?;
         tx.commit().await
+    }
+
+    pub(crate) async fn tidy_in(
+        self,
+        ctx: &ModuleCtx,
+        tx: &mut HouseholdTx,
+        scope: &TxScope,
+    ) -> Result<(), Problem> {
+        // Holds back every change of members and access until this one is done.
+        ctx.authz()?.write_scoped(tx, scope, &[], &[]).await?;
+        self.note_leavers(ctx, tx, None).await?;
+        self.note_unseen(ctx, tx).await?;
+        self.purge(ctx, tx, scope, None).await
     }
 
     async fn follow(

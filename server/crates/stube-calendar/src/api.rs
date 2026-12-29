@@ -328,7 +328,7 @@ pub(super) fn routes() -> Vec<RouteSpec> {
 pub(super) fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
     let id = json!({"type":"string","description":"Global stube:calendar:event UUIDv7 identifier"});
     let write = ToolSpec::builder(
-"put_event","Save an iCalendar event","Save one iCalendar event, with its changed days, in the calendar that you name by its ID from calendar_list_calendars. Every member of the household except guests sees and can change an event in the shared calendar. Nobody else sees one in the private calendar. Use the private calendar unless the person asked to share the event. Any repeat rule, alarms and unknown properties are kept as sent. To replace an event, supply its current quoted if_match and leave calendar out: it stays where it is.")
+"put_event","Save an iCalendar event","Save one iCalendar event, with its changed days, in the calendar that you name by its ID from calendar_list_calendars. Every member of the household except guests sees and can change an event in the shared calendar. Nobody else sees one in the private calendar. For the others, the list says who sees them. Use the private calendar unless the person asked to share the event. Any repeat rule, alarms and unknown properties are kept as sent. To replace an event, supply its current quoted if_match and leave calendar out: it stays where it is.")
  .input_schema(json!({
 "type":"object","properties":{"id":id,"ical":{"type":"string"},"calendar":{"type":"string","description":"The ID of the calendar for a new event"},"if_match":{"type":"string"}},"required":["id","ical"],"additionalProperties":false}))
  .output_schema(json!(CalendarRevision::schema()))

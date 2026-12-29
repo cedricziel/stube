@@ -208,6 +208,14 @@ impl World {
         (status, body)
     }
 
+    /// The attachment as a household admin sees it.
+    async fn shown(&self) -> Value {
+        let item = stube_files::mounts::show(&self.ctx, &self.owner, &self.mount_gid())
+            .await
+            .unwrap();
+        serde_json::to_value(item).unwrap()
+    }
+
     async fn detach(&self) -> (StatusCode, Value) {
         let (status, _, body) = call_with(
             self.app(&self.owner),
@@ -393,6 +401,60 @@ async fn returning_root_triggers_full_scan() {
         world.jobs.of_kind(SCAN_JOB).len() > before,
         "a full scan is queued"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_admin_sees_what_a_scan_found_and_what_is_wrong() {
+    let world = World::new().await;
+    world.write("dir/a.txt", b"a");
+    std::os::unix::fs::symlink("/etc", world.host("link")).unwrap();
+    world.scan().await;
+
+    let shown = world.shown().await;
+    assert_eq!(shown["problem"], Value::Null, "{shown}");
+    assert_eq!(shown["entries"], 2);
+    assert_eq!(shown["last_scan"]["created"], 2);
+    assert_eq!(shown["last_scan"]["skipped_symlinks"], 1);
+
+    // The disk is gone, its mount point included.
+    let gone = world.path.with_extension("gone");
+    std::fs::rename(&world.path, &gone).unwrap();
+    world.scan().await;
+    let shown = world.shown().await;
+    assert_eq!(shown["state"], "unavailable");
+    assert_eq!(shown["problem"], "missing", "{shown}");
+    assert_eq!(shown["entries"], 2, "what was known stays listed");
+
+    // Only the empty mount point is there: another directory, but no other disk.
+    std::fs::create_dir(&world.path).unwrap();
+    let shown = world.shown().await;
+    assert_eq!(shown["problem"], "empty", "{shown}");
+
+    std::fs::write(world.host("new.txt"), b"new").unwrap();
+    let shown = world.shown().await;
+    assert_eq!(shown["problem"], "replaced", "{shown}");
+    assert_eq!(shown["root_changed"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_asked_for_brings_a_returned_disk_back_at_once() {
+    let world = World::new().await;
+    world.write("a.txt", b"a");
+    world.scan().await;
+    let gone = world.path.with_extension("gone");
+    std::fs::rename(&world.path, &gone).unwrap();
+    world.scan().await;
+
+    let (status, body) = world.rescan("{}").await;
+    assert_eq!(status, StatusCode::CONFLICT, "still gone: {body}");
+    let before = world.jobs.of_kind(SCAN_JOB).len();
+
+    std::fs::rename(&gone, &world.path).unwrap();
+    let (status, body) = world.rescan("{}").await;
+
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(world.state().await, "ready");
+    assert_eq!(world.jobs.of_kind(SCAN_JOB).len(), before + 1);
 }
 
 /// A mount with `total` files, scanned, whose host lost `removed` of them.
@@ -642,5 +704,12 @@ async fn household_removed_from_allow_list_becomes_unavailable() {
         world.rows().await,
         rows,
         "the rows remain until an admin detaches"
+    );
+    let shown = stube_files::mounts::show(&narrowed, &world.owner, &world.mount_gid())
+        .await
+        .unwrap();
+    assert_eq!(
+        shown.problem,
+        Some(stube_files::mounts::MountProblem::NotAllowed)
     );
 }

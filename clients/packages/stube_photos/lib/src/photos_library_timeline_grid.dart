@@ -75,6 +75,7 @@ class PhotosLibraryTimelineGrid extends StatefulWidget {
     this.onOpen,
     this.onOpenVideo,
     this.onLongPress,
+    this.menuOf,
     this.semanticsEpoch = 0,
     this.tileReturn,
     this.headingFocus,
@@ -124,6 +125,13 @@ class PhotosLibraryTimelineGrid extends StatefulWidget {
 
   /// Starts selection with a tile of a month that can be selected from.
   final ValueChanged<PhotosTimelineBucketItem>? onLongPress;
+
+  /// The menu of a tile; [selectable] when its month can be selected from.
+  final StubeMenu Function(
+    PhotosTimelineBucketItem item, {
+    required bool selectable,
+  })?
+  menuOf;
 
   /// Plays a video; without it a video tile is not a button.
   final ValueChanged<PhotosTimelineBucketItem>? onOpenVideo;
@@ -766,6 +774,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     required bool selectable,
   }) => _PhotosLibraryTile(
     onLongPress: selectable ? widget.onLongPress : null,
+    menu: widget.menuOf?.call(item, selectable: selectable),
     key: ValueKey(PhotosLibraryTileReturn.keyOf(item)),
     item: item,
     thumb: widget.imageForAsset?.call(item),

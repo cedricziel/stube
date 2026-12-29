@@ -211,7 +211,10 @@ class PhotosBackupStatusController {
     _publish();
     var failed = false;
     try {
-      await _ledger.retryFailed(_deviceId);
+      await _ledger.retryFailed(
+        _deviceId,
+        includeVideos: _includeVideos?.call() ?? true,
+      );
     } on Object {
       failed = true;
     }

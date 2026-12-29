@@ -15,7 +15,7 @@ use time::OffsetDateTime;
 use super::{
     ApiHandle, ApiServices, Route, account_of, account_problem, internal, json, self_read,
 };
-use crate::accounts::{Account, Accounts};
+use crate::accounts::{Account, Accounts, Language, ProfileChanges};
 
 pub(super) fn routes() -> Vec<Route> {
     vec![
@@ -42,6 +42,7 @@ struct Me<'a> {
     email: Option<&'a str>,
     email_verified: bool,
     instance_admin: bool,
+    language: Option<&'static str>,
 }
 
 impl<'a> From<&'a Account> for Me<'a> {
@@ -53,6 +54,7 @@ impl<'a> From<&'a Account> for Me<'a> {
             email: account.email.as_deref(),
             email_verified: account.email_verified,
             instance_admin: account.instance_admin,
+            language: account.language.tag(),
         }
     }
 }
@@ -88,7 +90,7 @@ async fn read(
 }
 
 /// The fields `PATCH /me` may change; every other field is refused.
-const MUTABLE: [&str; 2] = ["display_name", "username"];
+const MUTABLE: [&str; 3] = ["display_name", "username", "language"];
 
 async fn update(
     Extension(handle): Extension<ApiHandle>,
@@ -113,6 +115,13 @@ async fn update(
         }
     };
     let (display_name, username) = (text("display_name"), text("username"));
+    let language = match changes.get("language").map(language_choice).transpose() {
+        Ok(language) => language,
+        Err(error) => {
+            errors.push(error);
+            None
+        }
+    };
     errors.extend(
         changes
             .keys()
@@ -124,7 +133,7 @@ async fn update(
     }
     let account = current(&handle, &principal).await?;
     if_match.check(&etag(&account))?;
-    if display_name.is_none() && username.is_none() {
+    if display_name.is_none() && username.is_none() && language.is_none() {
         return Ok(with_etag(&account));
     }
     let updated = handle
@@ -133,12 +142,63 @@ async fn update(
         .update_profile(
             account.id,
             account.version,
-            display_name.as_deref(),
-            username.as_deref(),
+            ProfileChanges {
+                display_name: display_name.as_deref(),
+                username: username.as_deref(),
+                language,
+            },
         )
         .await
         .map_err(account_problem)?;
     Ok(with_etag(&updated))
+}
+
+/// The language that `value` names, `null` for each device's own.
+fn language_choice(value: &Value) -> Result<Language, FieldError> {
+    match value {
+        Value::Null => Some(Language::Device),
+        Value::String(tag) => Language::from_tag(Some(tag)),
+        _ => None,
+    }
+    .ok_or_else(|| {
+        let known: Vec<_> = Language::ALL
+            .into_iter()
+            .filter_map(Language::tag)
+            .collect();
+        FieldError::new(
+            "/language",
+            format!("must be null or one of {}", known.join(", ")),
+        )
+    })
+}
+
+/// Changes the caller's language to `args.language`, for the `core_set_language` tool. The
+/// tool sees no version, so it changes the account as it is now.
+pub(crate) async fn set_language(
+    handle: &ApiHandle,
+    principal: &Principal,
+    args: &Value,
+) -> Result<Value, Problem> {
+    let language = args
+        .get("language")
+        .ok_or_else(|| FieldError::new("/language", "is required"))
+        .and_then(language_choice)
+        .map_err(|error| Problem::validation([error]))?;
+    let account = current(handle, principal).await?;
+    let updated = handle
+        .get()?
+        .accounts
+        .update_profile(
+            account.id,
+            account.version,
+            ProfileChanges {
+                language: Some(language),
+                ..ProfileChanges::default()
+            },
+        )
+        .await
+        .map_err(account_problem)?;
+    Ok(json!({ "language": updated.language.tag() }))
 }
 
 async fn remove(
@@ -155,22 +215,31 @@ async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn session(principal: Principal) -> Result<Json<Value>, Problem> {
-    self_read(&principal)?;
-    Ok(Json(session_value(&principal)))
+async fn session(
+    Extension(handle): Extension<ApiHandle>,
+    principal: Principal,
+) -> Result<Json<Value>, Problem> {
+    handle.session(&principal).await.map(Json)
 }
 
 /// The `GET /me/session` object, shared with the `core_whoami` tool.
-#[must_use]
-pub(crate) fn session_value(principal: &Principal) -> Value {
-    json!({
+pub(crate) async fn session_value(
+    services: &ApiServices,
+    principal: &Principal,
+) -> Result<Value, Problem> {
+    let account = match principal.account_id() {
+        Some(id) => services.accounts.get(id).await.map_err(account_problem)?,
+        None => None,
+    };
+    Ok(json!({
         "account_id": principal.account_id(),
         "household_id": principal.household_id(),
         "role": principal.membership_role(),
         "client_id": principal.client_id(),
         "scopes": principal.scopes().iter().collect::<Vec<_>>(),
         "kind": principal.kind(),
-    })
+        "language": account.and_then(|account| account.language.tag()),
+    }))
 }
 
 #[derive(Serialize)]
@@ -329,6 +398,7 @@ async fn export(
             "email": account.email,
             "email_verified": account.email_verified,
             "instance_admin": account.instance_admin,
+            "language": account.language.tag(),
             "created_at": rfc3339(account.created_at)?,
             "password_sign_in": has_password,
         },

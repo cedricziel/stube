@@ -270,34 +270,41 @@ extension BackupLedgerStatus on BackupLedger {
   );
 
   /// Puts every failed part of [deviceId] back to `pending` with a fresh attempt count and no
-  /// problem, and returns how many items had one.
+  /// problem, and returns how many items had one. With videos off a Live Photo's video is not
+  /// sent, so it counts for nothing and is left as it is.
   ///
   /// Only rows that are `failed` at that moment: a row that was edited, sent or retried since
   /// the screen was drawn is not `failed` and is left alone, so a stale or repeated call moves
   /// nothing. Nothing else about a row changes (its hash, upload, Files link, any wait and
   /// every other device's rows stay), and no folder, privacy or storage state is touched.
-  Future<int> retryFailed(String deviceId) => _guard(
-    (type) => LedgerWriteFailed(causeType: type),
-    () => database.transaction(() async {
-      final db = database;
-      await _requireDevice(db, deviceId);
-      Expression<bool> failed($AssetsTable a) =>
-          a.deviceId.equals(deviceId) & a.status.equals('failed');
-      final items =
-          await (db.selectOnly(db.assets, distinct: true)
-                ..addColumns([db.assets.localId])
-                ..where(failed(db.assets)))
-              .get();
-      await (db.update(db.assets)..where(failed)).write(
-        const AssetsCompanion(
-          status: Value('pending'),
-          attempts: Value(0),
-          lastProblem: Value(null),
-        ),
+  Future<int> retryFailed(String deviceId, {required bool includeVideos}) =>
+      _guard(
+        (type) => LedgerWriteFailed(causeType: type),
+        () => database.transaction(() async {
+          final db = database;
+          await _requireDevice(db, deviceId);
+          Expression<bool> failed($AssetsTable a) {
+            final any = a.deviceId.equals(deviceId) & a.status.equals('failed');
+            return includeVideos
+                ? any
+                : any & a.resource.equals('paired_video').not();
+          }
+
+          final items =
+              await (db.selectOnly(db.assets, distinct: true)
+                    ..addColumns([db.assets.localId])
+                    ..where(failed(db.assets)))
+                  .get();
+          await (db.update(db.assets)..where(failed)).write(
+            const AssetsCompanion(
+              status: Value('pending'),
+              attempts: Value(0),
+              lastProblem: Value(null),
+            ),
+          );
+          return items.length;
+        }),
       );
-      return items.length;
-    }),
-  );
 }
 
 Future<void> _requireDevice(LedgerDatabase db, String deviceId) async {
