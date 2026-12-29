@@ -1,13 +1,21 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'texts/en.dart';
+import 'texts/photos_texts.dart';
+
 /// When something in the past happened, in words: "just now", "5 min ago", "today at 14:05",
 /// "yesterday at 14:05", then the date and the time. The time follows the phone's 12 or 24-hour
 /// setting.
-String whenWords(BuildContext context, DateTime at, DateTime now) {
+String whenWords(
+  BuildContext context,
+  DateTime at,
+  DateTime now, [
+  PhotosTexts says = const EnglishPhotosTexts(),
+]) {
   final l10n = MaterialLocalizations.of(context);
   final gap = now.difference(at);
-  if (gap < const Duration(minutes: 1)) return 'just now';
-  if (gap < const Duration(hours: 1)) return '${gap.inMinutes} min ago';
+  if (gap < const Duration(minutes: 1)) return says.justNow;
+  if (gap < const Duration(hours: 1)) return says.minutesAgo(gap.inMinutes);
   final time = l10n.formatTimeOfDay(
     TimeOfDay.fromDateTime(at),
     alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
@@ -16,9 +24,9 @@ String whenWords(BuildContext context, DateTime at, DateTime now) {
       ? l10n.formatMediumDate(at)
       : '${l10n.formatMediumDate(at)}, ${at.year}';
   return switch (calendarDaysBetween(now, at)) {
-    0 => 'today at $time',
-    1 => 'yesterday at $time',
-    _ => '$date at $time',
+    0 => says.todayAt(time),
+    1 => says.yesterdayAt(time),
+    _ => says.dateAt(date, time),
   };
 }
 

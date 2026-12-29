@@ -2687,6 +2687,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         (
           accountKey: entries[i].record.accountKey,
           label: labels[i].label,
+          name: labels[i].name,
+          email: labels[i].email,
+          address: entries[i].origin,
           explanation: entries[i].session == null
               ? texts.accountUnavailable
               : labels[i].ambiguous
@@ -4392,6 +4395,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
                   onOpen: () => _openBackup(session),
                   now: widget.now ?? DateTime.now,
                 ),
+          backupSummary: !_backupAllowed ? null : _readBackupSummary,
+          backupRunning: _backupRunning,
+          backupChanges: _openRunChanges,
           importsOffered: (session) {
             _importsOf(session);
             return _importsOffer;

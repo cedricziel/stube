@@ -7,13 +7,18 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'backup_pill.dart' show BackupSummary;
 import 'photos_library_navigation.dart';
+import 'photos_settings_page.dart';
 import 'texts/photos_texts.dart';
 
-/// A saved account offered by the signed-in account picker.
+/// A saved account that Settings offers to switch to.
 typedef SignedInAccountChoice = ({
   String accountKey,
   String label,
+  String name,
+  String? email,
+  String address,
   String? explanation,
   VoidCallback? onSelected,
 });
@@ -43,6 +48,9 @@ class SignedInScreen extends StatefulWidget {
     this.onSearch,
     this.onBackup,
     this.backupPill,
+    this.backupSummary,
+    this.backupRunning,
+    this.backupChanges,
     this.importsOffered,
     this.onImports,
     this.aboveNavigation,
@@ -118,6 +126,15 @@ class SignedInScreen extends StatefulWidget {
   /// The pill that says how the account's backup stands.
   final Widget Function(AccountSession session)? backupPill;
 
+  /// How the backup stands, for its row in Settings; null shows no state.
+  final Future<BackupSummary?> Function(AccountSession session)? backupSummary;
+
+  /// Whether a backup run goes, and what tells when one started or ended.
+  final bool Function(AccountSession session)? backupRunning;
+
+  /// Changes when a run started or ended.
+  final Listenable? backupChanges;
+
   /// Whether [session] has imports to show; null, or a listenable that is false, offers none.
   final ValueListenable<bool>? Function(AccountSession session)? importsOffered;
 
@@ -144,10 +161,10 @@ class SignedInScreen extends StatefulWidget {
 }
 
 class _SignedInScreenState extends State<SignedInScreen> {
-  ModalBottomSheetRoute<void>? _accountPickerRoute;
-  NavigatorState? _accountPickerNavigator;
-  AccountSession? _accountPickerSession;
-  ModalBottomSheetRoute<void>? _closingAccountPickerRoute;
+  MaterialPageRoute<void>? _settingsRoute;
+  NavigatorState? _settingsNavigator;
+  AccountSession? _settingsSession;
+  MaterialPageRoute<void>? _closingSettingsRoute;
   DialogRoute<bool>? _signOutConfirmationRoute;
   NavigatorState? _signOutNavigator;
   AccountSession? _signOutSession;
@@ -221,6 +238,13 @@ class _SignedInScreenState extends State<SignedInScreen> {
         !_sameChoices(oldWidget.accountChoices, widget.accountChoices) ||
         (oldWidget.onSignOut == null) != (widget.onSignOut == null)) {
       _scheduleDismissOwnedRoutes();
+    } else if (_settingsRoute case final route?) {
+      // The page is a route of its own: it hears of new words only when told.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(_settingsRoute, route)) {
+          route.changedExternalState();
+        }
+      });
     }
   }
 
@@ -239,14 +263,11 @@ class _SignedInScreenState extends State<SignedInScreen> {
       identical(widget.session, expected) &&
       (widget.isSessionActive?.call(expected) ?? true);
 
-  bool _ownsAccountPicker(
-    ModalBottomSheetRoute<void> route,
-    AccountSession expected,
-  ) {
-    final navigator = _accountPickerNavigator;
-    return identical(_accountPickerRoute, route) &&
-        !identical(_closingAccountPickerRoute, route) &&
-        identical(_accountPickerSession, expected) &&
+  bool _ownsSettings(MaterialPageRoute<void> route, AccountSession expected) {
+    final navigator = _settingsNavigator;
+    return identical(_settingsRoute, route) &&
+        !identical(_closingSettingsRoute, route) &&
+        identical(_settingsSession, expected) &&
         navigator?.mounted == true &&
         identical(route.navigator, navigator) &&
         route.isActive &&
@@ -263,8 +284,10 @@ class _SignedInScreenState extends State<SignedInScreen> {
       final a = left[index];
       final b = right[index];
       if (a.accountKey != b.accountKey ||
-          a.label != b.label ||
-          a.explanation != b.explanation ||
+          a.name != b.name ||
+          a.email != b.email ||
+          a.address != b.address ||
+          (a.explanation == null) != (b.explanation == null) ||
           (a.onSelected == null) != (b.onSelected == null)) {
         return false;
       }
@@ -273,18 +296,18 @@ class _SignedInScreenState extends State<SignedInScreen> {
   }
 
   void _scheduleDismissOwnedRoutes() {
-    final pickerRoute = _accountPickerRoute;
-    final pickerNavigator = _accountPickerNavigator;
+    final settingsRoute = _settingsRoute;
+    final settingsNavigator = _settingsNavigator;
     final confirmationRoute = _signOutConfirmationRoute;
     final confirmationNavigator = _signOutNavigator;
-    _accountPickerRoute = null;
-    _accountPickerNavigator = null;
-    _accountPickerSession = null;
-    _closingAccountPickerRoute = null;
+    _settingsRoute = null;
+    _settingsNavigator = null;
+    _settingsSession = null;
+    _closingSettingsRoute = null;
     _signOutConfirmationRoute = null;
     _signOutNavigator = null;
     _signOutSession = null;
-    if (pickerRoute == null && confirmationRoute == null) return;
+    if (settingsRoute == null && confirmationRoute == null) return;
     final generation = ++_routeDismissalGeneration;
     _routesDismissing = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -293,10 +316,10 @@ class _SignedInScreenState extends State<SignedInScreen> {
           confirmationRoute.isActive) {
         confirmationNavigator!.removeRoute(confirmationRoute);
       }
-      if (pickerRoute != null &&
-          pickerNavigator?.mounted == true &&
-          pickerRoute.isActive) {
-        pickerNavigator!.removeRoute(pickerRoute);
+      if (settingsRoute != null &&
+          settingsNavigator?.mounted == true &&
+          settingsRoute.isActive) {
+        settingsNavigator!.removeRoute(settingsRoute);
       }
       if (mounted && generation == _routeDismissalGeneration) {
         _routesDismissing = false;
@@ -347,7 +370,9 @@ class _SignedInScreenState extends State<SignedInScreen> {
           library: buildLibrary(session),
           albums: ownerAlbums,
           accountName: name ?? '',
-          onAccount: busy ? null : () => _pickAccount(context, renderedSession),
+          onAccount: busy
+              ? null
+              : () => _showSettings(context, renderedSession),
           backupPill: widget.backupPill?.call(renderedSession),
           onLibraryReturned: () =>
               widget.onLibraryReturned?.call(renderedSession),
@@ -390,7 +415,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
                   TextButton(
                     onPressed: busy
                         ? null
-                        : () => _pickAccount(context, renderedSession),
+                        : () => _showSettings(context, renderedSession),
                     style: touchTarget(),
                     child: const Text('Switch account'),
                   ),
@@ -428,7 +453,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
                       title: 'Photo backup',
                       value: widget.onBackup == null
                           ? 'Not available yet'
-                          : 'Set up, back up now and status',
+                          : 'What is backed up, and when',
                       icon: 'photos',
                       onTap: widget.onBackup == null || busy
                           ? null
@@ -494,7 +519,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
 
   Future<void> _confirmSignOut(
     AccountSession capturedSession, {
-    ModalBottomSheetRoute<void>? closingPicker,
+    MaterialPageRoute<void>? settings,
   }) async {
     if (!_isCurrentSession(capturedSession) ||
         busy ||
@@ -503,17 +528,8 @@ class _SignedInScreenState extends State<SignedInScreen> {
         _signOutConfirmationRoute != null) {
       return;
     }
-    final pickerRoute = _accountPickerRoute;
-    if (pickerRoute != null &&
-        (!identical(pickerRoute, closingPicker) ||
-            !identical(_closingAccountPickerRoute, pickerRoute))) {
-      return;
-    }
-    if (closingPicker != null &&
-        (!identical(pickerRoute, closingPicker) ||
-            !identical(_closingAccountPickerRoute, closingPicker))) {
-      return;
-    }
+    // Over Settings, only from that very page.
+    if (!identical(_settingsRoute, settings)) return;
     final navigator = Navigator.of(context, rootNavigator: true);
     late final DialogRoute<bool> route;
     route = DialogRoute<bool>(
@@ -572,6 +588,8 @@ class _SignedInScreenState extends State<SignedInScreen> {
     final isBusy = widget.busy;
     _clearSignOutConfirmation(route);
     if (confirmed == true && !isBusy && signOut != null) {
+      // What the sign-out has to say is said on the Library, not behind Settings.
+      if (settings != null) _closeSettings(settings);
       await signOut(capturedSession);
     }
   }
@@ -607,7 +625,7 @@ class _SignedInScreenState extends State<SignedInScreen> {
     navigator.pop(confirmed);
   }
 
-  void _pickAccount(
+  void _showSettings(
     BuildContext screenContext,
     AccountSession capturedSession,
   ) {
@@ -615,163 +633,95 @@ class _SignedInScreenState extends State<SignedInScreen> {
     if (!screenContext.mounted ||
         busy ||
         _routesDismissing ||
-        _accountPickerRoute != null ||
+        _settingsRoute != null ||
         _signOutConfirmationRoute != null) {
       return;
     }
     final navigator = Navigator.of(screenContext);
-    final localizations = StubeTranslated.materialOf(screenContext);
-    late final ModalBottomSheetRoute<void> route;
-    route = ModalBottomSheetRoute<void>(
-      builder: (sheetContext) => StubeTranslated(
-        child: _accountPickerSheet(sheetContext, capturedSession, route),
-      ),
-      capturedThemes: InheritedTheme.capture(
-        from: screenContext,
-        to: navigator.context,
-      ),
-      barrierLabel: localizations.scrimLabel,
-      barrierOnTapHint: localizations.scrimOnTapHint(
-        localizations.bottomSheetLabel,
-      ),
-      isScrollControlled: true,
-      useSafeArea: true,
-      settings: const RouteSettings(name: 'photos.account-picker'),
+    late final MaterialPageRoute<void> route;
+    route = MaterialPageRoute<void>(
+      builder: (_) =>
+          StubeTranslated(child: _settingsPage(capturedSession, route)),
+      settings: const RouteSettings(name: 'photos.settings'),
     );
-    _accountPickerRoute = route;
-    _accountPickerNavigator = navigator;
-    _accountPickerSession = capturedSession;
+    _settingsRoute = route;
+    _settingsNavigator = navigator;
+    _settingsSession = capturedSession;
     unawaited(
       navigator.push<void>(route).then<void>((_) {
-        _clearAccountPicker(route);
+        _clearSettings(route);
       }),
     );
   }
 
-  void _clearAccountPicker(ModalBottomSheetRoute<void> route) {
-    if (identical(_accountPickerRoute, route)) {
-      _accountPickerRoute = null;
-      _accountPickerNavigator = null;
-      _accountPickerSession = null;
+  void _clearSettings(MaterialPageRoute<void> route) {
+    if (identical(_settingsRoute, route)) {
+      _settingsRoute = null;
+      _settingsNavigator = null;
+      _settingsSession = null;
     }
-    if (identical(_closingAccountPickerRoute, route)) {
-      _closingAccountPickerRoute = null;
+    if (identical(_closingSettingsRoute, route)) {
+      _closingSettingsRoute = null;
     }
   }
 
-  Widget _accountPickerSheet(
-    BuildContext sheetContext,
+  Widget _settingsPage(
     AccountSession capturedSession,
-    ModalBottomSheetRoute<void> route,
+    MaterialPageRoute<void> route,
   ) {
     if (!_isCurrentSession(capturedSession)) return const SizedBox.shrink();
-    final tokens = Theme.of(sheetContext).extension<StubeTokens>()!;
-    final says = PhotosTexts.of(sheetContext);
-    final shared = StubeTexts.of(sheetContext);
-    final topInset = MediaQuery.viewPaddingOf(sheetContext).top;
-    final bottomInset = MediaQuery.viewPaddingOf(sheetContext).bottom;
-    return KeyedSubtree(
-      key: const ValueKey<String>('photos-account-picker'),
-      child: Padding(
-        padding: EdgeInsets.only(top: topInset, bottom: bottomInset),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.9,
+    // A row acts only from the page in front, for the account it was drawn for.
+    VoidCallback? from(VoidCallback? action) => action == null || busy
+        ? null
+        : () {
+            if (_ownsSettings(route, capturedSession) && !busy) action();
+          };
+    final summary = widget.backupSummary;
+    final imports = widget.onImports == null
+        ? null
+        : widget.importsOffered?.call(capturedSession);
+    final recovery = widget.onRecoverImports == null
+        ? null
+        : widget.recoveryOffered;
+    return PhotosSettingsPage(
+      key: const ValueKey<String>('photos-settings'),
+      name: capturedSession.record.name ?? '',
+      serverName: capturedSession.server.info.name,
+      serverAddress: canonicalOrigin(capturedSession.record.server).toString(),
+      serverVersion: capturedSession.server.info.version,
+      now: widget.now ?? DateTime.now,
+      backupSummary: summary == null ? null : () => summary(capturedSession),
+      backupRunning: widget.backupRunning == null
+          ? null
+          : () => widget.backupRunning!(capturedSession),
+      backupChanges: widget.backupChanges,
+      onBackup: from(
+        widget.onBackup == null ? null : () => _openBackup(capturedSession),
+      ),
+      imports: imports,
+      onImports: from(() => _openImports(capturedSession)),
+      recovery: recovery,
+      recoveryFor: capturedSession,
+      onRecover: from(() => _recoverImports(capturedSession)),
+      accounts: <PhotosSettingsAccount>[
+        for (final choice in accountChoices)
+          (
+            label: choice.label,
+            name: choice.name,
+            email: choice.email,
+            address: choice.address,
+            explanation: choice.explanation,
+            onTap: choice.onSelected == null || busy
+                ? null
+                : () => _selectAccountChoice(capturedSession, choice, route),
           ),
-          child: Padding(
-            padding: EdgeInsets.all(tokens.space4),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: ListView(
-                    primary: false,
-                    shrinkWrap: true,
-                    padding: EdgeInsets.zero,
-                    children: [
-                      for (final choice in accountChoices)
-                        ListTile(
-                          title: Text(choice.label),
-                          subtitle: choice.explanation == null
-                              ? null
-                              : Text(choice.explanation!),
-                          enabled: choice.onSelected != null && !busy,
-                          onTap: choice.onSelected == null || busy
-                              ? null
-                              : () => _selectAccountChoice(
-                                  capturedSession,
-                                  choice,
-                                  route,
-                                ),
-                        ),
-                    ],
-                  ),
-                ),
-                if (widget.onBackup != null)
-                  TextButton(
-                    onPressed: busy
-                        ? null
-                        : () =>
-                              _backupFromAccountPicker(capturedSession, route),
-                    style: touchTarget(),
-                    child: Text(says.backup),
-                  ),
-                if (widget.onImports != null)
-                  if (widget.importsOffered?.call(capturedSession)
-                      case final offered?)
-                    ValueListenableBuilder<bool>(
-                      valueListenable: offered,
-                      builder: (context, shown, _) => !shown
-                          ? const SizedBox.shrink()
-                          : TextButton(
-                              onPressed: busy
-                                  ? null
-                                  : () => _importsFromAccountPicker(
-                                      capturedSession,
-                                      route,
-                                    ),
-                              style: touchTarget(),
-                              child: Text(says.imports),
-                            ),
-                    ),
-                if (widget.onRecoverImports != null)
-                  if (widget.recoveryOffered case final offered?)
-                    ValueListenableBuilder<AccountSession?>(
-                      valueListenable: offered,
-                      builder: (context, offeredFor, _) =>
-                          !identical(offeredFor, capturedSession)
-                          ? const SizedBox.shrink()
-                          : TextButton(
-                              onPressed: busy
-                                  ? null
-                                  : () => _recoverFromAccountPicker(
-                                      capturedSession,
-                                      route,
-                                    ),
-                              style: touchTarget(),
-                              child: Text(
-                                says.removeUnfinishedImports,
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                    ),
-                if (onSignOut != null)
-                  TextButton(
-                    onPressed: busy
-                        ? null
-                        : () =>
-                              _signOutFromAccountPicker(capturedSession, route),
-                    style: touchTarget(),
-                    child: Text(shared.signOut),
-                  ),
-                TextButton(
-                  onPressed: () => _closeAccountPicker(route),
-                  child: Text(shared.cancel),
-                ),
-              ],
-            ),
-          ),
-        ),
+      ],
+      signOutOffered: onSignOut != null,
+      onSignOut: from(
+        onSignOut == null
+            ? null
+            : () =>
+                  unawaited(_confirmSignOut(capturedSession, settings: route)),
       ),
     );
   }
@@ -779,20 +729,21 @@ class _SignedInScreenState extends State<SignedInScreen> {
   void _selectAccountChoice(
     AccountSession capturedSession,
     SignedInAccountChoice displayedChoice,
-    ModalBottomSheetRoute<void> route,
+    MaterialPageRoute<void> route,
   ) {
-    if (!_ownsAccountPicker(route, capturedSession) || busy) return;
+    if (!_ownsSettings(route, capturedSession) || busy) return;
     SignedInAccountChoice? currentChoice;
     for (final candidate in accountChoices) {
       if (candidate.accountKey == displayedChoice.accountKey &&
-          candidate.label == displayedChoice.label &&
-          candidate.explanation == displayedChoice.explanation) {
+          candidate.name == displayedChoice.name &&
+          candidate.email == displayedChoice.email &&
+          candidate.address == displayedChoice.address) {
         currentChoice = candidate;
         break;
       }
     }
     final action = currentChoice?.onSelected;
-    if (action == null || !_closeAccountPicker(route)) return;
+    if (action == null || !_closeSettings(route)) return;
     if (_isCurrentSession(capturedSession) && !busy) {
       action();
     }
@@ -816,75 +767,21 @@ class _SignedInScreenState extends State<SignedInScreen> {
     }
   }
 
-  void _recoverFromAccountPicker(
-    AccountSession capturedSession,
-    ModalBottomSheetRoute<void> route,
-  ) {
-    if (!_ownsAccountPicker(route, capturedSession) ||
-        busy ||
-        widget.onRecoverImports == null ||
-        !_closeAccountPicker(route)) {
-      return;
-    }
-    _recoverImports(capturedSession);
-  }
-
-  void _importsFromAccountPicker(
-    AccountSession capturedSession,
-    ModalBottomSheetRoute<void> route,
-  ) {
-    if (!_ownsAccountPicker(route, capturedSession) ||
-        busy ||
-        widget.onImports == null ||
-        !_closeAccountPicker(route)) {
-      return;
-    }
-    _openImports(capturedSession);
-  }
-
-  void _backupFromAccountPicker(
-    AccountSession capturedSession,
-    ModalBottomSheetRoute<void> route,
-  ) {
-    if (!_ownsAccountPicker(route, capturedSession) ||
-        busy ||
-        widget.onBackup == null ||
-        !_closeAccountPicker(route)) {
-      return;
-    }
-    _openBackup(capturedSession);
-  }
-
-  void _signOutFromAccountPicker(
-    AccountSession capturedSession,
-    ModalBottomSheetRoute<void> route,
-  ) {
-    if (!_ownsAccountPicker(route, capturedSession) ||
-        busy ||
-        onSignOut == null ||
-        !_closeAccountPicker(route)) {
-      return;
-    }
-    if (_isCurrentSession(capturedSession) && !busy) {
-      unawaited(_confirmSignOut(capturedSession, closingPicker: route));
-    }
-  }
-
-  bool _closeAccountPicker(ModalBottomSheetRoute<void> route) {
-    final navigator = _accountPickerNavigator;
-    final capturedSession = _accountPickerSession;
+  bool _closeSettings(MaterialPageRoute<void> route) {
+    final navigator = _settingsNavigator;
+    final capturedSession = _settingsSession;
     if (!mounted ||
         capturedSession == null ||
         !_isCurrentSession(capturedSession) ||
-        !identical(_accountPickerRoute, route) ||
-        identical(_closingAccountPickerRoute, route) ||
+        !identical(_settingsRoute, route) ||
+        identical(_closingSettingsRoute, route) ||
         navigator?.mounted != true ||
         !identical(route.navigator, navigator) ||
         !route.isActive ||
         !route.isCurrent) {
       return false;
     }
-    _closingAccountPickerRoute = route;
+    _closingSettingsRoute = route;
     navigator!.pop();
     return true;
   }

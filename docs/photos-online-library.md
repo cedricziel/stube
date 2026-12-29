@@ -164,7 +164,7 @@ To take a photo or video out of an album you own, open it from **Albums**, choos
 
 **Albums** shows each album as its cover, two to a row on a phone and three on a wider screen, with its name and item count underneath. To rename an album you own, open it and choose **Edit album**: the pencil in the top bar, or under **More actions** on a narrow screen. Saving returns you to the updated list. Enter a name of up to 200 characters and choose **Save**. If someone changed the album while you were editing, Photos shows its latest name. Review it before trying again.
 
-Albums is the second tab. Its bar shows **Albums**. Your account avatar sits at the top right of the Library and Albums screens. Tap it to open the account picker you already use to switch accounts.
+Albums is the second tab. Its bar shows **Albums**. Your account avatar sits at the top right of the Library and Albums screens. Tap it to open **Settings**, where you can also switch accounts.
 
 When you switch accounts, the Library clears the previous account's photos before it loads the new account's.
 

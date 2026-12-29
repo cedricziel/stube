@@ -163,8 +163,6 @@ abstract class PhotosTexts {
   String get backup;
 
   /// The way to what was shared to the app.
-  String get imports;
-
   /// The way to remove copies the app can no longer add.
   String get removeUnfinishedImports;
 
@@ -200,4 +198,90 @@ abstract class PhotosTexts {
 
   /// What it does to shared items that are still on their way.
   String get signOutStopsImports;
+
+  // Settings and the backup's one line.
+
+  /// Settings.
+  String get settings;
+
+  /// Signed in.
+  String get signedIn;
+
+  /// Photo backup.
+  String get photoBackup;
+
+  /// What is backed up.
+  String get whatIsBackedUp;
+
+  /// Shared photos.
+  String get sharedPhotos;
+
+  /// Shared photos value.
+  String get sharedPhotosValue;
+
+  /// Unusable copies.
+  String get unusableCopies;
+
+  /// Account.
+  String get account;
+
+  /// Switch to.
+  String switchTo(String who);
+
+  /// About.
+  String get about;
+
+  /// Licences.
+  String get licences;
+
+  /// Licences value.
+  String get licencesValue;
+
+  /// Server.
+  String get server;
+
+  /// Version.
+  String get version;
+
+  /// Set up backup.
+  String get setUpBackup;
+
+  /// Backup problem.
+  String get backupProblem;
+
+  /// Backing up.
+  String backingUp(int count);
+
+  /// Backup needs you.
+  String get backupNeedsYou;
+
+  /// Backup failed.
+  String backupFailed(int count);
+
+  /// Check backup.
+  String get checkBackup;
+
+  /// Backup overdue.
+  String get backupOverdue;
+
+  /// To back up.
+  String toBackUp(int count);
+
+  /// Backed up.
+  String backedUp(String when);
+
+  /// Just now.
+  String get justNow;
+
+  /// Minutes ago.
+  String minutesAgo(int minutes);
+
+  /// Today at.
+  String todayAt(String time);
+
+  /// Yesterday at.
+  String yesterdayAt(String time);
+
+  /// Date at.
+  String dateAt(String date, String time);
 }
