@@ -87,8 +87,9 @@
     if (!open || !dialog || !seen) return;
     const { style } = dialog;
     const fit = (): void => {
-      // Somebody who zooms in moves the window on purpose.
-      if (seen.scale > 1.01) return;
+      // Somebody who zooms in with two fingers moves the window on purpose. Less than the whole
+      // width is seen then; Safari's page zoom also raises `scale`, but shows all of it.
+      if (seen.width * 1.01 < document.documentElement.clientWidth) return;
       const all = document.documentElement.clientHeight;
       const covered = Math.max(0, Math.round(all - seen.height));
       const above = Math.min(covered, Math.max(0, Math.round(seen.offsetTop)));
@@ -207,6 +208,10 @@
     grid-template-rows: minmax(0, 1fr);
     grid-template-columns: minmax(0, 1fr);
     min-block-size: calc(var(--space-16) * 2);
+    /* Content that needs more scrolls here, not under the buttons. The padding is room for a focus ring. */
+    overflow-y: auto;
+    margin: calc(-1 * var(--space-1));
+    padding: var(--space-1);
   }
   /* Along the bottom edge, square where it meets the edge and at most 44rem wide. */
   .dialog.bottom {
