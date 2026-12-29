@@ -23,11 +23,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ml-models
-          key: ml-models-${{ hashFiles('server/crates/stube-ml-proto/models.lock') }}
-      # Checks the size and SHA-256 of every file, cached ones too.
+      # Nothing is cached: 750 MB for a job that runs this seldom would push out what the other
+      # jobs store. The command checks the size and SHA-256 of every file.
       - run: STUBE_ML_MODELS=clip-xlmr-b32@1 STUBE_ML_MODEL_DIR="$MODELS" cargo run --locked -p stube-ml -- fetch-models
       - run: STUBE_ML_MODELS_DIR="$MODELS" cargo test --locked -p stube-ml --test golden -- --ignored
