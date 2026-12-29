@@ -1625,6 +1625,21 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     });
   }
 
+  /// The bar at the top while photos are chosen: how many of those on the page.
+  ({String label, VoidCallback onClose, FocusNode? focus}) _selectionTop(
+    List<PhotosTimelineBucketItem> visible,
+  ) {
+    final chosen = _single == null ? _chosen! : {_single!};
+    final count = visible.where((a) => chosen.contains(a.id)).length;
+    return (
+      label: count == _selectionLimit
+          ? '$count selected (limit)'
+          : '$count selected',
+      onClose: () => setState(_endSelection),
+      focus: _askingRemoval ? null : _cancelSelection,
+    );
+  }
+
   Widget _selectionBar(List<PhotosTimelineBucketItem> visible) {
     final chosen = _single == null ? _chosen! : {_single!};
     // A photo that left the page is no longer counted.
@@ -1642,10 +1657,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final zips = dialog != null && ids.length >= 2;
     final tooMany = ids.length > photosShareMaxItems;
     return AlbumSelectionBar(
-      count: ids.length,
-      limit: _selectionLimit,
-      onCancel: () => setState(_endSelection),
-      cancelFocus: _cancelSelection,
+      cancelFocus: _askingRemoval ? _cancelSelection : null,
       shares: widget.copies != null,
       onShare: actions.share,
       onAdd: actions.add,
@@ -2153,7 +2165,19 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
               ),
             ),
           );
-    final bar = question == null
+    final selecting = (_chosen != null || _single != null) && !_accessLost;
+    final bar = selecting
+        ? Builder(
+            builder: (context) {
+              final top = _selectionTop(visibleAssets);
+              return StubeSelectionBar(
+                label: top.label,
+                onClose: top.onClose,
+                closeFocus: top.focus,
+              );
+            },
+          )
+        : question == null
         ? pageBar
         : Column(
             mainAxisSize: MainAxisSize.min,
@@ -2244,6 +2268,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             backFocus: _albumsBack,
             onBack: widget.onBack,
             share: share,
+            selection: selection == null ? null : _selectionTop(visibleAssets),
             // Add is beside the people.
             menu: actions
                 .where((action) => action != share && action != add)

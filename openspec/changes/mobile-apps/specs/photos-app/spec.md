@@ -569,6 +569,13 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the tile exposes its selected state, capture day and the action the next tap performs, and the count updates in a live region
 - **AND** resizing the window preserves both the selection and those actions
 
+#### Scenario: The bars while selecting
+
+- **WHEN** a person selects photos in the Library or in an album on a phone
+- **THEN** the top bar, or the buttons on an album's cover, become Cancel and the count, and one row of actions, an icon over a short word, replaces the navigation bar: Share, Add to album, then in an album Remove, then saving as a ZIP
+- **AND** what does not fit is under More, the row is never two rows and never lies over the photos, and each action keeps its full accessible name
+- **AND** Cancel and the system Back end the selection and keep the scroll position
+
 #### Scenario: A selection contains unavailable photos
 
 - **WHEN** a member adds selected stills from one or more months to a new or existing album and some are no longer available
