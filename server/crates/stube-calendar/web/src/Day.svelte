@@ -1,7 +1,8 @@
 <script lang="ts">
   import { Icon } from "@stube/ui";
   import { colours, type Calendar } from "./api.ts";
-  import { dateFormat, lastDay, type Occurrence } from "./month.ts";
+  import { keyOf } from "./item-actions.ts";
+  import { timeWords, type Occurrence } from "./month.ts";
 
   let {
     day,
@@ -10,6 +11,7 @@
     zone,
     places,
     hiding,
+    incomplete,
     open,
   }: {
     day: string;
@@ -20,33 +22,13 @@
     places: Calendar[];
     /** A calendar is not shown. */
     hiding: boolean;
+    /** Events may be missing, so that none is not a fact. */
+    incomplete: boolean;
     /** Opens an event to read, change or delete it. */
     open: (event: Occurrence) => void;
   } = $props();
 
-  const clock = $derived(
-    new Intl.DateTimeFormat(locale, { timeZone: zone, timeStyle: "short" }),
-  );
-  const date = $derived(dateFormat(locale, { day: "numeric", month: "short" }));
-
-  /** The start or end, with its date when that is another day. */
-  const moment = (value: string) => {
-    const time = clock.format(new Date(value));
-    const on = value.slice(0, 10);
-    return on === day ? time : `${date(on)}, ${time}`;
-  };
-  function when(event: Occurrence) {
-    if (event.too_often) return "Repeats too often to show";
-    if (event.all_day) {
-      const last = lastDay(event);
-      return last === event.start
-        ? "All day"
-        : `All day · ${date(event.start)} – ${date(last)}`;
-    }
-    return event.start === event.end
-      ? moment(event.start)
-      : `${moment(event.start)} – ${moment(event.end)}`;
-  }
+  const when = $derived(timeWords(locale, zone));
 </script>
 
 {#if events.length}
@@ -57,14 +39,14 @@
       <li>
         <button
           type="button"
-          data-event={`${event.id} ${event.recurrence_id ?? ""}`}
+          data-event={keyOf(event)}
           onclick={() => {
             open(event);
           }}
         >
           {title}
         </button>
-        <time datetime={event.start}>{when(event)}</time>
+        <time datetime={event.start}>{when(event, day)}</time>
         {#if event.place}<span class="place">{event.place}</span>{/if}
         {#if place}
           <span class="calendar" style={colours(place)}>
@@ -82,7 +64,11 @@
   </ol>
 {:else}
   <p>
-    {hiding ? "No events in the calendars you show" : "No events on this day"}
+    {incomplete
+      ? "Events of this day may be missing"
+      : hiding
+        ? "No events in the calendars you show"
+        : "No events on this day"}
   </p>
 {/if}
 

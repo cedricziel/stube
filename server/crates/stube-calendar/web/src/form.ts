@@ -59,15 +59,17 @@ export interface Draft {
   notes: string;
 }
 
-export function emptyDraft(day: string, zone: string): Draft {
+/** A new event of one hour. */
+export function emptyDraft(day: string, zone: string, start = "09:00"): Draft {
+  const end = new Date(Date.parse(`${day}T${start}:00Z`) + 3_600_000).toISOString();
   return {
     title: "",
     allDay: false,
     startDay: day,
-    startTime: "09:00",
-    lastStart: [day, "09:00"],
-    endDay: day,
-    endTime: "10:00",
+    startTime: start,
+    lastStart: [day, start],
+    endDay: end.slice(0, 10),
+    endTime: end.slice(11, 16),
     zone,
     endZone: zone,
     repeat: "never",

@@ -72,11 +72,11 @@ About 460 lines. A person switches calendars on and off, and it stays so.
 
 ## 7. See a day by the hour
 
-About 490 lines. A person sees how full a day is.
+About 1,150 lines with tests, in two parts: the layout, and the page. A person sees how full a day is.
 
-- [ ] 7.1 Start with the pure tests "puts overlapping events in lanes", "splits an event at midnight", "moves 24 hours and more above the hours", "places both hours of the autumn change" and "leaves the missing hour of spring empty". Add the layout functions.
-- [ ] 7.2 Start with "shows one day with all-day events above", "opens the rest behind +n", "says when events are missing" and "reads as a list in order of time", with an axe check. Build the hour grid with one column, and the choice between Day and Month with `RadioGroup`.
-- [ ] 7.3 Start with "opens with the last view". Keep it in the browser for each household and account. Until group 12, Month is the first view on a wide screen.
+- [x] 7.1 Start with the pure tests "puts overlapping events in lanes", "splits an event at midnight", "moves 24 hours and more above the hours", "places both hours of the autumn change" and "leaves the missing hour of spring empty". Add the layout functions.
+- [x] 7.2 Start with "shows one day with all-day events above", "opens the rest behind +n", "says when events are missing" and "reads as a list in order of time", with an axe check. Build the hour grid with one column, and the choice between Day and Month with `RadioGroup`.
+- [x] 7.3 Start with "opens with the last view". Keep it in the browser for each household and account. Until group 12, Month is the first view on a wide screen.
 
 ## 8. Share a calendar over the API and through an assistant
 
@@ -114,11 +114,11 @@ About 430 lines. Others keep a shared calendar when its owner leaves.
 
 ## 12. See a week and a work week
 
-About 420 lines. A person plans a week.
+About 560 lines with tests. A person plans a week.
 
-- [ ] 12.1 Start with "starts the week where the person lives", "leaves out the locale's weekend" and "draws bars over several days". Give the hour grid more columns.
-- [ ] 12.2 Start with "arrow keys move between days", "Page Down moves by a week" and "Enter opens the day", with an axe check, and a browser test at 860 pixels. Make Week the first view on a wide screen.
-- [ ] 12.3 Update the `stube-ui` skill, the guide and its pictures.
+- [x] 12.1 Start with "starts the week where the person lives", "leaves out the locale's weekend" and "draws bars over several days". Give the hour grid more columns.
+- [x] 12.2 Start with "arrow keys move between days", "Page Down moves by a week" and "Enter opens the day", with an axe check, and a browser test at 860 pixels. Make Week the first view on a wide screen.
+- [x] 12.3 Update the `stube-ui` skill, the guide and its pictures.
 
 ## 13. On a narrow screen
 

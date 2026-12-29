@@ -112,7 +112,8 @@ test.skipIf(!existsSync(manifest) || !existsSync(join(SHELL_DIST, "importmap.jso
           await page.screenshot({ path: `${shots}/${name}-${scheme}.png`, animations: "disabled" });
           await page.setViewportSize({ width: 360, height: 740 });
         };
-        await page.getByRole("button", { name: "Import" }).click();
+        await page.getByRole("button", { name: "More actions" }).click();
+        await page.getByRole("menuitem", { name: "Import" }).click();
         await page
           .getByLabel("Calendar file")
           .setInputFiles({ name: "family.ics", mimeType: "", buffer: Buffer.from(EXPORT) });
@@ -141,7 +142,7 @@ test.skipIf(!existsSync(manifest) || !existsSync(join(SHELL_DIST, "importmap.jso
             window as unknown as { __stubeBridgePush: (type: string, payload: object) => void }
           ).__stubeBridgePush("route", { path: "/" });
         });
-        await page.getByRole("grid").waitFor();
+        await page.getByRole("region", { name: "Hours" }).waitFor();
         expect(errors.filter((error) => !error.includes("503"))).toEqual([]);
       } finally {
         await browser.close();
