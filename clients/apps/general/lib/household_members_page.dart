@@ -388,16 +388,17 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
                     'and access tokens for it are deleted. Your own files '
                     'and photos stay on the server, where other members '
                     'cannot open them. Unless you join again, your private '
-                    'calendar and private contacts are deleted after 30 '
-                    'days. '
+                    'calendar, calendars that only you can see and your '
+                    'private contacts are deleted after 30 days. '
                     'What you shared with others stays shared. Stube Hub '
                     'signs you out; sign in again to use another household.'
               : '$name loses access to $house at once, and their app '
                     'passwords and access tokens for it are deleted. Their '
                     'own files and photos stay on the server, where other '
                     'members cannot open them. Unless they join again, their '
-                    'private calendar and private contacts are deleted after '
-                    '30 days. What they shared with others stays shared.',
+                    'private calendar, any calendars that only they can see '
+                    'and their private contacts are deleted after 30 days. '
+                    'What they shared with others stays shared.',
           failure: _removeFailure,
           busy: _removeBusy,
           busyLabel: self ? 'Leaving household' : 'Removing member',
