@@ -18,7 +18,12 @@ class FilesApi {
       _client.getStream('/api/files/v1/folders/${id}/archive');
 
   /// attachMount
-  Future<void> attachMount() => _client.post<void>('/api/files/v1/mounts');
+  Future<MountItem> attachMount({required AttachMount body}) =>
+      _client.post<MountItem>(
+        '/api/files/v1/mounts',
+        body: body.toJson(),
+        decode: (json) => MountItem.fromJson(json as Map<String, dynamic>),
+      );
 
   /// batchStatNodes
   Future<void> batchStatNodes() =>
@@ -103,8 +108,10 @@ class FilesApi {
       );
 
   /// getMount
-  Future<void> getMount({required String id}) =>
-      _client.get<void>('/api/files/v1/mounts/${id}');
+  Future<MountItem> getMount({required String id}) => _client.get<MountItem>(
+    '/api/files/v1/mounts/${id}',
+    decode: (json) => MountItem.fromJson(json as Map<String, dynamic>),
+  );
 
   /// getSyncPairing
   Future<SyncPairing> getSyncPairing({
@@ -116,8 +123,10 @@ class FilesApi {
   );
 
   /// listAvailableMounts
-  Future<void> listAvailableMounts() =>
-      _client.get<void>('/api/files/v1/mounts/available');
+  Future<AvailableMounts> listAvailableMounts() => _client.get<AvailableMounts>(
+    '/api/files/v1/mounts/available',
+    decode: (json) => AvailableMounts.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listFileVersions
   Future<FileVersions> listFileVersions({
@@ -146,7 +155,10 @@ class FilesApi {
       _client.get<void>('/api/files/v1/folders/${id}/children');
 
   /// listMounts
-  Future<void> listMounts() => _client.get<void>('/api/files/v1/mounts');
+  Future<AttachedMounts> listMounts() => _client.get<AttachedMounts>(
+    '/api/files/v1/mounts',
+    decode: (json) => AttachedMounts.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listNotebooks
   Future<Notebooks> listNotebooks() => _client.get<Notebooks>(
