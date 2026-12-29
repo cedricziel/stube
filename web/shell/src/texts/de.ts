@@ -9,6 +9,7 @@ export const de: Texts = {
     closeWindow: "Fenster schließen",
     tryAgain: "Erneut versuchen",
     launcher: "Startmenü",
+    home: "Start",
     search: "Suchen",
     apps: "Apps",
   },
@@ -17,13 +18,32 @@ export const de: Texts = {
     settings: "Einstellungen",
     admin: "Verwaltung",
   },
+  home: {
+    recent: "Mach weiter, wo du warst",
+    changed: (age: string) => `Geändert ${age}`,
+    age: {
+      now: "gerade eben",
+      minutes: (n: number) => `vor ${String(n)} Min.`,
+      hours: (n: number) => `vor ${String(n)} Std.`,
+      days: (n: number) => `vor ${String(n)} ${n === 1 ? "Tag" : "Tagen"}`,
+    },
+    morning: {
+      named: (name: string) => `Guten Morgen, ${name}`,
+      plain: "Guten Morgen",
+    },
+    afternoon: {
+      named: (name: string) => `Guten Tag, ${name}`,
+      plain: "Guten Tag",
+    },
+    evening: {
+      named: (name: string) => `Guten Abend, ${name}`,
+      plain: "Guten Abend",
+    },
+  },
   desktop: {
     label: (household) => `Schreibtisch von ${household}`,
     unnamed: "Schreibtisch",
     app: "App",
-    none: "Keine App geöffnet",
-    noneAdvice: "Öffne eine App über das Startmenü.",
-    openLauncher: "Startmenü öffnen",
     noApps: "Noch keine Apps",
     noAppsAdmin:
       "In diesem Haushalt gibt es noch keine Apps. Schalte in der Verwaltung welche ein und lade Stube dann neu.",

@@ -32,6 +32,7 @@ export 'src/texts/de.dart';
 export 'src/texts/de_formal.dart';
 export 'src/texts/en.dart';
 export 'src/texts/stube_language.dart';
+export 'src/texts/stube_language_host.dart';
 export 'src/texts/stube_texts.dart';
 export 'src/theme/fonts.dart';
 export 'src/theme/stube_theme.dart';

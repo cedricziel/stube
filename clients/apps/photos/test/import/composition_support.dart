@@ -86,6 +86,10 @@ final class CompositionWire extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    // The app asks once for the account's language; it is no part of an import.
+    if (request.url.path == '/api/v1/me/session') {
+      return http.StreamedResponse(const Stream.empty(), 404);
+    }
     final r = (
       method: request.method,
       path: request.url.path,

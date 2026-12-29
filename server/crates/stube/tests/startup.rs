@@ -11,7 +11,7 @@ use std::net::TcpListener;
 use std::process::Output;
 use std::time::Duration;
 
-use common::{closed_port, get, server, spawn, wait_for};
+use common::{Killed, closed_port, get, server, spawn, wait_for};
 
 #[test]
 fn routes_return_not_ready_with_retry_after_during_startup() {
@@ -151,6 +151,53 @@ fn a_start_raises_the_version_floor_a_restore_recorded() {
     });
     serve();
     assert!(next() > 1_700_000_000_000_000);
+}
+
+/// A folder that holds the settings file must not take the whole server away: it starts,
+/// and says which folder to change.
+#[test]
+fn a_mount_that_overlaps_the_servers_own_folders_does_not_stop_the_start() {
+    let addr = format!("127.0.0.1:{}", closed_port());
+    let test_db = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(stube_db::testing::TestDb::new())
+        .unwrap();
+    let data = tempfile::TempDir::new().unwrap();
+    let logs = data.path().join("log");
+    let (mut command, dir) = server(&addr, Some(test_db.url()), "30s");
+    let folder = dir.path().canonicalize().unwrap();
+    let config = folder.join("stube.toml");
+    let mount = format!(
+        "[modules.files.external_mounts.media]\npath = {:?}\nread_only = true\n",
+        folder.to_str().unwrap()
+    );
+    std::fs::write(&config, mount).unwrap();
+    let log = std::fs::File::create(&logs).unwrap();
+    let child = command
+        .arg("--config")
+        .arg(&config)
+        .env("STUBE_SERVER__DATA_DIR", data.path().join("data"))
+        .stdout(log.try_clone().unwrap())
+        .stderr(log)
+        .spawn()
+        .unwrap();
+    let running = Killed {
+        child,
+        _data_dir: dir,
+    };
+
+    let ready = wait_for(&addr, "/readyz", Duration::from_secs(60), |response| {
+        response.starts_with("HTTP/1.1 200")
+    });
+    drop(running);
+
+    let logs = std::fs::read_to_string(&logs).unwrap();
+    assert!(ready.starts_with("HTTP/1.1 200"), "{logs}");
+    assert!(
+        logs.contains("modules.files.external_mounts.media.path"),
+        "{logs}"
+    );
+    assert!(logs.contains("Name another folder"), "{logs}");
 }
 
 /// The transcode cache lives in the module's scratch directory, so a cache above its

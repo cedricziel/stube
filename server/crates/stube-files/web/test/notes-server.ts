@@ -37,7 +37,7 @@ export function notesServer() {
     /** Whether the person may open the whole notebook. */
     whole: true,
     /** The most notes whose links one rename changes. */
-    most: 75,
+    most: 200,
     /** The notes that hold a tag. */
     tags: new Map<string, string[]>(),
     /** Answers instead of the route. */

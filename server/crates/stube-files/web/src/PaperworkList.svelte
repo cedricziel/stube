@@ -13,7 +13,7 @@
     TextField,
   } from "@stube/ui";
   import { onDestroy, untrack } from "svelte";
-  import { toProblem } from "./api.ts";
+  import { type Space, toProblem } from "./api.ts";
   import type { Formats } from "./format.ts";
   import { onNoted, showAmount, showDay } from "./paperwork.ts";
   import {
@@ -26,8 +26,10 @@
     filterOf,
     paperworkPath,
     sorted,
+    tableOf,
     yearsOf,
   } from "./paperwork-list.ts";
+  import { saveBlob } from "./save.ts";
   import { TYPING_DELAY } from "./search.ts";
 
   /** The place Paperwork: every letter and bill that the person can see, whatever its folder. */
@@ -35,6 +37,7 @@
     ctx,
     formats,
     query,
+    readSpaces,
     onopen,
     onfolder,
   }: {
@@ -42,6 +45,7 @@
     formats: Formats;
     /** The window's, with the year and the words. */
     query: URLSearchParams;
+    readSpaces: () => Promise<readonly Space[]>;
     onopen: (file: PaperworkFile) => void;
     /** Shows a file in its folder. */
     onfolder: (file: PaperworkFile) => void;
@@ -59,6 +63,9 @@
   const signal = untrack(() => AbortSignal.any([ctx.signal, gone.signal]));
   const locale = untrack(() => ctx.session.locale);
 
+  /** Hub saves only files that Stube has, by their ID, and no table that a page made. */
+  const inBrowser = untrack(() => ctx.objects.save === undefined);
+
   let years = $state.raw<readonly string[]>([]);
   let pages = $state.raw<PaperworkPages>();
   /** What `pages` held when it last changed. */
@@ -67,6 +74,7 @@
   let loading = $state(true);
   let moreFailed = $state(false);
   let order = $state.raw<Order | null>(null);
+  let saving = $state(false);
   let words = $state(untrack(() => filter.words));
   let sent = untrack(() => filter.words);
   /** Bumped to read the same filter again. */
@@ -162,6 +170,8 @@
   const rows = $derived(
     order && shown ? sorted(shown.rows, order, formats.collator) : (shown?.rows ?? []),
   );
+  /** Whether the rows are those of the filter, not of the one before it. */
+  const current = $derived(pages?.filter.year === year && pages.filter.words === asked);
   const filtered = $derived(year !== "" || asked.trim() !== "");
   const options = $derived([
     { value: "", label: "All years" },
@@ -189,6 +199,37 @@
       ] satisfies TableColumn<PaperworkFile>[]
     ).map((column) => ({ ...column, sortable: shown?.whole === true })),
   );
+
+  async function download(): Promise<void> {
+    if (saving) return;
+    saving = true;
+    // The person may choose another year or order while this runs.
+    const [wanted, by] = [filter, order];
+    try {
+      const [all, spaces] = await Promise.all([
+        new PaperworkPages(ctx.api, wanted, signal).all(),
+        readSpaces(),
+      ]);
+      const table = await tableOf(
+        ctx,
+        by ? sorted(all, by, formats.collator) : all,
+        spaces,
+        signal,
+      );
+      saveBlob(
+        new Blob([table], { type: "text/csv;charset=utf-8" }),
+        wanted.year ? `Paperwork ${wanted.year}.csv` : "Paperwork.csv",
+      );
+    } catch (error) {
+      if (signal.aborted) return;
+      console.error(error);
+      ctx.toast("The list could not be read to its end, so no file was saved. Try again.", {
+        kind: "error",
+      });
+    } finally {
+      saving = false;
+    }
+  }
 </script>
 
 <div class="paperwork">
@@ -214,10 +255,21 @@
         }}
       />
     </div>
+    {#if inBrowser}
+      <Button
+        loading={saving}
+        disabled={problem !== null || !current || rows.length === 0}
+        onclick={() => void download()}
+      >
+        Download list
+      </Button>
+    {:else}
+      <p class="hint">To download this list, open Files in a browser.</p>
+    {/if}
   </div>
   <p class="cut" role="status">
     {#if shown?.cut}
-      The list holds only the {BEST} best matches.{year ? "" : " Pick a year to see fewer."}
+      {inBrowser ? "The list and the download hold" : "The list holds"} only the {BEST} best matches.{year ? "" : " Pick a year to see fewer."}
     {/if}
   </p>
   {#if problem}
@@ -301,6 +353,12 @@
   .words {
     flex: 1;
     min-inline-size: min(100%, 14rem);
+  }
+  .hint {
+    margin: 0;
+    align-self: center;
+    color: var(--ink-muted);
+    font: var(--type-meta);
   }
   .cut {
     margin-block: var(--space-2);

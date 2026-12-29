@@ -34,6 +34,7 @@ fn engine() -> Arc<Engine> {
         stube_authz::schema::compile(core.iter().map(|d| (stube_sdk::CORE_ID, d)).chain([
             ("files", &folder),
             ("tables", &stube_sdk::records::collection_type()),
+            ("tables", &stube_sdk::records::record_type("tables")),
         ]))
         .unwrap();
     Arc::new(Engine::new(Arc::new(schema)))
@@ -60,6 +61,7 @@ impl Household {
                 stube_db::core_migrations(),
                 stube_identity::migrations(),
                 stube_authz::migrations(),
+                stube_jobs::migrations(),
                 crate::migrations(),
             ],
         )

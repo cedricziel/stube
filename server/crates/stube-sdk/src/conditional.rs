@@ -157,6 +157,16 @@ impl IfMatch {
     }
 }
 
+/// Matches only `version`: for a write that rests on what the server itself just read.
+impl From<ETag> for IfMatch {
+    fn from(version: ETag) -> Self {
+        Self(Some(Condition::Tags(vec![Tag {
+            weak: false,
+            opaque: version.0,
+        }])))
+    }
+}
+
 impl<S: Send + Sync> FromRequestParts<S> for IfMatch {
     type Rejection = Infallible;
 
@@ -320,6 +330,13 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
+
+    #[test]
+    fn a_condition_on_a_version_matches_only_that_version() {
+        let condition = IfMatch::from(ETag::strong(8));
+        assert!(condition.check(&ETag::strong(8)).is_ok());
+        assert!(condition.check(&ETag::strong(9)).is_err());
+    }
 
     /// A resource at version 8.
     fn app() -> Router {

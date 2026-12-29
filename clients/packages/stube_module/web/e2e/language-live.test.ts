@@ -28,8 +28,7 @@ it.skipIf(!file)("the web follows the language chosen in Settings", async () => 
   await context.addCookies(Object.entries(cookies).map(([name, value]) => ({ name, value, url, secure: true })));
   const page = await context.newPage();
   await page.goto(origin);
-  await page.getByRole("button", { name: "Open launcher" }).click();
-  await page.getByRole("option", { name: "Settings" }).or(page.getByRole("button", { name: "Settings" })).first().click();
+  await page.getByRole("button", { name: "Settings" }).first().click();
   await page.getByRole("link", { name: "Language" }).click();
   await page.getByRole("radio", { name: "Deutsch (Sie)" }).check();
   if (shots) {

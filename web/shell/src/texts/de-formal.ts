@@ -4,9 +4,9 @@ import type { Texts } from "./index.ts";
 /** German with "Sie": only the texts that differ from `de.ts`. */
 export const deFormal: Texts = {
   ...de,
+  home: { ...de.home, recent: "Machen Sie weiter, wo Sie waren" },
   desktop: {
     ...de.desktop,
-    noneAdvice: "Öffnen Sie eine App über das Startmenü.",
     noAppsAdmin:
       "In diesem Haushalt gibt es noch keine Apps. Schalten Sie in der Verwaltung welche ein und laden Sie Stube dann neu.",
     noAppsMember:

@@ -8,12 +8,12 @@ Connects Photos to the persons and faces that photo-intelligence owns: the house
 
 ### Requirement: Household face and semantic settings
 
-Photos SHALL declare the household settings `face_recognition` (default false) and `semantic_search` (default true), changeable only by principals with `core/household#manage` through core settings, and SHALL pass them to the intelligence hook as the wants of each `preview_ready` call.
+Photos SHALL declare the household settings `face_recognition` (default false) and, once photos can be found by a description, `semantic_search` (default true), changeable only by principals with `core/household#manage` through core settings, and SHALL pass them to the intelligence hook as the wants of each `preview_ready` call.
 
 #### Scenario: Default off
 
 - **WHEN** a new household indexes 500 photos with photo-intelligence installed
-- **THEN** every `preview_ready` call carries `faces` false and `embedding` true
+- **THEN** every `preview_ready` call carries `faces` false
 
 #### Scenario: Member cannot turn faces on
 

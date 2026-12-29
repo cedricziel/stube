@@ -199,7 +199,7 @@ describe("Notes in a browser", () => {
     const { el, server } = await open(390, 760, notePath(BREAD));
     const packing = server.files.get(PACKING);
     if (!packing) throw new Error("no note to copy");
-    const many = Array.from({ length: 120 }, (_, number) => fileId(1000 + number));
+    const many = Array.from({ length: 240 }, (_, number) => fileId(1000 + number));
     many.forEach((id, number) => {
       server.files.set(id, { ...packing, name: `Trip ${String(number)}.md` });
     });

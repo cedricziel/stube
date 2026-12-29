@@ -182,6 +182,9 @@ describe("Add paperwork in the real Files bundle in the host page", () => {
     expect((await names.allTextContents()).map((name) => name.trim())).toEqual(["Electricity November.pdf", "Water 2026.pdf"]);
     for (const text of ["Stadtwerke", "Nov 3, 2026", "€84.20"])
       await page.getByText(text).filter({ visible: true }).waitFor();
+    // The app cannot save a table that the page made.
+    await page.getByText("To download this list, open Files in a browser.").waitFor();
+    expect(await page.getByRole("button", { name: "Download list" }).count()).toBe(0);
     for (const control of await page.locator("table button, .paperwork button, .paperwork input").filter({ visible: true }).all()) {
       const box = (await control.boundingBox())!;
       expect(box.x >= 0 && box.x + box.width <= COMPACT.width).toBe(true);

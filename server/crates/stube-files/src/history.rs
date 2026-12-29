@@ -141,6 +141,58 @@ async fn adopt(
     discard(ctx, tx, id).await
 }
 
+/// Locks, once and in one order, what a save of `files` attaches and releases: the `new`
+/// contents, the current ones, and the single earlier save that [`retain`] replaces.
+pub(crate) async fn lock_for_save(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    files: &[Uuid],
+    new: impl IntoIterator<Item = BlobHash>,
+) -> Result<(), Problem> {
+    let held = sqlx::query_scalar(
+        "SELECT blob_hash FROM m_files.nodes WHERE id = ANY($1) AND blob_hash IS NOT NULL \
+         UNION SELECT blob_hash FROM m_files.previous_versions WHERE file_id = ANY($1)",
+    )
+    .bind(files)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    lock(ctx, tx, held, new).await
+}
+
+/// Locks, once and in one order, the contents of `files` and of all their earlier saves,
+/// before they are deleted for good.
+pub(crate) async fn lock_for_purge(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    files: &[Uuid],
+) -> Result<(), Problem> {
+    let held = sqlx::query_scalar(
+        "SELECT blob_hash FROM m_files.nodes WHERE id = ANY($1) AND blob_hash IS NOT NULL \
+         UNION SELECT blob_hash FROM m_files.previous_versions WHERE file_id = ANY($1) \
+         UNION SELECT blob_hash FROM m_files.note_versions WHERE file_id = ANY($1)",
+    )
+    .bind(files)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    lock(ctx, tx, held, None).await
+}
+
+async fn lock(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    held: Vec<Vec<u8>>,
+    new: impl IntoIterator<Item = BlobHash>,
+) -> Result<(), Problem> {
+    let held = held
+        .iter()
+        .filter_map(|hash| crate::uploads::blake3_of(hash));
+    let contents: Vec<BlobHash> = held.chain(new).collect();
+    let blobs = ctx.blobs().map_err(|error| Problem::internal(&error))?;
+    Ok(blobs.lock(tx, &contents).await?)
+}
+
 /// Releases every earlier save of a file that is being deleted for good.
 pub(crate) async fn purge(ctx: &ModuleCtx, tx: &mut HouseholdTx, id: Uuid) -> Result<(), Problem> {
     discard(ctx, tx, id).await?;

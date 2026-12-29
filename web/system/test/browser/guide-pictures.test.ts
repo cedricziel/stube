@@ -135,6 +135,7 @@ describe("the screens the server guides show", () => {
             configured_households: [],
             admin_households: ["1"],
             state_at_startup: "present",
+            overlaps_server_folders: false,
           },
         ],
       },

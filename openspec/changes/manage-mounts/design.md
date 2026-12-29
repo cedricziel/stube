@@ -14,7 +14,7 @@ Who sees the files follows from the place. The attach dialog therefore starts wi
 
 | Member | Meaning |
 | --- | --- |
-| `problem` | `not_allowed`, `missing`, `unreadable`, `empty`, `replaced`, `scan_failed` or null |
+| `problem` | `not_allowed`, `server_folder` (the folder overlaps one of the server's own), `missing`, `unreadable`, `empty`, `replaced`, `scan_failed` or null |
 | `entries` | the indexed files and folders, so a running scan shows progress |
 | `last_scan` | the counts of the last finished full scan, with what it left out |
 
@@ -63,7 +63,7 @@ A listing waits two seconds at most and two run at once, so a disk that hangs ho
 
 **Storage.** Added folders live in the instance settings of Files, beside the household lists: no migration. Their ID is random. Household admins see it, so it must not be derived from the path. At most 50 folders can be added; a label has at most 80 characters and a path at most 1,024 bytes. One function returns configured and added folders; attach, scan, watch and the opener use only that. A top folder that leaves the settings file makes its added folders unavailable and deletes no row.
 
-**Two admins at once.** Instance settings gain a conditional patch. `If-Match` with an old version answers 412. Callers without it work as before.
+**Two admins at once.** Instance settings gain a conditional patch. `If-Match` with an old version answers 412. Callers without it work as before. Module contract 1.38 has this and the audit entries below.
 
 **Check and use.** The checks while adding inform the person; they protect nothing by themselves. Each use opens the top folder without following links and resolves the rest below it with the limits of the opener (files D14). `one_filesystem` is always on for added folders. The allowed households are read again for each open and each batch of a scan. The scan walks with the opener before any folder can be added.
 
@@ -71,7 +71,7 @@ A listing waits two seconds at most and two run at once, so a disk that hangs ho
 
 **Audit.** Household owners and admins read both `GET /authz/audit` and `GET /household/audit/recoveries`, so paths must not go there. The core gains `core.instance_audit` for changes that only server admins may see: who, when, action, the object's ID and details, written in the transaction of the change.
 
-- Append only: the server's role may insert and read; only the daily clean-up deletes, after 365 days, as for `authz_audit`.
+- Append only: the server's role may insert and read; only the hourly clean-up `core.prune` deletes, after 365 days. The table refuses anything else.
 - No foreign key to accounts, so an entry outlives its account.
 - Details come from a typed struct in the code, never from the request, and hold no secret.
 - One route for `instance:admin`, with a cursor. No screen yet. No MCP tool, with a documented `ParityExemption`, because MCP tokens never carry `instance:admin`.
@@ -87,6 +87,7 @@ A mount must not equal, contain or lie in a folder the server keeps its own data
 - **Files that hold a secret of the server** are the ones a `STUBE_<KEY>_FILE` variable names, such as the database address. The list comes from the code that reads them at start, so a new secret is covered without a change here.
 - For a file, only a folder that contains it overlaps. Refusing everything beside `/srv/stube.toml` would take away folders that hold nothing of the server.
 - Known limit: a network share mounted twice over two connections looks like two filesystems.
+- Known limit: a file that the database address itself names, such as `sslkey=`, is read by the database driver and is not on the list.
 
 The cross-cutting concern is privacy: a module that offers folders of the server's disks must not offer the server's own, whoever wrote the module. Files uses it first. The addition is a minor version of the module contract (1.33). In WIT it takes a `wasi:filesystem` descriptor.
 

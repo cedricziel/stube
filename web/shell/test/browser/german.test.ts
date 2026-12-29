@@ -138,8 +138,8 @@ describe("the desktop in German", () => {
   });
 
   it.each([
-    ["en", ["Launcher", "Search", "Apps", "Notifications", "Account"]],
-    ["de", ["Startmenü", "Suchen", "Apps", "Mitteilungen", "Konto"]],
+    ["en", ["Home", "Search", "Apps", "Notifications", "Account"]],
+    ["de", ["Start", "Suchen", "Apps", "Mitteilungen", "Konto"]],
   ])("names_every_control_of_the_phone_bar_in_%s", async (locale, captions) => {
     await page.viewport(360, 640);
     const shell = await show(locale);
@@ -207,7 +207,7 @@ describe("the desktop in German", () => {
         (b) => b.getAttribute("aria-label"),
       );
 
-    expect(current()).toEqual(["Launcher"]);
+    expect(current()).toEqual(["Home"]);
 
     const [module] = manifest.modules;
     const id = module ? shell.windows.open(module) : undefined;
@@ -216,7 +216,7 @@ describe("the desktop in German", () => {
 
     if (id) await shell.windows.close(id);
     flushSync();
-    expect(current()).toEqual(["Launcher"]);
+    expect(current()).toEqual(["Home"]);
   });
 
   it("leaves_an_app_that_is_not_translated_in_english", async () => {

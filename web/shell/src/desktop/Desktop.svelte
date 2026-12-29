@@ -44,7 +44,7 @@
   });
 
   const desktop = $derived(windows.desktop);
-  const top = $derived(wm.focused(desktop)?.id);
+  const top = $derived(windows.focusedEntry()?.id);
   /**
    * Each window takes two layers, the top one the highest, so the snap preview fits between the
    * dragged window and the one below it.
@@ -59,6 +59,7 @@
   // none is left (design D14). Titles outlive a closed window for its announcement.
   let message = $state("");
   let before = untrack(() => windows.desktop);
+  let beforeTop = untrack(() => windows.focusedEntry()?.id);
   let titles = new Map<string, string>();
   $effect(() => {
     const after = desktop;
@@ -72,7 +73,8 @@
     // A trailing no-break space on every other message changes the text, so a repeated
     // announcement is spoken again.
     if (said) message = said + (message.endsWith("\u00a0") ? "" : "\u00a0");
-    const moved = wm.focused(before)?.id !== top;
+    const moved = beforeTop !== top;
+    beforeTop = top;
     before = after;
     titles = new Map(current);
     if (moved)
@@ -90,7 +92,10 @@
       const frame = area.querySelector(`[data-window="${CSS.escape(id)}"]`);
       if (!frame?.contains(active)) focusWindow(id);
     } else if (!active || active === document.body || area.contains(active)) {
-      focusDock();
+      // Home, where it shows, else the dock.
+      const heading = area.querySelector<HTMLElement>("[data-home-heading]");
+      if (heading) heading.focus();
+      else focusDock();
     }
   }
   const areaBox = (): DOMRect => area.getBoundingClientRect();
@@ -100,7 +105,8 @@
 </script>
 
 <main class="desktop" aria-label={label} bind:this={area}>
-  {#if desktop.windows.length === 0}{@render empty?.()}{/if}
+  <!-- Home: no window is open, all are minimised, or a phone set them aside. -->
+  {#if top === undefined}{@render empty?.()}{/if}
   <!-- Windows render in the order they opened, so focusing one never moves a module's DOM. -->
   {#each windows.entries() as entry (entry.id)}
     {@const state = states.get(entry.id)}

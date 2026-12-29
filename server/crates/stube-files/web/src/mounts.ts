@@ -36,6 +36,10 @@ export function adviceOf(mount: Mount, locale: string): Advice | null {
       return {
         text: "The server admin no longer offers this folder to your household. Ask them, or detach it.",
       };
+    case "server_folder":
+      return {
+        text: "The server admin has to choose another folder for this. Files will not open it until then. Ask them, or detach it.",
+      };
     case "replaced":
       return {
         text: "The disk came back as a different disk. Files leaves it alone until you accept it.",

@@ -1,67 +1,12 @@
 {
-  "server/crates/stube-calendar/web/src/DeleteCalendar.svelte": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "server/crates/stube-calendar/web/src/Deleted.svelte": {
-    "stube/generated-client": {
-      "count": 2
-    }
-  },
   "server/crates/stube-calendar/web/src/EventForm.svelte": {
     "stube/generated-client": {
       "count": 3
     }
   },
-  "server/crates/stube-calendar/web/src/LeaveCalendar.svelte": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "server/crates/stube-calendar/web/src/Naming.svelte": {
-    "stube/generated-client": {
-      "count": 3
-    }
-  },
-  "server/crates/stube-calendar/web/src/Root.svelte": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "server/crates/stube-calendar/web/src/TakeOver.svelte": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
   "server/crates/stube-calendar/web/src/api.ts": {
     "stube/generated-client": {
-      "count": 3
-    }
-  },
-  "server/crates/stube-calendar/web/src/hiding.ts": {
-    "stube/generated-client": {
       "count": 2
-    }
-  },
-  "server/crates/stube-calendar/web/src/import.ts": {
-    "stube/generated-client": {
-      "count": 2
-    }
-  },
-  "server/crates/stube-calendar/web/src/save.ts": {
-    "stube/generated-client": {
-      "count": 3
-    }
-  },
-  "server/crates/stube-files/web/src/DraftCopy.svelte": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "server/crates/stube-files/web/src/NoteEditor.svelte": {
-    "stube/generated-client": {
-      "count": 1
     }
   },
   "server/crates/stube-files/web/src/api.ts": {
@@ -69,94 +14,9 @@
       "count": 37
     }
   },
-  "server/crates/stube-files/web/src/document-text.ts": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "server/crates/stube-files/web/src/file-bill.ts": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "server/crates/stube-files/web/src/note-save.ts": {
-    "stube/generated-client": {
-      "count": 2
-    }
-  },
-  "server/crates/stube-files/web/src/note-tick.ts": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "server/crates/stube-files/web/src/notes/NotePane.svelte": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
   "server/crates/stube-files/web/src/notes/api.ts": {
     "stube/generated-client": {
-      "count": 13
-    }
-  },
-  "server/crates/stube-files/web/src/notes/desk.ts": {
-    "stube/generated-client": {
-      "count": 4
-    }
-  },
-  "server/crates/stube-files/web/src/previews.ts": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "server/crates/stube-files/web/src/private-copy.ts": {
-    "stube/generated-client": {
       "count": 3
-    }
-  },
-  "server/crates/stube-files/web/src/search.ts": {
-    "stube/generated-client": {
-      "count": 2
-    }
-  },
-  "server/crates/stube-photos/web/src/library-destination.ts": {
-    "stube/generated-client": {
-      "count": 3
-    }
-  },
-  "server/crates/stube-photos/web/src/library-import.ts": {
-    "stube/generated-client": {
-      "count": 3
-    }
-  },
-  "server/crates/stube-photos/web/src/library-stored.ts": {
-    "stube/generated-client": {
-      "count": 2
-    }
-  },
-  "server/crates/stube-photos/web/src/upload-destination.ts": {
-    "stube/generated-client": {
-      "count": 4
-    }
-  },
-  "server/crates/stube-photos/web/src/upload-queue.ts": {
-    "stube/generated-client": {
-      "count": 2
-    }
-  },
-  "web/packages/upload/src/resumable.ts": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "web/shell/src/context/api.ts": {
-    "stube/generated-client": {
-      "count": 3
-    }
-  },
-  "web/shell/src/share/save.ts": {
-    "stube/generated-client": {
-      "count": 2
     }
   }
 }

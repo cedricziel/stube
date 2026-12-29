@@ -315,7 +315,7 @@ async fn delete_batch(
         Actor::Principal(principal) => Some(principal.as_ref()),
         _ => None,
     };
-    for (id, kind, space, blob_hash) in rows {
+    for &(id, kind, ..) in &rows {
         // The row is still here: the `deleted` event carries its last state (D10).
         let data = events::NodeData::load(tx, id).await?;
         events::publish(
@@ -332,6 +332,11 @@ async fn delete_batch(
             Actor::Principal(principal) => authz.remove_object(tx, principal, &object).await?,
             _ => authz.remove_object_scoped(tx, scope, &object).await?,
         }
+        ids.push(id);
+    }
+    // After the permissions, which other writes also change before their contents.
+    crate::history::lock_for_purge(ctx, tx, &ids).await?;
+    for (id, kind, space, blob_hash) in rows {
         if kind == Kind::File
             && let Some(bytes) = blob_hash
         {
@@ -352,7 +357,6 @@ async fn delete_batch(
             .entry(space)
             .or_default()
             .push((node_global(kind, id)?, ChangeKind::Destroyed));
-        ids.push(id);
     }
     sqlx::query(
         "DELETE FROM m_files.nodes \

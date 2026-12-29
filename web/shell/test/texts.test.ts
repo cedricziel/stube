@@ -9,14 +9,14 @@ afterEach(() => loadTexts("en"));
 
 describe("the desktop's texts", () => {
   it.each([
-    ["de", "de", "Öffne eine App über das Startmenü."],
-    ["de-AT", "de", "Öffne eine App über das Startmenü."],
-    ["de-x-formal", "de", "Öffnen Sie eine App über das Startmenü."],
-    ["en-GB", "en", "Open an app from the launcher."],
-    ["fr", "en", "Open an app from the launcher."],
-  ])("speaks %s as %s", async (locale, language, advice) => {
+    ["de", "de", "Start"],
+    ["de-AT", "de", "Start"],
+    ["de-x-formal", "de", "Start"],
+    ["en-GB", "en", "Home"],
+    ["fr", "en", "Home"],
+  ])("speaks %s as %s", async (locale, language, home) => {
     expect(await loadTexts(locale)).toBe(language);
-    expect(texts().desktop.noneAdvice).toBe(advice);
+    expect(texts().common.home).toBe(home);
   });
 
   it("never says du to a person who chose Sie", async () => {
