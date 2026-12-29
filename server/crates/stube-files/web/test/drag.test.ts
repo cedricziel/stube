@@ -15,7 +15,10 @@ import {
   filesContext,
   folder,
   folderId,
+  longFolder,
   node,
+  placedPath,
+  problem,
 } from "./fixtures.ts";
 
 const DOCS = node(folderId(3), "Docs");
@@ -92,6 +95,7 @@ function open(
   shown: typeof DOCS,
   children: readonly (typeof DOCS)[],
   ancestors: readonly (typeof DOCS)[] = [node(HOME, "")],
+  api: Record<string, unknown> = {},
 ) {
   const el = document.createElement("div");
   document.body.append(el);
@@ -107,6 +111,7 @@ function open(
   const routes: Record<string, unknown> = {
     ...SPACES,
     ...folder(shown, children, ancestors),
+    ...api,
   };
   for (const n of [...FILES, TRIP, DOCS]) {
     routes[`PATCH /api/files/v1/nodes/${pathId(n.id)}`] = answer;
@@ -248,6 +253,42 @@ describe("Files drag and drop", () => {
         `PATCH /api/files/v1/nodes/${pathId(TRIP.id)}`,
       ]);
     });
+  });
+
+  it.each([
+    ["moves_only_what_is_not_there_yet", false],
+    ["moves_nothing_when_that_cannot_be_checked", true],
+  ] as const)("drop_into_a_long_folder_%s", async (_, broken) => {
+    // c.pdf is the last of 301 rows, and one page is loaded.
+    const [, , last] = FILES as [typeof DOCS, typeof DOCS, typeof DOCS];
+    const rows = Array.from({ length: 300 }, (_, i) =>
+      node(fileId(1000 + i), `a-${String(i).padStart(3, "0")}`),
+    );
+    const win = open(DOCS, [], [node(HOME, "")], {
+      ...longFolder(DOCS, () => [...rows, last], [node(HOME, "")]),
+      ...(broken && {
+        [placedPath(DOCS.id)]: () =>
+          problem(503, "about:blank", "Service unavailable"),
+      }),
+    });
+    await waitFor(() => rowOf(win.el, fileId(1000)));
+    const here = await targetOf(win, "Docs", ".content");
+    here.onDrop(
+      payloadOf(
+        { id: last.id, type: "files/file" },
+        { id: TRIP.id, type: "files/folder" },
+      ),
+      "move",
+    );
+    await waitFor(() => {
+      if (broken)
+        expect(win.ctx.calls.toast.at(-1)?.message).toBe("Service unavailable");
+      else
+        expect(win.sent.map((s) => s.key)).toEqual([
+          `PATCH /api/files/v1/nodes/${pathId(TRIP.id)}`,
+        ]);
+    });
+    if (broken) expect(win.sent).toEqual([]);
   });
 
   it("folder_never_moves_below_itself", async () => {

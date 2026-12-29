@@ -16,6 +16,7 @@
     selected = $bindable([]),
     scrollTop = $bindable(0),
     initialActiveKey,
+    revealKey,
     onselectionchange,
     onactivate,
     onpreview,
@@ -149,6 +150,21 @@
     else if (top + rowHeight > viewport.scrollTop + height)
       viewport.scrollTop = top + rowHeight - height;
   }
+
+  // Once for each key, so later pages and edits leave the place to the person.
+  let revealed: string | undefined;
+  $effect(() => {
+    if (revealKey === undefined) revealed = undefined;
+    const at = revealKey === undefined ? undefined : indexOf.get(revealKey);
+    if (at === undefined || revealed === revealKey || !viewport || !height)
+      return;
+    revealed = revealKey;
+    untrack(() => {
+      setActive(at);
+      setAnchor(at);
+      reveal(at);
+    });
+  });
 
   function toggle(index: number): void {
     const item = items[index];

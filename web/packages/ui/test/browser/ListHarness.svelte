@@ -18,6 +18,7 @@
     dragSource,
     scrollTop = 0,
     initialActiveKey,
+    revealKey,
     more,
     onmore,
     onselectall,
@@ -33,6 +34,7 @@
     dragSource?: (el: HTMLElement, item: string) => void;
     scrollTop?: number;
     initialActiveKey?: string;
+    revealKey?: string;
     more?: "idle" | "loading" | "failed" | undefined;
     onmore?: () => void;
     onselectall?: () => void;
@@ -64,6 +66,7 @@
     {dragSource}
     {scrollTop}
     {initialActiveKey}
+    {revealKey}
     {more}
     {onmore}
     {onselectall}

@@ -236,6 +236,28 @@ it("updates_that_wait_for_a_page_all_finish_and_list_each_row_once", async () =>
   );
 });
 
+it("ids_are_looked_up_in_the_folder_when_their_rows_are_not_loaded", async () => {
+  const { listing, requests } = await loaded(files(300));
+  const elsewhere = fileId(9);
+
+  const here = await listing.holds([file(1).id, file(290).id, elsewhere]);
+
+  expect([...here]).toEqual([file(1).id, file(290).id]);
+  expect(requests()).toEqual([expect.stringContaining("/children/placed?")]);
+  // Loaded rows answer for themselves.
+  await listing.holds([file(1).id]);
+  expect(requests()).toHaveLength(1);
+});
+
+it("a_row_that_is_not_in_the_folder_loads_no_page", async () => {
+  const { listing, requests } = await loaded(files(1000));
+
+  expect(await listing.seek(fileId(9))).toBe(false);
+  expect(requests()).toHaveLength(1);
+  expect(await listing.seek(file(500).id)).toBe(true);
+  expect(listing.listed.items).toHaveLength(600);
+});
+
 it("a_new_sort_during_an_update_wins", async () => {
   const { listing } = await loaded(files(300));
 

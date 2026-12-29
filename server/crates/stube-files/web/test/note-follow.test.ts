@@ -120,6 +120,10 @@ describe("A link in a note, in Files", () => {
       expect(calls.navigate.at(-1)?.path).toBe(`/file/${TICKETS}`);
     });
     expect(calls.toast).toHaveLength(1);
+    // The names are asked for, so a long folder is not read.
+    const listed = calls.api.filter((call) => call.includes(`${pathId(TRIPS)}/children`));
+    expect(listed).toHaveLength(4);
+    expect(listed.every((call) => /&name=(?:Plan|Tickets)\.(?:md|markdown)&/.test(call))).toBe(true);
   });
 
   it("a_note_shared_alone_leads_nowhere", async () => {

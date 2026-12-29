@@ -21,6 +21,27 @@ describe("ListView", () => {
     expect(active()).toBe("File 41");
   });
 
+  it("scrolls_once_to_the_item_its_owner_reveals_when_it_is_loaded", async () => {
+    const { rerender } = render(ListHarness, {
+      count: 50,
+      revealKey: "File 80",
+    });
+    const list = screen.getByRole("listbox");
+    expect(list.scrollTop).toBe(0);
+
+    await rerender({ count: 100 });
+    await vi.waitFor(() => {
+      expect(list.scrollTop).toBe(80 * 40 - 200);
+    });
+    expect(active()).toBe("File 80");
+
+    // The next page leaves the place to the person.
+    list.scrollTop = 0;
+    await rerender({ count: 150 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(list.scrollTop).toBe(0);
+  });
+
   it("asks_for_the_menu_of_an_item_and_keeps_the_selection", async () => {
     const onmenu = vi.fn(() => true);
     render(ListHarness, { onmenu });

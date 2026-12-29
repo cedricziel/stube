@@ -215,8 +215,18 @@ export class Listing {
     return (this.#page = this.#next(this.#cursor));
   }
 
-  /** Reads on until `id` is loaded; false when it does not come. */
+  /** Those of `ids` that are in the folder, also where their rows are not loaded. */
+  async holds(ids: readonly string[]): Promise<ReadonlySet<string>> {
+    const known = new Set(ids.filter((id) => this.has(id)));
+    if (this.#cursor === null) return known;
+    const rest = ids.filter((id) => !known.has(id));
+    for (const { id } of await this.#place(rest, this.#signal)) known.add(id);
+    return known;
+  }
+
+  /** Reads on until `id` is loaded; false when it is not in the folder or does not come. */
   async seek(id: string): Promise<boolean> {
+    if (!(await this.holds([id])).has(id)) return false;
     for (;;) {
       if (this.has(id)) return true;
       if (this.#cursor === null || !(await this.#advance())) return false;
