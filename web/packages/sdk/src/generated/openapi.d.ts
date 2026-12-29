@@ -4389,6 +4389,8 @@ export interface components {
             name: string;
             public_url?: string | null;
             search?: {
+                /** @description The languages a household can choose for its search. */
+                languages?: string[];
                 /** @description The `<module>/<type>` kinds registered by instance-enabled modules as search sources; the same for every caller, so per-household enablement stays on the household modules route. Absent means unsupported. */
                 source_types?: string[];
             } & {

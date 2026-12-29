@@ -2,13 +2,13 @@
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, Dialog, TextField } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
-  import { asProblem, call, describe, explain } from "../../api.ts";
+  import { apiClient, asProblem, describe, explain } from "../../api.ts";
   import { dateTime } from "../../format.ts";
   import Loaded from "../../Loaded.svelte";
   import {
     createPasskey,
     passkeysSupported,
-    type RegistrationStart,
+    type CreationOptionsJson,
   } from "./webauthn.ts";
   import { texts } from "../../texts/index.ts";
 
@@ -47,12 +47,9 @@
   }
 
   async function load(): Promise<void> {
-    const { data } = await call<{ items: Passkey[] }>(
-      ctx.api,
-      "GET",
-      "/me/passkeys",
-      { signal: ctx.signal },
-    );
+    const { data } = await apiClient(ctx.api).GET("/api/v1/me/passkeys", {
+      signal: ctx.signal,
+    });
     passkeys = data.items;
   }
 
@@ -64,26 +61,26 @@
     problem = null;
     const label = name.trim() || t.passkeys.unnamed;
     try {
-      const { data: start } = await call<RegistrationStart>(
-        ctx.api,
-        "POST",
-        "/me/passkeys/registration",
+      const { data: start } = await apiClient(ctx.api).POST(
+        "/api/v1/me/passkeys/registration",
         { signal: ctx.signal },
       );
       const credential = await createPasskey(
-        start.options.publicKey,
+        start.options["publicKey"] as CreationOptionsJson,
         ctx.signal,
       );
       if (!credential) {
         failure = t.passkeys.notAdded;
         return;
       }
-      const { data } = await call<{ id: string; name: string }>(
-        ctx.api,
-        "POST",
-        "/me/passkeys/registration/finish",
+      const { data } = await apiClient(ctx.api).POST(
+        "/api/v1/me/passkeys/registration/finish",
         {
-          body: { ceremony: start.ceremony, name: label, credential },
+          body: {
+            ceremony: start.ceremony,
+            name: label,
+            credential: { ...credential },
+          },
           signal: ctx.signal,
         },
       );
@@ -111,12 +108,10 @@
     removing.add(passkey.id);
     failure = null;
     try {
-      await call(
-        ctx.api,
-        "DELETE",
-        `/me/passkeys/${encodeURIComponent(passkey.id)}`,
-        { signal: ctx.signal },
-      );
+      await apiClient(ctx.api).DELETE("/api/v1/me/passkeys/{id}", {
+        params: { path: { id: passkey.id } },
+        signal: ctx.signal,
+      });
       passkeys = passkeys.filter((p) => p.id !== passkey.id);
       ctx.toast(t.passkeys.removed(passkey.name));
     } catch (error) {

@@ -2,8 +2,7 @@
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, TextField } from "@stube/ui";
   import { tick, untrack } from "svelte";
-  import { asProblem, call, copyText, formMessage } from "../../api.ts";
-  import type { Me } from "../api.ts";
+  import { apiClient, asProblem, copyText, formMessage } from "../../api.ts";
   import QrCode from "./QrCode.svelte";
   import { grouped, newSecret, otpauthUri } from "./totp.ts";
   import { texts } from "../../texts/index.ts";
@@ -23,13 +22,15 @@
   /** Whether a password already signs in; unknown until `/me` answers. */
   let hasPassword: boolean | undefined = $state();
   $effect(() => {
-    call<Me>(ctx.api, "GET", "/me", { signal: ctx.signal }).then(
-      ({ data }) => {
-        account = data.username;
-        hasPassword = data.password_sign_in ?? false;
-      },
-      () => (hasPassword = false),
-    );
+    apiClient(ctx.api)
+      .GET("/api/v1/me", { signal: ctx.signal })
+      .then(
+        ({ data }) => {
+          account = data.username;
+          hasPassword = data.password_sign_in ?? false;
+        },
+        () => (hasPassword = false),
+      );
   });
   let code = $state("");
   /**
@@ -62,7 +63,7 @@
     saving = true;
     problem = null;
     try {
-      await call(ctx.api, "PUT", "/me/password", {
+      await apiClient(ctx.api).PUT("/api/v1/me/password", {
         body: { password, totp_secret: secret, totp_code: code.trim() },
         signal: ctx.signal,
       });

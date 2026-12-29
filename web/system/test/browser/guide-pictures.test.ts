@@ -44,15 +44,14 @@ const api = {
     ],
     next_cursor: null,
   },
-  [`POST /api/v1/admin/accounts/${encodeURIComponent(ADA)}/recovery-link`]:
-    () =>
-      json(
-        {
-          url: "https://home.example.org/recover/example-only",
-          expires_at: "2026-12-27T15:00:00Z",
-        },
-        201,
-      ),
+  [`POST /api/v1/admin/accounts/${ADA}/recovery-link`]: () =>
+    json(
+      {
+        url: "https://home.example.org/recover/example-only",
+        expires_at: "2026-12-27T15:00:00Z",
+      },
+      201,
+    ),
 };
 
 describe("the screens the server guides show", () => {

@@ -2,9 +2,16 @@
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, Select, TextField } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
-  import { asProblem, call, explain, formMessage, RetryKey } from "../api.ts";
+  import {
+    apiClient,
+    asProblem,
+    explain,
+    formMessage,
+    RetryKey,
+  } from "../api.ts";
   import Loaded from "../Loaded.svelte";
-  import type { JoinRule, JoinRules, TrustedProvider } from "./api.ts";
+  import type { JoinRule, TrustedProvider } from "./api.ts";
+  import { roleName } from "./roles.ts";
   import { adminTexts } from "../texts/admin/index.ts";
 
   const t = adminTexts();
@@ -52,10 +59,8 @@
       : t.joinRules.claimIs(rule.claim, rule.value);
 
   async function load(): Promise<void> {
-    const { data } = await call<JoinRules>(
-      ctx.api,
-      "GET",
-      "/household/join-rules",
+    const { data } = await apiClient(ctx.api).GET(
+      "/api/v1/household/join-rules",
       { signal: ctx.signal },
     );
     rules = [...data.items];
@@ -77,11 +82,13 @@
       role,
     };
     try {
-      const { data } = await call<JoinRule>(
-        ctx.api,
-        "POST",
-        "/household/join-rules",
-        { body, idempotencyKey: retry.for(body), signal: ctx.signal },
+      const { data } = await apiClient(ctx.api).POST(
+        "/api/v1/household/join-rules",
+        {
+          params: { header: { "Idempotency-Key": retry.for(body) } },
+          body,
+          signal: ctx.signal,
+        },
       );
       retry.settle();
       rules = [...rules, data];
@@ -100,12 +107,10 @@
     removing.add(rule.id);
     failure = null;
     try {
-      await call(
-        ctx.api,
-        "DELETE",
-        `/household/join-rules/${encodeURIComponent(rule.id)}`,
-        { signal: ctx.signal },
-      );
+      await apiClient(ctx.api).DELETE("/api/v1/household/join-rules/{id}", {
+        params: { path: { id: rule.id } },
+        signal: ctx.signal,
+      });
       rules = rules.filter((r) => r.id !== rule.id);
       ctx.toast(t.joinRules.removed);
     } catch (error) {
@@ -132,7 +137,7 @@
           <span class="type-meta muted">
             {t.joinRules.from(
               providerName(rule.provider_id),
-              t.roles[rule.role],
+              roleName(rule.role, t.roles),
             )}
           </span>
         </div>

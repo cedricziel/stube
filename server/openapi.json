@@ -3627,6 +3627,13 @@
           "search": {
             "additionalProperties": true,
             "properties": {
+              "languages": {
+                "description": "The languages a household can choose for its search.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "source_types": {
                 "description": "The `<module>/<type>` kinds registered by instance-enabled modules as search sources; the same for every caller, so per-household enablement stays on the household modules route. Absent means unsupported.",
                 "items": {
