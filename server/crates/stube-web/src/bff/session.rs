@@ -28,6 +28,7 @@ pub(super) async fn session(State(bff): State<Arc<BffServices>>, headers: Header
                 "account_id": session.account,
                 "household_id": session.household,
                 "display_name": session.display_name,
+                "language": session.language,
                 "role": session.role,
                 "scopes": session.scopes,
                 "csrf_token": session.csrf_token,

@@ -14,6 +14,7 @@
     pinned,
     position = "bottom",
     apple,
+    locale,
     onsearch,
     start,
     end,
@@ -26,6 +27,8 @@
     position?: DockPosition;
     /** Whether `Mod` is ⌘ rather than Ctrl. */
     apple: boolean;
+    /** How the clock writes the date and time. */
+    locale?: string | undefined;
     /** Opens search; without it there is no search field. */
     onsearch?: (() => void) | undefined;
     /** Before the apps: the launcher button. */
@@ -151,7 +154,7 @@
         </button>
       {/if}
       {@render end?.()}
-      <Clock />
+      <Clock {locale} />
     </Toolbar>
   </div>
 </nav>

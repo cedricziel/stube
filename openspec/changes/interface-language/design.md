@@ -30,6 +30,8 @@ the device's language and never an error.
 
 Dates and numbers use the chosen language. If the choice is "Same as this device", they
 keep the full tag of the device, so that `de-AT` and `en-GB` keep their own formats.
+A chosen language keeps the device's region where it matches: English on an `en-GB` device
+stays `en-GB`.
 
 A sign-in page has no account yet. It uses `Accept-Language` and sends
 `Vary: Accept-Language` and the matching `lang` attribute.
@@ -62,6 +64,8 @@ The shell reads the account's language while it starts and passes it on as
 The contract does not change. German catalogues load on demand, so the first load does not
 grow for others. A change in Settings asks the open windows, as signing out does, and
 reloads the page. The share page for guests uses the browser's language.
+The choice has a **Save** button, because arrow keys select each option that they pass, and
+each one would reload the page.
 
 `@stube/eslint-plugin` gets the rule `no-literal-text`, turned on for each package once it
 is translated, so new English texts cannot slip in there.
