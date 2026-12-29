@@ -43,6 +43,13 @@ class StubeConfirmDialog extends StatelessWidget {
     // Padding inside the title and content is not scaled away with the text.
     return AlertDialog(
       scrollable: true,
+      // At large text the screen's margin goes to the words, so a long word is not broken.
+      insetPadding: MediaQuery.textScalerOf(context).scale(1) >= 1.5
+          ? EdgeInsets.symmetric(
+              horizontal: tokens.space4,
+              vertical: tokens.space6,
+            )
+          : null,
       titlePadding: EdgeInsets.zero,
       title: Padding(
         padding: EdgeInsets.only(

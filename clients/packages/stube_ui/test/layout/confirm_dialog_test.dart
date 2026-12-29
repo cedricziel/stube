@@ -34,6 +34,8 @@ void main() {
       ),
     );
     final words = find.text('Nothing new is backed up.');
+    // At large text the card takes the phone's width, so a long word is not broken.
+    expect(card.width, greaterThanOrEqualTo(280));
     expect(
       tester.getRect(words).left - card.left,
       greaterThanOrEqualTo(theme.extension<StubeTokens>()!.space6),
