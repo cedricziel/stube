@@ -58,6 +58,9 @@ export const noLiteralText: Rule.RuleModule = {
           for (const part of node.quasis)
             report(part, part.value.cooked ?? part.value.raw);
           break;
+        case "AssignmentPattern":
+          shown(node.right);
+          break;
         case "ConditionalExpression":
           shown(node.consequent);
           shown(node.alternate);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { uiTexts } from "./texts/index.ts";
   import type { ProblemError } from "@stube/sdk";
   import Button from "./Button.svelte";
   import Checkbox from "./Checkbox.svelte";
@@ -20,12 +21,14 @@
   import Switch from "./Switch.svelte";
   import TextField from "./TextField.svelte";
 
+  const t = uiTexts();
+
   let {
     schema,
     value = {},
     readonly = false,
     problem,
-    submitLabel = "Save",
+    submitLabel = t.form.save,
     onsubmit,
   }: {
     /** An object schema; see design D21 for the keywords rendered as controls. */
@@ -98,11 +101,11 @@
     const n = parseNumber(text, field.integer);
     if (n === undefined) return undefined;
     if (Number.isNaN(n))
-      return field.integer ? "Enter a whole number." : "Enter a number.";
+      return field.integer ? t.form.wholeNumber : t.form.number;
     if (field.minimum !== undefined && n < field.minimum)
-      return `Enter ${String(field.minimum)} or more.`;
+      return t.form.atLeast(field.minimum);
     if (field.maximum !== undefined && n > field.maximum)
-      return `Enter ${String(field.maximum)} or less.`;
+      return t.form.atMost(field.maximum);
     return undefined;
   }
 
@@ -240,7 +243,7 @@
           2,
         )}</pre>
       <p class="description">
-        This setting can only be changed through the API.
+        {t.form.apiOnly}
       </p>
       {@render groupError(field.pointer)}
     </fieldset>

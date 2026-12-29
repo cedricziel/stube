@@ -2,6 +2,7 @@
   import Button from "./Button.svelte";
   import IconButton from "./IconButton.svelte";
   import ProgressBar from "./ProgressBar.svelte";
+  import { uiTexts } from "./texts/index.ts";
   import type { UploadRow } from "./types.ts";
 
   interface Props {
@@ -21,6 +22,8 @@
     /** While files are on their way, the one line says how many and how far. */
     progress?: boolean;
   }
+
+  const t = uiTexts();
 
   let {
     rows,
@@ -54,12 +57,11 @@
   const summary = $derived.by(() => {
     // Only cancelled rows are left: each says so, and there is nothing to count.
     if (counted === 0) return "";
-    if (failed > 0 && failed === counted)
-      return failed === 1
-        ? "Upload failed"
-        : `${String(failed)} uploads failed`;
-    const uploaded = `${String(done)} of ${String(counted)} uploaded`;
-    return failed > 0 ? `${uploaded}, ${String(failed)} failed` : uploaded;
+    if (failed > 0 && failed === counted) return t.uploads.failed(failed);
+    const uploaded = t.uploads.done(done, counted);
+    return failed > 0
+      ? `${uploaded}, ${t.uploads.failedCount(failed)}`
+      : uploaded;
   });
   /** How much of what is counted the server holds, each file as much as the next. */
   const overall = $derived(
@@ -87,7 +89,12 @@
 </script>
 
 {#if rows.length > 0}
-  <section class="uploads" class:collapsible class:sending aria-label="Uploads">
+  <section
+    class="uploads"
+    class:collapsible
+    class:sending
+    aria-label={t.uploads.title}
+  >
     <header>
       {#if collapsible}
         <h2>
@@ -102,37 +109,39 @@
           >
             <span class="chevron" aria-hidden="true">{open ? "▾" : "▸"}</span>
             {#if sending}
-              <span>Uploading {active} {active === 1 ? "file" : "files"}</span>
+              <span>{t.uploads.sending(active)}</span>
               <span class="count">
-                {failed > 0 ? `${String(failed)} failed` : ""}
+                {failed > 0 ? t.uploads.failedCount(failed) : ""}
               </span>
             {:else}
-              Uploads <span class="count">{summary}</span>
+              {t.uploads.title} <span class="count">{summary}</span>
             {/if}
           </button>
         </h2>
         {#if rows.some((row) => row.state === "active")}
           <span class="overall">
-            <ProgressBar label="All uploads" value={overall} />
+            <ProgressBar label={t.uploads.all} value={overall} />
           </span>
           {#if progress}<span class="percent">
               {Math.floor(overall * 100)}%
             </span>{/if}
         {/if}
       {:else}
-        <h2>Uploads</h2>
+        <h2>{t.uploads.title}</h2>
         <span class="count">{summary}</span>
       {/if}
       <!-- Said when reading starts; the percentages on the rows are not announced. -->
       <span class="visually-hidden" role="status">
-        {rows.some(preparing) ? "Preparing upload" : ""}
+        {rows.some(preparing) ? t.uploads.preparing : ""}
       </span>
       {#if onclear && !rows.some((row) => row.state === "active")}
-        <Button variant="quiet" size="sm" onclick={onclear}>Clear list</Button>
+        <Button variant="quiet" size="sm" onclick={onclear}>
+          {t.uploads.clear}
+        </Button>
       {/if}
       {#if onpause}
         <IconButton
-          label={paused ? "Resume uploads" : "Pause uploads"}
+          label={paused ? t.uploads.resume : t.uploads.pause}
           icon={paused ? "play" : "pause"}
           size="sm"
           onclick={() => {
@@ -151,28 +160,31 @@
               <Button
                 variant="quiet"
                 size="sm"
-                aria-label={`Retry ${row.name}`}
+                aria-label={t.uploads.retryRow(row.name)}
                 onclick={() => {
                   onretry(row.id);
                 }}
               >
-                Retry
+                {t.uploads.retry}
               </Button>
             {/if}
           {:else if row.state === "cancelled"}
-            <span class="message note">{row.note ?? "Cancelled"}</span>
+            <span class="message note">{row.note ?? t.uploads.cancelled}</span>
           {:else if row.note}
             <span class="message note">{row.note}</span>
           {:else if preparing(row)}
             <span class="note">
-              Preparing… {Math.floor(row.preparing * 100)}%
+              {t.uploads.preparingRow(Math.floor(row.preparing * 100))}
             </span>
           {:else}
-            <ProgressBar label={`${row.name} uploaded`} value={row.fraction} />
+            <ProgressBar
+              label={t.uploads.progress(row.name)}
+              value={row.fraction}
+            />
           {/if}
           {#if row.state === "active" || row.state === "failed"}
             <IconButton
-              label={`Cancel ${row.name}`}
+              label={t.uploads.cancelRow(row.name)}
               icon="close"
               size="sm"
               onclick={() => {

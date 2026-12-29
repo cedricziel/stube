@@ -63,7 +63,11 @@ apps must work offline, and a module could not bring its own.
 The shell reads the account's language while it starts and passes it on as
 `session.locale`. A module reads that field, as it does for dates, and picks its catalogue.
 The contract does not change. German catalogues load on demand, so the first load does not
-grow for others. A change in Settings asks the open windows, as signing out does, and
+grow for others. The components of `@stube/ui` have texts of their own, such as "Try again",
+and every window uses them. They stay in English until a window provides them in its
+language (`provideUiTexts`), so a window that is not translated yet does not mix two
+languages. The sharing panel and the list and grid are translated with the first app that
+uses them. A change in Settings asks the open windows, as signing out does, and
 reloads the page. The share page for guests uses the browser's language.
 The choice has a **Save** button, because arrow keys select each option that they pass, and
 each one would reload the page.
