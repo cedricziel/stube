@@ -4,6 +4,17 @@
 
 Hub household search SHALL show and open photo albums and music tracks, albums and artists, and SHALL NOT report no matches while the server returned results.
 
+Hub SHALL offer the search on Home, and beside the notifications in the top bar of every app
+and of Settings, while the household has something to search.
+
+#### Scenario: Search from an app
+- **WHEN** a member taps the magnifier in the top bar of Calendar
+- **THEN** the household search opens, and Back returns to Calendar
+
+#### Scenario: Smallest phone and large text
+- **WHEN** the window is 320 pixels wide and the text has twice its size
+- **THEN** the title, the magnifier and the bell are whole, and each button is at least 48 by 48
+
 #### Scenario: Open an album
 - **WHEN** a member opens a photo or music album from the results
 - **THEN** Hub shows it in Photos or Music, which reads it again as that member

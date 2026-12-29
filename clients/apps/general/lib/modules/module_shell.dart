@@ -2342,7 +2342,16 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final current = ids.indexOf(_open).clamp(0, ids.length - 1);
     return _coverDuringAccountChange(
       StubeScaffold(
-        actions: bell,
+        actions: [
+          // Home has a tile for it.
+          if (searchable.isNotEmpty)
+            IconButton(
+              tooltip: 'Search household',
+              onPressed: _searchHousehold,
+              icon: const StubeIcon('search'),
+            ),
+          ...bell,
+        ],
         // Home draws its own top line.
         showBar: ids[current] != _homeId,
         destinations: destinations,
