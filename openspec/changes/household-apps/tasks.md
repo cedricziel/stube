@@ -11,7 +11,7 @@ One PR per group, in order. Write the named failing tests first. Run focused che
 Requires: household-tables group 1
 
 - [x] 2.1 Fail `apps_isolate_households_and_racing_publications` before adding the schema-only migration, forced RLS and atomic publication storage needed to keep private links stable.
-- [ ] 2.2 Fail `hidden_table_is_missing_before_owner_check` and `unpublish_preserves_grants_and_invalidates_link` before binding the service to Records, validating names and icons and advancing visibility on publish and removal.
+- [x] 2.2 Fail `hidden_table_is_missing_before_owner_check` and `unpublish_preserves_grants_and_invalidates_link` before binding the service to Records, validating names and icons and advancing visibility on publish and removal.
 
 ## 3. Publish and open through REST and MCP
 

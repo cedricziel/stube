@@ -21,6 +21,7 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
+pub mod apps;
 mod routes;
 
 /// Optional household Tables module.
@@ -32,7 +33,12 @@ impl Module for Tables {
         Manifest::new("tables", env!("CARGO_PKG_VERSION"))
             .contract("^1.36")
             .default_enabled(false)
-            .capabilities(&[Capability::Records, Capability::Mcp, Capability::Db])
+            .capabilities(&[
+                Capability::Records,
+                Capability::Mcp,
+                Capability::Db,
+                Capability::Authz,
+            ])
     }
 
     fn migrations(&self) -> &'static [Migration] {
@@ -44,6 +50,7 @@ impl Module for Tables {
     }
 
     fn contribute(&self, out: &mut Contributions) -> Result<(), ModuleError> {
+        out.add(apps::app_type());
         routes::contribute(out)
     }
 
