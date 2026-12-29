@@ -18,6 +18,7 @@ class AlbumCoverHeader extends StatelessWidget {
     required this.menu,
     this.share,
     this.selection,
+    this.empty = false,
     super.key,
   });
 
@@ -47,6 +48,9 @@ class AlbumCoverHeader extends StatelessWidget {
 
   /// While photos are chosen: how many, and the way out, in place of the header's buttons.
   final ({String label, VoidCallback onClose, FocusNode? focus})? selection;
+
+  /// Whether the album holds nothing, so the header is no higher than its words.
+  final bool empty;
 
   /// The height with the cover in full view, at ordinary text sizes.
   static const height = 250.0;
@@ -83,7 +87,7 @@ class AlbumCoverHeader extends StatelessWidget {
         top: top,
         // Large text gets the room it needs below the buttons.
         extent: math.max(
-          height,
+          empty && cover == null ? 0 : height,
           barHeight(top) + tokens.space2 + words + tokens.space4,
         ),
       ),
@@ -120,8 +124,11 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
     // The buttons change once the surface behind them is nearly there, so
     // they are readable all the way.
     final onBar = bar >= 0.75;
+    final low = header.empty && header.cover == null;
     final onPicture = picture != null
         ? Color(tokens.colors.onMedia)
+        : low
+        ? theme.colorScheme.onSurface
         : theme.colorScheme.onPrimaryContainer;
     final colour = onBar ? theme.colorScheme.onSurface : onPicture;
     final backing = shade.withValues(
@@ -153,7 +160,7 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
     final share = header.share;
     final content = ClipRect(
       child: ColoredBox(
-        color: collapsed
+        color: collapsed || low
             ? theme.colorScheme.surface
             : theme.colorScheme.primaryContainer,
         child: Stack(

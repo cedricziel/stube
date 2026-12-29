@@ -3017,9 +3017,9 @@ void main() {
         await openAlbums(tester);
         await tester.tap(find.text('Hillside'));
         await idle(tester);
-        expect(find.text(description), findsNothing);
+        expect(tester.widget<Text>(find.text(description)).maxLines, 2);
         final requests = server.requests.length;
-        await tester.tap(find.text('Show description'));
+        await tester.tap(find.text('More'));
         await idle(tester);
         expect(tester.widget<Text>(find.text(description)).maxLines, isNull);
         expect(server.requests, hasLength(requests));
@@ -3028,15 +3028,19 @@ void main() {
           await chooseAlbumAction(tester, 'Refresh album contents');
           await idle(tester);
           expect(find.text('problem'), findsOneWidget);
-          expect(find.text('Show description'), findsNothing);
+          expect(find.text('More'), findsNothing);
         } else {
           expect(find.text('No photos in this album'), findsOneWidget);
-          await tester.tap(find.text('Hide description'));
+          await tester.tap(find.text('Less'));
           await idle(tester);
           expect(server.requests, hasLength(requests));
         }
-        expect(find.text(description), findsNothing);
-        expect(find.text('Hide description'), findsNothing);
+        if (denied) {
+          expect(find.text(description), findsNothing);
+        } else {
+          expect(tester.widget<Text>(find.text(description)).maxLines, 2);
+        }
+        expect(find.text('Less'), findsNothing);
       },
     );
   }

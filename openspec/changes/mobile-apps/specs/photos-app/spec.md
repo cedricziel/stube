@@ -673,8 +673,8 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 - **AND** Back, Share where the person owns the album, and More actions lie on the cover, each on its own dark disc that keeps its icon at 3:1 over a white picture, with only a short shade behind the status bar; every other action of the album is in More actions
 - **AND** scrolling shrinks the cover into a bar with Back, the name, Share and More actions
 - **AND** a row below the cover says who the album is shared with, or Shared by with the owner's name, or Not shared with anyone at home, with up to three initials, and offers Add where the person may add; Add is then not in More actions
-- **AND** where the audience cannot be read, the row says Shared if the list said so and sharing was not opened since, and otherwise no words; the app never says an album is not shared unless the server's audience says so
-- **AND** an album without a cover, or whose cover cannot be read, shows the same on the accent surface, and large text makes the cover taller instead of cutting words
+- **AND** the line under the name of the person's own shared album ends with Shared; where the audience cannot be read, that follows what the list said until sharing was opened, and the row says nothing; the app never says an album is not shared unless the server's audience says so
+- **AND** an album without a chosen or automatic cover shows its first photo, a cover that cannot be read leaves the accent surface, an empty album has a header no higher than its name and count, and large text makes the header taller instead of cutting words
 
 #### Scenario: The bar follows its own tab
 
@@ -691,7 +691,7 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 #### Scenario: Read a full album description
 
 - **WHEN** an owner opens an album with a nonblank description and its contents load successfully, including an empty album
-- **THEN** Show description reveals the full description from the list and Hide description collapses it without making a request
+- **THEN** the first two lines of the description from the list show, and only where there is more, More reveals the rest and Less collapses it without making a request
 - **AND** the app removes the description and its control if a refresh denies access
 
 #### Scenario: Empty owner album contents
