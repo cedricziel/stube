@@ -34,9 +34,31 @@
   const free = () =>
     swatches.find((name) => places.every(({ colour }) => colour !== name));
   let name = $state(untrack(() => calendar?.name ?? ""));
-  let colour = $state<Swatch>(
-    untrack(() => calendar?.colour ?? free() ?? "teal"),
+  /** The colour that the calendar has for everyone who chose none. */
+  const theirs = untrack(() => calendar?.calendar_colour ?? calendar?.colour);
+  const cased = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+  /** `calendar`: whatever colour the calendar has, also when its owner changes it. */
+  let colour = $state<Swatch | "calendar">(
+    untrack(() =>
+      own
+        ? calendar?.calendar_colour
+          ? calendar.colour
+          : "calendar"
+        : (theirs ?? free() ?? "teal"),
+    ),
   );
+  const options = [
+    ...(untrack(() => own) && theirs
+      ? [
+          {
+            value: "calendar" as const,
+            label: `Calendar’s own (${cased(theirs)})`,
+            swatch: theirs,
+          },
+        ]
+      : []),
+    ...swatches.map((value) => ({ value, label: cased(value), swatch: value })),
+  ];
   let busy = $state(false);
   let refused = $state.raw<ProblemError>();
   let failed = $state<string>();
@@ -60,9 +82,13 @@
         "Content-Type": "application/json",
         "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
       },
-      // A colour that did not change may be only this person's own.
+      // A colour for everyone ends this person's own, so it is sent only when it changed.
       body: JSON.stringify(
-        own ? { colour } : colour === calendar?.colour ? { name } : { name, colour },
+        own
+          ? { colour: colour === "calendar" ? null : colour }
+          : colour === theirs
+            ? { name }
+            : { name, colour },
       ),
     },
   });
@@ -150,11 +176,7 @@
       <RadioGroup
         legend="Colour"
         variant="chips"
-        options={swatches.map((value) => ({
-          value,
-          label: value.charAt(0).toUpperCase() + value.slice(1),
-          swatch: value,
-        }))}
+        {options}
         bind:value={colour}
       />
     </fieldset>
