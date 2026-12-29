@@ -4,9 +4,9 @@ Each group is one PR (< ~500 changed lines). Task counts exclude nested subtasks
 
 ## 1. Register and boards section (scope `openspec`)
 
-- [ ] 1.1 Keep the register in `docs/design/README.md` true to `main`; check: for each row labelled shipped or partly built the named path exists on `main` and the quoted ticked counts match the group's `tasks.md`, and `openspec validate design-refresh --strict` passes.
-- [ ] 1.2 Map every designed surface to a titled round 4 board or to the interactive journey, and rename anything that does not match; check: each board title in the register is one of the ten titles in the README.
-- [ ] 1.3 Keep the scope gaps accurate: the persisted mobile data decision is mobile-apps D5 and D6, files group 31 is the OpenAPI and Dart client while the iPad Files work is mobile-apps group 31, and no group builds a phone Music screen or a web sign-in screen; check: each statement matches the group titles in the named changes.
+- [x] 1.1 Keep the register in `docs/design/README.md` true to `main`; check: for each row labelled shipped or partly built the named path exists on `main` and the quoted ticked counts match the group's `tasks.md`, and `openspec validate design-refresh --strict` passes. Proof: every register path was looked up on `main` at c13cf7663 and the quoted counts match each `tasks.md`; `openspec validate design-refresh --strict` passes.
+- [x] 1.2 Map every designed surface to a titled round 4 board or to the interactive journey, and rename anything that does not match; check: each board title in the register is one of the ten titles in the README. Proof: every board title in the register is one of the ten in the README's Boards section.
+- [x] 1.3 Keep the scope gaps accurate: the persisted mobile data decision is mobile-apps D5 and D6, files group 31 is the OpenAPI and Dart client while the iPad Files work is mobile-apps group 31, and no group builds a phone Music screen or a web sign-in screen; check: each statement matches the group titles in the named changes. Proof: mobile-apps D5 and D6, files group 31, mobile-apps group 31, music 26, mobile-apps 33 and client-architecture 13 carry the titles the scope gaps state.
 
 ## 2. Token path for new motifs (scope `ui`)
 
@@ -66,7 +66,7 @@ References: mobile-apps group 25 ("General app: shell, module index and househol
 
 - [ ] 9.1 Build "Home" (task 25.1) and "Albums · tablet" (task 21.1 with group 30) to their boards inside the owning groups; check: widget tests at 834 dp and 320 dp with text scale 2x, light and dark. The Home half is built in `hub-home`.
 - [ ] 9.2 Commission boards for the module index, household switcher and More (25.2), links and share intents (mobile-apps 26), and the iPad Photos grid and Music (32, 33); check: each is named in the README before its screen is built.
-- [ ] 9.3 "Music playlist" has no group to build it; check: the README states that gap until a group exists, and no group number is guessed.
+- [x] 9.3 "Music playlist" has no group to build it; check: the README states that gap until a group exists, and no group number is guessed. Proof: the register row "Phone Music: playlist" says no group builds a phone Music screen and names no group for it.
 
 ## 10. Settings, Admin, sign-in and music web (scope `ui`)
 
@@ -79,8 +79,8 @@ References: client-architecture group 30 ("Settings app"); client-architecture g
 
 References: mobile-apps group 31 ("iPad Files browser and operations (scope `ui`)")
 
-- [ ] 11.1 The retrofit of Files web to "Files and search" is planned by `files-web-frame`; this change starts none of it, and it is distinct from the iPad Files work in mobile-apps group 31; check: the README names `files-web-frame` for Files web.
-- [ ] 11.2 Previews in Files rows need a shared thumbnail step used by both Photos and Files, not a second Files-owned one; check: a change that names both modules exists before either builds it.
+- [x] 11.1 The retrofit of Files web to "Files and search" is planned by `files-web-frame`; this change starts none of it, and it is distinct from the iPad Files work in mobile-apps group 31; check: the README names `files-web-frame` for Files web. Proof: the register row "Files web" names `files-web-frame`.
+- [x] 11.2 Previews in Files rows need a shared thumbnail step used by both Photos and Files, not a second Files-owned one; check: a change that names both modules exists before either builds it. Proof: `openspec/changes/shared-thumbnails` names Files and Photos.
 
 ## 12. Verify
 
