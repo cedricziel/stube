@@ -773,7 +773,9 @@ pub(crate) mod tests {
     };
     use stube_sdk::scope::{HouseholdTx, TxScope};
     use stube_sdk::scratch::{Scratch, ScratchError, ScratchFile, ScratchUsage};
-    use stube_sdk::{BoxFuture, Capability, GlobalId, Manifest, ModuleCtx, Problem, TxSource};
+    use stube_sdk::{
+        BoxFuture, Capability, GlobalId, Manifest, Module as _, ModuleCtx, Problem, TxSource,
+    };
     use time::{OffsetDateTime, PrimitiveDateTime};
     use uuid::Uuid;
 
@@ -1255,6 +1257,86 @@ pub(crate) mod tests {
 
     fn expected_dimensions(width: i32, height: i32) -> Option<(u32, u32)> {
         Some((u32::try_from(width).ok()?, u32::try_from(height).ok()?))
+    }
+
+    /// A context whose decoder programs are all `tool`.
+    fn worker_context(
+        db: &stube_db::Db,
+        tool: &str,
+        content: Vec<u8>,
+        jobs: Arc<JobsRecorder>,
+    ) -> ModuleCtx {
+        context_with_config(
+            json!({
+                "live_photos_pairing": false,
+                "vips_path": tool,
+                "ffmpeg_path": tool,
+                "ffprobe_path": tool,
+                "sandbox_runner_path": tool,
+            }),
+            db,
+            Arc::new(FixtureContent {
+                bytes: content,
+                etag: "etag-v1".to_owned(),
+                media_type: "image/jpeg".to_owned(),
+                offline: false,
+                sidecars: vec![],
+            }),
+            Arc::new(stube_testkit::fakes::AllModulesOn),
+            jobs,
+            Arc::new(EventRecorder::default()),
+            Arc::new(MemoryBlobs::default()),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_separate_worker_reads_a_new_photo() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let original = exif_jpeg();
+        let etag = Some("etag-v1");
+        let (asset, _) = insert_asset(db, home, etag, "image/jpeg", "a.jpg", original.len()).await;
+        let photos = crate::Photos::default();
+        let program = std::env::current_exe().unwrap();
+        let jobs = Arc::new(JobsRecorder::default());
+        let ctx = worker_context(db, program.to_str().unwrap(), original, Arc::clone(&jobs));
+
+        // A worker never calls `start`.
+        photos.worker_context_ready(ctx).unwrap();
+
+        let handler = ExtractJob(photos.0.clone());
+        let job = JobCtx::new(
+            JobId::new(),
+            "photos.extract",
+            Some(home),
+            1,
+            Arc::new(JobControl),
+        );
+        let payload = json!({"asset": asset, "content_version": 1}).to_string();
+        assert_eq!(handler.run(job, payload).await, JobOutcome::Done);
+        let queued: Vec<_> = jobs
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|j| j.kind.clone())
+            .collect();
+        assert!(
+            queued.iter().any(|kind| kind == "photos.derive"),
+            "{queued:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_worker_without_a_decoder_refuses_to_start() {
+        let test_db = migrated().await;
+        let ctx = worker_context(test_db.db(), "/no/such/program", Vec::new(), Arc::default());
+
+        let refused = crate::Photos::default().worker_context_ready(ctx);
+
+        // Without this, every new photo would be marked as one that cannot be decoded.
+        assert!(refused.unwrap_err().0.contains("modules.photos.vips_path"));
     }
 
     fn registered_derive_handler(ctx: ModuleCtx) -> Arc<dyn JobHandler> {

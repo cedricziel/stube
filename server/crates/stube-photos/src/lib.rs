@@ -152,14 +152,27 @@ impl Module for Photos {
 
     fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
         Box::pin(async move {
-            let config: PhotosConfig = ctx.config().map_err(|e| ModuleError(e.to_string()))?;
-            if let Some(error) = config.tool_errors().into_iter().next() {
-                return Err(ModuleError(error));
-            }
-            config.validate_decoder_formats().await?;
+            config_with_tools(&ctx)?.validate_decoder_formats().await?;
             let _ = self.0.set(ctx);
             Ok(())
         })
+    }
+
+    fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), ModuleError> {
+        // This hook cannot await, so only the server also checks the decoders' format.
+        config_with_tools(&ctx)?;
+        let _ = self.0.set(ctx);
+        Ok(())
+    }
+}
+
+/// The configuration, refused when a media tool is missing: a job without its decoder
+/// marks the photo as unsupported for good.
+fn config_with_tools(ctx: &ModuleCtx) -> Result<PhotosConfig, ModuleError> {
+    let config: PhotosConfig = ctx.config().map_err(|e| ModuleError(e.to_string()))?;
+    match config.tool_errors().into_iter().next() {
+        Some(error) => Err(ModuleError(error)),
+        None => Ok(config),
     }
 }
 
