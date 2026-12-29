@@ -18,6 +18,7 @@ const detail = (extra: Partial<AlbumDetail> = {}): AlbumDetail => ({
   sort: "taken_desc",
   revision: 3,
   role: "owner",
+  created_at: "2026-07-01T10:00:00Z",
   updated_at: "2026-07-12T10:00:00Z",
   ...extra,
 });
@@ -67,7 +68,7 @@ describe("updateAlbum", () => {
     const [path, init] = access.fetch.mock.calls[0] ?? [];
     expect(path).toBe("/api/photos/v1/albums/00000000-0000-7000-8000-000000000001");
     expect(init?.method).toBe("PATCH");
-    expect(init?.headers).toEqual({
+    expect(Object.fromEntries(new Headers(init?.headers))).toEqual({
       "content-type": "application/json",
       "if-match": '"3"',
       "idempotency-key": '"key-1"',
@@ -79,7 +80,7 @@ describe("updateAlbum", () => {
     const access = api(() => new Response(JSON.stringify(detail()), { status: 200 }));
     for (const revision of [0, 1, 17]) await updateAlbum(access, ID, revision, { title: "A" }, "k");
     const sent = access.fetch.mock.calls.map(
-      ([, init]) => (init?.headers as Record<string, string>)["if-match"],
+      ([, init]) => new Headers(init?.headers).get("if-match"),
     );
     expect(sent).toEqual(['"0"', '"1"', '"17"']);
   });

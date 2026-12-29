@@ -101,6 +101,7 @@ describe("AlbumPicker", () => {
     await waitFor(() => {
       expect(requests.filter((request) => request.startsWith("GET"))).toHaveLength(2);
     });
-    expect(radios().some((radio) => (radio as HTMLInputElement).checked)).toBe(false);
+    const again = await within(dialog()).findAllByRole("radio");
+    expect(again.some((radio) => (radio as HTMLInputElement).checked)).toBe(false);
   });
 });

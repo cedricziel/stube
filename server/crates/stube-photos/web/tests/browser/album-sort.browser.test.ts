@@ -79,6 +79,7 @@ async function openAt(width: number, pageSize = 10) {
           file_name: "p.jpg",
           taken_local: "2026-07-12 10:00:00.0",
           tz_offset_min: null,
+          sources: { taken: "exif" },
           camera: {
             make: null,
             model: null,

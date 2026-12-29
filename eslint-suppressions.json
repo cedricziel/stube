@@ -144,51 +144,6 @@
       "count": 2
     }
   },
-  "server/crates/stube-photos/web/src/AlbumReview.svelte": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "server/crates/stube-photos/web/src/PhoneBackups.svelte": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "server/crates/stube-photos/web/src/Viewer.svelte": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "server/crates/stube-photos/web/src/albums.ts": {
-    "stube/generated-client": {
-      "count": 5
-    }
-  },
-  "server/crates/stube-photos/web/src/asset.ts": {
-    "stube/generated-client": {
-      "count": 2
-    }
-  },
-  "server/crates/stube-photos/web/src/bulk.ts": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "server/crates/stube-photos/web/src/download.ts": {
-    "stube/generated-client": {
-      "count": 2
-    }
-  },
-  "server/crates/stube-photos/web/src/leave.ts": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "server/crates/stube-photos/web/src/left-behind.ts": {
-    "stube/generated-client": {
-      "count": 4
-    }
-  },
   "server/crates/stube-photos/web/src/library-destination.ts": {
     "stube/generated-client": {
       "count": 3
@@ -202,11 +157,6 @@
   "server/crates/stube-photos/web/src/library-stored.ts": {
     "stube/generated-client": {
       "count": 2
-    }
-  },
-  "server/crates/stube-photos/web/src/timeline.ts": {
-    "stube/generated-client": {
-      "count": 6
     }
   },
   "server/crates/stube-photos/web/src/upload-destination.ts": {

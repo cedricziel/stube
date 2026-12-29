@@ -66,6 +66,36 @@ describe("createApiClient", () => {
     ]);
   });
 
+  it("passes_what_the_caller_sets_for_fetch", async () => {
+    const { client, sent } = clientOf(() => Response.json({ items: [] }));
+    await client.GET("/api/v1/activity", {
+      init: {
+        cache: "no-store",
+        redirect: "error",
+        headers: { "If-None-Match": '"1"' },
+      },
+    });
+    const init = sent[0]?.init;
+    expect(init).toMatchObject({ cache: "no-store", redirect: "error" });
+    expect(new Headers(init?.headers).get("If-None-Match")).toBe('"1"');
+  });
+
+  it("names_only_a_failure_the_server_does_not_explain", async () => {
+    const failure = "The activity could not be loaded";
+    const plain = clientOf(() => new Response("Bad gateway", { status: 502 }));
+    expect(
+      await caught(plain.client.GET("/api/v1/activity", { failure })),
+    ).toMatchObject({ title: failure, status: 502 });
+    const explained = clientOf(problem(403, { title: "Not yours" }));
+    expect(
+      await caught(explained.client.GET("/api/v1/activity", { failure })),
+    ).toMatchObject({ title: "Not yours", status: 403 });
+    const untitled = clientOf(problem(409, { title: " ", current: 4 }));
+    expect(
+      await caught(untitled.client.GET("/api/v1/activity", { failure })),
+    ).toMatchObject({ title: failure, extensions: { current: 4 } });
+  });
+
   it("validation_problem_becomes_problem_error_with_pointer", async () => {
     const { client } = clientOf(
       problem(422, {

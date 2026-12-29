@@ -1,47 +1,23 @@
 import { ProblemError, type ApiAccess } from "@stube/sdk";
+import { clientOf, type Schemas } from "./client.ts";
 import { thumbHashToDataURL } from "thumbhash";
 
-export interface TimelineBucket {
-  readonly key: string;
-  readonly count: number;
-  readonly etag: string;
-}
+export type TimelineBucket = Schemas["PhotosTimelineBucket"];
 
-export interface TimelineAsset {
-  readonly id: string;
-  readonly taken_local: string;
+type BucketItem = Schemas["PhotosTimelineBucketItem"];
+
+/** A list that does not say whether a photo is archived or moves leaves that out. */
+export type TimelineAsset = Omit<BucketItem, "archived" | "has_motion"> &
+  Partial<Pick<BucketItem, "archived" | "has_motion">> & {
   /** Set when no capture date is known: the instant of the file, which `taken_local` then shows in UTC. */
   readonly file_date?: string;
-  readonly w: number | null;
-  readonly h: number | null;
-  readonly kind: "photo" | "video";
-  readonly duration_ms?: number | null;
-  /** The caller may play this photo's Live Photo clip; absent counts as false. */
-  readonly has_motion?: boolean;
-  readonly favourite: boolean;
-  /** The caller archived this asset; absent from a server that does not list it yet. */
-  readonly archived?: boolean;
-  readonly thumbhash: string | null;
-  readonly thumb_v: string;
-  /** In an album's list, the account that added it; absent from a server that does not say. */
-  readonly added_by?: string | null;
-  /** In an album's list, new to the caller since their last look. */
-  readonly new?: boolean;
-}
+};
 
 export interface TimelineResponse<T> {
   readonly unchanged: boolean;
   readonly etag: string | null;
   readonly value: T | null;
 }
-
-const BASE = "/api/photos/v1/timeline/buckets";
-
-const queryFor = (view: string, kind: string | null): string => {
-  const query = new URLSearchParams({ view });
-  if (kind) query.set("kind", kind);
-  return `?${query.toString()}`;
-};
 
 export const throwProblem = async (
   response: Response,
@@ -60,6 +36,16 @@ export const throwProblem = async (
   );
 };
 
+const LOAD_FAILED = "The timeline could not be loaded";
+
+/** What the lists of the timeline are asked with; the server answers 304 while `etag` holds. */
+const listOptions = (view: string, kind: string | null, etag: string | null, signal: AbortSignal) => ({
+  query: { view, ...(kind ? { kind } : {}) },
+  rest: { signal, failure: LOAD_FAILED, ...(etag ? { init: { headers: { "If-None-Match": etag } } } : {}) },
+});
+
+const unchanged = (error: unknown): boolean => error instanceof ProblemError && error.status === 304;
+
 export async function fetchBuckets(
   api: ApiAccess,
   view: string,
@@ -67,21 +53,17 @@ export async function fetchBuckets(
   etag: string | null,
   signal: AbortSignal,
 ): Promise<TimelineResponse<readonly TimelineBucket[]>> {
-  const headers = new Headers();
-  if (etag) headers.set("If-None-Match", etag);
-  const response = await api.fetch(`${BASE}${queryFor(view, kind)}`, {
-    headers,
-    signal,
-  });
-  if (response.status === 304)
-    return { unchanged: true, etag, value: null };
-  if (!response.ok) return throwProblem(response);
-  const body = (await response.json()) as { buckets: readonly TimelineBucket[] };
-  return {
-    unchanged: false,
-    etag: response.headers.get("ETag"),
-    value: body.buckets,
-  };
+  const { query, rest } = listOptions(view, kind, etag, signal);
+  try {
+    const { data, response } = await clientOf(api).GET("/api/photos/v1/timeline/buckets", {
+      params: { query },
+      ...rest,
+    });
+    return { unchanged: false, etag: response.headers.get("ETag"), value: data.buckets };
+  } catch (error) {
+    if (unchanged(error)) return { unchanged: true, etag, value: null };
+    throw error;
+  }
 }
 
 export async function fetchBucketContents(
@@ -92,21 +74,20 @@ export async function fetchBucketContents(
   etag: string | null,
   signal: AbortSignal,
 ): Promise<TimelineResponse<readonly TimelineAsset[]>> {
-  const headers = new Headers();
-  if (etag) headers.set("If-None-Match", etag);
-  const path = `${BASE}/${encodeURIComponent(bucket.key)}${queryFor(view, kind)}`;
-  const response = await api.fetch(path, { headers, signal });
-  if (response.status === 304) return { unchanged: true, etag, value: null };
-  if (!response.ok) return throwProblem(response);
-  const body = (await response.json()) as { items: readonly TimelineAsset[] };
-  return {
-    unchanged: false,
-    etag: response.headers.get("ETag") ?? bucket.etag,
-    value: body.items,
-  };
+  const { query, rest } = listOptions(view, kind, etag, signal);
+  try {
+    const { data, response } = await clientOf(api).GET("/api/photos/v1/timeline/buckets/{key}", {
+      params: { path: { key: bucket.key }, query },
+      ...rest,
+    });
+    return { unchanged: false, etag: response.headers.get("ETag") ?? bucket.etag, value: data.items };
+  } catch (error) {
+    if (unchanged(error)) return { unchanged: true, etag, value: null };
+    throw error;
+  }
 }
 
-export function thumbHashDataUrl(encoded: string | null): string | null {
+export function thumbHashDataUrl(encoded: string | null | undefined): string | null {
   if (!encoded) return null;
   try {
     const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
@@ -120,6 +101,7 @@ export function thumbHashDataUrl(encoded: string | null): string | null {
 export const localId = (id: string): string => id.slice(id.lastIndexOf(":") + 1);
 
 const mediaVariantPath = (asset: TimelineAsset, variant: "thumb" | "preview"): string =>
+  // eslint-disable-next-line stube/generated-client -- the address of a picture or video
   `/api/photos/v1/assets/${encodeURIComponent(localId(asset.id))}/thumbnail/${variant}?v=${encodeURIComponent(asset.thumb_v)}`;
 
 const mediaVariantUrl = (api: ApiAccess, asset: TimelineAsset, variant: "thumb" | "preview"): string =>
@@ -135,6 +117,7 @@ export const previewUrl = (api: ApiAccess, asset: TimelineAsset): string =>
 
 /** The path of the asset's own file; `v` names the content version. */
 export const originalPath = (asset: TimelineAsset): string =>
+  // eslint-disable-next-line stube/generated-client -- the address of a picture or video
   `/api/photos/v1/assets/${encodeURIComponent(localId(asset.id))}/original?v=${encodeURIComponent(asset.thumb_v)}`;
 
 /**
@@ -149,6 +132,7 @@ export const originalUrl = (api: ApiAccess, asset: TimelineAsset): string =>
  * version and no hidden flag: the server decides whether this caller may be served the clip.
  */
 export const motionPath = (asset: TimelineAsset): string =>
+  // eslint-disable-next-line stube/generated-client -- the address of a picture or video
   `/api/photos/v1/assets/${encodeURIComponent(localId(asset.id))}/motion`;
 
 export const motionUrl = (api: ApiAccess, asset: TimelineAsset): string =>

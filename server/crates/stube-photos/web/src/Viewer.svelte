@@ -11,6 +11,7 @@
   import { ProblemError, type ApiAccess } from "@stube/sdk";
   import { Button, Dialog, Icon, IconButton, Spinner } from "@stube/ui";
   import AddToAlbum from "./AddToAlbum.svelte";
+  import { clientOf } from "./client.ts";
   import { detailRows, fetchAsset, type AssetDetails } from "./asset.ts";
   import {
     assetLabel,
@@ -19,7 +20,6 @@
     PREVIEW_UNAVAILABLE,
     previewUrl,
     thumbHashDataUrl,
-    throwProblem,
     type TimelineAsset,
   } from "./timeline.ts";
   import { swipeStep, type Point } from "./swipe.ts";
@@ -562,15 +562,11 @@
     let saved = false;
     let write = 0;
     try {
-      const response = await api.fetch("/api/photos/v1/assets/state", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ assets: [id], [flag]: value }),
+      const { data } = await clientOf(api).POST("/api/photos/v1/assets/state", {
+        body: { assets: [id], [flag]: value },
         signal: stop,
       });
-      if (!response.ok) return await throwProblem(response, failureMessage(flag, value));
-      const answer = (await response.json()) as { results?: { status?: string }[] };
-      if (answer.results?.[0]?.status !== "updated") throw new Error("not updated");
+      if (data.results[0]?.status !== "updated") throw new Error("not updated");
       saved = current();
       if (saved) {
         write = ++writes;

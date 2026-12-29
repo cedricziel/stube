@@ -16,6 +16,7 @@ const details = (extra: object = {}) =>
     file_name: "beach.jpg",
     taken_local: taken,
     tz_offset_min: 0,
+    sources: { taken: "exif" },
     camera: { make: null, model: null, lens: null, f_number: null, exposure_s: null, iso: null, focal_mm: null },
     description: null,
     width: 1200,
