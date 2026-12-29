@@ -32,6 +32,7 @@ use crate::events::{
     FILE_CREATED, FILE_DELETED, FILE_MOVED, FILE_UPDATED, FOLDER_CREATED, FOLDER_DELETED,
     FOLDER_MOVED, MOUNT_UPDATED,
 };
+use crate::file_id::{self, FileId};
 use crate::names::name_key;
 use crate::tree::{Kind, global_id};
 
@@ -1163,12 +1164,17 @@ async fn root_usable(
     .fetch_one(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    tx.commit().await?;
-    if let Some((Some(dev), Some(ino))) = stored
-        && (i64::try_from(device_of(&metadata)).ok() != Some(dev) || inode(&metadata) != ino)
-    {
-        return Ok(false);
+    let found = file_id::of(&metadata);
+    if let Some((Some(dev), Some(ino))) = stored {
+        if !file_id::matches((dev, ino), found) {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        if (dev, ino) != found {
+            record_root(&mut tx, mount, (dev, ino), found).await?;
+        }
     }
+    tx.commit().await?;
     let Ok(mut entries) = std::fs::read_dir(&config.path) else {
         // There but unreadable: the dataset is not usable.
         return Ok(false);
@@ -1179,6 +1185,29 @@ async fn root_usable(
     }
     let empty = entries.next().is_none();
     Ok(!(rows > 0 && empty))
+}
+
+/// Replaces the root's numbers `cut`, which an earlier version cut, with the exact ones.
+async fn record_root(
+    tx: &mut HouseholdTx,
+    mount: Uuid,
+    cut: FileId,
+    found: FileId,
+) -> Result<(), Problem> {
+    sqlx::query(
+        "UPDATE m_files.mounts SET root_dev = $4, root_ino = $5 \
+         WHERE household_id = core.current_household() AND id = $1 \
+           AND root_dev = $2 AND root_ino = $3",
+    )
+    .bind(mount)
+    .bind(cut.0)
+    .bind(cut.1)
+    .bind(found.0)
+    .bind(found.1)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(())
 }
 
 /// Whether `mount`'s root is still the recorded directory, ignoring the empty rule: a
@@ -1208,7 +1237,7 @@ async fn root_identity_ok(
     let Some((Some(dev), Some(ino))) = stored else {
         return Ok(true);
     };
-    Ok(i64::try_from(device_of(&metadata)).ok() == Some(dev) && inode(&metadata) == ino)
+    Ok(file_id::matches((dev, ino), file_id::of(&metadata)))
 }
 
 /// Marks `mount` `unavailable` for this attempt, keeping every row (D14).
@@ -1465,13 +1494,14 @@ impl Entry {
         } else {
             0
         };
+        let (dev, ino) = file_id::of(metadata);
         Self {
             rel,
             name,
             kind,
             size,
-            dev: device_of(metadata).cast_signed(),
-            ino: inode(metadata),
+            dev,
+            ino,
             mtime_ns: modified_ns(metadata),
         }
     }
@@ -1806,13 +1836,13 @@ async fn reconcile_folder_descendants(
     }
 }
 
-/// Whether a file's content differs from its row.
+/// Whether a file's content differs from its row. Numbers an earlier version cut are no
+/// difference: [`touch`] then records the exact ones.
 fn changed(row: &Row, entry: &Entry) -> bool {
     entry.kind == Kind::File
         && (row.size != entry.size
             || row.mtime_ns != entry.mtime_ns
-            || row.ino != entry.ino
-            || row.dev != entry.dev)
+            || !file_id::matches((row.dev, row.ino), (entry.dev, entry.ino)))
 }
 
 /// The row whose inode appears at `entry`'s path, when its old path is gone.
@@ -2361,19 +2391,6 @@ fn device_of(metadata: &std::fs::Metadata) -> u64 {
     }
 }
 
-fn inode(metadata: &std::fs::Metadata) -> i64 {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        metadata.ino().cast_signed()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = metadata;
-        0
-    }
-}
-
 pub(crate) fn modified_ns(metadata: &std::fs::Metadata) -> i64 {
     #[cfg(unix)]
     {
@@ -2387,5 +2404,41 @@ pub(crate) fn modified_ns(metadata: &std::fs::Metadata) -> i64 {
     {
         let _ = metadata;
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_cut_by_an_earlier_version_is_no_change() {
+        let (dev, ino) = file_id::stored(7, u64::MAX - 5);
+        let entry = Entry {
+            rel: "song.txt".to_owned(),
+            name: "song.txt".to_owned(),
+            kind: Kind::File,
+            size: 4,
+            dev,
+            ino,
+            mtime_ns: 1,
+        };
+        let row = |ino, mtime_ns| Row {
+            path: "song.txt".to_owned(),
+            id: Uuid::nil(),
+            kind: Kind::File,
+            parent_id: None,
+            dev: 7,
+            ino,
+            mtime_ns,
+            size: 4,
+            content_version: 1,
+            version: 1,
+        };
+        assert!(!changed(&row(i64::MAX, 1), &entry));
+        assert!(!changed(&row(ino, 1), &entry));
+        // Another file, and the same one after a write.
+        assert!(changed(&row(ino - 1, 1), &entry));
+        assert!(changed(&row(i64::MAX, 2), &entry));
     }
 }

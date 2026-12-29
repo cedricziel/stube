@@ -26,6 +26,7 @@ use stube_sdk::{CoreProblem, ModuleCtx, Problem};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
+use crate::file_id::{self, FileId};
 use crate::scan::ScanPayload;
 
 /// How a file is opened: for reading, without waiting for a pipe's writer or taking a
@@ -71,12 +72,13 @@ impl Identity {
         Self::new(metadata.dev(), metadata.ino())
     }
 
-    /// Some disks use all 64 bits, so no two numbers may become the same one here.
+    fn stored(self) -> FileId {
+        (self.dev, self.ino)
+    }
+
     fn new(dev: u64, ino: u64) -> Self {
-        Self {
-            dev: dev.cast_signed(),
-            ino: ino.cast_signed(),
-        }
+        let (dev, ino) = file_id::stored(dev, ino);
+        Self { dev, ino }
     }
 }
 
@@ -174,7 +176,8 @@ impl ExternalFs {
         };
         let root = whole.resolve(below, FOLDER).map_err(|_| OpenError::Root)?;
         let found = identity(&root).map_err(|_| OpenError::Root)?;
-        if expected.is_some_and(|expected| expected != found) {
+        // The root may still have numbers an earlier version cut; a file must match exactly.
+        if expected.is_some_and(|expected| !file_id::matches(expected.stored(), found.stored())) {
             return Err(OpenError::Root);
         }
         Ok(Self {

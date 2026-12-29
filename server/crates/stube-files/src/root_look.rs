@@ -12,6 +12,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use crate::file_id::{self, FileId};
 use crate::mounts::MountProblem;
 
 /// How long a disk may take to answer before it counts as unreadable: a hung disk must not
@@ -21,8 +22,7 @@ const PATIENCE: Duration = Duration::from_secs(2);
 /// What is at a mount's configured path now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Root {
-    /// Its `(device, inode)`, as the mount row stores them.
-    pub(crate) identity: (i64, i64),
+    pub(crate) identity: FileId,
     pub(crate) empty: bool,
 }
 
@@ -44,23 +44,9 @@ fn on_disk(path: &Path) -> Answer {
     }
     let mut entries = std::fs::read_dir(path).map_err(|_| MountProblem::Unreadable)?;
     Ok(Root {
-        identity: identity_of(&metadata),
+        identity: file_id::of(&metadata),
         empty: entries.next().is_none(),
     })
-}
-
-/// The `(device, inode)` of `metadata`, as the mount row stores them.
-fn identity_of(metadata: &std::fs::Metadata) -> (i64, i64) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        (metadata.dev().cast_signed(), metadata.ino().cast_signed())
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = metadata;
-        (0, 0)
-    }
 }
 
 /// The looks under way, by path.
