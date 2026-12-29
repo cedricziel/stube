@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import '../byte_size.dart';
+import '../device_word.dart';
 import 'album_guard.dart';
 import 'album_picker.dart';
 import 'destination_rules.dart';
@@ -562,8 +563,8 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
   String get _noSpaceText {
     final names = _listed(widget.noSpace);
     return widget.noSpace.length == 1
-        ? 'Not enough space on this phone for 1 item: $names'
-        : 'Not enough space on this phone for ${widget.noSpace.length} items: $names';
+        ? 'Not enough space on this ${deviceWord()} for 1 item: $names'
+        : 'Not enough space on this ${deviceWord()} for ${widget.noSpace.length} items: $names';
   }
 
   String get _unidentifiedText {

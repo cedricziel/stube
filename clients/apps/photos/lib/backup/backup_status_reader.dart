@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart';
 
 import 'backup_ledger.dart';
@@ -277,35 +279,47 @@ extension BackupLedgerStatus on BackupLedger {
   /// the screen was drawn is not `failed` and is left alone, so a stale or repeated call moves
   /// nothing. Nothing else about a row changes (its hash, upload, Files link, any wait and
   /// every other device's rows stay), and no folder, privacy or storage state is touched.
-  Future<int> retryFailed(String deviceId, {required bool includeVideos}) =>
-      _guard(
-        (type) => LedgerWriteFailed(causeType: type),
-        () => database.transaction(() async {
-          final db = database;
-          await _requireDevice(db, deviceId);
-          Expression<bool> failed($AssetsTable a) {
-            final any = a.deviceId.equals(deviceId) & a.status.equals('failed');
-            return includeVideos
-                ? any
-                : any & a.resource.equals('paired_video').not();
-          }
+  Future<int> retryFailed(
+    String deviceId, {
+    required bool includeVideos,
+  }) async {
+    final count = await _guard(
+      (type) => LedgerWriteFailed(causeType: type),
+      () => database.transaction(() async {
+        final db = database;
+        await _requireDevice(db, deviceId);
+        Expression<bool> failed($AssetsTable a) {
+          final any = a.deviceId.equals(deviceId) & a.status.equals('failed');
+          return includeVideos
+              ? any
+              : any & a.resource.equals('paired_video').not();
+        }
 
-          final items =
-              await (db.selectOnly(db.assets, distinct: true)
-                    ..addColumns([db.assets.localId])
-                    ..where(failed(db.assets)))
-                  .get();
-          await (db.update(db.assets)..where(failed)).write(
-            const AssetsCompanion(
-              status: Value('pending'),
-              attempts: Value(0),
-              lastProblem: Value(null),
-            ),
-          );
-          return items.length;
-        }),
-      );
+        final items =
+            await (db.selectOnly(db.assets, distinct: true)
+                  ..addColumns([db.assets.localId])
+                  ..where(failed(db.assets)))
+                .get();
+        await (db.update(db.assets)..where(failed)).write(
+          const AssetsCompanion(
+            status: Value('pending'),
+            attempts: Value(0),
+            lastProblem: Value(null),
+          ),
+        );
+        return items.length;
+      }),
+    );
+    _retries.add(deviceId);
+    return count;
+  }
 }
+
+final _retries = StreamController<String>.broadcast(sync: true);
+
+/// The device whose failed items were just put back, for a run that goes meanwhile: the Backup
+/// screen writes through its own connection to the ledger.
+Stream<String> get backupRetries => _retries.stream;
 
 Future<void> _requireDevice(LedgerDatabase db, String deviceId) async {
   final device = await (db.select(

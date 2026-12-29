@@ -174,7 +174,7 @@ final class StageStopped extends StagePassOutcome {
 /// [onCounted] is told, once the library was listed and before anything is read, which resources
 /// this pass will take a turn on. [onPassed] is told of each one the pass is done with and did not
 /// hand over (read in vain, already backed up, adopted, left waiting), with the tally so far.
-/// Neither may throw.
+/// [onFailed] comes before it for one whose last attempt that was. None may throw.
 ///
 /// **Continuing a folder.** With [continued] (mobile-apps 17.2) the device's folder must be
 /// [ContinuedFolder.folderId] ([ContinueRefused] before anything is read otherwise), and a
@@ -213,6 +213,7 @@ Future<StagePassOutcome> stageBackup({
   Future<void> Function(AssetKey key)? onUploading,
   void Function(List<AssetKey> due)? onCounted,
   void Function(AssetKey key, StageCounts counts)? onPassed,
+  void Function(AssetKey key)? onFailed,
   Future<void>? cancel,
   ContinuedFolder? continued,
   Future<Set<String>?> Function()? sharedStillThere,
@@ -383,6 +384,9 @@ Future<StagePassOutcome> stageBackup({
           }
           // A read that fails is this resource's, not the pass's: one attempt, then on.
           await ledger.recordFailure(key, problem: 'read-failed');
+          if ((await ledger.asset(key))?.status == 'failed') {
+            onFailed?.call(key);
+          }
           counts = counts.copy(failed: counts.failed + 1);
           continue;
         }
