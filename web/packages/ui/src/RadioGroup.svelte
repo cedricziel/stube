@@ -1,4 +1,6 @@
 <script lang="ts" generics="T extends string">
+  import type { Swatch } from "./types.ts";
+
   let {
     legend,
     options,
@@ -13,6 +15,8 @@
       label: string;
       description?: string;
       disabled?: boolean;
+      /** A dot in this colour before the label, which names it. */
+      swatch?: Swatch;
     }[];
     value?: T;
     /** The radios' form name; generated when not given. */
@@ -50,7 +54,12 @@
         }}
       />
       <span class="text">
-        <label for="{id}-{i}">{option.label}</label>
+        <label for="{id}-{i}">
+          {#if option.swatch}<span
+              class="swatch"
+              style:background="var(--swatch-{option.swatch})"
+            ></span>{/if}{option.label}
+        </label>
         {#if option.description}
           <span id="{id}-{i}-description" class="description">
             {option.description}
@@ -85,6 +94,14 @@
   }
   .text {
     display: grid;
+  }
+  .swatch {
+    display: inline-block;
+    flex: none;
+    width: var(--space-3);
+    height: var(--space-3);
+    margin-inline-end: var(--space-2);
+    border-radius: var(--radius-full);
   }
   .description {
     font: var(--type-meta);

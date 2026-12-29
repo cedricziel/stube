@@ -1,6 +1,7 @@
 import "../../../../../web/packages/tokens/dist/tokens.css";
 import { createTestContext } from "@stube/sdk/testing";
 import { fireEvent, render, waitFor } from "@testing-library/svelte";
+import type { Swatch } from "@stube/ui";
 import type { Calendar } from "../src/api.ts";
 import type { Occurrence } from "../src/month.ts";
 import Root from "../src/Root.svelte";
@@ -15,7 +16,7 @@ export const place = (
   id: string,
   kind: Calendar["kind"],
   name: string,
-  colour: string,
+  colour: Swatch,
 ): Calendar => ({ id, kind, name, colour, events: 0 });
 export const events = "/api/calendar/v1/events";
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -97,7 +98,7 @@ export class Fake {
     if (init?.method && init.method !== "GET") this.sent.push({ path, init });
     if (this.denied) return Fake.problem(this.denied, "Access revoked");
     const url = new URL(path, "https://stube.example");
-    if (url.pathname === "/api/calendar/v1/calendars")
+    if (url.pathname === "/api/calendar/v1/calendars" && !init?.method)
       return Response.json({ items: this.calendars });
     if (url.pathname !== "/api/calendar/v1/occurrences")
       return this.event(path, init) ?? Fake.problem(404, "Not found");
