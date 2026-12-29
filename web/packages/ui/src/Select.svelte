@@ -229,7 +229,9 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
-    height: var(--control-md);
+    /* Grows with large text. As `auto` it would stretch in a row. */
+    height: fit-content;
+    min-height: var(--control-md);
     padding: 0 var(--space-3);
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);
@@ -243,6 +245,10 @@
   .combobox[aria-disabled="true"] {
     opacity: var(--opacity-disabled);
     cursor: not-allowed;
+  }
+  .combobox > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .placeholder {
     color: var(--ink-muted);
