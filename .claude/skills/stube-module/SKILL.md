@@ -34,6 +34,7 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    | New words in indexed documents | `SearchSource::version`: raise it and the core rebuilds that type once per household | search-source-versions       |
    | Search of objects without an access rule of their own | `SearchSource::audience` and `IndexDocument::audience` (see private collections below) | search-everywhere |
    | Links to your objects         | `ObjectResolver` (`with_by_others` when someone else added or changed it: the question before a deletion says so), `ClientSurface` | core-foundation              |
+   | A further app with its own icon | `ClientSurface::app` with an `AppEntry` (contract 1.29): the same bundle and switch, `ctx.module.id` says which app to show | notes-app D1 |
    | Settings forms                | `SettingsSchema`                                                               | core-foundation              |
    | Instance-wide administration  | `RouteSpec` with `with_instance_admin()`, `InstanceSettingsSchema`             | files (D25)                  |
    | Portability                   | `Exporter`, `Importer`, `PurgeHook`, `SnapshotSource`                          | core-foundation              |

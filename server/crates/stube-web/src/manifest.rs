@@ -87,6 +87,8 @@ pub struct ManifestModule {
     surface: ClientSurface,
     bundle: Option<WebBundle>,
     activity: Option<BackgroundActivityProvider>,
+    /// The module an app belongs to; `None` for a module itself.
+    app_of: Option<&'static str>,
     /// `<id>:read`, which a token needs to open the module.
     read_scope: String,
 }
@@ -107,8 +109,36 @@ impl ManifestModule {
             surface,
             bundle,
             activity: None,
+            app_of: None,
             read_scope: format!("{id}:read"),
         }
+    }
+
+    /// The module's further apps, each listed like a module: with the module's version,
+    /// bundle and read scope, but none of what the module does without a window.
+    fn apps(&self) -> Vec<Self> {
+        self.surface
+            .apps
+            .iter()
+            .map(|app| {
+                let mut surface = ClientSurface::new().nav(app.nav.name, app.nav.icon);
+                surface.routes.clone_from(&app.routes);
+                let bundle = self.bundle.map(|mut bundle| {
+                    bundle.meta = bundle.meta.backgrounds(&[]).accepts(&[]);
+                    bundle
+                });
+                Self {
+                    app_of: Some(self.id),
+                    read_scope: self.read_scope.clone(),
+                    ..Self::new(app.id, self.version, surface, bundle)
+                }
+            })
+            .collect()
+    }
+
+    /// The module whose switch and bundle this entry uses.
+    fn owner(&self) -> &'static str {
+        self.app_of.unwrap_or(self.id)
     }
 
     /// Each module of `versions` (id → version, the instance's modules)
@@ -142,7 +172,7 @@ impl ManifestModule {
     /// audience: an `authorized` one, and for household work a `manager`.
     fn entry(&self, authorized: bool, manager: bool) -> serde_json::Value {
         let (bundle, reason) = match &self.bundle {
-            Some(bundle) if bundle.meta.built => (bundle_json(self.id, bundle), None),
+            Some(bundle) if bundle.meta.built => (bundle_json(self.owner(), bundle), None),
             Some(_) => (serde_json::Value::Null, Some("not-built")),
             None => (serde_json::Value::Null, None),
         };
@@ -154,6 +184,9 @@ impl ManifestModule {
             "bundle": bundle,
             "content_reads": [],
         });
+        if let Some(owner) = self.app_of {
+            entry["app_of"] = owner.into();
+        }
         if let Some(reason) = reason {
             entry["reason"] = reason.into();
         }
@@ -236,7 +269,7 @@ impl ManifestBuild {
     pub(crate) fn pinned<'a>(&'a self, enabled: &BTreeSet<String>) -> Vec<&'a str> {
         self.modules
             .iter()
-            .filter(|m| m.surface.nav.is_some() && enabled.contains(m.id))
+            .filter(|m| m.surface.nav.is_some() && enabled.contains(m.owner()))
             .map(|m| m.id)
             .collect()
     }
@@ -249,6 +282,8 @@ impl ManifestBuild {
         let import_map = shell
             .import_map()
             .and_then(|map| RawValue::from_string(map.to_owned()).ok());
+        let apps: Vec<_> = modules.iter().flat_map(ManifestModule::apps).collect();
+        modules.extend(apps);
         modules.sort_by_key(ManifestModule::dock_key);
         let mut hash = Sha256::new();
         hash.update(shell.index());
@@ -355,7 +390,7 @@ async fn manifest(
     let modules = shared
         .modules
         .iter()
-        .filter(|module| enabled.contains(module.id))
+        .filter(|module| enabled.contains(module.owner()))
         .map(|module| module.entry(principal.scopes().has(&module.read_scope), manager))
         .collect();
     // A household token never carries `instance:admin`: the account says
