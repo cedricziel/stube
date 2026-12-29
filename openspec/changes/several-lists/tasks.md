@@ -47,14 +47,14 @@ About 350 lines, most of them moved. Unblocks groups 6 and 7. People who use Cal
 
 Requires: several-calendars group 3 ("Delete, restore and leave")
 
-- [ ] 5.1 Start with `someone_else_never_opens_an_added_collection`, `limit_counts_deleted_ones` and `leaver_loses_what_only_they_saw_after_30_days` in the SDK's tests with a module that has nothing else. Move Calendar's `added.rs` and its rule for names to `stube_sdk::collections`, raise the minor contract version and switch Calendar. Calendar's tests pass unchanged. Run `make semver`.
-- [ ] 5.2 Update the `stube-module` and `stube-core-extension` skills.
+- [x] 5.1 Start with `someone_else_never_opens_an_added_collection`, `limit_counts_deleted_ones` and `leaver_loses_what_only_they_saw_after_30_days` in the SDK's tests with a module that has nothing else. Move Calendar's `added.rs` to `stube_sdk::collections::added`, raise the minor contract version and switch Calendar. Calendar's tests pass unchanged. Run `make semver`.
+- [x] 5.2 Update the `stube-module` and `stube-core-extension` skills.
 
 ## 6. Task lists of one's own
 
 Two pull requests, server and screens, about 350 and 450 lines. A person keeps "Move house" apart.
 
-- [ ] 6.1 Start with `create_list_parity`, `list_without_a_kind_stays_shared`, `misleading_list_names_are_refused`, `twenty_first_list_is_refused`, `added_list_is_unknown_to_others`, `restored_list_keeps_its_tasks` and `only_the_owner_deletes_or_restores`. Add `kind` to creating, deleting with tasks, `restore`, `deleted=true` and exports.
+- [ ] 6.1 Start with `create_list_parity`, `list_without_a_kind_stays_shared`, `misleading_list_names_are_refused`, `twenty_first_list_is_refused`, `added_list_is_unknown_to_others`, `restored_list_keeps_its_tasks` and `only_the_owner_deletes_or_restores`. Share Calendar's rule for names, with the module's own words. Add `kind` to creating, deleting with tasks, `restore`, `deleted=true` and exports.
 - [ ] 6.2 Start with "starts with only you", "says how many tasks go and that they can come back" and "restores a list", on web and in Hub.
 
 ## 7. More than two address books, also on the phone
