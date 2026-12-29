@@ -5,6 +5,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/account_scope.dart';
 import 'backup/existing_device_folders.dart';
+import 'device_word.dart';
 
 /// What the person chose on [PhotosExistingFolderChoice].
 sealed class ExistingFolderChoice {
@@ -168,7 +169,7 @@ class _PhotosExistingFolderChoiceState
         }),
         look,
       );
-      const label = Text('Set up this phone as new');
+      final label = Text('Set up this ${deviceWord()} as new');
       return primary
           ? FilledButton(key: key, onPressed: press, child: label)
           : TextButton(key: key, onPressed: press, child: label);
@@ -209,9 +210,10 @@ class _PhotosExistingFolderChoiceState
           children: <Widget>[
             Text('Continue an earlier backup?', style: text.headlineSmall),
             SizedBox(height: tokens.space4),
-            const Text(
+            Text(
               'These folders in your Photos folder could be earlier backups, '
-              'of this phone or of another. If one is a backup of this phone, '
+              'of this ${deviceWord()} or another one. If one is a backup of this '
+              '${deviceWord()}, '
               'you can continue it. Nothing is chosen for you.',
             ),
             for (final folder in folders) ...<Widget>[
@@ -257,18 +259,18 @@ String _others(int count) =>
 
 String _unknownWords(DeviceFoldersProblem problem) => switch (problem) {
   DeviceFoldersProblem.unavailable =>
-    'Earlier backups could not be looked for: your server could not be '
-        'reached. Try again, or set this phone up as new.',
+    'Earlier backups could not be looked for: Stube couldn’t be '
+        'reached. Try again, or set this ${deviceWord()} up as new.',
   DeviceFoldersProblem.shared =>
     'Your Photos folder is shared, so earlier backups in it cannot be '
-        'continued. Try again after changing its sharing, or set this phone up '
+        'continued. Try again after changing its sharing, or set this ${deviceWord()} up '
         'as new.',
   DeviceFoldersProblem.sessionChanged =>
     'Your account changed while looking for earlier backups. Try again.',
   DeviceFoldersProblem.changed =>
     'A folder changed while it was being checked. Try again, or set this '
-        'phone up as new.',
+        '${deviceWord()} up as new.',
   DeviceFoldersProblem.unverified =>
-    'Earlier backups could not be checked. Try again, or set this phone up '
+    'Earlier backups could not be checked. Try again, or set this ${deviceWord()} up '
         'as new.',
 };

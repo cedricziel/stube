@@ -187,7 +187,7 @@ void main() {
     });
 
     for (final (problem, words) in [
-      (DeviceFoldersProblem.unavailable, 'could not be reached'),
+      (DeviceFoldersProblem.unavailable, 'couldn’t be reached'),
       (DeviceFoldersProblem.unverified, 'could not be checked'),
       (DeviceFoldersProblem.shared, 'is shared'),
       (DeviceFoldersProblem.sessionChanged, 'account changed'),

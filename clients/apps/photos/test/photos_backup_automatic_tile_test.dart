@@ -175,7 +175,7 @@ void main() {
 
     expect(shownOn(tester), isTrue);
     expect(
-      find.textContaining('could not schedule automatic backup'),
+      find.textContaining('couldn’t schedule automatic backup'),
       findsOneWidget,
     );
     expect(find.textContaining('Back up now'), findsOneWidget);
@@ -221,10 +221,10 @@ void main() {
 
     expect(shownOn(tester), isFalse);
     expect(
-      find.textContaining('could not cancel scheduled work'),
+      find.textContaining('couldn’t cancel scheduled work'),
       findsOneWidget,
     );
-    expect(find.textContaining('Still stopping: one upload'), findsOneWidget);
+    expect(find.textContaining('Still stopping: one item'), findsOneWidget);
   });
 
   testWidgets('a_task_that_does_not_stop_is_said_on_the_screen', (
@@ -243,7 +243,7 @@ void main() {
     expect(await tester.runAsync(file.isOn), isFalse);
     expect(_note, findsOneWidget);
     expect(
-      find.textContaining('Still stopping: one upload the iPhone started'),
+      find.textContaining('Still stopping: one item is still being sent.'),
       findsOneWidget,
     );
   });
@@ -259,7 +259,9 @@ void main() {
 
       expect(await tester.runAsync(file.isOn), isFalse);
       expect(
-        find.textContaining('could not be reached just now'),
+        find.textContaining(
+          'It takes effect the next time Stube Photos starts.',
+        ),
         findsOneWidget,
       );
     },

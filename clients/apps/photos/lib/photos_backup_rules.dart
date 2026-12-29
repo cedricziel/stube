@@ -132,7 +132,7 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
           ? null
           : settled
           ? widget.settings.scheduleFailure?.call()?.message
-          : 'An upload that was already under way may still finish.';
+          : 'Something already being sent may still finish.';
     });
     widget.onChanged?.call();
   }
@@ -221,9 +221,9 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
     if (!mounted) return false;
     if (shared != null && shared.isEmpty) return true;
     final says = shared == null
-        ? 'Stube couldn’t check whether this fills a shared album. Photos may '
-              'be shared with others.\n'
-              'New photos in a shared album are shared automatically, with the '
+        ? 'Stube couldn’t check whether this fills a shared album. Your photos '
+              'and videos may be shared with others.\n'
+              'New ones in a shared album are shared automatically, with the '
               'location they carry.'
         : [
             for (final album in shared)
@@ -303,7 +303,7 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
               ),
               StubeSwitchTile(
                 title: 'Include videos',
-                subtitle: 'Videos already backed up stay on your server.',
+                subtitle: 'Videos already backed up stay on Stube.',
                 value: choices.includeVideos,
                 onChanged: _saving
                     ? null

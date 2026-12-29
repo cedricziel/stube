@@ -7,6 +7,7 @@ import 'backup/account_scope.dart';
 import 'backup/backup_policy.dart';
 import 'backup/backup_registration.dart';
 import 'backup/device_folder_name.dart';
+import 'device_word.dart';
 import 'photos_backup_album_choice.dart';
 import 'photos_backup_network_choice.dart';
 
@@ -320,7 +321,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     final name = _trimmedName;
     if (name == null) return null;
     if (name == _nameOnServer) {
-      return 'A folder “$name” is already on your server. Choose another name.';
+      return 'A folder “$name” is already on Stube. Choose another name.';
     }
     return deviceFolderNameProblem(name);
   }
@@ -400,11 +401,11 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
           ),
           SizedBox(height: tokens.space4),
           if (widget.fixedDeviceName case final fixed?) ...<Widget>[
-            Text('Device name', style: text.bodySmall),
+            Text(deviceNameLabel(), style: text.bodySmall),
             Text(fixed, style: text.bodyLarge),
             SizedBox(height: tokens.space2),
             Text(
-              'New photos are saved in this folder on your server, next to '
+              'New photos and videos are saved in this folder on Stube, next to '
               'what is already there:',
               style: text.bodySmall,
             ),
@@ -419,7 +420,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
                 textInputAction: TextInputAction.done,
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
-                  labelText: 'Device name',
+                  labelText: deviceNameLabel(),
                   errorText: _nameProblem,
                   // The end of the sentence says what to do, at any text size.
                   errorMaxLines: 20,
@@ -429,7 +430,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
             if (_valid) ...<Widget>[
               SizedBox(height: tokens.space2),
               Text(
-                'Your photos are saved in this folder on your server:',
+                'Your photos and videos are saved in this folder on Stube:',
                 style: text.bodySmall,
               ),
               Text('Photos/${_trimmedName!}', style: text.bodyMedium),
@@ -503,10 +504,10 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
                 : (value) => setState(() => _cellular = value),
           ),
           StubeSettingsGroup(
-            title: 'Power and videos',
+            title: 'Battery and videos',
             children: <Widget>[
               StubeSwitchTile(
-                title: 'Pause on battery saver',
+                title: batterySaverSetting(),
                 value: _pauseOnBatterySaver,
                 onChanged: locked
                     ? null
@@ -595,14 +596,14 @@ class _CountLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) => switch (count) {
     _CountUnavailable() => const StubeMessageBlock.info(
-      message: 'Counts appear once Photos may read your library.',
+      message: 'Counts appear once Stube Photos may read your library.',
     ),
     _Counting() => Semantics(liveRegion: true, child: const Text('Counting…')),
     _CountFailed() => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         const StubeMessageBlock.error(
-          message: 'The items could not be counted.',
+          message: 'The photos and videos couldn’t be counted.',
         ),
         TextButton(
           key: const ValueKey('photos-backup-setup-count-again'),
@@ -616,8 +617,10 @@ class _CountLine extends StatelessWidget {
       child: Text(switch ((items, since)) {
         (0, final DateTime d) => 'Nothing to back up from ${day(d)} yet.',
         (0, null) => 'Nothing to back up yet.',
-        (_, final DateTime d) => '$items items from ${day(d)}',
-        (_, null) => '$items items, all time',
+        (1, final DateTime d) => '1 photo or video from ${day(d)}',
+        (1, null) => '1 photo or video, all time',
+        (_, final DateTime d) => '$items photos and videos from ${day(d)}',
+        (_, null) => '$items photos and videos, all time',
       }),
     ),
   };
