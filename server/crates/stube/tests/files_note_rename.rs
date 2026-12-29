@@ -36,10 +36,9 @@ impl Notes {
 
     fn read(&self, id: &str) -> Value {
         let args = json!({"id": id});
-        self.f
-            .mcp_call(&self.agent, "files_read", &args)
-            .structured()
-            .clone()
+        let read = self.f.mcp_call(&self.agent, "files_read", &args);
+        assert!(read.structured()["content"].is_string(), "{}", read.text);
+        read.structured().clone()
     }
 
     fn text(&self, id: &str) -> String {
@@ -442,6 +441,7 @@ async fn a_note_saved_before_the_write_stays() {
 }
 
 /// The request takes longer than it may: 20 notes at 2 seconds each, with 30 seconds to spend.
+/// The app makes the notes, as an assistant may only call 30 tools in a row.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rename_that_is_cut_off_changes_nothing() {
     use std::io::{Read as _, Write as _};
@@ -451,7 +451,7 @@ async fn a_rename_that_is_cut_off_changes_nothing() {
     let list = n.note(&book, "List.md", "Shoes");
     let trips: Vec<String> = (0..20)
         .map(|number| {
-            n.note(
+            n.upload(
                 &book,
                 &format!("Trip {number:02}.md"),
                 &format!("[[List]] {number}"),
