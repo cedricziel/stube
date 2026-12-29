@@ -4,7 +4,8 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart'
+    show LogicalKeyboardKey, MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/app_root.dart' show generalOAuthApp;
 import 'package:general/modules/module_shell.dart';
@@ -230,7 +231,7 @@ void main() {
     session = signed.session;
   });
   tearDown(() => phone.dispose());
-  Future<void> open(WidgetTester t) async {
+  Future<void> open(WidgetTester t, {bool enterTasks = true}) async {
     expect(generalOAuthApp.modules, contains('tasks'));
     t.view.physicalSize = const Size(390, 844);
     t.view.devicePixelRatio = 1;
@@ -258,6 +259,7 @@ void main() {
       done: () => find.text('Tasks').evaluate().isNotEmpty,
       what: 'Tasks destination',
     );
+    if (!enterTasks) return;
     await t.tap(find.text('Tasks').last);
     await t.pumpAndSettle();
     if (server.discovery != 403 && !server.guest) {
@@ -304,6 +306,42 @@ void main() {
     await t.tap(find.text(name).last);
     await t.pumpAndSettle();
   }
+
+  testWidgets(
+    'paired Watch refreshes without mounting Tasks and clears on logout',
+    (t) async {
+      platform(TargetPlatform.iOS);
+      server.kinds = true;
+      const channel = MethodChannel('dev.stube.general/watch');
+      final messenger = t.binding.defaultBinaryMessenger;
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        return null;
+      });
+      await open(t, enterTasks: false);
+      Future<Map<Object?, Object?>> read(Map<String, Object?> args) async {
+        final reply = await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(MethodCall('shopping', args)),
+          null,
+        );
+        return channel.codec.decodeEnvelope(reply!) as Map<Object?, Object?>;
+      }
+
+      final first = await read({});
+      expect(first['lists'], [
+        {'id': 'home', 'name': 'Shopping'},
+      ]);
+      expect(first['items'], hasLength(1));
+      server.includeEggs = true;
+      final refresh = await read({'context': first['context'], 'list': 'home'});
+      expect(refresh['items'], hasLength(2));
+      await t.pumpWidget(const SizedBox.shrink());
+      expect(calls, contains('invalidate'));
+      expect(await read({}), {'status': 'signedOut'});
+    },
+  );
 
   testWidgets('original Tasks server', (t) async {
     server.discovery = 404;

@@ -21,6 +21,7 @@ import 'shared_link.dart';
 import 'sharing/share_upload.dart' show UploadFile;
 import 'sharing/shared_files.dart';
 import 'sharing/shared_uploads_host.dart';
+import 'watch_shopping.dart';
 import 'web_session_cleanup.dart';
 
 /// What General asks the server for when it signs in: its own callback and the scopes of
@@ -258,6 +259,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _filesInbox.clear();
       widget.incomingLinks?.clear();
     }
+    if (Platform.isIOS && page is! _SignedIn) watchSignedOut();
     _choice++;
     setState(() => _page = page);
   }
