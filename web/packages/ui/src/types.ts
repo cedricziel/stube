@@ -19,7 +19,15 @@ export interface ButtonProps extends HTMLButtonAttributes {
 
 export interface IconButtonProps extends Omit<
   HTMLButtonAttributes,
-  "aria-label" | "children"
+  | "aria-label"
+  | "children"
+  // The tooltip uses these; `tip` gives it other words.
+  | "aria-describedby"
+  | "onfocus"
+  | "onblur"
+  | "onpointerdown"
+  | "onpointerenter"
+  | "onpointerleave"
 > {
   /** The accessible name; an icon alone names nothing. */
   label: string;
