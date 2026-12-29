@@ -490,8 +490,9 @@ Found while building this change:
   person's calendars do not use.
 - Problems: `insufficient-storage` reaches an assistant with its type and detail. The host
   hid it before; the change `mcp-host` says so now.
-- Decision 9: until group 4, a phone does not show added calendars. **New calendar**, the
-  question before a move and the assistant's question say so. Group 4 removes that.
+- Decision 9: until group 4, a phone did not show added calendars, and the screens and the
+  assistant's question said so. The privileges also follow the scopes of the app password:
+  without `calendar:write` it gets only those to read.
 - Decision 10: up to four calendars are radio buttons, more of them a list. With more than
   one other calendar, **Move to …** is a menu.
 - Decision 11: `RadioGroup` gets `swatch` here, for the choice of a colour. An added

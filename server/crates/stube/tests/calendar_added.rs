@@ -707,7 +707,7 @@ async fn assistant_says_who_sees_an_added_calendar() {
     let step = json!({"id": event, "if_match": tag, "calendar": club,
                       "idempotency_key": fresh()});
     let asked = ask("calendar_move_event", &step);
-    assert!(asked.contains("gue…), not on phones yet: "), "{asked}");
+    assert!(asked.contains("gue…): "), "{asked}");
     let import = json!({"calendar": club, "ical": PICKUP, "dry_run": false,
                         "idempotency_key": fresh()});
     let asked = ask("calendar_import_events", &import);

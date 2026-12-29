@@ -141,6 +141,20 @@ impl CalendarColour {
         }
     }
 
+    /// The mark of this colour on a light screen, as in `design/tokens`.
+    pub(crate) const fn edge(self) -> u32 {
+        match self {
+            Self::Teal => 0x1b_6b62,
+            Self::Blue => 0x37_67b5,
+            Self::Purple => 0x7a_4fa3,
+            Self::Pink => 0xa8_3f73,
+            Self::Red => 0xb0_361c,
+            Self::Orange => 0x9c_5800,
+            Self::Green => 0x3f_7029,
+            Self::Grey => 0x5e_564c,
+        }
+    }
+
     /// The colour with this name. Grey for one that this version does not know.
     pub(crate) fn named(name: &str) -> Self {
         let mut all = Self::ALL.into_iter();
@@ -233,7 +247,7 @@ impl Store {
     }
 
     /// The colours of the calendars that the caller may use.
-    async fn colours(&mut self) -> Result<HashMap<Uuid, CalendarColour>, Problem> {
+    pub(crate) async fn colours(&mut self) -> Result<HashMap<Uuid, CalendarColour>, Problem> {
         let places: Vec<_> = self.places().collect();
         let rows: Vec<(Uuid, Option<String>)> =
             sqlx::query_as("SELECT id,colour FROM calendars WHERE household_id=$1 AND id=ANY($2)")
