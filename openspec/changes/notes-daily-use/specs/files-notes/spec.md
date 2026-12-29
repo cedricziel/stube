@@ -109,6 +109,11 @@ Closing the editor or leaving the app SHALL save a changed note in place and cre
 - **WHEN** the save answers `403` `urn:stube:problem:forbidden`, `404` `urn:stube:problem:not-found` or `507` `urn:stube:problem:insufficient-storage`, or does not reach the server
 - **THEN** nothing is overwritten, the draft stays while the window is open and Files says that it is not saved
 
+#### Scenario: Leaving with text that was refused
+
+- **WHEN** that save is refused or unanswered while the member goes to another page, closes the preview or closes the window
+- **THEN** the page stays and Files asks, names the reason, and the text goes only after **Leave without saving**
+
 #### Scenario: Someone else changed it
 
 - **WHEN** another person saved the note meanwhile

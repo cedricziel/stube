@@ -29,13 +29,17 @@ Requires: notes-daily-use group 2
 - [ ] 5.2 Save it for the version that was read; prove with `a_tick_is_saved_in_place`, `a_line_added_meanwhile_stays`, `a_line_that_is_gone_writes_nothing`, `quick_ticks_make_one_version`, `a_lost_answer_makes_no_second_version`, `a_viewer_cannot_tick` and `without_access_the_tick_goes_back`.
 - [ ] 5.3 Try it with two sessions and the assistant path on one household; prove with `server/crates/stube/tests/files_notes.rs` `a_tick_and_files_replace_keep_each_others_change`.
 
-## 6. Leaving saves (scope `files`)
+## 6. Leaving saves an existing note (scope `files`)
 
 Requires: notes-daily-use group 2
 
-- [ ] 6.1 Save when the editor closes; prove with `web/test/note-leave.test.ts` `closing_saves_one_version`, `an_unchanged_note_makes_no_version`, `an_empty_new_note_leaves_nothing`, `someone_elses_change_is_kept` and `a_refused_save_keeps_the_draft`.
-- [ ] 6.2 Save when the app or tab goes to the background; prove with `going_to_the_background_saves` and `coming_back_continues_from_the_saved_version`. Check it in Hub on the iPhone simulator and record the result.
-- [ ] 6.3 Amend `files-note-save-in-place` and the guide `docs/offline-directions.md`.
+Built directly after group 2, because editing from the note's page made it easier to lose text.
+
+- [x] 6.1 Save when the editor closes; prove with `web/test/note-leave.test.ts` `closing_saves_one_version`, `text_typed_during_a_save_is_saved_too`, `an_unchanged_note_makes_no_version`, `someone_elses_change_is_kept`, `a_refused_save_keeps_the_draft`, `an_emptied_note_is_not_saved` and `a_discarded_draft_is_not_saved`.
+- [x] 6.2 Save before the note's page, its preview or the window goes, and ask when that was refused; prove with `leaving_the_page_saves`, `closing_the_preview_saves`, `a_refused_save_asks_before_the_text_goes`, `closing_the_window_saves_or_asks`, `a_host_that_does_not_wait_keeps_the_window` and `reloading_asks_while_text_is_unsaved`.
+- [x] 6.3 Save when the app or tab goes to the background; prove with `going_to_the_background_saves` and `coming_back_continues_from_the_saved_version`.
+- [x] 6.4 Amend `files-note-save-in-place` and the guides `docs/offline-directions.md` and `docs/files-previews.md`.
+- [ ] 6.5 Check it in Hub on the iPhone simulator and record the result.
 
 ## 10. Help with writing (scope `files`)
 

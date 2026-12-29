@@ -41,11 +41,13 @@ An editor that hides the source was rejected. It rewrites the whole file in its 
 
 ## D7. Leaving saves
 
-Unsaved text is lost today when the Files window closes or a phone stops the app. With group 6, closing the editor or leaving the app saves a changed note in place, and creates a new note that has text. The rules of **Save note** stay: another person's change is never overwritten. An empty new note leaves nothing behind.
+Unsaved text is lost today when the Files window closes or a phone stops the app. Group 6 saves a changed note in place when its editor closes, when its page, preview or window goes, and when the app goes to the background. A new note that has text is created in the same way once it can be started in one step. The rules of **Save note** stay: another person's change is never overwritten. An empty new note leaves nothing behind.
 
 It saves when leaving and not while typing, so an evening of writing makes a few versions instead of hundreds. Versions count toward storage.
 
 A phone may stop the app before the save ends. The text is then still lost unless a locked copy exists; saving earlier by hand stays possible. A failed save keeps the draft as today.
+
+The page stays until the save is answered. When it was refused, or takes longer than a second, Files asks: **Keep editing** returns to the text, **Leave without saving** gives it up. An emptied note is not saved, as with **Save note**, and asks as well. Closing the window uses the host's existing close guard. Hub closes by itself after five seconds without an answer, so Files says "stay" after four and closes the window later if the person chooses that. Reloading a browser tab cannot wait for a save, so the browser asks.
 
 This was approved on 28 December 2026. The rest of the change does not depend on it.
 

@@ -281,6 +281,26 @@ describe("the screens the guides show", () => {
     await save(page, "files/note-phone.png");
   });
 
+  it("files-previews.md: leaving a note that could not be saved", async () => {
+    const page = await open([PAPERS.name], PHONE);
+    await page.route("**/api/v1/uploads", (route) =>
+      route.fulfill({
+        status: 507,
+        contentType: "application/problem+json",
+        json: { type: "urn:stube:problem:insufficient-storage", title: "Insufficient storage", status: 507 },
+      }),
+    );
+    await option(page, MOVING.name).click();
+    await page.keyboard.press("Space");
+    await page.getByRole("button", { name: "Edit note" }).click();
+    await page.getByRole("textbox", { name: "Markdown" }).press("Control+End");
+    await page.keyboard.type("- [ ] Return the keys\n");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("button", { name: "Close preview" }).click();
+    await page.getByRole("button", { name: "Leave without saving" }).waitFor();
+    await save(page, "files/note-leave.png");
+  });
+
   it("files-search.md: a hit inside a PDF", async () => {
     const page = await open([], { height: 360 });
     await toolbar(page, "Search files");

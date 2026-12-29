@@ -201,3 +201,43 @@ describe("A note in a real browser under the host's policy", () => {
     expect(longest).toBeLessThan(5000);
   });
 });
+
+describe("Leaving a note in Hub", () => {
+  it("back_asks_before_refused_text_goes", async () => {
+    await open("# Trip");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route(`**/files/${uuid}/content*`, (route) =>
+      route.fulfill({ body: text, contentType: "text/markdown", headers: { etag: '"1"' } }),
+    );
+    await page.route("**/api/v1/authz/check", (route) => route.fulfill({ json: { allowed: true } }));
+    await page.route("**/api/v1/uploads", (route) =>
+      route.fulfill({
+        status: 507,
+        contentType: "application/problem+json",
+        json: { type: "urn:stube:problem:insufficient-storage", title: "Insufficient storage", status: 507 },
+      }),
+    );
+    await page.reload();
+    await page.getByRole("button", { name: "Edit note" }).click();
+    const editor = page.getByRole("textbox", { name: "Markdown" });
+    await editor.fill("# Longer trip");
+    const push = (type: string, payload: unknown) =>
+      page.evaluate(([type, payload]) => (window as any).__stubeBridgePush(type, payload), [type, payload] as const);
+    await push("route", { path: "/recent" });
+    const question = page.getByRole("dialog", { name: "Leave without saving?" });
+    await question.getByText("There isn't enough storage space.", { exact: false }).waitFor();
+    await question.getByRole("button", { name: "Keep editing" }).click();
+    await question.waitFor({ state: "hidden" });
+    expect(await editor.inputValue()).toBe("# Longer trip");
+    expect(posted.filter(({ method }) => method === "navigate").at(-1)?.args["path"]).toBe(`/file/${NOTE.id}`);
+
+    // The app closes the page itself when nobody answers within five seconds.
+    const asked = Date.now();
+    await push("beforeClose", { token: "c1" });
+    await question.waitFor();
+    await expect.poll(() => posted.find(({ method }) => method === "beforeClose.answer")?.args, { timeout: 5000 })
+      .toMatchObject({ token: "c1", allow: false });
+    expect(Date.now() - asked).toBeLessThan(5000);
+    expect(errors).toEqual([]);
+  });
+});
