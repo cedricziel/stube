@@ -99,7 +99,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `Popover`     | Non-modal content anchored to a trigger.                                                                           |
 | `Tooltip`     | A short label shown on hover or focus. Never put interactive content in it.                                        |
 | `MenuButton`  | A button that opens a `Menu`.                                                                                      |
-| `Menu`        | A list of commands with arrow keys and type-ahead. Given `at`, a context menu at that point; an item's `hint` names its key.                                                                 |
+| `Menu`        | A list of commands with arrow keys and type-ahead. Given `at`, a context menu at that point; an item's `hint` names its key. Ask for it with the `itemMenu` action on the element that holds the items: right click, press and hold, menu key and Shift+F10.                                                                 |
 | `Dialog`      | Modal content: traps focus, closes on `Escape`, returns focus to its opener.                                       |
 | `Tabs`        | Switching between views in one place; automatic activation.                                                        |
 | `Toolbar`     | A row of controls that is one tab stop, with arrow keys inside.                                                    |
@@ -210,6 +210,10 @@ Run the focused local checks for what changed. Dart analysis is strict and `--fa
 Music uses one bundle for the desktop and Hub. A track route is `/track/<global ID>` inside the window. Keep the ID intact for Music’s `IdPath` reads. Fetch details again on opening and focus, clear metadata on denial and test the phone layout with `pnpm exec vitest run --project music`.
 
 `Player.svelte` holds the window's one audio element until background surfaces exist. Set `src` and call `play()` inside the click handler, or the browser may refuse to start. Tests that check layout import `tokens.css`. Prettier skips module web folders (`.prettierignore`); format them with `--ignore-path /dev/null`.
+
+## Paper letters in Files
+
+**Add paperwork** (`AddPaperwork.svelte`) makes the PDF on the device in `letter-pdf.ts`. Keep only what draws a picture and never copy a segment you do not know: a shared letter must not tell where somebody was. The folder line says who can see it before anything is sent. The start of Files is close to its limit of 60 KB, so open rarely used windows through `lazily` in `App.svelte`. Run `make web`, `pnpm exec vitest run --project files` and `pnpm exec vitest run --project module-host-page-e2e files-paperwork`.
 
 ## Mac pairings in Files
 

@@ -2,6 +2,7 @@
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, Dialog } from "@stube/ui";
+  import { albumLabels } from "./album-actions.ts";
   import { countAdded, leave, question, reach, type Reach } from "./leave.ts";
   import { callerId } from "./members.ts";
 
@@ -42,7 +43,7 @@
   const failed = (error: unknown): string =>
     error instanceof ProblemError ? error.title : "Could not leave the album. Try again.";
 
-  async function ask(): Promise<void> {
+  export async function ask(): Promise<void> {
     if (checking) return;
     checking = true;
     notice = null;
@@ -85,7 +86,7 @@
   }
 </script>
 
-<Button loading={checking} onclick={ask}>Leave album</Button>
+<Button loading={checking} onclick={ask}>{albumLabels.leave}</Button>
 {#if notice && !open}<p class="notice" role="alert">{notice}</p>{/if}
 
 <Dialog bind:open title="Leave album" description={asked ? question(title, lost, behind) : undefined}>

@@ -8,7 +8,7 @@
   import { Dialog, Icon, IconButton, RadioGroup, Spinner } from "@stube/ui";
   import AppTile from "../apps/AppTile.svelte";
   import { type LauncherApp, filterApps } from "./apps.ts";
-  import { type Hit, Details, shapeOf, splitPath } from "./details.ts";
+  import { type Hit, Details, isNote, shapeOf, splitPath } from "./details.ts";
 
   let {
     open = $bindable(false),
@@ -439,7 +439,10 @@
             <Icon name={icon} />
           {/if}
           <span class="hit">
-            <span class:visually-hidden={shape === "tile"}>{item.title}</span>
+            <span class:visually-hidden={shape === "tile"}>
+              {item.title}
+              {#if isNote(item)}<span class="snippet">Note</span>{/if}
+            </span>
             {#if shape === "tile"}
               <span class="snippet">{detail.line ?? ""}</span>
             {:else if shape === "card"}

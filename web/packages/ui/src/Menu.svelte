@@ -49,6 +49,12 @@
         ]
       : [];
 
+  /** What has the focus in the menu's own tree: a module is in a shadow root. */
+  const focused = (): Element | null =>
+    menu
+      ? (menu.getRootNode() as Document | ShadowRoot).activeElement
+      : document.activeElement;
+
   function close(focusOpener: boolean): void {
     restore = focusOpener;
     // At a point there is no invoker for the browser to give focus back to.
@@ -63,7 +69,7 @@
     const point = at;
     const node = menu;
     if (!node || !point) return;
-    const active = (node.getRootNode() as Document | ShadowRoot).activeElement;
+    const active = focused();
     if (!node.contains(active)) opener = active as HTMLElement | null;
     if (node.matches(":popover-open")) node.hidePopover();
     node.style.left = `${String(point.x)}px`;
@@ -72,7 +78,8 @@
     const { width, height } = node.getBoundingClientRect();
     node.style.left = `${String(Math.max(0, Math.min(point.x, window.innerWidth - width)))}px`;
     node.style.top = `${String(Math.max(0, Math.min(point.y, window.innerHeight - height)))}px`;
-    entries()[0]?.focus({ preventScroll: true });
+    // With nothing to choose yet, the menu itself still hears Escape and the arrow keys.
+    (entries()[0] ?? node).focus({ preventScroll: true });
     const away = (event: Event): void => {
       if (!event.composedPath().includes(node)) close(false);
     };
@@ -91,7 +98,7 @@
 
   function onkeydown(event: KeyboardEvent): void {
     const list = entries();
-    const at = list.indexOf(document.activeElement as HTMLElement);
+    const at = list.indexOf(focused() as HTMLElement);
     const to = navTarget(event.key, at, list.length, {
       orientation: "vertical",
       wrap: true,
@@ -128,6 +135,10 @@
   aria-label={label}
   style:position-anchor={anchor}
   {onkeydown}
+  oncontextmenu={(event) => {
+    // Where the menu key asks on release, that release is in the menu already.
+    if (at) event.preventDefault();
+  }}
   ontoggle={(event) => {
     const open = event.newState === "open";
     if (open && !at)
@@ -135,8 +146,11 @@
         .at(focus === "first" ? 0 : -1)
         ?.focus();
     // An item that moved focus elsewhere (an inline rename, say) keeps it there.
-    const active = document.activeElement;
-    const lost = active === document.body || menu?.contains(active) === true;
+    const active = focused();
+    const lost =
+      active === null ||
+      active === document.body ||
+      menu?.contains(active) === true;
     ontoggle?.(open, restore && lost);
     restore = false;
   }}
@@ -193,6 +207,9 @@
     border-radius: var(--radius-md);
     background: var(--surface-raised);
     box-shadow: var(--shadow-overlay);
+  }
+  .menu:focus {
+    outline: none;
   }
   .menu.at {
     position: fixed;

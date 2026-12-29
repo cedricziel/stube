@@ -23,7 +23,7 @@ So there is nothing to import into and nothing to get out of. Without Stube the 
 A letter has pages. Loose pictures lose their order and are not read. The page puts the chosen pictures into one PDF, in an order that the person can change, and uploads that.
 
 - A JPEG goes in as it is, without a second loss of quality. Other pictures that the browser can show are converted. A picture that it cannot show is refused by name, and the others are kept.
-- What a camera writes beside the picture is left out, because a letter that is shared must not tell where somebody lives or was. Only the segments that are needed to draw the picture stay, and the two that say how to read its colours: the colour profile and the marker for the colour transform. All other application segments and all comments go: EXIF, XMP, IPTC, maker data and small embedded pictures. So does everything after the end of the first picture, where phones append more pictures. A picture whose segments cannot be followed to its end is drawn and written anew. The turn of the picture is kept as the turn of the page.
+- What a camera writes beside the picture is left out, because a letter that is shared must not tell where somebody lives or was. Only the segments that are needed to draw the picture stay, and the two that say how to read its colours: the colour profile and the marker for the colour transform. All other application segments and all comments go: EXIF, XMP, IPTC, maker data and small embedded pictures. So does everything after the end of the first picture, where phones append more pictures. A picture whose segments cannot be followed to its end is drawn and written anew. The turn of the picture is kept as the turn of the page. The colour profile moves from the picture into the PDF as the colours of the page, because PDF viewers read it only there.
 - The PDF's own data names no person, device or program.
 - At most 30 pages, which is what the reader reads, and 100 MiB.
 - The name is proposed as `Letter 2026-12-28.pdf` and can be changed.
@@ -125,7 +125,7 @@ No change to `stube-sdk`, the web contract or the Dart packages.
 
 | Risk | Answer |
 | --- | --- |
-| A phone photo is darker, curved or skewed, and fewer words are read than from a scan. This was not measured yet | Group 1 measures it with synthetic pages that are shaded and skewed, and writes the result in the guide. Details says whether words were found, and supplier, date and amount find the letter anyway |
+| A phone photo is darker, curved or skewed, and fewer words are read than from a scan. | Group 1 measured synthetic pages: all 31 longer words are read from a straight, a shaded and a skewed photo. Real photos of crumpled or curved paper are not measured. Details says whether words were found, and supplier, date and amount find the letter anyway |
 | A wrong suggestion is confirmed without reading | The word "Suggested" stays at each field until it is touched or saved, and the values can be corrected at any time |
 | Several people file into their own Home, and nobody finds the other's bill | The dialog says who can see the folder, and offers a shared one |
 | A letter is added twice | Both are kept. Finding duplicates is a non-goal |

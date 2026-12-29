@@ -1,20 +1,7 @@
 <script lang="ts">
   import { tick, untrack, type Snippet } from "svelte";
   import { Button, IconButton, MenuButton, Toolbar } from "@stube/ui";
-
-  export interface SelectionAction {
-    readonly id: string;
-    readonly label: string;
-    readonly onselect: () => void;
-    readonly loading?: boolean;
-    readonly disabled?: boolean;
-    /** The id of the words that say why it is disabled. */
-    readonly describedby?: string | undefined;
-    /** A main action: it stays in the bar until all others are in "More". */
-    readonly keep?: boolean;
-    /** Set for an action that is a state, such as a month that is all chosen. */
-    readonly pressed?: "true" | "mixed" | "false";
-  }
+  import { menuOf, type ItemAction } from "./item-actions.ts";
 
   /**
    * What stands in the toolbar's place while a selection is made. It keeps one line: the actions that
@@ -29,7 +16,7 @@
     note,
   }: {
     count: number;
-    actions: readonly SelectionAction[];
+    actions: readonly ItemAction[];
     onleave: () => void;
     /** Download, a main action that draws itself and so never goes into "More". */
     download?: Snippet<[boolean]> | undefined;
@@ -140,7 +127,7 @@
   });
 </script>
 
-{#snippet button(action: SelectionAction)}
+{#snippet button(action: ItemAction)}
   <Button
     data-bar-action
     loading={action.loading ?? false}
@@ -171,14 +158,7 @@
       <MenuButton
         label="More"
         icon={compact ? "menu" : undefined}
-        items={actions
-          .filter((action) => gone.has(action.id))
-          .map((action) => ({
-          id: action.id,
-          label: action.label,
-          disabled: (action.disabled ?? false) || (action.loading ?? false),
-          onselect: action.onselect,
-        }))}
+        items={menuOf(actions.filter((action) => gone.has(action.id)))}
       />
     </span>
   </Toolbar>

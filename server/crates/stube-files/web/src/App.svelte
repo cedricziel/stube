@@ -102,7 +102,6 @@
   } from "./places.ts";
   import { type Picked, fromDrop, fromPicker } from "./picked.ts";
   import CopyLink from "./CopyLink.svelte";
-  import NextcloudPreview from "./NextcloudPreview.svelte";
   import FolderExport from "./FolderExport.svelte";
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
@@ -923,6 +922,19 @@
     return Promise.resolve();
   }
   let bills = $state(false);
+  /** A window that few people open, read when it is opened; undefined, with a word, when it cannot be. */
+  async function lazily<T>(label: string, read: Promise<{ default: T }>): Promise<T | undefined> {
+    try {
+      return (await read).default;
+    } catch (error) {
+      console.error(error);
+      ctx.toast(`${label} could not be opened. Check the connection and try again.`, { kind: "error" });
+      return undefined;
+    }
+  }
+  let AddPaperwork = $state.raw<(typeof import("./AddPaperwork.svelte"))["default"]>();
+  let NextcloudPreview = $state.raw<(typeof import("./NextcloudPreview.svelte"))["default"]>();
+  const inspecting = $derived(NextcloudPreview !== undefined);
   let requests = $state(false);
   let scans = $state(false);
 
@@ -1383,7 +1395,6 @@
     ({ sort, descending } = nextSort({ sort, descending }, key));
   }
 
-  let inspecting = $state(false);
   // A live refresh can change the selection while the copy is running.
   let exporting = $state<{
     folder: string;
@@ -1489,6 +1500,15 @@
         pick(folderPicker);
       },
     },
+    {
+      // It has a folder of its own, so it does not depend on the one shown.
+      id: "paperwork",
+      label: "Add paperwork",
+      icon: "file-text",
+      onselect: async () => {
+        AddPaperwork = await lazily("Add paperwork", import("./AddPaperwork.svelte"));
+      },
+    },
   ]);
   /** What else a folder offers: under Upload in a wide window, under More in a narrow one. */
   const toolItems = $derived<MenuItem[]>([
@@ -1496,8 +1516,8 @@
       id: "nextcloud",
       label: "Preview Nextcloud folder",
       icon: "folder",
-      onselect: () => {
-        inspecting = true;
+      onselect: async () => {
+        NextcloudPreview = await lazily("The folder preview", import("./NextcloudPreview.svelte"));
       },
     },
     {
@@ -2055,8 +2075,8 @@
     onclose={() => { requests = false; }}
   />
 {/if}
-{#if inspecting}
-  <NextcloudPreview {ctx} {formats} home={spaces.find(s => s.kind === "home")?.root} onclose={() => { inspecting = false; }} />
+{#if NextcloudPreview}
+  <NextcloudPreview {ctx} {formats} home={spaces.find(s => s.kind === "home")?.root} onclose={() => { NextcloudPreview = undefined; }} />
 {/if}
 {#if exporting}
   <FolderExport
@@ -2092,6 +2112,23 @@
     ondrop={(event) => { event.preventDefault(); }}
   >
     <Bills {ctx} onclose={() => { bills = false; }} />
+  </div>
+{/if}
+{#if AddPaperwork}
+  <div
+    role="presentation"
+    ondragover={(event) => { event.preventDefault(); }}
+    ondrop={(event) => { event.preventDefault(); }}
+  >
+    <AddPaperwork
+      {ctx}
+      {readSpaces}
+      {labelOf}
+      showHidden={settings.show_hidden}
+      {uploadSource}
+      onfolder={refreshFolder}
+      onclose={() => { AddPaperwork = undefined; }}
+    />
   </div>
 {/if}
 

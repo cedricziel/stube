@@ -4,9 +4,9 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess } from "@stube/sdk";
-  import { Button, EmptyState, Menu, ProblemView, Spinner } from "@stube/ui";
+  import { Button, EmptyState, itemMenu, Menu, ProblemView, Spinner, type Point } from "@stube/ui";
   import { bulkSummary, writeState } from "./bulk.ts";
-  import { askable, asksForMenu, asksToFavourite, besideTile, itemMenu, type Point } from "./item-menu.ts";
+  import { allowedOf, asksToFavourite, menuLabel, menuOf, type DownloadControl, type ItemAction } from "./item-actions.ts";
   import {
     bulkRemoveFailure,
     COVER_CONFLICT_MESSAGE,
@@ -33,7 +33,7 @@
   import AddToAlbum from "./AddToAlbum.svelte";
   import Download from "./Download.svelte";
   import PhotoTile from "./PhotoTile.svelte";
-  import SelectionBar, { type SelectionAction } from "./SelectionBar.svelte";
+  import SelectionBar from "./SelectionBar.svelte";
   import Viewer from "./Viewer.svelte";
   import {
     empty as emptySelection,
@@ -638,6 +638,8 @@
   /** The photos the picker was opened for. */
   let adding = $state(false);
   let addIds: readonly string[] = $state.raw([]);
+  /** `addIds` is one photo from its menu: a selection beside it stays. */
+  let addingOne = false;
 
   /** Why an action on the choice did not work, shown while the choice is still the one it left. */
   let unfinished: { readonly of: Selection; readonly message: string } | null = $state.raw(null);
@@ -645,8 +647,8 @@
   /** What could not be added stays picked. */
   function added(message: string, failed: readonly string[]): void {
     const kept = new Set(failed.filter((asset) => selection.ids.has(asset)));
-    if (kept.size === 0) {
-      leaveSelecting(false);
+    if (addingOne || kept.size === 0) {
+      if (!addingOne) leaveSelecting(false);
       ontoast(message);
       return;
     }
@@ -656,31 +658,37 @@
     say(message);
   }
 
-  const actions = $derived.by((): SelectionAction[] => {
+  /** What can be done with the selection, or with `one` photo by its menu. */
+  function actionsOn(assets: readonly TimelineAsset[], one?: string): ItemAction[] {
+    const others = assets.some((asset) => !mayRemove(asset));
+    const notMine = assets.some((asset) => !isOwn(asset));
     const why = `${menuId}-reason`;
-    const list: SelectionAction[] = [];
+    const list: ItemAction[] = [];
     if (canAdd)
       list.push({
         id: "add",
         label: "Add to album",
         keep: true,
-        disabled: bulkBusy || notMineChosen,
-        describedby: notMineChosen ? why : undefined,
+        disabled: bulkBusy || notMine,
+        describedby: notMine ? why : undefined,
         onselect: () => {
-          addIds = [...selection.ids];
+          addIds = one === undefined ? [...selection.ids] : [one];
+          addingOne = one !== undefined;
           adding = true;
         },
       });
     list.push({
       id: "remove",
       label: "Remove from album",
-      loading: bulkBusy,
-      disabled: othersChosen,
-      describedby: othersChosen ? why : undefined,
-      onselect: () => void removeSelected(),
+      danger: true,
+      loading: one === undefined && bulkBusy,
+      disabled: others,
+      describedby: others ? why : undefined,
+      onselect: () => void (one === undefined ? removeSelected() : remove(one)),
     });
     return list;
-  });
+  }
+  const actions = $derived(actionsOn(chosen));
 
   /** Extends the selection to `asset`, over the photos that can be picked. */
   function extendTo(asset: TimelineAsset, anchor: string | null): Change {
@@ -794,13 +802,14 @@
     void moveTo(index);
   }
 
-  /** The photo whose menu is open, and where. A selection has its own bar instead. */
+  /** The photo whose menu is open, and where. In a selection the menu acts on all of it. */
   let menu: { asset: TimelineAsset; at: Point } | null = $state.raw(null);
   const menuId = $props.id();
   let favouriting = false;
   function askMenu(tile: Element, at: Point): boolean {
     const asset = items.find((candidate) => tileId(candidate) === tile.id);
-    if (!asset || selecting) return false;
+    if (!asset) return false;
+    if (selecting && selection.ids.has(asset.id) && selectionMenu.length === 0) return false;
     box?.focus();
     activeId = asset.id;
     menu = { asset, at };
@@ -820,25 +829,60 @@
     say(bulkSummary("favourite", value, done.updated, done.missing));
     await revalidate();
   }
+  let downloadButton: DownloadControl | undefined = $state();
+  const onSelection = $derived.by(() => menu !== null && selecting && selection.ids.has(menu.asset.id));
+  const selectionMenu = $derived([
+    ...(canDownload && downloadButton?.ready()
+      ? [{ id: "download", label: "Download", onselect: downloadButton.start }]
+      : []),
+    ...menuOf(allowedOf(actions)),
+  ]);
   const menuItems = $derived.by(() => {
     if (!menu) return [];
     const { asset } = menu;
-    return itemMenu(asset.favourite, {
-      open: () => {
-        view(asset);
+    if (onSelection) return selectionMenu;
+    const allowed = menuOf(allowedOf(actionsOn([asset], asset.id)));
+    return [
+      {
+        id: "open",
+        label: "Open",
+        hint: "Enter",
+        onselect: () => {
+          view(asset);
+        },
       },
-      cover: canSetCover ? () => void setCover(asset.id) : undefined,
-      favourite: isOwn(asset) ? () => void favouriteOne(asset) : undefined,
-      remove: mayRemove(asset) ? () => void remove(asset.id) : undefined,
-    });
+      ...(wide || mayRemove(asset)
+        ? [
+            {
+              id: "select",
+              label: "Select",
+              onselect: () => {
+                selecting = true;
+                pick(asset, false);
+              },
+            },
+          ]
+        : []),
+      ...(canSetCover
+        ? [{ id: "cover", label: "Set as album cover", onselect: () => void setCover(asset.id) }]
+        : []),
+      ...allowed.filter((action) => !action.danger),
+      ...(isOwn(asset)
+        ? [
+            {
+              id: "favourite",
+              label: asset.favourite ? "Unfavourite" : "Favourite",
+              hint: "F",
+              onselect: () => void favouriteOne(asset),
+            },
+          ]
+        : []),
+      ...allowed.filter((action) => action.danger),
+    ];
   });
 
   function onKeydown(event: KeyboardEvent): void {
-    if (asksForMenu(event) && activeAsset) {
-      event.preventDefault();
-      const tile = box?.querySelector(`[id="${tileId(activeAsset)}"]`);
-      if (tile) askMenu(tile, besideTile(tile));
-    } else if (asksToFavourite(event) && !selecting && activeAsset && isOwn(activeAsset)) {
+    if (asksToFavourite(event) && !selecting && activeAsset && isOwn(activeAsset)) {
       event.preventDefault();
       void favouriteOne(activeAsset);
     } else if (event.key === " " && selecting && activeAsset) {
@@ -860,7 +904,7 @@
   // Esc leaves select mode wherever on this screen the focus is, unless the viewer is open: its Esc
   // is its own.
   function onPageKeydown(event: KeyboardEvent): void {
-    if (event.key !== "Escape" || !selecting || viewerOpen) return;
+    if (event.key !== "Escape" || event.defaultPrevented || !selecting || viewerOpen) return;
     if ((event.target as Element).closest("dialog")) return;
     event.preventDefault();
     leaveSelecting();
@@ -931,7 +975,7 @@
       tabindex="0"
       style:height="{laid.height}px"
       onkeydown={onKeydown}
-      use:askable={askMenu}
+      use:itemMenu={{ items: "[role=option]", ask: askMenu }}
       onclick={onClick}
     >
       {#each items as asset, index (asset.id)}
@@ -965,7 +1009,7 @@
   {/if}
   <Menu
     id="{menuId}-item"
-    label="Photo actions"
+    label={menuLabel(onSelection ? selection.ids.size : 0)}
     items={menuItems}
     at={menu?.at ?? null}
     ontoggle={(open: boolean) => {
@@ -1004,6 +1048,7 @@
 
 {#snippet download(compact: boolean)}
   <Download
+    bind:this={downloadButton}
     {compact}
     {api}
     {signal}

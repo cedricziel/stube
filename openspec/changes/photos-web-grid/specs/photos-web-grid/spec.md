@@ -48,7 +48,7 @@ The web module SHALL say in words when a part it fetches on demand cannot be loa
 
 ### Requirement: Asking for the menu of an item
 
-In the timeline and in an album, a right click or a long press on an item, or the menu key or Shift+F10 on the active item, SHALL open its menu. While a selection is being made the menu SHALL not open. Closing it SHALL give focus back to the grid.
+In the timeline and in an album, a right click or a long press on an item, or the menu key or Shift+F10 on the active item, SHALL open its menu. In a selection the menu follows `item-menus`. Closing it SHALL give focus back to the grid.
 
 #### Scenario: The menu key
 
@@ -57,12 +57,12 @@ In the timeline and in an album, a right click or a long press on an item, or th
 
 ### Requirement: What the menu offers
 
-The menu SHALL offer only the actions that exist there and that the person may do: Open, Set as album cover, Add to album, Favourite or Unfavourite, and Remove from album after a separator in the danger colour. Each action SHALL stay reachable without the menu. F SHALL favourite or unfavourite the active item. Key hints SHALL NOT show where nothing can hover.
+The menu SHALL offer only the actions that exist there and that the person may do: Open, Select, Set as album cover, Add to album, Favourite or Unfavourite, Archive or Unarchive, and Remove from album after a separator in the danger colour. Each action SHALL stay reachable without the menu. F SHALL favourite or unfavourite the active item. Key hints SHALL NOT show where nothing can hover.
 
 #### Scenario: An album of one's own
 
 - **WHEN** the owner asks for the menu of a photo of theirs in an album
-- **THEN** it offers Open, Set as album cover, Favourite and Remove from album
+- **THEN** it offers Open, Select, Set as album cover, Add to album, Favourite and Remove from album
 
 #### Scenario: An album shared to look at
 
