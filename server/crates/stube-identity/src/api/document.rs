@@ -91,6 +91,9 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
         ("DELETE", "/identity-providers/{id}") => {
             operation.response("204", Response::new("The provider is gone"))
         }
+        ("GET", "/households") => {
+            operation.response("200", json("Every household by name", "AdminHouseholds"))
+        }
         ("GET", "/accounts") => {
             operation.response("200", json("The people with an account", "AdminAccounts"))
         }
@@ -168,6 +171,8 @@ pub(super) fn components() -> Components {
         ("MyHouseholds", my_households()),
         ("AdminAccount", admin_account()),
         ("AdminAccounts", admin_accounts()),
+        ("AdminHousehold", admin_household()),
+        ("AdminHouseholds", admin_households()),
         ("CreatedRecoveryLink", created_recovery_link()),
         ("DeviceSetupRequest", device_setup_request()),
         ("CreatedDeviceSetup", created_device_setup()),
@@ -531,6 +536,25 @@ fn admin_account() -> Schema {
             ("recovery_link_expires_at", inline(nullable_text())),
         ],
         &["id", "username", "display_name", "status", "instance_admin"],
+    )
+}
+
+/// A household as the instance admin sees it.
+fn admin_household() -> Schema {
+    object(
+        &[("id", inline(text())), ("name", inline(text()))],
+        &["id", "name"],
+    )
+}
+
+/// Every household.
+fn admin_households() -> Schema {
+    object(
+        &[
+            ("items", array_of("AdminHousehold")),
+            ("next_cursor", inline(nullable_text())),
+        ],
+        &["items"],
     )
 }
 
