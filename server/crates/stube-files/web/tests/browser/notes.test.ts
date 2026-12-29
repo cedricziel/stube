@@ -8,6 +8,7 @@ import { BOOK, notePath, notesServer, openNotes } from "../../test/notes-server.
 const TRIPS = folderId(2);
 const HOUSE = folderId(3);
 const PACKING = fileId(10);
+const BREAD = fileId(12);
 const PACKING_TEXT = `# Packing list
 
 For the lake house, from **Friday**.
@@ -44,7 +45,7 @@ async function open(width: number, height: number, path = "/") {
   };
   add(10, "Packing list.md", TRIPS, PACKING_TEXT);
   add(11, "Lake house.md", TRIPS, "Key is with the neighbour.");
-  add(12, "Bread.md", HOUSE, "500 g flour");
+  add(12, "Bread.md", HOUSE, "500 g flour, 350 g water, 10 g salt.");
   add(13, "Books to read.md", BOOK, "- A novel");
   add(14, "Garden.md", BOOK, "Beans in May");
   add(15, "Backpack repair.md", BOOK, "New strap");
@@ -61,6 +62,11 @@ const shot = async (name: string): Promise<void> => {
   const out: unknown = import.meta.env["VITE_CAPTURE"];
   if (typeof out === "string") await page.screenshot({ path: `${out}/notes-${name}.png` });
 };
+
+/** The packing list links to Bread. */
+function linked(server: ReturnType<typeof notesServer>): void {
+  server.linked.set(BREAD, [PACKING]);
+}
 
 /** Nothing reaches past the window. */
 function fits(el: HTMLElement): void {
@@ -156,7 +162,19 @@ describe("Notes in a browser", () => {
     await userEvent.keyboard("{Enter}");
     await userEvent.click(page.getByRole("button", { name: "Done" }));
     await userEvent.click(page.getByRole("link", { name: "Bread" }));
-    await expect.element(page.getByText("500 g flour")).toBeVisible();
+    await expect.element(page.getByText(/500 g flour/)).toBeVisible();
     expect(server.files.get(PACKING)?.text).toContain("Bake [[Bread]]");
+  });
+
+  it("a_note_shows_what_links_to_it", async () => {
+    const { el, server } = await open(980, 640);
+    linked(server);
+    await userEvent.click(page.getByRole("treeitem", { name: "Recipes" }));
+    await userEvent.click(page.getByRole("treeitem", { name: "Bread" }));
+    await expect.element(page.getByRole("heading", { name: "Linked from" })).toBeVisible();
+    fits(el);
+    await shot("linked");
+    await userEvent.click(page.getByRole("link", { name: "Packing list" }));
+    await expect.element(page.getByText(/Shoes and a rain jacket/)).toBeVisible();
   });
 });

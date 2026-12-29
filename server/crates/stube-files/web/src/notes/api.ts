@@ -107,3 +107,22 @@ export async function unchanged(
   await response.body?.cancel();
   return response.status === 304;
 }
+
+export interface Linked {
+  readonly linked_from: readonly {
+    readonly id: string;
+    readonly name: string;
+  }[];
+  /** There are more than the answer holds. */
+  readonly truncated: boolean;
+}
+
+/** The notes that link to `note`, as far as the person may open them. */
+export async function linkedFrom(
+  api: ApiAccess,
+  note: string,
+  signal: AbortSignal,
+): Promise<Linked> {
+  const path = `/api/files/v1/files/${pathId(note)}/note-links`;
+  return (await (await send(api, path, { signal })).json()) as Linked;
+}

@@ -207,6 +207,12 @@ class FilesApi {
             FilesNodesExist.fromJson(json as Map<String, dynamic>),
       );
 
+  /// noteLinks
+  Future<NoteLinks> noteLinks({required String id}) => _client.get<NoteLinks>(
+    '/api/files/v1/files/${id}/note-links',
+    decode: (json) => NoteLinks.fromJson(json as Map<String, dynamic>),
+  );
+
   /// removeNotebook
   Future<void> removeNotebook({required String id}) =>
       _client.delete<void>('/api/files/v1/notebooks/${id}');

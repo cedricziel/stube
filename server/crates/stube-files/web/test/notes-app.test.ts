@@ -199,9 +199,11 @@ describe("Notes", () => {
     const server = filled();
     const { ui, names } = open(server, notePath(GARDEN));
     await ui.findByText("Beans in May");
-    const asked = server.log.length;
+    const asked = () =>
+      server.log.filter((line) => line.endsWith("/notes?limit=1")).length;
+    expect(asked()).toBe(0);
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(server.log.slice(asked)).toHaveLength(1);
+    expect(asked()).toBe(1);
 
     server.files.set(GARDEN, {
       name: "Garden.md",

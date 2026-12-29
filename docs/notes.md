@@ -50,6 +50,10 @@ If several notes share a name, a link leads to the one in the same folder first.
 
 The links work in Files too, when you open the note there.
 
+**Linked from**, below a note, lists the notes that link to it. It names only notes you can open. A link you just wrote shows there within a few seconds.
+
+![The note Bread. Below it, Linked from names Packing list in Trips](images/notes/linked.png)
+
 ## Keep several notebooks
 
 Select the name of the notebook at the top of the list.
@@ -71,7 +75,7 @@ A folder that is on an external disk cannot be a notebook, because Stube only re
 
 <!-- contributors -->
 
-The pictures use synthetic data and the real window. To render them again, run this from the repository root and copy the files `notes-wide.png`, `notes-open-note.png`, `notes-menu.png` and `notes-suggest.png` to `docs/images/notes/`:
+The pictures use synthetic data and the real window. To render them again, run this from the repository root and copy the files `notes-wide.png`, `notes-open-note.png`, `notes-menu.png`, `notes-suggest.png` and `notes-linked.png` to `docs/images/notes/`:
 
 ```sh
 VITE_CAPTURE=../../.shots pnpm exec vitest run --project files-browser notes.test

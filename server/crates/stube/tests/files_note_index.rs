@@ -1,4 +1,5 @@
-//! The links written in notes over the real server (notes-app D5): the job that reads them.
+//! The links written in notes over the real server (notes-app D5): the job that reads them,
+//! and who is told what links to a note.
 #![cfg(feature = "files")]
 #![expect(clippy::unwrap_used, reason = "failed fixture setup fails the test")]
 
@@ -14,6 +15,7 @@ mod parity;
 use std::time::Duration;
 
 use notes::{Notes, local};
+use parity::Reply;
 use serde_json::json;
 use stube_db::ModuleTxSource;
 use stube_sdk::db::sqlx;
@@ -76,6 +78,23 @@ impl Notes {
             "idempotency_key": format!("save {text}")});
         let saved = self.f.mcp_call(&self.agent, "files_replace", &args);
         assert!(!saved.structured().is_null(), "{}", saved.text);
+    }
+
+    fn links(&self, token: &str, id: &str) -> Reply {
+        let path = format!("/api/files/v1/files/{}/note-links", local(&json!(id)));
+        self.f.rest(token, "GET", &path, None)
+    }
+
+    /// The names of the notes that link to `id`.
+    fn from(&self, token: &str, id: &str) -> Vec<String> {
+        let reply = self.links(token, id);
+        assert_eq!(reply.status, 200, "{}", reply.text);
+        assert_eq!(reply.body["truncated"], false);
+        let items = reply.body["linked_from"].as_array().unwrap();
+        items
+            .iter()
+            .map(|item| item["name"].as_str().unwrap().to_owned())
+            .collect()
     }
 }
 
@@ -172,6 +191,171 @@ async fn a_deleted_note_leaves_no_rows() {
     while n.read_row(&id).await.is_some() || !n.marks(&id).await.is_empty() {
         assert!(tokio::time::Instant::now() < deadline, "the rows stay");
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    n.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn linked_from_names_only_visible_notes() {
+    let n = Notes::new().await;
+    let (account, other, _) = n.other().await;
+    let book = n.folder(&n.home, "Notes");
+    let trips = n.folder(&book, "Trips");
+    n.mark(&n.user, &book);
+    let list = n.note(&book, "Packing list.md", "See [[Packing list]]");
+    let april = n.note(
+        &trips,
+        "April.md",
+        "[[packing list]] and [[Packing list#Shoes]]",
+    );
+    let diary = n.note(&book, "Diary.md", "[[Packing list|pack]]");
+    let outside = n.note(&n.home, "Outside.md", "[[Packing list]]");
+    let hidden = n.folder(&book, ".settings");
+    let settings = n.note(&hidden, "Hidden.md", "[[Packing list]]");
+    n.wait_read(&[&list, &april, &diary, &outside, &settings])
+        .await;
+    assert_eq!(n.marks(&settings).await, []);
+    assert_eq!(n.from(&n.user, &list), ["April.md", "Diary.md"]);
+
+    n.share(&list, account, "viewer");
+    let share = n.share(&april, account, "viewer");
+    assert_eq!(n.from(&other, &list), ["April.md"]);
+    let path = format!("/api/v1/shares/{share}");
+    assert_eq!(n.f.rest(&n.user, "DELETE", &path, None).status, 204);
+    assert_eq!(n.from(&other, &list), Vec::<String>::new());
+    n.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_note_in_no_notebook_is_linked_from_its_folder() {
+    let n = Notes::new().await;
+    let trips = n.folder(&n.home, "Trips");
+    let list = n.note(&trips, "List.md", "Sunday");
+    let april = n.note(&trips, "April.md", "[[List]]");
+    let above = n.note(&n.home, "Above.md", "[[List]]");
+    n.wait_read(&[&april, &above]).await;
+    assert_eq!(n.from(&n.user, &list), ["April.md"]);
+    n.f.stop().await;
+}
+
+/// Somebody who may not view the nearer note of the same name reads the link as leading to
+/// the other one, as the window does, and is told nothing that would show there is another.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hidden_note_of_the_same_name_is_not_told() {
+    let n = Notes::new().await;
+    let (account, other, _) = n.other().await;
+    let book = n.folder(&n.home, "Notes");
+    let trips = n.folder(&book, "Trips");
+    n.mark(&n.user, &book);
+    let near = n.note(&trips, "List.md", "near");
+    let far = n.note(&book, "List.md", "far");
+    let april = n.note(&trips, "April.md", "[[List]]");
+    n.wait_read(&[&april]).await;
+    for id in [&far, &april] {
+        n.share(id, account, "viewer");
+    }
+    assert_eq!(n.from(&n.user, &near), ["April.md"]);
+    assert_eq!(n.from(&n.user, &far), Vec::<String>::new());
+    assert_eq!(n.from(&other, &far), ["April.md"]);
+    let hidden = n.links(&other, &near);
+    assert_eq!(hidden.status, 404);
+    n.f.stop().await;
+}
+
+/// The list is every note that answers alone and holds the link.
+#[tokio::test(flavor = "multi_thread")]
+async fn links_are_what_each_note_answers() {
+    let n = Notes::new().await;
+    let (account, other, _) = n.other().await;
+    let book = n.folder(&n.home, "Notes");
+    let old = n.folder(&book, "Old");
+    n.mark(&n.user, &book);
+    let list = n.note(&book, "List.md", "Shoes");
+    let texts = [
+        (&book, "Early.md", "[[List]]"),
+        (&book, "Gone.md", "[[List]]"),
+        (&old, "Below.md", "[[List]]"),
+        (&book, "Here.md", "- [ ] **[[list]]**"),
+        (&book, "Other.md", "[[Lists]]"),
+    ];
+    let notes = texts.map(|(folder, name, text)| n.note(folder, name, text));
+    let all: Vec<&str> = notes.iter().map(String::as_str).collect();
+    n.wait_read(&all).await;
+    // Trashed before the share: `view` reaches it, and still nobody is told.
+    n.trash(&notes[0]);
+    n.share(&book, account, "viewer");
+    n.trash(&notes[1]);
+    n.trash(&old);
+
+    for token in [&n.user, &other] {
+        let one_by_one: Vec<&str> = notes
+            .iter()
+            .zip(&texts)
+            .filter(|(id, (_, _, text))| {
+                let path = format!("/api/files/v1/nodes/{}", local(&json!(id)));
+                n.f.rest(token, "GET", &path, None).status == 200
+                    && text.to_lowercase().contains("[[list]]")
+            })
+            .map(|(_, (_, name, _))| *name)
+            .collect();
+        assert_eq!(n.from(token, &list), one_by_one);
+        assert_eq!(one_by_one, ["Here.md"]);
+    }
+    let restore = format!("/api/files/v1/trash/{}/restore", local(&json!(notes[1])));
+    let back = n.f.rest(&n.user, "POST", &restore, Some(json!({})));
+    assert_eq!(back.status, 200, "{}", back.text);
+    assert_eq!(n.from(&other, &list), ["Gone.md", "Here.md"]);
+    n.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_access_links_are_not_found() {
+    let n = Notes::new().await;
+    let (_, other, other_agent) = n.other().await;
+    n.f.join_other().await;
+    let list = n.note(&n.home, "List.md", "Shoes");
+    let picture = n.note(&n.home, "List.txt", "Shoes");
+    let missing = "stube:files:file:0190aa00-0000-7000-8000-000000000001";
+    let nothing = n.links(&other, missing);
+    let hidden = n.links(&other, &list);
+    assert_eq!((hidden.status, nothing.status), (404, 404));
+    assert_eq!(hidden.body["type"], nothing.body["type"]);
+    assert!(!hidden.text.contains("List"), "{}", hidden.text);
+    let outsider = n.f.token("user", "core:read files:read", "/api", n.f.other);
+    assert_eq!(n.links(&outsider, &list).status, 404);
+    let tool =
+        n.f.mcp_call(&other_agent, "files_note_links", &json!({"id": list}));
+    assert_eq!(tool.tool_problem()["status"], 404);
+    for id in [&picture, &n.home] {
+        assert_eq!(n.links(&n.user, id).status, 404);
+    }
+    n.trash(&list);
+    assert_eq!(n.links(&n.user, &list).status, 404);
+    n.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn links_rest_mcp_parity() {
+    let n = Notes::new().await;
+    let (account, other, other_agent) = n.other().await;
+    let book = n.folder(&n.home, "Notes");
+    n.mark(&n.user, &book);
+    let list = n.note(&book, "List.md", "Shoes");
+    let april = n.note(&book, "April.md", "[[List]]");
+    let may = n.note(&book, "May.md", "[[List]]");
+    n.wait_read(&[&april, &may]).await;
+    n.share(&list, account, "viewer");
+    n.share(&may, account, "viewer");
+    for (user, agent, count) in [(&n.user, &n.agent, 2), (&other, &other_agent, 1)] {
+        let tool =
+            n.f.mcp_call(agent, "files_note_links", &json!({"id": list}));
+        let rest = n.links(user, &list).body;
+        assert_eq!(tool.structured(), &rest);
+        assert_eq!(rest["linked_from"].as_array().map(Vec::len), Some(count));
+        assert_eq!(
+            rest["linked_from"][count - 1],
+            json!({"id": may, "name": "May.md"})
+        );
     }
     n.f.stop().await;
 }

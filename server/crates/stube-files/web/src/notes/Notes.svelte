@@ -490,6 +490,7 @@
               within={begun?.within}
               {spot}
               onfollow={follow}
+              onopen={show}
               who={whoOf(home)}
               lost={lost || !home}
               canEdit={home?.can_edit ?? false}

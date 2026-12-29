@@ -23,6 +23,7 @@
   import type { NoteLink } from "../note-marks.ts";
   import type { Desk } from "./desk.ts";
   import Editor from "./Editor.svelte";
+  import LinkedFrom from "./LinkedFrom.svelte";
   import { nameOf } from "./names.ts";
   import { type Tree, titleOf } from "./tree.ts";
 
@@ -44,6 +45,7 @@
     spot,
     onfollow,
     onback,
+    onopen,
     onsaved,
     onclose,
   }: {
@@ -75,6 +77,7 @@
     onfollow: (link: NoteLink, from: string) => void;
     /** Set where the note takes the place of the folders. */
     onback?: (() => void) | undefined;
+    onopen: (id: string) => void;
     /**
      * A save reached the server. `note` is another note that has the text now: a separate file,
      * or the file of a new note, whose pane stays.
@@ -430,6 +433,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
     class="body"
+    class:text={phase === "ready" && !editing && text.trim() !== ""}
     bind:this={page}
     tabindex={editing ? undefined : 0}
     role="region"
@@ -487,6 +491,9 @@
       <pre>{text}</pre>
     {:else}
       <EmptyState icon="file-text" title="This note is empty" />
+    {/if}
+    {#if entry && !lost && phase === "ready" && !editing}
+      <LinkedFrom api={ctx.api} id={entry.id} {tree} {onopen} />
     {/if}
   </div>
 </div>
@@ -548,6 +555,9 @@
     display: grid;
     min-block-size: 0;
     overflow-y: auto;
+  }
+  .body.text {
+    align-content: start;
   }
   .body:focus-visible {
     outline: none;

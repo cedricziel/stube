@@ -14,52 +14,11 @@ mod parity;
 
 use std::collections::BTreeSet;
 
-use notes::{Notes, SCOPES, local};
+use notes::{BOOKS, Notes, local};
 use parity::Reply;
 use serde_json::{Value, json};
-use stube_sdk::AccountId;
-
-const BOOKS: &str = "/api/files/v1/notebooks";
 
 impl Notes {
-    fn folder(&self, parent: &str, name: &str) -> String {
-        let made = self.f.rest(
-            &self.user,
-            "POST",
-            "/api/files/v1/folders",
-            Some(json!({"parent": parent, "name": name})),
-        );
-        assert_eq!(made.status, 201, "{}", made.text);
-        made.body["id"].as_str().unwrap().to_owned()
-    }
-
-    fn mark(&self, token: &str, folder: &str) -> Reply {
-        self.f
-            .rest(token, "POST", BOOKS, Some(json!({"folder": folder})))
-    }
-
-    fn share(&self, object: &str, with: AccountId, role: &str) -> String {
-        let subject = format!("stube:core:account:{}", with.uuid());
-        let made = self.f.rest(
-            &self.user,
-            "POST",
-            "/api/v1/shares",
-            Some(json!({"object": object, "subject": subject, "role": role})),
-        );
-        assert_eq!(made.status, 201, "{}", made.text);
-        made.body["id"].as_str().unwrap().to_owned()
-    }
-
-    async fn other(&self) -> (AccountId, String, String) {
-        let account = self.f.new_member().await;
-        self.f.approve_account(account).await;
-        (
-            account,
-            self.f.token_for(account, "user", SCOPES, "/api"),
-            self.f.token_for(account, "agent", SCOPES, "/mcp"),
-        )
-    }
-
     fn books(&self, token: &str) -> Vec<Value> {
         let reply = self.f.rest(token, "GET", BOOKS, None);
         assert_eq!(reply.status, 200, "{}", reply.text);

@@ -779,6 +779,7 @@ impl Fixture {
                     "files_create_notebook".to_owned(),
                     "files_remove_notebook".to_owned(),
                     "files_list_notes".to_owned(),
+                    "files_note_links".to_owned(),
                     "music_list_tracks".to_owned(),
                     "music_get_track".to_owned(),
                     "music_list_albums".to_owned(),

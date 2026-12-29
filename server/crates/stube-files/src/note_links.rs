@@ -1,0 +1,343 @@
+//! "Linked from" (notes-app D5): the notes whose `[[links]]` lead to a note, among those the
+//! caller may view.
+
+use std::collections::{HashMap, HashSet};
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::routing::get;
+use http::Method;
+use serde::Serialize;
+use serde_json::{Value, json};
+use stube_sdk::authz::{MAX_BATCH, ObjectRef};
+use stube_sdk::db::sqlx;
+use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
+use stube_sdk::openapi::openapi::Components;
+use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::openapi::{PartialSchema as _, ToSchema};
+use stube_sdk::{CoreProblem, HouseholdTx, ModuleCtx, Principal, Problem, RouteSpec, TxScope};
+use uuid::Uuid;
+
+use crate::names::name_key;
+use crate::note_marks;
+use crate::notebooks::{answer, inside, levels, member};
+use crate::scan::problem_response;
+use crate::tree::{Chain, Kind, global_id};
+
+const PATH: &str = "/files/{id}/note-links";
+
+/// The most notes in one answer.
+const LIMIT: usize = 200;
+
+/// A note that links to the one asked for.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LinkedNote {
+    /// The note's global ID.
+    pub id: String,
+    /// The name of its file.
+    pub name: String,
+}
+
+/// The notes that link to a note.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct NoteLinks {
+    /// By name. Notes the caller may not view are left out.
+    pub linked_from: Vec<LinkedNote>,
+    /// There are more than fit.
+    pub truncated: bool,
+}
+
+/// A live note with the name looked for.
+struct Target {
+    id: Uuid,
+    parent: Option<Uuid>,
+    /// The compared names of the folders above that the caller may view, the nearest first.
+    above: Vec<String>,
+    path: String,
+}
+
+/// Where a link written `text` in a note of `folder` leads, as `resolve` in the web's `tree.ts`:
+/// the note in the same folder, then the one with the shortest path, then the first by path.
+fn resolve(targets: &[Target], text: &str, folder: Option<Uuid>) -> Option<Uuid> {
+    let mut folders: Vec<String> = text
+        .split('/')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(name_key)
+        .collect();
+    folders.pop();
+    folders.reverse();
+    targets
+        .iter()
+        .filter(|target| target.above.starts_with(&folders))
+        .min_by_key(|target| (target.parent != folder, target.above.len(), &target.path))
+        .map(|target| target.id)
+}
+
+/// Which of `objects` the caller may view.
+async fn viewable(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    objects: Vec<ObjectRef>,
+) -> Result<HashSet<ObjectRef>, Problem> {
+    let mut found = HashSet::new();
+    for objects in objects.chunks(MAX_BATCH) {
+        let view = ctx
+            .authz()?
+            .check_batch(tx, principal, "view", objects)
+            .await?;
+        found.extend(
+            objects
+                .iter()
+                .zip(view)
+                .filter(|one| one.1)
+                .map(|one| one.0.clone()),
+        );
+    }
+    Ok(found)
+}
+
+/// The highest notebook above the node, or its folder alone, and how many levels to look down.
+/// Whether the caller may view that folder does not matter: only notes they may view count.
+async fn place(tx: &mut HouseholdTx, chain: &Chain) -> Result<(Uuid, i32), Problem> {
+    let above: Vec<Uuid> = chain.nodes()[1..].iter().map(|node| node.id).collect();
+    let books: HashSet<Uuid> = sqlx::query_scalar(
+        "SELECT folder_id FROM m_files.notebooks \
+         WHERE household_id = core.current_household() AND folder_id = ANY($1)",
+    )
+    .bind(&above)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?
+    .into_iter()
+    .collect();
+    if let Some(book) = above.iter().rev().find(|id| books.contains(id)) {
+        return Ok((*book, levels()));
+    }
+    let folder = above.first().ok_or_else(missing)?;
+    Ok((*folder, 1))
+}
+
+fn missing() -> Problem {
+    Problem::core(CoreProblem::NotFound)
+}
+
+fn file(id: Uuid) -> ObjectRef {
+    ObjectRef::new(Kind::File.type_name(), id)
+}
+
+async fn links(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+) -> Result<NoteLinks, Problem> {
+    member(principal)?;
+    let chain = Chain::load(tx, id)
+        .await?
+        .filter(Chain::is_live)
+        .ok_or_else(missing)?;
+    let note = chain.node();
+    if viewable(ctx, tx, principal, vec![note.object()])
+        .await?
+        .is_empty()
+        || note.kind != Kind::File
+        || note_marks::stem(&note.name) == note.name
+    {
+        return Err(missing());
+    }
+    let key = note_marks::key(&note.name);
+    let (root, depth) = place(tx, &chain).await?;
+    let sources: Vec<(Uuid, Option<Uuid>, String, String)> = sqlx::query_as(concat!(
+        inside!(),
+        "SELECT i.id, i.parent_id, i.name, m.text FROM inside i \
+           JOIN m_files.note_marks m \
+             ON m.household_id = core.current_household() AND m.note_id = i.id \
+          WHERE m.key = $3 AND m.kind IN ('link', 'embed') AND i.id <> $4"
+    ))
+    .bind(root)
+    .bind(depth)
+    .bind(&key)
+    .bind(id)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    if sources.is_empty() {
+        return Ok(NoteLinks {
+            linked_from: Vec::new(),
+            truncated: false,
+        });
+    }
+    let targets = targets(ctx, tx, principal, root, depth, &key).await?;
+    let ids: HashSet<Uuid> = sources.iter().map(|source| source.0).collect();
+    let seen = viewable(ctx, tx, principal, ids.into_iter().map(file).collect()).await?;
+    let found: HashMap<Uuid, String> = sources
+        .into_iter()
+        .filter(|(from, folder, _, text)| {
+            seen.contains(&file(*from)) && resolve(&targets, text, *folder) == Some(id)
+        })
+        .map(|(from, _, name, _)| (from, name))
+        .collect();
+    let mut found: Vec<(Uuid, String)> = found.into_iter().collect();
+    found.sort_by_cached_key(|(id, name)| (name_key(name), *id));
+    let truncated = found.len() > LIMIT;
+    found.truncate(LIMIT);
+    Ok(NoteLinks {
+        linked_from: found
+            .into_iter()
+            .map(|(id, name)| LinkedNote {
+                id: global_id(Kind::File, id),
+                name,
+            })
+            .collect(),
+        truncated,
+    })
+}
+
+/// The notes below `root` with the name `key` that the caller may view.
+async fn targets(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    root: Uuid,
+    depth: i32,
+    key: &str,
+) -> Result<Vec<Target>, Problem> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(concat!(
+        inside!(),
+        "SELECT i.id FROM inside i JOIN m_files.nodes n \
+             ON n.household_id = core.current_household() AND n.id = i.id \
+          WHERE i.kind = 'file' AND n.name_key IN ($3 || '.md', $3 || '.markdown')"
+    ))
+    .bind(root)
+    .bind(depth)
+    .bind(key)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let mut chains = HashMap::new();
+    for ids in ids.chunks(MAX_BATCH) {
+        chains.extend(Chain::load_many(tx, ids).await?);
+    }
+    let objects: HashSet<ObjectRef> = chains
+        .values()
+        .flat_map(|chain| chain.nodes().iter().map(crate::tree::Ancestor::object))
+        .collect();
+    let seen = viewable(ctx, tx, principal, objects.into_iter().collect()).await?;
+    Ok(chains
+        .into_iter()
+        .filter(|(_, chain)| seen.contains(&chain.node().object()))
+        .map(|(id, chain)| {
+            let above: Vec<&str> = chain.nodes()[1..]
+                .iter()
+                .take_while(|folder| folder.id != root && seen.contains(&folder.object()))
+                .map(|folder| folder.name.as_str())
+                .collect();
+            let mut path: Vec<&str> = above.iter().rev().copied().collect();
+            path.push(key);
+            Target {
+                id,
+                parent: chain.node().parent,
+                path: path.join("/"),
+                above: above.into_iter().map(name_key).collect(),
+            }
+        })
+        .collect())
+}
+
+async fn route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+) -> Result<Json<NoteLinks>, Problem> {
+    let mut tx = ctx.begin(&TxScope::from_principal(&principal)?).await?;
+    let body = links(&ctx, &mut tx, &principal, id).await?;
+    tx.commit().await?;
+    Ok(Json(body))
+}
+
+pub(crate) fn spec() -> RouteSpec {
+    let mut components = Components::new();
+    components
+        .schemas
+        .insert("LinkedNote".into(), LinkedNote::schema());
+    components
+        .schemas
+        .insert("NoteLinks".into(), NoteLinks::schema());
+    let operation = OperationBuilder::new()
+        .operation_id(Some("noteLinks"))
+        .tag("files")
+        .description(Some(
+            "The notes that link to a note with `[[name]]`, in its notebook, or in its folder \
+             when it is in no notebook. Only notes the caller may view are named or counted. A \
+             note saved a moment ago may be missing for some seconds.",
+        ))
+        .response("200", answer("The notes that link to it", "NoteLinks"))
+        .response("404", problem_response("No such note"))
+        .build();
+    RouteSpec::new(1, Method::GET, PATH, get(route), operation).with_components(components)
+}
+
+pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
+    let mut output = json!(NoteLinks::schema());
+    output["properties"]["linked_from"]["items"] = json!(LinkedNote::schema());
+    ToolSpec::builder(
+        "note_links",
+        "Links to a note",
+        "Lists the notes that link to a note with [[name]]. Only notes you may open are listed.",
+    )
+    .input_schema(
+        json!({"type":"object","required":["id"],"additionalProperties":false,
+        "properties":{"id":{"type":"string","description":"The note's global file ID"}}}),
+    )
+    .output_schema(output)
+    .annotations(ToolAnnotations::new(true, false, true, false))
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("GET", PATH)
+    .build()
+}
+
+pub(crate) async fn call(
+    ctx: &ModuleCtx,
+    call: &dyn ToolCallCtx,
+    args: &Value,
+) -> Result<Value, Problem> {
+    let id = crate::nodes::node_id(args["id"].as_str().unwrap_or_default())?;
+    let mut tx = ctx.begin(call.scope()).await?;
+    let body = links(ctx, &mut tx, call.principal(), id).await?;
+    tx.commit().await?;
+    Ok(json!(body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target(id: u128, parent: u128, folders: &[&str]) -> Target {
+        Target {
+            id: Uuid::from_u128(id),
+            parent: Some(Uuid::from_u128(parent)),
+            above: folders.iter().rev().map(|name| name_key(name)).collect(),
+            path: [folders, &["packing list"]].concat().join("/"),
+        }
+    }
+
+    #[test]
+    fn the_nearest_note_wins() {
+        let targets = [
+            target(1, 10, &["Trips", "2026"]),
+            target(2, 20, &["House"]),
+            target(3, 30, &["Garden"]),
+        ];
+        let lead = |text: &str, folder: u128| {
+            resolve(&targets, text, Some(Uuid::from_u128(folder))).map(|id| id.as_u128())
+        };
+        assert_eq!(lead("Packing list", 10), Some(1), "the same folder");
+        assert_eq!(lead("Packing list", 99), Some(3), "then the first by path");
+        assert_eq!(lead("house/Packing list", 10), Some(2), "a path decides");
+        assert_eq!(lead("Trips / 2026/Packing list", 99), Some(1));
+        assert_eq!(lead("Trips/Packing list", 99), None);
+    }
+}

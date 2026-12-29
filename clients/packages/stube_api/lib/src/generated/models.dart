@@ -4096,6 +4096,18 @@ class LinkRequest {
   };
 }
 
+/// A note that links to the one asked for.
+class LinkedNote {
+  const LinkedNote({required this.id, required this.name});
+
+  factory LinkedNote.fromJson(Map<String, dynamic> json) =>
+      LinkedNote(id: json['id'] as String, name: json['name'] as String);
+
+  final String id;
+  final String name;
+  Map<String, dynamic> toJson() => {'id': id, 'name': name};
+}
+
 /// One page of live links.
 class LinksPage {
   const LinksPage({required this.items, this.nextCursor});
@@ -4344,6 +4356,25 @@ class NewNotebook {
     if (ensure != null) 'ensure': ensure!,
     if (folder != null) 'folder': folder!,
     if (name != null) 'name': name!,
+  };
+}
+
+/// The notes that link to a note.
+class NoteLinks {
+  const NoteLinks({required this.linkedFrom, required this.truncated});
+
+  factory NoteLinks.fromJson(Map<String, dynamic> json) => NoteLinks(
+    linkedFrom: (json['linked_from'] as List<dynamic>)
+        .map((item) => LinkedNote.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    truncated: json['truncated'] as bool,
+  );
+
+  final List<LinkedNote> linkedFrom;
+  final bool truncated;
+  Map<String, dynamic> toJson() => {
+    'linked_from': linkedFrom.map((item) => item.toJson()).toList(),
+    'truncated': truncated,
   };
 }
 

@@ -180,6 +180,38 @@ describe("Links between notes", () => {
   });
 });
 
+describe("Linked from", () => {
+  it("linked_from_opens_the_other_note", async () => {
+    const server = filled();
+    server.linked.set(GARDEN, [PACKING]);
+    const { ui, el, calls } = open("Beans in May", server);
+    const list = await ui.findByRole("region", { name: "Linked from" });
+    expect(list.textContent).toContain("Trips");
+    expect(await axeViolations(el)).toEqual([]);
+    fireEvent.click(await ui.findByRole("link", { name: "Packing list" }));
+    expect(await ui.findByText("Shoes and a map")).toBeTruthy();
+    expect(calls.navigate.at(-1)?.path).toContain(PACKING);
+  });
+
+  it("an_empty_list_takes_no_room", async () => {
+    const { ui, server } = open("Beans in May");
+    await ui.findByText("Beans in May");
+    await waitFor(() => {
+      expect(server.log.some((line) => line.endsWith("/note-links"))).toBe(true);
+    });
+    expect(ui.queryByText("Linked from")).toBeNull();
+  });
+
+  it("a_failure_leaves_the_note_as_it_is", async () => {
+    const server = filled();
+    server.fail = (_, path) =>
+      path.endsWith("/note-links") ? new Response(null, { status: 500 }) : undefined;
+    const { ui } = open("Beans in May", server);
+    expect(await ui.findByText("Beans in May")).toBeTruthy();
+    expect(ui.queryByRole("alert")).toBeNull();
+  });
+});
+
 describe("Suggestions", () => {
   async function edit(text = "") {
     const app = open("Beans");

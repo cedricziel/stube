@@ -1,10 +1,12 @@
 //! What the tests of notebooks and notes share.
 
 use serde_json::{Value, json};
+use stube_sdk::AccountId;
 
-use crate::parity::Fixture;
+use crate::parity::{Fixture, Reply};
 
-pub(crate) const SCOPES: &str = "core:read core:write files:read files:write";
+const SCOPES: &str = "core:read core:write files:read files:write";
+pub(crate) const BOOKS: &str = "/api/files/v1/notebooks";
 
 pub(crate) struct Notes {
     pub(crate) f: Fixture,
@@ -36,14 +38,52 @@ impl Notes {
         }
     }
 
+    pub(crate) fn folder(&self, parent: &str, name: &str) -> String {
+        let made = self.f.rest(
+            &self.user,
+            "POST",
+            "/api/files/v1/folders",
+            Some(json!({"parent": parent, "name": name})),
+        );
+        assert_eq!(made.status, 201, "{}", made.text);
+        made.body["id"].as_str().unwrap().to_owned()
+    }
+
     pub(crate) fn note(&self, parent: &str, name: &str, text: &str) -> String {
         let args = json!({"parent": parent, "name": name, "content": text});
         let made = self.f.mcp_call(&self.agent, "files_write", &args);
         made.structured()["id"].as_str().unwrap().to_owned()
     }
 
+    pub(crate) fn mark(&self, token: &str, folder: &str) -> Reply {
+        self.f
+            .rest(token, "POST", BOOKS, Some(json!({"folder": folder})))
+    }
+
+    pub(crate) fn share(&self, object: &str, with: AccountId, role: &str) -> String {
+        let subject = format!("stube:core:account:{}", with.uuid());
+        let made = self.f.rest(
+            &self.user,
+            "POST",
+            "/api/v1/shares",
+            Some(json!({"object": object, "subject": subject, "role": role})),
+        );
+        assert_eq!(made.status, 201, "{}", made.text);
+        made.body["id"].as_str().unwrap().to_owned()
+    }
+
     pub(crate) fn trash(&self, id: &str) {
         let path = format!("/api/files/v1/nodes/{}", local(&json!(id)));
         assert_eq!(self.f.rest(&self.user, "DELETE", &path, None).status, 204);
+    }
+
+    pub(crate) async fn other(&self) -> (AccountId, String, String) {
+        let account = self.f.new_member().await;
+        self.f.approve_account(account).await;
+        (
+            account,
+            self.f.token_for(account, "user", SCOPES, "/api"),
+            self.f.token_for(account, "agent", SCOPES, "/mcp"),
+        )
     }
 }

@@ -55,8 +55,8 @@ Requires: notes-app group 5
 Two pull requests: 6.1, then 6.2 with 6.3.
 
 - [x] 6.1 The index and its job; prove with `server/crates/stube/tests/files_note_index.rs` `a_saved_note_is_indexed`, `a_late_event_changes_nothing`, `notes_from_before_are_indexed`, `a_deleted_note_leaves_no_rows` and the server's run over `note-marks.json`.
-- [ ] 6.2 Links of a note; prove with `linked_from_names_only_visible_notes`, `a_hidden_note_of_the_same_name_is_not_told`, `links_are_what_each_note_answers` (with a note trashed before the share and one below a trashed folder), `without_access_links_are_not_found` and `links_rest_mcp_parity`.
-- [ ] 6.3 The list under the note; prove with `web/test/notes-links.test.ts` `linked_from_opens_the_other_note` and `an_empty_list_takes_no_room`.
+- [x] 6.2 Links of a note; prove with `linked_from_names_only_visible_notes`, `a_hidden_note_of_the_same_name_is_not_told`, `links_are_what_each_note_answers` (with a note trashed before the share and one below a trashed folder), `without_access_links_are_not_found` and `links_rest_mcp_parity`.
+- [x] 6.3 The list under the note; prove with `web/test/notes-links.test.ts` `linked_from_opens_the_other_note` and `an_empty_list_takes_no_room`.
 
 ## 7. Tags, pictures and today (scope `files`)
 

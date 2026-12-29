@@ -30,6 +30,8 @@ export function notesServer() {
     files,
     /** `"<METHOD> <path>"` of every request but uploads. */
     log: [] as string[],
+    /** The notes that link to a note. */
+    linked: new Map<string, string[]>(),
     /** Answers instead of the route. */
     fail: undefined as
       ((method: string, path: string) => Response | undefined) | undefined,
@@ -144,6 +146,16 @@ export function notesServer() {
       const next =
         from + server.page < all.length ? String(from + server.page) : null;
       return Response.json({ items, next_cursor: next }, { headers: { etag } });
+    }
+    const linked = /^\/api\/files\/v1\/files\/([\w-]+)\/note-links$/.exec(
+      url.pathname,
+    );
+    if (linked) {
+      const names = server.linked.get(`stube:files:file:${linked[1] ?? ""}`) ?? [];
+      return Response.json({
+        linked_from: names.map((id) => ({ id, name: files.get(id)?.name })),
+        truncated: false,
+      });
     }
     const content = /^\/api\/files\/v1\/files\/([\w-]+)\/content$/.exec(
       url.pathname,

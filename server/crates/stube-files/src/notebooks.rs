@@ -111,7 +111,7 @@ fn folder(id: Uuid) -> ObjectRef {
 }
 
 /// The account that has notebooks; a view link has none.
-fn member(principal: &Principal) -> Result<Uuid, Problem> {
+pub(crate) fn member(principal: &Principal) -> Result<Uuid, Problem> {
     crate::spaces::home_owner(principal).ok_or_else(|| Problem::core(CoreProblem::Forbidden))
 }
 
@@ -333,8 +333,9 @@ macro_rules! inside {
         )
     };
 }
+pub(crate) use inside;
 
-fn levels() -> i32 {
+pub(crate) fn levels() -> i32 {
     i32::try_from(MAX_DEPTH).unwrap_or(i32::MAX)
 }
 
@@ -493,7 +494,7 @@ async fn notes_route(
     Ok(([(ETAG, etag.header_value())], Json(body)).into_response())
 }
 
-fn answer(description: &str, schema: &str) -> ApiResponse {
+pub(crate) fn answer(description: &str, schema: &str) -> ApiResponse {
     let mut response = ApiResponse::new(description);
     response.content.insert(
         "application/json".into(),
