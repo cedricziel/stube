@@ -2,8 +2,9 @@
 //!
 //! Anybody can start a request and send its link, so opening the link only fills in the
 //! code. The person presses once to look it up and once more to answer, both times beside
-//! the code to compare. Deliberately without an MCP tool: an agent cannot see which device
-//! the person has in front of them, and allowing it is the person's decision.
+//! the code to compare. No MCP tool allows a device: an agent cannot see which one the
+//! person has in front of them, and allowing it is the person's decision.
+//! `ParityExemption` names a tool without a route, so it cannot record this.
 
 use std::net::IpAddr;
 
