@@ -1094,6 +1094,32 @@ class CalendarCollections {
   };
 }
 
+/// The colour of a calendar, by name.
+enum CalendarColour {
+  teal('teal'),
+  blue('blue'),
+  purple('purple'),
+  pink('pink'),
+  red('red'),
+  orange('orange'),
+  green('green'),
+  grey('grey');
+
+  const CalendarColour(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static CalendarColour fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown CalendarColour: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
 /// An event as it is stored, and as a form shows it.
 class CalendarEvent {
   const CalendarEvent({
@@ -1409,22 +1435,41 @@ class CalendarImportReport {
 
 /// A calendar that the caller can read.
 class CalendarInfo {
-  const CalendarInfo({required this.id, required this.kind});
+  const CalendarInfo({
+    required this.colour,
+    required this.events,
+    required this.id,
+    required this.kind,
+    required this.name,
+  });
 
   factory CalendarInfo.fromJson(Map<String, dynamic> json) => CalendarInfo(
+    colour: CalendarColour.fromJson(json['colour'] as String),
+    events: json['events'] as int,
     id: json['id'] as String,
     kind: CalendarKind.fromJson(json['kind'] as String),
+    name: json['name'] as String,
   );
 
+  final CalendarColour colour;
+  final int events;
   final String id;
   final CalendarKind kind;
-  Map<String, dynamic> toJson() => {'id': id, 'kind': kind.toJson()};
+  final String name;
+  Map<String, dynamic> toJson() => {
+    'colour': colour.toJson(),
+    'events': events,
+    'id': id,
+    'kind': kind.toJson(),
+    'name': name,
+  };
 }
 
 /// Who a calendar is for.
 enum CalendarKind {
   shared('shared'),
-  private('private');
+  private('private'),
+  added('added');
 
   const CalendarKind(this.wire);
 

@@ -1176,6 +1176,20 @@
         ],
         "type": "object"
       },
+      "CalendarColour": {
+        "description": "The colour of a calendar, by name.",
+        "enum": [
+          "teal",
+          "blue",
+          "purple",
+          "pink",
+          "red",
+          "orange",
+          "green",
+          "grey"
+        ],
+        "type": "string"
+      },
       "CalendarEvent": {
         "description": "An event as it is stored, and as a form shows it.",
         "properties": {
@@ -1472,17 +1486,31 @@
       "CalendarInfo": {
         "description": "A calendar that the caller can read.",
         "properties": {
+          "colour": {
+            "$ref": "#/components/schemas/CalendarColour"
+          },
+          "events": {
+            "description": "How many events are in it. A series counts once.",
+            "format": "int64",
+            "type": "integer"
+          },
           "id": {
             "description": "The calendar's global ID, to name it when creating an event.",
             "type": "string"
           },
           "kind": {
             "$ref": "#/components/schemas/CalendarKind"
+          },
+          "name": {
+            "type": "string"
           }
         },
         "required": [
           "id",
-          "kind"
+          "kind",
+          "name",
+          "colour",
+          "events"
         ],
         "type": "object"
       },
@@ -1490,7 +1518,8 @@
         "description": "Who a calendar is for.",
         "enum": [
           "shared",
-          "private"
+          "private",
+          "added"
         ],
         "type": "string"
       },

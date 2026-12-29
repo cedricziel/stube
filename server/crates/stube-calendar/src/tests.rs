@@ -36,7 +36,10 @@ fn context(db: &TestDb) -> ModuleCtx {
         stube_authz::builtins::builtins()
             .iter()
             .map(|def| ("core", def))
-            .chain([("calendar", &crate::COLLECTIONS.authz_type())]),
+            .chain([
+                ("calendar", &crate::COLLECTIONS.authz_type()),
+                ("calendar", &crate::ADDED.authz_type()),
+            ]),
     )
     .unwrap();
     ModuleCtxBuilder::new(
@@ -948,7 +951,7 @@ async fn existing_events_keep_calendar_and_etag() {
     assert_eq!(all(&ctx, home, CALENDARS).await, before.1);
 }
 
-/// An added calendar of this person, as a row alone.
+/// An added calendar of this person: its row and who owns it.
 async fn club(ctx: &ModuleCtx, person: &Principal) -> Uuid {
     let (home, id) = (person.household_id().unwrap(), Uuid::now_v7());
     let scope = TxScope::for_job(home, "calendar.test");
@@ -963,6 +966,13 @@ async fn club(ctx: &ModuleCtx, person: &Principal) -> Uuid {
     .execute(tx.conn())
     .await
     .unwrap();
+    let owner = SubjectRef::new("core/account", person.account_id().unwrap().uuid());
+    let owns = TupleKey::new(crate::ADDED.object(id), "owner", owner);
+    let authz = ctx.authz().unwrap();
+    authz
+        .write_scoped(&mut tx, &scope, &[TupleWrite::permanent(owns)], &[])
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     id
 }
@@ -1036,5 +1046,93 @@ async fn default_calendars_ignore_added_ones() {
             .await
             .len(),
         3
+    );
+}
+
+/// An event names the calendar that it is in. A query that knows nothing of added calendars
+/// therefore misses their events and gives them to nobody.
+#[tokio::test]
+async fn query_without_the_calendar_shows_too_little() {
+    use stube_sdk::exports::ExportTarget::{Account, Household};
+    let (_db, ctx, [anna, bert], [mine, shared, _]) = exporting().await;
+    let home = anna.household_id().unwrap();
+    let (club, event) = (club(&ctx, &anna).await, Uuid::now_v7());
+    let mut store = Store::open(&ctx, &anna, true).await.unwrap();
+    let place = store.numbered(club).unwrap();
+    store.put(place, event, None, PICKUP).await.unwrap();
+    store.commit().await.unwrap();
+    let days = stube_ical::Window::days("2027-03-01", "2027-04-01", "UTC").unwrap();
+    let seen = async |store: &mut Store| {
+        let places: Vec<_> = store.places().collect();
+        let budget = crate::occurrences::budget();
+        let scan = store.scan(&places, &days, budget, |event, _, _| vec![event.id]);
+        scan.await.unwrap().found
+    };
+    let mut store = Store::open(&ctx, &anna, true).await.unwrap();
+    assert_eq!(seen(&mut store).await, [mine, shared, event]);
+    assert!(store.stored(event).await.unwrap().is_some());
+    // As if the added ones had been forgotten.
+    store.added.clear();
+    assert_eq!(seen(&mut store).await, [mine, shared]);
+    assert!(store.stored(event).await.unwrap().is_none());
+    assert_eq!(
+        store
+            .delete(event, Uuid::now_v7())
+            .await
+            .unwrap_err()
+            .status(),
+        404
+    );
+    let listed = store.places().collect::<Vec<_>>();
+    assert_eq!(store.described(&listed).await.unwrap().len(), 2);
+    drop(store);
+
+    // Everyone else, with every query as it is.
+    let mut store = Store::open(&ctx, &bert, true).await.unwrap();
+    assert!(!seen(&mut store).await.contains(&event));
+    assert!(store.stored(event).await.unwrap().is_none());
+    assert!(store.numbered(club).is_err());
+    // The same name and UID are free for him, and the limit is that of his calendar.
+    let place = store.shared.unwrap();
+    let source = PICKUP.replace("pickup@", "other@");
+    store
+        .put(place, Uuid::now_v7(), None, &source)
+        .await
+        .unwrap();
+    drop(store);
+    for target in [Household, Account(bert.account_id().unwrap())] {
+        let files = exported(&ctx, &bert, target).await;
+        let text = format!("{files:?}");
+        assert!(
+            !text.contains(&event.to_string()) && !text.contains("Club"),
+            "{text}"
+        );
+    }
+
+    // The daily index reads every event, and tells nobody.
+    let scope = TxScope::for_job(home, "calendar.index");
+    let mut tx = ctx.begin(&scope).await.unwrap();
+    sqlx::query("UPDATE events SET indexed=false,first_start=NULL,last_end=NULL")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    crate::index::fill(&ctx, &scope).await.unwrap();
+    let left = "SELECT id::text FROM events WHERE NOT indexed";
+    assert_eq!(all(&ctx, home, left).await, Vec::<String>::new());
+
+    // A purge of the household leaves none behind, and does not trip over the view.
+    let mut tx = ctx.begin(&scope).await.unwrap();
+    stube_sdk::purge::default_purge(&mut tx, "calendar")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        all(&ctx, home, "SELECT id::text FROM calendars").await,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        all(&ctx, home, "SELECT id::text FROM events").await,
+        Vec::<String>::new()
     );
 }

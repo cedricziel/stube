@@ -1,4 +1,5 @@
 //! A shared calendar in each participating household, and a private one for each member.
+mod added;
 mod api;
 mod calendars;
 mod dav;
@@ -11,7 +12,7 @@ mod occurrences;
 mod save;
 mod target;
 mod transfer;
-use calendars::{COLLECTIONS, Place};
+use calendars::{ADDED, COLLECTIONS, CalendarKind, Place};
 use std::sync::{Arc, OnceLock};
 use stube_ical::{Resource, Span};
 use stube_sdk::{
@@ -58,8 +59,11 @@ impl Module for Calendar {
         }
         c.add(import::route(&self.1));
         c.add(save::route());
-        c.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(save::Resolver));
+        for resolver in save::Resolver::ALL {
+            c.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(resolver));
+        }
         c.add(COLLECTIONS.authz_type());
+        c.add(ADDED.authz_type());
         COLLECTIONS.contribute(c, self.0.clone());
         index::contribute(c, self.0.clone());
         for tool in api::tools().map_err(|e| stube_sdk::ModuleError(e.to_string()))? {
@@ -141,13 +145,15 @@ impl Module for Calendar {
 }
 
 /// A request transaction with household membership and token scopes checked, and the
-/// calendars that the caller may use. Every query names one of them or both.
+/// calendars that the caller may use. Every query names one of them, or all of them.
 #[derive(Debug)]
 pub struct Store {
     tx: HouseholdTx,
     /// Missing for a guest.
     shared: Option<Place>,
     private: Option<Place>,
+    /// Those that a person added, the oldest first.
+    added: Vec<added::Row>,
     read: bool,
     write: bool,
 }
@@ -205,10 +211,13 @@ impl Store {
         if opened.shared.is_none() && opened.private.is_none() {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
+        let added = ADDED.open(ctx, &mut tx, p, permission).await?;
+        let place = |kind| move |id| Place::new(id, kind);
         Ok(Self {
             tx,
-            shared: opened.shared.map(Place::shared),
-            private: opened.private.map(Place::private),
+            shared: opened.shared.map(place(CalendarKind::Shared)),
+            private: opened.private.map(place(CalendarKind::Private)),
+            added,
             read,
             write,
         })
@@ -246,15 +255,16 @@ impl Store {
     /// The same for work that shows none of it to the caller. Somebody else's event is
     /// missing here.
     async fn stored(&mut self, id: Uuid) -> Result<Option<Event>, Problem> {
+        let (ids, shared) = self.columns();
         sqlx::query_as(
             "SELECT calendar_id,etag,payload FROM events
              WHERE household_id=$1 AND id=$2
-               AND (calendar_id=$3 OR ($4 AND calendar_id IS NULL))",
+               AND (calendar_id = ANY($3) OR ($4 AND calendar_id IS NULL))",
         )
         .bind(self.tx.household().uuid())
         .bind(id)
-        .bind(self.private.and_then(Place::column))
-        .bind(self.shared.is_some())
+        .bind(ids)
+        .bind(shared)
         .fetch_optional(self.tx.conn())
         .await
         .map_err(database_error)
@@ -264,11 +274,6 @@ impl Store {
     fn shared(&self) -> Result<Place, Problem> {
         self.shared
             .ok_or_else(|| Problem::core(CoreProblem::Forbidden))
-    }
-
-    /// The calendar that a row names.
-    fn place(&self, calendar: Option<Uuid>) -> Result<Place, Problem> {
-        calendar.map_or_else(|| self.shared(), |id| Ok(Place::private(id)))
     }
 
     /// Create once or replace exactly the revision seen by the client.

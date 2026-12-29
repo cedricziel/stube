@@ -483,6 +483,9 @@ and sharing. The core already refuses a share role that a type does not declare.
 Found while building this change:
 
 - Data: only an added calendar can have `deleted_at`, and the table says so.
+- Decision 5: the resolver for `calendar/added` is in group 1, because a question of the
+  core and the save in Hub need it. `seen_by` and whether the caller can change a calendar
+  come with sharing in group 8. Until then the caller owns every added calendar they see.
 - Calendar has no sync tokens. A phone compares ETags, and the upgrade keeps them.
 
 Group 8 amends the sharing spec of the unarchived change `authorization` where it says

@@ -1,5 +1,4 @@
 //! Which events happen in a time range, and on which days.
-use crate::calendars::global;
 use crate::{Place, Store, database_error, postgres_seconds};
 use axum::{
     Json,
@@ -187,12 +186,10 @@ pub(crate) struct Selection {
 
 /// The place of a day between the others.
 type Key = (i64, bool, Uuid, Option<String>);
+/// A day, and the calendar as its row names it.
+type Day = (Key, Option<Uuid>, CalendarOccurrence);
 
-fn read(
-    event: &Stored,
-    window: &Window,
-    budget: &Budget,
-) -> Vec<Option<(Key, CalendarOccurrence)>> {
+fn read(event: &Stored, window: &Window, budget: &Budget) -> Vec<Option<Day>> {
     let Some(days) = stube_ical::occurrences(&event.payload, window, budget) else {
         return vec![None];
     };
@@ -201,7 +198,7 @@ fn read(
         .collect()
 }
 
-fn describe(event: &Stored, window: &Window, day: Occurrence) -> (Key, CalendarOccurrence) {
+fn describe(event: &Stored, window: &Window, day: Occurrence) -> Day {
     let all_day = matches!(day.start, stube_ical::Moment::Day(_));
     let key = (
         day.at.as_millisecond(),
@@ -211,7 +208,7 @@ fn describe(event: &Stored, window: &Window, day: Occurrence) -> (Key, CalendarO
     );
     let occurrence = CalendarOccurrence {
         id: format!("stube:calendar:event:{}", event.id),
-        calendar: event.calendar_id.map(global).unwrap_or_default(),
+        calendar: String::new(),
         etag: format!("\"{}\"", event.etag),
         title: day.title,
         place: day.place,
@@ -223,7 +220,7 @@ fn describe(event: &Stored, window: &Window, day: Occurrence) -> (Key, CalendarO
         recurrence_id: day.recurrence_id,
         too_often: day.too_often,
     };
-    (key, occurrence)
+    (key, event.calendar_id, occurrence)
 }
 
 fn invalid(error: &impl ToString) -> Problem {
@@ -243,7 +240,10 @@ async fn occurrences(
         Some(calendar) => vec![store.named(calendar)?],
         None => store.places().collect(),
     };
-    let shared = store.shared.map(Place::global);
+    let names: Vec<_> = places
+        .iter()
+        .map(|place| (place.column(), place.global()))
+        .collect();
     let fingerprint = query_fingerprint(query)?;
     let after: Option<Key> = match &query.page.cursor {
         Some(cursor) => {
@@ -263,19 +263,19 @@ async fn occurrences(
             day
         })
         .collect();
-    days.sort_by(|(a, _), (b, _)| a.cmp(b));
+    days.sort_by(|(a, ..), (b, ..)| a.cmp(b));
     let mut days = days
         .into_iter()
-        .skip_while(|(key, _)| after.as_ref().is_some_and(|after| key <= after));
+        .skip_while(|(key, ..)| after.as_ref().is_some_and(|after| key <= after));
     let limit = query.page.limit() as usize;
     let mut last = None;
     let items: Vec<_> = days
         .by_ref()
         .take(limit)
-        .map(|(key, mut day)| {
+        .map(|(key, calendar, mut day)| {
             last = Some(key);
-            if let (true, Some(shared)) = (day.calendar.is_empty(), &shared) {
-                day.calendar.clone_from(shared);
+            if let Some((_, name)) = names.iter().find(|(column, _)| *column == calendar) {
+                day.calendar.clone_from(name);
             }
             day
         })
@@ -381,7 +381,7 @@ pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "list_occurrences",
         "List events by day",
-        "List each day on which an event of the household or of the person's private calendar happens between two dates, in order of start, with title, place and times. Use this to answer what happens today, this week or this month. When incomplete is true, some events are missing.",
+        "List each day on which an event of the household or of the person's own calendars happens between two dates, in order of start, with title, place and times. Use this to answer what happens today, this week or this month. When incomplete is true, some events are missing.",
     )
     .input_schema(json!({"type":"object","properties":{
         "from":{"type":"string","description":"The first day, as in 2027-03-01"},
