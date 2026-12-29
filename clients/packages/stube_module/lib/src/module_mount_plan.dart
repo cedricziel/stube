@@ -106,6 +106,7 @@ final class ModuleMountPlan {
     String moduleId, {
     String route = '/',
     HostTheme theme = const HostTheme(),
+    String? locale,
     bool uploadsPending = false,
     bool folderArchives = false,
     String? linkKey,
@@ -117,6 +118,7 @@ final class ModuleMountPlan {
     bundleContract: bundleContract,
     route: route,
     theme: theme,
+    locale: locale,
     uploadsPending: uploadsPending,
     folderArchives: folderArchives,
     linkKey: linkKey,

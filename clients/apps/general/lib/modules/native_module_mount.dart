@@ -115,6 +115,7 @@ final class NativeModuleMount extends ChangeNotifier {
     contrast: host.ThemeContrast.normal,
     reducedMotion: false,
   );
+  String _locale = 'en';
   String? _pendingPath;
   int _run = 0;
   bool _retired = false;
@@ -146,6 +147,9 @@ final class NativeModuleMount extends ChangeNotifier {
     _theme = theme;
     _ctx?.updateTheme(theme);
   }
+
+  /// The language the module starts in, a BCP 47 tag. A module that is built keeps its own.
+  void updateLocale(String locale) => _locale = locale;
 
   /// Shows the module-relative [path] now, or once the module is built.
   void openRoute(String path) {
@@ -240,6 +244,7 @@ final class NativeModuleMount extends ChangeNotifier {
             session: HubNativeContext.sessionFrom(
               mine,
               displayName: session.record.name ?? session.record.email ?? '',
+              locale: _locale,
             ),
             api: api,
             resolve: host.sessionObjectResolver(

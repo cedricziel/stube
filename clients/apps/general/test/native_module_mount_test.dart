@@ -102,7 +102,8 @@ void main() {
     tester,
   ) async {
     server.sessionRole = 'admin';
-    final m = await tester.runAsync(started) as NativeModuleMount;
+    final m = mount()..updateLocale('de-AT');
+    await tester.runAsync(m.start);
     late BuildContext context;
     await tester.pumpWidget(
       Builder(
@@ -123,6 +124,7 @@ void main() {
     expect(ctx.session.householdId, homeId);
     expect(ctx.session.role, 'admin');
     expect(ctx.session.displayName, 'Alex');
+    expect(ctx.session.locale, 'de-AT');
     expect(ctx.session.scopes, ['core:read', 'photos:read']);
     ctx.toast('hello');
     expect(toasts, ['hello']);

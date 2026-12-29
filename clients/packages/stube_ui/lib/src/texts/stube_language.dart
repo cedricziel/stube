@@ -78,6 +78,23 @@ class StubeLanguageScope extends InheritedWidget {
           ?.language ??
       StubeLanguage.english;
 
+  /// The language around [context] as a BCP 47 tag, for a module that picks its texts and formats
+  /// by it. It keeps the phone's region where the language is the same, such as `de-AT`. A phone
+  /// without any of Stube's languages gives its own, so that dates keep its formats.
+  static String tagOf(BuildContext context) {
+    final language = of(context);
+    if (language == StubeLanguage.germanFormal) return language.tag;
+    final phone = View.of(context).platformDispatcher.locales;
+    for (final locale in phone) {
+      if (locale.languageCode == language.locale.languageCode) {
+        return locale.toLanguageTag();
+      }
+    }
+    return chosenOf(context) == null && phone.isNotEmpty
+        ? phone.first.toLanguageTag()
+        : language.tag;
+  }
+
   @override
   bool updateShouldNotify(StubeLanguageScope oldWidget) =>
       language != oldWidget.language ||
