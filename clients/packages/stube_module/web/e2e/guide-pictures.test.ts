@@ -50,10 +50,12 @@ const PICTURES = ["Beach.jpg", "Harbour.jpg", "IMG_4012.HEIC", "Sunset.jpg"].map
 );
 const INSURANCE = node(12, "Letter 2026-11.pdf", "application/pdf", 96_256, "2026-11-28T08:30:00Z");
 const MOVING = node(13, "Moving house.md", "text/markdown", 420, "2026-12-18T17:40:00Z");
+const SCHOOL = node(14, "School trip.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 48_640, "2026-12-15T12:00:00Z");
+const BUDGET = node(15, "Household 2027.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 14_336, "2026-12-19T18:20:00Z");
 const CHILDREN = new Map([
   [HOME.id, [PAPERS, TRIP]],
   [TRIP.id, [NOTE, TICKETS, ...PICTURES]],
-  [PAPERS.id, [INSURANCE, MOVING]],
+  [PAPERS.id, [INSURANCE, MOVING, SCHOOL, BUDGET]],
 ]);
 const FAMILY = node(4, "", null, 0, "2026-12-01T10:00:00Z");
 const MEDIA = { ...node(5, "Media", null, 0, "2026-12-01T10:00:00Z"), origin: "external" };
@@ -84,6 +86,36 @@ Keys on **2 January** at 10:00. Van: [booking](https://vans.example/booking)
 | Kitchen | 12 |
 | Study | 8 |
 `;
+
+const SCHOOL_TEXT = {
+  truncated: false,
+  blocks: [
+    { kind: "heading", level: 1, text: "Trip to the forest school" },
+    { kind: "paragraph", text: "Dear parents, class 3b spends two days at the forest school. Please return the form by 8 January." },
+    { kind: "heading", level: 2, text: "What to bring" },
+    { kind: "item", level: 1, text: "Rubber boots and a rain jacket" },
+    { kind: "item", level: 1, text: "Lunch for the first day" },
+    { kind: "table", rows: [["Monday 18 January", "Bus leaves at 8:15"], ["Tuesday 19 January", "Back at 15:30"]] },
+  ],
+};
+
+const BUDGET_TEXT = {
+  truncated: false,
+  blocks: [
+    { kind: "heading", level: 1, text: "Every month" },
+    {
+      kind: "table",
+      rows: [
+        ["Item", "Cost", "Paid by", "Next payment"],
+        ["Rent", "950", "Ada", "2027-01-04"],
+        ["Power", "84.2", "Grace", "2027-01-15"],
+        ["Music school", "62", "Ada", "2027-01-20"],
+      ],
+    },
+    { kind: "heading", level: 1, text: "Once a year" },
+    { kind: "table", rows: [["Item", "Cost"], ["Car insurance", "412.6"], ["Bicycle repair", "75"]] },
+  ],
+};
 
 /** A drawn landscape: no real photo is in the guides. */
 const landscape = (at: number): string => {
@@ -142,6 +174,8 @@ const files: Api = ({ path }) => {
   if (target && kind === "nodes" && !rest) return { body: target };
   if (target === TICKETS && rest === "content") return { type: "application/pdf", body: LETTER };
   if (target && rest === "content") return { type: "text/markdown", body: target === MOVING ? PLAN : TEXT, headers: { etag: '"3"' } };
+  if (target === SCHOOL && rest === "text") return { body: SCHOOL_TEXT };
+  if (target === BUDGET && rest === "text") return { body: BUDGET_TEXT };
   if (target && rest === "thumbnail") return { type: "image/svg+xml", body: target.media_type === "application/pdf" ? firstPage : landscape(PICTURES.indexOf(target)) };
   if (target && rest === "versions")
     return {
@@ -191,9 +225,10 @@ const tasks: Api = ({ path }) => {
   const { pathname } = new URL(path, "http://stube.test");
   if (pathname.endsWith("/lists"))
     return page_([
-      { id: "shopping", name: "Shopping", legacy: "shopping", revision: 1 },
-      { id: "chores", name: "Chores", legacy: "chores", revision: 1 },
-      { id: "trip", name: "Summer trip", legacy: null, revision: 1, deletable: true },
+      { id: "shopping", name: "Shopping", legacy: "shopping", revision: 1, kind: "shared" },
+      { id: "chores", name: "Chores", legacy: "chores", revision: 1, kind: "shared" },
+      { id: "trip", name: "Summer trip", legacy: null, revision: 1, deletable: true, kind: "shared" },
+      { id: "own", name: "Private", legacy: null, revision: 0, deletable: false, kind: "private" },
     ]);
   if (pathname.endsWith("/members")) return page_(people);
   if (pathname.endsWith("/shopping"))
@@ -311,6 +346,23 @@ describe("the screens the guides show", () => {
     await page.keyboard.press("Space");
     await page.getByRole("article").getByRole("heading", { name: "Moving house" }).waitFor();
     await save(page, "files/read-note.png");
+  });
+
+  it("files-previews.md: a letter to read", async () => {
+    const page = await open([PAPERS.name], { height: 480 });
+    await option(page, SCHOOL.name).click();
+    await page.keyboard.press("Space");
+    await page.getByRole("article").getByRole("heading", { name: "What to bring" }).waitFor();
+    await page.getByText("Text only.").waitFor();
+    await save(page, "files/read-letter.png");
+  });
+
+  it("files-previews.md: a spreadsheet to read", async () => {
+    const page = await open([PAPERS.name], { height: 480 });
+    await option(page, BUDGET.name).click();
+    await page.keyboard.press("Space");
+    await page.getByRole("table", { name: "Once a year" }).waitFor();
+    await save(page, "files/read-spreadsheet.png");
   });
 
   it("files-previews.md: editing a note from its page on a phone", async () => {

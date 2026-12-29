@@ -176,7 +176,13 @@ Future<int?> countNotRecorded(
     ]);
     for (final asset in batch) {
       final rows = recorded[asset.localId] ?? const {};
-      if (rows.values.any((row) => !row.done)) continue;
+      // With videos off a Live Photo's unsent video says nothing against its photo.
+      if (rows.entries.any(
+        (row) =>
+            !row.value.done && (includeVideos || row.key != 'paired_video'),
+      )) {
+        continue;
+      }
       final modified = asset.modifiedAt.toUtc().millisecondsSinceEpoch;
       if (asset.resources.any((r) => rows[r]?.modifiedAt != modified)) {
         count++;

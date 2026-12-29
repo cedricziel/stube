@@ -682,7 +682,11 @@ async fn document(
     let mut step = 0;
     if kind == Kind::File
         && row.origin == "managed"
-        && row.media_type.as_deref() == Some("application/pdf")
+        && (row.media_type.as_deref() == Some("application/pdf")
+            || crate::document_text::readable(
+                row.media_type.as_deref().unwrap_or_default(),
+                &row.name,
+            ))
         && let Some(hash) = row.blob_hash.as_deref()
     {
         let mut tx = ctx.begin(scope).await?;
@@ -694,8 +698,8 @@ async fn document(
             step = scan.step;
         }
         if let Some(stored) = stored {
+            words = stored.step();
             body = stored.text;
-            words = i64::from(stored.extractor_version);
         }
     }
     // A zero-byte blob has no range to read; its document keeps the title alone.

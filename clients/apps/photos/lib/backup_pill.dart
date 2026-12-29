@@ -8,6 +8,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'backup/account_scope.dart';
 import 'backup/automatic_backup.dart';
 import 'backup/backup_enrollment.dart';
+import 'backup/backup_registration.dart';
 import 'backup/backup_status_reader.dart';
 import 'backup/overdue_backup.dart';
 import 'backup/restore_attention.dart';
@@ -149,6 +150,7 @@ Future<BackupSummary> readBackupSummary({
       deviceId: enrollment.deviceId,
       listLimit: 1,
       now: () => now,
+      includeVideos: () => backupIncludesVideos(durable, scope),
     );
     try {
       await controller.refresh();

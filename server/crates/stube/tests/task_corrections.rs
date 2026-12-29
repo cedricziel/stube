@@ -18,6 +18,7 @@ const SCOPES: &str = "core:read core:write tasks:read tasks:write";
 const SHOPPING: &str = "/api/tasks/v1/shopping";
 const CHORES: &str = "/api/tasks/v1/chores";
 const LISTS: &str = "/api/tasks/v1/lists";
+const UNASKED: &str = "urn:stube:problem:mcp:confirmation-required";
 
 async fn setup() -> Fixture {
     Fixture::with_modules(vec![Box::new(stube_tasks::Tasks::default())]).await
@@ -218,12 +219,12 @@ async fn edit_denied_and_retried() {
     }
     demote(&f).await;
     for reply in [rest_item(), rest_chore()] {
-        assert_eq!(reply.status, 403);
-        assert_eq!(reply.problem(), "urn:stube:problem:forbidden");
+        assert_eq!(reply.status, 404);
+        assert_eq!(reply.problem(), "urn:stube:problem:not-found");
         assert!(!reply.idempotency_replayed());
     }
     for reply in tools() {
-        assert_eq!(reply.tool_problem()["status"], 403, "{}", reply.text);
+        assert_eq!(reply.tool_problem()["status"], 404, "{}", reply.text);
     }
     f.stop().await;
 }
@@ -443,22 +444,24 @@ async fn deletion_denied_and_retried() {
             Some(json!({})),
         ),
     ] {
-        assert_eq!(reply.status, 403, "{}", reply.text);
-        assert_eq!(reply.problem(), "urn:stube:problem:forbidden");
+        assert_eq!(reply.status, 404, "{}", reply.text);
+        assert_eq!(reply.problem(), "urn:stube:problem:not-found");
         assert!(!reply.idempotency_replayed());
     }
     for reply in [
         tool(),
         clear(),
         f.mcp_call(&agent, "tasks_undo_delete", &restore),
-        f.mcp_call(
-            &agent,
-            "tasks_delete_item",
-            &json!({"id": id(&milk), "revision": 2, "idempotency_key": "denied"}),
-        ),
     ] {
-        assert_eq!(reply.tool_problem()["status"], 403, "{}", reply.text);
+        assert_eq!(reply.tool_problem()["status"], 404, "{}", reply.text);
     }
+    // A guest cannot allow an app to delete without asking, so Tasks never gets this one.
+    let unasked = f.mcp_call(
+        &agent,
+        "tasks_delete_item",
+        &json!({"id": id(&milk), "revision": 2, "idempotency_key": "denied"}),
+    );
+    assert_eq!(unasked.tool_problem()["type"], UNASKED, "{}", unasked.text);
     f.stop().await;
 }
 
@@ -497,7 +500,8 @@ async fn delete_empty_list_parity() {
     let party = list(&f, &user, "Party");
     assert_eq!(trip["deletable"], true);
     for row in rows(&f, &user, LISTS).as_array().unwrap() {
-        assert_eq!(row["deletable"], row["legacy"].is_null(), "{row}");
+        let named = row["legacy"].is_null() && row["kind"] == "shared";
+        assert_eq!(row["deletable"], named, "{row}");
     }
     let gone = f.rest(&user, "DELETE", &delete_path(&trip), None);
     assert_eq!(gone.status, 200, "{}", gone.text);
@@ -588,13 +592,13 @@ async fn delete_list_refusals() {
     assert!(remove().idempotency_replayed());
     demote(&f).await;
     let denied = remove();
-    assert_eq!(denied.status, 403, "{}", denied.text);
+    assert_eq!(denied.status, 404, "{}", denied.text);
     let denied = f.mcp_call(
         &agent,
         "tasks_delete_list",
         &json!({"id": id(&trip), "revision": 0, "idempotency_key": "guest"}),
     );
-    assert_eq!(denied.tool_problem()["status"], 403, "{}", denied.text);
+    assert_eq!(denied.tool_problem()["type"], UNASKED, "{}", denied.text);
     f.stop().await;
 }
 
@@ -673,7 +677,7 @@ async fn purge_removes_expired_deletions() {
     assert_eq!(due.rows_affected(), 1, "the daily purge is scheduled");
     let count = "SELECT (SELECT count(*) FROM m_tasks.shopping_items)
         + (SELECT count(*) FROM m_tasks.chores)
-        + (SELECT count(*) FROM m_tasks.lists WHERE legacy IS NULL)";
+        + (SELECT count(*) FROM m_tasks.lists WHERE legacy IS NULL AND account_id IS NULL)";
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let left: i64 = sqlx::query_scalar(count).fetch_one(&admin).await.unwrap();

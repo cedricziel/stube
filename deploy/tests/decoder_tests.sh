@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The decoder tests that need Linux, the real media programs and the sandbox launcher
 # (the ignored `derive_worker` tests of stube-photos and the `real_` tests of stube-files'
-# `pdf_text` and `scan_text`), run as the server image runs them: a container of the image's base with the
-# packages of deploy/image/runtime-packages.txt, user 10001, the launcher with its weak mode off.
+# `pdf_text` and `scan_text`, and of stube's `files_document_text` and `files_office_search`),
+# run as the server image runs them: a container of the image's base with the packages of
+# deploy/image/runtime-packages.txt, user 10001, the launcher with its weak mode off.
 #
 # Usage: deploy/tests/decoder_tests.sh        (from anywhere; needs cargo and Docker)
 # Every container, network and image it creates carries the name stube-decoder-tests-<pid>
@@ -39,11 +40,13 @@ PY
   cp "$(cat "$OUT/$name.path")" "$OUT/$name"
 }
 
-cargo build --locked -p stube-photos-sandbox
-cp target/debug/stube-photos-sandbox "$OUT/stube-photos-sandbox"
+cargo build --locked -p stube-photos-sandbox -p stube-document-text
+cp target/debug/stube-photos-sandbox target/debug/stube-document-text "$OUT/"
 build_test photos -p stube-photos --lib
 build_test pdf_text -p stube-files --test pdf_text
 build_test scan_text -p stube-files --test scan_text
+build_test document_text -p stube --test files_document_text
+build_test office_search -p stube --test files_office_search
 build_test thumbnails -p stube-thumbnails --lib
 
 # The runtime base of server/Dockerfile (same digest), with the same package list.
@@ -101,4 +104,6 @@ preflight
 run photos --include-ignored derive_worker
 run pdf_text --ignored real_
 run scan_text --ignored real_
+run document_text --ignored real_
+run office_search --ignored real_
 run thumbnails --ignored real_

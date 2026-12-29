@@ -20,7 +20,8 @@
   }: {
     initial: Draft;
     weekly: boolean;
-    options: { value: string; label: string }[];
+    /** Who can do the task. Without them only the person whose list it is can. */
+    options: { value: string; label: string }[] | undefined;
     /** Why the typed values were not saved. */
     note: string;
     disabled: boolean;
@@ -36,7 +37,9 @@
   let assignee = $state(untrack(() => initial.assignee));
   let form: HTMLFormElement | undefined = $state();
   // Someone who left stays the value although the field shows no one.
-  const assigned = $derived(options.some((o) => o.value === assignee));
+  const assigned = $derived(
+    !options || options.some((o) => o.value === assignee),
+  );
   const incomplete = $derived(!name.trim() || (weekly && (!due || !assigned)));
   onMount(() => form?.querySelector("input")?.focus());
 </script>
@@ -62,12 +65,14 @@
         {disabled}
         bind:value={due}
       />
-      <Select
-        label="Assigned to"
-        {options}
-        {disabled}
-        bind:value={assignee}
-      />
+      {#if options}
+        <Select
+          label="Assigned to"
+          {options}
+          {disabled}
+          bind:value={assignee}
+        />
+      {/if}
     {/if}
   </div>
   <div class="actions">

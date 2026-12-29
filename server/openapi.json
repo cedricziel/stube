@@ -3330,6 +3330,126 @@
         ],
         "type": "object"
       },
+      "FilesDocumentBlock": {
+        "description": "One part of a document.",
+        "oneOf": [
+          {
+            "description": "A heading; level 1 is the highest.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "heading"
+                ],
+                "type": "string"
+              },
+              "level": {
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "level",
+              "text",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A paragraph.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "paragraph"
+                ],
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "An item of a list; level 1 is the outermost list.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "item"
+                ],
+                "type": "string"
+              },
+              "level": {
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "level",
+              "text",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A table, row by row.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "table"
+                ],
+                "type": "string"
+              },
+              "rows": {
+                "items": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "rows",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "FilesDocumentText": {
+        "description": "The text of a document. Pictures, page layout and list numbers are missing. A sheet of a\nworkbook is a heading with its name and a table; the title of a slide is a heading.",
+        "properties": {
+          "blocks": {
+            "description": "Its parts, in reading order.",
+            "items": {
+              "$ref": "#/components/schemas/FilesDocumentBlock"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "The document goes on after the last part.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "blocks",
+          "truncated"
+        ],
+        "type": "object"
+      },
       "FilesNode": {
         "properties": {
           "available": {
@@ -7356,6 +7476,10 @@
             "format": "uuid",
             "type": "string"
           },
+          "kind": {
+            "description": "shared: everyone in the household except guests reads and changes the list. private: only the caller does. Treat others as unknown.",
+            "type": "string"
+          },
           "legacy": {
             "type": [
               "string",
@@ -7367,6 +7491,11 @@
             "type": "string"
           },
           "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tasks": {
+            "description": "Number of tasks in the list, completed ones too.",
             "format": "int64",
             "type": "integer"
           }
@@ -10903,6 +11032,41 @@
           },
           "204": {
             "description": "Refused. The answer is empty, so the page that posted the form stays."
+          }
+        },
+        "security": [],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/files/{id}/text": {
+      "get": {
+        "operationId": "fileText",
+        "parameters": [
+          {
+            "description": "The file's UUID, not its full ID `stube:files:file:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilesDocumentText"
+                }
+              }
+            },
+            "description": "The text of the document"
+          },
+          "202": {
+            "description": "Another document is being read; ask again after `Retry-After`"
           },
           "401": {
             "content": {
@@ -10924,15 +11088,8 @@
             },
             "description": "Missing scope or permission"
           },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Invalid request"
+          "404": {
+            "description": "Not visible, or `urn:stube:problem:files:no-text`"
           },
           "429": {
             "content": {
@@ -10945,7 +11102,14 @@
             "description": "Rate limit exceeded"
           }
         },
-        "security": [],
+        "security": [
+          {
+            "oidc": [
+              "files:read"
+            ]
+          }
+        ],
+        "summary": "Read the text of an office document",
         "tags": [
           "files"
         ]
@@ -11453,46 +11617,6 @@
           },
           "204": {
             "description": "Refused. The answer is empty, so the page that posted the form stays."
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Missing or invalid credentials"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Missing scope or permission"
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Invalid request"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Rate limit exceeded"
           }
         },
         "security": [],
@@ -18549,7 +18673,7 @@
                 }
               }
             },
-            "description": "Shared task lists"
+            "description": "The task lists that the caller can use, the household's first"
           },
           "401": {
             "content": {

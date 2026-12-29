@@ -34,7 +34,7 @@ A picture that your browser cannot show is named and left out, and the other pag
 
 ## Find it again
 
-Type a word from the letter in Search. The server reads new letters in the background, usually within a few minutes. The file's **Details** say whether it was read. [Find a PDF by the words inside it](files-search.md#scanned-pdfs) says what is read and how to turn it off.
+Type a word from the letter in Search. The server reads new letters in the background, usually within a few minutes. The file's **Details** say whether it was read. [Find a document by the words inside it](files-search.md#scanned-pdfs) says what is read and how to turn it off.
 
 Clear print is read well, also from a photo with a shadow or taken at a slight angle. Handwriting, small or faint print and crumpled pages are read badly or not at all. The letter is always found by its name.
 

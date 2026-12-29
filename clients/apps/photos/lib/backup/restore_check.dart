@@ -500,12 +500,13 @@ final class _State {
   bool unanswered;
   final Set<String> heldUpBy;
 
+  // An item whose parts ended differently is counted once, as the worst of them.
   RestoreStatus get status => RestoreStatus(
     pending: pending.isNotEmpty,
     restored: pending.isNotEmpty || seen.isNotEmpty,
-    resent: resent.length,
+    resent: resent.difference(notCovered).difference(notOnPhone).length,
     notOnPhone: notOnPhone.length,
-    notCovered: notCovered.length,
+    notCovered: notCovered.difference(notOnPhone).length,
     report: report,
     unanswered: unanswered,
     heldUpBy: {...heldUpBy},

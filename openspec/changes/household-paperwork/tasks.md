@@ -41,6 +41,7 @@ About 350 lines. Requires: household-paperwork group 2 ("Say who sent it, when a
 
 About 350 lines. Requires: files-open-known-types group 5 ("The text of letters through REST and MCP"). A member finds a contract or a table that was written in an office program.
 
-- [ ] 5.1 The job reads them with the reader that exists; prove with `tests/content_text.rs` `an_office_document_gives_its_words`, `a_protected_or_broken_one_keeps_its_name`, `a_zip_bomb_stops_at_the_limit`, `a_better_reader_reads_office_documents_again_and_no_pdf` and `nothing_of_the_document_reaches_the_log`.
-- [ ] 5.2 Only the right people find it; prove through the real server with a new `server/crates/stube/tests/files_office_search.rs`: `the_owner_and_a_sharee_find_it_and_a_third_member_does_not`, `rest_and_mcp_find_the_same_document` and `an_edit_replaces_the_words`.
-- [ ] 5.3 Tick task 3.1 of `files-search-pdf-text`, and say in the search guide which types are read. Record the outcome of the whole change on the web and in Hub in #1831.
+- [x] 5.1 The job reads them with the reader that exists; prove with `stube-files/tests/pdf_text.rs` `an_office_document_gives_its_words`, `a_protected_or_broken_one_keeps_its_name`, `a_zip_bomb_stops_at_the_limit`, `a_better_reader_reads_office_documents_again_and_no_pdf` and `nothing_of_the_document_reaches_the_log`. DOCX and ODT first; `files-open-known-types` task 7.1 adds spreadsheets and presentations to the same lists.
+- [x] 5.2 Only the right people find it; prove through the real server with a new `server/crates/stube/tests/files_office_search.rs`: `the_owner_and_a_sharee_find_it_and_a_third_member_does_not`, `another_households_copy_of_the_same_letter_is_not_found`, `rest_and_mcp_find_the_same_document`, `an_edit_replaces_the_words` and `a_letter_that_cannot_be_read_does_not_hold_up_the_others`.
+- [x] 5.3 Tick task 3.1 of `files-search-pdf-text`, and say in the search guide which types are read.
+- [ ] 5.4 Record the outcome of the whole change on the web and in Hub in #1831.

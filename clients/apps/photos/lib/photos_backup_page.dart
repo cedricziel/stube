@@ -516,6 +516,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         ledger: ledger,
         deviceId: deviceId,
         now: widget.now,
+        includeVideos: backup?.includesVideos,
         sentConfirming: backup == null
             ? null
             : () => backup.sentConfirming(ledger, deviceId),

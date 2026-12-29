@@ -220,6 +220,16 @@ async fn session_returns_csrf_token() {
     assert_eq!(session["account_id"], account.to_string());
     assert_eq!(session["household_id"], household.to_string());
     assert_eq!(session["display_name"], "Alice");
+    assert_eq!(session["language"], serde_json::Value::Null);
+    let mut tx = h.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.accounts SET language = 'de-x-formal' WHERE id = $1")
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let chosen = h.get(&mut browser, "/bff/session").await.json();
+    assert_eq!(chosen["language"], "de-x-formal");
     // base64url of an HMAC-SHA256.
     let csrf = session["csrf_token"].as_str().unwrap();
     assert_eq!(csrf.len(), 43);

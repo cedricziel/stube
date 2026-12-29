@@ -18,6 +18,7 @@ export const me = {
   email: "ada@example.test",
   email_verified: true,
   instance_admin: false,
+  language: null,
 };
 
 /** Mounts Settings into a fresh element attached to the document. */

@@ -36,6 +36,7 @@ class StubeItemMenu extends StatefulWidget {
     required this.actions,
     required this.child,
     this.hold = false,
+    this.controls = false,
     super.key,
   });
 
@@ -48,6 +49,10 @@ class StubeItemMenu extends StatefulWidget {
   /// Whether press and hold opens the menu, and a screen reader hears each action on the item.
   /// Leave it out where press and hold selects.
   final bool hold;
+
+  /// Whether the item holds buttons of its own. A screen reader then finds each of them, not one
+  /// item with a single tap.
+  final bool controls;
 
   /// The item.
   final Widget child;
@@ -135,15 +140,15 @@ class _StubeItemMenuState extends State<StubeItemMenu> {
       ),
     );
     if (!hold) return item;
-    return MergeSemantics(
-      child: Semantics(
-        customSemanticsActions: {
-          for (final action in widget.actions())
-            CustomSemanticsAction(label: action.label): action.onSelected,
-        },
-        child: item,
-      ),
+    final named = Semantics(
+      container: widget.controls,
+      customSemanticsActions: {
+        for (final action in widget.actions())
+          CustomSemanticsAction(label: action.label): action.onSelected,
+      },
+      child: item,
     );
+    return widget.controls ? named : MergeSemantics(child: named);
   }
 }
 

@@ -312,13 +312,13 @@ async fn read_one(
     let source = format!("{directory}/source.pdf");
     let output = format!("{directory}/output");
     let outcome = match pdf_text::copy_pdf(scratch, &source, &output, blob.body).await {
-        Copied::Ready(input, work) => {
+        Copied::Ready(_, input, work) => {
             read_pages(reader, gate, &input, &work, cancelled, budget).await
         }
         // The PDF reader saw a PDF of a readable size in this very content.
-        Copied::NotPdf | Copied::TooBig => Outcome::Words(Status::Failed, String::new()),
+        Copied::NotPdf | Copied::TooBig(_) => Outcome::Words(Status::Failed, String::new()),
         // The first version of the PDF reader recorded some encrypted files as scans.
-        Copied::Encrypted => Outcome::Words(Status::Protected, String::new()),
+        Copied::Encrypted(_) => Outcome::Words(Status::Protected, String::new()),
         Copied::Later => Outcome::Later,
         Copied::Busy => Outcome::Busy,
     };

@@ -172,6 +172,8 @@ For one shared collection and a private one for each member, use `stube_sdk::col
 (module contract 1.27), as Calendar does. Never copy it: it decides who reads private data. Give
 it your module, object type and table with `Collections::new`, and register its `authz_type` and
 `contribute`. Its documentation names the columns that the table needs and the capabilities.
+A module whose household part is many objects, as the lists of Tasks are, adds `private_only()`
+(module contract 1.32) and gives a view of its private rows as the table.
 A collection decides who reads its items, and items get
 no tuples. `Collections::open` returns the ones the caller may use, and makes what is missing
 for every member at once: one for the caller alone would tell the readers of the audit who
@@ -259,6 +261,17 @@ Pass the global file ID to `files_read` with Files read access. Encode
 the BLAKE3 hash from `files_list`. The 1 MiB limit applies before encoding.
 Use `resources/read` with the same URI through 4 MiB. Larger downloads use the authorized REST content path in the 413 problem.
 Leave encrypted bytes intact and keep the key on the member's device.
+
+The original of an office document (DOCX, XLSX, PPTX, ODT, ODS, ODP) is a ZIP file. `files_read_text` and
+GET `/files/{id}/text` give its headings, paragraphs, lists and tables; a sheet is a heading with
+its name and a table. A
+`{"waiting": true}` answer (`202` over REST) means another document is
+being read. Ask again after `Retry-After`; an MCP client, which gets no
+interval, waits a few seconds. Only `stube-document-text` parses such
+files, in the sandbox launcher; extend it instead of parsing in the server.
+The job `files.pdf-text` runs it too, so search finds a document by its words.
+A new type goes into `TYPES` and `EXTENSIONS` of `document_text.rs`; raise
+`OFFICE_VERSION` in `content_text.rs` when stored words must be read again.
 
 ### MCP resource reads
 

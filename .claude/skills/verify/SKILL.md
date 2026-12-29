@@ -415,6 +415,10 @@ grep -qi '^content-type: application/problem+json' "$work/h"
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
   "http://127.0.0.1:$port/api/files/v1/files/0190aa00-0000-7000-8000-000000000001/thumbnail" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# So does a document's text, before the reader starts.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
+  "http://127.0.0.1:$port/api/files/v1/files/0190aa00-0000-7000-8000-000000000001/text" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 # Pairing lists and transfer checks both require authentication.
 for suffix in "" "/0190aa00-0000-7000-8000-000000000002"; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
@@ -551,6 +555,16 @@ server="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube"
 
 A `STUBE_MODULES__*` variable reaches the server, for a host without `vips` or the photo sandbox.
 
+## Verify the text of a letter
+
+These tests upload a letter to a whole server, read it through REST and MCP and find it by its words, with the real reader in the real launcher. They need Linux with Landlock and a test database as above. CI runs them with the decoder tests.
+
+```bash
+cargo build -p stube-photos-sandbox -p stube-document-text
+STUBE_PHOTOS_SANDBOX="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube-photos-sandbox" \
+  cargo test -p stube --test files_document_text --test files_office_search -- --ignored real_
+```
+
 ## Verify a lost refresh reply
 
 This test puts a link that loses the reply between `TokenManager` and a real server, and checks that the person stays signed in. CI skips it, like the one above.
@@ -574,3 +588,12 @@ STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
 ## Keep this current
 
 When a change adds an endpoint, a module, a storage backend or the MCP endpoint, add a check for it here. Every backing service gets a throwaway instance (or a database and role created for this run) on a free port, with a temporary data directory; never point at an existing database. To investigate a failure, run the script with `set -x` and keep `$work/server.log` by removing `rm -rf "$work"` from `cleanup`.
+
+## Language choice
+
+Chooses a language in web Settings on a live server and checks that the page loads again with it. Run `make web` and `cargo build -p stube` first. `LANGUAGE_SHOTS=<folder>` saves the screen.
+
+```bash
+STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
+  pnpm exec vitest run --project module-host-page-e2e language-live
+```

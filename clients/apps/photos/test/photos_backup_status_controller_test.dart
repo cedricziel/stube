@@ -401,7 +401,7 @@ void main() {
         final device = await ledger.devices();
         expect(before['A']!.status, 'failed');
 
-        expect(await ledger.retryFailed('dev-1'), 1);
+        expect(await ledger.retryFailed('dev-1', includeVideos: true), 1);
 
         final after = {for (final r in await rows()) r.localId: r};
         expect(after['A']!.status, 'pending');
@@ -437,7 +437,7 @@ void main() {
       await fail('Z', device: 'dev-2');
       final other = await rows(device: 'dev-2');
 
-      expect(await ledger.retryFailed('dev-1'), 1);
+      expect(await ledger.retryFailed('dev-1', includeVideos: true), 1);
 
       expect(await rows(device: 'dev-2'), other);
       expect((await rows(device: 'dev-2')).single.status, 'failed');
@@ -446,10 +446,10 @@ void main() {
     test('a repeated retry moves nothing', () async {
       await scan(['A', 'B']);
       await fail('A');
-      expect(await ledger.retryFailed('dev-1'), 1);
+      expect(await ledger.retryFailed('dev-1', includeVideos: true), 1);
       final settled = await rows();
 
-      expect(await ledger.retryFailed('dev-1'), 0);
+      expect(await ledger.retryFailed('dev-1', includeVideos: true), 0);
 
       expect(await rows(), settled);
     });
@@ -466,7 +466,7 @@ void main() {
         final edited = await rows();
         expect(edited.single.status, 'pending');
 
-        expect(await ledger.retryFailed('dev-1'), 0);
+        expect(await ledger.retryFailed('dev-1', includeVideos: true), 0);
 
         expect(await rows(), edited);
       },
@@ -478,7 +478,7 @@ void main() {
       final before = await rows();
 
       await expectLater(
-        ledger.retryFailed('nope'),
+        ledger.retryFailed('nope', includeVideos: true),
         throwsA(isA<LedgerUnknownDevice>()),
       );
 
@@ -497,7 +497,7 @@ void main() {
       final before = await rows();
 
       await expectLater(
-        ledger.retryFailed('dev-1'),
+        ledger.retryFailed('dev-1', includeVideos: true),
         throwsA(isA<LedgerWriteFailed>()),
       );
 

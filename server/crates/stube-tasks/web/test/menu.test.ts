@@ -15,7 +15,7 @@ afterEach(async () => {
   await page.viewport(360, 740);
 });
 
-async function start() {
+async function start(more: object[] = []) {
   const items = [{ id: "milk", label: "Milk", checked: false, revision: 1 }];
   const chores = [
     { id: "bins", title: "Bins", due_on: "2027-01-05", assignee: null, revision: 1 },
@@ -23,6 +23,7 @@ async function start() {
   const lists = [
     { id: "s", name: "Shopping", legacy: "shopping", revision: 1, deletable: false },
     { id: "trip", name: "Trip", legacy: null, revision: 1, deletable: true },
+    ...more,
   ];
   const writes: string[] = [];
   const ctx = createTestContext({
@@ -151,4 +152,22 @@ test("edits and deletes another list than the open one", async () => {
   await choose("Delete list");
   await view.findByText("Deleted the list “Trip”.");
   expect(writes).toEqual(["DELETE /lists/trip?revision=1"]);
+});
+
+test("the private list only offers to open it", async () => {
+  const { ctx, view } = await start([
+    { id: "own", name: "Private", legacy: null, revision: 0, deletable: false, kind: "private" },
+  ]);
+  const own = () => view.getByRole("button", { name: "Private" });
+  await rightClick(own());
+  expect(offered()).toEqual(["Open Enter"]);
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  await waitFor(() => {
+    expect(ctx.route.path).toBe("/lists/stube:tasks:list:own");
+  });
+  await view.findByText("Only you can see and edit the tasks in this list.");
+  await rightClick(own());
+  expect(menu()).toBeNull();
+  await rightClick(view.getByRole("heading", { name: "Private" }));
+  expect(menu()).toBeNull();
 });

@@ -223,9 +223,9 @@
 >
   <p>
     Unless you join again, your private calendar, calendars that only you can
-    see and your private contacts are deleted after 30 days. Nobody can read
-    them until then. Calendars that you share stay for the people who can see
-    them.
+    see, your private contacts and your private task list are deleted after 30
+    days. Nobody can read them until then. Calendars that you share stay for the
+    people who can see them.
   </p>
   {#if refusal}
     <p class="error" role="alert">{refusal}</p>
