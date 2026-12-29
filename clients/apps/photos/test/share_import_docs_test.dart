@@ -113,10 +113,13 @@ void main() {
     expect(section, isNot(contains('- [x]')));
   });
 
-  test('ui_skill_names_the_native_sheet_as_the_one_exception', () {
+  test('ui_skill_explains_the_native_share_sheet_exception', () {
     final skill = File('$root/.claude/skills/stube-ui/SKILL.md')
         .readAsStringSync();
-    expect(skill, contains('iPhone Share extension sheet'));
-    expect(skill, contains('native SwiftUI exception'));
+    final sheet = skill
+        .split('\n')
+        .singleWhere((line) => line.contains('iPhone Share extension sheet'));
+    expect(sheet, contains('native SwiftUI exception'));
+    expect(sheet, contains('memory'));
   });
 }

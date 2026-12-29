@@ -147,7 +147,7 @@ Staging always happens on local disk, for two reasons:
 - The draft allows appends of any size, while S3 multipart requires parts of at least 5 MiB.
 - Re-hashing after a restart needs random access to the staged bytes.
 
-To publish, the staged file is copied to the backend through `object_store`: one `put` up to 8 MiB, `put_multipart` in 8 MiB parts above that. The staging file stays until the finish step commits, so a crash during publish can resume from it. (A `rename` on the local backend would save the copy but lose that file; it is left for later.)
+To publish, the staged file is copied to the backend through `object_store`: one `put` up to 8 MiB, `put_multipart` in 8 MiB parts above that. The staging file stays until the finish step commits, so a crash during publish can resume from it. A local store syncs the published file and its folders before the publish returns: the finish step then deletes the staging file, which was the only synced copy. (A `rename` on the local backend would save the copy but lose that file; it is left for later.)
 
 `[blobs]` is registered by this crate (R45), and unknown keys fail startup:
 

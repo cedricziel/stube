@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
-import 'package:flutter/services.dart' show MethodChannel;
+import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/desktop_folder.dart' show DesktopFolder;
@@ -22,6 +22,7 @@ import 'package:stube_module/stube_module.dart'
         ObjectRef,
         SaveDialog,
         UploadsHandoff,
+        sessionApiClient,
         sessionObjectResolver;
 import 'package:stube_photos/stube_photos.dart'
     show NewestNewAlbum, PhotosNewAlbums;
@@ -53,6 +54,7 @@ import '../sharing/shared_files.dart';
 import '../sharing/shared_uploads_host.dart';
 import '../signed_in_page.dart';
 import '../universal_link.dart';
+import '../watch_shopping.dart';
 import '../web_session_cleanup.dart';
 import 'hosted_module_page.dart';
 import 'native_module_mount.dart';
@@ -272,6 +274,44 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   final _mountChanges = ValueNotifier<int>(0);
 
   static const _network = MethodChannel('dev.stube.general/reconnect');
+  final _ios = defaultTargetPlatform == TargetPlatform.iOS;
+  WatchShopping? _shopping;
+
+  Future<Map<String, Object>> _watchRequest(MethodCall call) async {
+    final session = widget.session;
+    final home = session.tokens.household;
+    if (_ended) return {'status': 'signedOut'};
+    if (home == null || !_isCurrentHousehold(home) || _modules.value == null) {
+      return {'status': 'reset'};
+    }
+    if (!_hostsTasks) return {'status': 'denied'};
+    if (call.method != 'shopping' || call.arguments is! Map<Object?, Object?>) {
+      return {'status': 'unavailable'};
+    }
+    if (_shopping?.household != home) _forgetWatch();
+    late final WatchShopping reader;
+    reader = _shopping ??= WatchShopping(
+      sessionApiClient(
+        session,
+        httpClient: widget.httpClient,
+        isCurrent: () =>
+            identical(_shopping, reader) &&
+            identical(session, widget.session) &&
+            _isCurrentHousehold(home),
+        onAuthenticationFailure: _endSession,
+      ),
+      home,
+    );
+    return reader.read(call.arguments as Map<Object?, Object?>);
+  }
+
+  void _forgetWatch() {
+    if (_shopping == null) return;
+    _shopping!.end();
+    _shopping = null;
+    unawaited(watchChannel.invokeMethod<void>('invalidate'));
+  }
+
   final _mac = defaultTargetPlatform == TargetPlatform.macOS;
   MacReconnect? _reconnect;
   bool _ended = false;
@@ -334,6 +374,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   void didUpdateWidget(ModuleShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(widget.session, oldWidget.session)) {
+      _forgetWatch();
       _copyLifetime?.stop();
       _stopChecks();
       _ended = false;
@@ -345,6 +386,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (_ios) watchChannel.setMethodCallHandler(_watchRequest);
     if (_mac) {
       _network.setMethodCallHandler((call) async {
         if (call.method != 'online') return;
@@ -521,6 +563,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   void dispose() {
     _copyLifetime?.stop();
     _stopChecks();
+    if (_ios) {
+      watchSignedOut();
+    }
     if (_mac) _network.setMethodCallHandler(null);
     WidgetsBinding.instance.removeObserver(this);
     widget.incomingLinks?.removeListener(_linksChanged);
@@ -734,6 +779,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     bool notify = true,
     bool disposing = false,
   }) {
+    if (ids == null || !_hostsTasks) _forgetWatch();
     // The messenger outlives each page. A file name must not follow the
     // person into another household or onto the sign-in screen.
     if (!disposing && (ids == null || ids.isNotEmpty)) {

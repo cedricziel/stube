@@ -1,0 +1,100 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/stube_module.dart' show StubeClient;
+
+/// The paired iOS bridge is absent on older Hub installations.
+const watchChannel = OptionalMethodChannel('dev.stube.general/watch');
+
+/// Answer even if the phone started without a restored session.
+void watchSignedOut() {
+  watchChannel.setMethodCallHandler((_) async => {'status': 'signedOut'});
+}
+
+/// Reads only shared shopping data for one lifetime of a Hub household.
+final class WatchShopping {
+  /// [api] must stop supplying credentials when the household stops being current.
+  WatchShopping(this.api, this.household);
+
+  /// Hub's session-bound client.
+  final StubeClient api;
+
+  /// Expected household ID in the server manifest.
+  final String household;
+
+  final _context = _generation();
+  static String _generation() {
+    final random = Random.secure();
+    return List.generate(4, (_) => random.nextInt(1 << 32)).join('-');
+  }
+
+  bool _ended = false;
+  int _request = 0;
+
+  /// Also invalidates any outstanding replies, even if the same household returns.
+  void end() => _ended = true;
+
+  /// The context is an opaque generation identifier, never a server credential.
+  Future<Map<String, Object>> read(Map<Object?, Object?> args) async {
+    if (_ended || (args.isNotEmpty && args['context'] != _context)) {
+      return {'status': 'reset'};
+    }
+    final request = ++_request;
+    bool stale() => _ended || request != _request;
+    try {
+      final manifest = await api.get<Map<String, dynamic>>(
+        '/api/v1/ui/manifest',
+        decode: (value) => value! as Map<String, dynamic>,
+      );
+      final home = manifest['household'] as Map<String, dynamic>;
+      if (stale() || home['id'] != household) return {'status': 'reset'};
+      final tasks = TasksApi(api);
+      final lists = await tasks
+          .listTaskListsAll()
+          .where((row) => row.kind == 'shared')
+          .toList();
+      if (stale()) return {'status': 'reset'};
+      final selected =
+          args['list'] as String? ??
+          lists.where((row) => row.legacy == 'shopping').firstOrNull?.id ??
+          lists.firstOrNull?.id;
+      if (selected != null && !lists.any((row) => row.id == selected)) {
+        return {'status': 'denied'};
+      }
+      final items = selected == null
+          ? <ShoppingItem>[]
+          : await tasks.listShoppingAll(listId: selected).toList();
+      if (stale()) return {'status': 'reset'};
+      return {
+        'status': 'ok',
+        'context': _context,
+        'household': home['name'] as String,
+        'lists': [
+          for (final row in lists) {'id': row.id, 'name': row.name},
+        ],
+        'selected': ?selected,
+        'items': [for (final item in items) item.toJson()],
+      };
+    } on StubeProblem catch (e) {
+      if (stale()) return {'status': 'reset'};
+      return {
+        'status': switch (e.status) {
+          401 => 'signedOut',
+          403 || 404 => 'denied',
+          410 => 'reset',
+          _ => 'unavailable',
+        },
+      };
+    } on Object catch (e) {
+      if (stale()) return {'status': 'reset'};
+      return {
+        'status': e is http.ClientException || e is TimeoutException
+            ? 'offline'
+            : 'unavailable',
+      };
+    }
+  }
+}
