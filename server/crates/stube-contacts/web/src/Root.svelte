@@ -15,16 +15,16 @@
     type Point,
   } from "@stube/ui";
   import {
-    base,
     books,
+    clientOf,
     denied,
     isId,
     names,
     photoOf,
     problemOf,
     read,
-    request,
     signedOut,
+    within,
     type Book,
     type Card,
     type Outcome,
@@ -122,17 +122,18 @@
 
   async function page(q: string, after: string | null) {
     const [only, ...others] = visible ?? [];
-    const query = new URLSearchParams({
-      book: only && !others.length ? only.id : "all",
-      limit: String(PAGE),
-      ...(q ? { q } : {}),
-      ...(after ? { cursor: after } : {}),
+    const { data } = await clientOf(ctx).GET("/api/contacts/v1/cards", {
+      params: {
+        query: {
+          book: only && !others.length ? only.id : "all",
+          limit: PAGE,
+          ...(q ? { q } : {}),
+          ...(after ? { cursor: after } : {}),
+        },
+      },
+      signal: within(ctx),
     });
-    const answer = await request(ctx, base + "?" + query.toString());
-    return (await answer.json()) as {
-      items: Row[];
-      next_cursor: string | null;
-    };
+    return data;
   }
 
   /** Reads the list as far as it was read. What is shown stays until the answer. */
@@ -309,7 +310,11 @@
     };
     const to = places?.find(({ id }) => id !== contact.book);
     return [
-      { id: "edit", label: "Edit", onselect: on((card) => void openForm(card)) },
+      {
+        id: "edit",
+        label: "Edit",
+        onselect: on((card) => void openForm(card)),
+      },
       ...(to
         ? [
             {
@@ -444,7 +449,8 @@
       notice = "This contact or its new address book is not there any more.";
       return;
     }
-    const moved = (await outcome.answer.json()) as Ref;
+    const { moved } = outcome;
+    if (!moved) return;
     // What a person just put somewhere is never hidden from them.
     hidden = [];
     if (here) {
@@ -520,11 +526,7 @@
     if (!document.hidden && !form) void refresh();
   }}
 />
-<section
-  bind:this={root}
-  bind:clientWidth={width}
-  aria-label="Contacts"
->
+<section bind:this={root} bind:clientWidth={width} aria-label="Contacts">
   {#if problem}
     <ProblemView {problem} onretry={() => void refresh()} />
   {:else}
@@ -624,9 +626,7 @@
             }}
           />
           <p class="hint" role="status">
-            {shown
-              ? `${String(rows.length)}${cursor ? "+" : ""} found`
-              : seen}
+            {shown ? `${String(rows.length)}${cursor ? "+" : ""} found` : seen}
           </p>
         {:else if !visible?.length}
           <EmptyState icon="contacts" title="No address book is chosen" />

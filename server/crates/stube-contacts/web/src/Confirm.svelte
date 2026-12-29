@@ -2,14 +2,12 @@
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button, Dialog } from "@stube/ui";
   import { untrack } from "svelte";
-  import { request, signedOut, type Card, type Outcome } from "./api.ts";
+  import { signedOut, type Card, type Once, type Outcome, type Schemas } from "./api.ts";
 
   let {
     ctx,
     card,
-    path,
-    method,
-    body,
+    request,
     title,
     description,
     action,
@@ -22,9 +20,8 @@
     ctx: ModuleContext;
     /** The contact in the revision that the person has seen. */
     card: Card;
-    path: string;
-    method: "DELETE" | "POST";
-    body?: object;
+    /** Does it, with the same headers each time. */
+    request: (header: Once) => Promise<Schemas["ContactMoved"] | undefined>;
     title: string;
     description: string;
     /** The words of the button that does it. */
@@ -40,14 +37,9 @@
   } = $props();
   let failed = $state<string>();
   // One key for every attempt, so that a retry after a lost answer does it once.
-  const init = untrack(() => ({
-    method,
-    headers: {
-      "If-Match": JSON.stringify(card.revision),
-      "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
-      ...(body ? { "Content-Type": "application/json" } : {}),
-    },
-    ...(body ? { body: JSON.stringify(body) } : {}),
+  const header = untrack(() => ({
+    "If-Match": JSON.stringify(card.revision),
+    "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
   }));
 
   async function send() {
@@ -55,7 +47,8 @@
     busy = true;
     failed = undefined;
     try {
-      done({ result: "done", answer: await request(ctx, path, init) });
+      const moved = await request(header);
+      done({ result: "done", ...(moved && { moved }) });
     } catch (error) {
       if (ctx.signal.aborted) return;
       const problem = error instanceof ProblemError ? error : undefined;
