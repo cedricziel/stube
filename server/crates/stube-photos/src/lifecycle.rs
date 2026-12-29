@@ -1,5 +1,5 @@
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use serde_json::json;
@@ -17,6 +17,7 @@ mod tests {
 
     use crate::http::tests::asset;
     use crate::ingest::tests::{EventRecorder, JobsRecorder, deliver, file_event, handler};
+    use crate::intelligence::Hook;
     use crate::test_support::{
         NoContent, ReferenceSet, begin, engine, household, member, migrated,
     };
@@ -55,6 +56,14 @@ mod tests {
         events: Arc<EventRecorder>,
         blobs: Arc<ReferenceSet>,
     ) -> Arc<dyn stube_sdk::events::EventHandler> {
+        handler_with_hook(events, blobs, None)
+    }
+
+    fn handler_with_hook(
+        events: Arc<EventRecorder>,
+        blobs: Arc<ReferenceSet>,
+        hook: Hook,
+    ) -> Arc<dyn stube_sdk::events::EventHandler> {
         let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
             Capability::Events,
             Capability::Authz,
@@ -78,7 +87,21 @@ mod tests {
             .cursors(Arc::new(stube_testkit::fakes::NoCursors))
             .build()
             .unwrap();
-        crate::ingest::tests::handler_from_context(ctx)
+        crate::ingest::tests::handler_with_hook(ctx, hook)
+    }
+
+    /// Adds a photo and deletes its file for good, with `hook`; returns the photo's asset.
+    pub(crate) async fn delete_with_hook(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+        hook: Hook,
+    ) -> Uuid {
+        let handler = handler_with_hook(Arc::default(), Arc::default(), hook);
+        let file = seed_asset(db, home, handler.as_ref()).await;
+        let asset = asset_id(db, home, &file).await;
+        let deleted = file_event(home, &file, "image/jpeg", "managed", FILE_DELETED);
+        deliver(db, handler.as_ref(), &deleted).await;
+        asset
     }
 
     async fn seed_asset(

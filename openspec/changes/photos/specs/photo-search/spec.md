@@ -70,8 +70,18 @@ The photos crate SHALL define `PhotoIntelligence`, the only coupling to photo-in
 
 #### Scenario: Preview triggers analysis
 
-- **WHEN** an asset's preview is stored in a household with `semantic_search` on and `face_recognition` off
-- **THEN** the implementation's `preview_ready` is called with `embedding` wanted and `faces` not wanted, in the same transaction
+- **WHEN** an asset's preview is stored in a household with `face_recognition` off
+- **THEN** the implementation's `preview_ready` is called with `faces` not wanted, in the same transaction
+
+#### Scenario: Hook failure
+
+- **WHEN** the implementation's `preview_ready` fails
+- **THEN** the asset does not become ready and the job is tried again
+
+#### Scenario: Preview of another household
+
+- **WHEN** photo-intelligence asks `PhotosStore` in one household for the preview of an asset of another household, or of an asset in the trash
+- **THEN** the answer is `not-found`
 
 #### Scenario: Extras reach search
 

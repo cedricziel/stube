@@ -16,6 +16,7 @@ use stube_sdk::{BoxFuture, Contributions, GlobalId, HouseholdTx, ModuleCtx, Prob
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
+use crate::intelligence::{Hook, PhotoIntelligence};
 use crate::sidecar;
 
 const FILE_SUBSCRIBER: &str = "photos.files";
@@ -44,11 +45,15 @@ const FOLDER_TRASHED: &str = "dev.stube.files.folder.trashed";
 const FOLDER_RESTORED: &str = "dev.stube.files.folder.restored";
 
 /// Contributes the Files event subscriber and the asset creation event type.
-pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
+pub(crate) fn contribute(
+    contributions: &mut Contributions,
+    context: Arc<OnceLock<ModuleCtx>>,
+    hook: &Hook,
+) {
     contributions.add(EventType::new(ASSET_CREATED));
     contributions.add(EventType::new(ASSET_UPDATED));
     contributions.add(EventType::new(ASSET_DELETED));
-    contributions.add(file_subscriber(Arc::clone(&context)));
+    contributions.add(file_subscriber(Arc::clone(&context), hook.clone()));
     contributions.add(extraction_recovery_subscriber(Arc::clone(&context)));
     contributions.add(pairing_recovery_subscriber(Arc::clone(&context)));
     contributions.add(identify_recovery_subscriber(Arc::clone(&context)));
@@ -58,21 +63,21 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
     contributions.add(space_hydration_subscriber(Arc::clone(&context)));
     contributions.add(home_space_subscriber(Arc::clone(&context)));
     contributions.add(space_hydration_restore_subscriber(Arc::clone(&context)));
-    contributions.add(live_file_subscriber(context));
+    contributions.add(live_file_subscriber(context, hook.clone()));
 }
 
-fn file_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
+fn file_subscriber(context: Arc<OnceLock<ModuleCtx>>, hook: Hook) -> EventSubscriber {
     EventSubscriber::new(
         FILE_SUBSCRIBER,
         ["dev.stube.files.file.snapshot"],
-        Arc::new(FilesEvents(context)),
+        Arc::new(FilesEvents(context, hook)),
     )
     .backfill()
 }
 
 /// Without `folder.deleted`: every file below a deleted folder has its own event, by ID,
 /// while a stored path may belong to another folder by then.
-fn live_file_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
+fn live_file_subscriber(context: Arc<OnceLock<ModuleCtx>>, hook: Hook) -> EventSubscriber {
     EventSubscriber::new(
         LIVE_FILE_SUBSCRIBER,
         [
@@ -87,7 +92,7 @@ fn live_file_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
             FOLDER_TRASHED,
             FOLDER_RESTORED,
         ],
-        Arc::new(FilesEvents(context)),
+        Arc::new(FilesEvents(context, hook)),
     )
 }
 
@@ -647,7 +652,7 @@ impl EventHandler for ExtractionRecovery {
 }
 
 #[derive(Debug)]
-struct FilesEvents(Arc<OnceLock<ModuleCtx>>);
+struct FilesEvents(Arc<OnceLock<ModuleCtx>>, Hook);
 
 impl EventHandler for FilesEvents {
     fn handle<'a>(
@@ -680,7 +685,7 @@ impl EventHandler for FilesEvents {
             if event.type_ != "dev.stube.files.file.created"
                 && event.type_ != "dev.stube.files.file.snapshot"
             {
-                return handle_lifecycle(ctx, tx, &scope, event).await;
+                return handle_lifecycle(ctx, self.1.as_deref(), tx, &scope, event).await;
             }
             let ingested = insert_file(tx, &event.subject, event)
                 .await
@@ -888,6 +893,7 @@ async fn forget_folder_trash(tx: &mut HouseholdTx, event: &EventEnvelope) -> Res
 
 async fn handle_lifecycle(
     ctx: &ModuleCtx,
+    hook: Option<&dyn PhotoIntelligence>,
     tx: &mut HouseholdTx,
     scope: &stube_sdk::TxScope,
     event: &EventEnvelope,
@@ -918,7 +924,7 @@ async fn handle_lifecycle(
             }
             Ok(())
         }
-        FILE_DELETED => delete_file(ctx, tx, scope, event).await,
+        FILE_DELETED => delete_file(ctx, hook, tx, scope, event).await,
         FOLDER_UPDATED | FOLDER_MOVED => move_folder(tx, event).await,
         FOLDER_TRASHED | FOLDER_RESTORED => toggle_folder(ctx, tx, event).await,
         _ => Ok(()),
@@ -1281,6 +1287,7 @@ async fn move_folder(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), 
 
 async fn delete_file(
     ctx: &ModuleCtx,
+    hook: Option<&dyn PhotoIntelligence>,
     tx: &mut HouseholdTx,
     scope: &stube_sdk::TxScope,
     event: &EventEnvelope,
@@ -1339,6 +1346,11 @@ async fn delete_file(
         .release(tx, &owner, None)
         .await
         .map_err(|_| error_code("blob-release"))?;
+    if let Some(hook) = hook {
+        hook.asset_deleted(tx, asset)
+            .await
+            .map_err(|_| error_code("intelligence-hook"))?;
+    }
     let partners: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM m_photos.assets WHERE household_id = $1 AND (motion_of = $2 \
          OR id = (SELECT motion_of FROM m_photos.assets WHERE household_id = $1 AND id = $2))",
@@ -1717,6 +1729,7 @@ pub(crate) mod tests {
         identify_recovery_subscriber, pairing_recovery_subscriber,
         space_hydration_restore_subscriber, space_hydration_subscriber,
     };
+    use crate::intelligence::Hook;
     use crate::test_support::{NoContent, ReferenceSet, begin, begin_event, household, migrated};
 
     #[derive(Debug, Default)]
@@ -1961,7 +1974,32 @@ pub(crate) mod tests {
     pub(crate) fn handler_from_context(ctx: ModuleCtx) -> Arc<dyn super::EventHandler> {
         let context = Arc::new(OnceLock::new());
         context.set(ctx).unwrap();
-        file_subscriber(context).handler
+        file_subscriber(context, None).handler
+    }
+
+    /// The handler of live Files events as the module with `hook` contributes it.
+    pub(crate) fn handler_with_hook(ctx: ModuleCtx, hook: Hook) -> Arc<dyn super::EventHandler> {
+        let mut registry = stube_sdk::Registry::default();
+        for capability in crate::manifest::manifest().capabilities {
+            registry.provide(*capability);
+        }
+        let photos = crate::Photos(
+            Arc::new(OnceLock::from(ctx)),
+            crate::handoff::Store::default(),
+            hook,
+        );
+        registry.register(Box::new(photos)).unwrap();
+        let order = registry
+            .resolve(&stube_sdk::ModulesConfig::default())
+            .unwrap();
+        let validators = crate::test_support::unchecked_validators();
+        stube_sdk::contributions::collect(&order, &validators)
+            .unwrap()
+            .contributions
+            .get::<super::EventSubscriber>()
+            .find(|(_, subscriber)| subscriber.name == super::LIVE_FILE_SUBSCRIBER)
+            .map(|(_, subscriber)| Arc::clone(&subscriber.handler))
+            .expect("Photos contributes its live file subscriber")
     }
 
     pub(crate) fn file_event(
@@ -4009,8 +4047,8 @@ pub(crate) mod tests {
     #[test]
     fn snapshot_backfill_is_separate_from_live_file_events() {
         let context = Arc::new(OnceLock::new());
-        let subscriber = file_subscriber(Arc::clone(&context));
-        let live_subscriber = super::live_file_subscriber(context);
+        let subscriber = file_subscriber(Arc::clone(&context), None);
+        let live_subscriber = super::live_file_subscriber(context, None);
 
         assert_eq!(subscriber.name, "photos.files");
         assert!(subscriber.backfill);

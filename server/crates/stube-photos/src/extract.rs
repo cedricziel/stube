@@ -67,12 +67,11 @@ impl JobPayload for ExtractPayload {
 
 pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
     contributions.add(
-        JobKind::new(EXTRACT_KIND, Arc::new(ExtractJob(context.clone())))
+        JobKind::new(EXTRACT_KIND, Arc::new(ExtractJob(context)))
             .queue("photos")
             .lease(Duration::from_secs(120))
             .max_attempts(8),
     );
-    crate::derive::contribute(contributions, context);
 }
 
 pub(crate) async fn enqueue_extract(
@@ -1258,6 +1257,13 @@ pub(crate) mod tests {
     }
 
     fn registered_derive_handler(ctx: ModuleCtx) -> Arc<dyn JobHandler> {
+        derive_handler_with(ctx, None)
+    }
+
+    pub(crate) fn derive_handler_with(
+        ctx: ModuleCtx,
+        hook: crate::intelligence::Hook,
+    ) -> Arc<dyn JobHandler> {
         let module_context = Arc::new(OnceLock::new());
         module_context.set(ctx).unwrap();
         let manifest = crate::manifest::manifest();
@@ -1269,6 +1275,7 @@ pub(crate) mod tests {
             .register(Box::new(crate::Photos(
                 module_context,
                 crate::handoff::Store::default(),
+                hook,
             )))
             .unwrap();
         let order = registry
@@ -1367,7 +1374,7 @@ pub(crate) mod tests {
     struct UnusedBlobs;
 
     #[derive(Debug, Default)]
-    struct MemoryBlobs(Mutex<HashMap<BlobHash, Bytes>>);
+    pub(crate) struct MemoryBlobs(Mutex<HashMap<BlobHash, Bytes>>);
 
     #[derive(Debug)]
     struct TestScratch(tempfile::TempDir);
@@ -1750,6 +1757,57 @@ pub(crate) mod tests {
         )
     }
 
+    /// Household settings as stored by an admin.
+    struct StoredSettings(serde_json::Value);
+
+    impl stube_sdk::settings::Settings for StoredSettings {
+        fn effective<'a>(
+            &'a self,
+            _: &'a TxScope,
+        ) -> BoxFuture<'a, Result<stube_sdk::settings::EffectiveSettings, Problem>> {
+            let schema = crate::settings::schema();
+            let compiled = stube_sdk::CompiledSettings::compile("photos", &schema).unwrap();
+            let household = compiled.household().effective(Some(&self.0));
+            Box::pin(async move {
+                Ok(stube_sdk::settings::EffectiveSettings {
+                    household,
+                    account: json!({}),
+                })
+            })
+        }
+    }
+
+    /// A context on a host with the household's stored `settings`, or with no settings
+    /// service.
+    pub(crate) fn intelligence_context(
+        db: &stube_db::Db,
+        content: Vec<u8>,
+        blobs: Arc<dyn Blobs>,
+        settings: Option<serde_json::Value>,
+    ) -> ModuleCtx {
+        let builder = context_builder(
+            crate::test_support::pairing_off(),
+            db,
+            Arc::new(FixtureContent {
+                bytes: content,
+                etag: "etag-v1".to_owned(),
+                media_type: "image/jpeg".to_owned(),
+                offline: false,
+                sidecars: vec![],
+            }),
+            Arc::new(stube_testkit::fakes::AllModulesOn),
+            Arc::default(),
+            Arc::default(),
+            blobs,
+        );
+        match settings {
+            Some(settings) => builder.settings(Arc::new(StoredSettings(settings))),
+            None => builder,
+        }
+        .build()
+        .unwrap()
+    }
+
     fn context_with_config(
         config: serde_json::Value,
         db: &stube_db::Db,
@@ -1759,6 +1817,25 @@ pub(crate) mod tests {
         events: Arc<EventRecorder>,
         blobs: Arc<dyn Blobs>,
     ) -> ModuleCtx {
+        let ctx = context_builder(config, db, content, modules, jobs, events, blobs)
+            .build()
+            .unwrap();
+        assert!(
+            ctx.scratch().is_ok(),
+            "Photos test manifest declares and registers scratch"
+        );
+        ctx
+    }
+
+    fn context_builder(
+        config: serde_json::Value,
+        db: &stube_db::Db,
+        content: Arc<dyn Content>,
+        modules: Arc<dyn stube_sdk::household_modules::HouseholdModules>,
+        jobs: Arc<JobsRecorder>,
+        events: Arc<EventRecorder>,
+        blobs: Arc<dyn Blobs>,
+    ) -> ModuleCtxBuilder {
         let manifest = Manifest::new("photos", "0.1.0").capabilities(&[
             Capability::Db,
             Capability::Blobs,
@@ -1771,7 +1848,7 @@ pub(crate) mod tests {
         let jobs_service: Arc<dyn Jobs> = jobs;
         let events_service: Arc<dyn Events> = events;
         let scratch_service: Arc<dyn Scratch> = Arc::new(TestScratch::new());
-        let ctx = ModuleCtxBuilder::new(&manifest, config, metrics)
+        ModuleCtxBuilder::new(&manifest, config, metrics)
             .tx_source(Arc::new(ModuleTxSource::new(db.clone(), "photos").unwrap()))
             .service(Capability::Blobs, blobs)
             .service(Capability::Jobs, jobs_service)
@@ -1782,13 +1859,6 @@ pub(crate) mod tests {
             .sealer(Arc::new(stube_testkit::fakes::NoSealer))
             .household_modules(modules)
             .cursors(Arc::new(stube_testkit::fakes::NoCursors))
-            .build()
-            .unwrap();
-        assert!(
-            ctx.scratch().is_ok(),
-            "Photos test manifest declares and registers scratch"
-        );
-        ctx
     }
 
     fn exif_jpeg() -> Vec<u8> {
@@ -1833,7 +1903,7 @@ pub(crate) mod tests {
         jpeg_with_exif(&tiff(ifd0, exif, Vec::new()))
     }
 
-    async fn insert_asset(
+    pub(crate) async fn insert_asset(
         db: &stube_db::Db,
         home: stube_sdk::HouseholdId,
         file_etag: Option<&str>,
