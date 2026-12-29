@@ -105,6 +105,10 @@ Weekly chores use the same edit check. Resolve `tasks/chore` only after host aut
 Pair GET and POST `/api/tasks/v1/chores` with `tasks_list_chores` and `tasks_add_chore`. Supply the global account ID from the household member list and a YYYY-MM-DD date. Both writes use authorized transactional replay.
 Use POST `/api/tasks/v1/chores/{id}/complete` or `tasks_complete_chore` with the displayed due date and explicit `take_over` flag. Refresh on conflict.
 
+### Household Tables
+
+The optional Tables module uses Records for user-defined collections. Keep the REST routes under `/api/tables/v1/tables` and their `tables_*` tools paired in `stube-tables/src/routes.rs`. Both dispatch to the same operation with the verified principal. For keyed writes pass the completion into Records. Before returning stored schema data, reopen the collection and verify ownership. Run `cargo test -p stube --test tables` for enablement, privacy and transport parity.
+
 ## Tests a module change needs
 
 The spec rules in `openspec/config.yaml` turn into tests: a denied-authorization variant for every read or write of user data, REST/MCP parity for each capability exposed both ways, the problem `type` and status for each error, and a retry with the same `Idempotency-Key` for each mutation. Write each test first and watch it fail.

@@ -1,0 +1,22 @@
+[package]
+name = "stube-tables"
+description = "Private household tables backed by Records."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "module"
+
+[dependencies]
+axum = { workspace = true, default-features = false, features = ["query"] }
+serde.workspace = true
+serde_json.workspace = true
+stube-sdk.workspace = true
+uuid = { workspace = true, features = ["v7", "serde"] }
+
+[lints]
+workspace = true

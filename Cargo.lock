@@ -5329,6 +5329,7 @@ dependencies = [
  "stube-photos",
  "stube-sdk",
  "stube-search",
+ "stube-tables",
  "stube-tasks",
  "stube-testkit",
  "stube-thumbnails",
@@ -5959,6 +5960,17 @@ dependencies = [
  "tokio",
  "tracing",
  "utoipa",
+ "uuid",
+]
+
+[[package]]
+name = "stube-tables"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "serde",
+ "serde_json",
+ "stube-sdk",
  "uuid",
 ]
 

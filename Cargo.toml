@@ -102,6 +102,7 @@ stube-mcp = { path = "server/crates/stube-mcp" }
 stube-ml-proto = { path = "server/crates/stube-ml-proto" }
 stube-music = { path = "server/crates/stube-music" }
 stube-notify = { path = "server/crates/stube-notify" }
+stube-tables = { path = "server/crates/stube-tables" }
 stube-tasks = { path = "server/crates/stube-tasks" }
 stube-image-size = { path = "server/crates/stube-image-size" }
 stube-photos = { path = "server/crates/stube-photos" }
