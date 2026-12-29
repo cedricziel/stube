@@ -144,11 +144,20 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       await page.getByRole("button", { name: /^Football practice/ }).waitFor();
       await page.getByText("Week", { exact: true }).click();
       await page.getByRole("button", { name: /^Mika's birthday/ }).waitFor();
-      const shoot = (name: string) =>
-        page.screenshot({
+      const shoot = async (name: string) => {
+        // Icons load after the page. One is there once its outline has a size.
+        await page.waitForFunction(() => {
+          const icons = (root: ParentNode): SVGGraphicsElement[] =>
+            [...root.querySelectorAll("*")].flatMap((node) =>
+              node.shadowRoot ? icons(node.shadowRoot) : node.matches("svg.icon use") ? [node as SVGGraphicsElement] : [],
+            );
+          return icons(document).every((icon) => !icon.parentElement?.checkVisibility() || icon.getBBox().width > 0);
+        });
+        await page.screenshot({
           path: `${shots}/${name}-${wide ? "wide" : "phone"}-${scheme}.png`,
           animations: "disabled",
         });
+      };
       await shoot("week");
       await page.getByText("Day", { exact: true }).click();
       await page.getByRole("button", { name: /^Football practice/ }).waitFor();
@@ -161,20 +170,7 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
         if (!wide) await page.getByRole("button", { name: "Calendars", exact: true }).click();
       };
       await list();
-      if (!wide) {
-        // An icon is there once its outline has a size.
-        await page.waitForFunction(() => {
-          const find = (root: ParentNode): Element | null => {
-            for (const node of root.querySelectorAll("*")) {
-              const found = node.matches('[aria-label="More for Household"] use') ? node : node.shadowRoot && find(node.shadowRoot);
-              if (found) return found;
-            }
-            return null;
-          };
-          return ((find(document) as SVGGraphicsElement | null)?.getBBox().width ?? 0) > 0;
-        });
-        await shoot("calendars");
-      }
+      if (!wide) await shoot("calendars");
       await page.getByRole("button", { name: "More for Household" }).click();
       await page.getByRole("menuitem", { name: "Save as a file" }).waitFor();
       await shoot("actions");

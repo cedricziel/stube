@@ -238,6 +238,20 @@ test("a reminder after the start that a phone left does not stop a save", async 
   expect(await save()).toEqual({ title: "Late choir" });
 });
 
+test("a new title leaves whole days with a reminder after them alone", async () => {
+  // The server gives no time for one after the first day.
+  const { view, shown, save } = await open({
+    ...wholeDay,
+    reminders: [at(0), at(1, -2_000)],
+  });
+  expect(shown()).toBe("Set by another app");
+  expect(shown("Reminder 2")).toBe("1 day after at 09:20");
+  await fireEvent.input(view.getByLabelText("Title"), {
+    target: { value: "Late choir" },
+  });
+  expect(await save()).toEqual({ title: "Late choir" });
+});
+
 const weekly = {
   repeat: { frequency: "weekly" as const, interval: 1, weekdays: ["we" as const] },
   reminders: [at(0, 10)],
@@ -303,11 +317,14 @@ test("says when a reminder rings", () => {
     "1 week before",
     "1 hour after the start",
   ]);
-  const wholeDays = [0, 1_440, -1_439, 1_441];
+  const wholeDays = [0, 1_440, -1_439, 1_441, -1_440, -2_000, -3_000];
   expect(wholeDays.map((one) => inWords(one, true, "en-GB"))).toEqual([
     "On the day at 00:00",
     "1 day before at 00:00",
     "On the day at 23:59",
     "2 days before at 23:59",
+    "1 day after at 00:00",
+    "1 day after at 09:20",
+    "2 days after at 02:00",
   ]);
 });

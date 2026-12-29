@@ -86,7 +86,11 @@ export function inWords(minutes: number | null, allDay: boolean, locale: string)
       timeStyle: "short",
       timeZone: "UTC",
     }).format(clock * 60_000);
-    return `${days ? `${span(days)} before` : "On the day"} at ${time}`;
+    const day =
+      days === 0
+        ? "On the day"
+        : `${span(Math.abs(days))} ${days < 0 ? "after" : "before"}`;
+    return `${day} at ${time}`;
   }
   if (minutes === 0) return "At the start";
   return minutes < 0
