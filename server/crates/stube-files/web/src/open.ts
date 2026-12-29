@@ -40,7 +40,7 @@ const IMAGES = [
   "image/avif",
 ];
 
-/** Shown as their source text: the viewer never renders Markdown or the HTML inside it. */
+/** Read as text; `note-read.ts` says which of them a member sees formatted. */
 const TEXTS = ["text/plain", "text/markdown", "text/x-markdown"];
 
 const MADE = ["image/heic", "image/heif"];

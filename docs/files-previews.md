@@ -31,7 +31,18 @@ People who open a share link see common pictures, plain text, notes and recordin
 
 ## Read a note
 
-Open a Markdown file of up to 1 MiB to read it in Files. It shows as plain text: headings, links and HTML in the note appear as typed, and nothing in it runs. A larger note offers **Download** only.
+Open a Markdown file of up to 1 MiB to read it in Files, with its headings, lists, checkboxes and tables. **Source** shows the text as typed. A larger note offers **Download** only.
+
+![The note Moving house open in Files: a heading, a list with two ticked boxes, a small table and a link that names vans.example](images/files/read-note.png)
+
+Another person may have written the note, so Files keeps it to text:
+
+- A link opens outside the note. Files shows where it leads behind its words, such as "booking (vans.example)".
+- A picture from the internet is not loaded, because loading it would tell its owner when you read the note. It shows as a link.
+- HTML in a note shows as typed, and nothing in it runs.
+- A block of properties at the top shows as plain text.
+
+A note that is nested very deeply or has very many parts shows as its source. People who open a share link always see the source.
 
 <!-- contributors -->
 

@@ -21,8 +21,24 @@ function compressOcr(): Plugin {
   };
 }
 
+/**
+ * Vite resolves a worker's packages as a page's. This one, which the Markdown parser reads `&uuml;`
+ * with, then asks for a `document`, so its other build is taken.
+ */
+function entitiesWithoutPage(): Plugin {
+  return {
+    name: "files-entities-without-page",
+    enforce: "pre",
+    async resolveId(id, importer) {
+      if (id !== "decode-named-character-reference") return null;
+      const found = await this.resolve(id, importer, { skipSelf: true });
+      return found && { ...found, id: found.id.replace("index.dom.js", "index.js") };
+    },
+  };
+}
+
 export default defineConfig({
-  worker: { plugins: () => [compressOcr()] },
+  worker: { plugins: () => [compressOcr(), entitiesWithoutPage()] },
   // The server counts all emitted files, including lazy ZIP chunks and the OCR worker.
   // Annotations such as `@__PURE__` only serve a later bundler; licence comments stay.
   build: { rolldownOptions: { output: { minify: true, comments: { annotation: false } } } },

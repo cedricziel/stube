@@ -6,10 +6,10 @@ Each group is one pull request under about 500 changed lines, in this order of v
 
 A member reads a recipe or a list as it is meant to look, on the web and in Hub.
 
-- [ ] 1.1 Turn the parsed text into fixed elements; prove with `web/test/note-view.test.ts` `headings_lists_checkboxes_and_tables_are_shown`, `html_in_a_note_is_text`, `a_script_link_is_text`, `a_picture_from_the_internet_is_a_link`, `deep_nesting_falls_back_to_the_source` and `properties_at_the_top_are_plain_text`.
-- [ ] 1.2 Show it in the viewer for members, with **Source**; prove with `a_note_opens_formatted_and_shows_its_source`, `without_access_nothing_is_shown`, `a_guest_sees_the_source`, an axe check, and in Chromium under the shell's policy `web/tests/browser/note-view.test.ts` `a_harmful_note_runs_and_loads_nothing`.
-- [ ] 1.3 Check that a link opens outside Hub's page; prove with `clients/packages/stube_module/web/e2e/files.test.ts` `a_link_in_a_note_leaves_the_page_alone`.
-- [ ] 1.4 Record the size the parser adds, amend `files`, update `docs/files-previews.md` with a new picture and run the `verify` skill.
+- [x] 1.1 Turn the parsed text into fixed elements; prove with `web/test/note-view.test.ts` `headings_lists_checkboxes_and_tables_are_shown`, `html_in_a_note_is_text`, `a_script_link_is_text`, `a_picture_from_the_internet_is_a_link`, `deep_nesting_falls_back_to_the_source` and `properties_at_the_top_are_plain_text`.
+- [x] 1.2 Show it in the viewer for members, with **Source**; prove with `a_note_opens_formatted_and_shows_its_source`, `without_access_nothing_is_shown`, `a_guest_sees_the_source`, an axe check, and in Chromium with the real bundle under the host's policy `clients/packages/stube_module/web/e2e/files-note.test.ts` `a_harmful_note_runs_and_loads_nothing`, `nothing_in_a_note_looks_like_a_control_of_stube` and `a_huge_note_does_not_hold_up_the_window`.
+- [x] 1.3 Check that a link opens outside Hub's page; prove with `files-note.test.ts` `a_link_in_a_note_leaves_the_page_alone`.
+- [x] 1.4 Record the size the parser adds, amend `files`, update `docs/files-previews.md` with a new picture and run the `verify` skill.
 
 ## 2. Edit and share from the note (scope `files`)
 

@@ -17,6 +17,8 @@
     toProblem,
   } from "./api.ts";
   import { Formats, iconOf } from "./format.ts";
+  import { isNote, readNote } from "./note-read.ts";
+  import type { NotePart } from "./note-tree.ts";
   import {
     NOT_FROM_LINK,
     type Preview,
@@ -60,6 +62,8 @@
         readonly body: string | null;
         /** What a link's button says where a recording is too large to play. */
         readonly offer?: string | undefined;
+        /** A note's parts; null when only its source is shown, unset for another file. */
+        readonly note?: readonly NotePart[] | null | undefined;
       };
 
   /**
@@ -82,6 +86,8 @@
   /** Why a recording stopped: a lost connection may pass, an unknown format does not. */
   let mediaFailed = $state<"lost" | "unplayable" | null>(null);
   let mediaRetry = $state(0);
+  /** A note's text as typed instead of formatted. */
+  let source = $state(false);
 
   // Each file loads afresh; leaving it cancels its requests and frees its object URL.
   $effect(() => {
@@ -91,6 +97,7 @@
     shown = { kind: "loading" };
     mediaFailed = null;
     mediaRetry = 0;
+    source = false;
     void (async () => {
       const node = await getNode(ctx.api, id, signal);
       if (node.kind === "folder") {
@@ -148,13 +155,12 @@
             : fileContentUrl(ctx.api, id, true),
         } as const;
       const response = await fileContent(ctx.api, id, true, signal);
-      if (preview === "text")
-        return {
-          kind: "file",
-          node,
-          preview,
-          body: await response.text(),
-        } as const;
+      if (preview === "text") {
+        const text = await response.text();
+        // A guest reads a note as typed.
+        const note = !signed && isNote(node) ? await readNote(text, signal) : undefined;
+        return { kind: "file", node, preview, body: text, note } as const;
+      }
       let blob = await response.blob();
       if (signal.aborted) return null;
       // What is framed is typed here, never by the file or the server.
@@ -283,13 +289,23 @@
     {/if}
     <ProblemView problem={shown.problem} />
   {:else}
-    {@const { node, preview, body, offer } = shown}
+    {@const { node, preview, body, offer, note } = shown}
     {@const url = preview === "text" ? null : body}
     <header class="bar">
       {@render backButton()}
       <Icon name={iconOf(node)} />
       <span class="name">{node.name}</span>
       <span class="size">{formats.size(node.size)}</span>
+      {#if note}
+        <Button
+          variant="quiet"
+          onclick={() => {
+            source = !source;
+          }}
+        >
+          {source ? "Formatted" : "Source"}
+        </Button>
+      {/if}
       {#if !withheld(node) && !offer}
         <Button
           class="download"
@@ -319,8 +335,21 @@
             {/if}
           </div>
         </div>
+      {:else if note && !source}
+        {#await import("./NoteView.svelte")}
+          <Spinner />
+        {:then { default: NoteView }}
+          <NoteView tree={note} />
+        {:catch}
+          <pre>{body}</pre>
+        {/await}
       {:else if preview === "text"}
-        <pre>{body}</pre>
+        <div class="text">
+          {#if note === null}
+            <p class="plain">This note is too long or too complex to format. This is its text as typed.</p>
+          {/if}
+          <pre>{body}</pre>
+        </div>
       {:else if preview === "picture" && !url}
         <div class="center waiting">
           <Spinner />
@@ -415,6 +444,14 @@
     /* The row takes the height there is, so a tall picture shrinks instead of scrolling. */
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
+  }
+  .text {
+    place-self: stretch;
+  }
+  .plain {
+    margin: 0;
+    padding: var(--space-3) var(--space-3) 0;
+    color: var(--ink-muted);
   }
   pre {
     place-self: stretch;

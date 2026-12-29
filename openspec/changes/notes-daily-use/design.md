@@ -20,9 +20,12 @@ The text is parsed into a tree, and each kind of node becomes a fixed element of
 - Links work for `https`, `http`, `mailto` and `tel`. Another scheme is shown as text. A link opens outside the note without passing on where it came from.
 - A picture from the internet is not loaded, because loading it would tell a stranger when the note is read. It is shown as a link.
 - A block of properties at the top, as other services export it, is shown as plain text and never read.
-- The limit stays 1 MiB. Nesting deeper than 100 levels is shown as source text.
+- The limit stays 1 MiB. Nesting deeper than 100 levels or more than 20,000 parts is shown as source text.
+- The parser runs in a worker and is stopped after five seconds, and the source is shown instead. Measured on 28 December 2026, 16 KiB of `*_` take it about two seconds and longer notes much more, which would hold up the whole window.
+- A link says where it leads behind its words, unless the words are that address. An address with a name or password in it is shown as typed. A mail link names one person and carries no text.
+- No part of a note is a control, a dialog or a layer above the page. The parts have no fill, shadow or position of their own, and the note is drawn inside its own box.
 
-**Source** switches to the text as typed. The parser is loaded only when a note is opened. A library that produces HTML with a second one that cleans it was rejected: safety would then depend on the cleaner's list.
+**Source** switches to the text as typed. The parser is loaded only when a note is opened. It adds 114 KB to the bundle, in a file of its own. A library that produces HTML with a second one that cleans it was rejected: safety would then depend on the cleaner's list.
 
 The share page keeps its plain text.
 
@@ -102,5 +105,4 @@ No SDK or contract changes.
 
 ## Risks
 
-- The parser adds code to the page. It is loaded on demand, and group 1 records its size.
 - A note open in the viewer can be out of date. The viewer follows changes of its folder where it can see it and reads again before a tick.
