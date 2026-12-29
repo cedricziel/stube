@@ -313,7 +313,7 @@ async fn a_file_is_stored_only_once_it_is_on_the_disk() {
         write.send(false).unwrap();
     });
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert!(fx.holdings().await.blobs.is_empty());
+    assert_eq!(fx.holdings().await.blobs, Vec::<String>::new());
     assert_eq!(std::fs::read(&staged).unwrap(), b"photo!");
 
     let (recovered, ()) = tokio::join!(fx.recover(), async {
