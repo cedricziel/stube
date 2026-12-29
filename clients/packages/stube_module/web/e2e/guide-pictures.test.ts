@@ -5,6 +5,7 @@ import { type Api, type Backend, SESSION, startBackend } from "./backend.ts";
 import { filesHostPage, openFilesHost, toolbar } from "./files-host.ts";
 import { letterPhotos } from "./letter-photos.ts";
 import { moduleHost } from "./module-host.ts";
+import { noteStore } from "./note-store.ts";
 import { LETTER } from "./pdf-files.ts";
 
 /**
@@ -352,7 +353,7 @@ describe("the screens the guides show", () => {
     const page = await open([PAPERS.name], { height: 480 });
     await option(page, MOVING.name).click();
     await page.keyboard.press("Space");
-    await page.getByRole("article").getByRole("heading", { name: "Moving house" }).waitFor();
+    await page.getByRole("textbox", { name: /^Text of/ }).waitFor();
     await save(page, "files/read-note.png");
   });
 
@@ -373,13 +374,15 @@ describe("the screens the guides show", () => {
     await save(page, "files/read-spreadsheet.png");
   });
 
-  it("files-previews.md: editing a note from its page on a phone", async () => {
+  it("files-previews.md: writing in a note on a phone", async () => {
     const page = await open([PAPERS.name], PHONE);
+    await noteStore(page, MOVING.id.split(":").at(-1) ?? "", PLAN);
     await option(page, MOVING.name).click();
     await page.keyboard.press("Space");
-    await page.getByRole("article").getByRole("heading", { name: "Moving house" }).waitFor();
     await page.getByRole("button", { name: "Share", exact: true }).waitFor();
-    await page.getByRole("button", { name: "Edit note" }).waitFor();
+    await page.getByRole("textbox", { name: /^Text of/ }).press("Control+End");
+    await page.keyboard.type("- [ ] Return the keys");
+    await page.getByText("Saved", { exact: true }).waitFor();
     await save(page, "files/note-phone.png");
   });
 
@@ -394,10 +397,8 @@ describe("the screens the guides show", () => {
     );
     await option(page, MOVING.name).click();
     await page.keyboard.press("Space");
-    await page.getByRole("button", { name: "Edit note" }).click();
     await page.getByRole("textbox", { name: /^Text of/ }).press("Control+End");
     await page.keyboard.type("- [ ] Return the keys");
-    await page.getByRole("button", { name: "Close", exact: true }).click();
     await page.getByRole("button", { name: "Close preview" }).click();
     await page.getByRole("button", { name: "Leave without saving" }).waitFor();
     await save(page, "files/note-leave.png");

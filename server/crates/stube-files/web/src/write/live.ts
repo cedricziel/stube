@@ -241,6 +241,12 @@ function targetOf(state: EditorState, node: SyntaxNodeRef): Target | undefined {
 }
 
 const ADDRESS = /(?:[\p{L}\p{N}_.+-]+@)?(?:(?:[\p{L}\p{N}_-]+\.)+\p{L}{2,}|\d{1,3}(?:\.\d{1,3}){3})/gu;
+/**
+ * What looks like a full stop and is still there after NFKC, from confusables.txt of Unicode 18.
+ * The first one is no lookalike: browsers read the ideographic full stop as a dot.
+ */
+const DOTS =
+  /\u{3002}|\u{660}|\u{6F0}|\u{701}|\u{702}|\u{A4F8}|\u{A60E}|\u{ABEC}|\u{10A50}|\u{1D16D}|\u{1ECAE}/gu;
 /** Whether `words` hold an address that is not `real`. */
 export function posesAs(words: string, real: string): boolean {
   const same = (one: string): string =>
@@ -251,7 +257,7 @@ export function posesAs(words: string, real: string): boolean {
   const seen = words
     .normalize("NFKC")
     .replace(/\p{Cf}/gu, "")
-    .replace(/[。｡]/g, ".");
+    .replace(DOTS, ".");
   return (seen.match(ADDRESS) ?? []).some((one) => same(one) !== same(real));
 }
 

@@ -6,6 +6,7 @@
 
 <script lang="ts">
   import { onDestroy, onMount, untrack } from "svelte";
+  import { Asking } from "./asking.svelte.ts";
   import type { Note, Snapshot } from "./device-draft.ts";
   import { inTime, type MayLeave } from "./leave.ts";
   import type { ModuleContext, ProblemError } from "@stube/sdk";
@@ -20,6 +21,7 @@
     type Report,
   } from "./note-save.ts";
   import { Button, Dialog, Spinner, ProblemView } from "@stube/ui";
+  import LeaveQuestion from "./LeaveQuestion.svelte";
   import { previewOf } from "./open.ts";
   import { uploads } from "./upload.ts";
   import Writer from "./write/Writer.svelte";
@@ -197,41 +199,15 @@
     }));
   }
 
-  /** What stays unsaved when the person leaves, while they are asked about it. */
-  let question = $state<string>();
-  let answer: (leave: boolean) => void = () => undefined;
-  let leaving: Promise<boolean> | undefined;
-
+  const asking = new Asking();
   /** Saves what is unsaved, and asks before text goes that could not be saved. */
   export function mayLeave(): MayLeave {
     if (!unsaved() && !saving) return true;
-    return (leaving ??= leave().finally(() => {
-      leaving = undefined;
-      question = undefined;
-    }));
+    return leave();
   }
 
   async function leave(): Promise<boolean> {
-    const answered = new Promise<boolean>((resolve) => {
-      answer = resolve;
-    });
-    const slow = setTimeout(() => {
-      question = `${name} is still being saved.`;
-    }, 1000);
-    let over = false;
-    const attempt = async (): Promise<void> => {
-      await save(true);
-      if (over) return;
-      // Words typed while an older text was saved have no refusal to tell: they are saved next.
-      if (unsaved() && !error) return attempt();
-      clearTimeout(slow);
-      if (unsaved()) question = error;
-      else answer(true);
-    };
-    void attempt();
-    const yes = await answered;
-    over = true;
-    clearTimeout(slow);
+    const yes = await asking.leave({ name, unsaved, save: () => save(true), why: () => error });
     if (yes) settled = text;
     else if (unsaved()) open = true;
     return yes;
@@ -498,36 +474,7 @@
   {/snippet}
 </Dialog>
 
-{#if question !== undefined}
-  <Dialog
-    bind:open={
-      () => true,
-      (open) => {
-        if (!open) answer(false);
-      }
-    }
-    title="Leave without saving?"
-    description={`${name}: ${question}`}
-  >
-    {#snippet actions()}
-      <Button
-        onclick={() => {
-          answer(false);
-        }}
-      >
-        Keep editing
-      </Button>
-      <Button
-        variant="danger"
-        onclick={() => {
-          answer(true);
-        }}
-      >
-        Leave without saving
-      </Button>
-    {/snippet}
-  </Dialog>
-{/if}
+<LeaveQuestion {asking} />
 
 <style>
   .editor {

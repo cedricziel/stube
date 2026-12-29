@@ -38,12 +38,17 @@ Files SHALL show a signed-in member a Markdown note of up to 1 MiB formatted, on
 
 ### Requirement: Edit and share from the note
 
-A note's page SHALL offer **Edit note** to people who may edit it and **Share** to people who may share it. Saving SHALL follow the rules for saving a note in place, also for a note shared without its folder.
+A note's page SHALL let people who may edit it write in it directly, and SHALL offer **Share** to people who may share it. Saving SHALL follow the requirement *Save while writing*, also for a note shared without its folder. A download SHALL hold what was typed before it, or Files SHALL say that it does not.
 
 #### Scenario: Correct a line while reading
 
-- **WHEN** a member with edit access chooses Edit note, changes a line and saves
-- **THEN** the note's page shows the new text and the earlier one is among its versions
+- **WHEN** a member with edit access changes a line in the note's page and stops
+- **THEN** the page says **Saved**, the file holds the new text and the earlier one is among its versions
+
+#### Scenario: The editor cannot be loaded
+
+- **WHEN** the editor does not load
+- **THEN** the note can still be read and its checkboxes ticked
 
 #### Scenario: Share a list with a partner
 
@@ -52,13 +57,13 @@ A note's page SHALL offer **Edit note** to people who may edit it and **Share** 
 
 #### Scenario: Two people edit a note shared on its own
 
-- **WHEN** someone else saved the note first and the member cannot see its folder
-- **THEN** the save answers `412` `urn:stube:problem:precondition-failed`, nothing is overwritten, the draft stays and Files offers a copy in the member's own Notes folder
+- **WHEN** someone else changed the same place first and the member cannot see its folder
+- **THEN** the save answers `412` `urn:stube:problem:precondition-failed`, nothing is overwritten, the text stays and Files offers a copy in the member's own Notes folder
 
 #### Scenario: View only
 
 - **WHEN** a member may only view the note
-- **THEN** the page offers no Edit note, and a save sent anyway answers `403` `urn:stube:problem:forbidden` and changes nothing
+- **THEN** the page only shows the note, and a save sent anyway answers `403` `urn:stube:problem:forbidden` and changes nothing
 
 ### Requirement: Tick a checkbox while reading
 
@@ -121,7 +126,7 @@ Closing the editor or leaving the app SHALL save a changed note in place and cre
 
 ### Requirement: Save while writing
 
-Notes SHALL save a changed note by itself after a short pause in typing, at least every 30 seconds while the person writes without a pause, and when they leave it. It SHALL send one save of a note at a time, always for the version that was read, and SHALL say whether the text is saved. Every save SHALL stay a version. Text that did not reach the server SHALL stay with the person, and SHALL be sent again without being asked once the server answers.
+Notes, and the page of a Markdown file in Files, SHALL save a changed note by itself after a short pause in typing, at least every 30 seconds while the person writes without a pause, and when they leave it. It SHALL send one save of a note at a time, always for the version that was read, and SHALL say whether the text is saved. Every save SHALL stay a version. Text that did not reach the server SHALL stay with the person, and SHALL be sent again without being asked once the server answers.
 
 #### Scenario: Write and pause
 

@@ -17,8 +17,8 @@ A member reads a recipe or a list as it is meant to look, on the web and in Hub.
 
 Requires: notes-daily-use group 1
 
-- [x] 2.1 Offer **Edit note** on the note's page to people who may edit; prove with `web/test/note-page.test.ts` `edit_starts_from_the_note_and_shows_the_saved_text` and `a_viewer_gets_no_edit`.
-- [x] 2.2 Edit a note whose folder is hidden; prove with `a_note_shared_alone_is_saved_in_place` and `a_conflict_without_a_folder_keeps_the_draft`.
+- [x] 2.1 Offer **Edit note** on the note's page to people who may edit; prove with `web/test/note-page.test.ts` `edit_starts_from_the_note_and_shows_the_saved_text` and `a_viewer_gets_no_edit`. Task 13.3 replaced the button and both tests.
+- [x] 2.2 Edit a note whose folder is hidden; prove with `a_note_shared_alone_is_saved_in_place` and `a_conflict_without_a_folder_keeps_the_draft`, since task 13.3 `a_conflict_without_a_folder_keeps_the_text`.
 - [x] 2.3 Offer **Share** with the shared panel; prove with `share_opens_the_sharing_panel_for_the_note` and `without_the_right_to_share_there_is_no_button`.
 
 ## 5. Tick a checkbox (scope `files`)
@@ -73,7 +73,7 @@ Goes live together with groups 14 and 15.
 
 - [x] 13.1 Save after a pause and at least every 30 seconds, one save at a time, for the version that was read. Measure versions and storage for an hour of writing first and choose the pause with them. Amend D7.
 - [x] 13.2 Show "Saved", "Saving…" and "Not saved: no connection"; the text stays in the window and is tried again (`notes-saving.test.ts`). Keeping it on the device is #2659.
-- [ ] 13.3 Write in the page of a Markdown file in Files, without a dialog.
+- [x] 13.3 Write in the page of a Markdown file in Files, without a dialog; prove with `note-page.test.ts` `what_is_typed_is_saved_in_the_file`, `the_same_line_changed_twice_goes_on_in_a_file_of_its_own`, `access_that_ended_while_writing_keeps_the_text` and `the_save_dialog_of_the_app_comes_after_the_save`, with `note-no-editor.test.ts`, and in the page of Hub with `files-note.test.ts`. Amend D6, D7 and D10.
 
 ## 14. Versions as sittings (scope `files`)
 

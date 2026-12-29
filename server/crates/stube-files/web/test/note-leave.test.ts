@@ -1,13 +1,14 @@
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import "../src/NoteEditor.svelte";
 import { axeViolations } from "./axe.ts";
-import { HOME, folder, node, problem } from "./fixtures.ts";
+import { problem } from "./fixtures.ts";
 import { DOCS, NOTE } from "./note-server.ts";
-import { edit, open } from "./note-window.ts";
-import { textOf, write } from "./writing.ts";
+import { FOLDER, edit, editInList, open } from "./note-window.ts";
+import { saveNow, textOf, write } from "./writing.ts";
 
 type Win = ReturnType<typeof open>;
-const FOLDER = folder(DOCS, [node(NOTE, "Route.MD")], [node(HOME, "")]);
+const LIST = [["edit"], DOCS.id, FOLDER, `/folder/${DOCS.id}`] as const;
 const REFUSED = problem(403, "urn:stube:problem:forbidden");
 
 const press = (win: Win, name: string): void => {
@@ -22,6 +23,7 @@ const question = (win: Win) => win.ui.findByRole("dialog", { name: "Leave withou
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 function visibility(state: "hidden" | "visible"): void {
   vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+  vi.spyOn(document, "hidden", "get").mockReturnValue(state === "hidden");
   document.dispatchEvent(new Event("visibilitychange"));
 }
 afterEach(() => {
@@ -31,20 +33,23 @@ afterEach(() => {
 
 describe("Closing the editor", () => {
   it("closing_saves_one_version", async () => {
-    const win = open(["edit"]);
-    await edit(win, "# Finish");
+    const win = open(...LIST);
+    await editInList(win, "# Finish");
     press(win, "Close");
-    expect(await win.ui.findByRole("heading", { name: "Finish" })).toBeTruthy();
-    expect(win.file).toMatchObject({ text: "# Finish", version: 2 });
+    await waitFor(() => {
+      expect(win.file).toMatchObject({ text: "# Finish", version: 2 });
+    });
     expect(win.server.puts.map((put) => put.ifMatch)).toEqual(['"1"']);
     expect(win.server.creates).toEqual([]);
-    expect(toast(win)).toBe("Saved Route.MD.");
+    await waitFor(() => {
+      expect(toast(win)).toBe("Saved Route.MD.");
+    });
     expect(win.ui.getByRole("button", { name: "Edit note" })).toBeTruthy();
   });
 
   it("text_typed_during_a_save_is_saved_too", async () => {
-    const win = open(["edit"]);
-    const editor = await edit(win, "# One");
+    const win = open(...LIST);
+    const editor = await editInList(win, "# One");
     let release = (): void => undefined;
     win.server.state.hold = new Promise<void>((resolve) => {
       release = resolve;
@@ -61,21 +66,19 @@ describe("Closing the editor", () => {
   });
 
   it("an_unchanged_note_makes_no_version", async () => {
-    const win = open(["edit"], DOCS.id, FOLDER);
-    const editor = await edit(win, "# Other");
+    const win = open(...LIST);
+    const editor = await editInList(win, "# Other");
     write(editor, "# Start");
     visibility("hidden");
     press(win, "Close");
     expect(await win.ui.findByRole("button", { name: "Edit note" })).toBeTruthy();
-    win.ctx.navigate(`/folder/${DOCS.id}`);
-    await win.ui.findByRole("option", { name: /Route/ });
     expect(win.server.puts).toEqual([]);
     expect(win.ctx.calls.toast).toEqual([]);
   });
 
   it("a_discarded_draft_is_not_saved", async () => {
-    const win = open(["edit"]);
-    await edit(win, "# Never");
+    const win = open(...LIST);
+    await editInList(win, "# Never");
     press(win, "Discard draft");
     press(win, "Discard");
     await closed(win);
@@ -85,16 +88,20 @@ describe("Closing the editor", () => {
   });
 
   it("someone_elses_change_is_kept", async () => {
-    const win = open(["edit"]);
-    await edit(win, "# Mine");
+    const win = open(...LIST);
+    await editInList(win, "# Mine");
     Object.assign(win.file, { text: "# Theirs", version: 2 });
     press(win, "Close");
-    expect(await win.ui.findByRole("heading", { name: "Theirs" })).toBeTruthy();
+    await waitFor(() => {
+      expect(win.server.files.size).toBe(2);
+    });
     expect([...win.server.files.values()].map(({ name, text }) => [name, text])).toEqual([
       ["Route.MD", "# Theirs"],
       ["Route (1).MD", "# Mine"],
     ]);
-    expect(toast(win)).toContain("Your text is saved as Route (1).MD.");
+    await waitFor(() => {
+      expect(toast(win)).toContain("Your text is saved as Route (1).MD.");
+    });
   });
 
   it.each([
@@ -103,8 +110,8 @@ describe("Closing the editor", () => {
     ["full", () => problem(507, "urn:stube:problem:insufficient-storage"), "There isn't enough storage space."],
     ["offline", () => { throw new TypeError("Failed to fetch"); }, "Stube didn't confirm the save."],
   ] as const)("a_refused_save_keeps_the_draft (%s)", async (_, answer, why) => {
-    const win = open(["edit"]);
-    await edit(win, "# Kept");
+    const win = open(...LIST);
+    await editInList(win, "# Kept");
     win.server.state.fail = answer;
     press(win, "Close");
     await waitFor(() => {
@@ -117,8 +124,8 @@ describe("Closing the editor", () => {
   });
 
   it("an_emptied_note_is_not_saved", async () => {
-    const win = open(["edit"]);
-    await edit(win, "");
+    const win = open(...LIST);
+    await editInList(win, "");
     press(win, "Close");
     await waitFor(() => {
       expect(toast(win)).toContain("An empty note is not saved");
@@ -147,17 +154,16 @@ describe("Leaving the note", () => {
     fireEvent.keyDown(list, { key: "Home" });
     fireEvent.keyDown(list, { key: " " });
     const preview = await win.ui.findByRole("region", { name: "Preview of Route.MD" });
-    await edit({ ...win, ui: within(preview) }, "# Finish");
-    // The refused save of the closed editor is tried again when the preview goes.
+    const editor = await edit({ ui: within(preview) }, "# Finish");
+    // Keys that close a preview are the text's own here.
+    fireEvent.keyDown(editor, { key: " " });
+    fireEvent.keyDown(editor, { key: "Escape" });
     win.server.state.fail = () => REFUSED.clone();
-    press(win, "Close");
-    await within(preview).findByRole("button", { name: "Resume note" });
     press(win, "Close preview");
     const dialog = await question(win);
     fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
     expect(textOf(await win.ui.findByRole("textbox", { name: /^Text of/ }))).toBe("# Finish");
     win.server.state.fail = undefined;
-    press(win, "Close");
     press(win, "Close preview");
     await waitFor(() => {
       expect(win.ui.queryByRole("button", { name: "Close preview" })).toBeNull();
@@ -169,11 +175,16 @@ describe("Leaving the note", () => {
     const win = open(["edit"], DOCS.id, FOLDER);
     const editor = await edit(win, "# One");
     let release = (): void => undefined;
-    win.server.state.hold = new Promise<void>((resolve) => {
+    const held = new Promise<void>((resolve) => {
       release = resolve;
     });
+    const hold = vi.fn(() => held);
+    Object.defineProperty(win.server.state, "hold", { get: hold });
     win.ctx.navigate(`/folder/${DOCS.id}`);
-    await win.ui.findByText("Saving…");
+    // Until the first text is on its way.
+    await waitFor(() => {
+      expect(hold).toHaveBeenCalled();
+    });
     write(editor, "# Two");
     release();
     await win.ui.findByRole("option", { name: /Route/ });
@@ -202,9 +213,9 @@ describe("Leaving the note", () => {
     expect(win.file).toMatchObject({ text: "# Start", version: 1 });
   });
 
-  it("closing_the_window_saves_or_asks", async () => {
-    const win = open(["edit"]);
-    await edit(win, "# Kept");
+  it.each(["page", "dialog"])("closing_the_window_saves_or_asks (%s)", async (where) => {
+    const win = where === "page" ? open(["edit"]) : open(...LIST);
+    await (where === "page" ? edit : editInList)(win, "# Kept");
     win.server.state.fail = () => REFUSED.clone();
     win.ctx.window.close();
     fireEvent.click(within(await question(win)).getByRole("button", { name: "Keep editing" }));
@@ -268,10 +279,10 @@ describe("Putting the app away", () => {
     const win = open(["edit"]);
     const editor = await edit(win, "# One");
     visibility("hidden");
-    await win.ui.findByText("Saved Route.MD.");
+    await win.ui.findByText("Saved");
     visibility("visible");
     write(editor, "# Two");
-    press(win, "Close");
+    saveNow(editor);
     await waitFor(() => {
       expect(win.file).toMatchObject({ text: "# Two", version: 3 });
     });
