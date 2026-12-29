@@ -69,7 +69,12 @@
     /** The page behind the form found out that the sign-in ended. */
     lost: boolean;
     /** `saved` names the day to show, `denied` the problem that ended the access. */
-    done: (result: Result, about?: string | ProblemError) => void;
+    /** `calendar` is the ID of the one that the event is in now. */
+    done: (
+      result: Result,
+      about?: string | ProblemError,
+      calendar?: string,
+    ) => void;
   } = $props();
 
   let opened = $state.raw(untrack(() => first));
@@ -340,7 +345,7 @@
     // A series is shown where the person was. Its first day may be long ago.
     const stays =
       opened && ((opened.repeats && !one) || !changesOf(before, draft).start);
-    done("saved", stays ? undefined : dayAt(draft, zone));
+    done("saved", stays ? undefined : dayAt(draft, zone), chosen);
   }
 
   /** `target` is the calendar that the event would have moved to. */
@@ -409,7 +414,7 @@
     moving = undefined;
     if (ctx.signal.aborted || result === "cancelled") return;
     if (result === "done") {
-      done(what);
+      done(what, undefined, target?.id);
       return;
     }
     try {

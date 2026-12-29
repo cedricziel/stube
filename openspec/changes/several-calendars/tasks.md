@@ -72,12 +72,14 @@ list of group 6.
 - [x] 5.1 Start with `display_parity`, `own_choice_is_invisible_to_others`, `hidden_events_do_not_use_up_the_answer` and `display_of_a_foreign_calendar_is_not_found`. Add `PATCH /calendars/{id}/display`, its tool, and `shown` on `GET /occurrences` and its tool.
 - [x] 5.2 Start with `choices_go_with_the_account` and `choices_end_with_the_access`: the row of a hidden calendar goes with the private calendar, as the own colour does, and both go when the person loses the calendar.
 
+- [x] 5.3 Start with "keeps a hidden calendar hidden after a reload", "a choice that fails is put back", "shows only the calendar that was saved to", "a link shows its event and leaves the choice as it is" and "an older server is asked for nothing that it does not know". Keep the choice of today's list, and say in the guide that phones still show a hidden calendar.
+
 ## 6. The list at the side
 
 About 460 lines. A person switches calendars on and off, and it stays so.
 
 - [ ] 6.1 Start with the shared component test "shows a colour and keeps the tick readable". Add `swatch` to `Checkbox` in `@stube/ui` and to the `ui-components` skill.
-- [ ] 6.2 Start with "groups calendars by who sees them", "keeps a hidden calendar hidden after a reload", "shows only the calendar that was saved to" and "drops a calendar that is gone". Build the column, with own colour in the menu. Below 860 pixels it stays above the month until group 13.
+- [ ] 6.2 Start with "groups calendars by who sees them" and "drops a calendar that is gone". Build the column, with own colour in the menu. Below 860 pixels it stays above the month until group 13.
 - [ ] 6.3 Start with the Hub test "hides a calendar inside Hub". Refresh the guide and its picture.
 
 ## 7. See a day by the hour

@@ -39,6 +39,7 @@
   import Deleted from "./Deleted.svelte";
   import Details from "./Details.svelte";
   import EventForm from "./EventForm.svelte";
+  import { Hiding } from "./hiding.ts";
   import Hours from "./Hours.svelte";
   import Import from "./Import.svelte";
   import type { Result } from "./form.ts";
@@ -113,8 +114,12 @@
   const writable = $derived(places?.some(({ can_change }) => can_change));
   /** A guest has no part in the household, and adds no calendar. */
   const member = $derived(places?.some(({ kind }) => kind === "shared"));
-  /** The IDs of those that they do not want to see now. */
-  let hidden = $state.raw<string[]>([]);
+  // svelte-ignore state_referenced_locally
+  const hiding = new Hiding(ctx);
+  /** The IDs of those that they do not want to see. */
+  const hidden = $derived(
+    (places ?? []).filter((place) => hiding.hides(place)).map(({ id }) => id),
+  );
   /** What the server found, and the days in view. */
   let found = $state.raw<{ items: Occurrence[]; from: string; to: string }>();
   const events = $derived.by(() => {
@@ -178,7 +183,7 @@
     listed = undefined;
     names = new Map();
     shares = new Map();
-    hidden = [];
+    hiding.clear();
     found = undefined;
     loaded = undefined;
     incomplete = false;
@@ -197,7 +202,8 @@
     chosen = undefined;
   }
 
-  async function load(from: string, to: string) {
+  /** Without what they hide, so that it does not use up the answer. A link looks at `all`. */
+  async function load(from: string, to: string, all = hiding.needsAll) {
     const items: Occurrence[] = [];
     let missing = false;
     let cursor: string | null = null;
@@ -208,6 +214,7 @@
         to,
         time_zone: zone,
         limit: "200",
+        ...(all ? {} : { shown: "true" }),
         ...(cursor ? { cursor } : {}),
       });
       const answer = (await (
@@ -234,7 +241,7 @@
    */
   async function locate({ id, day }: Link) {
     if (day) {
-      const near = await load(addDays(day, -1), addDays(day, 2));
+      const near = await load(addDays(day, -1), addDays(day, 2), true);
       const rows = near.found.items.filter((item) => item.id === id);
       const on = (row: Occurrence) => {
         const first = row.start.slice(0, 10);
@@ -270,7 +277,6 @@
   /** Marks the event of a link and brings it into view. */
   async function mark(row: Occurrence, day: string) {
     chosen = keyOf(row);
-    hidden = hidden.filter((calendar) => calendar !== row.calendar);
     await tick();
     const shown = () =>
       root?.querySelector<HTMLElement>('[data-event][aria-current="true"]');
@@ -347,7 +353,10 @@
       const target = followed && (await locate(followed));
       if (current !== generation) return;
       if (target) visit(target.day ?? selected);
+      // The link does not change what they hide.
+      if (target?.row) hiding.showHere(target.row.calendar);
       const wanted = range;
+      const known = hiding.known();
       const from = days[0] ?? selected;
       if (wanted !== loaded) found = undefined;
       const [mine, answer] = await Promise.all([
@@ -356,6 +365,7 @@
       ]);
       if (current !== generation) return;
       listed = mine;
+      hiding.settle(mine, known);
       void learnNames();
       void learnShares();
       found = answer.found;
@@ -456,17 +466,39 @@
       clear();
       refuse(denied);
     } else if (calendar) {
-      hidden = hidden.filter((other) => other !== calendar.id);
+      void hiding.reveal(calendar);
       await refresh();
       if (!problem) ctx.toast("Calendar restored");
     }
+  }
+
+  async function hide(place: Calendar, away: boolean) {
+    const kept = hiding.keep(place, away);
+    // Its events are not here yet.
+    if (!away && place.hidden !== undefined) void refresh();
+    const error = await kept;
+    if (ctx.signal.aborted) return;
+    if (!error) {
+      // Without them the rest may fit into the answer.
+      if (away && incomplete) await refresh();
+      return;
+    }
+    const denied = error instanceof ProblemError ? error : undefined;
+    if (denied && [401, 403].includes(denied.status)) {
+      clear();
+      refuse(denied);
+    } else if (denied?.status === 404) {
+      await refresh();
+      if (!problem) notice = `“${place.name}” is not there any more.`;
+    } else
+      notice = `Could not ${away ? "hide" : "show"} “${place.name}”. Try again.`;
   }
 
   let saving = $state(false);
   const steps: CalendarSteps = $derived({
     saving,
     share: (calendar: Calendar) => (sharing = calendar),
-    hide: ({ id }: Calendar) => (hidden = [...hidden, id]),
+    hide: (calendar: Calendar) => void hide(calendar, true),
     leave: (calendar: Calendar) => (quitting = calendar),
     takeOver: (calendar: Calendar) => (taking = calendar),
     rename: (calendar: Calendar) => (naming = { calendar }),
@@ -590,7 +622,7 @@
       return;
     }
     // What a person just put somewhere is never hidden from them.
-    if (result === "moved") hidden = [];
+    if (result === "moved") void hiding.reveal(to);
     await refresh();
     if (problem) return;
     if (result === "gone" || result === "changed") listing = undefined;
@@ -651,7 +683,11 @@
     target?.focus();
   }
 
-  async function closed(result: Result, about?: string | ProblemError) {
+  async function closed(
+    result: Result,
+    about?: string | ProblemError,
+    calendar?: string,
+  ) {
     const { opened, importing } = form ?? {};
     if (about instanceof ProblemError) {
       clear();
@@ -660,7 +696,7 @@
     }
     if (about) selected = about;
     // What a person just put somewhere is never hidden from them.
-    if (["saved", "moved", "imported"].includes(result)) hidden = [];
+    void hiding.reveal(places?.find(({ id }) => id === calendar));
     await leaveForm();
     const loading = refresh();
     await tick();
@@ -807,8 +843,8 @@
     <Import
       {ctx}
       places={(places ?? []).filter(({ can_change }) => can_change)}
-      done={(result: Result, denied?: ProblemError) =>
-        void closed(result, denied)}
+      done={(result: Result, denied?: ProblemError, calendar?: string) =>
+        void closed(result, denied, calendar)}
     />
   {:else if form?.opened && readOnly}
     <Details
@@ -827,8 +863,8 @@
       places={places ?? []}
       opened={form.opened}
       lost={out}
-      done={(result: Result, about?: string | ProblemError) =>
-        void closed(result, about)}
+      done={(result: Result, about?: string | ProblemError, calendar?: string) =>
+        void closed(result, about, calendar)}
     />
   {:else}
     <header class:narrow>
@@ -910,9 +946,7 @@
                   bind:checked={
                     () => !hidden.includes(place.id),
                     (show) => {
-                      hidden = show
-                        ? hidden.filter((other) => other !== place.id)
-                        : [...hidden, place.id];
+                      void hide(place, !show);
                     }
                   }
                 />

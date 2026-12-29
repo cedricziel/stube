@@ -507,7 +507,10 @@ test("a calendar of the whole household is hidden and not left", async () => {
   }) as HTMLInputElement;
   expect(box.checked).toBe(false);
   expect(view.queryByRole("button", { name: "Chess" })).toBeNull();
-  expect(fake.sent).toEqual([]);
+  // Only their own choice is sent, and no share ends.
+  await waitFor(() => {
+    expect(fake.sent.map(({ path }) => path.split("/").at(-1))).toEqual(["display"]);
+  });
 });
 
 const menu = () => [

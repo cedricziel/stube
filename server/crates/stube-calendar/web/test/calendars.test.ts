@@ -92,6 +92,7 @@ test("shows or hides each calendar", async () => {
       name: new RegExp(`17 March 2027, today, ${count}`),
     });
   expect(today("2 events")).toBeTruthy();
+  // Hiding is at once and loads nothing.
   const box = (name: string) => view.getByRole("checkbox", { name });
   await fireEvent.click(box("Private"));
   expect(view.queryByText("Clinic")).toBeNull();
@@ -99,10 +100,10 @@ test("shows or hides each calendar", async () => {
   await fireEvent.click(box("Household"));
   expect(today("no events")).toBeTruthy();
   expect(view.getByText("No events in the calendars you show")).toBeTruthy();
-  await fireEvent.click(box("Private"));
-  expect(view.getByRole("button", { name: "Clinic" })).toBeTruthy();
-  expect(view.queryByRole("button", { name: "Choir" })).toBeNull();
   expect(fake.asked).toHaveLength(1);
+  await fireEvent.click(box("Private"));
+  expect(await view.findByRole("button", { name: "Clinic" })).toBeTruthy();
+  expect(view.queryByRole("button", { name: "Choir" })).toBeNull();
   expect(await axeViolations(view.container)).toEqual([]);
 
   // A new event is never hidden from the person who made it.

@@ -126,8 +126,11 @@ You have two calendars. **Household** is the one that everyone except guests has
 and [share them](#share-a-calendar). A calendar that someone shares with you says whose it
 is, such as **from Anna**. The edge of an
 event has the colour of its calendar, and the list of the day names the calendar. Clear a
-calendar at the top to hide its events for now. All show again when you save an event
-or open the page again. A guest sees only **Private**, if they were a member before.
+calendar at the top to hide its events. It stays hidden for you on the web and in Hub, on all
+your devices, until you select it again. Nobody else sees what you hide, and it stays visible
+to them. A connected phone still shows a hidden calendar: hide it in the phone's own calendar
+app too. When you save, move or import an event into a hidden calendar, that calendar shows
+again. A search result or a link shows its event until you leave Calendar. A guest sees only **Private**, if they were a member before.
 
 With a keyboard, move between days with the arrow keys and to the start or end of the week
 with Home and End. Page Up and Page Down move by a month in **Month** and by a week in the

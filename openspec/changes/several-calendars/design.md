@@ -145,7 +145,8 @@ The screens ask `GET /occurrences?shown=true`, so events that nobody looks at do
 up the work that one answer may cost.
 
 What a person has just saved or moved is never hidden from them: that one calendar is
-shown again. Today all are.
+shown again. A link or a search result shows its calendar on that page only, and the kept
+choice stays. A choice that cannot be saved is put back, and the page says so.
 
 The last view is kept in the browser, because a phone and a wide window need different
 ones. The key names household and account. It holds one word and no content. When it is
@@ -556,6 +557,8 @@ Found while building this change:
   keeps the choice.
 - Decision 4, group 5: `shown` counts for a calendar that the request names too, so the
   answer for a hidden one is empty.
+- Tasks: the list at the top keeps what is hidden already in group 5, before the column of
+  group 6 is there.
 - Decision 12: the button for what is not drawn takes the last lane. Beside three full lanes
   of a week it had no width.
 - Tasks: groups 7 and 12, the views, come before groups 5 and 6. They need nothing of them,

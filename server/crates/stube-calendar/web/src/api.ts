@@ -32,6 +32,8 @@ export interface Calendar {
   kind: "shared" | "private" | "added";
   name: string;
   colour: Swatch;
+  /** Whether this person hides it, on every device. A server from before that does not say. */
+  hidden?: boolean;
   /** How many events are in it. */
   events: number;
   /** Whether this person can add, change and delete events there. */

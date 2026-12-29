@@ -25,6 +25,7 @@ export const place = (
   colour,
   events: 0,
   can_change: true,
+  hidden: false,
   seen_by: kind === "shared" ? "household" : "you",
   ...more,
 });
@@ -113,6 +114,10 @@ export class Fake {
   readonly sent: { path: string; init: RequestInit }[] = [];
   /** Who is in the household, with their names. */
   members: { id: string; display_name: string; role: string }[] = [];
+  /** The answer to a choice what to hide. 0 loses it. */
+  display = 200;
+  /** A server from before that was kept. */
+  older = false;
   /** Answers the core about shares. */
   core: (path: string, init?: RequestInit) => Response | undefined = () =>
     undefined;
@@ -136,10 +141,22 @@ export class Fake {
         items: (url.searchParams.has("deleted")
           ? this.deleted
           : this.calendars
-        ).map((one) =>
-          one.kind === "added" ? { owner: this.accountId, ...one } : one,
-        ),
+        ).map(({ hidden, ...one }) => ({
+          ...(one.kind === "added" ? { owner: this.accountId } : {}),
+          ...one,
+          ...(this.older ? {} : { hidden }),
+        })),
       });
+    const chosen = /\/calendars\/([^/]+)\/display$/.exec(url.pathname)?.[1];
+    if (chosen && !this.older) {
+      if (!this.display) throw new TypeError("Failed to fetch");
+      if (this.display !== 200) return Fake.problem(this.display, "Refused");
+      const choice = JSON.parse(init?.body as string) as { hidden: boolean };
+      this.calendars = this.calendars.map((one) =>
+        one.id.endsWith(chosen) ? { ...one, ...choice } : one,
+      );
+      return Response.json(this.calendars.find(({ id }) => id.endsWith(chosen)));
+    }
     if (url.pathname === "/api/v1/household/members")
       return Response.json({ items: this.members, next_cursor: null });
     if (url.pathname.startsWith("/api/v1/"))
@@ -151,6 +168,12 @@ export class Fake {
     const to = url.searchParams.get("to") ?? "";
     const found = this.days
       .filter((day) => day.start.slice(0, 10) < to && day.end >= from)
+      .filter(
+        ({ calendar }) =>
+          this.older ||
+          !url.searchParams.has("shown") ||
+          !this.calendars.find(({ id }) => id === calendar)?.hidden,
+      )
       .sort((a, b) => a.start.localeCompare(b.start));
     const first = Number(url.searchParams.get("cursor") ?? 0);
     const next = first + this.pageSize;
