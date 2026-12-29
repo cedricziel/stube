@@ -155,10 +155,11 @@ void main() {
       freeBytes: () async => 100 << 30,
       onStaged: (item) async => handed.add(item.key.localId),
       sharedStillThere: () => assetsStillShared(library, {'trip'}),
+      covers: (_) => !unlisted,
       retrySharedNow: backUpNow,
       clock: () => now,
-      sharedReadTimeout: const Duration(milliseconds: 100),
-      sharedVideoReadTimeout: const Duration(seconds: 2),
+      readTimeout: const Duration(milliseconds: 100),
+      videoReadTimeout: const Duration(seconds: 2),
     );
     expect(unlisted, library.listingFails);
     return (outcome as StageFinished).counts;
@@ -317,5 +318,70 @@ void main() {
       ..level = LibraryAccess.limited;
     await run();
     expect(await row('s'), isNotNull);
+  });
+
+  group('an item of the own library', () {
+    Future<LedgerStatusSnapshot> status() =>
+        ledger.readStatus('dev-1', listLimit: 10, includeVideos: true);
+
+    test('a_read_that_does_not_end_waits_and_holds_nothing_up', () async {
+      library.own = [_asset('stuck'), _asset('own')];
+      library.hangs.add('stuck');
+
+      final counts = await run();
+
+      expect((counts.waitingForOriginal, counts.waitingForShared), (1, 0));
+      expect(handed, containsAll(['own', 's']));
+      expect((await row('stuck'))!.lastProblem, 'original-unavailable');
+
+      library.hangs.clear();
+      await run();
+      expect(handed, contains('stuck'));
+    });
+
+    test('one_the_phone_says_nothing_about_is_named_as_waiting', () async {
+      library.unnamed.add('own');
+
+      final counts = await run();
+
+      expect((counts.waitingForOriginal, counts.skippedStale), (1, 0));
+      expect((await row('own'))!.lastProblem, 'original-unavailable');
+      library.unnamed.clear();
+      await run();
+      expect(handed, contains('own'));
+    });
+
+    test('one_gone_before_it_was_sent_no_longer_waits', () async {
+      library.own = [_asset('gone'), _asset('own')];
+      library.openFails['gone'] = const LibraryOriginalUnavailable();
+      await run();
+      expect(await row('gone'), isNotNull);
+
+      library.own = [_asset('own')];
+      await run();
+
+      expect(await row('gone'), isNull);
+      expect(
+        (await status()).openRows.map((r) => r.localId),
+        isNot(contains('gone')),
+      );
+    });
+
+    test('one_not_listed_waits_on_without_the_whole_library', () async {
+      library.own = [_asset('gone'), _asset('own')];
+      library.openFails['gone'] = const LibraryOriginalUnavailable();
+      await run();
+      library.own = [_asset('own')];
+
+      library.level = LibraryAccess.limited;
+      await run();
+      expect(await row('gone'), isNotNull);
+
+      library
+        ..level = LibraryAccess.full
+        ..listingFails = true;
+      await run();
+      expect(await row('gone'), isNotNull);
+    });
   });
 }

@@ -639,3 +639,7 @@ Requires: photos-album-leave-household group 1
 
 - [x] 59.1 With all photos, cover every iCloud Shared Album in runs, counts, the restore check and phone albums, and say so at the choice. Failing tests `all_photos_covers_every_shared_album`, `selected_albums_cover_only_the_ticked_shared_ones`, `all_photos_checks_every_shared_album`, `all_photos_creates_every_album_shared_ones_too`, `all_photos_says_it_takes_every_shared_album`. Update the guide.
 - [ ] 59.2 On an iPhone with shared albums and "All photos", compare what each shared album holds with what Stube has after a run, for an album of one's own and one of somebody else's.
+
+## 60. Photos app: no item waits without a reason (amendment A41, scope `app-photos`)
+
+- [x] 60.1 Give up a silent read of any item, name an item the phone says nothing about, forget an unsent one that left the library, fill the albums while an item waits, and say what to do. Failing tests `a_read_that_does_not_end_waits_and_holds_nothing_up`, `one_the_phone_says_nothing_about_is_named_as_waiting`, `one_gone_before_it_was_sent_no_longer_waits`, `an_item_that_waits_does_not_keep_others_out_of_albums`. Update the guide.

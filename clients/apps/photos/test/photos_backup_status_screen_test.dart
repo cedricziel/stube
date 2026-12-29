@@ -685,8 +685,10 @@ void main() {
         expect(
           find.text(
             defaultTargetPlatform == TargetPlatform.android
-                ? 'Could not be read from this phone'
-                : 'Could not be read from this iPhone or iCloud',
+                ? 'Could not be read from this phone. Check that it opens on '
+                      'your phone, then press “Back up now”.'
+                : 'Could not be read from this iPhone or iCloud. Open it '
+                      'once in Photos, then press “Back up now”.',
           ),
           findsOneWidget,
         );
