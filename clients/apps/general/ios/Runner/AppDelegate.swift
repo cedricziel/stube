@@ -1,8 +1,11 @@
 import Flutter
 import UIKit
+import WatchConnectivity
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private var watch: WatchHandler?
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -17,6 +20,10 @@ import UIKit
       messenger: engineBridge.applicationRegistrar.messenger()
     )
     registerPrivateLinks(messenger: engineBridge.applicationRegistrar.messenger())
+    if WCSession.isSupported() {
+      watch = WatchHandler()
+      watch?.register(engineBridge.applicationRegistrar.messenger())
+    }
   }
 
   /// Hands the `dev.stube.general:` link to Dart. Dart calls `ready` when it listens and gets the

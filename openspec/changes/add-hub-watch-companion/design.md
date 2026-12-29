@@ -19,3 +19,24 @@ Keep the phone in a pocket during a shopping trip. Use the same session for due 
 ## Risks / Trade-offs
 
 A disconnected Watch cannot learn about immediate revocation. Limit exposure to the foreground shopping view for five minutes in memory and clear it immediately on known invalidation. Revalidate on return. A paired phone may be unable to serve a request while locked. Prove a round trip with Hub backgrounded and the phone locked before expanding beyond Shopping. If it fails, revisit the bridge before shipping.
+
+## Development build
+
+Hub embeds `dev.stube.general.watchkitapp` in Debug. Release excludes the Watch app while the paired journey and distribution signing remain unverified. Keep the existing iPhone release profile. The companion needs its own distribution profile before enabling it in Release.
+
+Run `flutter pub get` in `clients/apps/general`, then `flutter build ios --config-only --no-codesign --debug` on a Mac with both SDKs installed. Open `ios/Runner.xcworkspace`, select a development team for Runner and HubWatch and run Runner on the paired iPhone. Install Hub on the Watch if automatic installation is off. For a compile check without devices, run the following from the app directory.
+
+```sh
+xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
+  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build-for-testing
+```
+
+## Paired shopping test
+
+Use two synthetic members and record build, simulator and physical results separately in [#2618](https://github.com/cedricziel/stube/issues/2618). Run the phone-side checks from `clients/apps/general` with `flutter test test/watch_shopping_test.dart test/tasks_tab_test.dart`. Those tests simulate the channel and cannot verify iPhone wake-up.
+
+1. In web Tasks create a shared list and a private list with distinct names. Add milk to both. Sign in to Hub on the paired iPhone as the same member, select that household, leave Hub on Home and lock the phone.
+2. Open Shopping on the Watch. Verify the household, absence of the private list and presence of milk in the shared list. Have the other member rename the shared list, check milk and add bread. Refresh on the Watch with the phone still locked. Verify selection follows the rename and both items have the correct state.
+3. Repeat with large text and VoiceOver. Check the household, list name, checked state and refresh action on a small watch face.
+4. Disconnect the server and refresh. Check the stale time. Close the view and reopen offline. Verify no list remains. Repeat without closing and verify expiry five minutes after the last successful read.
+5. Reconnect and refresh. Switch households during a read, then sign out. Verify that late replies cannot restore the first household. Repeat after access is revoked and check that refresh removes the list even if it was previously visible offline.

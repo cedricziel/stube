@@ -16,6 +16,10 @@ In Hub, use `CopyAddressButton` in `clients/apps/general/lib/copy_address_button
 
 Both are token-driven. A screen composes them; it does not restyle them.
 
+### Hub on Apple Watch
+
+The watchOS target uses SwiftUI. Keep the first use of a control local to the target and share it across Watch screens on the second use. Use system typography, colors and native list controls. Let text wrap at large sizes. Make VoiceOver announce each item and its checked state together. Keep the current household and list identifiable when refreshing. Show an empty list only after a successful read. Label stale content with the last successful refresh time.
+
 ## Before writing any UI
 
 1. Search the inventory below and `web/packages/ui/src/index.ts` / `clients/packages/stube_ui/lib/stube_ui.dart`.
