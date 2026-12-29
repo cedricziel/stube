@@ -1,0 +1,570 @@
+//! Renaming a note together with the links that lead to it (notes-app D6), in one
+//! transaction: either the note and its links have the new name, or nothing changed.
+
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use axum::extract::{Path, State};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use axum::{Extension, Json};
+use http::Method;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use stube_sdk::authz::ObjectRef;
+use stube_sdk::db::sqlx;
+use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::mcp::{
+    IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec,
+};
+use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::openapi::openapi::request_body::RequestBody;
+use stube_sdk::openapi::openapi::{Components, Content, Ref, Required};
+use stube_sdk::openapi::{PartialSchema as _, ToSchema};
+use stube_sdk::route::IdempotencyMode;
+use stube_sdk::{
+    BlobMeta, CoreProblem, FieldError, HouseholdTx, IdempotencyCompletion, ModuleCtx, Principal,
+    Problem, PutReceipt, RouteMeta, RouteSpec, StoredResponse, TxScope,
+};
+use uuid::Uuid;
+
+use crate::names::Name;
+use crate::nodes::PatchNode;
+use crate::note_index::{self, Stored};
+use crate::note_links::{Target, place, resolve, sources, targets, viewable};
+use crate::note_marks::{self, Link};
+use crate::notebooks::{answer, member};
+use crate::scan::problem_response;
+use crate::tree::{Chain, Kind, OnConflict, global_id};
+
+const PATH: &str = "/files/{id}/note-rename";
+
+/// The most notes whose links one rename changes. The rest stays as it is and is counted.
+const LIMIT: usize = 500;
+/// The most bytes of text one rename reads and writes.
+const MAX_BYTES: usize = 16 * 1024 * 1024;
+/// The notes read first, so that a link saved a moment ago is known.
+const FRESH: note_index::Budget = note_index::Budget {
+    notes: 50,
+    time: Duration::from_secs(2),
+};
+/// How often they are looked up: again when one was saved while it was read.
+const FRESH_RUNS: usize = 3;
+
+/// The body of `POST /files/{id}/note-rename`.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenameNote {
+    /// The new name. The ending of the file stays, unless the name has one.
+    pub name: String,
+    /// Only answer how many notes would change.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// What a rename did, or would do.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RenamedNote {
+    /// The note's global ID.
+    pub id: String,
+    /// The new name of its file.
+    pub name: String,
+    /// How many notes have the new name in their links.
+    pub changed: usize,
+    /// How many notes keep a link to the old name: the caller may not change them, somebody
+    /// saved them meanwhile, or there were too many for one request.
+    pub not_changed: usize,
+    /// Whether links to the note were looked for. `false` when the caller may not view the
+    /// whole notebook, or the note is in none; the two are not told apart.
+    pub links_checked: bool,
+}
+
+fn missing() -> Problem {
+    Problem::core(CoreProblem::NotFound)
+}
+
+/// The new text of a note that links to the renamed one.
+struct Change {
+    id: Uuid,
+    version: i64,
+    text: String,
+}
+
+/// What a rename has to do.
+struct Plan {
+    /// The new name of the file.
+    name: String,
+    changes: Vec<Change>,
+    not_changed: usize,
+    links_checked: bool,
+}
+
+/// The new file name, with the ending of `old`.
+fn new_name(old: &str, wanted: &str) -> Result<Name, Problem> {
+    let wanted = wanted.trim();
+    let invalid = |why: &str| Problem::validation([FieldError::new("/name", why)]);
+    let words = note_marks::stem(wanted).trim();
+    if words.is_empty() {
+        return Err(invalid("must have a name"));
+    }
+    if words.contains(['[', ']', '|', '#']) {
+        return Err(invalid(
+            "must not contain `[`, `]`, `|` or `#`, which end a link to it",
+        ));
+    }
+    if words == wanted {
+        Name::parse(
+            &format!("{wanted}{}", &old[note_marks::stem(old).len()..]),
+            "/name",
+        )
+    } else {
+        Name::parse(wanted, "/name")
+    }
+}
+
+/// How a link in a note of `folder` names the renamed note: as before with the new name, and
+/// with more of its path when that leads to another note.
+fn rewritten(link: &Link, new: &str, note: &Target, targets: &[Target], folder: Uuid) -> String {
+    let last = link.name.rsplit('/').next().unwrap_or(&link.name);
+    let ending = &last[note_marks::stem(last).len()..];
+    let before = &link.name[..link.name.len() - last.len()];
+    let leads = |name: &String| resolve(targets, name, Some(folder)) == Some(note.id);
+    let mut name = format!("{before}{new}{ending}");
+    let mut path = format!("{new}{ending}");
+    let mut above = note.names.iter();
+    while !leads(&name) {
+        let Some(folder) = above.next() else { break };
+        path = format!("{folder}/{path}");
+        name.clone_from(&path);
+    }
+    name
+}
+
+/// `text` with `rename` put in the place of the names it answers for; `None` when that would
+/// change anything else in how the note reads, or make it longer than `most` bytes.
+fn replace(text: &str, most: usize, rename: impl Fn(&Link) -> Option<String>) -> Option<String> {
+    let mut wanted = note_marks::read(text);
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for link in &mut wanted.links {
+        let Some(name) = rename(link) else { continue };
+        out.push_str(&text[done..link.at.start]);
+        out.push_str(&name);
+        done = link.at.end;
+        link.name = name;
+        if out.len() + text.len() - done > most {
+            return None;
+        }
+    }
+    if done == 0 {
+        return None;
+    }
+    out.push_str(&text[done..]);
+    let mut read = note_marks::read(&out);
+    let same = read.links.len() == wanted.links.len();
+    for (new, old) in read.links.iter_mut().zip(&wanted.links) {
+        new.at = old.at.clone();
+    }
+    (same && read == wanted).then_some(out)
+}
+
+/// Whether the caller may rename the note, and to what.
+async fn renamable(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+    wanted: &str,
+) -> Result<(Chain, Name), Problem> {
+    member(principal)?;
+    let chain = Chain::load(tx, id)
+        .await?
+        .filter(Chain::is_live)
+        .ok_or_else(missing)?;
+    let note = chain.node().object();
+    let authz = ctx.authz()?;
+    let access = authz.access(tx, principal, "delete", &note).await?;
+    access.require()?;
+    // As for every rename: the folder gets a new name in it.
+    let folder = chain.nodes().get(1).ok_or_else(missing)?.object();
+    let access = authz.access(tx, principal, "edit", &folder).await?;
+    access.require()?;
+    if chain.node().kind != Kind::File || !note_marks::is_note(&chain.node().name) {
+        return Err(missing());
+    }
+    if crate::mounts::external_entry(tx, id).await? {
+        return Err(crate::mounts::read_only());
+    }
+    let name = new_name(&chain.node().name, wanted)?;
+    Ok((chain, name))
+}
+
+/// Finds the links that mean the note now, and what they become.
+async fn plan(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    id: Uuid,
+    wanted: &str,
+) -> Result<Plan, Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    let (chain, name) = renamable(ctx, &mut tx, principal, id, wanted).await?;
+    let mut plan = Plan {
+        name: name.as_str().to_owned(),
+        changes: Vec::new(),
+        not_changed: 0,
+        links_checked: false,
+    };
+    let old_key = note_marks::key(&chain.node().name);
+    let new = note_marks::stem(name.as_str());
+    let new_key = note_marks::key(name.as_str());
+    let place = place(&mut tx, &chain).await?;
+    // A link may mean a nearer note that this person cannot see, unless they see them all.
+    let root = ObjectRef::new(Kind::Folder.type_name(), place.root);
+    if !place.book
+        || viewable(ctx, &mut tx, principal, vec![root])
+            .await?
+            .is_empty()
+    {
+        return Ok(plan);
+    }
+    plan.links_checked = true;
+    if old_key == new_key {
+        return Ok(plan);
+    }
+    let now = targets(ctx, &mut tx, principal, &place, &old_key).await?;
+    let mut then = targets(ctx, &mut tx, principal, &place, &new_key).await?;
+    let Some(note) = now.iter().find(|target| target.id == id) else {
+        return Ok(plan);
+    };
+    let note = note.renamed(&new_key);
+    then.push(note.clone());
+    let from: HashMap<Uuid, Option<Uuid>> = sources(&mut tx, &place, &old_key)
+        .await?
+        .into_iter()
+        .filter(|source| resolve(&now, &source.text, source.folder) == Some(id))
+        .map(|source| (source.id, source.folder))
+        .collect();
+    let objects: Vec<ObjectRef> = from
+        .keys()
+        .map(|id| ObjectRef::new(Kind::File.type_name(), *id))
+        .collect();
+    let may = crate::note_links::allowed(ctx, &mut tx, principal, "edit", objects).await?;
+    let may: HashSet<Uuid> = may.into_iter().map(|object| object.id).collect();
+    let mut ids: Vec<Uuid> = may.iter().copied().collect();
+    // One order for everybody, so that two renames never wait for each other.
+    ids.sort_unstable();
+    let mut notes: Vec<Stored> = sqlx::query_as(
+        "SELECT id, content_version, blob_hash, size FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = ANY($1) \
+           AND blob_hash IS NOT NULL ORDER BY id",
+    )
+    .bind(&ids)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    tx.commit().await?;
+    notes.truncate(LIMIT);
+    plan.not_changed = from.len() - notes.len();
+    let mut bytes = 0;
+    for stored in notes {
+        let folder = from.get(&stored.id).copied().flatten();
+        let text = if bytes > MAX_BYTES {
+            None
+        } else {
+            note_index::content(ctx, scope, &stored).await?
+        };
+        let read = text.as_ref().map_or(0, String::len);
+        bytes += read;
+        let text = text.filter(|_| bytes <= MAX_BYTES);
+        let changed = text.zip(folder).and_then(|(text, folder)| {
+            // A long name can make a note with many links much longer.
+            replace(&text, MAX_BYTES - bytes + read, |link| {
+                let means = note_marks::key(&link.name) == old_key
+                    && resolve(&now, &link.name, Some(folder)) == Some(id);
+                means.then(|| rewritten(link, new, &note, &then, folder))
+            })
+        });
+        match changed {
+            Some(text) => {
+                bytes += text.len().saturating_sub(read);
+                plan.changes.push(Change {
+                    id: stored.id,
+                    version: stored.content_version,
+                    text,
+                });
+            }
+            None => plan.not_changed += 1,
+        }
+    }
+    Ok(plan)
+}
+
+/// Where the answer is kept for a repeated request.
+enum Keep<'a> {
+    Rest(Option<IdempotencyCompletion>),
+    Tool(Option<&'a ToolReplay>),
+}
+
+impl Keep<'_> {
+    async fn store(&self, tx: &mut HouseholdTx, body: &RenamedNote) -> Result<(), Problem> {
+        match self {
+            Self::Rest(Some(completion)) => {
+                let response = StoredResponse {
+                    status: 200,
+                    headers: vec![("content-type".into(), "application/json".into())],
+                    body: serde_json::to_vec(body)
+                        .map_err(|e| Problem::internal(&e))?
+                        .into(),
+                };
+                completion.complete(tx.conn(), &response).await?;
+            }
+            Self::Tool(Some(replay)) => replay.complete(tx, &json!(body)).await?,
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+async fn rename(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: Uuid,
+    request: &RenameNote,
+    keep: &Keep<'_>,
+) -> Result<RenamedNote, Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    renamable(ctx, &mut tx, principal, id, &request.name).await?;
+    tx.commit().await?;
+    for _ in 0..FRESH_RUNS {
+        if !note_index::run(ctx, &scope, FRESH).await? {
+            break;
+        }
+    }
+    let plan = plan(ctx, &scope, principal, id, &request.name).await?;
+    let answer = RenamedNote {
+        id: global_id(Kind::File, id),
+        name: plan.name,
+        changed: plan.changes.len(),
+        not_changed: plan.not_changed,
+        links_checked: plan.links_checked,
+    };
+    if request.dry_run {
+        let mut tx = ctx.begin(&scope).await?;
+        keep.store(&mut tx, &answer).await?;
+        tx.commit().await?;
+        return Ok(answer);
+    }
+    let mut stored = Vec::with_capacity(plan.changes.len());
+    for change in plan.changes {
+        let body = futures_util::stream::iter([Ok(change.text.into())]);
+        let blob = ctx
+            .blobs()
+            .map_err(|e| Problem::internal(&e))?
+            .put(&scope, Box::pin(body), None, None)
+            .await
+            .map_err(Problem::from)?;
+        stored.push((change.id, change.version, blob));
+    }
+    write(ctx, &scope, principal, id, answer, &stored, keep).await
+}
+
+/// Renames the file and saves the notes. One that has another version by now stays as it is.
+async fn write(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    id: Uuid,
+    mut answer: RenamedNote,
+    notes: &[(Uuid, i64, (BlobMeta, PutReceipt))],
+    keep: &Keep<'_>,
+) -> Result<RenamedNote, Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    let change = PatchNode {
+        name: Some(answer.name.clone()),
+        parent: None,
+        on_conflict: OnConflict::Fail,
+    };
+    crate::nodes::patch_in(ctx, &mut tx, principal, id, None, change, None).await?;
+    for (note, version, (meta, receipt)) in notes {
+        let saved =
+            crate::uploads::replace_in(ctx, &mut tx, principal, *note, *version, meta, receipt);
+        match saved.await {
+            Ok(()) => {}
+            // Saved by somebody, locked by another program or taken away meanwhile.
+            Err(problem) if problem.status().is_client_error() => {
+                answer.changed -= 1;
+                answer.not_changed += 1;
+            }
+            Err(problem) => return Err(problem),
+        }
+    }
+    keep.store(&mut tx, &answer).await?;
+    tx.commit().await?;
+    Ok(answer)
+}
+
+/// A repeated answer names a note, so it needs the same access as the first.
+async fn still_visible(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    id: Uuid,
+) -> Result<(), Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    replay: Option<Extension<StoredResponse>>,
+    body: axum::body::Bytes,
+) -> Result<Response, Problem> {
+    let request: RenameNote = serde_json::from_slice(&body)
+        .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
+    if let Some(Extension(stored)) = replay {
+        let scope = TxScope::from_principal(&principal)?;
+        still_visible(&ctx, &scope, &principal, id).await?;
+        return crate::nodes::original(stored);
+    }
+    let keep = Keep::Rest(completion.map(|Extension(completion)| completion));
+    Ok(Json(rename(&ctx, &principal, id, &request, &keep).await?).into_response())
+}
+
+pub(crate) fn spec() -> RouteSpec {
+    let mut components = Components::new();
+    components
+        .schemas
+        .insert("RenameNote".into(), RenameNote::schema());
+    components
+        .schemas
+        .insert("RenamedNote".into(), RenamedNote::schema());
+    let operation = OperationBuilder::new()
+        .operation_id(Some("renameNote"))
+        .tag("files")
+        .description(Some(
+            "Renames a note and, when the caller may view its whole notebook, puts the new name \
+             into the `[[links]]` that lead to it, in every note there the caller may edit. Each \
+             of those notes keeps its earlier version. Notes with a link that stay as they are \
+             are counted. Otherwise only the note is renamed and `links_checked` is false. \
+             `dry_run` only counts.",
+        ))
+        .request_body(Some(
+            RequestBody::builder()
+                .required(Some(Required::True))
+                .content(
+                    "application/json",
+                    Content::new(Some(Ref::from_schema_name("RenameNote"))),
+                )
+                .build(),
+        ))
+        .response("200", answer("What was renamed", "RenamedNote"))
+        .response("403", problem_response("The caller may only view the note"))
+        .response("404", problem_response("No such note"))
+        .response("409", problem_response("The name is taken"))
+        .build();
+    RouteSpec::new(1, Method::POST, PATH, post(route), operation)
+        .with_components(components)
+        .with_meta(
+            // It stores new content, like the content routes.
+            RouteMeta::rest(&Method::POST)
+                .with_extra_scope("core:write")
+                .with_idempotency(IdempotencyMode::ReplayAuthorized),
+        )
+}
+
+pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
+    ToolSpec::builder(
+        "rename_note",
+        "Rename note and links to it",
+        "Renames a note and the [[links]] to it in the notes of its notebook that you may edit. dry_run only counts those notes. When links_checked is false, no links were changed: tell the person.",
+    )
+    .input_schema(json!({"type":"object","required":["id","name"],"additionalProperties":false,
+        "properties":{"id":{"type":"string","description":"The note's global file ID"},
+        "name":{"type":"string","description":"The new name; .md is added"},
+        "dry_run":{"type":"boolean"}}}))
+    .output_schema(json!(RenamedNote::schema()))
+    .extra_scopes(["core:write"])
+    .transactional_replay()
+    .annotations(ToolAnnotations::new(false, true, true, false))
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("POST", PATH)
+    .build()
+}
+
+pub(crate) async fn call(
+    ctx: &ModuleCtx,
+    call: &dyn ToolCallCtx,
+    mut args: Value,
+) -> Result<Value, Problem> {
+    let id = crate::nodes::node_id(args["id"].as_str().unwrap_or_default())?;
+    if let Some(ToolReplay::Stored(value)) = call.replay() {
+        still_visible(ctx, call.scope(), call.principal(), id).await?;
+        return Ok(value.clone());
+    }
+    if let Some(fields) = args.as_object_mut() {
+        fields.remove("id");
+    }
+    let request: RenameNote = serde_json::from_value(args)
+        .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
+    let keep = Keep::Tool(call.replay());
+    Ok(json!(
+        rename(ctx, call.principal(), id, &request, &keep).await?
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_stays_within_the_limit() {
+        let text = "[[List]] [[List]] end";
+        let new = |most| replace(text, most, |_| Some("Shoes".into()));
+        assert_eq!(new(23).as_deref(), Some("[[Shoes]] [[Shoes]] end"));
+        assert_eq!(new(22), None);
+    }
+
+    #[test]
+    fn only_the_name_changes() {
+        let text = "---\nup: \"[[List]]\"\n---\r\n# [[list#Shoes|shoes]] `[[List]]`\r\n\
+                    | a |\n| - |\n| [[ Trips/List.md \\| x]] |\n\n[[Lists]] ![[List]] &amp;";
+        let new = replace(text, usize::MAX, |link| {
+            (note_marks::key(&link.name) == "list").then(|| link.name.replace("ist", "ist 2"))
+        });
+        let wanted = "---\nup: \"[[List]]\"\n---\r\n# [[list 2#Shoes|shoes]] `[[List]]`\r\n\
+                      | a |\n| - |\n| [[ Trips/List 2.md \\| x]] |\n\n[[Lists]] ![[List 2]] &amp;";
+        assert_eq!(new.as_deref(), Some(wanted));
+        assert_eq!(replace(text, usize::MAX, |_| None), None);
+    }
+
+    #[test]
+    fn a_name_that_would_read_as_something_else_is_not_written() {
+        let read = |name: &str| replace("**[[List]]**", usize::MAX, |_| Some(name.to_owned()));
+        assert_eq!(read("A <b>").as_deref(), None);
+        assert_eq!(read("A `b`").as_deref(), None);
+        assert_eq!(read("a_b * c").as_deref(), Some("**[[a_b * c]]**"));
+    }
+
+    #[test]
+    fn the_ending_stays() {
+        let name = |old, new| new_name(old, new).map(|name| name.as_str().to_owned());
+        assert_eq!(
+            name("List.markdown", " Shoes ").ok().as_deref(),
+            Some("Shoes.markdown")
+        );
+        assert_eq!(
+            name("List.md", "Shoes.MD").ok().as_deref(),
+            Some("Shoes.MD")
+        );
+        for wrong in ["", " .md", "a|b", "a#b", "[a]", "a/b"] {
+            assert!(name("List.md", wrong).is_err(), "{wrong}");
+        }
+    }
+}

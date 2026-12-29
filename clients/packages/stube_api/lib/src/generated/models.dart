@@ -357,6 +357,40 @@ class AdminAccounts {
   };
 }
 
+class AdminHousehold {
+  const AdminHousehold({required this.id, required this.name});
+
+  factory AdminHousehold.fromJson(Map<String, dynamic> json) =>
+      AdminHousehold(id: json['id'] as String, name: json['name'] as String);
+
+  final String id;
+  final String name;
+  Map<String, dynamic> toJson() => {'id': id, 'name': name};
+}
+
+class AdminHouseholds {
+  const AdminHouseholds({required this.items, this.nextCursor});
+
+  factory AdminHouseholds.fromJson(Map<String, dynamic> json) =>
+      AdminHouseholds(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => AdminHousehold.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<AdminHousehold> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
 /// A safe instance-admin summary. It includes the owning household, never the payload.
 class AdminJobItem {
   const AdminJobItem({
@@ -4399,6 +4433,18 @@ class LinkRequest {
   };
 }
 
+/// A note that links to the one asked for.
+class LinkedNote {
+  const LinkedNote({required this.id, required this.name});
+
+  factory LinkedNote.fromJson(Map<String, dynamic> json) =>
+      LinkedNote(id: json['id'] as String, name: json['name'] as String);
+
+  final String id;
+  final String name;
+  Map<String, dynamic> toJson() => {'id': id, 'name': name};
+}
+
 /// One page of live links.
 class LinksPage {
   const LinksPage({required this.items, this.nextCursor});
@@ -4780,6 +4826,56 @@ class NewNotebook {
     if (ensure != null) 'ensure': ensure!,
     if (folder != null) 'folder': folder!,
     if (name != null) 'name': name!,
+  };
+}
+
+/// The notes that link to a note.
+class NoteLinks {
+  const NoteLinks({required this.linkedFrom, required this.truncated});
+
+  factory NoteLinks.fromJson(Map<String, dynamic> json) => NoteLinks(
+    linkedFrom: (json['linked_from'] as List<dynamic>)
+        .map((item) => LinkedNote.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    truncated: json['truncated'] as bool,
+  );
+
+  final List<LinkedNote> linkedFrom;
+  final bool truncated;
+  Map<String, dynamic> toJson() => {
+    'linked_from': linkedFrom.map((item) => item.toJson()).toList(),
+    'truncated': truncated,
+  };
+}
+
+/// A tag and how many notes hold it.
+class NoteTag {
+  const NoteTag({required this.notes, required this.tag});
+
+  factory NoteTag.fromJson(Map<String, dynamic> json) =>
+      NoteTag(notes: json['notes'] as int, tag: json['tag'] as String);
+
+  final int notes;
+  final String tag;
+  Map<String, dynamic> toJson() => {'notes': notes, 'tag': tag};
+}
+
+/// The tags of a notebook.
+class NoteTags {
+  const NoteTags({required this.items, required this.truncated});
+
+  factory NoteTags.fromJson(Map<String, dynamic> json) => NoteTags(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => NoteTag.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    truncated: json['truncated'] as bool,
+  );
+
+  final List<NoteTag> items;
+  final bool truncated;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'truncated': truncated,
   };
 }
 
@@ -6541,6 +6637,23 @@ class ReindexRun {
   Map<String, dynamic> toJson() => {'id': id, 'state': state};
 }
 
+/// The body of `POST /files/{id}/note-rename`.
+class RenameNote {
+  const RenameNote({this.dryRun, required this.name});
+
+  factory RenameNote.fromJson(Map<String, dynamic> json) => RenameNote(
+    dryRun: json['dry_run'] == null ? null : json['dry_run'] as bool,
+    name: json['name'] as String,
+  );
+
+  final bool? dryRun;
+  final String name;
+  Map<String, dynamic> toJson() => {
+    if (dryRun != null) 'dry_run': dryRun!,
+    'name': name,
+  };
+}
+
 class RenameShoppingItem {
   const RenameShoppingItem({required this.label, required this.revision});
 
@@ -6566,6 +6679,38 @@ class RenameTaskList {
   final String name;
   final int revision;
   Map<String, dynamic> toJson() => {'name': name, 'revision': revision};
+}
+
+/// What a rename did, or would do.
+class RenamedNote {
+  const RenamedNote({
+    required this.changed,
+    required this.id,
+    required this.linksChecked,
+    required this.name,
+    required this.notChanged,
+  });
+
+  factory RenamedNote.fromJson(Map<String, dynamic> json) => RenamedNote(
+    changed: json['changed'] as int,
+    id: json['id'] as String,
+    linksChecked: json['links_checked'] as bool,
+    name: json['name'] as String,
+    notChanged: json['not_changed'] as int,
+  );
+
+  final int changed;
+  final String id;
+  final bool linksChecked;
+  final String name;
+  final int notChanged;
+  Map<String, dynamic> toJson() => {
+    'changed': changed,
+    'id': id,
+    'links_checked': linksChecked,
+    'name': name,
+    'not_changed': notChanged,
+  };
 }
 
 /// The answer of an accepted rescan.

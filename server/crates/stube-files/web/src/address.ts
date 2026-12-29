@@ -20,7 +20,7 @@ export function addressOf(url: string): { href: string; says: string } | "relati
   return "unsafe";
 }
 
-function decode(text: string): string {
+export function decode(text: string): string {
   try {
     return decodeURIComponent(text);
   } catch {

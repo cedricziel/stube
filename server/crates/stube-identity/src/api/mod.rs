@@ -7,6 +7,7 @@ mod credentials;
 mod device_setup;
 mod document;
 mod household;
+mod households;
 mod identity_providers;
 mod invitations;
 mod join_rules;
@@ -281,13 +282,14 @@ impl ApiHandle {
 }
 
 /// Identity's `/api/v1` routes, served by the services `handle` holds; those
-/// of `identity_providers` and `recovery_links` are instance-admin routes below
+/// of `identity_providers`, `recovery_links` and `households` are instance-admin routes below
 /// `/api/v1/admin`.
 #[must_use]
 pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
     let admin = identity_providers::routes()
         .into_iter()
         .chain(recovery_links::routes())
+        .chain(households::routes())
         .map(|route| spec(handle, route).with_instance_admin());
     me::routes()
         .into_iter()

@@ -34,3 +34,24 @@ export function followRoutes(
     });
   });
 }
+
+/**
+ * The answer to a window that wants to close. Hub closes it by itself after five seconds without
+ * one, so a slow save says no first and closes the window when it is done.
+ */
+export function inTime(ctx: ModuleContext, may: Promise<boolean>): Promise<boolean> {
+  let late = false;
+  const wait = new Promise<boolean>((resolve) =>
+    setTimeout(() => {
+      late = true;
+      resolve(false);
+    }, 4000),
+  );
+  return Promise.race([
+    may.then((yes) => {
+      if (yes && late) ctx.window.close();
+      return yes;
+    }),
+    wait,
+  ]);
+}

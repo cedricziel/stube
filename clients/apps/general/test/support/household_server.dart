@@ -54,6 +54,13 @@ Map<String, Object?> navModule(
   },
 };
 
+/// Notes as the `apps` of the Files surface names it.
+const notesApp = <String, Object?>{
+  'id': 'notes',
+  'nav': {'name': 'Notes', 'icon': 'file-text'},
+  'routes': ['/notes'],
+};
+
 /// One row of `GET /household/members`.
 Map<String, Object?> rosterMember(
   String id,

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { EmptyState, Icon, ListView } from "@stube/ui";
+  import { EmptyState, Icon, ListView, Menu, type Point } from "@stube/ui";
   import type { Entry, PlaceView } from "./places.ts";
 
   let {
@@ -9,6 +9,9 @@
     place: PlaceView;
     onopen: (entry: Entry) => void;
   } = $props();
+
+  const id = $props.id();
+  let asked = $state.raw<{ entry: Entry; at: Point } | null>(null);
 </script>
 
 {#snippet empty()}
@@ -25,6 +28,11 @@
   key={(entry: Entry) => entry.id}
   textOf={(entry: Entry) => entry.name}
   onactivate={onopen}
+  onmenu={(entry: Entry, at: Point) => {
+    if (!entry.opens) return false;
+    asked = { entry, at };
+    return true;
+  }}
   rowHeight={56}
   {empty}
 >
@@ -39,6 +47,24 @@
     </div>
   {/snippet}
 </ListView>
+<Menu
+  id="{id}-entry"
+  label="Actions for {asked?.entry.name ?? ''}"
+  items={[
+    {
+      id: "open",
+      label: "Open",
+      hint: "Enter",
+      onselect: () => {
+        if (asked) onopen(asked.entry);
+      },
+    },
+  ]}
+  at={asked?.at ?? null}
+  ontoggle={(opened: boolean) => {
+    if (!opened) asked = null;
+  }}
+/>
 
 <style>
   .row {
