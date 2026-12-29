@@ -322,7 +322,9 @@ describe("Space previews in the real Files bundle in the host page", () => {
     expect(await selected()).toEqual([]);
     expect(await preview().count()).toBe(0);
 
-    // Space inside a type-ahead run is part of the name, not a preview.
+    // Space inside a type-ahead run is part of the name, not a preview. A run ends half a second
+    // after its last key, so the page's clock stands still while the keys arrive.
+    await page.clock.setFixedTime(new Date());
     for (const key of "my n")
       await page.keyboard.press(key === " " ? "Space" : key);
     expect(await state().then((s) => s.active)).toContain("my notes.txt");
