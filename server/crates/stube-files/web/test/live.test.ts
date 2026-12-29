@@ -12,6 +12,7 @@ import {
   filesContext,
   folder,
   folderId,
+  mountItem,
   node,
   nodePath,
   problem,
@@ -381,7 +382,7 @@ const MEDIA = node(folderId(20), "Media", {
 });
 const MOUNT_ID = "stube:files:mount:0190aa00-0000-7000-8000-000000000020";
 const MOUNTS = "GET /api/files/v1/mounts";
-const mediaApi = (state: string, extra: Record<string, unknown> = {}) => ({
+const mediaApi = (state: "unavailable" | "removal_held", extra: Record<string, unknown> = {}) => ({
   ...folder(
     MEDIA,
     [node(fileId(21), "film.mkv", { origin: "external", available: false })],
@@ -389,13 +390,14 @@ const mediaApi = (state: string, extra: Record<string, unknown> = {}) => ({
   ),
   [MOUNTS]: {
     items: [
-      {
+      mountItem({
         id: MOUNT_ID,
         folder: MEDIA.id,
         state,
         held_removals: state === "removal_held" ? 6000 : null,
         root_changed: state === "unavailable",
-      },
+        problem: state === "unavailable" ? "replaced" : null,
+      }),
     ],
   },
   ...extra,
