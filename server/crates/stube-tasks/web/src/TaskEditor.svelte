@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { Button, TextField, Select } from "@stube/ui";
+  import { Button, MenuButton, TextField, Select } from "@stube/ui";
 
   interface Draft {
     name: string;
@@ -11,10 +11,12 @@
     initial,
     weekly,
     options,
+    lists,
     note,
     disabled,
     saveDisabled,
     onsave,
+    onmove,
     ondelete,
     oncancel,
   }: {
@@ -22,11 +24,14 @@
     weekly: boolean;
     /** Who can do the task. Without them only the person whose list it is can. */
     options: { value: string; label: string }[] | undefined;
+    /** The lists that the task can move to. */
+    lists: { id: string; name: string }[];
     /** Why the typed values were not saved. */
     note: string;
     disabled: boolean;
     saveDisabled: boolean;
     onsave: (draft: Draft) => void;
+    onmove: (list: string) => void;
     ondelete: () => void;
     oncancel: () => void;
   } = $props();
@@ -41,6 +46,11 @@
     !options || options.some((o) => o.value === assignee),
   );
   const incomplete = $derived(!name.trim() || (weekly && (!due || !assigned)));
+  const typed = $derived(
+    name !== initial.name ||
+      due !== initial.due ||
+      assignee !== initial.assignee,
+  );
   onMount(() => form?.querySelector("input")?.focus());
 </script>
 
@@ -75,6 +85,26 @@
       {/if}
     {/if}
   </div>
+  {#if lists.length}
+    <div class="move">
+      {#if typed || saveDisabled}
+        <Button size="sm" disabled>Move to …</Button>
+      {:else}
+        <MenuButton
+          size="sm"
+          label="Move to …"
+          items={lists.map((list) => ({
+            id: list.id,
+            label: list.name,
+            onselect: () => {
+              onmove(list.id);
+            },
+          }))}
+        />
+      {/if}
+      {#if typed}<small>Save your changes before you move it.</small>{/if}
+    </div>
+  {/if}
   <div class="actions">
     <span class="remove">
       <Button variant="quiet" disabled={saveDisabled} onclick={ondelete}>
@@ -110,6 +140,16 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
+  }
+  .move {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  small {
+    font: var(--type-label);
+    color: var(--ink-muted);
   }
   .remove {
     margin-inline-end: auto;

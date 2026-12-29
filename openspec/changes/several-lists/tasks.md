@@ -32,7 +32,7 @@ Two pull requests, web and Hub, about 250 and 300 lines. A person writes down a 
 Two pull requests, about 350 and 350 lines. A person who wrote a task into the wrong list corrects it.
 
 - [x] 3.1 Start with `move_task_parity`, `moved_task_has_no_old_id`, `move_into_a_foreign_list_is_not_found`, `retried_move_makes_one_task`, `weekly_task_goes_to_who_moves_it` and `moved_task_leaves_search`. Add both routes and their tools with `always_confirm`, with `mcp_confirm` coverage.
-- [ ] 3.2 Start with "asks when others gain or lose sight", "asks nothing between household lists" and "retries the same move", on web and in Hub.
+- [x] 3.2 Start with "asks when others gain or lose sight", "asks nothing between household lists" and "retries the same move", on web and in Hub.
 
 ## 4. Add many items at once
 

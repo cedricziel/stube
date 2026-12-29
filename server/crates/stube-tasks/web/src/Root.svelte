@@ -10,6 +10,7 @@
     Icon,
     IconButton,
     Checkbox,
+    Dialog,
     itemMenu,
   } from "@stube/ui";
   import { completeWord, type Menus } from "./item-actions.ts";
@@ -116,6 +117,7 @@
     rows = undefined;
     editing = undefined;
     edited = undefined;
+    moving = undefined;
     changed = "";
     focusNext = undefined;
     message = "";
@@ -442,6 +444,61 @@
         (other) => other.id === row.id,
       ),
     });
+  }
+  /** A move that changes who sees a task or whose it is, until the person agreed. */
+  let moving = $state.raw<{ row: Row; to: List }>();
+  function movesTo(row: Row, id: string) {
+    const to = lists.find((list) => list.id === id);
+    if (!to) return;
+    if ((to.kind === "private") !== mine || becomesMine(row, to))
+      moving = { row, to };
+    else moveTask(row, to);
+  }
+  /** Whether the person of a weekly task cannot use the new list. */
+  const becomesMine = (row: Row, to: List) =>
+    "title" in row &&
+    !mine &&
+    (row.assignee === null ||
+      (to.kind === "private" && row.assignee !== ctx.session.accountId));
+  function moveTask(row: Row, to: List) {
+    moving = undefined;
+    const { signal } = ctx;
+    const params = { path: { id: row.id } };
+    const body = { list_id: to.id, revision: row.revision ?? 0 };
+    const write = {
+      item: row,
+      gone: "That task or list was removed.",
+      focus: "[data-new] input",
+      done: () => {
+        edited = undefined;
+        rows = rows?.filter((other) => other.id !== row.id);
+        notice = {
+          text: "Moved “" + taskName(row) + "” to " + to.name + ".",
+          list: selected?.id,
+        };
+        return false;
+      },
+    };
+    if ("title" in row)
+      send(
+        (header) =>
+          client.POST("/api/tasks/v1/chores/{id}/move", {
+            params: { ...params, header },
+            body,
+            signal,
+          }),
+        write,
+      );
+    else
+      send(
+        (header) =>
+          client.POST("/api/tasks/v1/shopping/{id}/move", {
+            params: { ...params, header },
+            body,
+            signal,
+          }),
+        write,
+      );
   }
   function editTask(row: Row) {
     edited = row;
@@ -983,11 +1040,17 @@
                       }}
                       weekly={"title" in edited}
                       options={mine ? undefined : options}
+                      lists={[...own, ...shared].filter(
+                        (list) => list.id !== selected?.id,
+                      )}
                       note={changed}
                       disabled={locked}
                       saveDisabled={blocked}
                       onsave={(draft: Draft) => {
                         if (edited) saveTask(edited, draft);
+                      }}
+                      onmove={(id: string) => {
+                        if (edited) movesTo(edited, id);
                       }}
                       ondelete={() => {
                         if (edited) deleteTask(edited);
@@ -1028,6 +1091,35 @@
         {/each}
       </article>
     </div>
+    {#if moving}
+      {@const { row, to } = moving}
+      <Dialog
+        bind:open={
+          () => true,
+          (open) => {
+            if (!open) moving = undefined;
+          }
+        }
+        title="Move “{taskName(row)}” to {to.name}?"
+        description={(to.kind === "private"
+          ? "Only you will see it. It disappears for the others."
+          : mine
+            ? "Everyone in your household except guests will see and can change it."
+            : "") + (becomesMine(row, to) ? " It becomes your task." : "")}
+      >
+        {#snippet actions()}
+          <Button onclick={() => (moving = undefined)}>Cancel</Button>
+          <Button
+            variant="primary"
+            onclick={() => {
+              moveTask(row, to);
+            }}
+          >
+            Move to {to.name}
+          </Button>
+        {/snippet}
+      </Dialog>
+    {/if}
     <ItemMenus
       bind:this={menus}
       tasks={rows ?? []}
@@ -1037,6 +1129,7 @@
       ready={!blocked}
       complete={submit}
       edit={editTask}
+      move={movesTo}
       remove={deleteTask}
       open={openList}
       {editList}

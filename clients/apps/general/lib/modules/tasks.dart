@@ -622,6 +622,7 @@ class _TasksState extends State<_Tasks> {
           action(completeWord(row), () => complete(row)),
         if (corrections) ...[
           action('Edit', () => beginTask(row)),
+          if (canMove) action('Move to …', () => unawaited(moveTask(row))),
           action('Delete', () => deleteTask(row), destructive: true),
         ],
       ],
@@ -654,6 +655,90 @@ class _TasksState extends State<_Tasks> {
       item: row is ShoppingItem ? row : null,
       chore: row is WeeklyChore ? row : null,
       done: removed('Deleted “$name”.', 'Undo delete'),
+    );
+  }
+
+  /// Older servers cannot move a task, and send no kind.
+  bool get canMove =>
+      lists.length > 1 && lists.every((list) => list.kind != null);
+
+  /// Asks where a task goes, and once more when that changes who sees it.
+  Future<void> moveTask(Object row) async {
+    final form = task;
+    final due = taskDue?.toIso8601String().substring(0, 10);
+    if (form != null &&
+        (row is ShoppingItem
+            ? taskName.text != row.label
+            : row is WeeklyChore &&
+                  (taskName.text != row.title ||
+                      due != row.dueOn ||
+                      taskAssignee != row.assignee))) {
+      setState(() => notice = 'Save your changes before you move it.');
+      return;
+    }
+    final to = await showStubeChoiceSheet<_ListInfo, _ListInfo>(
+      context: context,
+      title: 'Move to …',
+      choices: [
+        ...lists.where(isOwn),
+        ...lists.where((row) => !isOwn(row)),
+      ].where((list) => list.id != selected).toList(),
+      labelOf: (list) => list.name,
+      row: (context, list) => ListTile(
+        leading: isOwn(list)
+            ? const StubeIcon('lock', semanticLabel: 'Only you')
+            : const StubeIcon('household', semanticLabel: 'Household'),
+        title: Text(list.name),
+        onTap: () => Navigator.pop(context, list),
+      ),
+    );
+    if (to == null || !mounted || task != form) return;
+    final name = row is ShoppingItem ? row.label : (row as WeeklyChore).title;
+    // The person of a weekly task has to be able to use the new list.
+    final becomesMine =
+        row is WeeklyChore &&
+        !mine &&
+        (row.assignee == null ||
+            isOwn(to) && row.assignee != widget.ctx.session.accountId);
+    if (isOwn(to) != mine || becomesMine) {
+      final agreed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Move “$name” to ${to.name}?'),
+          content: Text(
+            [
+              if (isOwn(to))
+                'Only you will see it. It disappears for the others.'
+              else if (mine)
+                'Everyone in this household except guests will see and can '
+                    'change it.',
+              if (becomesMine) 'It becomes your task.',
+            ].join(' '),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text('Move to ${to.name}'),
+            ),
+          ],
+        ),
+      );
+      if (agreed != true || !mounted || task != form) return;
+    }
+    write(
+      '${taskPath(row)}/move',
+      {'list_id': to.id, 'revision': revisionOf(row)},
+      item: row is ShoppingItem ? row : null,
+      chore: row is WeeklyChore ? row : null,
+      gone: 'That task or list was removed.',
+      done: (_) {
+        endTask();
+        return 'Moved “$name” to ${to.name}.';
+      },
     );
   }
 
@@ -908,6 +993,11 @@ class _TasksState extends State<_Tasks> {
             onPressed: enabled ? () => deleteTask(task!) : null,
             child: const Text('Delete'),
           ),
+          if (canMove)
+            TextButton(
+              onPressed: enabled ? () => unawaited(moveTask(task!)) : null,
+              child: const Text('Move to …'),
+            ),
           TextButton(
             // Retry would still send what a closed form showed.
             onPressed: enabled
