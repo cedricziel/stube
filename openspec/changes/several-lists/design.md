@@ -1,0 +1,258 @@
+# Design
+
+## Context
+
+Decisions 1 to 10 of [`several-calendars`](../several-calendars/design.md) are the base. This
+file says only what differs. "List" and "book" stand for "calendar", "task" and "contact" for
+"event".
+
+**Contacts** already has what Calendar had: `books` through `stube_sdk::collections`,
+`cards.book_id` with null for Household, and both books at `/dav/contacts/`.
+
+**Tasks** is not part of Calendar. It has `lists`, `shopping_items` (a task to tick off) and
+`chores` (a weekly task with a person and a date). `list_id` null means the original Shopping
+or Chores list. Every check asks for `edit` on the household, and changes find a task by its
+ID alone. Hub has native Tasks screens, so each Tasks screen exists twice.
+
+## Decisions: both
+
+### 1. The same words and shapes
+
+| | Calendar | Tasks | Contacts |
+| --- | --- | --- | --- |
+| Only you | Private | Private | Private |
+| The household's | Household | Shopping, Chores and the named lists of today | Household |
+| Added type | `calendar/added` | `tasks/added` | `contacts/added` |
+| `kind` | `shared`, `private`, `added` | the same | the same |
+
+Headings, questions, dialogs and the sentence about who sees something are Calendar's, with
+the noun exchanged: "Only you", "Shared with the household", "Shared with chosen people".
+Limits are the same: 20 for each person, deleted ones included, and 30 days.
+
+A name of a new list or book follows Calendar's rule and stands after the fixed text of a
+question. "Private" and "Household" are refused, also for a new household list. A list name
+keeps its 80 characters of today, a book name has 60 as a calendar has.
+
+### 2. What is shared, and what is not
+
+Three modules would hold the same code. The smallest pieces that end this:
+
+1. **`stube_sdk::collections::Added`**: Calendar's `added.rs` with the type, opening,
+   creating, renaming, the limit, deleting, restoring, leaving and the rule for names. It
+   decides who reads private data, so a fix must reach all three. It names table and type as
+   `Collections` does and knows no colour: Calendar keeps its colour column to itself. It is a
+   library over `ctx.authz()` and a transaction. It adds no service, and a component compiles
+   it in, so WIT does not change. The module contract gets a new minor version.
+2. **The list at the side in `@stube/ui`**: headings, entries, a menu for each and **New**.
+   Calendar builds it (group 6 there). The second module that needs it moves it, with a
+   variant for one open entry beside the one with ticks.
+
+Routes, tools and dialogs stay in each module. They are short, and their schemas and words
+differ.
+
+The move happens after group 3 of `several-calendars`, when delete, restore and leaving are
+there. It changes `stube-calendar`, so it is agreed with whoever builds that change, and
+Calendar's tests stay as they are. Groups 1 to 4 here do not wait for it.
+
+### 3. Nothing leaves the phone by surprise
+
+A phone has both books today. A contact that moves to an added book must stay on it. So the
+CardDAV address of added books is in the same pull request as the route that adds a book, and
+the screens come after it. Tasks has no phone connection today. When it gets one, all lists
+are in it from the first day.
+
+### 4. Leaving, records and exports
+
+Leaving, becoming a guest, taking over and the authorization audit follow decisions 7 and 8 of
+`several-calendars`. The dialogs for leaving a household, removing a member and deleting an
+account name private lists too.
+
+An account export holds the private list and the owned added ones, a household export the
+household's lists, what the whole household can see, and the fixed note that others are left
+out. The rule for a guest who shared is decision 10 there.
+
+Private and added lists write no search document, CloudEvent or activity, and no name to a
+log. A task that moves out of a household list leaves search in the same transaction.
+
+## Decisions: Tasks
+
+### 5. One table, three kinds of list
+
+`lists` keeps its rows. New columns say whose a list is:
+
+| Kind | `account_id` | `added` | Who |
+| --- | --- | --- | --- |
+| `shared` | null | false | Everyone except guests, as today. Type `tasks/list` is not touched |
+| `private` | the person | false | Only that person. Type `tasks/private`, made by `Collections` |
+| `added` | the owner, or null | true | Decision 1 of `several-calendars` |
+
+`Collections` always makes one shared row. In Tasks the household's part is many lists, which
+exist already. `private_only()` leaves that row out. Alternative: a row that stands for "the
+household's lists". It would be in every query over lists and mean nothing to a person.
+
+A private or added task always has a `list_id`. A list query that names no list still means
+Shopping or Chores and cannot find one.
+
+**Every way to a task goes through its list.** `Store::open` replaces `Shopping::open`. It
+returns the lists that the caller can see and those they can change. Each statement that finds
+a task by ID also names those lists, so a foreign task is 404. The same holds for undo by
+deletion ID, resolvers, search and exports. The test that tries every route and tool with
+foreign IDs comes first.
+
+A guest who had a private list keeps it. Without one, every answer stays 403.
+
+### 6. A new list
+
+`POST /lists` takes `kind`: `added`, or `shared` for a list that belongs to the household. The
+form offers "Only you" and "Everyone in your household", and starts with "Only you". This is
+one step more than Calendar has, because people make household lists in Tasks today and must
+not lose that while sharing is not there. The list is empty at that moment, so nothing is
+published.
+
+Without `kind` the list is shared, as today. A released Hub app sends none, and its screen
+says that everyone sees all lists. The tool requires `kind`, so an assistant has to say it.
+
+Anyone in the household can go on renaming a household list, and can delete it when it is
+empty. A private or added list keeps its tasks when it is deleted, and restoring brings them
+back.
+
+### 7. Weekly tasks in a list of one's own
+
+The person who does a weekly task must be able to change its list. In a list that only one
+person sees that is always this person, so the form leaves the choice out. Anyone else is 400.
+When someone loses a list, their tasks there say **Unassigned**, as after leaving today.
+
+### 8. Moving a task
+
+**Move to …** offers every list that the person can change. The task gets a new ID and the old
+one is gone, as for events, so nobody can follow it into a private list. A task that is ticked
+stays ticked. A weekly task whose person cannot use the new list goes to the one who moves it,
+and the question says so.
+
+A question comes first when the audience changes: "Everyone in your household except guests
+will see “Present”." or "Only you will see “Present”. It disappears for the others." Between
+two household lists there is none. The tools always confirm, because a call does not show the
+person which list is meant.
+
+### 9. Many items at once
+
+Enter adds the item and the field stays ready for the next one. Pasting several lines shows
+"Add 12 items" and adds them in one step. Empty lines and list marks at the start (`-`, `*`,
+`•`, `[ ]`) are left out. One request takes 1 to 100 items of 200 characters. All are added or
+none, and a problem names the line. A retry with the same key adds nothing twice.
+
+This works in every list, so a shopping list needs no kind of its own.
+
+### 10. Tasks on the phone
+
+`/dav/tasks/` is a second CalDAV address beside `/dav/calendar/`, with its own app password.
+Alternative: task lists within the calendar's address. A phone would need one account less,
+but Calendar would have to read Tasks, and modules never call each other. The QR setup puts
+both accounts on a phone in one step. `/.well-known/caldav` stays with Calendar.
+
+| Address | List |
+| --- | --- |
+| `/dav/tasks/private/` | Private |
+| `/dav/tasks/<uuid>/` | Every other list, household or added, with its name |
+
+- Each list says `supported-calendar-component-set` `VTODO`, and privileges as in decision 9
+  of `several-calendars`.
+- A task to tick off is one `VTODO`. `SUMMARY` is its name, `STATUS` and `COMPLETED` whether it
+  is done. A change on the web replaces only these lines. All others, such as `DUE`, notes and
+  alarms, stay byte for byte.
+- A weekly task has `DUE` as a date and `RRULE:FREQ=WEEKLY`. A phone that completes it moves it
+  on by one week, as **Complete** does. A phone that moves the date changes the date.
+  An unassigned one goes to the person who completes it.
+- Other repeating tasks from a phone are kept and shown as a task to tick off.
+- Names, rename, `MKCALENDAR` and deleting a list are refused as for calendars.
+- A list has room for 5,000 tasks on the phone. A new one above that is 507.
+
+The reader for `VTODO` goes into `stube-ical`, on the same content lines as events.
+
+How phones behave here is known from standards and documentation, not from a trial. Android
+has no reminders app for CalDAV of its own. The last group tries it.
+
+## Decisions: Contacts
+
+### 11. Added books
+
+As for calendars, with `books.added`, `name` and `deleted_at`, and the view `default_books`
+for `Collections`. `cards.book_id` names the book, null stays Household. `/dav/contacts/<uuid>/`
+is the address of an added one. Names and ETags of the two books of today do not change.
+
+The list shows all books together, and each contact that is not in Household says its book.
+Above the list are the ticks of today, one for each book, until the list at the side is there.
+Hidden books are kept in the browser. Calendar keeps this on the server because its server
+expands series only for what is shown; Contacts has no such cost.
+
+## Data
+
+Schemas `m_tasks` and `m_contacts`, schema-only migrations:
+
+```sql
+-- m_tasks
+ALTER TABLE lists
+    ADD COLUMN account_id uuid,
+    ADD COLUMN left_at timestamptz,
+    ADD COLUMN added boolean NOT NULL DEFAULT false,
+    ALTER COLUMN name SET DEFAULT 'Private',
+    ADD CHECK (legacy IS NULL OR (account_id IS NULL AND NOT added));
+CREATE UNIQUE INDEX lists_private ON lists (household_id, account_id)
+    WHERE account_id IS NOT NULL AND NOT added;
+CREATE VIEW private_lists WITH (security_invoker = true) AS
+    SELECT household_id, id, account_id, left_at FROM lists
+    WHERE account_id IS NOT NULL AND NOT added;
+-- The keys from shopping_items and chores to lists get ON DELETE CASCADE.
+-- With the phone (group 9), both task tables get href, uid, etag and ical.
+
+-- m_contacts
+ALTER TABLE books
+    ADD COLUMN added boolean NOT NULL DEFAULT false,
+    ADD COLUMN name text,
+    ADD COLUMN deleted_at timestamptz,
+    ADD CHECK (added = (name IS NOT NULL)),
+    ADD CHECK (added OR deleted_at IS NULL);
+-- The unique rule for account_id holds only where NOT added, and default_books shows those.
+```
+
+No row is rewritten.
+
+**Rollback.** Restore the pre-upgrade backup and start the previous binary. It refuses the
+newer schema, and would otherwise show private tasks to everyone. Export what was added first.
+
+**Events.** Emits none. Consumes the membership and account events that `Collections` follows.
+Tasks declares the capability `events` for it.
+
+**On disk.** Tasks as JSON (RFC 8259), as today: `tasks/private.json` and
+`tasks/added/<uuid>.json`. Books as `contacts/added/<uuid>.vcf` with `book.json` for the name.
+
+## Problems
+
+As in `several-calendars`, and for Tasks:
+
+| Type | Status | When |
+| --- | --- | --- |
+| `urn:stube:problem:validation` | 400 | Bad name or `kind`, a person who cannot use the list, 0 or more than 100 items, Private where an added list is needed |
+| `urn:stube:problem:forbidden` | 403 | Guest without a private list, missing scope, a change where the caller can only see |
+| `urn:stube:problem:not-found` | 404 | Unknown, foreign or deleted list or task |
+| `urn:stube:problem:conflict` | 409 | The task or list changed since it was read |
+| `urn:stube:problem:insufficient-storage` | 507 | 20 added lists or books, or 5,000 tasks in a list |
+
+## Spec amendments
+
+- `task-lists` (accepted spec): its requirement speaks of household lists, see the delta.
+- `tasks-corrections`: "moving tasks between lists" leaves its non-goals.
+- `member-address-books`: "more than one private book, and sharing one with chosen people"
+  leaves its non-goals and points here.
+
+## Risks / Trade-offs
+
+- **A query forgets the list and shows a private task.** Tasks found rows by ID alone until
+  now. Group 1 changes every statement before a private list can exist, in a pull request of
+  its own.
+- **A released Hub app shows Private without saying what it is.** It can read, add and tick
+  there. Renaming it or giving a weekly task to someone else is refused.
+- **Two household kinds.** A household list of today belongs to all, and an added list that is
+  shared with the household has an owner. The heading is the same, and the menu shows what a
+  person may do.
+- **A second account on the phone.** The QR setup hides most of it.
