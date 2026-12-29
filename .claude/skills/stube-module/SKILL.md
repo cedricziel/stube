@@ -254,6 +254,9 @@ GET `/files/{id}/text` give its headings, paragraphs, lists and tables. A
 being read. Ask again after `Retry-After`; an MCP client, which gets no
 interval, waits a few seconds. Only `stube-document-text` parses such
 files, in the sandbox launcher; extend it instead of parsing in the server.
+The job `files.pdf-text` runs it too, so search finds a letter by its words.
+A new type goes into `TYPES` and `EXTENSIONS` of `document_text.rs`; raise
+`OFFICE_VERSION` in `content_text.rs` when stored words must be read again.
 
 ### MCP resource reads
 

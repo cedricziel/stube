@@ -45,7 +45,7 @@ The launcher on the web (**Ctrl+K** or **Command+K**) and **Search household** i
 
 | Kind | Found by |
 | --- | --- |
-| Files and folders | Name. For text files and PDFs also the words inside, see [Find a PDF by the words inside it](files-search.md) |
+| Files and folders | Name. For text files, PDFs and DOCX or ODT letters also the words inside, see [Find a PDF or letter by the words inside it](files-search.md) |
 | Notes | Name and text. A note is a file that ends in `.md` or `.markdown` |
 | Photos and albums | Name, description, month, place and camera of a photo; title and description of an album |
 | Music | Name of a track, album or artist; also the genre and year |

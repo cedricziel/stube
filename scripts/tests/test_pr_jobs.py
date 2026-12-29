@@ -69,6 +69,7 @@ class PullRequestJobs(unittest.TestCase):
             "server/crates/stube-document-text/src/docx.rs": "rust architecture api machete image decoder-tests",
             "server/crates/stube-files/src/document_text.rs": "rust architecture api machete image decoder-tests",
             "server/crates/stube/tests/files_document_text.rs": "rust machete decoder-tests",
+            "server/crates/stube/tests/files_office_search.rs": "rust machete decoder-tests",
             "deploy/image/runtime-packages.txt": "image architecture restore-drill decoder-tests",
             "deploy/tests/decoder_tests.sh": "image architecture restore-drill decoder-tests",
             ".github/workflows/decoder-tests.yml": "architecture decoder-tests",

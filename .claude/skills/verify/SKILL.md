@@ -535,12 +535,12 @@ A `STUBE_MODULES__*` variable reaches the server, for a host without `vips` or t
 
 ## Verify the text of a letter
 
-This test uploads a letter to a whole server and reads it through REST and MCP, with the real reader in the real launcher. It needs Linux with Landlock and a test database as above. CI runs it with the decoder tests.
+These tests upload a letter to a whole server, read it through REST and MCP and find it by its words, with the real reader in the real launcher. They need Linux with Landlock and a test database as above. CI runs them with the decoder tests.
 
 ```bash
 cargo build -p stube-photos-sandbox -p stube-document-text
 STUBE_PHOTOS_SANDBOX="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube-photos-sandbox" \
-  cargo test -p stube --test files_document_text -- --ignored real_
+  cargo test -p stube --test files_document_text --test files_office_search -- --ignored real_
 ```
 
 ## Verify a lost refresh reply

@@ -3,7 +3,8 @@
 //!
 //! The file is copied to scratch and read by `stube-document-text` in the sandbox launcher.
 //! Nothing of it is parsed in the server, stored or logged. One document is read at a time; who
-//! comes meanwhile is told to ask again.
+//! comes meanwhile is told to ask again. The job in [`crate::pdf_text`] runs the same reader for
+//! search.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -33,10 +34,11 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use uuid::Uuid;
 
 use crate::config::FilesConfig;
+use crate::content_text::MAX_TEXT_BYTES;
 use crate::download::{authorized_file, essence, owner_of, safety};
 
 /// The largest file that is read.
-const MAX_FILE: u64 = 50 * 1024 * 1024;
+const MAX_FILE: u64 = crate::content_text::MAX_OFFICE_BYTES.unsigned_abs();
 const LIMITS: Limits = Limits {
     timeout: Duration::from_secs(10),
     memory_bytes: 256 * 1024 * 1024,
@@ -132,15 +134,21 @@ async fn read(
         .map(Answer::Text)
 }
 
+/// The types there is a reader for, and the names files of an unknown type have.
+/// `content_text::pending_at` asks for the same ones.
+pub(crate) const TYPES: [&str; 2] = [
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.oasis.opendocument.text",
+];
+pub(crate) const EXTENSIONS: [&str; 2] = ["docx", "odt"];
+
 /// Whether there is a reader for this type. The program looks at the content itself.
-fn readable(media_type: &str, name: &str) -> bool {
-    const TYPES: [&str; 2] = [
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "application/vnd.oasis.opendocument.text",
-    ];
+pub(crate) fn readable(media_type: &str, name: &str) -> bool {
     TYPES.contains(&essence(media_type).as_str())
         || Path::new(name).extension().is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("docx") || extension.eq_ignore_ascii_case("odt")
+            EXTENSIONS
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
         })
 }
 
@@ -198,7 +206,8 @@ async fn copy_and_read(
 }
 
 /// `stube-document-text`, run through the sandbox launcher.
-struct Reader {
+#[derive(Debug)]
+pub(crate) struct Reader {
     runner: PathBuf,
     program: PathBuf,
     allow_weak_sandbox: bool,
@@ -206,7 +215,7 @@ struct Reader {
 
 impl Reader {
     /// `None` when the launcher or the program is not installed.
-    fn from_config(config: &FilesConfig) -> Option<Self> {
+    pub(crate) fn from_config(config: &FilesConfig) -> Option<Self> {
         let runner = stube_sandbox::resolve_runner(config.sandbox_runner_path.as_deref())?;
         // The image and a build put the program beside the launcher.
         let program = config
@@ -220,7 +229,7 @@ impl Reader {
         })
     }
 
-    async fn read(
+    pub(crate) async fn read(
         &self,
         input: &Path,
         work: &Path,
@@ -256,6 +265,37 @@ fn no_text() -> Problem {
         StatusCode::NOT_FOUND,
         "There is no text of this file",
     )
+}
+
+/// The words of the reader's answer for search, at most [`MAX_TEXT_BYTES`] of them; `None` when
+/// it is no answer. Where the text was cut, the word it was cut in is left out: half a word or
+/// half a number would be found and be wrong.
+pub(crate) fn words(answer: &[u8]) -> Option<String> {
+    let document: DocumentText = serde_json::from_slice(answer).ok()?;
+    let mut cut = document.truncated;
+    let mut words = String::new();
+    let texts = document.blocks.into_iter().flat_map(|block| match block {
+        Block::Heading { text, .. } | Block::Paragraph { text } | Block::Item { text, .. } => {
+            vec![text]
+        }
+        Block::Table { rows } => rows.into_iter().flatten().collect(),
+    });
+    for text in texts.filter(|text| !text.trim().is_empty()) {
+        if !words.is_empty() {
+            // An empty line, so that no word is joined across two paragraphs.
+            words.push_str("\n\n");
+        }
+        words.push_str(&text);
+        if words.len() > MAX_TEXT_BYTES {
+            crate::pdf_text::cut(&mut words, MAX_TEXT_BYTES);
+            cut = true;
+            break;
+        }
+    }
+    if cut && let Some(end) = words.rfind(char::is_whitespace) {
+        words.truncate(end);
+    }
+    Some(words)
 }
 
 fn waiting() -> Value {
@@ -345,4 +385,47 @@ pub(crate) fn routes(gate: &Gate) -> Vec<RouteSpec> {
             .with_meta(RouteMeta::rest(&Method::GET))
             .with_components(schemas),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(blocks: &Value, truncated: bool) -> Vec<u8> {
+        json!({"blocks": blocks, "truncated": truncated})
+            .to_string()
+            .into_bytes()
+    }
+
+    #[test]
+    fn the_words_of_every_part_are_there_in_order() {
+        let blocks = json!([
+            {"kind": "heading", "level": 1, "text": "Mietvertrag-"},
+            {"kind": "paragraph", "text": "über den Garten"},
+            {"kind": "item", "level": 1, "text": "Zaun"},
+            {"kind": "table", "rows": [["Miete", ""], ["84,20", "Mai"]]},
+        ]);
+        let words = crate::pdf_text::clean(&words(&answer(&blocks, false)).unwrap());
+        assert_eq!(words, "Mietvertrag- über den Garten Zaun Miete 84,20 Mai");
+    }
+
+    #[test]
+    fn a_cut_text_ends_with_a_whole_word() {
+        let blocks = json!([{"kind": "paragraph", "text": "Die Miete ist 1200"}]);
+        assert_eq!(words(&answer(&blocks, true)).unwrap(), "Die Miete ist");
+        assert_eq!(
+            words(&answer(&blocks, false)).unwrap(),
+            "Die Miete ist 1200"
+        );
+
+        let long = json!([{"kind": "paragraph", "text": "Bäume ".repeat(MAX_TEXT_BYTES / 6)}]);
+        let words = words(&answer(&long, false)).unwrap();
+        assert!(words.len() <= MAX_TEXT_BYTES && words.len() > MAX_TEXT_BYTES - 16);
+        assert!(words.ends_with(" Bäume"));
+    }
+
+    #[test]
+    fn an_answer_that_is_none_has_no_words() {
+        assert_eq!(words(b"{}"), None);
+    }
 }

@@ -46,6 +46,7 @@ def decodes(path: str) -> bool:
         "server/crates/stube-files/tests/scan_text.rs",
         "server/crates/stube-files/src/document_text.rs",
         "server/crates/stube/tests/files_document_text.rs",
+        "server/crates/stube/tests/files_office_search.rs",
         "deploy/image/runtime-packages.txt",
         "deploy/tests/decoder_tests.sh",
         ".github/workflows/decoder-tests.yml",
