@@ -51,19 +51,23 @@ The web client SHALL have at most 12 pictures waiting for a preview, top of the 
 
 ### Requirement: Pictures in the web list and grid
 
-The web list and grid SHALL show the preview in place of the icon for pictures in view, ask only for rows in view, keep the icon until the preview is there or when there is none, and stop asking for rows that left the view. A preview SHALL keep the icon of the file's type at its corner, readable on light and dark pictures and in both themes. The icon SHALL cover at most a fifth of the preview. A screen reader SHALL hear the type of each file once. Rows SHALL NOT change size.
+The web list and grid SHALL show the preview in place of the icon for pictures and PDFs in view, ask only for rows in view, keep the icon until the preview is there or when there is none, and stop asking for rows that left the view. Rows SHALL NOT change size.
 
 #### Scenario: A folder of pictures
 
 - **WHEN** a member opens a folder with pictures at 1440 or 390 pixels, by day or evening
 - **THEN** icons are replaced by previews as they become ready, without the list moving
 
-#### Scenario: Tell a photo of a letter from a scan
-
-- **WHEN** a list or grid shows a preview
-- **THEN** the icon of the file's type is at its corner, and the row says the type once to a screen reader
-
 #### Scenario: Access ends while open
 
 - **WHEN** a preview request answers not found
 - **THEN** the icon stays and that row is not asked again
+
+### Requirement: The type of a file stays visible on its preview
+
+A preview SHALL keep the icon of the file's type at its corner, readable on light and dark pictures and in both themes. The icon SHALL cover at most a fifth of the preview. A PDF SHALL have an icon of its own, different from a text's, wherever Files shows its type. A screen reader SHALL hear the type of each file once.
+
+#### Scenario: Tell a photo of a letter from a scan
+
+- **WHEN** a list or grid shows a preview
+- **THEN** the icon of the file's type is at its corner, and the row says the type once to a screen reader

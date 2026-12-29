@@ -34,6 +34,11 @@ export interface NoteCell {
 const MOST_DEEP = 100;
 /** More parts than this would hold up the page that draws them. */
 const MOST_PARTS = 20_000;
+/** Characters that open or close a part. The parser needs seconds for more, to end over a limit. */
+const MOST_MARKS = 40_000;
+const MARKS = /[*_`~[<|]|^[ \t]*[-+>]/gm;
+/** A line that opens more than `MOST_DEEP` quotes and lists, which can take the parser minutes. */
+const TOO_DEEP = new RegExp(`^(?:[ \\t]*(?:>|(?:[-+*]|\\d{1,9}[.)])[ \\t])){${String(MOST_DEEP + 1)}}`, "m");
 
 class TooMuch extends Error {}
 
@@ -41,6 +46,7 @@ class TooMuch extends Error {}
 export function parseNote(source: string): NotePart[] | null {
   const properties = /^\uFEFF?---\r?\n([\w -]+:[^]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
   const text = properties ? source.slice(properties[0].length) : source;
+  if (TOO_DEEP.test(text) || (text.match(MARKS)?.length ?? 0) > MOST_MARKS) return null;
   try {
     const parts = convert(text);
     return properties ? [{ is: "pre", text: properties[1] ?? "" }, ...parts] : parts;

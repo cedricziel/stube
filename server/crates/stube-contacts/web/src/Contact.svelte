@@ -39,6 +39,7 @@
     refused,
     actions,
     move,
+    opened,
   }: {
     ctx: ModuleContext;
     shown: Ref;
@@ -54,6 +55,8 @@
     actions?: Snippet<[Card]>;
     /** Moves the contact to another book, where there is one. */
     move: (card: Card) => MenuItem | undefined;
+    /** The contact is here. A link by its ID did not say its book and its name. */
+    opened?: (card: Card) => void;
   } = $props();
   let card = $state.raw<Card>();
   let problem = $state.raw<ProblemError>();
@@ -84,7 +87,9 @@
     problem = undefined;
     try {
       const found = await read(ctx, shown);
-      if (current === generation) card = found;
+      if (current !== generation) return;
+      card = found;
+      opened?.(found);
     } catch (error) {
       if (current !== generation || ctx.signal.aborted) return;
       card = undefined;

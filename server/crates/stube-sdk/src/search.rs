@@ -129,6 +129,9 @@ pub struct IndexDocument {
     pub updated_at: OffsetDateTime,
     /// The vectors, one per space at most.
     pub embeddings: Vec<Embedding>,
+    /// The collection whose viewers find the object, for a source with an audience only.
+    /// See [`SearchSource::audience`].
+    pub audience: Option<GlobalId>,
 }
 
 impl IndexDocument {
@@ -152,7 +155,16 @@ impl IndexDocument {
             created_at,
             updated_at,
             embeddings: Vec::new(),
+            audience: None,
         }
+    }
+
+    /// Names the collection the object is in. An object that changes its collection takes a
+    /// higher revision with it.
+    #[must_use]
+    pub fn audience(mut self, collection: GlobalId) -> Self {
+        self.audience = Some(collection);
+        self
     }
 
     /// Sets the language.
@@ -260,6 +272,31 @@ impl IndexDocument {
             }
         }
         Ok(())
+    }
+
+    /// Checks the collection against the types that the document's source names in
+    /// [`SearchSource::audience`]. `false` for a type that the source does not name: the
+    /// object is then found by nobody, and saving it must not fail.
+    ///
+    /// # Errors
+    ///
+    /// [`SearchError::InvalidDocument`] when the source names types and the document no
+    /// collection, or the reverse, and for a collection of another module.
+    pub fn check_audience(&self, types: &[String]) -> Result<bool, SearchError> {
+        match &self.audience {
+            None if types.is_empty() => Ok(true),
+            None => Err(SearchError::InvalidDocument(
+                "the source has an audience, and the document names no collection".to_owned(),
+            )),
+            Some(_) if types.is_empty() => Err(SearchError::InvalidDocument(
+                "the document names a collection, and its source has no audience".to_owned(),
+            )),
+            Some(collection) => {
+                check_owner(self.id.module(), collection)?;
+                let kind = format!("{}/{}", collection.module(), collection.type_name());
+                Ok(types.contains(&kind))
+            }
+        }
     }
 }
 
@@ -519,7 +556,8 @@ pub trait Search: Send + Sync {
     ) -> BoxFuture<'a, Result<(), SearchError>>;
 
     /// Queues the removal of `id` at `revision`; later submissions at or below it stay
-    /// out for the configured tombstone window.
+    /// out for the configured tombstone window. For a source with an audience the document
+    /// is gone when the caller's transaction ends.
     ///
     /// # Errors
     ///
@@ -531,6 +569,38 @@ pub trait Search: Send + Sync {
         revision: i64,
     ) -> BoxFuture<'a, Result<(), SearchError>>;
 
+    /// Removes every document of `collection`, with its vectors and waiting entries, when the
+    /// caller's transaction ends. Documents that name it later are skipped until
+    /// [`Search::restore_audience`]. Call it when a collection is deleted, also when it can
+    /// still come back.
+    ///
+    /// # Errors
+    ///
+    /// As [`Search::index`]; [`SearchError::Storage`] too when the service has no audiences.
+    fn remove_audience<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        collection: &'a GlobalId,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        let _ = (tx, collection);
+        Box::pin(async { Err(no_audiences()) })
+    }
+
+    /// Lets documents of `collection` in again. The caller then indexes its items, at the
+    /// revision they have.
+    ///
+    /// # Errors
+    ///
+    /// As [`Search::remove_audience`].
+    fn restore_audience<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        collection: &'a GlobalId,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        let _ = (tx, collection);
+        Box::pin(async { Err(no_audiences()) })
+    }
+
     /// Runs `q` for `p`, returning only objects the caller may view.
     ///
     /// # Errors
@@ -541,6 +611,10 @@ pub trait Search: Send + Sync {
         p: &'a Principal,
         q: SearchQuery,
     ) -> BoxFuture<'a, Result<SearchPage, Problem>>;
+}
+
+fn no_audiences() -> SearchError {
+    SearchError::Storage("this search service does not support audiences".to_owned())
 }
 
 /// [`Search`] bound to the module that asked for it: it refuses documents and ids of
@@ -587,6 +661,28 @@ impl Search for ModuleSearch {
     ) -> BoxFuture<'a, Result<(), SearchError>> {
         match check_owner(self.module, id) {
             Ok(()) => self.search.remove(tx, id, revision),
+            Err(error) => Box::pin(async { Err(error) }),
+        }
+    }
+
+    fn remove_audience<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        collection: &'a GlobalId,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        match check_owner(self.module, collection) {
+            Ok(()) => self.search.remove_audience(tx, collection),
+            Err(error) => Box::pin(async { Err(error) }),
+        }
+    }
+
+    fn restore_audience<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        collection: &'a GlobalId,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        match check_owner(self.module, collection) {
+            Ok(()) => self.search.restore_audience(tx, collection),
             Err(error) => Box::pin(async { Err(error) }),
         }
     }
@@ -675,6 +771,9 @@ pub struct SearchSource {
     /// Which words the type's documents carry, `1` unless raised. See
     /// [`SearchSource::version`].
     pub version: u32,
+    /// The collection types that decide who finds a document; empty when each object has an
+    /// access rule of its own. See [`SearchSource::audience`].
+    pub audience: Vec<String>,
 }
 
 impl SearchSource {
@@ -689,7 +788,25 @@ impl SearchSource {
             documents,
             summaries: None,
             version: 1,
+            audience: Vec::new(),
         }
+    }
+
+    /// Lets collections decide who finds the type's documents, for objects without an access
+    /// rule of their own, such as the events of a calendar (module contract 1.28). `types`
+    /// are authz object types of this module. Every document then names its collection with
+    /// [`IndexDocument::audience`], and only a caller who holds the source's permission on
+    /// that collection finds it. The core applies this before it ranks, counts or cuts a page.
+    ///
+    /// The core checks no single object of such a type, so the source needs
+    /// [`SearchSource::summaries`], which read each hit again with the caller's access.
+    ///
+    /// A document in a collection of a type that is not named here is skipped without an
+    /// error. Name the type and raise [`SearchSource::version`] to have it indexed.
+    #[must_use]
+    pub fn audience(mut self, types: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.audience = types.into_iter().map(Into::into).collect();
+        self
     }
 
     /// Narrows the permission a caller needs below `view`.
@@ -740,6 +857,7 @@ impl std::fmt::Debug for SearchSource {
             .field("permission", &self.permission)
             .field("spaces", &self.spaces)
             .field("version", &self.version)
+            .field("audience", &self.audience)
             .field("summaries", &self.summaries.is_some())
             .finish_non_exhaustive()
     }
@@ -780,6 +898,26 @@ impl ContributionValidator for SearchSourceValidator {
                     kind: SearchSource::KIND,
                     item: source.type_name.clone(),
                     reason: "its document version starts at 1".to_owned(),
+                });
+            } else if let Some(foreign) = source
+                .audience
+                .iter()
+                .find(|collection| !is_own_type(module, collection))
+            {
+                errors.push(ContributionError {
+                    modules: vec![module],
+                    kind: SearchSource::KIND,
+                    item: source.type_name.clone(),
+                    reason: format!("its audience `{foreign}` must be a type of `{module}`"),
+                });
+            } else if !source.audience.is_empty() && source.summaries.is_none() {
+                errors.push(ContributionError {
+                    modules: vec![module],
+                    kind: SearchSource::KIND,
+                    item: source.type_name.clone(),
+                    reason: "with an audience it needs summaries, which read each hit with the \
+                             caller's access"
+                        .to_owned(),
                 });
             } else if let Some(summaries) = &source.summaries
                 && summaries.object_type() != source.type_name
@@ -1020,6 +1158,74 @@ mod tests {
         let plain = SearchSource::new("photos/asset", Arc::new(NoDocuments));
         assert_eq!(plain.version, 1);
         assert_eq!(plain.version(3).version, 3);
+    }
+
+    fn shelf(module: &str) -> GlobalId {
+        GlobalId::from_parts(module, "shelf", Uuid::now_v7()).unwrap()
+    }
+
+    #[test]
+    fn a_source_with_an_audience_refuses_a_document_without_one() {
+        let types = ["books/shelf".to_owned()];
+        let placed = doc("books").audience(shelf("books"));
+
+        assert_eq!(placed.check_audience(&types), Ok(true));
+        assert!(doc("books").check_audience(&types).is_err());
+        assert!(placed.check_audience(&[]).is_err());
+        assert_eq!(doc("books").check_audience(&[]), Ok(true));
+        // A type the source does not name is no mistake of the person who saves.
+        assert_eq!(placed.check_audience(&["books/box".to_owned()]), Ok(false));
+    }
+
+    #[test]
+    fn an_audience_of_another_module_is_refused() {
+        struct Shelved(&'static str, bool);
+        impl crate::Module for Shelved {
+            fn manifest(&self) -> crate::Manifest {
+                crate::Manifest::new("photos", "0.1.0").contract("^1")
+            }
+            fn contribute(&self, c: &mut crate::Contributions) -> Result<(), crate::ModuleError> {
+                let source =
+                    SearchSource::new("photos/asset", Arc::new(NoDocuments)).audience([self.0]);
+                c.add(if self.1 {
+                    source.summaries(Arc::new(Summaries("photos/asset")))
+                } else {
+                    source
+                });
+                Ok(())
+            }
+        }
+        let collect = |module: Shelved| {
+            let mut registry = crate::Registry::default();
+            registry.register(Box::new(module)).unwrap();
+            let order = registry.resolve(&crate::ModulesConfig::default()).unwrap();
+            crate::contributions::collect(&order, &crate::contributions::Validators::new())
+                .map(|_| ())
+        };
+
+        assert!(collect(Shelved("photos/shelf", true)).is_ok());
+        let foreign = collect(Shelved("files/folder", true)).unwrap_err();
+        assert!(foreign[0].reason.contains("`files/folder`"), "{foreign:?}");
+        let unread = collect(Shelved("photos/shelf", false)).unwrap_err();
+        assert!(unread[0].reason.contains("summaries"), "{unread:?}");
+
+        let document = doc("books").audience(shelf("files"));
+        assert!(
+            document
+                .check_audience(&["files/shelf".to_owned()])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn the_wit_document_names_the_audience() {
+        let wit = include_str!("../wit/search.wit");
+        let package = format!("package stube:core@{};", crate::MODULE_CONTRACT_VERSION);
+        assert!(wit.lines().any(|line| line == package), "not `{package}`");
+        assert!(wit.contains("audience: list<string>,"));
+        assert!(wit.contains("audience: option<string>,"));
+        assert!(wit.contains("remove-audience: func(collection: string)"));
+        assert!(wit.contains("restore-audience: func(collection: string)"));
     }
 
     #[test]

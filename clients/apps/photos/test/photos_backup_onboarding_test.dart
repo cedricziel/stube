@@ -122,7 +122,7 @@ void main() {
       await tester.pump();
 
       expect(
-        find.text('Access to your photos could not be checked.'),
+        find.text('Access to your photos and videos could not be checked.'),
         findsOne,
       );
       await tester.tap(_retry);
@@ -163,7 +163,10 @@ void main() {
     ) async {
       await open(tester, LibraryAccess.notDetermined);
 
-      expect(find.textContaining('Stube reads your photos'), findsOneWidget);
+      expect(
+        find.textContaining('Stube Photos reads your photos'),
+        findsOneWidget,
+      );
       expect(fake.requests, isEmpty);
       await tester.tap(_allow);
       await tester.pump();
@@ -363,7 +366,10 @@ void main() {
     ) async {
       await open(tester, LibraryAccess.restricted);
 
-      expect(find.textContaining('device policy blocks access'), findsOne);
+      expect(
+        find.textContaining('Restrictions on your phone block access'),
+        findsOne,
+      );
       expect(_settings, findsNothing);
       expect(_again, findsOneWidget);
     });
@@ -376,7 +382,7 @@ void main() {
         await open(tester, LibraryAccess.limited, selected: 12);
 
         expect(
-          find.textContaining('only the 12 selected items'),
+          find.textContaining('12 selected photos and videos'),
           findsOneWidget,
         );
         fake.countReplies.single.complete(12);

@@ -13,6 +13,14 @@ class CalendarApi {
 
   final StubeClient _client;
 
+  /// createCalendar
+  Future<CalendarInfo> createCalendar({required CalendarDraft body}) =>
+      _client.post<CalendarInfo>(
+        '/api/calendar/v1/calendars',
+        body: body.toJson(),
+        decode: (json) => CalendarInfo.fromJson(json as Map<String, dynamic>),
+      );
+
   /// createCalendarEvent
   Future<CalendarSavedEvent> createCalendarEvent({
     String? ifMatch,
@@ -23,6 +31,10 @@ class CalendarApi {
     ifMatch: ifMatch,
     decode: (json) => CalendarSavedEvent.fromJson(json as Map<String, dynamic>),
   );
+
+  /// deleteCalendar
+  Future<void> deleteCalendar({required String id}) =>
+      _client.delete<void>('/api/calendar/v1/calendars/${id}');
 
   /// exportCalendar
   Future<Stream<List<int>>> exportCalendar({required String id}) =>
@@ -88,9 +100,10 @@ class CalendarApi {
   );
 
   /// listCalendars
-  Future<CalendarCollections> listCalendars() =>
+  Future<CalendarCollections> listCalendars({bool? deleted}) =>
       _client.get<CalendarCollections>(
         '/api/calendar/v1/calendars',
+        query: {'deleted': deleted?.toString()},
         decode: (json) =>
             CalendarCollections.fromJson(json as Map<String, dynamic>),
       );
@@ -117,6 +130,23 @@ class CalendarApi {
     body: body.toJson(),
     ifMatch: ifMatch,
     decode: (json) => CalendarRevision.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// restoreCalendar
+  Future<CalendarInfo> restoreCalendar({required String id}) =>
+      _client.post<CalendarInfo>(
+        '/api/calendar/v1/calendars/${id}/restore',
+        decode: (json) => CalendarInfo.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// updateCalendar
+  Future<CalendarInfo> updateCalendar({
+    required String id,
+    required CalendarChange body,
+  }) => _client.patch<CalendarInfo>(
+    '/api/calendar/v1/calendars/${id}',
+    body: body.toJson(),
+    decode: (json) => CalendarInfo.fromJson(json as Map<String, dynamic>),
   );
 
   /// updateCalendarEvent

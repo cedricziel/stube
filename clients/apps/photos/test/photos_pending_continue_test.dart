@@ -139,7 +139,7 @@ void main() {
         find.text('Network: Wi-Fi and mobile data for photos and videos'),
         findsOneWidget,
       );
-      expect(find.text('Pause on battery saver: no'), findsOneWidget);
+      expect(find.text('Pause when Battery Saver is on: no'), findsOneWidget);
       expect(find.text('Only while charging: yes'), findsOneWidget);
       expect(find.text('Videos: left out'), findsOneWidget);
       expect(find.text('Back up from: 3 Feb 2026'), findsOneWidget);

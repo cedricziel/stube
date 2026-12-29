@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Icon } from "@stube/ui";
+  import { colours, type Calendar } from "./api.ts";
   import { dateFormat, lastDay, type Occurrence } from "./month.ts";
 
   let {
@@ -7,7 +8,7 @@
     events,
     locale,
     zone,
-    ownCalendar,
+    places,
     hiding,
     open,
   }: {
@@ -15,8 +16,8 @@
     events: Occurrence[];
     locale: string;
     zone: string;
-    /** The person's private calendar, to mark what is in it. */
-    ownCalendar: string | undefined;
+    /** The calendars of this person, to say where each event is. */
+    places: Calendar[];
     /** A calendar is not shown. */
     hiding: boolean;
     /** Opens an event to read, change or delete it. */
@@ -52,6 +53,7 @@
   <ol>
     {#each events as event, index (index)}
       {@const title = event.title || "Untitled"}
+      {@const place = places.find(({ id }) => id === event.calendar)}
       <li>
         <button
           type="button"
@@ -64,8 +66,11 @@
         </button>
         <time datetime={event.start}>{when(event)}</time>
         {#if event.place}<span class="place">{event.place}</span>{/if}
-        {#if event.calendar === ownCalendar}
-          <span class="mark"><Icon name="lock" size="sm" /> Private</span>
+        {#if place}
+          <span class="calendar" style={colours(place)}>
+            {#if place.kind === "private"}<Icon name="lock" size="sm" />{/if}
+            {place.name}
+          </span>
         {/if}
         {#if event.changed}<span class="mark">Changed</span>
         {:else if event.repeats && !event.too_often}
@@ -103,6 +108,17 @@
   time,
   .place {
     color: var(--ink-muted);
+  }
+  /* The name says it. The edge only helps to find it. */
+  .calendar {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding-inline: var(--space-2);
+    border-inline-start: var(--space-1) solid var(--edge);
+    border-radius: var(--radius-xs);
+    background: var(--ground);
+    font: var(--type-label);
   }
   .mark {
     display: inline-flex;

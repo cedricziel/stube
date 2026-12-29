@@ -301,7 +301,7 @@
     {:else}
       <p class="note">
         Photograph each page of a letter, or choose a PDF from a scanner. The photos become one PDF
-        without place and camera data. Your photos stay on this device.
+        without place and camera data. The photos themselves are not changed or deleted.
       </p>
       {#if pages.length > 0}
         <ol class="pages" aria-label="Pages" bind:this={list}>

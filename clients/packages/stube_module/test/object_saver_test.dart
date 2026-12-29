@@ -161,6 +161,30 @@ void main() {
     expectNoScratchLeft();
   });
 
+  test('saves_an_added_calendar', () async {
+    const id = 'stube:calendar:added:$_uuid';
+    found = [
+      const ObjectRef(id: id, type: 'calendar/added', title: 'Club: teams/1'),
+    ];
+
+    final saved = await ObjectSaver(
+      resolve: (ids) async => found,
+      openContent: (id) async => throw StateError('not a Files object'),
+      openCalendar: (id) async {
+        contentAsked.add(id);
+        return Stream.value(utf8.encode('BEGIN:VCALENDAR'));
+      },
+      dialog: dialog,
+      isCurrent: () => current,
+    ).save(id);
+
+    expect(saved, isTrue);
+    expect(contentAsked, [_uuid]);
+    // The slash names no directory.
+    expect(dialog.saved.single.name, 'Club: teams_1.ics');
+    expectNoScratchLeft();
+  });
+
   test('cancel_saves_nothing_and_cleans_up', () async {
     dialog.answer = false;
 

@@ -285,9 +285,9 @@ void main() {
 
     expect(finished, [BackupOnboardingOutcome.setUp]);
     final device = (await devicesOnDisk(tester)).single;
-    expect(device.name, 'Android device');
-    expect(files.folderAt('Photos/Android device'), isNotNull);
-    expect(starts.single.choice.deviceName, 'Android device');
+    expect(device.name, 'Android phone');
+    expect(files.folderAt('Photos/Android phone'), isNotNull);
+    expect(starts.single.choice.deviceName, 'Android phone');
     expect(starts.single.scope, scope);
     expect(library.opens, 0, reason: 'no photo bytes');
     expect(library.enumerations, 1, reason: 'one count, for the form');
@@ -374,7 +374,7 @@ void main() {
       expect(requester.requests, 0);
       expect(
         tester.widget<TextField>(_name).controller!.text,
-        'Android device',
+        'Android phone',
         reason: 'a fresh form, not the one confirmed under less',
       );
       await settleOrFail(
@@ -822,7 +822,7 @@ void main() {
 
     testWidgets('"new" registers a device and never adopts a candidate, '
         'even one of its own name', (tester) async {
-      final taken = earlier('Android device');
+      final taken = earlier('Android phone');
       await showChoice(tester, taken);
       await tester.tap(asNew);
       await tester.pump();
@@ -830,16 +830,16 @@ void main() {
       final name = find.byKey(const ValueKey('photos-backup-setup-name'));
       expect(
         tester.widget<TextField>(name).controller!.text,
-        'Android device 2',
+        'Android phone 2',
       );
       // Typed back to the taken name all the same.
-      await tester.enterText(name, 'Android device');
+      await tester.enterText(name, 'Android phone');
       await tester.pump();
       await tester.tap(_submit);
       await tester.pump();
       await waitFor(
         tester,
-        find.textContaining('is already on your server'),
+        find.textContaining('is already on Stube'),
         'the failed submit',
       );
 
@@ -850,7 +850,7 @@ void main() {
         isNull,
         reason: 'the folder of that name was not adopted',
       );
-      expect(files.folderAt('Photos/Android device')!.id, taken.id);
+      expect(files.folderAt('Photos/Android phone')!.id, taken.id);
     });
 
     testWidgets('"new" with another name registers as before', (tester) async {
@@ -868,7 +868,7 @@ void main() {
       );
 
       expect(finished, [BackupOnboardingOutcome.setUp]);
-      expect(files.folderAt('Photos/Android device'), isNotNull);
+      expect(files.folderAt('Photos/Android phone'), isNotNull);
       expect((await devicesOnDisk(tester)).single.rootFolderId, isNot(anna.id));
     });
 

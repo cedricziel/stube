@@ -5,11 +5,11 @@ slug: file-previews
 
 # Pictures and previews in Files
 
-A folder in the web app shows a small preview in place of the icon for your pictures (JPEG, PNG, WebP, GIF, AVIF and HEIC), in the list and in the grid. A small icon at the corner of each preview still tells you what kind of file it is.
+A folder in the web app shows a small preview in place of the icon for your pictures (JPEG, PNG, WebP, GIF, AVIF and HEIC) and the first page of your PDFs, in the list and in the grid. A small icon at the corner of each preview still tells you what kind of file it is.
 
-![The folder Summer trip as a grid: four pictures, one of them from an iPhone, show a small preview with a picture icon at its corner, a note and a PDF keep their icon](images/files/previews.png)
+![The folder Summer trip as a grid: four pictures, one of them from an iPhone, show a small preview with a picture icon at its corner, a PDF shows its first page with a PDF icon, a note keeps its icon](images/files/previews.png)
 
-A preview is made when a picture first comes into view, so the icon stays for a moment on new pictures. Some keep their icon: files in mounted folders, pictures the server cannot read or that are too large, and videos and documents.
+A preview is made when a file first comes into view, so the icon stays for a moment on new files. Some keep their icon: files in mounted folders, pictures and PDFs the server cannot read or that are too large, PDFs with a password, videos and other documents.
 
 Only people who can view a file see its preview. Share links show icons.
 
@@ -44,7 +44,9 @@ Another person may have written the note, so Files keeps it to text:
 
 ![The note on a phone: Source, Edit note, Share and Download sit in one row under its name](images/files/note-phone.png)
 
-If you may edit the note, **Edit note** opens it to write in. **Save note** saves it in place, and the page then shows the new text. If you close the editor with unsaved text, **Resume note** brings it back until you leave the note. If you may share the note, **Share** lets you choose who can view or edit it.
+If you may edit the note, **Edit note** opens it to write in. **Save note** saves it in place, and the page then shows the new text. Closing the editor, leaving the note or switching to another app saves your changes too. If a save does not go through, **Resume note** brings your text back, and Files asks before you leave the note without it. If you may share the note, **Share** lets you choose who can view or edit it.
+
+![The question Leave without saving? on a phone: there is not enough storage space, with the buttons Keep editing and Leave without saving](images/files/note-leave.png)
 
 You can also edit a note that someone shared with you without its folder. If someone else saved it meanwhile, **Save note** overwrites nothing and your text stays. **Save a copy in Notes** then puts it in the folder **Notes** in your Home, which Files creates if it is missing.
 

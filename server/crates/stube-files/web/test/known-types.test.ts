@@ -191,7 +191,8 @@ describe("Text files", () => {
     const { el } = text("page.json", "application/json", source);
     const shown = await found(el, "pre");
     expect(shown.textContent).toBe(source);
-    expect(shown.children).toHaveLength(0);
+    // Only the pieces of lines, which hold text and nothing else.
+    expect(shown.querySelectorAll(":not(pre > span)")).toHaveLength(0);
     expect(Reflect.get(window, "pwned")).toBeUndefined();
   });
 

@@ -117,12 +117,14 @@ test.each([500, 503])(
 test("a load without a sign-in keeps the open form and says so", async () => {
   const { view, value } = await loadFails(401);
   expect(value("Title")).toBe("Dentist");
-  expect(view.getByText(/You are signed out/)).toBeTruthy();
+  expect(await view.findByText(/You are signed out/)).toBeTruthy();
 });
 
 test("a load without access closes the form", async () => {
   const { view } = await loadFails(403);
-  expect(view.queryByRole("form")).toBeNull();
+  await waitFor(() => {
+    expect(view.queryByRole("form")).toBeNull();
+  });
   expect(view.queryByDisplayValue("Dentist")).toBeNull();
 });
 

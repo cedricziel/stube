@@ -116,7 +116,7 @@ void main() {
       tester,
       done: () =>
           find.text('Library for Alex').evaluate().isNotEmpty ||
-          find.text('Back up your photos').evaluate().isNotEmpty,
+          find.text('Back up your photos and videos').evaluate().isNotEmpty,
     );
   }
 
@@ -139,7 +139,7 @@ void main() {
     await answerRead(tester, LibraryAccess.full);
     fake.countReplies.single.complete(312);
     await tester.pump();
-    expect(find.textContaining('312 items'), findsOneWidget);
+    expect(find.textContaining('312 photos and videos'), findsOneWidget);
 
     await tester.tap(submit);
     await tester.pump();
@@ -233,7 +233,7 @@ void main() {
     await start(tester, onboarding: false);
 
     expect(find.text('Library for Alex'), findsOneWidget);
-    expect(find.text('Back up your photos'), findsNothing);
+    expect(find.text('Back up your photos and videos'), findsNothing);
     expect(fake.calls, isEmpty);
   });
 
@@ -256,7 +256,8 @@ void main() {
     await tester.tap(find.text('Bea on $_secondServer'));
     await settle(
       tester,
-      done: () => find.text('Back up your photos').evaluate().isNotEmpty,
+      done: () =>
+          find.text('Back up your photos and videos').evaluate().isNotEmpty,
     );
 
     expect(find.text('Library for Bea'), findsNothing);

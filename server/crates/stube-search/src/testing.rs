@@ -91,6 +91,8 @@ pub(crate) struct Grants {
     principal_objects: Mutex<Vec<(Principal, Uuid, bool)>>,
     listing: Mutex<VecDeque<ListedObjects>>,
     list_calls: Mutex<Vec<(String, Option<String>)>>,
+    /// The type whose listing fails, with a statement that spoils the transaction.
+    failing: Mutex<Option<&'static str>>,
     checked: AtomicUsize,
     batch_sizes: Mutex<Vec<usize>>,
 }
@@ -135,6 +137,10 @@ impl Grants {
 
     pub(crate) fn listings(&self, pages: impl IntoIterator<Item = ListedObjects>) {
         *self.listing.lock().unwrap() = pages.into_iter().collect();
+    }
+
+    pub(crate) fn fail_listing(&self, type_name: &'static str) {
+        *self.failing.lock().unwrap() = Some(type_name);
     }
 
     pub(crate) fn list_calls(&self) -> Vec<(String, Option<String>)> {
@@ -196,7 +202,7 @@ impl Authz for Grants {
 
     fn list_objects<'a>(
         &'a self,
-        _: &'a mut HouseholdTx,
+        tx: &'a mut HouseholdTx,
         _: &'a Principal,
         _: &'a str,
         object_type: &'a str,
@@ -207,6 +213,12 @@ impl Authz for Grants {
             .lock()
             .unwrap()
             .push((object_type.to_owned(), cursor.map(str::to_owned)));
+        if *self.failing.lock().unwrap() == Some(object_type) {
+            return Box::pin(async move {
+                let error = sqlx::query("SELECT 1 / 0").execute(tx.conn()).await;
+                Err(AuthzError::Internal(format!("{error:?}")))
+            });
+        }
         let listed = self.listing.lock().unwrap().pop_front().unwrap_or_default();
         Box::pin(async move { Ok(listed) })
     }

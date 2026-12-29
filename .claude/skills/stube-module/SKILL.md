@@ -32,7 +32,9 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    | Search results                | `SearchSource`                                                                 | search-and-activity          |
    | Search-only hit summaries     | `SearchSource::summaries` (`SearchSummaries`; search only, no resolve)         | photos-online-search         |
    | New words in indexed documents | `SearchSource::version`: raise it and the core rebuilds that type once per household | search-source-versions       |
+   | Search of objects without an access rule of their own | `SearchSource::audience` and `IndexDocument::audience` (see private collections below) | search-everywhere |
    | Links to your objects         | `ObjectResolver` (`with_by_others` when someone else added or changed it: the question before a deletion says so), `ClientSurface` | core-foundation              |
+   | A further app with its own icon | `ClientSurface::app` with an `AppEntry` (contract 1.29): the same bundle and switch, `ctx.module.id` says which app to show | notes-app D1 |
    | Settings forms                | `SettingsSchema`                                                               | core-foundation              |
    | Instance-wide administration  | `RouteSpec` with `with_instance_admin()`, `InstanceSettingsSchema`             | files (D25)                  |
    | Portability                   | `Exporter`, `Importer`, `PurgeHook`, `SnapshotSource`                          | core-foundation              |
@@ -182,6 +184,14 @@ notes `left_at` from the membership events, and its daily job deletes the collec
 asks `private_of` for the collection of its account.
 Test with an owner, an admin, a guest, a former member and another household, as in
 `stube/tests/calendar_private.rs`.
+To make the items of a collection searchable, name the collection types with
+`SearchSource::audience` (module contract 1.28) and the collection of each document with
+`IndexDocument::audience`. An item without one is a mistake and an error, so index the items
+of the shared collection under its ID. Summaries are required: open the collection with the
+caller's access and read the item again, since the core checks no single item. Raise the
+revision when an item changes its collection. Call `Search::remove_audience` in the
+transaction that deletes a collection, also when it can come back, and after
+`restore_audience` index its items again.
 GET /events and `calendar_list_events` list the shared calendar. Return global IDs only. Use the UUID segment for
 the module's REST event path and the complete ID for MCP. `Store::delete` serves
 REST, `calendar_delete_event` and CalDAV `DELETE`, always with the current revision. `Store::scan` serves

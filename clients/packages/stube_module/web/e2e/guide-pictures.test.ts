@@ -92,6 +92,9 @@ const landscape = (at: number): string => {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" width="320" height="240"><rect width="160" height="120" fill="${sky}"/><circle cx="118" cy="${at === 3 ? "62" : "26"}" r="13" fill="${sun}"/><path d="${ridge}" fill="${far}"/><path d="M0 98Q60 82 160 100V120H0Z" fill="${near}"/></svg>`;
 };
 
+/** The first page of a drawn letter, as the server makes it for a PDF. */
+const firstPage = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 297" width="362" height="512"><rect width="210" height="297" fill="#fff"/><path d="M24 40H104" stroke="#1f5f7a" stroke-width="12"/><path d="M24 66H84M24 78H72" stroke="#8b9db0" stroke-width="5"/><path d="M24 112H186M24 126H186M24 140H178M24 154H186M24 168H128" stroke="#5c6670" stroke-width="5"/><path d="M24 196H186V244H24ZM24 220H186M96 196V244" fill="none" stroke="#1f5f7a" stroke-width="3"/></svg>`;
+
 const page_ = (items: unknown[]) => ({ body: { items, next_cursor: null, state: "s1" } });
 
 const files: Api = ({ path }) => {
@@ -108,7 +111,7 @@ const files: Api = ({ path }) => {
   }
   if (target && kind === "nodes" && !rest) return { body: target };
   if (target && rest === "content") return { type: "text/markdown", body: target === MOVING ? PLAN : TEXT, headers: { etag: '"3"' } };
-  if (target && rest === "thumbnail") return { type: "image/svg+xml", body: landscape(PICTURES.indexOf(target)) };
+  if (target && rest === "thumbnail") return { type: "image/svg+xml", body: target.media_type === "application/pdf" ? firstPage : landscape(PICTURES.indexOf(target)) };
   if (target && rest === "versions")
     return {
       body: {
@@ -251,7 +254,7 @@ describe("the screens the guides show", () => {
   it("files-previews.md: pictures in the grid", async () => {
     const page = await open([TRIP.name], { height: 400 });
     await page.getByRole("radio", { name: /grid/i }).or(page.getByRole("button", { name: /grid/i })).first().click();
-    await page.locator("img").nth(PICTURES.length - 1).waitFor();
+    await page.locator("img").nth(PICTURES.length).waitFor();
     await save(page, "files/previews.png");
   });
 
@@ -279,6 +282,26 @@ describe("the screens the guides show", () => {
     await page.getByRole("button", { name: "Share", exact: true }).waitFor();
     await page.getByRole("button", { name: "Edit note" }).waitFor();
     await save(page, "files/note-phone.png");
+  });
+
+  it("files-previews.md: leaving a note that could not be saved", async () => {
+    const page = await open([PAPERS.name], PHONE);
+    await page.route("**/api/v1/uploads", (route) =>
+      route.fulfill({
+        status: 507,
+        contentType: "application/problem+json",
+        json: { type: "urn:stube:problem:insufficient-storage", title: "Insufficient storage", status: 507 },
+      }),
+    );
+    await option(page, MOVING.name).click();
+    await page.keyboard.press("Space");
+    await page.getByRole("button", { name: "Edit note" }).click();
+    await page.getByRole("textbox", { name: "Markdown" }).press("Control+End");
+    await page.keyboard.type("- [ ] Return the keys\n");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("button", { name: "Close preview" }).click();
+    await page.getByRole("button", { name: "Leave without saving" }).waitFor();
+    await save(page, "files/note-leave.png");
   });
 
   it("files-search.md: a hit inside a PDF", async () => {

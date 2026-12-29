@@ -22,7 +22,7 @@
   } = $props();
   const one = $derived(opened.repeats && opened.recurrence !== null);
   const where = $derived(
-    kind === "private"
+    kind !== "shared"
       ? "here and on your phone"
       : "for everyone in the household and on their phones",
   );

@@ -208,7 +208,7 @@
 {#snippet face(item: FileNode, size: "md" | "lg")}
   {@const src = previews?.url(item)}
   {#if src}
-    <img class="preview" {src} alt="" />
+    <img class="preview" class:page={item.media_type === "application/pdf"} {src} alt="" />
     <span class="type" aria-hidden="true"><Icon name={iconOf(item)} size="sm" /></span>
   {:else}
     <Icon name={iconOf(item)} {size} />
@@ -424,6 +424,11 @@
     min-block-size: 0;
     border-radius: inherit;
     object-fit: cover;
+  }
+
+  /* The head of a letter tells which one it is. */
+  .page {
+    object-position: top;
   }
 
   .badge,

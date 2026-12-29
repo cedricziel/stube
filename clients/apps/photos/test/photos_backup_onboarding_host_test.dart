@@ -405,7 +405,7 @@ void main() {
 
     expect(finished, [BackupOnboardingOutcome.setUp]);
     expect(host.launcher.running, isTrue, reason: 'the run goes on');
-    expect((await devicesOnDisk(tester)).single.name, 'Android device');
+    expect((await devicesOnDisk(tester)).single.name, 'Android phone');
     await settleOrFail(
       tester,
       done: () => linkReached!.isCompleted,
@@ -492,7 +492,7 @@ void main() {
       expect(ledgers, hasLength(1));
       expect(await devicesOnDisk(tester), hasLength(1));
       final folders = files.nodes.values.where(
-        (n) => n.kind == 'folder' && n.name == 'Android device' && n.live,
+        (n) => n.kind == 'folder' && n.name == 'Android phone' && n.live,
       );
       expect(folders, hasLength(1));
 
@@ -506,7 +506,7 @@ void main() {
       expect(await devicesOnDisk(tester), hasLength(1));
       expect(
         files.nodes.values.where(
-          (n) => n.kind == 'folder' && n.name == 'Android device' && n.live,
+          (n) => n.kind == 'folder' && n.name == 'Android phone' && n.live,
         ),
         hasLength(1),
         reason: 'registered once',
