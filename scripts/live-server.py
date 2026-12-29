@@ -97,6 +97,8 @@ class Browser:
     def enrol(self, name, token):
         self.form("/setup", token=token, username=name, display_name=name.title(), household="Example home")
         page = self.request("/account/security")
+        page = self.form("/account/security/authenticator",
+                         csrf=field(page.split('data-form="authenticator"')[1], "csrf"))
         secret = re.search('id="totp-secret">([^<]+)', page).group(1)
         self.form("/account/security/password", password=secrets.token_urlsafe(24), code=totp(secret),
                   enrolment=field(page, "enrolment"), csrf=field(page.split('data-form="password"')[1], "csrf"))

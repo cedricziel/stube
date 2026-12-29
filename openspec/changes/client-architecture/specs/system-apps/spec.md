@@ -19,6 +19,13 @@ Settings, Admin and Search SHALL be mounted through the same `mount(el, ctx)` co
 
 Settings SHALL let a person edit the profile, manage passkeys, password with TOTP, recovery codes and linked identities, list and end sessions, create and revoke app passwords and personal access tokens (secrets shown once), export their data and delete the account, with step-up where the server requires it.
 
+Settings SHALL make an authenticator key only when the person chooses "Set up authenticator app", and SHALL keep none once they leave that view or save the password.
+
+#### Scenario: Authenticator key on request
+
+- **WHEN** a member opens Security, sets up an authenticator app, leaves and comes back
+- **THEN** no key or `otpauth:` link is in the page before they choose it, and none after they come back
+
 #### Scenario: Create an app password for a music app
 
 - **WHEN** a member creates an app password named "Phone music app"

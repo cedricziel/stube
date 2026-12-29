@@ -264,8 +264,22 @@ An account SHALL be able to list its browser sessions and refresh-token grants (
 
 #### Scenario: Stale full session
 
-- **WHEN** a full session that authenticated 30 minutes ago submits a new password
+- **WHEN** a full session that authenticated 30 minutes ago submits a change
 - **THEN** the person is asked to sign in again and nothing changes
+
+### Requirement: The authenticator key only on request
+
+The enrollment page SHALL carry no authenticator key, `otpauth:` link or sealed enrolment until it is asked for. Only a restricted session gets one, from the "Set up authenticator app" form (CSRF protected, `no-store`) or with a refused password form. A full session is linked to Settings → Security.
+
+#### Scenario: Key on request
+
+- **WHEN** a restricted session opens `/account/security`
+- **THEN** the page holds no key until the person chooses "Set up authenticator app", and holds none again when they come back
+
+#### Scenario: Full session
+
+- **WHEN** a full session opens `/account/security` or posts the set-up form
+- **THEN** the answer holds no key, and the page links to Settings → Security
 
 ### Requirement: CSRF protection for pages
 

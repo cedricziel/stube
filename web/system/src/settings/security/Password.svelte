@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, TextField } from "@stube/ui";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { asProblem, call, formMessage } from "../../api.ts";
   import type { Me } from "../api.ts";
   import { grouped, newSecret, otpauthUri } from "./totp.ts";
@@ -22,17 +22,28 @@
     );
   });
   let code = $state("");
-  /** Kept until the password is saved, so the app the person set up keeps matching. */
-  let secret = $state(newSecret());
+  /**
+   * Made only on request, and gone with this view. Kept until the password is
+   * saved, so the app the person set up keeps matching.
+   */
+  let secret: string | null = $state(null);
+  let form: HTMLFormElement | undefined = $state();
   let saving = $state(false);
   let problem: ProblemError | null = $state(null);
 
   const FIELDS = ["/password", "/totp_code", "/totp_secret"];
   const general = $derived(formMessage(problem, FIELDS));
 
+  async function setUp(): Promise<void> {
+    secret = newSecret();
+    done = false;
+    await tick();
+    form?.querySelector("input")?.focus();
+  }
+
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    if (saving) return;
+    if (saving || !secret) return;
     mismatch = password === repeat ? undefined : "The passwords differ.";
     if (mismatch) return;
     saving = true;
@@ -43,6 +54,7 @@
         signal: ctx.signal,
       });
       password = repeat = code = "";
+      secret = null;
       done = true;
       ctx.toast("Password and authenticator saved.");
     } catch (error) {
@@ -59,20 +71,15 @@
     A password always comes with a code from an authenticator app. Setting one
     replaces the password and authenticator you had.
   </p>
-  {#if done}
-    <p>Your password and authenticator are set.</p>
+  {#if !secret}
+    {#if done}
+      <p>Your password and authenticator are set.</p>
+    {/if}
     <div>
-      <Button
-        onclick={() => {
-          secret = newSecret();
-          done = false;
-        }}
-      >
-        Change again
-      </Button>
+      <Button onclick={setUp}>Set up authenticator app</Button>
     </div>
   {:else}
-    <form class="form" onsubmit={save}>
+    <form class="form" bind:this={form} onsubmit={save}>
       <TextField
         label="New password"
         type="password"
