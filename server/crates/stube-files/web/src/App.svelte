@@ -2041,9 +2041,6 @@
         {/if}
       {:else}
         {@const folder = view.folder.id}
-        {#if shared.line}
-          <p class="shared-line" data-shared-line>{shared.line}</p>
-        {/if}
         <Items
           {...viewOnly ? { emptyHint: "" } : {}}
           {previews}
@@ -2078,6 +2075,10 @@
           onmore={() => void listing?.more()}
           onselectall={() => void selectAll()}
         />
+        <!-- It comes after the rows; above them it would push them from under a press. -->
+        {#if shared.line}
+          <p class="shared-line" data-shared-line>{shared.line}</p>
+        {/if}
       {/if}
     </div>
     <div class="status" class:gathering={gathering !== null}>
@@ -2434,7 +2435,7 @@
 
   .content.lined {
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
   }
 
   .shared-line {
