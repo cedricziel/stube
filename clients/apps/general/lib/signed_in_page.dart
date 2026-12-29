@@ -4,6 +4,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'copy_address_button.dart';
 import 'share_address_button.dart';
+import 'texts/hub_texts.dart';
 
 /// What General shows once an account is signed in, until its destinations arrive: who is signed
 /// in to which server, and Sign out after a confirmation that can be cancelled.
@@ -80,7 +81,7 @@ class _SignedInPageState extends State<SignedInPage> with AddressSharing {
               said = "Couldn't remove your sign-in from this phone. Try signing out again.";
             case SignOutLeftover.record || SignOutLeftover.cache:
               signedOut = true;
-              said = "You're signed out, but some saved data couldn't be removed from this phone.";
+              said = HubTexts.of(context).signedOutDataLeft;
           }
       }
     } on Object {

@@ -4,6 +4,7 @@ import 'package:stube_core/stube_core.dart';
 import '../layout/stube_action_page.dart';
 import '../states/stube_message_block.dart';
 import '../stube_icon.dart';
+import '../texts/stube_texts.dart';
 import '../theme/tokens.dart';
 import 'found_server_scope.dart';
 
@@ -62,6 +63,7 @@ class SignInStep extends StatelessWidget {
     final name = server.info.name.trim();
     final notice = this.notice;
     final found = FoundServerScope.of(context);
+    final says = StubeTexts.of(context);
     return StubeActionPage(
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -95,12 +97,11 @@ class SignInStep extends StatelessWidget {
         FilledButton(
           focusNode: signInFocus,
           onPressed: onSignIn,
-          child: Text(found ? 'Sign in with browser' : 'Sign in'),
+          child: Text(found ? says.signInWithBrowser : says.signIn),
         ),
         if (found)
           Text(
-            'It opens in a browser window, where your passkeys and saved '
-            'sign-ins work.',
+            says.signInOpensBrowser,
             style: text.bodySmall?.copyWith(
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
@@ -111,7 +112,7 @@ class SignInStep extends StatelessWidget {
         if (onUseAnotherAddress case final leave?)
           TextButton(
             onPressed: busy ? null : leave,
-            child: const Text('Use a different address'),
+            child: Text(says.useDifferentAddress),
           ),
       ],
     );
@@ -156,7 +157,7 @@ class _FoundRow extends StatelessWidget {
                             SizedBox(width: tokens.space1),
                             Flexible(
                               child: Text(
-                                'Found',
+                                StubeTexts.of(context).found,
                                 style: theme.textTheme.bodyMedium?.copyWith(
                                   color: theme.colorScheme.primary,
                                 ),

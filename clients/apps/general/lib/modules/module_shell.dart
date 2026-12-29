@@ -53,6 +53,7 @@ import '../sharing/share_upload.dart';
 import '../sharing/shared_files.dart';
 import '../sharing/shared_uploads_host.dart';
 import '../signed_in_page.dart';
+import '../texts/hub_texts.dart';
 import '../universal_link.dart';
 import '../watch_shopping.dart';
 import '../web_session_cleanup.dart';
@@ -1841,7 +1842,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   String? _leftNotice;
 
   Future<void> _leftHousehold(AccountSession session, String household) {
-    _leftNotice = 'You left $household. Sign in again to continue.';
+    _leftNotice = HubTexts.of(context).leftHousehold(household);
     return _endSession(session);
   }
 
@@ -1856,7 +1857,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (mounted && outcome is AccountSignedOut) {
       widget.onSignedOut(
         session.server,
-        _leftNotice ?? 'Sign in again to continue.',
+        _leftNotice ?? HubTexts.of(context).signInAgain,
       );
     }
   }

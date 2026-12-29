@@ -104,6 +104,12 @@ class StubeApp extends StatefulWidget {
 }
 
 class _StubeAppState extends State<StubeApp> with WidgetsBindingObserver {
+  StubeLanguage _language = _deviceLanguage();
+
+  static StubeLanguage _deviceLanguage() => StubeLanguage.ofDevice(
+    WidgetsBinding.instance.platformDispatcher.locales,
+  );
+
   late final http.Client _http = widget.httpClient ?? http.Client();
   late final SecretStore _secrets = widget.secrets ?? FlutterSecretStore();
   final IncomingLinks _links = IncomingLinks();
@@ -117,6 +123,10 @@ class _StubeAppState extends State<StubeApp> with WidgetsBindingObserver {
       (widget.linkSource ?? const PrivateLinkChannel()).listen(_links.offer),
     );
   }
+
+  @override
+  void didChangeLocales(List<Locale>? locales) =>
+      setState(() => _language = _deviceLanguage());
 
   /// The system never navigates this app: a link reaches it only through [IncomingLinks], which
   /// checks it, so a route the platform pushes for the same link opens nothing (task 26.1f).
@@ -139,6 +149,10 @@ class _StubeAppState extends State<StubeApp> with WidgetsBindingObserver {
       theme: StubeTheme.light(),
       darkTheme: StubeTheme.dark(),
       themeMode: widget.themeMode,
+      builder: (_, child) => StubeLanguageScope(
+        language: _language,
+        child: child ?? const SizedBox.shrink(),
+      ),
       // Whatever route the platform starts with, the app starts on its own page and has no other
       // named route.
       onGenerateInitialRoutes: (_) => [_rootRoute()],
