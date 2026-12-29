@@ -78,7 +78,8 @@ pub(crate) struct Stored {
     pub(crate) size: i64,
 }
 
-/// Reads notes until none is left or the run is over; `true` when some are left.
+/// Reads notes until none is left or the run is over; `true` when some are left, also one that
+/// was saved while it was read.
 pub(crate) async fn run(ctx: &ModuleCtx, scope: &TxScope, budget: Budget) -> Result<bool, Problem> {
     let mut tx = ctx.begin(scope).await?;
     let notes: Vec<Stored> = sqlx::query_as(concat!(
@@ -104,6 +105,7 @@ pub(crate) async fn run(ctx: &ModuleCtx, scope: &TxScope, budget: Budget) -> Res
             break;
         }
         let hidden = chains.get(&note.id).is_none_or(hidden);
+        let mut current = true;
         let read = ended(async {
             let text = if hidden {
                 Some(String::new())
@@ -111,14 +113,15 @@ pub(crate) async fn run(ctx: &ModuleCtx, scope: &TxScope, budget: Budget) -> Res
                 content(ctx, scope, note).await?
             };
             let again = hidden || text.is_none();
-            store(ctx, scope, note, text.as_deref(), again).await
+            current = store(ctx, scope, note, text.as_deref(), again).await?;
+            Ok(())
         });
         // One bad note must not keep the older ones from being read. Without a database this
         // fails too, and the job is tried again.
         if !read.await {
-            store(ctx, scope, note, None, true).await?;
+            current = store(ctx, scope, note, None, true).await?;
         }
-        left -= 1;
+        left -= usize::from(current);
     }
     Ok(left > 0)
 }
@@ -172,14 +175,15 @@ pub(crate) async fn content(
 }
 
 /// Puts the marks of `text` in the place of the note's old ones, unless the note changed since
-/// it was looked up. Without a text the old ones stay. `again` has the note read later.
+/// it was looked up, which answers `false`. Without a text the old ones stay. `again` has the
+/// note read later.
 async fn store(
     ctx: &ModuleCtx,
     scope: &TxScope,
     note: &Stored,
     text: Option<&str>,
     again: bool,
-) -> Result<(), Problem> {
+) -> Result<bool, Problem> {
     let mut tx = ctx.begin(scope).await?;
     let same: Option<i64> = sqlx::query_scalar(
         "SELECT content_version FROM m_files.nodes \
@@ -192,7 +196,7 @@ async fn store(
     .await
     .map_err(|e| Problem::internal(&e))?;
     if same.is_none() {
-        return Ok(());
+        return Ok(false);
     }
     if let Some(text) = text {
         replace(&mut tx, note.id, text).await?;
@@ -214,7 +218,7 @@ async fn store(
     .await
     .map_err(|e| Problem::internal(&e))?;
     tx.commit().await?;
-    Ok(())
+    Ok(true)
 }
 
 async fn replace(tx: &mut HouseholdTx, id: Uuid, text: &str) -> Result<(), Problem> {

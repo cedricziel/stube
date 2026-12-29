@@ -324,6 +324,33 @@ async fn a_change_meanwhile_is_kept() {
     n.f.stop().await;
 }
 
+/// A new note is saved again while the rename looks for links.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_note_saved_during_the_search_counts() {
+    let n = Notes::new().await;
+    let book = n.book();
+    let saved = n.note(&book, "Saved.md", "[[List]] saved");
+    let list = n.note(&book, "List.md", "Shoes");
+    n.note(&book, "Trip.md", "[[List]]");
+    let dry = json!({"name": "Shoes", "dry_run": true});
+    assert_eq!(counts(&n.rename(&n.user, &list, dry)), (2, 0));
+    // Newest first, so another note is read before this one.
+    n.f.admin_sql(&[
+        "CREATE FUNCTION m_files.saved_again() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+         UPDATE m_files.nodes n SET content_version = content_version + 1 \
+         WHERE household_id = NEW.household_id AND name = 'Saved.md' AND id <> NEW.note_id \
+           AND NOT EXISTS (SELECT FROM m_files.note_index i WHERE i.note_id = n.id); \
+         RETURN NULL; END $$",
+        "CREATE TRIGGER saved_again AFTER INSERT ON m_files.note_index FOR EACH ROW \
+         EXECUTE FUNCTION m_files.saved_again()",
+        "WITH gone AS (DELETE FROM m_files.note_index) DELETE FROM m_files.note_marks",
+    ])
+    .await;
+    assert_eq!(n.renamed(&list, "Shoes"), (2, 0));
+    assert_eq!(n.text(&saved), "[[Shoes]] saved");
+    n.f.stop().await;
+}
+
 /// The save arrives after the texts were read and before they are written.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_note_saved_before_the_write_stays() {

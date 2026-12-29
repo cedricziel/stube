@@ -46,8 +46,10 @@ const MAX_BYTES: i64 = 16 * 1024 * 1024;
 /// The notes read first, so that a link saved a moment ago is known.
 const FRESH: note_index::Budget = note_index::Budget {
     notes: 50,
-    time: Duration::from_secs(5),
+    time: Duration::from_secs(2),
 };
+/// How often they are looked up: again when one was saved while it was read.
+const FRESH_RUNS: usize = 3;
 
 /// The body of `POST /files/{id}/note-rename`.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -325,7 +327,11 @@ async fn rename(
     let mut tx = ctx.begin(&scope).await?;
     renamable(ctx, &mut tx, principal, id, &request.name).await?;
     tx.commit().await?;
-    note_index::run(ctx, &scope, FRESH).await?;
+    for _ in 0..FRESH_RUNS {
+        if !note_index::run(ctx, &scope, FRESH).await? {
+            break;
+        }
+    }
     let plan = plan(ctx, &scope, principal, id, &request.name).await?;
     let answer = RenamedNote {
         id: global_id(Kind::File, id),
