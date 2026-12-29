@@ -45,7 +45,7 @@ async function start(more: object[] = []) {
       ? lists
       : path.endsWith("/members")
         ? [{ id: "sam", display_name: "Sam", username: "sam", role: "member" }]
-        : !path.endsWith("list_id=s")
+        : !path.includes("list_id=s&")
           ? []
           : path.startsWith("/chores")
             ? chores
