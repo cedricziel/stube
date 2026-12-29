@@ -173,9 +173,17 @@ describe("media worker in a browser", () => {
 
       served.length = 0;
       await two.evaluate(play(0.5));
-      expect(new Set(served.map((s) => s.authorization))).toEqual(
-        new Set(["Bearer token-two"]),
+      // Page one's player is still there, and may ask for one more range after its seek. Only
+      // page two asks for the start and the middle now.
+      const start = served.filter((s) => startOf(s.range) === 0);
+      const middle = served.filter(
+        (s) => Math.abs(startOf(s.range) / SIZE - 0.5) < 0.1,
       );
+      expect(start).not.toEqual([]);
+      expect(middle).not.toEqual([]);
+      expect(
+        new Set([...start, ...middle].map((s) => s.authorization)),
+      ).toEqual(new Set(["Bearer token-two"]));
       await context.close();
     },
   );

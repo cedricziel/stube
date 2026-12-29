@@ -43,6 +43,149 @@ class GermanHubTexts extends HubTexts {
   @override
   String get signOutMeaning =>
       'Stube Hub vergisst deine Anmeldung auf diesem Gerät. Deine Daten bleiben auf dem Server.';
+  @override
+  String get signedInUnnamed => 'Du bist angemeldet';
+  @override
+  String signedInAs(String name) => 'Angemeldet als $name';
+  @override
+  String get signingOut => 'Abmeldung läuft …';
+  @override
+  String get signOutBusy =>
+      'Die Abmeldung war nicht möglich, weil dieses Konto gerade verwendet wird. Du bist noch angemeldet. Versuche es noch einmal.';
+  @override
+  String get signOutKeptSignIn =>
+      'Deine Anmeldung konnte nicht von diesem Gerät entfernt werden. Melde dich noch einmal ab.';
+  @override
+  String get signOutUnfinished =>
+      'Die Abmeldung wurde nicht fertig. Vielleicht bist du noch angemeldet. Versuche es noch einmal.';
+  @override
+  String copyAddress(String? app) =>
+      app == null ? 'Serveradresse kopieren' : 'Adresse von $app kopieren';
+  @override
+  String addressCopied({required bool app}) =>
+      app ? 'Adresse der App kopiert' : 'Serveradresse kopiert';
+  @override
+  String addressNotCopied({required bool app}) => app
+      ? 'Die Adresse der App konnte nicht kopiert werden.'
+      : 'Die Serveradresse konnte nicht kopiert werden.';
+  @override
+  String shareAddress(String? app) =>
+      app == null ? 'Serveradresse teilen' : 'Adresse von $app teilen';
+  @override
+  String get shareNotOpened =>
+      'Das Teilen konnte nicht geöffnet werden. Versuche es noch einmal.';
+  @override
+  String get household => 'Haushalt';
+  @override
+  String get householdLoading => 'Wird geladen …';
+  @override
+  String get householdUnknown => 'Unbekannt';
+  @override
+  String get chooseHousehold => 'Anderen Haushalt wählen';
+  @override
+  String get switchHousehold => 'Haushalt wechseln';
+  @override
+  String get filterHouseholds => 'Haushalte filtern';
+  @override
+  String get clearHouseholdFilter => 'Filter leeren';
+  @override
+  String get noMatchingHouseholds => 'Kein Haushalt passt dazu';
+  @override
+  String get currentHousehold => 'Aktuell';
+  @override
+  String get refreshHouseholds => 'Haushalte neu laden';
+  @override
+  String get householdsNotLoaded =>
+      'Deine Haushalte konnten nicht geladen werden.';
+  @override
+  String get signInOnceMore => 'Erneut anmelden';
+  @override
+  String get householdMembers => 'Mitglieder des Haushalts';
+  @override
+  String get peopleAndRoles => 'Personen und Rollen';
+  @override
+  String noLongerMember(String household) =>
+      'Du bist kein Mitglied von $household mehr. Der Haushalt wurde aus deiner Liste entfernt.';
+  @override
+  String householdNeedsSignIn(String household) =>
+      'Um $household zu öffnen, melde dich noch einmal an.';
+  @override
+  String householdNotSwitched(String household) =>
+      'Der Wechsel zu $household hat nicht funktioniert.';
+  @override
+  String stillIn(String household) => 'Du bist weiter in $household.';
+  @override
+  String get apps => 'Apps';
+  @override
+  String appsOn(int count) => '$count eingeschaltet';
+  @override
+  String get searchHousehold => 'Im Haushalt suchen';
+  @override
+  String get files => 'Dateien';
+  @override
+  String get photos => 'Fotos';
+  @override
+  String get music => 'Musik';
+  @override
+  String get tasks => 'Aufgaben';
+  @override
+  String get calendar => 'Kalender';
+  @override
+  String get contacts => 'Kontakte';
+  @override
+  String both(String first, String last) => '$first und $last';
+  @override
+  String get sessions => 'Sitzungen und Geräte';
+  @override
+  String get sessionsMeaning =>
+      'Anmeldungen prüfen oder ein anderes Gerät abmelden';
+  @override
+  String get offlineFolder => 'Offline-Ordner';
+  @override
+  String get offlineFolderMeaning =>
+      'Eine private Kopie auf diesem Mac behalten';
+  @override
+  String get checkedCopy => 'Geprüfte Kopie eines Ordners';
+  @override
+  String get checkedCopyMeaning =>
+      'Eine neue Kopie vom Server sichern und prüfen';
+  @override
+  String get openLink => 'Link öffnen';
+  @override
+  String openLinkMeaning({required bool files}) => files
+      ? 'Adresse einer App, eines Ordners oder einer Datei'
+      : 'Adresse einer App';
+  @override
+  String get backups => 'Backups';
+  @override
+  String get backupStatusAgain => 'Serverstatus erneut laden';
+  @override
+  String get noBackup => 'Noch kein Backup verzeichnet';
+  @override
+  String get noBackupAdvice =>
+      'Prüfe, ob geplante Backups eingeschaltet sind und ein getrennter Speicher angeschlossen ist.';
+  @override
+  String get noGoodBackup => 'Noch kein gelungenes Backup verzeichnet.';
+  @override
+  String lastGoodBackup(String when) => 'Letztes gelungenes Backup: $when';
+  @override
+  String get backupsStopped =>
+      'Es werden keine Backups mehr gemacht. Prüfe den Zeitplan und schließe den bisherigen Speicher wieder an.';
+  @override
+  String get backupFull =>
+      'Das Ziel für Backups ist voll. Schaffe dort Platz oder wähle ein anderes Ziel.';
+  @override
+  String get backupFailed =>
+      'Der letzte Versuch ist fehlgeschlagen. Sieh im Protokoll des Backup-Dienstes nach und schließe den bisherigen Speicher vor dem nächsten Versuch wieder an.';
+  @override
+  String get checkAgain => 'Erneut prüfen';
+  @override
+  String get howToRecover => 'So stellst du Stube wieder her';
+  @override
+  String get hideRecovery => 'Anleitung ausblenden';
+  @override
+  String get recoverySteps =>
+      'Auch wenn ein Backup als gelungen verzeichnet ist, kann die Kopie inzwischen fehlen. Lass den alten Server ausgeschaltet. Wer den Server betreibt, prüft zuerst auf einem leeren Ersatzserver eine vertrauenswürdige Kopie vollständig und stellt sie dann mit dem getrennt aufbewahrten Schlüssel wieder her. Wenn einer der Schritte fehlschlägt, bleibt der Ersatzserver vom Netz.\n\nSpätere Änderungen gehen verloren. Schließe externe Medien getrennt wieder an. Prüfe Mitglieder, Freigaben und Anmeldungen. Widerrufe wiederhergestellte Sitzungen und App-Passwörter, die nicht mehr gelten sollen, bevor du den Zugang wieder öffnest.';
 }
 
 /// Hub in German with "Sie": only the texts that differ.
@@ -80,4 +223,46 @@ class FormalGermanHubTexts extends GermanHubTexts {
   @override
   String get signOutMeaning =>
       'Stube Hub vergisst Ihre Anmeldung auf diesem Gerät. Ihre Daten bleiben auf dem Server.';
+  @override
+  String get signedInUnnamed => 'Sie sind angemeldet';
+  @override
+  String get signOutBusy =>
+      'Die Abmeldung war nicht möglich, weil dieses Konto gerade verwendet wird. Sie sind noch angemeldet. Versuchen Sie es noch einmal.';
+  @override
+  String get signOutKeptSignIn =>
+      'Ihre Anmeldung konnte nicht von diesem Gerät entfernt werden. Melden Sie sich noch einmal ab.';
+  @override
+  String get signOutUnfinished =>
+      'Die Abmeldung wurde nicht fertig. Vielleicht sind Sie noch angemeldet. Versuchen Sie es noch einmal.';
+  @override
+  String get shareNotOpened =>
+      'Das Teilen konnte nicht geöffnet werden. Versuchen Sie es noch einmal.';
+  @override
+  String get householdsNotLoaded =>
+      'Ihre Haushalte konnten nicht geladen werden.';
+  @override
+  String noLongerMember(String household) =>
+      'Sie sind kein Mitglied von $household mehr. Der Haushalt wurde aus Ihrer Liste entfernt.';
+  @override
+  String householdNeedsSignIn(String household) =>
+      'Um $household zu öffnen, melden Sie sich noch einmal an.';
+  @override
+  String stillIn(String household) => 'Sie sind weiter in $household.';
+  @override
+  String get noBackupAdvice =>
+      'Prüfen Sie, ob geplante Backups eingeschaltet sind und ein getrennter Speicher angeschlossen ist.';
+  @override
+  String get backupsStopped =>
+      'Es werden keine Backups mehr gemacht. Prüfen Sie den Zeitplan und schließen Sie den bisherigen Speicher wieder an.';
+  @override
+  String get backupFull =>
+      'Das Ziel für Backups ist voll. Schaffen Sie dort Platz oder wählen Sie ein anderes Ziel.';
+  @override
+  String get backupFailed =>
+      'Der letzte Versuch ist fehlgeschlagen. Sehen Sie im Protokoll des Backup-Dienstes nach und schließen Sie den bisherigen Speicher vor dem nächsten Versuch wieder an.';
+  @override
+  String get howToRecover => 'So stellen Sie Stube wieder her';
+  @override
+  String get recoverySteps =>
+      'Auch wenn ein Backup als gelungen verzeichnet ist, kann die Kopie inzwischen fehlen. Lassen Sie den alten Server ausgeschaltet. Wer den Server betreibt, prüft zuerst auf einem leeren Ersatzserver eine vertrauenswürdige Kopie vollständig und stellt sie dann mit dem getrennt aufbewahrten Schlüssel wieder her. Wenn einer der Schritte fehlschlägt, bleibt der Ersatzserver vom Netz.\n\nSpätere Änderungen gehen verloren. Schließen Sie externe Medien getrennt wieder an. Prüfen Sie Mitglieder, Freigaben und Anmeldungen. Widerrufen Sie wiederhergestellte Sitzungen und App-Passwörter, die nicht mehr gelten sollen, bevor Sie den Zugang wieder öffnen.';
 }

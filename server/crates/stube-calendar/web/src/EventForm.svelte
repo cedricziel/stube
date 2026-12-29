@@ -9,6 +9,7 @@
     TextField,
     tooOldToRepeat,
     unanswered,
+    zoomedIn,
   } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
   import {
@@ -188,7 +189,7 @@
     const seen = window.visualViewport;
     // A person who zooms in moves about in the page themselves.
     const end =
-      seen?.scale === 1
+      seen && !zoomedIn(seen)
         ? Math.min(page.bottom, seen.offsetTop + seen.height)
         : page.bottom;
     const before = room;

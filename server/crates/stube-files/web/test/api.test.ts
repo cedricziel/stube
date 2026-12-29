@@ -59,9 +59,15 @@ describe("Parts of a folder", () => {
 
     await childrenNamed(api, FOLDER, "Käse & Brot.md", signal);
 
-    expect(paths).toEqual([
-      `/api/files/v1/folders/${UUID}/children?sort=name&order=asc&name=K%C3%A4se%20%26%20Brot.md&limit=200`,
-    ]);
+    const url = new URL(paths[0] ?? "", "https://stube.example");
+    expect(paths).toHaveLength(1);
+    expect(url.pathname).toBe(`/api/files/v1/folders/${UUID}/children`);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      sort: "name",
+      order: "asc",
+      name: "Käse & Brot.md",
+      limit: "200",
+    });
   });
 });
 

@@ -2123,13 +2123,14 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final modules = moduleDestinations(items);
     final enabled = items.where((module) => module.enabled).length;
     final hostsFiles = _hostsFiles;
+    final says = HubTexts.of(context);
     final searchable = [
-      if (hostsFiles) 'Files',
-      if (_hostsPhotos) 'Photos',
-      if (_hostsMusic) 'Music',
-      if (_hostsTasks) 'Tasks',
-      if (_hostsCalendar) 'Calendar',
-      if (_hostsContacts) 'Contacts',
+      if (hostsFiles) says.files,
+      if (_hostsPhotos) says.photos,
+      if (_hostsMusic) says.music,
+      if (_hostsTasks) says.tasks,
+      if (_hostsCalendar) says.calendar,
+      if (_hostsContacts) says.contacts,
     ];
     final hasAppAddress = modules.any(
       (m) => moduleAppUrl(widget.session.server.origin, m.id) != null,
@@ -2167,47 +2168,47 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         children: <Widget>[
           StubeValueTile(
             icon: 'grid',
-            title: 'Modules',
-            value: enabled == 1 ? '1 turned on' : '$enabled turned on',
+            title: says.apps,
+            value: says.appsOn(enabled),
             onTap: _openModules,
           ),
           if (searchable.isNotEmpty)
             StubeValueTile(
               icon: 'search',
-              title: 'Search household',
+              title: says.searchHousehold,
               value: searchable.length == 1
                   ? searchable.single
-                  : '${searchable.take(searchable.length - 1).join(', ')} '
-                        'and ${searchable.last}',
+                  : says.both(
+                      searchable.take(searchable.length - 1).join(', '),
+                      searchable.last,
+                    ),
               onTap: _searchHousehold,
             ),
           StubeValueTile(
-            title: 'Sessions and devices',
-            value: 'Review sign-ins or sign out another device',
+            title: says.sessions,
+            value: says.sessionsMeaning,
             onTap: _openAccountPage,
           ),
           if (defaultTargetPlatform == TargetPlatform.macOS &&
               widget.session.tokens.household != null)
             StubeValueTile(
-              title: 'Offline folder',
-              value: 'Keep a private copy on this Mac',
+              title: says.offlineFolder,
+              value: says.offlineFolderMeaning,
               onTap: () => _openAccountPage(offline: true),
             ),
           if (hostsFiles &&
               defaultTargetPlatform == TargetPlatform.macOS &&
               widget.session.tokens.household != null)
             StubeValueTile(
-              title: 'Checked folder copy',
-              value: 'Save and verify a new copy from Home',
+              title: says.checkedCopy,
+              value: says.checkedCopyMeaning,
               onTap: () => _openAccountPage(copy: true),
             ),
           if (hostsFiles || hasAppAddress)
             StubeValueTile(
               icon: 'link',
-              title: 'Open a link',
-              value: hostsFiles
-                  ? 'An app address, Files folder or file'
-                  : 'An app address',
+              title: says.openLink,
+              value: says.openLinkMeaning(files: hostsFiles),
               onTap: _openLink,
             ),
           BackupHealth(

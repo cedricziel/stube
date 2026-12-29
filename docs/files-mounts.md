@@ -53,7 +53,7 @@ Select **Detach…** and confirm. The folder disappears from Files for everyone,
 
 ## Offer a folder to a household
 
-Only the server admin can do this. The folder must be named in the server's settings file first.
+Only the server admin can do this. The folder must be named in the server's settings file, or [added in Admin](#add-a-folder-in-admin).
 
 1. Open **Admin**, then **Storage**.
 2. Under **Folders on the server's disks**, select **Show folders** and confirm that it is you.
@@ -63,6 +63,31 @@ Only the server admin can do this. The folder must be named in the server's sett
 ![Choosing the households that may use a folder](images/admin/mount-households.png)
 
 The owners and admins of those households now find the folder under **Mounts**. A household you take away can no longer use the folder after a few minutes. The files on the disk stay.
+
+## Add a folder in Admin
+
+Only the server admin can do this. Name the disk in the server's settings file once, then restart Stube:
+
+```toml
+[modules.files.mount_roots.disk]
+path = "/srv/disk"
+```
+
+`disk` is a short name of your choice. If Stube runs in a container, give the container this folder first, read-only.
+
+1. Open **Admin**, then **Storage**.
+2. Under **Folders on the server's disks**, select **Show folders** and confirm that it is you.
+3. Select **Add a folder…** and open the folder you want to show.
+4. Keep the name or type another one. Households see this name, not the place on the disk.
+5. Select **Add**, then choose the households that may use the folder.
+
+![Adding the folder Films from the disk](images/admin/mount-add.png)
+
+You can add folders inside the disk, but not the whole disk. The list leaves out hidden folders, links, other disks and folders that hold Stube's own data.
+
+To rename or remove a folder, open the menu next to it. When you remove a folder, households can no longer use it. The files on the disk stay. If you add the same folder again, it counts as a new one: households attach it again, and earlier shares and links do not come back.
+
+After the server is restored from a backup, nobody can use an added folder until you select **Use this folder**. Check first that it is still the right folder, because the server may now run on another computer.
 
 <!-- contributors -->
 ## Update the pictures

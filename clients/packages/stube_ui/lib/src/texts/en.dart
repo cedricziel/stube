@@ -145,4 +145,8 @@ class EnglishTexts extends StubeTexts {
   };
   @override
   String get signOut => 'Sign out';
+  @override
+  String get licenses => 'Licences';
+  @override
+  String get licensesMeaning => 'Open source software and fonts';
 }

@@ -25,7 +25,9 @@ use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{BoxFuture, HouseholdId, ModuleCtx, Problem};
 use uuid::Uuid;
 
-use crate::config::FilesConfig;
+use crate::jobs::Slot;
+use crate::offered::Offered;
+use crate::root_look::read_root;
 
 /// The quiet period a directory must have before its scan is recorded (D14).
 pub const DEBOUNCE: Duration = Duration::from_secs(2);
@@ -70,6 +72,8 @@ struct Armed {
     /// How many times a household disarmed its watchers; an attempt that started before
     /// one refuses to install its watcher.
     disarms: BTreeMap<HouseholdId, u64>,
+    /// The same for a single attachment.
+    stops: BTreeMap<(HouseholdId, Uuid), u64>,
     metric: Option<Degraded>,
 }
 
@@ -81,13 +85,20 @@ fn armed() -> &'static Mutex<Armed> {
 
 /// Arms a watcher for every attachment of the transaction's household whose configured
 /// mount has `watch = true`. Called by the attach transaction, by the periodic tick and by
-/// the `module.enabled` delivery; arming twice is a no-op.
+/// the `module.enabled` delivery; arming twice is a no-op. An attachment whose folder the
+/// household may no longer use loses its watcher: a server admin withdraws, removes or
+/// withholds a folder while the server runs. Nothing is armed once the household disarmed
+/// its watchers after `seen_disarms` ([`disarms`]).
 ///
 /// # Errors
 ///
 /// `internal` when the configuration or the attachments cannot be read.
-pub async fn arm(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), Problem> {
-    let config: FilesConfig = ctx.config().map_err(|error| Problem::internal(&error))?;
+pub(crate) async fn arm(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    offered: &Offered,
+    seen_disarms: u64,
+) -> Result<(), Problem> {
     let rows: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT id, config_id FROM m_files.mounts \
          WHERE household_id = core.current_household() AND state <> 'detaching'",
@@ -99,11 +110,19 @@ pub async fn arm(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), Problem> {
     // Registered before any watcher runs, so a failure inside a watcher thread can set it.
     let _ = register_metric(ctx);
     for (mount, config_id) in rows {
-        let Some(spec) = config.external_mounts.get(&config_id) else {
+        let Some(spec) = offered.allowed(household, &config_id) else {
+            disarm_attachment(household, mount);
             continue;
         };
-        if spec.watch {
-            arm_one(ctx, household, mount, &config_id, &spec.path);
+        // A watcher follows a link that took the place of an added folder; a look does not.
+        if spec.watch && (spec.inside.is_none() || read_root(ctx, spec).await.is_ok()) {
+            arm_one(
+                ctx,
+                (household, mount),
+                &config_id,
+                &spec.path,
+                seen_disarms,
+            );
         }
     }
     Ok(())
@@ -116,23 +135,41 @@ pub async fn arm(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), Problem> {
 ///
 /// `internal` when the transaction cannot be opened or the attachments cannot be read.
 pub async fn arm_household(ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Problem> {
+    arm_since(ctx, scope, disarms(scope.household())).await
+}
+
+async fn arm_since(ctx: &ModuleCtx, scope: &TxScope, seen_disarms: u64) -> Result<(), Problem> {
+    let offered = Offered::read(ctx).await?;
     let mut tx = ctx.begin(scope).await?;
-    arm(ctx, &mut tx).await
+    arm(ctx, &mut tx, &offered, seen_disarms).await
+}
+
+/// How many times `household` disarmed its watchers. Taken before the attachments are read,
+/// so that a module turned off meanwhile stays unwatched.
+pub(crate) fn disarms(household: HouseholdId) -> u64 {
+    let guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
+    guard.disarms.get(&household).copied().unwrap_or(0)
 }
 
 /// Starts the watcher of `mount` unless it is armed, recovering one that degraded.
-fn arm_one(ctx: &ModuleCtx, household: HouseholdId, mount: Uuid, config_id: &str, root: &Path) {
-    let key = (household, mount);
+fn arm_one(
+    ctx: &ModuleCtx,
+    key: (HouseholdId, Uuid),
+    config_id: &str,
+    root: &Path,
+    seen_disarms: u64,
+) {
+    let (household, mount) = key;
     let global = mount_global(mount);
-    let (seen_failures, seen_disarms) = {
+    let seen = {
         let guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
         if guard.watchers.contains_key(&key) {
             return;
         }
-        (
-            guard.failures.get(&global).copied().unwrap_or(0),
-            guard.disarms.get(&household).copied().unwrap_or(0),
-        )
+        Seen {
+            disarms: seen_disarms,
+            ..Seen::now(&guard, key)
+        }
     };
     let (tx, rx) = std::sync::mpsc::channel();
     // The thread reports that its loop started; a degradation seen before this point means
@@ -183,8 +220,8 @@ fn arm_one(ctx: &ModuleCtx, household: HouseholdId, mount: Uuid, config_id: &str
     // A root that came back, or a limit that lifted, recovers the mount. The check, the
     // insertion and the gauge share the lock with `degrade`, so the two cannot reorder.
     let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
-    // A platform failure during startup bumped the sequence; this attempt failed too.
-    if !may_insert(&guard, &global, seen_failures, household, seen_disarms) {
+    // A platform failure or a stop during startup bumped its sequence.
+    if Seen::now(&guard, key) != seen {
         return;
     }
     guard.watchers.insert(key, Running(watcher));
@@ -249,17 +286,25 @@ fn degrade(ctx: Option<&ModuleCtx>, mount: Uuid, config_id: &str, error: &notify
     }
 }
 
-/// Whether an attempt that saw `seen` platform failures may record its watcher, under the
-/// lock: a failure in between means its startup failed too.
-fn may_insert(
-    guard: &Armed,
-    mount: &str,
-    seen_failures: u64,
-    household: HouseholdId,
-    seen_disarms: u64,
-) -> bool {
-    guard.failures.get(mount).copied().unwrap_or(0) == seen_failures
-        && guard.disarms.get(&household).copied().unwrap_or(0) == seen_disarms
+/// What can end the start of a watcher, as counted under the lock. An attempt records its
+/// watcher only while nothing changed: a failure in between means its startup failed too,
+/// and a stop in between is meant for it.
+#[derive(Debug, PartialEq, Eq)]
+struct Seen {
+    failures: u64,
+    disarms: u64,
+    stops: u64,
+}
+
+impl Seen {
+    fn now(guard: &Armed, (household, mount): (HouseholdId, Uuid)) -> Self {
+        let failures = guard.failures.get(&mount_global(mount));
+        Self {
+            failures: failures.copied().unwrap_or(0),
+            disarms: guard.disarms.get(&household).copied().unwrap_or(0),
+            stops: guard.stops.get(&(household, mount)).copied().unwrap_or(0),
+        }
+    }
 }
 
 /// Registers the gauge family once and keeps it.
@@ -306,7 +351,7 @@ pub fn mount_global(mount: Uuid) -> String {
 /// The `module.enabled`/`module.disabled` subscriber: arms this household's watchers, or
 /// stops them when the household turns Files off (D14).
 #[derive(Debug)]
-pub struct Rearm;
+pub(crate) struct Rearm(pub(crate) Slot);
 
 impl EventHandler for Rearm {
     fn handle<'a>(
@@ -315,10 +360,10 @@ impl EventHandler for Rearm {
         ev: &'a EventEnvelope,
     ) -> BoxFuture<'a, Result<(), ErrorCode>> {
         Box::pin(async move {
-            let Some(ctx) = crate::jobs::module_context() else {
+            let Some(ctx) = self.0.get().cloned() else {
                 return Err(ErrorCode::new("not-ready").unwrap_or(ErrorCode::PANICKED));
             };
-            let Some(household_tx) = tx.household_tx() else {
+            let Some(scope) = tx.household_scope().cloned() else {
                 return Ok(());
             };
             // The producer names the affected module; another module's lifecycle change
@@ -326,15 +371,21 @@ impl EventHandler for Rearm {
             if ev.data.get("module").and_then(|module| module.as_str()) != Some(crate::MODULE_ID) {
                 return Ok(());
             }
-            let household = household_tx.household();
+            let household = scope.household();
             if ev.type_ == "dev.stube.core.module.disabled" {
                 disarm(household);
                 return Ok(());
             }
-            arm(ctx, household_tx).await.map_err(|error| {
-                tracing::warn!(problem = %error.type_uri(), "arming the mount watchers failed");
-                ErrorCode::new("watch-arm-failed").unwrap_or(ErrorCode::PANICKED)
-            })
+            // Beside the delivery, which holds a connection: arming takes others, and
+            // deliveries that wait for them can use up the pool. The periodic tick arms what
+            // fails here.
+            let seen_disarms = disarms(household);
+            tokio::spawn(async move {
+                if let Err(error) = arm_since(&ctx, &scope, seen_disarms).await {
+                    tracing::warn!(problem = %error.type_uri(), "arming the mount watchers failed");
+                }
+            });
+            Ok(())
         })
     }
 }
@@ -360,10 +411,12 @@ pub fn disarm(household: HouseholdId) {
     drop(stopped);
 }
 
-/// Stops `mount`'s watcher for `household`; the thread ends when the watcher drops.
+/// Stops `mount`'s watcher for `household`, also one that is just starting; the thread ends
+/// when the watcher drops.
 pub fn disarm_attachment(household: HouseholdId, mount: Uuid) {
     let stopped = {
         let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
+        *guard.stops.entry((household, mount)).or_default() += 1;
         guard.pending.remove(&(household, mount));
         guard.oldest.remove(&(household, mount));
         guard.watchers.remove(&(household, mount))
@@ -775,25 +828,39 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_between_the_snapshot_and_the_insertion_blocks_the_watcher() {
-        let global = mount_global(Uuid::now_v7());
+    fn a_failure_or_a_stop_during_the_start_blocks_the_watcher() {
+        let key = (HouseholdId::new(), Uuid::now_v7());
         let mut guard = Armed::default();
-        let seen = guard.failures.get(&global).copied().unwrap_or(0);
 
-        // `degrade` bumps the sequence under the lock while the attempt is starting.
-        guard.failures.insert(global.clone(), 1);
-        let household = HouseholdId::new();
-        assert!(
-            !may_insert(&guard, &global, seen, household, 0),
-            "a failed startup must not insert a watcher or reset the gauge"
+        let seen = Seen::now(&guard, key);
+        guard.failures.insert(mount_global(key.1), 1);
+        assert_ne!(Seen::now(&guard, key), seen, "a failed startup");
+
+        let seen = Seen::now(&guard, key);
+        *guard.disarms.entry(key.0).or_default() += 1;
+        assert_ne!(
+            Seen::now(&guard, key),
+            seen,
+            "the household stopped them all"
         );
-        // A later attempt snapshots the new value and may insert.
-        assert!(may_insert(&guard, &global, 1, household, 0));
 
-        // A disarm during the startup wait refuses the insertion even without a failure.
-        *guard.disarms.entry(household).or_default() += 1;
-        assert!(!may_insert(&guard, &global, 1, household, 0));
-        assert!(may_insert(&guard, &global, 1, household, 1));
+        let seen = Seen::now(&guard, key);
+        *guard.stops.entry(key).or_default() += 1;
+        assert_ne!(Seen::now(&guard, key), seen, "this attachment was stopped");
+
+        // Another attachment's stop is none of its business.
+        let seen = Seen::now(&guard, key);
+        *guard.stops.entry((key.0, Uuid::now_v7())).or_default() += 1;
+        assert_eq!(Seen::now(&guard, key), seen);
+    }
+
+    #[test]
+    fn stopping_an_attachment_reaches_a_watcher_that_is_starting() {
+        let key = (HouseholdId::new(), Uuid::now_v7());
+        let now = || Seen::now(&armed().lock().unwrap(), key);
+        let seen = now();
+        disarm_attachment(key.0, key.1);
+        assert_ne!(now(), seen);
     }
 
     #[test]

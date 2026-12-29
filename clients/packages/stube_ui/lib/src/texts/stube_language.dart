@@ -81,6 +81,13 @@ class StubeTranslated extends StatelessWidget {
   /// The translated screen.
   final Widget child;
 
+  /// The language of the screen around [context]: English unless the screen is translated. For a
+  /// part that both kinds of screens share.
+  static StubeLanguage languageOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Translated>() == null
+      ? StubeLanguage.english
+      : StubeLanguageScope.of(context);
+
   /// Material's own texts in the language around [context], for a sheet or dialog that needs one
   /// before it is built, such as the name of its barrier.
   static MaterialLocalizations materialOf(BuildContext context) {
@@ -106,7 +113,14 @@ class StubeTranslated extends StatelessWidget {
       // The same language keeps its region, which decides how dates look.
       locale: around.languageCode == locale.languageCode ? around : locale,
       delegates: GlobalMaterialLocalizations.delegates,
-      child: child,
+      child: _Translated(child: child),
     );
   }
+}
+
+class _Translated extends InheritedWidget {
+  const _Translated({required super.child});
+
+  @override
+  bool updateShouldNotify(_Translated oldWidget) => false;
 }

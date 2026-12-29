@@ -64,6 +64,8 @@ afterEach(() => {
 });
 
 export interface Options {
+  /** Mounts as the shell's app windows do: in a shadow root with a copy of the page's stylesheets. */
+  readonly appWindow?: boolean;
   /** The host has a save dialog of its own, as the Hub app's web view does. */
   readonly hub?: boolean;
   readonly session?: { kind: "user" | "link"; role: string };
@@ -91,7 +93,14 @@ export interface SentCreate {
 
 export function open(path: string, options: Options = {}) {
   const element = document.createElement("div");
-  document.body.append(element);
+  if (options.appWindow) {
+    const host = document.createElement("div");
+    host.style.height = "100vh";
+    document.body.append(host);
+    host
+      .attachShadow({ mode: "open" })
+      .append(...[...document.querySelectorAll("style")].map((style) => style.cloneNode(true)), element);
+  } else document.body.append(element);
   const ctx: TestContext = createTestContext({
     module: { id: "photos", version: "0.1.0" },
     route: path,

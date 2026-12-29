@@ -2,7 +2,7 @@
   import { tick, untrack } from "svelte";
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, Dialog, Icon, ProblemView, Spinner } from "@stube/ui";
+  import { Button, Dialog, focusedElement, Icon, ProblemView, Spinner } from "@stube/ui";
   import {
     countLabel,
     listAlbums,
@@ -198,7 +198,7 @@
       if (mine !== session) return;
       // Only a button that still holds focus when the page arrives hands it on.
       const holdsFocus =
-        form?.querySelector("[data-more]")?.contains(document.activeElement) ?? false;
+        form?.querySelector("[data-more]")?.contains(focusedElement()) ?? false;
       // A page can repeat an album that a write moved across the cursor; it is listed once.
       const shown = new Set(items.map((item) => item.id));
       const fresh = page.items.filter((item) => !shown.has(item.id));

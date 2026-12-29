@@ -1532,6 +1532,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tables/v1/tables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listTables"];
+        put?: never;
+        post: operations["createTable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tables/v1/tables/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getTable"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["renameTable"];
+        trace?: never;
+    };
+    "/api/tables/v1/tables/{id}/fields": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["addTableField"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tables/v1/tables/{id}/fields/{field}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["renameTableField"];
+        trace?: never;
+    };
     "/api/tasks/v1/chores": {
         parameters: {
             query?: never;
@@ -1756,6 +1820,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/files/mount-roots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listMountRoots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/files/mount-roots/{root}/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listMountRootFolders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/files/mounts": {
         parameters: {
             query?: never;
@@ -1765,7 +1861,39 @@ export interface paths {
         };
         get: operations["listAdminMounts"];
         put?: never;
+        post: operations["addAdminMount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/files/mounts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["renameAdminMount"];
         post?: never;
+        delete: operations["removeAdminMount"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/files/mounts/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["confirmAdminMount"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3218,6 +3346,15 @@ export interface components {
             id: string;
             name: string;
         };
+        /** @description The body of `POST /api/v1/admin/files/mounts`. */
+        AddFolder: {
+            /** @description What people read. */
+            label: string;
+            /** @description The folder's path below the top folder. */
+            path: string;
+            /** @description The top folder's id. */
+            root: string;
+        };
         AddShoppingItem: {
             label: string;
             /** Format: uuid */
@@ -3234,6 +3371,14 @@ export interface components {
         AdminAccounts: {
             items: components["schemas"]["AdminAccount"][];
             next_cursor?: string | null;
+        };
+        /** @description What only a folder added in the app has. */
+        AdminAdded: {
+            /** @description The folder's path below it. */
+            path: string;
+            /** @description The top folder's id in the settings file. */
+            root: string;
+            withheld?: components["schemas"]["Withheld"] | null;
         };
         AdminHousehold: {
             id: string;
@@ -3290,6 +3435,7 @@ export interface components {
         };
         /** @description A configured mount as an instance admin sees it. */
         AdminMount: {
+            added?: components["schemas"]["AdminAdded"] | null;
             /** @description The households an instance admin added. */
             admin_households: string[];
             /** @description The households the configuration allows. */
@@ -3298,21 +3444,29 @@ export interface components {
             effective_households: string[];
             /** @description The configuration key. */
             id: string;
+            /** @description What people read: the name given to an added folder, else the configuration key. */
+            label: string;
             /**
              * @description Whether the folder overlaps one the server keeps its own data in, so that it is
              *     never opened and stays unavailable for every household.
              */
             overlaps_server_folders: boolean;
-            /** @description The configured host path; only instance admins see it. */
+            /**
+             * @description The host path; only instance admins see it. Below its top folder when the settings
+             *     file no longer names that.
+             */
             path: string;
             /** @description Whether the mount is read-only, which it always is. */
             read_only: boolean;
-            /** @description `present` or `missing`, as the configured path was when the module started. */
+            /**
+             * @description `present` or `missing`, as the configured path was when the module started; an
+             *     added folder's is as it is now.
+             */
             state_at_startup: string;
         };
         /** @description The body of `GET /api/v1/admin/files/mounts`. */
         AdminMounts: {
-            /** @description The configured mounts. */
+            /** @description The mounts of the settings file, then the added ones. */
             items: components["schemas"]["AdminMount"][];
         };
         /** @description An album reference embedded in track responses. */
@@ -3538,7 +3692,10 @@ export interface components {
             attached: boolean;
             /** @description The configuration key, never the host path. */
             config_id: string;
-            /** @description A label safe to show: the configuration key. */
+            /**
+             * @description A label safe to show: what the server admin named an added folder, else the
+             *     configuration key.
+             */
             label: string;
         };
         /** @description The body of the mount listings. */
@@ -4897,6 +5054,20 @@ export interface components {
             /** @description Number of this caller's visible tracks with this genre. */
             track_count: number;
         };
+        /** @description A folder of the server's disks that can be added or looked into. */
+        HostFolder: {
+            /** @description Its name. */
+            name: string;
+            /** @description Its path below the top folder. */
+            path: string;
+        };
+        /** @description The body of `GET /api/v1/admin/files/mount-roots/{root}/folders`. */
+        HostFolders: {
+            /** @description The folders, by name. */
+            items: components["schemas"]["HostFolder"][];
+            /** @description Whether there are more than the listing shows. */
+            more: boolean;
+        };
         Household: {
             created_at: string;
             id: string;
@@ -4934,6 +5105,18 @@ export interface components {
         };
         HouseholdRoleChange: {
             role: string;
+        };
+        HouseholdTable: {
+            fields: components["schemas"]["TableField"][];
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            revision: number;
+            role: components["schemas"]["TableRole"];
+            title: string;
+        };
+        HouseholdTablePage: {
+            items: components["schemas"]["HouseholdTable"][];
         };
         IdentityProvider: {
             allow_account_creation: boolean;
@@ -5310,6 +5493,18 @@ export interface components {
          * @enum {string}
          */
         MountProblem: "not_allowed" | "missing" | "unreadable" | "empty" | "replaced" | "server_folder" | "scan_failed";
+        /** @description A top folder of the settings file. */
+        MountRoot: {
+            /** @description Its id in the settings file. */
+            id: string;
+            /** @description Its host path; only server admins see it. */
+            path: string;
+        };
+        /** @description The body of `GET /api/v1/admin/files/mount-roots`. */
+        MountRoots: {
+            /** @description The top folders. */
+            items: components["schemas"]["MountRoot"][];
+        };
         /** @description What one scan did, stored as the attachment's `last_scan`. */
         MountScan: {
             /**
@@ -5460,6 +5655,10 @@ export interface components {
             folder?: string | null;
             /** @description The name of a new folder in the caller's Home. */
             name?: string | null;
+        };
+        NewTableField: {
+            kind: components["schemas"]["TableFieldKind"];
+            name: string;
         };
         /** @description A folder that opens as a notebook. */
         Notebook: {
@@ -6240,6 +6439,11 @@ export interface components {
              */
             too_many_links: boolean;
         };
+        /** @description The body of `PUT /api/v1/admin/files/mounts/{id}`. */
+        RenameFolder: {
+            /** @description What people read. */
+            label: string;
+        };
         /** @description The body of `POST /files/{id}/note-rename`. */
         RenameNote: {
             /**
@@ -6571,6 +6775,22 @@ export interface components {
             /** @description `stop_requested` until the Mac acknowledges disconnect, then `stopped`. */
             state: string;
         };
+        TableField: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["TableFieldKind"];
+            name: string;
+        };
+        /** @enum {string} */
+        TableFieldKind: "text" | "decimal" | "boolean" | "date";
+        TableFieldName: {
+            name: string;
+        };
+        /** @enum {string} */
+        TableRole: "owner" | "editor" | "reader";
+        TableTitle: {
+            title: string;
+        };
         TaskDeletion: {
             /** Format: int64 */
             count: number;
@@ -6815,6 +7035,11 @@ export interface components {
             revision?: number;
             title: string;
         };
+        /**
+         * @description Why an added folder is not offered, although nobody removed it.
+         * @enum {string}
+         */
+        Withheld: "top_folder_gone" | "restored";
     };
     responses: never;
     parameters: never;
@@ -10795,11 +11020,11 @@ export interface operations {
     updateNode: {
         parameters: {
             query?: never;
-            header: {
+            header?: {
                 /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
                 "Idempotency-Key"?: string;
-                /** @description The node's current ETag */
-                "If-Match": string;
+                /** @description The node's current ETag; without it any version changes */
+                "If-Match"?: string;
             };
             path: {
                 /** @description The UUID of the folder or file, not its full ID */
@@ -15149,6 +15374,374 @@ export interface operations {
             };
         };
     };
+    listTables: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description List visible household tables */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HouseholdTablePage"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createTable: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TableTitle"];
+            };
+        };
+        responses: {
+            /** @description Create a private household table */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HouseholdTable"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getTable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Table UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read a table and your access level */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HouseholdTable"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    renameTable: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+                "If-Match": string;
+            };
+            path: {
+                /** @description Table UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TableTitle"];
+            };
+        };
+        responses: {
+            /** @description Rename a table you own */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HouseholdTable"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addTableField: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+                "If-Match": string;
+            };
+            path: {
+                /** @description Table UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTableField"];
+            };
+        };
+        responses: {
+            /** @description Add a typed column to a table you own */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HouseholdTable"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    renameTableField: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+                "If-Match": string;
+            };
+            path: {
+                /** @description Field UUID */
+                field: string;
+                /** @description Table UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TableFieldName"];
+            };
+        };
+        responses: {
+            /** @description Rename a column without changing its values */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HouseholdTable"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listChores: {
         parameters: {
             query?: {
@@ -16550,6 +17143,106 @@ export interface operations {
             };
         };
     };
+    listMountRoots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The top folders */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MountRoots"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMountRootFolders: {
+        parameters: {
+            query?: {
+                /** @description The folder to look into, below the top folder; the top folder itself without it */
+                path?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The top folder's id */
+                root: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The folders directly in it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostFolders"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listAdminMounts: {
         parameters: {
             query?: never;
@@ -16562,6 +17255,7 @@ export interface operations {
             /** @description Every configured mount with its configured, admin-set and effective households */
             200: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -16597,25 +17291,26 @@ export interface operations {
             };
         };
     };
-    setAdminMountHouseholds: {
+    addAdminMount: {
         parameters: {
             query?: never;
-            header?: never;
-            path: {
-                /** @description The mount's configuration key */
-                id: string;
+            header?: {
+                /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
+                "Idempotency-Key"?: string;
             };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["HouseholdList"];
+                "application/json": components["schemas"]["AddFolder"];
             };
         };
         responses: {
-            /** @description The mount with its new admin-set households */
-            200: {
+            /** @description The added folder */
+            201: {
                 headers: {
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -16639,6 +17334,321 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+            /** @description The folder was added already, or 50 folders are added */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    renameAdminMount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the mounts were read with */
+                "If-Match"?: string;
+            };
+            path: {
+                /** @description The mount's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameFolder"];
+            };
+        };
+        responses: {
+            /** @description The renamed folder */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMount"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The settings file sets this folder */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The mounts changed since they were read */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeAdminMount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the mounts were read with */
+                "If-Match"?: string;
+            };
+            path: {
+                /** @description The mount's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The folder is no longer offered */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The settings file sets this folder */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The mounts changed since they were read */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirmAdminMount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
+                "Idempotency-Key"?: string;
+                /** @description The `ETag` the mounts were read with */
+                "If-Match"?: string;
+            };
+            path: {
+                /** @description The mount's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The confirmed folder */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMount"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The settings file sets this folder */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The mounts changed since they were read */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setAdminMountHouseholds: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the mounts were read with */
+                "If-Match"?: string;
+            };
+            path: {
+                /** @description The mount's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HouseholdList"];
+            };
+        };
+        responses: {
+            /** @description The mount with its new admin-set households */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminMount"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The mounts changed since they were read */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Invalid request */
             422: {

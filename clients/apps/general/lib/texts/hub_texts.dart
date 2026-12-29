@@ -5,7 +5,7 @@ import 'de.dart';
 import 'en.dart';
 
 /// What Hub says itself; the shared screens have their own in `StubeTexts` (interface-language
-/// design D5). Only the pages before signing in are translated so far.
+/// design D5). So far the pages before signing in and the account page are translated.
 abstract class HubTexts {
   /// For the languages.
   const HubTexts();
@@ -13,6 +13,11 @@ abstract class HubTexts {
   /// The texts in the language around [context].
   static HubTexts of(BuildContext context) =>
       _in(StubeLanguageScope.of(context));
+
+  /// The texts for a part that translated and other screens share: in the language of the screen
+  /// around [context].
+  static HubTexts ofScreen(BuildContext context) =>
+      _in(StubeTranslated.languageOf(context));
 
   /// The texts for a page that is shown while nobody is signed in: in the phone's language,
   /// also when a signed-in screen around [context] words them.
@@ -66,4 +71,184 @@ abstract class HubTexts {
 
   /// What signing out does.
   String get signOutMeaning;
+
+  /// The account's heading when it has no name.
+  String get signedInUnnamed;
+
+  /// The account's heading.
+  String signedInAs(String name);
+
+  /// The button while signing out.
+  String get signingOut;
+
+  /// Signing out did not start.
+  String get signOutBusy;
+
+  /// The sign-in is still on the device.
+  String get signOutKeptSignIn;
+
+  /// Something unexpected stopped signing out.
+  String get signOutUnfinished;
+
+  /// Copies the address of [app], or of the server when it is null.
+  String copyAddress(String? app);
+
+  /// The address of an app or the server was copied.
+  String addressCopied({required bool app});
+
+  /// The device refused the copy.
+  String addressNotCopied({required bool app});
+
+  /// Shares the address of [app], or of the server when it is null.
+  String shareAddress(String? app);
+
+  /// The device did not open its share sheet.
+  String get shareNotOpened;
+
+  /// Names the row of the household.
+  String get household;
+
+  /// Instead of the household's name while it loads.
+  String get householdLoading;
+
+  /// Instead of the household's name when the server names none.
+  String get householdUnknown;
+
+  /// What the row does, for a screen reader.
+  String get chooseHousehold;
+
+  /// The title of the chooser.
+  String get switchHousehold;
+
+  /// The field that narrows the chooser.
+  String get filterHouseholds;
+
+  /// Empties that field.
+  String get clearHouseholdFilter;
+
+  /// Nothing matches that field.
+  String get noMatchingHouseholds;
+
+  /// Marks the household in use, for a screen reader.
+  String get currentHousehold;
+
+  /// Reads the households again.
+  String get refreshHouseholds;
+
+  /// The households could not be read.
+  String get householdsNotLoaded;
+
+  /// The button that signs in again.
+  String get signInOnceMore;
+
+  /// The way to the members.
+  String get householdMembers;
+
+  /// What is behind [householdMembers].
+  String get peopleAndRoles;
+
+  /// The account left [household].
+  String noLongerMember(String household);
+
+  /// [household] opens only after a new sign-in.
+  String householdNeedsSignIn(String household);
+
+  /// The switch did not work.
+  String householdNotSwitched(String household);
+
+  /// Follows the reason a switch did not happen.
+  String stillIn(String household);
+
+  /// The way to the household's apps.
+  String get apps;
+
+  /// How many of them are turned on.
+  String appsOn(int count);
+
+  /// The way to the search.
+  String get searchHousehold;
+
+  /// The name of Files.
+  String get files;
+
+  /// The name of Photos.
+  String get photos;
+
+  /// The name of Music.
+  String get music;
+
+  /// The name of Tasks.
+  String get tasks;
+
+  /// The name of Calendar.
+  String get calendar;
+
+  /// The name of Contacts.
+  String get contacts;
+
+  /// Ends a list of names.
+  String both(String first, String last);
+
+  /// The way to the sessions.
+  String get sessions;
+
+  /// What is behind [sessions].
+  String get sessionsMeaning;
+
+  /// The way to the offline folder.
+  String get offlineFolder;
+
+  /// What is behind [offlineFolder].
+  String get offlineFolderMeaning;
+
+  /// The way to a verified copy of a folder.
+  String get checkedCopy;
+
+  /// What is behind [checkedCopy].
+  String get checkedCopyMeaning;
+
+  /// The way to the page that opens a link.
+  String get openLink;
+
+  /// What [openLink] takes; [files] when Files is on.
+  String openLinkMeaning({required bool files});
+
+  /// Heads the backup report.
+  String get backups;
+
+  /// Reads the backup report after it failed.
+  String get backupStatusAgain;
+
+  /// The server knows of no backup.
+  String get noBackup;
+
+  /// What to do about [noBackup].
+  String get noBackupAdvice;
+
+  /// No backup worked so far.
+  String get noGoodBackup;
+
+  /// The last backup that worked.
+  String lastGoodBackup(String when);
+
+  /// No backup ran for too long.
+  String get backupsStopped;
+
+  /// The storage of the backups is full.
+  String get backupFull;
+
+  /// The last backup did not work.
+  String get backupFailed;
+
+  /// Reads the backup report again.
+  String get checkAgain;
+
+  /// Shows [recoverySteps].
+  String get howToRecover;
+
+  /// Hides [recoverySteps].
+  String get hideRecovery;
+
+  /// How to restore a server from a backup.
+  String get recoverySteps;
 }

@@ -25,6 +25,7 @@ use stube_sdk::{CoreProblem, ModuleCtx, Problem};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
+use crate::config::MountConfig;
 use crate::file_id::{self, FileId};
 use crate::scan::ScanPayload;
 
@@ -182,8 +183,7 @@ impl ExternalFs {
         };
         let root = whole.resolve(below, FOLDER).map_err(|_| OpenError::Root)?;
         let found = identity(&root).map_err(|_| OpenError::Root)?;
-        // The root may still have numbers an earlier version cut; a file must match exactly.
-        if expected.is_some_and(|expected| !file_id::matches(expected.stored(), found.stored())) {
+        if !is_root(expected, found) {
             return Err(OpenError::Root);
         }
         Ok(Self {
@@ -193,15 +193,41 @@ impl ExternalFs {
         })
     }
 
+    /// Opens the root of `spec`. That of an added folder is resolved from its top folder,
+    /// without a link or another filesystem on the way.
+    pub(crate) fn of_spec(
+        spec: &MountConfig,
+        expected: Option<Identity>,
+    ) -> Result<Self, OpenError> {
+        let Some(top) = &spec.inside else {
+            return Self::open(&spec.path, expected, spec.one_filesystem);
+        };
+        let below = spec.path.strip_prefix(top).ok().and_then(Path::to_str);
+        Self::open(top, None, true)?.narrowed(below.ok_or(OpenError::Root)?, expected)
+    }
+
+    /// The folder `rel` as a root of its own.
+    fn narrowed(self, rel: &str, expected: Option<Identity>) -> Result<Self, OpenError> {
+        components(rel).map_err(|_| OpenError::Root)?;
+        let root = self.resolve(rel, FOLDER).map_err(|_| OpenError::Root)?;
+        let found = identity(&root).map_err(|_| OpenError::Root)?;
+        if !is_root(expected, found) {
+            return Err(OpenError::Root);
+        }
+        Ok(Self {
+            root: File::from(root),
+            ..self
+        })
+    }
+
     /// Opens the root of a mount to use it: like [`Self::open`], and never a folder that
     /// overlaps the server's own. The opened root is what is asked about.
     pub(crate) fn of_mount(
         ctx: &ModuleCtx,
-        path: &Path,
+        spec: &MountConfig,
         expected: Identity,
-        one_filesystem: bool,
     ) -> Result<Self, OpenError> {
-        let mount = Self::open(path, Some(expected), one_filesystem)?;
+        let mount = Self::of_spec(spec, Some(expected))?;
         if ctx.overlaps_server_folders(&mount.root) {
             return Err(OpenError::Root);
         }
@@ -344,6 +370,12 @@ fn kernel_resolves(top: &OwnedFd) -> bool {
     openat2(top, ".", FOLDER, Mode::empty(), ResolveFlags::BENEATH).is_ok()
 }
 
+/// Whether `found` is the root that was recorded, if one was. It may still have numbers an
+/// earlier version cut; a file must match exactly.
+fn is_root(expected: Option<Identity>, found: Identity) -> bool {
+    expected.is_none_or(|expected| file_id::matches(expected.stored(), found.stored()))
+}
+
 fn identity(fd: &impl AsFd) -> Result<Identity, OpenError> {
     let stat = rustix::fs::fstat(fd)?;
     Ok(Identity::from_stored(file_id::of_stat(&stat)))
@@ -426,7 +458,7 @@ pub async fn open(ctx: &ModuleCtx, scope: &TxScope, node: Uuid) -> Result<Opened
         .ok_or_else(unavailable)?;
     // A disk that hangs is refused here, by the one look that is stuck on it, and takes no
     // further thread.
-    crate::root_look::read_root(ctx, &spec.path)
+    crate::root_look::read_root(ctx, &spec)
         .await
         .map_err(|_| unavailable())?;
     let root = Identity {
@@ -459,7 +491,7 @@ pub async fn open(ctx: &ModuleCtx, scope: &TxScope, node: Uuid) -> Result<Opened
 /// [`ExternalFs::file`] of a mount off the async threads, for at most [`PATIENCE`].
 async fn on_disk(
     ctx: ModuleCtx,
-    spec: crate::config::MountConfig,
+    spec: MountConfig,
     root: Identity,
     rel: String,
     expected: Identity,
@@ -468,8 +500,7 @@ async fn on_disk(
         let turn = OPENING.acquire().await.map_err(|_| OpenError::Unreadable)?;
         tokio::task::spawn_blocking(move || {
             let _turn = turn;
-            let file = ExternalFs::of_mount(&ctx, &spec.path, root, spec.one_filesystem)?
-                .file(&rel, expected)?;
+            let file = ExternalFs::of_mount(&ctx, &spec, root)?.file(&rel, expected)?;
             let metadata = file.metadata().map_err(|_| OpenError::Unreadable)?;
             Ok(Opened { file, metadata })
         })

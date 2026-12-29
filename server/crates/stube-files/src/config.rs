@@ -25,6 +25,8 @@ const MAX_MOUNT_ID: usize = 24;
 pub struct FilesConfig {
     /// Host directories shown read-only inside Files, by mount id.
     pub external_mounts: BTreeMap<String, MountConfig>,
+    /// Host directories inside which a server admin may add folders, by id.
+    pub mount_roots: BTreeMap<String, MountRootConfig>,
     /// The most bytes of a text file the search index reads.
     pub max_text_index_bytes: u64,
     /// Folder copies above this many nodes run as a job.
@@ -49,6 +51,7 @@ impl Default for FilesConfig {
     fn default() -> Self {
         Self {
             external_mounts: BTreeMap::new(),
+            mount_roots: BTreeMap::new(),
             max_text_index_bytes: 1 << 20,
             copy_sync_limit: 500,
             sandbox_runner_path: None,
@@ -82,6 +85,22 @@ pub struct MountConfig {
     /// Whether a scan stays on the root's filesystem.
     #[serde(default = "yes")]
     pub one_filesystem: bool,
+    /// The top folder of a folder a server admin added: nothing on the way from there to
+    /// `path` may be a link or another filesystem.
+    #[serde(skip)]
+    pub inside: Option<PathBuf>,
+    /// What people read for an added folder; the id serves for the others.
+    #[serde(skip)]
+    pub label: Option<String>,
+}
+
+/// `[modules.files.mount_roots.<id>]`: a top folder.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct MountRootConfig {
+    /// Absolute, canonical host path as the server process sees it.
+    pub path: PathBuf,
 }
 
 /// A host path the core uses, which no mount may equal, contain or lie inside.
@@ -169,6 +188,17 @@ impl FilesConfig {
                 warnings.push(warning);
             }
         }
+        for (id, top) in &self.mount_roots {
+            let key = format!("{PREFIX}.mount_roots.{id}");
+            if !valid_mount_id(id) {
+                return Err(ModuleError(format!(
+                    "{key}: ids of top folders match ^[a-z0-9][a-z0-9-]{{0,23}}$"
+                )));
+            }
+            if let Some(warning) = check_path(&key, &top.path, protected)? {
+                warnings.push(warning);
+            }
+        }
         Ok(warnings)
     }
 }
@@ -222,7 +252,7 @@ fn check_path(
     }
     if existing != path {
         return Ok(Some(format!(
-            "{key}.path: {} does not exist; the mount stays unavailable until it appears",
+            "{key}.path: {} does not exist; it stays unavailable until it appears",
             path.display()
         )));
     }
@@ -249,7 +279,7 @@ fn valid_mount_id(id: &str) -> bool {
         && bytes[1..].iter().all(|b| allowed(b) || *b == b'-')
 }
 
-const fn default_scan_interval() -> Duration {
+pub(crate) const fn default_scan_interval() -> Duration {
     Duration::from_secs(6 * 3600)
 }
 
