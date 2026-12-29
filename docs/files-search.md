@@ -27,7 +27,7 @@ A scan is a PDF that holds pictures of paper and no text layer. The server rende
 
 - German and English print is read. A page that lies sideways or upside down is turned first, and a crooked one of up to 7 degrees is straightened.
 - Only the first 30 pages of a scan are read. One file gets 5 minutes, and only the first 256 KiB of its text is kept.
-- Only PDFs are read. A photo or a `.jpg` of a letter is found by its name.
+- Only PDFs are read. A photo or a `.jpg` of a letter is found by its name. **Add paperwork** makes a PDF from photos, see [Keep a paper letter](paper-letters.md).
 - A PDF with any text layer counts as text, so a scan with a typed cover page is found by the cover page only.
 - Recognition makes mistakes. Small or faint print, stamps over text, handwriting and old German typefaces (Fraktur) are read badly or not at all. If a word is not found, try another one from the page.
 
@@ -54,7 +54,7 @@ The `stube_files_scan_text_total{status}` counter on the metrics listener counts
 
 ## What is not read
 
-- **Photographs of paper.** Only PDFs are read, so a picture of a letter is found by its name.
+- **Photographs of paper.** Only PDFs are read, so a picture of a letter is found by its name. Add it with [**Add paperwork**](paper-letters.md) instead.
 - **Protected PDFs.** An encrypted PDF is never read, even if it opens without a password, for example one that only restricts printing or copying. A PDF that needs a password is not read either, and Stube never asks for it. That holds for scans too, and the file is found by its name. Words that an earlier version of Stube read from such a file are removed after the update.
 - **Files that only end in `.pdf`.** The server reads a file only when its first bytes say it is a PDF. A renamed text file, an encrypted file or any other content is left alone, and it is not reported as an error.
 - **Other documents.** Word, Excel and OpenDocument files are not read yet.

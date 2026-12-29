@@ -3,6 +3,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, it } from "vitest";
 import { type Api, type Backend, SESSION, startBackend } from "./backend.ts";
 import { filesHostPage, openFilesHost, toolbar } from "./files-host.ts";
+import { letterPhotos } from "./letter-photos.ts";
 import { moduleHost } from "./module-host.ts";
 
 /**
@@ -286,6 +287,17 @@ describe("the screens the guides show", () => {
     await page.getByRole("searchbox", { name: "Search files" }).fill("insurance");
     await page.getByText(/renews on 1 February/).waitFor();
     await save(page, "files/search.png");
+  });
+
+  it("paper-letters.md: a letter of two pages on a phone", async () => {
+    const page = await open([], { ...PHONE, height: 760 });
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Add paperwork" }).click();
+    await page.locator("input[type=file][accept^=image]").setInputFiles(await letterPhotos(page));
+    await page.getByText("Page 2", { exact: true }).waitFor();
+    await page.getByRole("textbox", { name: "Name" }).fill("Water bill 2026.pdf");
+    await page.getByText("Only you can see what's in here").waitFor();
+    await save(page, "files/add-paperwork-phone.png");
   });
 
   it("offline-directions.md: the note editor", async () => {
