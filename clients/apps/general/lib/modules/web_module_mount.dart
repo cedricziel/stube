@@ -110,6 +110,7 @@ final class WebModuleMount extends ChangeNotifier {
   ModuleWebViewHandoff? _handoff;
   WebViewController? _controller;
   HostTheme _theme = const HostTheme();
+  String? _locale;
   final _routes = <String>['/'];
   String? _pendingRoute;
   UploadsHandoff? _pendingUploads;
@@ -150,6 +151,12 @@ final class WebModuleMount extends ChangeNotifier {
     _theme = theme;
     final host = _host;
     if (host != null && !_retired) unawaited(host.updateTheme(theme));
+  }
+
+  /// The language the module's next page starts in, a BCP 47 tag. An open page keeps its own.
+  void updateLocale(String locale) {
+    _locale = locale;
+    _host?.locale = locale;
   }
 
   /// Opens the module once: settle, load the host page, build the host and start its handoff.
@@ -395,6 +402,7 @@ final class WebModuleMount extends ChangeNotifier {
       ).read,
       assets: assets,
       theme: _theme,
+      locale: _locale,
       route: _routes.last,
       onNavigate: (path, {required replace}) => _navigated(run, path, replace),
       openExternal: (uri) async {

@@ -76,6 +76,7 @@ class _HostedModulePageState extends State<HostedModulePage> {
         reducedMotion: MediaQuery.disableAnimationsOf(context),
       ),
     );
+    widget.mount.updateLocale(StubeLanguageScope.tagOf(context));
     unawaited(widget.mount.start());
   }
 

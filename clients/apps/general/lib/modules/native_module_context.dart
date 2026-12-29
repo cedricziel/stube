@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show PlatformDispatcher;
 
 import 'package:stube_module/module_web_view.dart' show ModuleProgressSink;
 import 'package:stube_module/stube_module.dart' as host;
@@ -55,13 +54,14 @@ final class HubNativeContext implements host.NativeModuleContext {
   static host.SessionInfo sessionFrom(
     host.MySession mine, {
     required String displayName,
+    required String locale,
   }) => host.SessionInfo(
     kind: mine.kind == 'link' ? host.SessionKind.link : host.SessionKind.user,
     accountId: mine.accountId,
     householdId: mine.householdId,
     role: mine.role,
     displayName: displayName,
-    locale: PlatformDispatcher.instance.locale.toLanguageTag(),
+    locale: locale,
     timeZone: DateTime.now().timeZoneName,
     scopes: mine.scopes,
   );
