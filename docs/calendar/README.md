@@ -149,6 +149,19 @@ To change the name or the colour, or to save the calendar as a file, use the but
 three dots beside it. Its events stay as they are. **Private** and **Household** keep
 their names, because they say who sees them.
 
+### Delete or restore a calendar
+
+Choose the button with three dots beside a calendar that you added, and then **Delete
+calendar**. The question says how many events go with it. After you confirm, the calendar
+and its events are gone everywhere in Stube.
+
+You can bring it back for 30 days: choose **More actions**, then **Deleted calendars**, and
+**Restore** beside its name. All its events are there as before, and only you see it. After
+30 days it is deleted for good. Until then it counts as one of your 20 calendars.
+
+**Private** and **Household** cannot be deleted. An assistant asks you each time before it
+deletes a calendar, also when you allowed it to change things unattended.
+
 ### Bring in another calendar
 
 Choose **Import** to add all events of another calendar from one file.
@@ -363,7 +376,8 @@ Before an assistant saves a new event with `calendar_put_event`, it asks you and
 calendar and who sees it: "Private, seen only by you" or "Household, seen by all but
 guests". Before it replaces, changes or deletes an event, the question says which calendar
 the event is in. `calendar_create_event` only adds an event and does not ask. If you allowed
-the assistant to change things unattended, it asks only before a move or an import.
+the assistant to change things unattended, it asks only before a move, an import or the
+deletion of a calendar.
 
 <!-- /contributors -->
 

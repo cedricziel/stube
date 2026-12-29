@@ -232,6 +232,7 @@ A new event starts in the first of `calendars()`, the private one, and `audience
 `Import.svelte` holds the bytes of a chosen file and sends the same ones with `dry_run` and without, so the import is what the preview showed. It shares the form's route and state in `Root.svelte`. An import has no key: a repeat adds nothing twice, so after a lost answer the page offers the same request again. Its file input accepts `.ics` by ending only, because Hub on Android can filter by type only and phones disagree on it. `clients/packages/stube_module/web/e2e/calendar-import.test.ts` walks through it in Hub's page.
 `save.ts` saves a whole calendar: Hub's `ObjectSaver` takes a `calendar/calendar` ID, and a browser downloads from the export route after it asked once. Rare actions of the calendar are in its **More actions** menu, as in Contacts.
 Moving is a question of its own (`Move.svelte`, on `Confirm.svelte` as `Delete.svelte` is) that says who gains or loses sight. Never move with a save.
+`DeleteCalendar.svelte` says how many events go, and `Deleted.svelte` lists what can come back for 30 days. Both are open while `refresh()` waits.
 The same form changes an event: it sends only the fields that differ from what it loaded, with the `etag` it loaded. Keep every
 byte question on the server. A 409 with `changed_days` asks before days are lost, and a 412 loads the newer event.
 What a person typed outlives a conflict, a lost connection and a 401; only 403, 404 and the end of the session close the form. The form has its

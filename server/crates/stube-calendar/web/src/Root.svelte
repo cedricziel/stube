@@ -20,8 +20,11 @@
     signedOut,
     type Calendar,
     type Opened,
+    type Outcome,
   } from "./api.ts";
   import Day from "./Day.svelte";
+  import DeleteCalendar from "./DeleteCalendar.svelte";
+  import Deleted from "./Deleted.svelte";
   import EventForm from "./EventForm.svelte";
   import Import from "./Import.svelte";
   import type { Result } from "./form.ts";
@@ -53,6 +56,8 @@
 
   /** The calendars that this person can use. */
   let places = $state.raw<Calendar[]>();
+  /** A guest has no part in the household, and adds no calendar. */
+  const member = $derived(places?.some(({ kind }) => kind === "shared"));
   /** The IDs of those that they do not want to see now. */
   let hidden = $state.raw<string[]>([]);
   /** What the server found, and the days in view. */
@@ -74,6 +79,10 @@
   let choosing = $state.raw<Occurrence>();
   /** A calendar gets a name: a new one, or this one. */
   let naming = $state.raw<{ calendar?: Calendar }>();
+  /** The calendar that they are asked about before it is deleted. */
+  let deleting = $state.raw<Calendar>();
+  /** The list of deleted calendars is open. */
+  let restoring = $state(false);
   let opening = $state(false);
   /** A background load found that the sign-in ended while the form is open. */
   let out = $state(false);
@@ -95,6 +104,8 @@
     form = undefined;
     choosing = undefined;
     naming = undefined;
+    deleting = undefined;
+    restoring = false;
     opening = false;
     notice = undefined;
   }
@@ -133,7 +144,7 @@
   /** Loads the month of the chosen day. What was loaded before stays until the answer. */
   async function refresh() {
     // What a person has typed is not thrown away by a refresh.
-    if (form || naming || ctx.signal.aborted) return;
+    if (form || naming || deleting || restoring || ctx.signal.aborted) return;
     const now = deviceZone();
     if (now !== zone) {
       zone = now;
@@ -201,6 +212,29 @@
     if (problem) return;
     if (saved) ctx.toast(calendar ? "Calendar changed" : "Calendar added");
     else if (calendar) notice = `“${calendar.name}” is not there any more.`;
+  }
+
+  async function deleted(result: Outcome, denied?: ProblemError) {
+    deleting = undefined;
+    if (denied) {
+      clear();
+      show(denied);
+    } else if (result === "done") {
+      await refresh();
+      if (!problem) ctx.toast("Calendar deleted");
+    }
+  }
+
+  async function restored(calendar?: Calendar, denied?: ProblemError) {
+    restoring = false;
+    if (denied) {
+      clear();
+      show(denied);
+    } else if (calendar) {
+      hidden = hidden.filter((other) => other !== calendar.id);
+      await refresh();
+      if (!problem) ctx.toast("Calendar restored");
+    }
   }
 
   let saving = $state(false);
@@ -422,6 +456,15 @@
                   disabled: saving,
                   onselect: () => void saveFile(place),
                 })),
+              ...(member
+                ? [
+                    {
+                      id: "deleted",
+                      label: "Deleted calendars",
+                      onselect: () => (restoring = true),
+                    },
+                  ]
+                : []),
             ]}
           />
           <span data-new>
@@ -475,13 +518,18 @@
                         disabled: saving,
                         onselect: () => void saveFile(place),
                       },
+                      {
+                        id: "delete",
+                        label: "Delete calendar",
+                        danger: true,
+                        onselect: () => (deleting = place),
+                      },
                     ]}
                   />
                 {/if}
               </span>
             {/each}
-            <!-- A guest has no part in the household, and adds none. -->
-            {#if places.some(({ kind }) => kind === "shared")}
+            {#if member}
               <Button size="sm" variant="quiet" onclick={() => (naming = {})}>
                 New calendar
               </Button>
@@ -540,6 +588,16 @@
       calendar={naming.calendar}
       done={(saved?: Calendar, denied?: ProblemError) =>
         void named(saved, denied)}
+    />
+  {/if}
+  {#if deleting}
+    <DeleteCalendar {ctx} calendar={deleting} done={deleted} />
+  {/if}
+  {#if restoring}
+    <Deleted
+      {ctx}
+      done={(calendar?: Calendar, denied?: ProblemError) =>
+        void restored(calendar, denied)}
     />
   {/if}
   {#if choosing}
