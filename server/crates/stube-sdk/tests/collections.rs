@@ -17,7 +17,7 @@ use stube_sdk::{
     authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite},
     collections::{
         Collections, Opened,
-        added::{Added, LIMIT, Row},
+        added::{Added, LIMIT, NameRefused, Row, valid_name},
     },
     ctx::{ModuleCtxBuilder, ModuleMetrics},
     db::sqlx,
@@ -321,6 +321,31 @@ async fn who_can_only_see_one_changes_nothing_and_loses_it_when_it_is_deleted() 
     tx.commit().await.unwrap();
     assert_eq!(boxes(&ctx, &anna, EDIT).await, ["Attic"]);
     assert_eq!(boxes(&ctx, &bert, READ).await, [""; 0]);
+}
+
+#[test]
+fn a_name_says_nothing_false() {
+    for name in [
+        "Club",
+        "Family 👨\u{200d}👩\u{200d}👧 ❤\u{fe0f}",
+        "Private lessons",
+        "مدرسة",
+    ] {
+        assert_eq!(valid_name(&format!(" {name}\n"), 60).as_deref(), Ok(name));
+    }
+    assert_eq!(valid_name(&"é".repeat(60), 60).unwrap().chars().count(), 60);
+    for (name, why) in [
+        ("", NameRefused::Length),
+        (" \u{200d}\u{fe0f} ", NameRefused::Length),
+        (&"é".repeat(61), NameRefused::Length),
+        ("Club\u{202e}", NameRefused::Hidden),
+        ("Pri\u{200b}vate", NameRefused::Hidden),
+        ("Club\nTrip", NameRefused::Hidden),
+        ("PRIVATE", NameRefused::Reserved),
+        ("House\u{200d}hold", NameRefused::Reserved),
+    ] {
+        assert_eq!(valid_name(name, 60), Err(why), "{name:?}");
+    }
 }
 
 #[tokio::test]

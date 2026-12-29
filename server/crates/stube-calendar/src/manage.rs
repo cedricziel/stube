@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use stube_sdk::{
     CoreProblem, IdempotencyCompletion, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec,
     StoredResponse,
-    collections::added::LIMIT,
+    collections::added::{LIMIT, NameRefused, valid_name},
     http::HouseholdPrincipal,
     mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec},
     openapi::{
@@ -56,37 +56,20 @@ struct CalendarChange {
     colour: Option<String>,
 }
 
-/// Whether `c` hides or reorders what stands around it. Joiners and variation selectors are
-/// checked apart, because an emoji can need them.
-fn hides_text(c: char) -> bool {
-    c.is_control()
-        || matches!(c,
-            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
-            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200c}' | '\u{200e}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}'
-            | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
-}
-
 /// A name that says nothing false in a list or a question.
 fn name(name: &str) -> Result<String, Problem> {
-    let name = name.trim();
-    let shown: String = name
-        .chars()
-        .filter(|c| !matches!(c, '\u{200d}' | '\u{fe00}'..='\u{fe0f}'))
-        .collect();
-    let shown = shown.trim();
-    if shown.is_empty() || name.chars().count() > LONGEST {
-        return Err(invalid("name", "Give a name of 1 to 60 characters."));
-    }
-    if name.chars().any(hides_text) {
-        let detail = "Leave out characters that are invisible or change the direction of text.";
-        return Err(invalid("name", detail));
-    }
-    if ["private", "household"].contains(&shown.to_lowercase().as_str()) {
-        let detail = "Private and Household are the names of the calendars that everyone has.";
-        return Err(invalid("name", detail));
-    }
-    Ok(name.to_owned())
+    valid_name(name, LONGEST).map_err(|refused| {
+        let detail = match refused {
+            NameRefused::Hidden => {
+                "Leave out characters that are invisible or change the direction of text."
+            }
+            NameRefused::Reserved => {
+                "Private and Household are the names of the calendars that everyone has."
+            }
+            _ => "Give a name of 1 to 60 characters.",
+        };
+        invalid("name", detail)
+    })
 }
 
 pub(crate) fn colour(name: &str) -> Result<CalendarColour, Problem> {
