@@ -69,7 +69,7 @@
     onvisible?:
       | ((visible: readonly string[], order: readonly string[]) => void)
       | undefined;
-    /** With it a picture in view shows its preview in place of the icon. */
+    /** With it a file in view shows its preview, with its icon at the corner. */
     previews?: Previews | undefined;
     /** Said under a row's name, in place of its date and size on a narrow list. */
     note?: ((item: FileNode) => string | undefined) | undefined;
@@ -209,6 +209,7 @@
   {@const src = previews?.url(item)}
   {#if src}
     <img class="preview" {src} alt="" />
+    <span class="type" aria-hidden="true"><Icon name={iconOf(item)} size="sm" /></span>
   {:else}
     <Icon name={iconOf(item)} {size} />
   {/if}
@@ -322,6 +323,7 @@
             </span>
             <span class="name">{item.name}</span>
             {#if said}<span class="said">{said}</span>{/if}
+            <span class="spoken">{kindOf(item)}</span>
           </div>
         {/snippet}
       </GridView>
@@ -422,6 +424,27 @@
     min-block-size: 0;
     border-radius: inherit;
     object-fit: cover;
+  }
+
+  .badge,
+  .glyph {
+    position: relative;
+  }
+
+  /* It hangs over the corner, so that it hides little of a small picture and moves nothing. */
+  .type {
+    position: absolute;
+    inset-block-end: calc(-1 * var(--space-1));
+    inset-inline-end: calc(-1 * var(--space-2));
+    box-sizing: border-box;
+    display: grid;
+    place-items: center;
+    inline-size: var(--space-5);
+    block-size: var(--space-5);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface-raised);
+    color: var(--ink);
   }
 
   /* On a selected row the soft accent is the row's: the tile stands out from it. */
