@@ -2,7 +2,6 @@
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button } from "@stube/ui";
   import { type FileNode, folderArchive, folderArchiveUrl } from "./api.ts";
-  import { saveBlob } from "./save.ts";
 
   let {
     ctx,
@@ -39,17 +38,9 @@
   /**
    * The browser streams the ZIP to disk itself, so the page holds none of it. A refusal would only
    * show as a failed download there, so ask first and drop the answer at its headers.
-   *
-   * A link window is the exception: it signs `api.fetch` with a bearer token that a browser's own
-   * download does not send (client-architecture D27), so it reads the ZIP itself.
    */
   async function hand(name: string): Promise<void> {
     const response = await folderArchive(ctx.api, folder.id, ctx.signal);
-    if (ctx.session.kind === "link") {
-      const blob = await response.blob();
-      if (!ctx.signal.aborted) saveBlob(blob, `${name}.zip`);
-      return;
-    }
     await response.body?.cancel();
     if (ctx.signal.aborted) return;
     const link = document.createElement("a");
@@ -67,7 +58,13 @@
       if (ctx.objects.save) {
         const { saved } = await ctx.objects.save(folder.id);
         if (saved && !ctx.signal.aborted)
-          ctx.toast("ZIP saved.", { kind: "success" });
+          ctx.toast(
+            // A link's host only starts the download.
+            ctx.session.kind === "link"
+              ? "Your browser is downloading this file."
+              : "ZIP saved.",
+            { kind: "success" },
+          );
         return;
       }
       await hand(name);
@@ -80,7 +77,7 @@
   }
 </script>
 
-{#if !ctx.objects.save || (ctx.session.kind === "user" && ctx.objects.folderArchives)}
+{#if !ctx.objects.save || (["user", "link"].includes(ctx.session.kind) && ctx.objects.folderArchives)}
   <Button loading={downloading} onclick={() => void download()}>
     {action}
   </Button>
