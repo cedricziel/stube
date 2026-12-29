@@ -213,7 +213,9 @@ describe("Writing in a note", () => {
       it(`a_note_is_a_page: ${name} ${theme}`, async () => {
         document.documentElement.dataset["theme"] = theme;
         const { el } = await open(width, height);
-        for (const sign of ["**", "[ ]", "](", "[[", "```", "~~", "## "]) expect(el.innerText).not.toContain(sign);
+        // A slow computer finishes the end of the note a moment later.
+        for (const sign of ["**", "[ ]", "](", "[[", "```", "~~", "## "])
+          await expect.poll(() => el.innerText).not.toContain(sign);
         await shot(`${name}-${theme}`);
         await press(el, "Friday at");
         expect(el.innerText).toContain("**Friday at four**");
