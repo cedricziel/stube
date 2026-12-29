@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
+import { loadUiTexts } from "../../src/index.ts";
 import { axeViolations } from "../axe.ts";
 import ListHarness from "./ListHarness.svelte";
 
@@ -245,6 +246,74 @@ describe("ListView", () => {
       .poll(() => screen.queryByRole("option", { name: "File 101" }))
       .not.toBeNull();
     expect(screen.queryByRole("option", { name: "File 50" })).toBeNull();
+  });
+
+  it("asks_for_more_near_the_end_and_not_before", async () => {
+    const onmore = vi.fn();
+    render(ListHarness, { count: 200, more: "idle", onmore });
+    const list = screen.getByRole("listbox");
+    await expect
+      .poll(() => screen.queryByRole("option", { name: "File 1" }))
+      .not.toBeNull();
+    expect(onmore).not.toHaveBeenCalled();
+
+    list.scrollTop = 6000;
+    await expect.poll(() => onmore.mock.calls.length).toBe(0);
+    list.scrollTop = 7400;
+    await expect.poll(() => onmore.mock.calls.length).toBeGreaterThan(0);
+  });
+
+  it("a_page_that_failed_offers_to_try_again_and_keeps_the_place", async () => {
+    const onmore = vi.fn();
+    const { container, rerender } = render(ListHarness, {
+      count: 200,
+      more: "loading",
+      onmore,
+    });
+    const list = screen.getByRole("listbox");
+    list.focus();
+    list.scrollTop = 7000;
+    expect(
+      screen.getAllByRole("status").map((el) => el.textContent.trim()),
+    ).toContain("Loading more");
+
+    await rerender({ more: "failed" });
+    expect(document.activeElement).toBe(list);
+    expect(list.scrollTop).toBe(7000);
+    expect(await axeViolations(container)).toEqual([]);
+    expect(onmore).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onmore).toHaveBeenCalledOnce();
+  });
+
+  it("speaks_german_about_the_rest_of_the_list", async () => {
+    render(ListHarness, { more: "failed", texts: await loadUiTexts("de") });
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Der Rest der Liste konnte nicht geladen werden.",
+    );
+    expect(
+      screen.getByRole("button", { name: "Erneut versuchen" }),
+    ).toBeTruthy();
+  });
+
+  it("select_all_of_an_incomplete_list_is_left_to_its_owner", async () => {
+    const onselectall = vi.fn();
+    const { rerender } = render(ListHarness, { more: "loading", onselectall });
+    screen.getByRole("listbox").focus();
+    await userEvent.keyboard("{Control>}a{/Control}");
+    expect(onselectall).toHaveBeenCalledOnce();
+    expect(selected()).toBe("");
+
+    await rerender({ more: undefined });
+    await userEvent.keyboard("{Control>}a{/Control}");
+    expect(selected().split(",")).toHaveLength(100);
+  });
+
+  it("the_owner_can_move_the_list_to_its_top", async () => {
+    const { rerender } = render(ListHarness, { count: 1000, scrollTop: 4000 });
+    const list = screen.getByRole("listbox");
+    await rerender({ scrollTop: 0 });
+    expect(list.scrollTop).toBe(0);
   });
 
   it("axe_clean", async () => {

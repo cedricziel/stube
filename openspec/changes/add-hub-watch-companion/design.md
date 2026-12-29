@@ -20,9 +20,9 @@ Keep the phone in a pocket during a shopping trip. Use the same session for due 
 
 A disconnected Watch cannot learn about immediate revocation. Limit exposure to the foreground shopping view for five minutes in memory and clear it immediately on known invalidation. Revalidate on return. A paired phone may be unable to serve a request while locked. Prove a round trip with Hub backgrounded and the phone locked before expanding beyond Shopping. If it fails, revisit the bridge before shipping.
 
-## Development build
+## Distribution and development builds
 
-Hub embeds `dev.stube.general.watchkitapp` in Debug. Release excludes the Watch app while the paired journey and distribution signing remain unverified. Keep the existing iPhone release profile. The companion needs its own distribution profile before enabling it in Release.
+Hub embeds `dev.stube.general.watchkitapp` in Debug and Release. Sign the nested app with its own App Store profile and the existing Hub distribution identity. Keep both profiles in encrypted Match storage. CI reads them without write access. Verify the exported Watch signature, identity, companion association and version against the phone before upload. Keep the existing single Hub listing. Revert the signing and embedding change together to restore phone-only archives without revoking signing assets.
 
 Run `flutter pub get` in `clients/apps/general`, then `flutter build ios --config-only --no-codesign --debug` on a Mac with both SDKs installed. Open `ios/Runner.xcworkspace`, select a development team for Runner and HubWatch and run Runner on the paired iPhone. Install Hub on the Watch if automatic installation is off. For a compile check without devices, run the following from the app directory.
 

@@ -1,14 +1,14 @@
 //! Music's client surface (music task 4.2, design D15): where the shell puts Music and
 //! which routes it can open.
 
-use stube_sdk::surface::ClientSurface;
+use stube_sdk::surface::{ClientSurface, NavEntry};
 
 /// The navigation entry, the deep-link routes and the audio "open with" handler of
 /// design D15.
 #[must_use]
 pub fn surface() -> ClientSurface {
     ClientSurface::new()
-        .nav("Music", "music")
+        .nav_entry(NavEntry::new("Music", "music").named("de", "Musik"))
         .route("/music")
         .route("/music/albums")
         .route("/music/artists")

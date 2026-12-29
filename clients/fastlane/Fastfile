@@ -25,6 +25,7 @@ APPS = {
   },
   general: {
     bundle_id: "dev.stube.general",
+    watch_id: "dev.stube.general.watchkitapp",
     title: "Stube Hub",
     description: "Stube Hub opens your files, photos, music, calendar, contacts and tasks on your own " \
                  "Stube server. You need an account on a Stube server to sign in.",
@@ -93,7 +94,9 @@ platform :ios do
   end
 
   lane :general do
-    build_signed_app(app: :general)
+    ipa = build_signed_app(app: :general)
+    verify_signed_entitlements(app: :general, ipa: ipa)
+    ipa
   end
 
   lane :photos_unsigned do
@@ -221,11 +224,12 @@ platform :ios do
     )
 
     setup_ci if ENV["CI"]
+    identifiers = app.values_at(:bundle_id, :watch_id).compact
     match(
       type: "appstore",
       readonly: true,
       certificate_id: MATCH_CERTIFICATE_ID,
-      app_identifier: app[:bundle_id],
+      app_identifier: identifiers,
     )
 
     build_app(
@@ -235,12 +239,11 @@ platform :ios do
       output_directory: File.join(CLIENTS_DIR, "build/#{name}"),
       output_name: "#{name}.ipa",
       export_method: "app-store",
+      skip_profile_detection: !!app[:watch_id],
       export_options: {
         signingStyle: "manual",
         teamID: TEAM_ID,
-        provisioningProfiles: {
-          app[:bundle_id] => "match AppStore #{app[:bundle_id]}",
-        },
+        provisioningProfiles: identifiers.to_h { |id| [id, "match AppStore #{id}"] },
       },
     )
   end
@@ -272,6 +275,21 @@ platform :ios do
         bundle_id: app[:bundle_id],
         domain: domain,
       )
+      if app[:watch_id]
+        watches = Dir.glob(File.join(bundles.first, "Watch/*.app"))
+        UI.user_error!("Expected one embedded Hub Watch app") unless watches.length == 1
+        watch = watches.first
+        run.call("/usr/bin/codesign", "--verify", "--strict", watch)
+        plist = run.call("/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", watch)
+        signed = JSON.parse(run.call("/usr/bin/plutil", "-convert", "json", "-o", "-", "-", stdin: plist))
+        info = lambda do |path|
+          JSON.parse(run.call("/usr/bin/plutil", "-convert", "json", "-o", "-", File.join(path, "Info.plist")))
+        end
+        problems.concat(SignedEntitlements.watch_problems(
+          info.call(watch), signed, phone: info.call(bundles.first),
+          team_id: TEAM_ID, bundle_id: app[:watch_id],
+        ))
+      end
       UI.user_error!("#{failure}:\n- #{problems.join("\n- ")}") unless problems.empty?
 
       UI.success("Signed entitlements verified for #{app[:bundle_id]}: app ID, team, applinks and webcredentials for #{domain}")
@@ -297,6 +315,10 @@ platform :ios do
       command.concat(["--flavor", app[:unsigned_flavor]]) if app[:unsigned_flavor]
       sh(*command)
 
+      if app[:watch_id]
+        watch = "build/ios/iphoneos/Runner.app/Watch/HubWatch.app"
+        UI.user_error!("Hub Watch app missing from unsigned Release") unless File.directory?(watch)
+      end
       next unless app[:extension]
 
       plugins = "build/ios/iphoneos/Runner.app/PlugIns"
@@ -370,7 +392,7 @@ platform :ios do
     APPS.each_value do |app|
       match(
         type: "appstore",
-        app_identifier: app[:bundle_id],
+        app_identifier: app.values_at(:bundle_id, :watch_id).compact,
         readonly: false,
         certificate_id: MATCH_CERTIFICATE_ID,
       )

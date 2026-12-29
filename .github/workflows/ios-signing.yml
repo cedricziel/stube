@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       app:
-        description: App to build (general is iOS Hub, mac and tv require TestFlight)
+        description: App to build (general includes iPhone and Watch, mac and tv require TestFlight)
         required: true
         type: choice
         options: [photos, general, both, mac, tv]
@@ -44,6 +44,10 @@ jobs:
       - name: Check XcodeGen for Apple TV
         if: inputs.app == 'tv'
         run: xcodegen --version
+
+      - name: Check the watchOS SDK for Hub
+        if: env.APP == 'general' || env.APP == 'both'
+        run: xcrun --sdk watchos --show-sdk-path
 
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         if: inputs.app != 'tv'
