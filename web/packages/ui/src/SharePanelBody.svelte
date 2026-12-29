@@ -198,10 +198,7 @@
   function canChange(share: Share): boolean {
     if (!changeable || !Object.hasOwn(roles, share.role)) return false;
     return (
-      changeRoles === true ||
-      (!!share.etag &&
-        share.subject !== undefined &&
-        accounts.has(share.subject))
+      changeRoles === true || (!!share.etag && accounts.has(share.subject))
     );
   }
 
@@ -367,7 +364,7 @@
   async function changeRole(share: Share, next: string): Promise<void> {
     const legacy = changeRoles === true;
     const { id, subject } = share;
-    if (subject === undefined || removing.has(id)) return;
+    if (removing.has(id)) return;
     // Read before the first wait: once the panel is left, its props may be another object's.
     const about = object;
     const sending = wanted.has(id);
@@ -389,7 +386,7 @@
             subject,
             sent,
             untilClosed,
-            share.audience,
+            share.audience ?? undefined,
             share.expires_at,
           );
         } else {
@@ -512,7 +509,7 @@
    */
   function visible(shares: readonly Share[]): Share[] {
     const listed = shares.filter(
-      (s) => !s.subject?.startsWith("stube:core:link:"),
+      (s) => !s.subject.startsWith("stube:core:link:"),
     );
     if (!everyone) return listed;
     const all = (s: Share): boolean => s.subject === householdId;

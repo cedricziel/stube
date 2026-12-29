@@ -135,7 +135,7 @@ async function shared(ctx: ModuleContext, signal: AbortSignal): Promise<Listing>
   }
   const shares = [...byObject.values()];
   const sharerOf = (share: Share): string | null =>
-    share.created_by === null
+    !share.created_by
       ? null
       : share.created_by.startsWith("stube:")
         ? share.created_by

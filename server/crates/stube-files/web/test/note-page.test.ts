@@ -182,7 +182,7 @@ describe("Sharing from a note's page", () => {
     const object = encodeURIComponent(NOTE);
     const empty = { items: [], next_cursor: null };
     const win = open(["share"], DOCS.id, {
-      "GET /api/v1/household/members?limit=200": empty,
+      "GET /api/v1/household/members": empty,
       [`GET /api/v1/shares?object=${object}&limit=200`]: empty,
       [`GET /api/v1/share-links?object=${object}&limit=200`]: empty,
     });
