@@ -123,6 +123,7 @@ A screen never forks `Table` to change one behaviour; it passes a variant or a c
 
 - **One implementation per family.** Variants are props (`variant`, `size`, `density`), not forks and not boolean explosions. If a variant needs a new behaviour, it needs a test in the shared package.
 - **Tokens only.** Colours, type, spacing, radius and motion come from `@stube/tokens` / `StubeTokens`. Web avoids hard-coded colours and sizes; Flutter's `check-dart-visuals` fails on literal `Color(`, `TextStyle(` sizes and `EdgeInsets` outside the theme.
+- **Late parts bring no stylesheet.** An app's window copies the page's stylesheets when it mounts, so the rules of a component that loads on first use belong in the one that loads it, as in `SharePanel`; `late-styles.test.ts` checks it.
 - **Compose, don't reimplement.** A screen's job is data, state and layout; behaviour (focus, keyboard, sorting, virtualization) belongs to the component.
 - **Promote on the second consumer.** A first use may stay local; the second use moves it into the shared package and migrates the first. Never copy.
 - **Keep the inventory current.** Adding a shared component means adding it to this skill's inventory and the package export in the same PR.
