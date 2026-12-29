@@ -131,7 +131,8 @@ describe("A new note", () => {
     const { ui, type, area } = await write(server);
     type("Once");
     saveNow(area);
-    fireEvent.click(await ui.findByRole("button", { name: "Save note" }));
+    await ui.findByText("Not saved: no connection");
+    saveNow(area);
     await waitFor(() => {
       expect(keys).toHaveLength(2);
     });
@@ -208,7 +209,7 @@ describe("A new note", () => {
     await ui.findByRole("treeitem", { name: "Garden" });
     fireEvent.click(ui.getByRole("button", { name: "New note" }));
     expect(await ui.findByText("Secret plan")).toBeTruthy();
-    fireEvent.click(ui.getByRole("button", { name: "Save note" }));
+    window.dispatchEvent(new Event("online"));
     await waitFor(() => {
       expect(named("Secret plan.md")).toMatchObject([{ parent: BOOK }]);
     });

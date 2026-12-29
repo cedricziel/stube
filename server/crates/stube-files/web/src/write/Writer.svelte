@@ -168,6 +168,15 @@
     if (!window.matchMedia("(pointer: coarse)").matches) view.focus();
   }
 
+  /** Somebody writes in the first line. */
+  export function onFirstLine(): boolean {
+    return (
+      view !== undefined &&
+      view.hasFocus &&
+      view.state.doc.lineAt(view.state.selection.main.head).number === 1
+    );
+  }
+
   const extensions = () => [
     history(),
     once(),

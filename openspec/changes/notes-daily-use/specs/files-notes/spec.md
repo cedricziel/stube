@@ -119,6 +119,45 @@ Closing the editor or leaving the app SHALL save a changed note in place and cre
 - **WHEN** another person saved the note meanwhile
 - **THEN** both texts are kept as when saving by hand, and Files says so
 
+### Requirement: Save while writing
+
+Notes SHALL save a changed note by itself after a short pause in typing, at least every 30 seconds while the person writes without a pause, and when they leave it. It SHALL send one save of a note at a time, always for the version that was read, and SHALL say whether the text is saved. Every save SHALL stay a version. Text that did not reach the server SHALL stay with the person, and SHALL be sent again without being asked once the server answers.
+
+#### Scenario: Write and pause
+
+- **WHEN** a member types into a note and stops
+- **THEN** Notes shows **Saving…** and then **Saved**, the file holds the text, and one version was added
+
+#### Scenario: Write without a pause
+
+- **WHEN** a member types for a minute without stopping
+- **THEN** the text is saved at least every 30 seconds, and no second save of the note starts before the first is answered
+
+#### Scenario: Back as it was
+
+- **WHEN** a member takes back everything they typed before it was saved
+- **THEN** no version is made
+
+#### Scenario: No connection
+
+- **WHEN** a save gets no answer
+- **THEN** Notes shows **Not saved: no connection**, the person goes on writing, and the newest text is saved once the server answers again, without a second file
+
+#### Scenario: Refused while writing
+
+- **WHEN** a save answers `403` `urn:stube:problem:forbidden`, `404` `urn:stube:problem:not-found` or `507` `urn:stube:problem:insufficient-storage`
+- **THEN** Notes names the reason once, keeps the text, and tries again only when the person asks or leaves
+
+#### Scenario: Someone else wrote meanwhile
+
+- **WHEN** another person saved the note since it was read
+- **THEN** their text stays, the member's text goes into one separate note beside it, and writing goes on there
+
+#### Scenario: Name a new note
+
+- **WHEN** a member starts a note and is still in its first line
+- **THEN** no file is made until they leave that line or the note, and the file is named after that line and keeps its name when the line changes later
+
 ### Requirement: Write in the finished text
 
 Notes SHALL show a note to a person who may change it as one page to write in, where headings, bold and italic text, lists, checkboxes, links and code look finished and their Markdown signs show only where the cursor or the selection is. The note SHALL stay the Markdown it is: nothing the person did not touch SHALL change by a single byte. Nothing in a note SHALL run or load while it is written.

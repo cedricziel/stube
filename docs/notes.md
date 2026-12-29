@@ -16,15 +16,19 @@ On a phone, the list and the note take turns. The arrow at the top brings you ba
 ## Write a note
 
 1. Select **+** (**New note**) and start typing. The first line becomes the name, so `# Shopping` makes a note called Shopping.
-2. Open another note when you are done. That saves it.
+2. Press Enter and go on writing. Notes saves by itself.
 
 An empty note leaves nothing behind. If the name is taken, the new note gets a number, such as Shopping (1).
 
-To change a note, open it, click or tap where you want to write, and type. The note looks finished while you write. The Markdown signs show only around the words your cursor is in. Notes saves when you open another note, switch to another tab or close the window, or when you press Ctrl+S, or Cmd+S on a Mac. If a save fails, your text stays in the window and Notes tells you. Reloading or closing the browser tab loses text that is not saved yet, so your browser asks first.
+To change a note, open it, click or tap where you want to write, and type. The note looks finished while you write. The Markdown signs show only around the words your cursor is in.
+
+Notes saves by itself: shortly after you stop typing, at least every 30 seconds while you go on, and when you leave the note. The words at the top of the note say **Saving…** or **Saved**. To save at once, press Ctrl+S, or Cmd+S on a Mac.
+
+If the connection is lost, the top says **Not saved: no connection**. Go on writing. Notes saves your text once the connection is back. Until then, keep the window open: reloading or closing the browser tab loses text that is not saved yet, so your browser asks first. If someone else changed the note meanwhile, both texts are kept. Theirs stays in the note, and yours is in a note of its own beside it.
+
+A new note gets its name from its first line, when you go to the next line or leave the note.
 
 To tick something off, select its box. Nothing else in the note changes. If the box goes back, Notes tells you why.
-
-If someone else changed the text you are editing meanwhile, both texts are kept. Theirs stays in the note, and yours goes into a new note beside it.
 
 Type `/` to insert a heading, a list, a checkbox, a table, a quote, code, a picture, a link or the date of today. Keep typing to narrow the choices, such as `/ta` for a table. To make words bold or italic or to link them, select them and use the bar beside them. On a phone, the bar is at the bottom while you write.
 

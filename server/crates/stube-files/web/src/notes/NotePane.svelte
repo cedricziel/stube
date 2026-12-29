@@ -28,6 +28,7 @@
   import type { Desk } from "./desk.ts";
   import LinkedFrom from "./LinkedFrom.svelte";
   import { firstLine, nameOf } from "./names.ts";
+  import { Pace } from "./pace.ts";
   import Rename from "./Rename.svelte";
   import { Tree, keyOf, titleOf } from "./tree.ts";
 
@@ -118,7 +119,12 @@
   /** The person can add no file beside this note, so their text can only go to their Home. */
   let alone = $state(false);
   let said = $state("");
-  let area: { goTo: (heading: string) => void } | undefined = $state();
+  /** The last save got no answer. It is tried again without being asked. */
+  let offline = $state(false);
+  let loud = $state(false);
+  let area:
+    | { goTo: (heading: string) => void; onFirstLine: () => boolean }
+    | undefined = $state();
   let page: HTMLElement | undefined = $state();
   let gone = false;
   // The window may show another notebook by the time a text is saved. It must not go there.
@@ -139,6 +145,17 @@
   /** The note is a page to write in. Without its version nothing could be saved. */
   const writing = $derived(
     Writer != null && canEdit && !lost && (fresh || base !== undefined),
+  );
+  const status = $derived(
+    offline && changed
+      ? "Not saved: no connection"
+      : failure && changed
+        ? "Not saved"
+        : saving || (changed && !fresh)
+          ? "Saving…"
+          : changed
+            ? "Not saved yet"
+            : said,
   );
   const title = $derived(
     entry ? titleOf(entry.name) : named ? titleOf(named) : "New note",
@@ -230,13 +247,19 @@
       if (changed) event.preventDefault();
     };
     window.addEventListener("beforeunload", unload);
+    const online = (): void => {
+      if (offline) void autosave();
+    };
+    window.addEventListener("online", online);
     return () => {
       document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("beforeunload", unload);
+      window.removeEventListener("online", online);
     };
   });
   onDestroy(() => {
     gone = true;
+    pace.stop();
     void ticks?.flush();
     void keep();
   });
@@ -279,7 +302,8 @@
     origin = { book: left.book, folder: left.parent, within: left.within };
     if (base || left.name !== nameOf(left.text)) named = left.name;
     phase = "ready";
-    failure = "This text is not saved yet.";
+    offline = true;
+    pace.typed();
   }
 
   async function load(): Promise<void> {
@@ -350,9 +374,20 @@
     desk.follow(id, now);
   }
 
+  const pace = new Pace(() => void autosave());
+  async function autosave(): Promise<void> {
+    // The save that runs starts the pace again. After a refusal the person decides.
+    if (gone || lost || !changed || saving || failure) return;
+    // The first line names the file, so the first save waits until it is written.
+    if (fresh && !named && !offline && area?.onFirstLine()) return;
+    await keep(true);
+  }
+
   /** Puts what was typed into the file. True when nothing is left to save. */
-  async function keep(always = false): Promise<boolean> {
-    if (!changed && !always) return true;
+  async function keep(quiet = false): Promise<boolean> {
+    if (!changed) return true;
+    pace.saving();
+    loud = !quiet || offline;
     const sent = text;
     const from = entry;
     const away = lost;
@@ -372,8 +407,15 @@
     }
     const report = await desk.save(id, { ...draft, base });
     saving = false;
+    offline = report.unsure === true;
     const { written } = report;
     alone = report.alone === true;
+    if (offline && !gone) {
+      loud = true;
+      pace.again();
+      return false;
+    }
+    pace.answered();
     if (!written) {
       failure = alone
         ? from
@@ -415,6 +457,7 @@
     base =
       written.base ?? (other ? undefined : base && { ...base, text: sent });
     if (text === sent) own = false;
+    else if (!gone) pace.typed();
     if (base && entry) follow(sent);
     said = "Saved";
     if (other && !written.base) {
@@ -429,8 +472,8 @@
       await load();
       return true;
     }
-    // Somebody who left does not want to be taken back.
-    onsaved(gone ? undefined : other);
+    // Somebody who left does not want to be taken back. The list finds a quiet save by itself.
+    if (!quiet || gone || other) onsaved(gone ? undefined : other);
     return true;
   }
 
@@ -452,6 +495,8 @@
 
   function discard(): void {
     desk.drop(id);
+    pace.stop();
+    offline = false;
     if (!entry) {
       base = undefined;
       text = start;
@@ -541,8 +586,9 @@
           >{/if}<span class="file">{title}</span>
       </p>
       {#if scrolled}<p class="heading" aria-hidden="true">{heading}</p>{/if}
-      <p class="said" role="status">
-        {saving ? "Saving…" : changed ? "Not saved yet" : said}
+      <!-- Saves come and go all the time. Read out is that one was asked for, failed, or works again. -->
+      <p class="said" role="status" aria-live={loud ? "polite" : "off"}>
+        {status}
       </p>
       {#if phase === "ready" && writing}
         <MenuButton label="More" icon="more" variant="quiet" {items} />
@@ -591,6 +637,7 @@
     }}
     onfocusout={() => {
       inside = false;
+      if (fresh && changed) pace.typed();
     }}
     tabindex={writing ? undefined : 0}
     role="region"
@@ -668,7 +715,7 @@
         }}
         oninput={() => {
           own = true;
-          said = "";
+          pace.typed();
         }}
       />
     {:else if canEdit && !lost && Writer === undefined}
