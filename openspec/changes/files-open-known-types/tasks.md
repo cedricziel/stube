@@ -44,23 +44,23 @@ A member can read a sign in an iPhone photo.
 
 A member's assistant can answer a question about a DOCX or ODT letter. `household-paperwork` group 5 uses the same reader for search (design D4).
 
-- [ ] 5.1 The confined reader for DOCX and ODT with its limits; prove with `reads_headings_paragraphs_and_lists`, `a_zip_bomb_stops_at_the_limit`, `an_outside_link_is_not_followed` and `a_document_type_declaration_is_refused`.
-- [ ] 5.2 `GET /files/{id}/text` and `files_read_text` from one service; prove with `text_rest_mcp_parity`, `without_view_no_reader_starts`, `a_share_link_gets_no_text`, `a_protected_file_has_no_text`, `a_second_reader_waits_its_turn` and `leaving_stops_the_reader`.
-- [ ] 5.3 Put the reader in the server image, run `make api-client` and `make deploy-check`, and add a check to the `verify` skill.
+- [x] 5.1 The confined reader for DOCX and ODT with its limits; prove with `reads_headings_paragraphs_and_lists`, `a_zip_bomb_stops_at_the_limit`, `an_outside_link_is_not_followed` and `a_document_type_declaration_is_refused`.
+- [x] 5.2 `GET /files/{id}/text` and `files_read_text` from one service; prove with `text_rest_mcp_parity`, `without_view_no_reader_starts`, `a_share_link_gets_no_text`, `a_protected_file_has_no_text`, `a_second_reader_waits_its_turn` and `leaving_stops_the_reader`.
+- [x] 5.3 Put the reader in the server image, run `make api-client` and `make deploy-check`, and add a check to the `verify` skill.
 
 ## 6. Read letters on the web (scope `files`)
 
 Requires: files-open-known-types group 5
 
-- [ ] 6.1 Show the text with shared components and the note about layout; prove with `web/test/document-text.test.ts` `a_letter_is_read_in_order`, `a_long_letter_says_it_was_cut`, `no_text_offers_the_download`, `without_access_nothing_is_shown` and an axe check.
-- [ ] 6.2 Update `docs/files-previews.md` with a picture from synthetic data and run the `verify` skill.
+- [x] 6.1 Show the text with shared components and the note about layout; prove with `web/test/document-text.test.ts` `a_letter_is_read_in_order`, `a_long_letter_says_it_was_cut`, `no_text_offers_the_download`, `without_access_nothing_is_shown` and an axe check.
+- [x] 6.2 Update `docs/files-previews.md` with a picture from synthetic data and run the `verify` skill.
 
 ## 7. Spreadsheets, presentations and tables (scope `files`)
 
-Requires: files-open-known-types group 6
+Two pull requests: 7.1, which needs group 5 and `household-paperwork` group 5, and 7.2, which needs group 6. Requires: files-open-known-types group 6
 
-- [ ] 7.1 Read XLSX, ODS, PPTX and ODP; prove with `each_sheet_keeps_its_name_and_values`, `a_formula_shows_its_stored_value`, `slides_are_read_in_order` and `a_huge_sheet_is_cut_and_says_so`.
-- [ ] 7.2 Show sheets and CSV files in the shared table, with the source text as the fallback for a CSV that cannot be read; prove with `web/test/document-text.test.ts` `a_spreadsheet_shows_its_sheets`, `a_csv_with_quotes_and_semicolons_is_a_table` and `a_cell_with_markup_is_text`.
+- [x] 7.1 Read XLSX, ODS, PPTX and ODP, for the text and for search; prove with `each_sheet_keeps_its_name_and_values`, `a_formula_shows_its_stored_value`, `a_date_is_a_date_and_not_its_number`, `a_sheet_or_slide_elsewhere_is_not_loaded`, `slides_are_read_in_order` and `a_huge_sheet_is_cut_and_says_so`.
+- [x] 7.2 Show sheets and CSV files in the shared table and slides as text, with the source text as the fallback for a CSV that cannot be read, and leave out hidden slides; prove with `a_hidden_slide_is_left_out` and `web/test/document-text.test.ts` `a_spreadsheet_shows_its_sheets`, `a_csv_with_quotes_and_semicolons_is_a_table`, `a_csv_that_cannot_be_read_shows_its_source`, `umlauts_are_right_in_a_csv_in_…`, `a_long_sheet_shows_its_first_rows_and_says_so` and `a_cell_with_markup_is_text`.
 
 ## 8. First pages of PDFs in lists (scope `core`)
 

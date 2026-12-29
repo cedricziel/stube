@@ -29,6 +29,7 @@ def decodes(path: str) -> bool:
         (
             "server/crates/stube-sandbox/",
             "server/crates/stube-photos-sandbox/",
+            "server/crates/stube-document-text/",
             "server/crates/stube-thumbnails/src/decode.rs",
             "server/crates/stube-thumbnails/testdata/",
             "server/crates/stube-image-size/",
@@ -43,6 +44,9 @@ def decodes(path: str) -> bool:
         "server/crates/stube-files/tests/pdf_text.rs",
         "server/crates/stube-files/src/page_reader.rs",
         "server/crates/stube-files/tests/scan_text.rs",
+        "server/crates/stube-files/src/document_text.rs",
+        "server/crates/stube/tests/files_document_text.rs",
+        "server/crates/stube/tests/files_office_search.rs",
         "deploy/image/runtime-packages.txt",
         "deploy/tests/decoder_tests.sh",
         ".github/workflows/decoder-tests.yml",

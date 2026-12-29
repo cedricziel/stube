@@ -20,8 +20,12 @@ const TYPES = new Set([
   "application/pdf",
 ]);
 
-/** The problems that say no picture can be made. */
-const NO_PICTURE = new Set(["urn:stube:problem:files:no-preview", "urn:stube:problem:insufficient-storage"]);
+/** The problems that say no picture or text can be made. */
+const NOTHING_MADE = new Set([
+  "urn:stube:problem:files:no-preview",
+  "urn:stube:problem:files:no-text",
+  "urn:stube:problem:insufficient-storage",
+]);
 
 interface Entry {
   readonly path: string;
@@ -48,20 +52,25 @@ const seconds = (response: Response | undefined, otherwise = WAIT): number =>
   Number(response?.headers.get("retry-after")) || otherwise;
 
 /**
- * The picture the server makes of one open file, asked for until it is there; null when none can be
+ * What the server makes of one open file, asked for until it is there; null when nothing can be
  * made. Lost access and other failures are thrown.
  */
-export async function pictureOf(api: ApiAccess, item: FileNode, signal: AbortSignal): Promise<Blob | null> {
+export async function madeByServer(api: ApiAccess, path: string, signal: AbortSignal): Promise<Response | null> {
   for (;;) {
-    const response = await api.fetch(pathOf(item), { signal });
-    if (response.status === 200) return response.blob();
+    const response = await api.fetch(path, { signal });
+    if (response.status === 200) return response;
     if (response.status !== 202 && response.status !== 429) {
       const problem = await ProblemError.fromResponse(response);
-      if (problem && NO_PICTURE.has(problem.type)) return null;
+      if (problem && NOTHING_MADE.has(problem.type)) return null;
       throw problem ?? new Error(`The preview answered ${String(response.status)}`);
     }
     await pause(seconds(response), signal);
   }
+}
+
+/** The picture of one open file, or null. */
+export async function pictureOf(api: ApiAccess, item: FileNode, signal: AbortSignal): Promise<Blob | null> {
+  return (await madeByServer(api, pathOf(item), signal))?.blob() ?? null;
 }
 
 const pause = (wait: number, signal: AbortSignal): Promise<void> =>

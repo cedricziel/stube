@@ -1,5 +1,5 @@
 /** Opening files (files design D21 "Open with", spec `files-web-ui` "Open with"). */
-import type { Opener } from "./api.ts";
+import type { FileNode, Opener } from "./api.ts";
 
 /** `mime` without case and parameters, as the shell compares it. */
 const bare = (mime: string): string =>
@@ -29,8 +29,11 @@ export function openersFor(mime: string, openers: readonly Opener[]): Opener[] {
     .map(({ opener }) => opener);
 }
 
-/** How a file is shown; `picture` is one the server made of a type few browsers draw. */
-export type Preview = "image" | "picture" | "audio" | "video" | "pdf" | "text";
+/**
+ * How a file is shown; `picture` is one the server made of a type few browsers draw, `letter` the
+ * text it reads from an office document.
+ */
+export type Preview = "image" | "picture" | "audio" | "video" | "pdf" | "text" | "letter";
 
 const IMAGES = [
   "image/png",
@@ -44,6 +47,36 @@ const IMAGES = [
 const TEXTS = ["text/plain", "text/markdown", "text/x-markdown"];
 
 const MADE = ["image/heic", "image/heif"];
+
+/** What the server reads the text of; `document_text.rs` has the same names and types. */
+const LETTER_NAMES = /\.(?:docx|odt|pptx|odp)$/i;
+const LETTERS = [
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.oasis.opendocument.text",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.oasis.opendocument.presentation",
+];
+const WORKBOOK_NAMES = /\.(?:xlsx|ods)$/i;
+const WORKBOOKS = [
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.oasis.opendocument.spreadsheet",
+];
+
+type Named = Pick<FileNode, "name" | "media_type">;
+
+/** Whether the text of `file` is a list of sheets. */
+export const isWorkbook = (file: Named): boolean =>
+  WORKBOOK_NAMES.test(file.name) ||
+  (WORKBOOKS.includes(bare(file.media_type ?? "")) &&
+    !LETTER_NAMES.test(file.name));
+
+/** Whether `file`, which a member reads as text, may hold a table. */
+export const isCsv = (file: Named): boolean =>
+  /\.(?:csv|tsv)$/i.test(file.name) ||
+  (!file.name.includes(".") &&
+    ["text/csv", "text/tab-separated-values"].includes(
+      bare(file.media_type ?? ""),
+    ));
 
 /** Read as text by a member whatever the stored type: some systems call CSV a spreadsheet and `.ts` a video. */
 const TEXT_NAMES = new Set(
@@ -74,6 +107,8 @@ export function memberPreviewOf(file: {
     return "text";
   const mime = bare(file.media_type ?? "");
   if (MADE.includes(mime)) return "picture";
+  if (LETTERS.includes(mime) || LETTER_NAMES.test(file.name) || isWorkbook(file))
+    return "letter";
   if (MEMBER_TEXTS.includes(mime)) return "text";
   return previewOf(mime);
 }

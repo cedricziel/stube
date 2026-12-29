@@ -3,9 +3,16 @@
 pub mod common;
 
 use common::{begin, file_with_content, folder, household, migrated, space};
-use stube_files::content_text::{self, Status};
+use stube_files::content_text::{self, Status, Versions};
 
 const HASH: [u8; 32] = [7; 32];
+
+fn pdf(version: i16) -> Versions {
+    Versions {
+        pdf: Some(version),
+        ..Versions::CURRENT
+    }
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_row_is_held_per_household_and_hash() {
@@ -133,11 +140,14 @@ async fn a_deferred_file_keeps_its_old_words_and_comes_back_after_its_time() {
     content_text::store_at(&mut tx, &HASH, Status::Text, "alte Worte", 1)
         .await
         .unwrap();
-    assert_eq!(content_text::pending_at(&mut tx, 10, 1).await.unwrap(), []);
+    assert_eq!(
+        content_text::pending_at(&mut tx, 10, pdf(1)).await.unwrap(),
+        []
+    );
 
     // A raised version makes it pending; deferring keeps the old words and hides it for now.
     assert_eq!(
-        content_text::pending_at(&mut tx, 10, 2)
+        content_text::pending_at(&mut tx, 10, pdf(2))
             .await
             .unwrap()
             .len(),
@@ -146,7 +156,10 @@ async fn a_deferred_file_keeps_its_old_words_and_comes_back_after_its_time() {
     content_text::defer(&mut tx, &HASH, 2, std::time::Duration::from_secs(3600))
         .await
         .unwrap();
-    assert_eq!(content_text::pending_at(&mut tx, 10, 2).await.unwrap(), []);
+    assert_eq!(
+        content_text::pending_at(&mut tx, 10, pdf(2)).await.unwrap(),
+        []
+    );
     assert_eq!(
         content_text::text(&mut tx, &HASH)
             .await
@@ -161,7 +174,7 @@ async fn a_deferred_file_keeps_its_old_words_and_comes_back_after_its_time() {
         .await
         .unwrap();
     assert_eq!(
-        content_text::pending_at(&mut tx, 10, 2)
+        content_text::pending_at(&mut tx, 10, pdf(2))
             .await
             .unwrap()
             .len(),
@@ -170,6 +183,58 @@ async fn a_deferred_file_keeps_its_old_words_and_comes_back_after_its_time() {
     content_text::store_at(&mut tx, &HASH, Status::Text, "neue Worte", 2)
         .await
         .unwrap();
-    assert_eq!(content_text::pending_at(&mut tx, 10, 2).await.unwrap(), []);
+    assert_eq!(
+        content_text::pending_at(&mut tx, 10, pdf(2)).await.unwrap(),
+        []
+    );
+    tx.commit().await.unwrap();
+}
+
+/// The query and the route agree on what an office document is.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_office_document_is_known_by_its_type_or_its_name() {
+    const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let mut tx = begin(db.db(), h).await;
+    let (space, root) = space(&mut tx).await;
+    let odt = "Application/VND.oasis.opendocument.text ; version=1";
+    for (at, (name, media, size, office)) in [
+        ("letter", Some(DOCX), 10, true),
+        ("b", Some(odt), 10, true),
+        ("Letter.DOCX", None, 10, true),
+        ("Letter.odt", Some("application/octet-stream"), 10, true),
+        ("Large.docx", None, 50 * 1024 * 1024 + 1, false),
+        (".docx", None, 10, false),
+        ("Letter.docx.zip", Some("application/zip"), 10, false),
+        ("docx", None, 10, false),
+        ("Table.xlsx", None, 10, true),
+        ("Table.ods", None, 10, true),
+        ("Trip.PPTX", None, 10, true),
+        ("Trip.odp", None, 10, true),
+        ("Table.xls", None, 10, false),
+        ("Table.csv", Some("application/vnd.ms-excel"), 10, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let hash = [u8::try_from(at).unwrap() + 1; 32];
+        file_with_content(&mut tx, space, root, name, &hash, media, size).await;
+        let found = content_text::pending(&mut tx, 20).await.unwrap();
+        let found = found.iter().find(|file| file.blob_hash == hash);
+        assert_eq!(
+            found.map(|file| file.office),
+            office.then_some(true),
+            "{name}"
+        );
+    }
+    let none = Versions {
+        office: None,
+        ..Versions::CURRENT
+    };
+    assert_eq!(
+        content_text::pending_at(&mut tx, 20, none).await.unwrap(),
+        []
+    );
     tx.commit().await.unwrap();
 }

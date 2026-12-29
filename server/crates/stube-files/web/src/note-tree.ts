@@ -19,7 +19,8 @@ export type NotePart =
   | { readonly is: "ol"; readonly start: number; readonly parts: readonly NotePart[] }
   /** `done` is null for an item without a checkbox. */
   | { readonly is: "li"; readonly done: boolean | null; readonly parts: readonly NotePart[] }
-  | { readonly is: "table"; readonly rows: readonly (readonly NoteCell[])[] }
+  /** `plain` when the first row is not known to name the columns. */
+  | { readonly is: "table"; readonly plain?: true; readonly rows: readonly (readonly NoteCell[])[] }
   /** `target` is said behind the words unless they are the address themselves. */
   | { readonly is: "a"; readonly href: string; readonly target: string | null; readonly parts: readonly NotePart[] }
   /** A link to another note, by its name; `NoteView` says what it leads to. */

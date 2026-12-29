@@ -17,6 +17,7 @@
     getNode,
     toProblem,
   } from "./api.ts";
+  import type { Letter } from "./document-text.ts";
   import { Formats, iconOf } from "./format.ts";
   import type { Leaving, MayLeave } from "./leave.ts";
   import { isNote, readNote } from "./note-read.ts";
@@ -25,6 +26,7 @@
   import type { NotePart } from "./note-tree.ts";
   import {
     NOT_FROM_LINK,
+    isCsv,
     type Preview,
     memberPreviewOf,
     mounted,
@@ -71,6 +73,8 @@
         readonly offer?: string | undefined;
         /** A note's parts; null when only its source is shown, unset for another file. */
         readonly note?: readonly NotePart[] | null | undefined;
+        /** The text of an office document, once it is there, or the table in a CSV file. */
+        readonly letter?: Letter | null;
         /** A PDF's bytes, which `PdfView.svelte` draws. */
         readonly paper?: ArrayBuffer;
       };
@@ -152,6 +156,14 @@
         url = URL.createObjectURL(picture);
         return { kind: "file", node, preview, body: url } as const;
       }
+      if (preview === "letter") {
+        shown = { kind: "file", node, preview, body: null };
+        const { readLetter } = await import("./document-text.ts");
+        const letter = await readLetter(ctx.api, node, signal);
+        return letter
+          ? ({ kind: "file", node, preview, body: null, letter } as const)
+          : ({ kind: "file", node, preview: null, body: null } as const);
+      }
       if (!streamed && (node.size ?? 0) > limit) {
         if (signed && played(preview))
           offer =
@@ -173,10 +185,12 @@
         } as const;
       const response = await fileContent(ctx.api, id, true, signal);
       if (preview === "text") {
-        const text = await response.text();
+        const csv = !signed && isCsv(node) ? await import("./document-text.ts") : null;
+        const text = csv ? csv.decoded(await response.arrayBuffer()) : await response.text();
         // A guest reads a note as typed.
         const note = !signed && isNote(node) ? await readNote(text, signal) : undefined;
-        return { kind: "file", node, preview, body: text, note } as const;
+        const letter = csv?.csvOf(text, node.name) ?? null;
+        return { kind: "file", node, preview, body: text, note, letter } as const;
       }
       if (preview === "pdf")
         return { kind: "file", node, preview, body: null, paper: await response.arrayBuffer() } as const;
@@ -308,21 +322,21 @@
     {/if}
     <ProblemView problem={shown.problem} />
   {:else}
-    {@const { node, preview, body, offer, note, paper } = shown}
+    {@const { node, preview, body, offer, note, letter, paper } = shown}
     {@const url = preview === "text" ? null : body}
     <header class="bar" class:many={!signed && preview === "text" && isNote(node)}>
       {@render backButton()}
       <Icon name={iconOf(node)} />
       <span class="name">{node.name}</span>
       <span class="size">{formats.size(node.size)}</span>
-      {#if note}
+      {#if (note ?? letter) && preview === "text"}
         <Button
           variant="quiet"
           onclick={() => {
             source = !source;
           }}
         >
-          {source ? "Formatted" : "Source"}
+          {source ? (letter ? "Table" : "Formatted") : "Source"}
         </Button>
       {/if}
       {#if !signed && preview === "text" && isNote(node)}
@@ -374,6 +388,14 @@
         {:catch}
           <SourceText text={body ?? ""} />
         {/await}
+      {:else if letter && !source}
+        {#await import("./LetterView.svelte")}
+          <Spinner />
+        {:then { default: LetterView }}
+          <LetterView {letter} />
+        {:catch}
+          <p>This preview could not be loaded. Download the file to open it.</p>
+        {/await}
       {:else if preview === "text"}
         <div class="text">
           {#if note === null}
@@ -381,10 +403,10 @@
           {/if}
           <SourceText text={body ?? ""} />
         </div>
-      {:else if preview === "picture" && !url}
+      {:else if (preview === "picture" && !url) || preview === "letter"}
         <div class="center waiting">
           <Spinner />
-          <p role="status">Preparing the picture…</p>
+          <p role="status">{preview === "letter" ? "Reading the text…" : "Preparing the picture…"}</p>
         </div>
       {:else if url && (preview === "image" || preview === "picture")}
         <img src={url} alt={node.name} />

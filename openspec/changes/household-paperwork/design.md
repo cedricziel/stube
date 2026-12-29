@@ -91,7 +91,11 @@ A model would find more. It would also need memory, be wrong in ways that are ha
 
 `files-open-known-types` group 5 plans `stube-document-text`, a small confined program that reads word-processor files, with spreadsheets and presentations in its group 7. **That change builds the reader first**, because showing a letter needs headings, lists and tables, and search needs only the words. This change adds no second reader.
 
-Group 5 here runs the same program with the same limits in the job that reads PDFs today, joins the words of its answer, and stores up to 256 KiB in `content_text`, with the statuses that exist. The reader has its own version number there, so a better reader reads its documents again and leaves PDFs alone.
+Group 5 here runs the same program with the same limits in the job that reads PDFs today, joins the words of its answer, and stores up to 256 KiB in `content_text`, with the statuses that exist. The reader has its own version number there, so a better reader reads its documents again and leaves PDFs alone. The version lies in a range of its own in the column that exists (256 and up), so no migration is needed.
+
+A type or a name only makes a file a candidate. The first bytes decide which reader gets it, because equal content has one row: a copy of a PDF named `.docx` must not cost the PDF its words. A row that says `not-pdf` is looked at again when an office document holds the same content.
+
+A text that was cut ends before the word it was cut in, so half a number is never found.
 
 Group 5 of `files-open-known-types` depends on no other group. If the words are wanted earlier, it is moved forward, and its name, answer and limits stay as planned there.
 

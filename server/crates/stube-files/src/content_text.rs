@@ -1,5 +1,6 @@
-//! The words printed in a PDF, per household and content hash (the table `content_text`).
-//! The recurring job in [`crate::pdf_text`] fills it; the search document of a PDF reads it.
+//! The words of a PDF or an office document, per household and content hash (the table
+//! `content_text`). The recurring job in [`crate::pdf_text`] fills it; the search document of the
+//! file reads it.
 
 use stube_sdk::db::sqlx;
 use stube_sdk::{HouseholdTx, Problem};
@@ -15,8 +16,21 @@ const _: () = assert!(
     "the search revision of a document holds 16 extractor versions beside its scan steps"
 );
 
+/// The version of `stube-document-text` and of how its answer becomes words, counted from
+/// 256. It is raised like [`EXTRACTOR_VERSION`], and either leaves the other's rows alone.
+pub const OFFICE_VERSION: i16 = OFFICE + 2;
+
+/// Rows from this version on were made by the reader of office documents, the others by the
+/// reader of PDFs.
+const OFFICE: i16 = 256;
+
+const _: () = assert!(OFFICE_VERSION > OFFICE && OFFICE_VERSION < OFFICE + 16);
+
 /// The largest PDF read, in bytes.
 pub const MAX_PDF_BYTES: i64 = 100 * 1024 * 1024;
+
+/// The largest office document read, in bytes.
+pub const MAX_OFFICE_BYTES: i64 = 50 * 1024 * 1024;
 
 /// The most bytes of text one row holds.
 pub const MAX_TEXT_BYTES: usize = 256 * 1024;
@@ -34,7 +48,8 @@ pub enum Status {
     TooBig,
     /// The extractor failed on the file.
     Failed,
-    /// The content is not a PDF, whatever the name says; it was never given to the extractor.
+    /// The content is no PDF and no office document, whatever the name says; it was never given
+    /// to a reader.
     NotPdf,
     /// The file could not be read from storage, or the machine kept refusing to run it: it is
     /// tried again later, after files that were never tried.
@@ -78,6 +93,25 @@ pub struct Pending {
     pub blob_hash: Vec<u8>,
     /// The size in bytes.
     pub size: i64,
+    /// A file that holds it is an office document by its type or name.
+    pub office: bool,
+}
+
+/// The versions the readers work to; `None` for one that is not installed.
+#[derive(Debug, Clone, Copy)]
+pub struct Versions {
+    /// The reader of PDFs.
+    pub pdf: Option<i16>,
+    /// The reader of office documents.
+    pub office: Option<i16>,
+}
+
+impl Versions {
+    /// Both readers as this server has them.
+    pub const CURRENT: Self = Self {
+        pdf: Some(EXTRACTOR_VERSION),
+        office: Some(OFFICE_VERSION),
+    };
 }
 
 /// Stores the outcome for `hash`, replacing an older row at once so that search never loses
@@ -161,6 +195,13 @@ pub struct Stored {
     pub extractor_version: i16,
 }
 
+impl Stored {
+    /// The reader's own version, for the search revision of the file.
+    pub(crate) fn step(&self) -> i64 {
+        i64::from(self.extractor_version % OFFICE)
+    }
+}
+
 /// Whether `hash` has stored words in this household. A row of an older extractor version
 /// still counts.
 ///
@@ -198,17 +239,18 @@ pub async fn text(tx: &mut HouseholdTx, hash: &[u8]) -> Result<Option<Stored>, P
     }))
 }
 
-/// Up to `limit` PDFs to read, one per content: first those never tried, then those with a row
+/// Up to `limit` PDFs and office documents to read, one per content: first those never tried, then those with a row
 /// of an older version or a `later` row whose time has come, newest first within each.
 ///
 /// # Errors
 ///
 /// The database refuses.
 pub async fn pending(tx: &mut HouseholdTx, limit: i64) -> Result<Vec<Pending>, Problem> {
-    pending_at(tx, limit, EXTRACTOR_VERSION).await
+    pending_at(tx, limit, Versions::CURRENT).await
 }
 
-/// [`pending`] for extractor version `version`: rows of an older one are pending too.
+/// [`pending`] for the readers in `versions`: rows of an older version of the same reader are
+/// pending too, and an office document that was only looked at as a PDF.
 ///
 /// # Errors
 ///
@@ -216,25 +258,39 @@ pub async fn pending(tx: &mut HouseholdTx, limit: i64) -> Result<Vec<Pending>, P
 pub async fn pending_at(
     tx: &mut HouseholdTx,
     limit: i64,
-    version: i16,
+    versions: Versions,
 ) -> Result<Vec<Pending>, Problem> {
     sqlx::query_as(concat!(
         with_gone!(),
-        "SELECT n.blob_hash, max(n.size) AS size FROM m_files.nodes n \
+        ", files AS ( \
+           SELECT blob_hash, size, modified_at, \
+             (lower(right(name, 8)) LIKE ANY($6) \
+              OR coalesce(btrim(lower(split_part(media_type, ';', 1))) = ANY($5), false)) AS office, \
+             coalesce(media_type = 'application/pdf', false) AS pdf \
+           FROM m_files.nodes \
+           WHERE household_id = core.current_household() AND kind = 'file' \
+             AND origin = 'managed' AND id NOT IN (SELECT id FROM gone) \
+             AND blob_hash IS NOT NULL AND size BETWEEN 1 AND $1) \
+         SELECT n.blob_hash, max(n.size) AS size, bool_or(n.office) AS office FROM files n \
          LEFT JOIN m_files.content_text c \
-           ON c.household_id = n.household_id AND c.blob_hash = n.blob_hash \
-         WHERE n.household_id = core.current_household() AND n.kind = 'file' \
-           AND n.origin = 'managed' AND n.id NOT IN (SELECT id FROM gone) \
-           AND n.media_type = 'application/pdf' AND n.blob_hash IS NOT NULL \
-           AND n.size BETWEEN 1 AND $1 \
+           ON c.household_id = core.current_household() AND c.blob_hash = n.blob_hash \
+         WHERE ((n.pdf AND $2::smallint IS NOT NULL) \
+                OR (n.office AND $3::smallint IS NOT NULL AND n.size <= $4)) \
            AND (c.blob_hash IS NULL \
-                OR ((c.status = 'later' OR c.extractor_version < $2) \
+                OR ((c.status = 'later' \
+                     OR c.extractor_version < CASE WHEN c.extractor_version < $7 THEN $2 ELSE $3 END \
+                     OR (n.office AND c.status = 'not-pdf' AND c.extractor_version < $7)) \
                     AND (c.retry_after IS NULL OR c.retry_after <= clock_timestamp()))) \
          GROUP BY n.blob_hash, c.blob_hash \
-         ORDER BY (c.blob_hash IS NOT NULL), max(n.modified_at) DESC, n.blob_hash LIMIT $3"
+         ORDER BY (c.blob_hash IS NOT NULL), max(n.modified_at) DESC, n.blob_hash LIMIT $8"
     ))
     .bind(MAX_PDF_BYTES)
-    .bind(version)
+    .bind(versions.pdf)
+    .bind(versions.office)
+    .bind(MAX_OFFICE_BYTES)
+    .bind(crate::document_text::TYPES)
+    .bind(crate::document_text::EXTENSIONS.map(|extension| format!("_%.{extension}")))
+    .bind(OFFICE)
     .bind(limit)
     .fetch_all(tx.conn())
     .await

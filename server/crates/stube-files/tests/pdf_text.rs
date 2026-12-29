@@ -1,4 +1,5 @@
-//! Reading the words of PDFs (files-search-pdf-text): statuses, bounded runs, edits, deletes,
+//! Reading the words of PDFs (files-search-pdf-text) and of office documents
+//! (household-paperwork group 5): statuses, bounded runs, edits, deletes,
 //! raised versions and what never reaches a log. The extractor is a fake that decides by the
 //! content of the file; the real `pdftotext` runs in the ignored tests at the end.
 
@@ -21,7 +22,7 @@ use common::{
     migrated, space,
 };
 use stube_files::content_text::{self, Status};
-use stube_files::pdf_text::{self, Budget, Counts, Extract, Raw};
+use stube_files::pdf_text::{self, Budget, Counts, Extract, Kind, Raw};
 use stube_sdk::db::sqlx;
 use stube_sdk::scope::TxScope;
 use stube_sdk::{BoxFuture, ModuleCtx};
@@ -31,11 +32,18 @@ use uuid::Uuid;
 #[derive(Debug, Default)]
 struct Fake {
     calls: AtomicUsize,
+    /// The one reader that is not installed.
+    without: Option<Kind>,
 }
 
 impl Extract for Fake {
+    fn has(&self, kind: Kind) -> bool {
+        self.without != Some(kind)
+    }
+
     fn extract<'a>(
         &'a self,
+        kind: Kind,
         input: &'a std::path::Path,
         work: &'a std::path::Path,
         _: BoxFuture<'static, ()>,
@@ -60,6 +68,10 @@ impl Extract for Fake {
             Raw::Output(b"Zaun\0pfosten im Garten".to_vec())
         } else if body.contains("BROKEN") {
             Raw::Exited(99)
+        } else if kind == Kind::Office {
+            let blocks = serde_json::json!([{"kind": "paragraph", "text": &body[4..]}]);
+            let answer = serde_json::json!({"blocks": blocks, "truncated": false});
+            Raw::Output(answer.to_string().into_bytes())
         } else {
             Raw::Output(body.trim_start_matches("%PDF-1.4\n").as_bytes().to_vec())
         };
@@ -111,10 +123,21 @@ impl World {
             .await
     }
 
+    /// A managed DOCX letter that holds `body`.
+    async fn letter(&self, name: &str, body: &str) -> (Uuid, Vec<u8>) {
+        let bytes = format!("PK\u{3}\u{4}{body}");
+        self.typed(name, bytes.as_bytes(), "application/octet-stream")
+            .await
+    }
+
     async fn file(&self, name: &str, bytes: &[u8]) -> (Uuid, Vec<u8>) {
+        self.typed(name, bytes, "application/pdf").await
+    }
+
+    async fn typed(&self, name: &str, bytes: &[u8], media: &str) -> (Uuid, Vec<u8>) {
         let mut hash = [0_u8; 32];
         hash[..16].copy_from_slice(Uuid::now_v7().as_bytes());
-        let blob = self.blobs.store(hash, bytes, Some("application/pdf"));
+        let blob = self.blobs.store(hash, bytes, Some(media));
         let mut tx = begin(self.db.db(), self.home).await;
         let id = file_with_content(
             &mut tx,
@@ -122,12 +145,19 @@ impl World {
             self.dir,
             name,
             &blob,
-            Some("application/pdf"),
+            Some(media),
             i64::try_from(bytes.len()).unwrap(),
         )
         .await;
         tx.commit().await.unwrap();
         (id, blob)
+    }
+
+    /// Another file with the content `hash`.
+    async fn copy(&self, name: &str, hash: &[u8], media: &str) {
+        let mut tx = begin(self.db.db(), self.home).await;
+        file_with_content(&mut tx, self.space, self.dir, name, hash, Some(media), 20).await;
+        tx.commit().await.unwrap();
     }
 
     async fn run(&self, extract: &dyn Extract, budget: Budget) -> pdf_text::Report {
@@ -170,6 +200,7 @@ fn budget(files: i64) -> Budget {
         files,
         time: Duration::from_secs(60),
         version: content_text::EXTRACTOR_VERSION,
+        office: content_text::OFFICE_VERSION,
         retry: Duration::from_secs(3600),
     }
 }
@@ -301,6 +332,10 @@ async fn nothing_of_the_document_reaches_the_log() {
     .await;
     w.pdf("Gesperrt-Steuer.pdf", "PASSWORD").await;
     w.pdf("Bombe-Konto.pdf", "HOSTILE").await;
+    w.letter("Mietvertrag.docx", "Kaution Tulpenzwiebel").await;
+    w.letter("Gesperrt.odt", "PASSWORD").await;
+    w.letter("Steuer.docx", "HOSTILE").await;
+    w.typed("Konto.docx", b"Zaunpfosten", "text/plain").await;
     let (log, _guard) = capture();
 
     w.run(&Fake::default(), budget(20)).await;
@@ -489,6 +524,7 @@ struct Fine;
 impl Extract for Fine {
     fn extract<'a>(
         &'a self,
+        _: Kind,
         _: &'a std::path::Path,
         _: &'a std::path::Path,
         _: BoxFuture<'static, ()>,
@@ -790,6 +826,153 @@ async fn another_households_copy_of_the_same_file_is_read_by_that_household() {
         "B read its own copy itself"
     );
     assert_eq!(before.calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_office_document_gives_its_words() {
+    let w = World::new().await;
+    let (id, hash) = w.letter("Vertrag.docx", "Der Zaunpfosten im Garten").await;
+    let (_, pdf) = w.pdf("Rechnung.pdf", "Hecke").await;
+
+    let report = w.run(&Fake::default(), budget(20)).await;
+
+    assert_eq!(report.finished, vec![Status::Text, Status::Text]);
+    assert_eq!(
+        w.stored(&hash).await.unwrap(),
+        ("text".to_owned(), "Der Zaunpfosten im Garten".to_owned())
+    );
+    assert_eq!(w.stored(&pdf).await.unwrap().1, "Hecke");
+    let index = w.jobs.of_kind("files.index");
+    assert!(
+        index
+            .iter()
+            .any(|job| job.payload.contains(&id.to_string()))
+    );
+    // Read once.
+    assert_eq!(w.run(&Fake::default(), budget(20)).await.finished, []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_protected_or_broken_one_keeps_its_name() {
+    let w = World::new().await;
+    let docx = "application/octet-stream";
+    // With a password, office programs write the older container.
+    let locked = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 EncryptedPackage";
+    let (_, locked) = w.typed("Geheim.docx", locked, docx).await;
+    let (_, other) = w.typed("Text.docx", b"age-encryption.org/v1", docx).await;
+    let given = Fake::default();
+    w.run(&given, budget(20)).await;
+    assert_eq!(w.stored(&locked).await.unwrap().0, "protected");
+    assert_eq!(w.stored(&other).await.unwrap().0, "not-pdf");
+    assert_eq!(given.calls.load(Ordering::SeqCst), 0, "no reader saw them");
+
+    let (_, broken) = w.letter("Kaputt.docx", "PASSWORD").await;
+    let (_, empty) = w.letter("Leer.docx", " ").await;
+    let (_, fine) = w.letter("Fein.docx", "Hecke").await;
+    let report = w.run(&Fake::default(), budget(20)).await;
+    assert_eq!(report.finished.len(), 3);
+    // The reader does not say why a file has no text.
+    assert_eq!(w.stored(&broken).await.unwrap().0, "failed");
+    assert_eq!(w.stored(&empty).await.unwrap().0, "no-text");
+    assert_eq!(w.stored(&fine).await.unwrap().0, "text");
+    assert_eq!(w.jobs.of_kind("files.index").len(), 1);
+    assert_eq!(w.run(&Fake::default(), budget(20)).await.finished, []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zip_bomb_stops_at_the_limit() {
+    let w = World::new().await;
+    let (_, fine) = w.letter("Fein.docx", "Hecke").await;
+    let (_, bomb) = w.letter("Bombe.docx", "HOSTILE").await;
+
+    let report = w.run(&Fake::default(), budget(20)).await;
+
+    assert_eq!(w.stored(&bomb).await.unwrap().0, "too-big");
+    assert_eq!(w.stored(&fine).await.unwrap().0, "text", "the run went on");
+    assert!(!report.paused);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_better_reader_reads_office_documents_again_and_no_pdf() {
+    let w = World::new().await;
+    let (_, letter) = w.letter("Vertrag.docx", "Zaunpfosten").await;
+    let (_, pdf) = w.pdf("Rechnung.pdf", "Hecke").await;
+    w.run(&Fake::default(), budget(20)).await;
+    let calls = async |next: Budget| {
+        let fake = Fake::default();
+        w.run(&fake, next).await;
+        fake.calls.load(Ordering::SeqCst)
+    };
+    let version = async |hash: &[u8]| {
+        let mut tx = begin(w.db.db(), w.home).await;
+        let stored = content_text::text(&mut tx, hash).await.unwrap().unwrap();
+        stored.extractor_version
+    };
+
+    let office = Budget {
+        office: content_text::OFFICE_VERSION + 1,
+        ..budget(20)
+    };
+    assert_eq!(calls(office).await, 1);
+    assert_eq!(version(&letter).await, content_text::OFFICE_VERSION + 1);
+    assert_eq!(version(&pdf).await, content_text::EXTRACTOR_VERSION);
+    assert_eq!(calls(office).await, 0);
+
+    let both = Budget {
+        version: content_text::EXTRACTOR_VERSION + 1,
+        ..office
+    };
+    assert_eq!(calls(both).await, 1);
+    assert_eq!(version(&letter).await, content_text::OFFICE_VERSION + 1);
+    assert_eq!(version(&pdf).await, content_text::EXTRACTOR_VERSION + 1);
+}
+
+/// Anyone who can view a PDF can store a copy of it under another name, and both share a row.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_named_as_a_letter_takes_no_words_from_a_pdf() {
+    let w = World::new().await;
+    let (_, pdf) = w.pdf("Rechnung.pdf", "Zaunpfosten").await;
+    w.copy("Rechnung.docx", &pdf, "application/octet-stream")
+        .await;
+
+    w.run(&Fake::default(), budget(20)).await;
+
+    assert_eq!(w.stored(&pdf).await.unwrap().1, "Zaunpfosten");
+    assert_eq!(w.run(&Fake::default(), budget(20)).await.finished, []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_letter_first_stored_as_a_pdf_is_read_under_its_right_name() {
+    let w = World::new().await;
+    let (_, hash) = w.file("Brief.pdf", b"PK\x03\x04Zaunpfosten").await;
+    w.run(&Fake::default(), budget(20)).await;
+    assert_eq!(w.stored(&hash).await.unwrap().0, "not-pdf");
+
+    w.copy("Brief.docx", &hash, "application/octet-stream")
+        .await;
+    w.run(&Fake::default(), budget(20)).await;
+
+    assert_eq!(w.stored(&hash).await.unwrap().1, "Zaunpfosten");
+    assert_eq!(w.run(&Fake::default(), budget(20)).await.finished, []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_reader_leaves_its_files_and_reads_the_others() {
+    for (without, read) in [(Kind::Pdf, "Vertrag.docx"), (Kind::Office, "Rechnung.pdf")] {
+        let w = World::new().await;
+        let files = [
+            ("Vertrag.docx", w.letter("Vertrag.docx", "Zaun").await.1),
+            ("Rechnung.pdf", w.pdf("Rechnung.pdf", "Hecke").await.1),
+        ];
+        let fake = Fake {
+            without: Some(without),
+            ..Fake::default()
+        };
+        assert_eq!(w.run(&fake, budget(20)).await.finished, [Status::Text]);
+        for (name, hash) in files {
+            assert_eq!(w.stored(&hash).await.is_some(), name == read, "{name}");
+        }
+    }
 }
 
 // The tests below run the real `pdftotext` through the real sandbox launcher, so they need a

@@ -5502,6 +5502,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "stube-document-text"
+version = "0.1.0"
+dependencies = [
+ "quick-xml 0.43.0",
+ "serde",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
 name = "stube-files"
 version = "0.1.0"
 dependencies = [

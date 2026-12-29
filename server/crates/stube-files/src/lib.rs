@@ -8,6 +8,7 @@ pub mod config;
 pub mod content_text;
 pub mod copy;
 pub mod dav;
+mod document_text;
 pub mod download;
 pub mod events;
 pub mod folders;
@@ -178,6 +179,8 @@ pub struct Files {
     pdf_counts: pdf_text::Counts,
     /// The scans read, by status, for `stube_files_scan_text_total`.
     scan_counts: scan_job::Counts,
+    /// Lets one office document be read at a time.
+    document_gate: document_text::Gate,
 }
 
 impl Module for Files {
@@ -223,12 +226,7 @@ impl Module for Files {
         for route in thumbnail::routes() {
             contributions.add(path_ids::describe(route));
         }
-        for route in archive::routes() {
-            contributions.add(path_ids::describe(route));
-        }
-        for route in link_download::routes() {
-            contributions.add(path_ids::describe(route));
-        }
+        add_other_forms(contributions, &self.document_gate);
         for route in mounts::routes() {
             contributions.add(path_ids::describe(route));
         }
@@ -338,6 +336,9 @@ impl Module for Files {
                 .get()
                 .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
             match action {
+                "read_text" => {
+                    document_text::call(module, &self.document_gate, ctx.principal(), &args).await
+                }
                 "stop_sync_pairing" => sync_pairings::stop::call(module, ctx, args).await,
                 "sync_pairings" => sync_pairings::call(module, ctx.principal(), args).await,
                 "sync_report" => sync_report::call(module, ctx.principal(), args).await,
@@ -396,6 +397,19 @@ fn add_sync_report(contributions: &mut Contributions) -> Result<(), ModuleError>
     contributions.add(sync_pairings::tool().map_err(|error| ModuleError(error.to_string()))?);
     contributions.add(sync_report::tool().map_err(|error| ModuleError(error.to_string()))?);
     Ok(())
+}
+
+/// The routes that give a file or folder in another form: its text, an archive, a guest's form post.
+fn add_other_forms(contributions: &mut Contributions, gate: &document_text::Gate) {
+    for route in document_text::routes(gate) {
+        contributions.add(path_ids::describe(route));
+    }
+    for route in archive::routes() {
+        contributions.add(path_ids::describe(route));
+    }
+    for route in link_download::routes() {
+        contributions.add(path_ids::describe(route));
+    }
 }
 
 /// The app that opens notebooks. Its window is in the bundle of Files.
