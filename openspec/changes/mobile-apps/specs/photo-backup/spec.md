@@ -705,6 +705,30 @@ Saving a new choice, or turning backup off, SHALL apply to work under way: a run
 - **WHEN** an iPhone holds chunks of items that are now outside the choice, or backup is turned off
 - **THEN** those transfers are cancelled and their chunk files removed, and the next launch does not record or send them
 
+### Requirement: One item never holds up the backup or waits without a reason
+
+An item whose original the phone does not hand out SHALL be skipped, SHALL be named on the Backup screen with the reason and what to do, and SHALL be tried again by the next run. A read that reports nothing for 2 minutes, or 15 for a video, SHALL be given up in this way, for the person's own library as for shared albums. The other items SHALL be backed up and put into their albums in the same run.
+
+#### Scenario: A video iCloud does not deliver
+
+- **WHEN** reading one video of the person's own library never ends
+- **THEN** the run gives it up, backs up everything else, fills the albums, and the row says that it could not be read from this iPhone or iCloud, to open it once in Photos and to press "Back up now"
+
+#### Scenario: The phone lists an item and says nothing more about it
+
+- **WHEN** a listed item has no name or no resource when its turn comes
+- **THEN** it waits with that same reason, and the run does not end as if everything were backed up
+
+#### Scenario: An item gone before it was sent
+
+- **WHEN** a waiting item that was never sent is no longer in the library, the app has full access and the whole listing was read
+- **THEN** the next run removes it from what waits, and one that appears again is backed up as new
+
+#### Scenario: The library was not read as a whole
+
+- **WHEN** access is limited, a shared album could not be listed, videos are left out and the item is a video, the item is from before the start day, or a continued backup is not finished yet
+- **THEN** the item keeps waiting
+
 ### Requirement: Backup settings can be changed and backup turned off
 
 The Backup screen SHALL let the person change the album choice, the network rule, the charger rule and whether videos are included on a set-up phone, and the backup settings SHALL let them turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again, which SHALL bring automatic backup back if it was on before. Neither SHALL delete anything on the server or on the phone.

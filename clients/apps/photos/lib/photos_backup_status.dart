@@ -162,7 +162,8 @@ enum PhotosBackupHold {
   /// One item's bytes were not handed out.
   unreadableOriginal(
     'unreadable-original',
-    'Could not be read from this {device} or iCloud',
+    'Could not be read from this {device} or iCloud. Open it once in Photos, '
+        'then press “Back up now”.',
     needsPerson: true,
   ),
 
@@ -286,7 +287,13 @@ enum PhotosBackupHold {
     // Android has no iCloud, and calls its saving mode by another name.
     return this == batterySaver
         ? 'Paused: Battery Saver is on'
-        : named.replaceFirst(' or iCloud', '');
+        : named
+              .replaceFirst(' or iCloud', '')
+              // On Android "Photos" could be read as ours.
+              .replaceFirst(
+                'Open it once in Photos',
+                'Check that it opens on your ${deviceWord(platform)}',
+              );
   }
 
   /// Whether nothing changes until the person does something. A hold that passes by itself

@@ -3977,7 +3977,9 @@ void main() {
         // The read of what stands against an item: the statuses, and in no order.
         gate.failSelect = (sql) {
           final it =
-              sql.contains('"status" IN (?, ?)') && !sql.contains('ORDER BY');
+              sql.contains('"status" IN (?, ?)') &&
+              !sql.contains('ORDER BY') &&
+              !sql.contains('"upload_url" IS NULL');
           if (it) failed++;
           return it;
         };

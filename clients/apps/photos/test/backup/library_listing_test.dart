@@ -333,25 +333,22 @@ void main() {
       },
     );
 
-    test(
-      'an_asset_with_no_name_any_more_is_skipped_and_stays_pending',
-      () async {
-        final source = _LazySource([_photo(1)]);
-        await scanLibrary(source, ledger, 'dev-1');
-        source.library.clear();
-        final both = _ForgottenAfterListing(source);
-        final handed = <StagedBackupItem>[];
+    test('an_asset_with_no_name_any_more_waits_for_its_original', () async {
+      final source = _LazySource([_photo(1)]);
+      await scanLibrary(source, ledger, 'dev-1');
+      source.library.clear();
+      final both = _ForgottenAfterListing(source);
+      final handed = <StagedBackupItem>[];
 
-        final outcome = await stage(both, handed);
+      final outcome = await stage(both, handed);
 
-        expect((outcome as StageFinished).counts.skippedStale, 1);
-        expect(handed, isEmpty);
-        final row = await ledger.asset(
-          AssetKey(deviceId: 'dev-1', localId: 'p1', resource: 'photo'),
-        );
-        expect(row!.status, 'pending', reason: 'nothing was started on it');
-      },
-    );
+      expect((outcome as StageFinished).counts.waitingForOriginal, 1);
+      expect(handed, isEmpty);
+      final row = await ledger.asset(
+        AssetKey(deviceId: 'dev-1', localId: 'p1', resource: 'photo'),
+      );
+      expect(row!.lastProblem, 'original-unavailable');
+    });
   });
 }
 

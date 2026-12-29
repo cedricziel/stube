@@ -531,6 +531,34 @@ final class BackupLedger {
     }
   });
 
+  /// Forgets the resources of [deviceId] that were never sent and are [gone] from the phone:
+  /// they would wait forever. Nothing is lost, because a scan that finds one again adds it
+  /// again. One with a Files link, an upload or a [holdShared] wait stays.
+  Future<void> dropUnlisted(
+    String deviceId, {
+    required bool Function(AssetRow row) gone,
+  }) => _tx(() async {
+    final waiting =
+        await (_db.select(_db.assets)..where(
+              (a) =>
+                  a.deviceId.equals(deviceId) &
+                  a.status.isIn(const ['pending', 'hashing']) &
+                  a.fileId.isNull() &
+                  a.uploadUrl.isNull(),
+            ))
+            .get();
+    for (final row in waiting) {
+      if (row.lastProblem == sharedUnreadable || !gone(row)) continue;
+      await (_db.delete(_db.assets)..where(
+            (a) =>
+                a.deviceId.equals(deviceId) &
+                a.localId.equals(row.localId) &
+                a.resource.equals(row.resource),
+          ))
+          .go();
+    }
+  });
+
   /// Whether [deviceId] has a resource waiting as [holdShared] left it.
   Future<bool> hasSharedWaiting(String deviceId) => _read(() async {
     final query = _db.select(_db.assets)

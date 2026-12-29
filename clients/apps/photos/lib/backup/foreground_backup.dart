@@ -602,7 +602,12 @@ final class ForegroundBackup {
         if (reportable && !stopped() && isCurrent()) {
           await _report(origin, ledger, deviceId, stopped);
         }
-        if (ended.stopReason != null || stopped()) return;
+        // One item that cannot be read does not keep the others out of their albums.
+        final read = switch (ended.stopReason) {
+          null || 'waiting-for-original' || 'waiting-for-location' => true,
+          _ => false,
+        };
+        if (!read || stopped()) return;
         bool over() => stopped() || !isCurrent();
         try {
           final uploaded = await ledger.uploadedHashes(deviceId);
