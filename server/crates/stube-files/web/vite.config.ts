@@ -4,16 +4,16 @@ import { defineConfig, type Plugin } from "vite";
 import { stube } from "@stube/vite-plugin";
 
 /**
- * The server caps a bundle at 8 MiB. The inlined OCR program ships uncompressed and its language data
- * loosely compressed, so both are compressed here, without loss.
+ * The server caps a bundle at 16 MiB. Inlined programs, fonts and character maps ship uncompressed and
+ * the OCR language data loosely compressed, so all are compressed here, without loss.
  */
-function compressOcr(): Plugin {
+function compressInlined(): Plugin {
   return {
-    name: "files-compress-ocr",
+    name: "files-compress-inlined",
     enforce: "pre",
     load(id) {
       const [path = "", query] = id.split("?");
-      if (!/\.(?:traineddata\.gz|wasm)$/.test(path) || !query?.includes("inline")) return null;
+      if (!/\.(?:traineddata\.gz|wasm|pfb|bcmap)$/.test(path) || !query?.includes("inline")) return null;
       const file = readFileSync(path);
       const data = gzipSync(path.endsWith(".gz") ? gunzipSync(file) : file, { level: 9 });
       return `export default "data:application/gzip;base64,${data.toString("base64")}"`;
@@ -37,12 +37,54 @@ function entitiesWithoutPage(): Plugin {
   };
 }
 
+/**
+ * PDF.js without what Files never runs: XFA forms, page editing and the global object. It also turns
+ * a function written in a PDF into a WebAssembly program where it can; its other reader is taken.
+ * A version of PDF.js that reads differently here stops the build.
+ */
+function smallerPdf(): Plugin {
+  const changes: Record<string, readonly (readonly [string | RegExp, string])[]> = {
+    "pdf.mjs": [[/^globalThis\.pdfjsLib = \{[^}]*\};$/m, ""]],
+    "pdf.worker.mjs": [
+      ["data ? new XFAFactory(data) : null", "null"],
+      ['XFAFactory.getRichTextAsHtml(dict.get("RC"))', "null"],
+      ['XFAFactory.getRichTextAsHtml(parentItem.get("RC"))', "null"],
+      ["if (factory.useWasm) {", "if (false) {"],
+      ["new PDFEditor()", "null"],
+    ],
+  };
+  return {
+    name: "files-smaller-pdf",
+    transform(code, id) {
+      const file = /\/pdfjs-dist\/legacy\/build\/([\w.]+)$/.exec(id)?.[1];
+      if (!file) return null;
+      for (const [from, to] of changes[file] ?? []) {
+        if (code.split(from).length !== 2) this.error(`PDF.js changed: ${String(from)}`);
+        code = code.replace(from, to);
+      }
+      return { code, map: null };
+    },
+    // The build drops the header of PDF.js, and its decoders, fonts and maps come as data.
+    generateBundle(_, bundle) {
+      const view = Object.values(bundle).find((file) => file.type === "chunk" && file.name === "PdfView");
+      if (view?.type !== "chunk") return;
+      const at = new URL("node_modules/pdfjs-dist/", import.meta.url);
+      const texts = ["LICENSE", "wasm/LICENSE_JBIG2", "wasm/LICENSE_OPENJPEG", "standard_fonts/LICENSE_FOXIT", "cmaps/LICENSE"].map(
+        (path) => `${path}\n${readFileSync(new URL(path, at), "utf8").replaceAll("*/", "* /")}`,
+      );
+      view.code = `/*! PDF.js (pdfjs-dist), changed by Stube.\n${texts.join("\n\n")}*/\n${view.code}`;
+    },
+  };
+}
+
 export default defineConfig({
-  worker: { plugins: () => [compressOcr(), entitiesWithoutPage()] },
+  worker: { plugins: () => [compressInlined(), entitiesWithoutPage(), smallerPdf()] },
   // The server counts all emitted files, including lazy ZIP chunks and the OCR worker.
   // Annotations such as `@__PURE__` only serve a later bundler; licence comments stay.
   build: { rolldownOptions: { output: { minify: true, comments: { annotation: false } } } },
   plugins: [
+    compressInlined(),
+    smallerPdf(),
     stube({
       id: "files",
       contract: "^1.3",
