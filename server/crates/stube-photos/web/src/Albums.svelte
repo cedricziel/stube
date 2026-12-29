@@ -22,6 +22,7 @@
     type AlbumRoute,
     type AlbumSummary,
   } from "./albums.ts";
+  import type { AlbumStep, AskAlbum } from "./album-actions.ts";
   import NewCount from "./NewCount.svelte";
   import AlbumGrid from "./AlbumGrid.svelte";
   import { offersDownload } from "./save-original.ts";
@@ -39,6 +40,9 @@
     openFile,
     onannounce,
     onchange,
+    onmenu,
+    step = null,
+    onstepped,
     phones,
     phonesFirst = false,
   }: {
@@ -56,6 +60,10 @@
     onannounce: (message: string) => void;
     /** Something that the lists show may have changed. */
     onchange?: () => void;
+    onmenu?: AskAlbum;
+    /** What the open album does as soon as it is there. */
+    step?: AlbumStep | null;
+    onstepped?: () => void;
     /** The way to the phone backups, where the window has no sidebar to hold it. */
     phones?: Snippet | undefined;
     /** Puts `phones` above the covers instead of after them. */
@@ -609,6 +617,8 @@
           }}
           {openFile}
           {onannounce}
+          {step}
+          {onstepped}
           onedited={(album: AlbumDetail, sentAt: number) => {
             edited(album, sentAt);
             onchange?.();
@@ -706,6 +716,7 @@
         refreshShared();
       }}
       marker={sharedMarker}
+      {onmenu}
       onopen={(id: string) => {
         onnavigate(albumPath(id));
       }}
@@ -727,6 +738,7 @@
     <AlbumGrid
       {api}
       {items}
+      {onmenu}
       onopen={(id: string) => {
         onnavigate(albumPath(id));
       }}
