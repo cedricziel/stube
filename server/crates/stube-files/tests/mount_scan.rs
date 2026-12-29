@@ -833,6 +833,7 @@ async fn an_expired_lease_allows_a_new_attempt() {
 async fn rescan_of_an_unavailable_mount_is_conflict() {
     let world = World::new().await;
     world.set_state(world.mount, "unavailable").await;
+    std::fs::remove_dir_all(world.host("")).unwrap();
     let before = world.jobs.of_kind(SCAN_JOB).len();
 
     let (status, body) = call(
@@ -899,6 +900,34 @@ async fn rescan_of_an_unknown_mount_is_not_found() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_full_scan_that_failed_is_reported() {
+    let world = World::new().await;
+    world.write("a.txt", b"a");
+    world.scan().await;
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    sqlx::query(
+        "UPDATE m_files.mounts SET last_scan = '{\"generation\": 2, \"partial\": true}' \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(world.mount)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let shown =
+        stube_files::mounts::show(&world.ctx, &world.owner, &World::mount_gid(world.mount))
+            .await
+            .unwrap();
+
+    assert_eq!(
+        shown.problem,
+        Some(stube_files::mounts::MountProblem::ScanFailed)
+    );
+    assert_eq!(shown.last_scan, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn attach_to_a_missing_root_does_not_queue_a_scan() {
     let world = World::new().await;
     let before = world.jobs.of_kind(SCAN_JOB).len();
@@ -921,6 +950,7 @@ async fn attach_to_a_missing_root_does_not_queue_a_scan() {
 
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["state"], "unavailable", "{body}");
+    assert_eq!(body["problem"], "missing", "{body}");
     assert_eq!(
         world.jobs.of_kind(SCAN_JOB).len(),
         before,

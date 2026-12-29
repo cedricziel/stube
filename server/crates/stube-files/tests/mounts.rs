@@ -247,6 +247,79 @@ async fn member_cannot_attach() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn member_cannot_see_mounts() {
+    let world = World::new(&["*"]).await;
+    let id = world.attach().await["id"].as_str().unwrap().to_owned();
+
+    for path in ["mounts", "mounts/available", &format!("mounts/{id}")] {
+        let (status, body) = call(
+            world.app(world.member.clone()),
+            Method::GET,
+            &format!("/api/files/v1/{path}"),
+            TOKEN,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+        assert_eq!(problem_type(&body), "urn:stube:problem:forbidden");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_admin_of_another_household_does_not_learn_that_a_mount_exists() {
+    let db = migrated().await;
+    let home = household(db.db(), "Home").await;
+    let owner = member(db.db(), home, "owner").await;
+    let next_door = household(db.db(), "Next door").await;
+    let neighbour = member(db.db(), next_door, "owner").await;
+    let dir = tempfile::tempdir().unwrap();
+    let section = json!({"external_mounts": {"media": {
+        "path": dir.path().canonicalize().unwrap(),
+        "read_only": true,
+        "households": [home.uuid()],
+    }}});
+    let ctx = context_with_section(db.db(), Arc::new(FakeBlobs::default()), section);
+    let (_, root) = common::home(&ctx, &owner).await;
+    let attached = stube_files::mounts::attach(
+        &ctx,
+        &owner,
+        stube_files::mounts::AttachRequest {
+            config_id: "media".to_owned(),
+            parent: folder_gid(root),
+            name: "Media".to_owned(),
+        },
+    )
+    .await
+    .unwrap();
+
+    for path in ["mounts", "mounts/available"] {
+        let (status, body) = call(
+            app(&db, ctx.clone(), neighbour.clone(), TOKEN),
+            Method::GET,
+            &format!("/api/files/v1/{path}"),
+            TOKEN,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["items"], json!([]), "{path}");
+    }
+    let (status, body) = call(
+        app(&db, ctx.clone(), neighbour, TOKEN),
+        Method::GET,
+        &format!("/api/files/v1/mounts/{}", attached.id),
+        TOKEN,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    stube_files::watch::disarm(home);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn second_attach_is_already_attached() {
     let world = World::new(&["*"]).await;
     world.attach().await;

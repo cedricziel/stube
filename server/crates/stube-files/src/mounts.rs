@@ -45,7 +45,7 @@ use crate::tree::{Chain, Kind, OnConflict, Resolved, global_id, resolve_name};
 const MODULE: &str = crate::MODULE_ID;
 
 /// A configured mount the household may attach.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, stube_sdk::openapi::ToSchema)]
 pub struct AvailableMount {
     /// The configuration key, never the host path.
     pub config_id: String,
@@ -56,14 +56,33 @@ pub struct AvailableMount {
 }
 
 /// The body of the mount listings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, stube_sdk::openapi::ToSchema)]
 pub struct Mounts<T> {
     /// The items.
     pub items: Vec<T>,
 }
 
+/// Why an attachment is `unavailable`, or its last scan incomplete, as far as the server
+/// can tell; clients say what a person can do about each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, stube_sdk::openapi::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MountProblem {
+    /// The server admin no longer offers the mount to this household.
+    NotAllowed,
+    /// There is no directory at the configured place.
+    Missing,
+    /// The directory cannot be read, or does not answer.
+    Unreadable,
+    /// The directory is empty although entries were found in it before.
+    Empty,
+    /// Another directory is in the place of the attached one.
+    Replaced,
+    /// The last full scan did not finish.
+    ScanFailed,
+}
+
 /// An attachment as household admins see it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, stube_sdk::openapi::ToSchema)]
 pub struct MountItem {
     /// `stube:files:mount:<uuid>`.
     pub id: String,
@@ -79,10 +98,16 @@ pub struct MountItem {
     pub root_changed: bool,
     /// When the mount was last scanned fully.
     pub last_scan_at: Option<String>,
+    /// What keeps the mount from working; null while nothing does.
+    pub problem: Option<MountProblem>,
+    /// The files and folders found in it so far.
+    pub entries: i64,
+    /// What the last full scan did; null before the first and while one runs.
+    pub last_scan: Option<crate::scan::Report>,
 }
 
 /// The body of `POST /mounts`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, stube_sdk::openapi::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AttachRequest {
     /// The configuration key of the mount.
@@ -218,6 +243,24 @@ pub async fn available(
             attached: attached.iter().any(|id| id == config_id),
         })
         .collect())
+}
+
+/// The configured mount `config_id`, if there is one that `household` may use.
+pub(crate) async fn allowed_spec(
+    ctx: &ModuleCtx,
+    household: HouseholdId,
+    config_id: &str,
+) -> Result<Option<crate::config::MountConfig>, Problem> {
+    let admin = admin_households(ctx).await?;
+    Ok(config(ctx)?
+        .external_mounts
+        .remove(config_id)
+        .filter(|mount| {
+            allows(
+                household,
+                &effective_households(mount, admin.get(config_id)),
+            )
+        }))
 }
 
 /// Whether the households `households` names admit `household`: `["*"]`, or its UUID.
@@ -587,65 +630,107 @@ pub async fn recover_attachments(ctx: &ModuleCtx, scope: &TxScope) -> Result<usi
         let Some(spec) = config.external_mounts.get(&config_id) else {
             continue;
         };
-        let Some((dev, ino)) = root_identity(spec) else {
-            continue;
-        };
-        // A file where the root belongs is not a returning dataset, and neither is a
-        // directory the process cannot read.
-        let Ok(metadata) = std::fs::metadata(&spec.path) else {
-            continue;
-        };
-        if !metadata.is_dir() || std::fs::read_dir(&spec.path).is_err() {
-            continue;
+        let stored = root_dev.zip(root_ino);
+        if revive(ctx, &mut tx, id, spec, stored).await?.is_some() {
+            changed += 1;
         }
-        let current = (
-            i64::try_from(dev).unwrap_or(i64::MAX),
-            i64::try_from(ino).unwrap_or(i64::MAX),
-        );
-        // A root that was absent at attach recorded no identity; adopt it. A recorded
-        // identity must match, or only an admin may accept the new one.
-        if let (Some(root_dev), Some(root_ino)) = (root_dev, root_ino)
-            && (root_dev, root_ino) != current
-        {
-            continue;
-        }
-        // An empty root with rows is still the lost dataset; only a root that can be
-        // scanned comes back.
-        let empty =
-            std::fs::read_dir(&spec.path).map_or(true, |mut entries| entries.next().is_none());
-        let rows: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM m_files.nodes \
-             WHERE household_id = core.current_household() AND mount_id = $1 \
-               AND origin = 'external' AND ext_path <> ''",
-        )
-        .bind(id)
-        .fetch_one(tx.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?;
-        if empty && rows > 0 {
-            continue;
-        }
-        let updated = sqlx::query(
-            "UPDATE m_files.mounts SET state = 'ready', unavailable_since = NULL, \
-               root_dev = $2, root_ino = $3, scan_lease_until = NULL, \
-               scan_generation = scan_generation + 1 \
-             WHERE household_id = core.current_household() AND id = $1 \
-               AND state = 'unavailable'",
-        )
-        .bind(id)
-        .bind(current.0)
-        .bind(current.1)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?;
-        if updated.rows_affected() == 0 {
-            continue;
-        }
-        crate::scan::enqueue_scan(ctx, &mut tx, id).await?;
-        changed += 1;
     }
     tx.commit().await?;
     Ok(changed)
+}
+
+/// Makes the `unavailable` attachment `id` ready again and queues a full scan, when its
+/// root is back: readable, with the identity in `stored` (a root absent at attach has none
+/// and is adopted), and not empty where entries were known. `None` leaves it as it is; an
+/// admin decides about another root (D14).
+///
+/// # Errors
+///
+/// `internal` when the database or the jobs service fails.
+pub(crate) async fn revive(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    id: Uuid,
+    spec: &crate::config::MountConfig,
+    stored: Option<(i64, i64)>,
+) -> Result<Option<stube_sdk::jobs::JobId>, Problem> {
+    let Ok(root) = read_root(&spec.path).await else {
+        return Ok(None);
+    };
+    if stored.is_some_and(|stored| stored != root.identity) {
+        return Ok(None);
+    }
+    let known: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND mount_id = $1 \
+           AND origin = 'external' AND ext_path <> '')",
+    )
+    .bind(id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    if root.empty && known {
+        return Ok(None);
+    }
+    let updated = sqlx::query(
+        "UPDATE m_files.mounts SET state = 'ready', unavailable_since = NULL, \
+           root_dev = $2, root_ino = $3, scan_lease_until = NULL, \
+           scan_generation = scan_generation + 1 \
+         WHERE household_id = core.current_household() AND id = $1 \
+           AND state = 'unavailable'",
+    )
+    .bind(id)
+    .bind(root.identity.0)
+    .bind(root.identity.1)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    if updated.rows_affected() == 0 {
+        return Ok(None);
+    }
+    crate::scan::enqueue_scan(ctx, tx, id).await.map(Some)
+}
+
+/// What is at a mount's configured path now.
+struct Root {
+    /// Its `(device, inode)`, as the mount row stores them.
+    identity: (i64, i64),
+    empty: bool,
+}
+
+/// How long a disk may take to answer before it counts as unreadable: a hung network disk
+/// must not hang the page that says so.
+const ROOT_PATIENCE: Duration = Duration::from_secs(2);
+
+/// Looks at the directory `path`, off the async threads.
+async fn read_root(path: &FsPath) -> Result<Root, MountProblem> {
+    let path = path.to_owned();
+    let look = tokio::task::spawn_blocking(move || {
+        let metadata = std::fs::metadata(&path).map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => MountProblem::Missing,
+            _ => MountProblem::Unreadable,
+        })?;
+        if !metadata.is_dir() {
+            return Err(MountProblem::Missing);
+        }
+        let mut entries = std::fs::read_dir(&path).map_err(|_| MountProblem::Unreadable)?;
+        Ok(Root {
+            identity: stored_identity(identity_of(&metadata)),
+            empty: entries.next().is_none(),
+        })
+    });
+    match tokio::time::timeout(ROOT_PATIENCE, look).await {
+        Ok(Ok(root)) => root,
+        _ => Err(MountProblem::Unreadable),
+    }
+}
+
+/// `(device, inode)` as the mount row stores them.
+fn stored_identity((dev, ino): (u64, u64)) -> (i64, i64) {
+    (
+        i64::try_from(dev).unwrap_or(i64::MAX),
+        i64::try_from(ino).unwrap_or(i64::MAX),
+    )
 }
 
 /// The configuration keys the household attached.
@@ -692,17 +777,8 @@ pub async fn attach(
 ) -> Result<MountItem, Problem> {
     let household = managed_household(ctx, principal).await?;
     let config_id = request.config_id.trim().to_owned();
-    let admin = admin_households(ctx).await?;
-    let mount = config(ctx)?
-        .external_mounts
-        .get(&config_id)
-        .filter(|mount| {
-            allows(
-                household,
-                &effective_households(mount, admin.get(&config_id)),
-            )
-        })
-        .cloned()
+    let mount = allowed_spec(ctx, household, &config_id)
+        .await?
         .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     let parent = crate::nodes::node_id(&request.parent)?;
     let name = Name::parse(&request.name, "/name")?;
@@ -786,6 +862,9 @@ async fn attach_in(
         held_removals: None,
         root_changed: false,
         last_scan_at: None,
+        problem: (state == "unavailable").then_some(MountProblem::Missing),
+        entries: 0,
+        last_scan: None,
     })
 }
 
@@ -814,16 +893,22 @@ async fn attached(
 
 /// The root's `(device, inode)` as the configured path reports it, if it exists.
 fn root_identity(mount: &crate::config::MountConfig) -> Option<(u64, u64)> {
-    let metadata = std::fs::metadata(&mount.path).ok()?;
+    std::fs::metadata(&mount.path)
+        .ok()
+        .map(|metadata| identity_of(&metadata))
+}
+
+/// The `(device, inode)` of `metadata`.
+fn identity_of(metadata: &std::fs::Metadata) -> (u64, u64) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
-        Some((metadata.dev(), metadata.ino()))
+        (metadata.dev(), metadata.ino())
     }
     #[cfg(not(unix))]
     {
         let _ = metadata;
-        Some((0, 0))
+        (0, 0)
     }
 }
 
@@ -1173,12 +1258,7 @@ pub(crate) async fn root_identity_of(
     let Some(spec) = config.external_mounts.get(&config_id) else {
         return Ok(None);
     };
-    Ok(root_identity(spec).map(|(dev, ino)| {
-        (
-            i64::try_from(dev).unwrap_or(i64::MAX),
-            i64::try_from(ino).unwrap_or(i64::MAX),
-        )
-    }))
+    Ok(root_identity(spec).map(stored_identity))
 }
 
 /// The mount folder's `parent` tuple and the mount's `folder` relation.
@@ -1240,23 +1320,49 @@ fn global_id_mount(id: Uuid) -> String {
 ///
 /// `forbidden` without `manage`, `household-required`, or `internal`.
 pub async fn list(ctx: &ModuleCtx, principal: &Principal) -> Result<Vec<MountItem>, Problem> {
-    let scope = TxScope::from_principal(principal)?;
     managed_household(ctx, principal).await?;
+    items(ctx, principal, None).await
+}
+
+/// The household's attachments, or only the one with the UUID `only`.
+async fn items(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    only: Option<Uuid>,
+) -> Result<Vec<MountItem>, Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let admin = admin_households(ctx).await?;
     let mut tx = ctx.begin(&scope).await?;
     let rows: Vec<MountRow> = sqlx::query_as(
         "SELECT id, config_id, folder_id, state, held_removals, last_scan_at, \
-                root_dev, root_ino \
-           FROM m_files.mounts WHERE household_id = core.current_household() \
+                root_dev, root_ino, last_scan::text, \
+                (SELECT count(*) FROM m_files.nodes n \
+                  WHERE n.household_id = m.household_id AND n.mount_id = m.id \
+                    AND n.origin = 'external' AND n.ext_path <> '') \
+           FROM m_files.mounts m WHERE household_id = core.current_household() \
+            AND ($1::uuid IS NULL OR id = $1) \
           ORDER BY created_at, id",
     )
+    .bind(only)
     .fetch_all(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
     tx.rollback().await?;
-    Ok(rows.into_iter().map(|row| mount_item(ctx, row)).collect())
+    let config = config(ctx)?;
+    let mut items = Vec::with_capacity(rows.len());
+    for row in rows {
+        let spec = config.external_mounts.get(&row.1).filter(|spec| {
+            allows(
+                scope.household(),
+                &effective_households(spec, admin.get(&row.1)),
+            )
+        });
+        items.push(mount_item(spec, row).await);
+    }
+    Ok(items)
 }
 
-/// One attachment row.
+/// One attachment row, with its last scan as JSON text and how many entries it holds.
 type MountRow = (
     Uuid,
     String,
@@ -1266,31 +1372,50 @@ type MountRow = (
     Option<OffsetDateTime>,
     Option<i64>,
     Option<i64>,
+    Option<String>,
+    i64,
 );
 
-/// [`MountRow`] as the API shows it.
-fn mount_item(ctx: &ModuleCtx, row: MountRow) -> MountItem {
-    let (id, config_id, folder_id, state, held_removals, last_scan_at, root_dev, root_ino) = row;
-    // The banner offers the new disk when the attachment is unavailable and the root
-    // present now is not the one it was attached with.
-    let root_changed = state == "unavailable"
-        && root_dev.zip(root_ino).is_some_and(|stored| {
-            config(ctx)
-                .ok()
-                .and_then(|config| {
-                    config
-                        .external_mounts
-                        .get(&config_id)
-                        .and_then(root_identity)
-                })
-                .map(|(dev, ino)| {
-                    (
-                        i64::try_from(dev).unwrap_or(i64::MAX),
-                        i64::try_from(ino).unwrap_or(i64::MAX),
-                    )
-                })
-                .is_some_and(|now| stored != now)
-        });
+/// [`MountRow`] as the API shows it; `spec` is its configured mount while the household may
+/// use it.
+async fn mount_item(spec: Option<&crate::config::MountConfig>, row: MountRow) -> MountItem {
+    let (
+        id,
+        config_id,
+        folder_id,
+        state,
+        held_removals,
+        last_scan_at,
+        root_dev,
+        root_ino,
+        last_scan,
+        entries,
+    ) = row;
+    let scan: Option<Value> = last_scan.and_then(|text| serde_json::from_str(&text).ok());
+    let finished = scan
+        .as_ref()
+        .is_some_and(|scan| scan["partial"] == Value::Bool(false));
+    let mut root_changed = false;
+    let problem = match (state.as_str(), spec) {
+        ("unavailable", None) => Some(MountProblem::NotAllowed),
+        ("unavailable", Some(spec)) => match read_root(&spec.path).await {
+            Err(problem) => Some(problem),
+            Ok(root) => {
+                root_changed = root_dev
+                    .zip(root_ino)
+                    .is_some_and(|stored| stored != root.identity);
+                // An unmounted disk leaves an empty directory with another identity:
+                // "empty" is what a person can act on.
+                if root.empty && entries > 0 {
+                    Some(MountProblem::Empty)
+                } else {
+                    root_changed.then_some(MountProblem::Replaced)
+                }
+            }
+        },
+        ("ready", _) if scan.is_some() && !finished => Some(MountProblem::ScanFailed),
+        _ => None,
+    };
     MountItem {
         id: global_id_mount(id),
         config_id,
@@ -1302,6 +1427,11 @@ fn mount_item(ctx: &ModuleCtx, row: MountRow) -> MountItem {
             at.format(&time::format_description::well_known::Rfc3339)
                 .unwrap_or_default()
         }),
+        problem,
+        entries,
+        last_scan: scan
+            .filter(|_| finished)
+            .and_then(|scan| serde_json::from_value(scan).ok()),
     }
 }
 
@@ -1313,21 +1443,11 @@ fn mount_item(ctx: &ModuleCtx, row: MountRow) -> MountItem {
 pub async fn show(ctx: &ModuleCtx, principal: &Principal, id: &str) -> Result<MountItem, Problem> {
     let not_found = || Problem::core(CoreProblem::NotFound);
     let uuid = mount_uuid(id).ok_or_else(not_found)?;
-    let scope = TxScope::from_principal(principal)?;
     managed_household(ctx, principal).await?;
-    let mut tx = ctx.begin(&scope).await?;
-    let row: Option<MountRow> = sqlx::query_as(
-        "SELECT id, config_id, folder_id, state, held_removals, last_scan_at, \
-                root_dev, root_ino \
-           FROM m_files.mounts \
-          WHERE household_id = core.current_household() AND id = $1",
-    )
-    .bind(uuid)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|e| Problem::internal(&e))?;
-    tx.rollback().await?;
-    row.map(|row| mount_item(ctx, row)).ok_or_else(not_found)
+    items(ctx, principal, Some(uuid))
+        .await?
+        .pop()
+        .ok_or_else(not_found)
 }
 
 /// `POST /mounts`.
@@ -1410,6 +1530,41 @@ fn parse_households(body: &[u8]) -> Result<Vec<String>, Problem> {
     Ok(households)
 }
 
+/// The attach operation.
+fn attach_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    OperationBuilder::new()
+        .operation_id(Some("attachMount"))
+        .tag("files")
+        .request_body(Some(json_body("AttachMount")))
+        .response("201", described("The new attachment", "MountItem"))
+        .response(
+            "409",
+            crate::scan::problem_response(
+                "The household attached the mount already, or the name is taken",
+            ),
+        )
+        .build()
+}
+
+/// The schemas the attachment operations reference.
+fn mount_components() -> Components {
+    use stube_sdk::openapi::PartialSchema as _;
+
+    let mut components = Components::new();
+    for (name, schema) in [
+        ("AttachMount", AttachRequest::schema()),
+        ("AvailableMount", AvailableMount::schema()),
+        ("AvailableMounts", Mounts::<AvailableMount>::schema()),
+        ("AttachedMounts", Mounts::<MountItem>::schema()),
+        ("MountItem", MountItem::schema()),
+        ("MountProblem", MountProblem::schema()),
+        ("MountScan", crate::scan::Report::schema()),
+    ] {
+        components.schemas.insert(name.to_owned(), schema);
+    }
+    components
+}
+
 /// The detach operation.
 fn detach_operation() -> stube_sdk::openapi::openapi::path::Operation {
     OperationBuilder::new()
@@ -1458,10 +1613,11 @@ async fn admin_households_route(
 /// The mount routes of `/api/files/v1`.
 #[must_use]
 pub fn routes() -> Vec<RouteSpec> {
-    let op = |id: &str| {
+    let op = |id: &str, status: &str, description: &str, schema: &str| {
         OperationBuilder::new()
             .operation_id(Some(id))
             .tag("files")
+            .response(status, described(description, schema))
             .build()
     };
     vec![
@@ -1470,23 +1626,43 @@ pub fn routes() -> Vec<RouteSpec> {
             Method::GET,
             "/mounts/available",
             get(available_route),
-            op("listAvailableMounts"),
-        ),
+            op(
+                "listAvailableMounts",
+                "200",
+                "The mounts this household may attach",
+                "AvailableMounts",
+            ),
+        )
+        .with_components(mount_components()),
         RouteSpec::new(
             1,
             Method::POST,
             "/mounts",
             post(attach_route),
-            op("attachMount"),
-        ),
-        RouteSpec::new(1, Method::GET, "/mounts", get(list_route), op("listMounts")),
+            attach_operation(),
+        )
+        .with_components(mount_components()),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/mounts",
+            get(list_route),
+            op(
+                "listMounts",
+                "200",
+                "The household's attachments",
+                "AttachedMounts",
+            ),
+        )
+        .with_components(mount_components()),
         RouteSpec::new(
             1,
             Method::GET,
             "/mounts/{id}",
             get(get_route),
-            op("getMount"),
-        ),
+            op("getMount", "200", "The attachment", "MountItem"),
+        )
+        .with_components(mount_components()),
         RouteSpec::new(
             1,
             Method::DELETE,
@@ -1537,7 +1713,7 @@ fn admin_set_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .operation_id(Some("setAdminMountHouseholds"))
         .tag("admin")
         .parameter(mount_parameter())
-        .request_body(Some(households_body()))
+        .request_body(Some(json_body("HouseholdList")))
         .response(
             "200",
             described("The mount with its new admin-set households", "AdminMount"),
@@ -1556,13 +1732,13 @@ fn mount_parameter() -> Parameter {
     parameter
 }
 
-/// The documented `{"households": […]}` request body.
-fn households_body() -> RequestBody {
+/// A required JSON request body with the schema `name`.
+fn json_body(name: &str) -> RequestBody {
     let mut body = RequestBody::new();
     body.required = Some(Required::True);
     body.content.insert(
         "application/json".to_owned(),
-        Content::new(Some(Ref::from_schema_name("HouseholdList"))).into(),
+        Content::new(Some(Ref::from_schema_name(name))).into(),
     );
     body
 }
