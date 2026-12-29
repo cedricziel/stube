@@ -42,7 +42,11 @@ export interface FileNode {
    * stops at 1000, which means 1000 or more.
    */
   readonly child_count?: { readonly shown: number; readonly hidden?: number };
+  /** Whether the words on a scan were read; a listing says it, and only for a scan. */
+  readonly scan_text?: ScanReading;
 }
+
+export type ScanReading = "waiting" | "read" | "partial" | "no-words" | "failed" | "off";
 
 export interface Page<T> extends Paged<T> {
   /** The space's change state when the page was read. */
