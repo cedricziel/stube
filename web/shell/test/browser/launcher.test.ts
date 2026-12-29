@@ -177,6 +177,28 @@ describe("launcher results", () => {
     expect(document.body.textContent).not.toContain("Itinerary.md");
   });
 
+  it("a_note_is_called_a_note_and_opens", async () => {
+    const letter = {
+      ...trip[0],
+      id: "stube:files:file:0190aa00-0000-7000-8000-000000000005",
+      title: "notes.md.pdf",
+    };
+    const { shell } = showLauncher(() =>
+      Promise.resolve(Response.json({ items: [trip[0], letter] })),
+    );
+    typeQuery("Marienplatz");
+    const row = (title: string) =>
+      [...document.querySelectorAll<HTMLElement>("[role=option]")]
+        .map((option) => option.innerText.replaceAll(/\s+/g, " ").trim())
+        .find((text) => text.startsWith(title));
+    await expect.poll(() => row("Itinerary.md")).toContain("Itinerary.md Note");
+    expect(row("notes.md.pdf")).not.toContain("Note");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => shell.windows.deepLink())
+      .toBe("/app" + (trip[0]?.deep_link ?? ""));
+  });
+
   it("snippet_markup_rendered_as_text", async () => {
     const snippet = "<img src=x onerror=alert(1)>";
     showLauncher(() =>
