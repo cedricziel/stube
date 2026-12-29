@@ -14,18 +14,15 @@
   import {
     alsoFor,
     audience,
-    base,
     FORM,
-    idIn,
     lost as lostOne,
-    path,
     read,
-    request,
     signedOut,
     type Calendar,
     type Opened,
     type Outcome,
   } from "./api.ts";
+  import { clientOf, local, newKey } from "./client.ts";
   import Choose from "./Choose.svelte";
   import Delete from "./Delete.svelte";
   import {
@@ -96,8 +93,7 @@
   let failed = $state(false);
   /** A request that may have arrived. It is only sent again as it was. */
   let unconfirmed = $state.raw<{
-    path: string;
-    init: RequestInit;
+    send: (api: ReturnType<typeof clientOf>) => Promise<{ data: { id: string } }>;
     started: number;
   }>();
   /** So many days that were changed one by one would be lost. */
@@ -294,38 +290,34 @@
     form?.querySelector<HTMLElement>("[data-zone] [role=combobox]")?.focus();
   }
 
-  const send = (path: string, method: string, body: object, etag?: string) => ({
-    path,
-    started: Date.now(),
-    init: {
-      method,
-      headers: {
-        "Content-Type": "application/json",
-        "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
-        ...(etag ? { "If-Match": etag } : {}),
-      },
-      body: JSON.stringify(body),
-    },
-  });
-
-  function prepare(discard: boolean) {
-    if (!opened)
-      return send(base, "POST", {
-        calendar: chosen,
-        ...fieldsOf(draft),
-      });
-    return send(
-      path(opened),
-      "PATCH",
-      {
-        ...changesOf(before, draft),
-        ...(opened.recurrence === null
-          ? {}
-          : { recurrence_id: opened.recurrence }),
-        ...(discard ? { discard_changed_days: true } : {}),
-      },
-      opened.etag,
-    );
+  /** The save of what the form shows now, which can be sent again as it is. */
+  function prepare(discard: boolean): NonNullable<typeof unconfirmed> {
+    const started = Date.now();
+    const key = newKey();
+    if (!opened) {
+      const body = { calendar: chosen, ...fieldsOf(draft) };
+      const params = { header: key };
+      return {
+        started,
+        send: (api) => api.POST("/api/calendar/v1/events", { params, body }),
+      };
+    }
+    const body = {
+      ...changesOf(before, draft),
+      ...(opened.recurrence === null
+        ? {}
+        : { recurrence_id: opened.recurrence }),
+      ...(discard ? { discard_changed_days: true } : {}),
+    };
+    const params = {
+      path: { id: local(opened.id) },
+      header: { ...key, "If-Match": opened.etag },
+    };
+    return {
+      started,
+      send: (api) =>
+        api.PATCH("/api/calendar/v1/events/{id}", { params, body }),
+    };
   }
 
   /** What was typed, also before an earlier conflict. */
@@ -377,20 +369,28 @@
     // A first attempt that was lost may have been made, whatever the next one answers.
     const again = unconfirmed !== undefined;
     let id: string | undefined;
+    const change = { made: false };
     sending = true;
     try {
       const sent = unconfirmed ?? prepare(discard);
       unconfirmed = sent;
-      id = await idIn(await request(ctx, sent.path, sent.init));
+      const api = clientOf(ctx, ({ ok }) => (change.made = ok));
+      ({ id } = (await sent.send(api)).data);
     } catch (error) {
-      sending = false;
-      if (ctx.signal.aborted) return;
-      if (signedOut(error)) {
-        if (!again) unconfirmed = undefined;
-        out = true;
-        await focusAlert();
-      } else await answer(error);
-      return;
+      if (ctx.signal.aborted) {
+        sending = false;
+        return;
+      }
+      // The change is made, also when nobody can read the answer.
+      if (!change.made) {
+        sending = false;
+        if (signedOut(error)) {
+          if (!again) unconfirmed = undefined;
+          out = true;
+          await focusAlert();
+        } else await answer(error);
+        return;
+      }
     }
     // A series is shown where the person was. Its first day may be long ago.
     const stays =
