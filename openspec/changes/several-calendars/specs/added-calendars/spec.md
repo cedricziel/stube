@@ -83,6 +83,11 @@ on every device. Nobody else SHALL learn of it.
 - **WHEN** a member hides a calendar through `PATCH /calendars/{id}/display` or `calendar_set_display`
 - **THEN** both lists say so, `GET /occurrences?shown=true` leaves its events out, and without `shown` they are there
 
+#### Scenario: Access ends
+
+- **WHEN** a member who hides B's shared calendar loses it, and B shares it with them again
+- **THEN** it is shown in the calendar's colour, and B and the other members keep their own choices
+
 #### Scenario: Someone else renames
 
 - **WHEN** a person who can change but does not own the calendar renames it

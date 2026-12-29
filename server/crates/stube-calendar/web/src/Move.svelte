@@ -24,7 +24,7 @@
     /** The calendar that the event goes to. */
     to: Calendar;
     busy: boolean;
-    done: (result: Outcome, denied?: ProblemError) => Promise<void>;
+    done: (result: Outcome, denied?: ProblemError, id?: string) => Promise<void>;
   } = $props();
   const name = $derived(to.name);
   const refresh = "Copies on their phones go away at the next refresh.";

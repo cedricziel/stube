@@ -129,6 +129,7 @@ test("opens the rest behind +n", async () => {
 test("says when events are missing", async () => {
   const fake = busy();
   fake.incomplete = true;
+  await page.viewport(1100, 740);
   const view = await openDay(fake);
   expect(view.getByRole("status").textContent).toMatch(
     /Some events are missing.*Hiding a calendar can help/s,

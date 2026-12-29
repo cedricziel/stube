@@ -50,7 +50,7 @@ export function blocks(events: Occurrence[], day: string, most: number) {
         b.height - a.height,
     );
   const drawn: Block[] = [];
-  const more: (Place & { count: number })[] = [];
+  const more: (Place & { held: Occurrence[] })[] = [];
   let group: Omit<Block, "lanes">[] = [];
   /** Where each lane of the group is free again. */
   let ends: number[] = [];
@@ -64,7 +64,8 @@ export function blocks(events: Occurrence[], day: string, most: number) {
     if (rest.length) {
       const top = Math.min(...rest.map(({ top }) => top));
       const end = Math.max(...rest.map(({ top, height }) => top + height));
-      more.push({ top, height: end - top, lane: most - 1, lanes, count: rest.length });
+      const held = rest.map(({ event }) => event);
+      more.push({ top, height: end - top, lane: most - 1, lanes, held });
     }
     group = [];
     ends = [];

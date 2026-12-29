@@ -1,4 +1,6 @@
 <script lang="ts">
+  import type { Swatch } from "./types.ts";
+
   let {
     label,
     hideLabel = false,
@@ -6,6 +8,7 @@
     checked = $bindable(false),
     indeterminate = $bindable(false),
     disabled = false,
+    swatch,
     onchange,
   }: {
     label: string;
@@ -17,12 +20,19 @@
     /** Mixed state, for "select all" over a partial selection. */
     indeterminate?: boolean;
     disabled?: boolean;
+    /** The box has this colour, which belongs to what the label names. The tick stays the sign. */
+    swatch?: Swatch | undefined;
     onchange?: (checked: boolean) => void;
   } = $props();
   const id = $props.id();
 </script>
 
-<span class="row" class:alone={hideLabel}>
+<span
+  class="row"
+  class:alone={hideLabel}
+  class:swatch
+  style:--swatch={swatch ? `var(--swatch-${swatch})` : undefined}
+>
   <input
     {id}
     type="checkbox"
@@ -108,6 +118,22 @@
     width: var(--space-2);
     height: 2px;
     background: var(--on-accent);
+  }
+  .swatch .box {
+    border-color: var(--swatch);
+  }
+  .swatch .box:checked,
+  .swatch .box:indeterminate {
+    background: var(--swatch);
+  }
+  /* A list of these is for a finger too: the whole line is the target. */
+  @media (pointer: coarse) {
+    .swatch label {
+      padding-block: var(--space-3);
+    }
+    .swatch:not(.alone) .box {
+      margin-block-start: var(--space-3);
+    }
   }
   .box:focus-visible {
     outline: none;

@@ -32,6 +32,8 @@ export interface Calendar {
   kind: "shared" | "private" | "added";
   name: string;
   colour: Swatch;
+  /** Whether this person hides it, on every device. A server from before that does not say. */
+  hidden?: boolean;
   /** How many events are in it. */
   events: number;
   /** Whether this person can add, change and delete events there. */
@@ -148,6 +150,12 @@ export async function lost(ctx: ModuleContext, ...tried: (Calendar | undefined)[
   } catch {
     return undefined;
   }
+}
+
+/** The ID in the answer to a change. The change is made, also when nobody can read the answer. */
+export async function idIn(answer: Response) {
+  const body = (await answer.json().catch(() => null)) as { id?: string } | null;
+  return body?.id;
 }
 
 export async function request(

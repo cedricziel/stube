@@ -157,7 +157,7 @@
     if (denied?.status === 404) await done("gone", opened);
     else if (denied) await done("gone", opened, denied, to);
     else if (result === "changed") await done("changed", opened);
-    else await done(to ? "moved" : "deleted", opened);
+    else await done(to ? "moved" : "deleted", opened, undefined, to);
   }
 </script>
 

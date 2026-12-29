@@ -99,7 +99,10 @@ pub(crate) fn occurrences(
         .iter()
         .map(|(name, value)| {
             let number = value.parse::<u32>().ok().filter(|_| *name == "limit");
-            let value = number.map_or_else(|| (*value).into(), Into::into);
+            let value = match *value {
+                "true" | "false" => (*value == "true").into(),
+                value => number.map_or_else(|| value.into(), Into::into),
+            };
             ((*name).to_owned(), value)
         })
         .collect::<serde_json::Map<_, _>>();

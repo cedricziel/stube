@@ -22,7 +22,8 @@
     /** The calendars that this person can change, their own first. */
     places: Calendar[];
     /** `denied` carries the problem that ended the access. */
-    done: (result: Result, denied?: ProblemError) => void;
+    /** `calendar` is the ID of the one that the events are in. */
+    done: (result: Result, denied?: ProblemError, calendar?: string) => void;
   } = $props();
 
   let chosen = $state(untrack(() => places[0]?.id ?? ""));
@@ -78,7 +79,8 @@
   });
 
   const close = () => {
-    done(result || unconfirmed ? "imported" : "closed");
+    if (result || unconfirmed) done("imported", undefined, chosen);
+    else done("closed");
   };
 
   async function choose(picked: File) {

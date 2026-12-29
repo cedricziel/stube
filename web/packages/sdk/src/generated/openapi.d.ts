@@ -56,6 +56,23 @@ export interface paths {
         patch: operations["updateCalendar"];
         trace?: never;
     };
+    "/api/calendar/v1/calendars/{id}/display": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Hides a calendar or gives it another colour, for the caller only. Nobody else learns of it */
+        patch: operations["setCalendarDisplay"];
+        trace?: never;
+    };
     "/api/calendar/v1/calendars/{id}/export": {
         parameters: {
             query?: never;
@@ -3482,6 +3499,13 @@ export interface components {
          * @enum {string}
          */
         CalendarColour: "teal" | "blue" | "purple" | "pink" | "red" | "orange" | "green" | "grey";
+        /** @description What changes for the caller only. What is left out stays as it is. */
+        CalendarDisplay: {
+            /** @description Null for the calendar's own colour. */
+            colour?: string | null;
+            /** @description Whether the screens leave its events out. A phone and an assistant still get them. */
+            hidden?: boolean | null;
+        };
         /** @description A calendar to add. Only the person who adds it sees it. */
         CalendarDraft: {
             /** @description One of the eight colours. The first that the person does not see yet when left out. */
@@ -3604,12 +3628,15 @@ export interface components {
             can_change: boolean;
             /** @description Only for one without an owner, and only when true: the caller can become its owner. */
             can_take_over?: boolean | null;
+            /** @description The one that the caller chose for themselves, else the calendar's. */
             colour: components["schemas"]["CalendarColour"];
             /**
              * Format: int64
              * @description How many events are in it. A series counts once.
              */
             events: number;
+            /** @description Whether the caller hides it on their screens. Nobody else sees that. */
+            hidden: boolean;
             /** @description The calendar's global ID, to name it when creating an event. */
             id: string;
             kind: components["schemas"]["CalendarKind"];
@@ -6138,6 +6165,72 @@ export interface operations {
             };
         };
     };
+    setCalendarDisplay: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The calendar's UUIDv7, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalendarDisplay"];
+            };
+        };
+        responses: {
+            /** @description The calendar as the caller sees it now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarInfo"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     exportCalendar: {
         parameters: {
             query?: never;
@@ -6826,6 +6919,8 @@ export interface operations {
                 from: string;
                 /** @description Days for each page, 50 by default, at most 200 */
                 limit?: number;
+                /** @description True to leave out the calendars that the caller hides */
+                shown?: boolean;
                 /** @description The IANA time zone for days and all-day events */
                 time_zone: string;
                 /** @description The day after the last one, at most 400 days later */
