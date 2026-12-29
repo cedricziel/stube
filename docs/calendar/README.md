@@ -155,10 +155,10 @@ CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/c
 
 ### Find an event
 
-Search in the web **Launcher** (**Ctrl+K** or **Command+K**) finds events by title, place and
-notes. The line under the title says the next day, or the last one for an event that is over,
-and the calendar: **Tue 5 Jan, 14:00 · Private**. The time is by the clocks of the event's own
-time zone.
+Search in the web **Launcher** (**Ctrl+K** or **Command+K**) and **Search** on Hub's Home find
+events by title, place and notes. The line under the title says the next day, or the last one for an
+event that is over, and the calendar: **Tue 5 Jan, 14:00 · Private**. The time is by the clocks of
+the event's own time zone.
 
 Choose the event to see it on its day in **Calendar**, by the clocks of your device. Calendar opens
 in the view that you used last, marks the event and scrolls to it. If you use the work week and the

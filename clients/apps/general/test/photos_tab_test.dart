@@ -65,6 +65,7 @@ void main() {
       server,
       hooks: cleanup.hooks,
       signOutLockTimeout: const Duration(milliseconds: 150),
+      moreScopes: const ['calendar:read'],
     );
     registry = ServerRegistry.release(
       httpClient: server,
@@ -867,6 +868,46 @@ void main() {
     testWidgets('search_opens_no_contact_without_the_app', (tester) async {
       await findHits(tester, [contact]);
       expect(find.text('Ada Example'), findsNothing);
+      expect(find.text(unopenable), findsOneWidget);
+    });
+
+    const eventUuid = '0190aa00-0000-7000-8000-00000000000c';
+    final event = {
+      ...hit('stube:calendar:event:$eventUuid', 'calendar/event', 'Dentist'),
+      'deep_link': '/calendar/event/$eventUuid?day=2027-03-23',
+      'subtitle': 'Tue 23 Mar 2027, 10:00 · Private',
+    };
+    void enableCalendar({bool authorized = true}) =>
+        enableWeb('calendar', 'Calendar', 'calendar', authorized: authorized);
+
+    testWidgets('search_opens_an_event', (tester) async {
+      enableCalendar();
+      await findHits(tester, [event]);
+      expect(find.text(unopenable), findsNothing);
+      await tester.tap(
+        find.text('Calendar · Tue 23 Mar 2027, 10:00 · Private'),
+      );
+      await turnPage(tester);
+      final page = platform.controllers.cast<HostController>().singleWhere(
+        (host) => host.pages.last.html.contains('/ui/modules/calendar/'),
+      );
+      await ready(tester, page);
+      expect(page.scripts.join(), contains('/event/$eventUuid?day=2027-03-23'));
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('search_event_denied_on_open', (tester) async {
+      enableCalendar(authorized: false);
+      await findHits(tester, [event]);
+      await tester.tap(find.text('Dentist'));
+      await turnPage(tester);
+      expect(find.text('No access to Calendar'), findsOneWidget);
+      expect(find.text('Dentist'), findsNothing);
+    });
+
+    testWidgets('search_opens_no_event_without_the_app', (tester) async {
+      await findHits(tester, [event]);
+      expect(find.text('Dentist'), findsNothing);
       expect(find.text(unopenable), findsOneWidget);
     });
 
