@@ -96,6 +96,7 @@ void main() {
     for (final path in [
       'lib/src/texts/de.dart',
       '../../apps/general/lib/texts/de.dart',
+      '../../apps/photos/lib/texts/de.dart',
     ]) {
       final all = File(path).readAsStringSync();
       final own = all.split(RegExp('class FormalGerman'));

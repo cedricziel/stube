@@ -61,10 +61,15 @@ class StubeTranslated extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Localizations.override(
-    context: context,
-    locale: StubeLanguageScope.of(context).locale,
-    delegates: GlobalMaterialLocalizations.delegates,
-    child: child,
-  );
+  Widget build(BuildContext context) {
+    final around = Localizations.localeOf(context);
+    final locale = StubeLanguageScope.of(context).locale;
+    return Localizations.override(
+      context: context,
+      // The same language keeps its region, which decides how dates look.
+      locale: around.languageCode == locale.languageCode ? around : locale,
+      delegates: GlobalMaterialLocalizations.delegates,
+      child: child,
+    );
+  }
 }
