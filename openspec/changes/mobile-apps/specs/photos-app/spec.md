@@ -8,7 +8,7 @@ Defines the Photos app's onboarding and the photo library experience in the `stu
 
 ### Requirement: The sign-out question says what happens to waiting photos
 
-Before Photos signs out it SHALL say, in at most three short paragraphs: how many items are not backed up and that signing out does not delete them, when any are; that nothing is backed up while signed out, when a backup is set up or that cannot be told; that photos already in Stube stay and are not sent twice; and that shared items still being added stop. It SHALL NOT claim a count it cannot read, and SHALL say the shared paragraph whenever it cannot tell. The question SHALL be in the account's language.
+Before Photos signs out it SHALL say, in at most three short paragraphs and in the account's language: what has not been backed up and that backup stops, what stays in Stube, and that shared items still being added stop. It SHALL NOT claim a count it cannot read, and SHALL say the shared paragraph whenever it cannot tell.
 
 #### Scenario: Items wait
 
