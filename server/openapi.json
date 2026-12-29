@@ -616,6 +616,10 @@
             "description": "The configuration key.",
             "type": "string"
           },
+          "overlaps_server_folders": {
+            "description": "Whether the folder overlaps one the server keeps its own data in, so that it is\nnever opened and stays unavailable for every household.",
+            "type": "boolean"
+          },
           "path": {
             "description": "The configured host path; only instance admins see it.",
             "type": "string"
@@ -636,7 +640,8 @@
           "configured_households",
           "admin_households",
           "effective_households",
-          "state_at_startup"
+          "state_at_startup",
+          "overlaps_server_folders"
         ],
         "type": "object"
       },
@@ -4698,6 +4703,72 @@
         ],
         "type": "object"
       },
+      "InstanceAuditItem": {
+        "description": "One change a server admin made.",
+        "properties": {
+          "account_id": {
+            "description": "The UUID of the account that did it, which may be deleted since.",
+            "type": "string"
+          },
+          "action": {
+            "description": "What was done, such as `mount.households`.",
+            "type": "string"
+          },
+          "details": {
+            "description": "What the module says about the change; it depends on `action`.",
+            "type": "object"
+          },
+          "id": {
+            "description": "The entry's UUID.",
+            "type": "string"
+          },
+          "module": {
+            "description": "The module the change belongs to.",
+            "type": "string"
+          },
+          "object_id": {
+            "description": "The module's ID of what it was done to.",
+            "type": "string"
+          },
+          "occurred_at": {
+            "description": "When it happened.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "occurred_at",
+          "account_id",
+          "module",
+          "action",
+          "object_id",
+          "details"
+        ],
+        "type": "object"
+      },
+      "InstanceAuditPage": {
+        "description": "One page of the server's audit log, newest first.",
+        "properties": {
+          "items": {
+            "description": "The entries.",
+            "items": {
+              "$ref": "#/components/schemas/InstanceAuditItem"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "A sealed cursor for the next page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Invitation": {
         "additionalProperties": false,
         "properties": {
@@ -5577,6 +5648,7 @@
           "unreadable",
           "empty",
           "replaced",
+          "server_folder",
           "scan_failed"
         ],
         "type": "string"
@@ -22713,6 +22785,93 @@
               }
             },
             "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "instance:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/audit": {
+      "get": {
+        "operationId": "coreAdminListAudit",
+        "parameters": [
+          {
+            "description": "Optional cursor filter or paging value",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional limit filter or paging value",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceAuditPage"
+                }
+              }
+            },
+            "description": "What server admins changed, newest first"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid query parameters"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not a server admin"
           },
           "429": {
             "content": {

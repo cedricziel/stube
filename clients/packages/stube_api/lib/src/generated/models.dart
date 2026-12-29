@@ -560,6 +560,7 @@ class AdminMount {
     required this.configuredHouseholds,
     required this.effectiveHouseholds,
     required this.id,
+    required this.overlapsServerFolders,
     required this.path,
     required this.readOnly,
     required this.stateAtStartup,
@@ -576,6 +577,7 @@ class AdminMount {
         .map((item) => item as String)
         .toList(),
     id: json['id'] as String,
+    overlapsServerFolders: json['overlaps_server_folders'] as bool,
     path: json['path'] as String,
     readOnly: json['read_only'] as bool,
     stateAtStartup: json['state_at_startup'] as String,
@@ -585,6 +587,7 @@ class AdminMount {
   final List<String> configuredHouseholds;
   final List<String> effectiveHouseholds;
   final String id;
+  final bool overlapsServerFolders;
   final String path;
   final bool readOnly;
   final String stateAtStartup;
@@ -593,6 +596,7 @@ class AdminMount {
     'configured_households': configuredHouseholds.map((item) => item).toList(),
     'effective_households': effectiveHouseholds.map((item) => item).toList(),
     'id': id,
+    'overlaps_server_folders': overlapsServerFolders,
     'path': path,
     'read_only': readOnly,
     'state_at_startup': stateAtStartup,
@@ -4856,6 +4860,74 @@ class IdentityProviders {
   };
 }
 
+/// One change a server admin made.
+class InstanceAuditItem {
+  const InstanceAuditItem({
+    required this.accountId,
+    required this.action,
+    required this.details,
+    required this.id,
+    required this.module,
+    required this.objectId,
+    required this.occurredAt,
+  });
+
+  factory InstanceAuditItem.fromJson(Map<String, dynamic> json) =>
+      InstanceAuditItem(
+        accountId: json['account_id'] as String,
+        action: json['action'] as String,
+        details: (json['details'] as Map<String, dynamic>).map(
+          (key, item) => MapEntry(key, item as Object?),
+        ),
+        id: json['id'] as String,
+        module: json['module'] as String,
+        objectId: json['object_id'] as String,
+        occurredAt: json['occurred_at'] as String,
+      );
+
+  final String accountId;
+  final String action;
+  final Map<String, Object?> details;
+  final String id;
+  final String module;
+  final String objectId;
+  final String occurredAt;
+  Map<String, dynamic> toJson() => {
+    'account_id': accountId,
+    'action': action,
+    'details': details.map((key, item) => MapEntry(key, item)),
+    'id': id,
+    'module': module,
+    'object_id': objectId,
+    'occurred_at': occurredAt,
+  };
+}
+
+/// One page of the server's audit log, newest first.
+class InstanceAuditPage {
+  const InstanceAuditPage({required this.items, this.nextCursor});
+
+  factory InstanceAuditPage.fromJson(Map<String, dynamic> json) =>
+      InstanceAuditPage(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) =>
+                  InstanceAuditItem.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<InstanceAuditItem> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
 class Invitation {
   const Invitation({
     required this.createdAt,
@@ -5678,6 +5750,7 @@ enum MountProblem {
   unreadable('unreadable'),
   empty('empty'),
   replaced('replaced'),
+  serverFolder('server_folder'),
   scanFailed('scan_failed');
 
   const MountProblem(this.wire);

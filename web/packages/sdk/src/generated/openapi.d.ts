@@ -1728,6 +1728,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["coreAdminListAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/files/mounts": {
         parameters: {
             query?: never;
@@ -3270,6 +3286,11 @@ export interface components {
             effective_households: string[];
             /** @description The configuration key. */
             id: string;
+            /**
+             * @description Whether the folder overlaps one the server keeps its own data in, so that it is
+             *     never opened and stays unavailable for every household.
+             */
+            overlaps_server_folders: boolean;
             /** @description The configured host path; only instance admins see it. */
             path: string;
             /** @description Whether the mount is read-only, which it always is. */
@@ -4692,6 +4713,30 @@ export interface components {
         IdentityProviders: {
             items: components["schemas"]["IdentityProvider"][];
         };
+        /** @description One change a server admin made. */
+        InstanceAuditItem: {
+            /** @description The UUID of the account that did it, which may be deleted since. */
+            account_id: string;
+            /** @description What was done, such as `mount.households`. */
+            action: string;
+            /** @description What the module says about the change; it depends on `action`. */
+            details: Record<string, unknown>;
+            /** @description The entry's UUID. */
+            id: string;
+            /** @description The module the change belongs to. */
+            module: string;
+            /** @description The module's ID of what it was done to. */
+            object_id: string;
+            /** @description When it happened. */
+            occurred_at: string;
+        };
+        /** @description One page of the server's audit log, newest first. */
+        InstanceAuditPage: {
+            /** @description The entries. */
+            items: components["schemas"]["InstanceAuditItem"][];
+            /** @description A sealed cursor for the next page. */
+            next_cursor?: string | null;
+        };
         Invitation: {
             created_at: string;
             expires_at: string;
@@ -5007,7 +5052,7 @@ export interface components {
          *     can tell; clients say what a person can do about each.
          * @enum {string}
          */
-        MountProblem: "not_allowed" | "missing" | "unreadable" | "empty" | "replaced" | "scan_failed";
+        MountProblem: "not_allowed" | "missing" | "unreadable" | "empty" | "replaced" | "server_folder" | "scan_failed";
         /** @description What one scan did, stored as the attachment's `last_scan`. */
         MountScan: {
             /**
@@ -15588,6 +15633,67 @@ export interface operations {
             };
             /** @description Invalid request */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    coreAdminListAudit: {
+        parameters: {
+            query?: {
+                /** @description Optional cursor filter or paging value */
+                cursor?: string;
+                /** @description Optional limit filter or paging value */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What server admins changed, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceAuditPage"];
+                };
+            };
+            /** @description Invalid query parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a server admin */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

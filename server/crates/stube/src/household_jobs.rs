@@ -37,6 +37,11 @@ impl InstanceApiHandle {
         let _ = self.db.set(db);
     }
 
+    /// The database, for the core's jobs that need it once it is there.
+    pub(crate) fn db_cell(&self) -> &Arc<OnceLock<stube_db::Db>> {
+        &self.db
+    }
+
     /// Names the file `stube upgrade` leaves about the last update.
     pub fn set_update_record(&self, file: std::path::PathBuf) {
         let _ = self.update_record.set(file);
@@ -407,7 +412,7 @@ async fn admin_list(
     Ok(AdminJobPage { items, next_cursor })
 }
 
-fn require_instance_admin(principal: &Principal) -> Result<(), Problem> {
+pub(crate) fn require_instance_admin(principal: &Principal) -> Result<(), Problem> {
     if principal.household_id().is_none() && principal.is_instance_admin() {
         Ok(())
     } else {
@@ -1222,7 +1227,7 @@ fn admin_components() -> Components {
     components
 }
 
-fn query_parameter(name: &str) -> stube_sdk::openapi::openapi::path::Parameter {
+pub(crate) fn query_parameter(name: &str) -> stube_sdk::openapi::openapi::path::Parameter {
     let mut parameter = stube_sdk::openapi::openapi::path::Parameter::new(name);
     parameter.parameter_in = stube_sdk::openapi::openapi::path::ParameterIn::Query;
     parameter.required = Required::False;
@@ -1240,7 +1245,7 @@ fn query_parameter(name: &str) -> stube_sdk::openapi::openapi::path::Parameter {
     parameter
 }
 
-fn described(description: &str, name: &str) -> Response {
+pub(crate) fn described(description: &str, name: &str) -> Response {
     let mut response = Response::new(description);
     response.content.insert(
         "application/json".to_owned(),
@@ -1283,6 +1288,7 @@ pub fn contribute(
     for route in routes().into_iter().chain(admin_routes(instance_handle)) {
         contributions.add(route);
     }
+    contributions.add(crate::instance_audit::route(instance_handle));
     Ok(())
 }
 

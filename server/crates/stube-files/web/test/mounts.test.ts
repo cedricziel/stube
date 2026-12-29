@@ -185,6 +185,15 @@ it("shows how a folder is doing and opens it", async () => {
   expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${MEDIA.id}`);
 });
 
+it("leaves a folder that overlaps the server's own to the server admin", async () => {
+  const { el } = open(() => [
+    mountItem({ folder: MEDIA.id, state: "unavailable", problem: "server_folder" }),
+  ]);
+  const shown = await card(el);
+  expect(text(shown)).toContain("The server admin has to choose another folder");
+  expect(text(shown)).not.toContain("Check again");
+});
+
 it.each([
   ["missing", "Connect it, then check again."],
   ["unreadable", "The server cannot read the folder."],

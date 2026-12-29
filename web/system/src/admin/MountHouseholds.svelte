@@ -112,7 +112,11 @@
                 <span class="type-body-strong">{mount.id}</span>
                 <span class="type-meta muted">{mount.path}</span>
                 <span class="type-meta">{audienceOf(mount)}</span>
-                {#if mount.state_at_startup === "missing"}
+                {#if mount.overlaps_server_folders}
+                  <span class="type-meta">
+                    {t.serverFolders.overlaps}
+                  </span>
+                {:else if mount.state_at_startup === "missing"}
                   <span class="type-meta">
                     {t.serverFolders.missing}
                   </span>

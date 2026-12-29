@@ -66,6 +66,8 @@ export const deFormal: AdminTexts = {
       "Wählen Sie, welche Haushalte einen Ordner in Dateien zeigen dürfen. Haushaltsleitung und Admins binden ihn dann dort unter „Mounts“ ein. Stube ändert die Dateien darin nie.",
     missing:
       "Dieser Ordner war beim Start von Stube nicht da. Prüfen Sie die Festplatte.",
+    overlaps:
+      "Stube öffnet diesen Ordner nicht, weil er sich mit dem Ordner überschneidet, in dem Stube die eigenen Daten hat. Tragen Sie in der Einstellungsdatei einen anderen Ordner ein und starten Sie Stube dann neu.",
     effect:
       "Ein Haushalt, den Sie abwählen, kann den Ordner nicht mehr verwenden. Die Dateien auf der Festplatte bleiben.",
   },
