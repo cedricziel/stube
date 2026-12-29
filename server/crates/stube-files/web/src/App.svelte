@@ -73,8 +73,8 @@
     searchPath,
   } from "./search.ts";
   import { type Leaving, type MayLeave, addressOf, followRoutes } from "./leave.ts";
-  import { followSpace } from "./live.ts";
-  import { type Listed, Listing } from "./listing.ts";
+  import { type Following, followSpace } from "./live.ts";
+  import { type Kept, type Listed, Listing } from "./listing.ts";
   import { MARKER, claim, hold, keepOnly, nameList } from "./clipboard.ts";
   import {
     ACCEPT,
@@ -88,9 +88,7 @@
   } from "./moves.ts";
   import { fileActions, opensWith } from "./file-actions.ts";
   import MoveDialog from "./MoveDialog.svelte";
-  import Bills from "./Bills.svelte";
   import ReadScans from "./ReadScans.svelte";
-  import Requests from "./Requests.svelte";
   import NameDialog from "./NameDialog.svelte";
   import PlaceList from "./PlaceList.svelte";
   import {
@@ -138,13 +136,12 @@
     };
   }
   const admin = untrack(() => isAdmin(ctx.session));
-  /** Lists the loaded part of `parent` again in place when it is the shown folder. */
+  /** Brings `parent` up to date in place when it is the shown folder. */
   function refreshFolder(parent: string): void {
     fileSearch.forgetPlaces();
     if (view.kind !== "folder" || view.folder.id !== parent) return;
-    listing?.refresh().catch((error: unknown) => {
-      if (!isAborted(error)) console.error(error);
-    });
+    if (following) following.check();
+    else listing?.refresh().catch(logged);
   }
 
   // Uploads go through the window that opened last; they keep going once it closes.
@@ -246,11 +243,28 @@
 
   /** The pages of the shown folder; only `load` replaces it. */
   let listing: Listing | undefined;
-  /** Pages to load again on the way back to a folder, so that `scrolled` is within them. */
-  const loaded: Record<string, number> = {};
-  const DEEPEST = 5;
+  /** Tells the shown folder of its space's changes; undefined where no space is known. */
+  let following: Following | undefined;
+  /**
+   * The rows of the folders left last, only in this window's memory. They show again once the
+   * server confirmed access to the folder; what changed meanwhile follows from their state.
+   */
+  let kept: readonly Kept[] = [];
+  const KEPT = 8;
   const isAborted = (error: unknown): boolean =>
     ctx.signal.aborted || (error as Error).name === "AbortError";
+  const logged = (error: unknown): void => {
+    if (!isAborted(error)) console.error(error);
+  };
+
+  /** Keeps the rows of the folder that is left, or drops them when it could not be shown. */
+  function keepRows(): void {
+    if (!listing) return;
+    const { folder } = listing;
+    kept = kept.filter((rows) => rows.folder !== folder);
+    if (view.kind === "folder" && view.folder.id === folder)
+      kept = [listing.keep(), ...kept].slice(0, KEPT);
+  }
 
   async function load(
     folder: string | null,
@@ -269,13 +283,25 @@
       untrack(() => ({ sort, descending })),
       signal,
       (listed) => {
-        if (listing !== pages) return;
-        loaded[id] = Math.min(pages.pages, DEEPEST);
-        if (view.kind === "folder" && view.folder.id === id) showRows(listed);
+        if (listing === pages && view.kind === "folder" && view.folder.id === id)
+          showRows(listed);
       },
     );
     listing = pages;
-    return readFolder(id, pages, pages.start(loaded[id]), signal);
+    const rows = kept.find((rows) => rows.folder === id);
+    if (!rows || !pages.resume(rows)) {
+      const next = await readFolder(id, pages, pages.start(), signal);
+      // The old place may be further down than the first page.
+      if (!next.whole) scrolled[id] = 0;
+      return next;
+    }
+    const known = readSpaces().then(() => undefined, logged);
+    const next = await readFolder(id, pages, known, signal);
+    // Without its space no change would reach the kept rows.
+    const root = (next.ancestors[0] ?? next.folder).id;
+    if (spaces.some((space) => space.root === root)) return next;
+    await pages.refresh();
+    return { ...next, ...pages.listed };
   }
 
   /** Shows the rows of the shown folder's listing; what is no longer listed is not selected. */
@@ -313,7 +339,6 @@
         if (!again || listing !== pages || view.kind !== "folder") return;
         showRows(pages.listed);
         scrolled[view.folder.id] = 0;
-        loaded[view.folder.id] = 1;
       },
       (error: unknown) => {
         if (isAborted(error) || listing !== pages) return;
@@ -381,6 +406,7 @@
       },
     );
     return () => {
+      untrack(keepRows);
       ctx.signal.removeEventListener("abort", stop);
       leave.abort();
     };
@@ -570,9 +596,10 @@
       : view.items.filter((item) => !item.name.startsWith("."));
     return view.whole ? sortNodes(seen, sort, descending, formats.collator) : seen;
   });
-  const trail = $derived(
-    view.kind === "folder" ? [...view.ancestors, view.folder] : [],
-  );
+  // Apart from the rows: a page or a changed row reads nothing about the folder again.
+  const here = $derived(view.kind === "folder" ? view.folder : null);
+  const above = $derived(view.kind === "folder" ? view.ancestors : []);
+  const trail = $derived(here ? [...above, here] : []);
   let shared = $state.raw<SharedColumnState>(NOTHING_SHARED);
   const previews = untrack(() => createPreviews(ctx.api));
   onDestroy(() => {
@@ -587,7 +614,7 @@
   $effect(() => () => {
     sharedColumn.close();
   });
-  // Each listing asks again, as it may hold new items.
+  // Each read of the folder asks again; new rows are asked for once they are in view.
   $effect(() => {
     const path = trail;
     const space = spaces.find((s) => s.root === path[0]?.id);
@@ -710,7 +737,7 @@
 
   const shownFolder = $derived(view.kind === "folder" ? view.folder.id : null);
 
-  // The shown folder follows its space's changes and lists again, in place, when they touch it.
+  // The shown folder follows its space's changes, in place.
   $effect(() => {
     const id = shownFolder;
     const space = spaces.find((s) => s.id === currentSpace);
@@ -718,18 +745,19 @@
     const since = untrack(() => (view.kind === "folder" ? view.state : ""));
     const leave = new AbortController();
     const signal = AbortSignal.any([ctx.signal, leave.signal]);
-    const stop = followSpace(
+    const follow = followSpace(
       ctx,
       space,
       since,
-      (changes) => {
-        // Changes carry no parent: a created or updated (moved) node may land in this folder.
-        if (changes.created.length + changes.updated.length > 0) return true;
-        if (view.kind !== "folder") return false;
-        const shown = new Set(
-          [view.folder, ...view.ancestors, ...view.items].map((n) => n.id),
-        );
-        return changes.destroyed.some((n) => shown.has(n));
+      async ({ created, updated, destroyed, new_state }) => {
+        const changed = [...created, ...updated];
+        if (changed.length + destroyed.length === 0) return true;
+        if (view.kind !== "folder" || !listing) return false;
+        const path = new Set(trail.map((n) => n.id));
+        if ([...changed, ...destroyed].some((n) => path.has(n))) return false;
+        fileSearch.forgetPlaces();
+        // Changes carry no parent: the server says which of them are in this folder.
+        return listing.update(changed, destroyed, new_state);
       },
       async () => {
         let next: FolderView;
@@ -753,8 +781,10 @@
       },
       signal,
     );
+    following = follow;
     return () => {
-      stop();
+      following = undefined;
+      follow.stop();
       leave.abort();
     };
   });
@@ -766,8 +796,8 @@
   /** Whether the person may add to each folder asked about; unasked and unanswered ones may. */
   let editable = $state<Record<string, boolean>>({});
   $effect(() => {
-    if (view.kind !== "folder") return;
-    const id = view.folder.id;
+    if (!here) return;
+    const { id } = here;
     const leave = new AbortController();
     const stop = AbortSignal.any([ctx.signal, leave.signal]);
     allowed(ctx.api, "edit", id, stop).then(
@@ -1023,7 +1053,7 @@
     };
     return Promise.resolve();
   }
-  let bills = $state(false);
+  let Bills = $state.raw<(typeof import("./Bills.svelte"))["default"]>();
   /** A window that few people open, read when it is opened; undefined, with a word, when it cannot be. */
   async function lazily<T>(label: string, read: Promise<{ default: T }>): Promise<T | undefined> {
     try {
@@ -1037,7 +1067,7 @@
   let AddPaperwork = $state.raw<(typeof import("./AddPaperwork.svelte"))["default"]>();
   let NextcloudPreview = $state.raw<(typeof import("./NextcloudPreview.svelte"))["default"]>();
   const inspecting = $derived(NextcloudPreview !== undefined);
-  let requests = $state(false);
+  let Requests = $state.raw<(typeof import("./Requests.svelte"))["default"]>();
   let scans = $state(false);
 
   function noteAction(item: FileNode): MenuItem | null {
@@ -1057,7 +1087,7 @@
     };
   }
 
-  /** Creates `name` in the shown folder, lists it again in place and selects the new folder. */
+  /** Creates `name` in the shown folder, puts it into the list and selects it. */
   async function newFolder(name: string): Promise<void> {
     // The button is disabled where folders can't be created.
     const parent = uploadTarget.folder;
@@ -1065,18 +1095,20 @@
     const id = await createFolder(ctx.api, parent, name, ctx.signal);
     if (name.startsWith(".") && !settings.show_hidden)
       ctx.toast(`${name} was created. Hidden items are not shown here.`);
-    let next: FolderView;
+    const pages = listing;
+    if (pages?.folder !== parent) return;
     try {
-      next = await reread(parent, ctx.signal);
+      if (!(await pages.update([id], []))) await pages.refresh();
     } catch (error) {
+      if (listing !== pages) return;
       // The folder exists; the live follow lists it once the connection is back.
       console.error(error);
       ctx.toast(`${name} was created, but the list could not be refreshed.`);
       return;
     }
-    if (view.kind !== "folder" || view.folder.id !== parent) return;
-    view = next;
-    selected = next.items.some((item) => item.id === id) ? [id] : [];
+    if (listing !== pages) return;
+    if (pages.has(id)) selected = [id];
+    else ctx.toast(`${name} was created. It is further down the list.`);
   }
 
   /** The item the Rename dialog is for, kept while it closes. */
@@ -1094,6 +1126,12 @@
     listing?.edit((items) =>
       items.map((node) => (node.id === item.id ? { ...node, name } : node)),
     );
+    // The window sorts a folder of one page itself; in a longer one the row may go elsewhere.
+    const pages = listing;
+    if (!pages?.has(item.id) || pages.listed.whole) return;
+    await pages.update([item.id], []).catch(logged);
+    if (listing === pages && !pages.has(item.id) && !name.startsWith("."))
+      ctx.toast(`${name} is further down the list now.`);
   }
 
   /** On their way to the trash; a long selection takes a while and is sent only once. */
@@ -1632,16 +1670,16 @@
       id: "bills",
       label: "Private bills",
       icon: "search",
-      onselect: () => {
-        bills = true;
+      onselect: async () => {
+        Bills = await lazily("Private bills", import("./Bills.svelte"));
       },
     },
     {
       id: "requests",
       label: "File requests",
       icon: "upload",
-      onselect: () => {
-        requests = true;
+      onselect: async () => {
+        Requests = await lazily("File requests", import("./Requests.svelte"));
       },
     },
     // A household setting: the server refuses anyone else.
@@ -2162,13 +2200,13 @@
 {#if scans}
   <ReadScans {ctx} onclose={() => { scans = false; }} />
 {/if}
-{#if requests}
+{#if Requests}
   <Requests
     {ctx}
     folder={canCreate ? shownFolder : null}
     label={dropLabel}
     {formats}
-    onclose={() => { requests = false; }}
+    onclose={() => { Requests = undefined; }}
   />
 {/if}
 {#if NextcloudPreview}
@@ -2201,13 +2239,13 @@
 </div>
 
 <!-- Keep private inputs outside the folder's upload, paste and shortcut handlers. -->
-{#if bills}
+{#if Bills}
   <div
     role="presentation"
     ondragover={(event) => { event.preventDefault(); }}
     ondrop={(event) => { event.preventDefault(); }}
   >
-    <Bills {ctx} onclose={() => { bills = false; }} />
+    <Bills {ctx} onclose={() => { Bills = undefined; }} />
   </div>
 {/if}
 {#if AddPaperwork}

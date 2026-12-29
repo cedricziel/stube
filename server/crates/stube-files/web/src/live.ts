@@ -1,9 +1,9 @@
 /**
  * Live updates (files design D21): the shell's `StateChange` for a space's collection says
- * something changed; `/changes` says whether the caller can see it, and only then the window
- * lists the folder again.
+ * something changed; `/changes` says what of it the caller can see, and the window updates those
+ * rows.
  */
-import { type ModuleContext, ProblemError, type Unsubscribe } from "@stube/sdk";
+import { type ModuleContext, ProblemError } from "@stube/sdk";
 import { type Changes, type Space, getChanges } from "./api.ts";
 
 const POLL_MS = 10_000;
@@ -13,10 +13,16 @@ const FOLDER_PREFIX = "stube:files:folder:";
 export const collectionOf = (root: string): string =>
   `files/folder:${root.slice(FOLDER_PREFIX.length)}`;
 
+export interface Following {
+  stop(): void;
+  /** Looks for changes now, such as after an upload of this window. */
+  check(): void;
+}
+
 /**
- * Follows a space from `since` and calls `reload`, which answers the space's state after it, when
- * a page of changes `touches` what the window shows, when the state expired (410) or when the
- * shell asks for a resync. It catches up once on subscribing. One catch-up runs at a time;
+ * Follows a space from `since` and gives each page of changes to `update`, which brings the window
+ * in line with it. Calls `reload`, which answers the space's state after it, when `update` answers
+ * false, when the state expired (410) or when the shell asks for a resync. It catches up once on subscribing. One catch-up runs at a time;
  * events meanwhile fold into one more. A failed catch-up is tried again after `retryDelay`, so the
  * listing recovers without waiting for another change.
  */
@@ -24,13 +30,14 @@ export function followSpace(
   ctx: ModuleContext,
   space: Space,
   since: string,
-  touches: (changes: Changes) => boolean,
+  update: (changes: Changes) => Promise<boolean>,
   reload: () => Promise<string>,
   signal: AbortSignal,
   retryDelay: (failures: number) => number = (n) =>
     Math.min(60_000, 2000 * 2 ** (n - 1)),
-): Unsubscribe {
-  if (signal.aborted) return () => undefined;
+): Following {
+  if (signal.aborted)
+    return { stop: () => undefined, check: () => undefined };
   const collection = collectionOf(space.root);
   let state = since;
   let running = false;
@@ -52,7 +59,7 @@ export function followSpace(
       for (;;) {
         const changes = await getChanges(ctx.api, space.id, state, signal);
         // The reload's state covers every later page.
-        if (touches(changes)) break;
+        if (!(await update(changes))) break;
         state = changes.new_state;
         if (!changes.has_more) return;
       }
@@ -130,5 +137,10 @@ export function followSpace(
   signal.addEventListener("abort", close, { once: true });
   // Changes between the listing and the subscription sent no event to this window.
   run("changes");
-  return close;
+  return {
+    stop: close,
+    check: () => {
+      run("changes");
+    },
+  };
 }

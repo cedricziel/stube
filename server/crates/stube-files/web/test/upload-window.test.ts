@@ -40,11 +40,11 @@ function open(shown = DOCS, server: FakeServer = fakeServer(), content?: Respons
       [`GET /api/files/v1/files/${pathId(fileId(8))}/content`]: () => content,
     },
   });
-  let listingReads = 0;
+  let checks = 0;
   const api: ApiAccess = {
     mediaUrl: (path) => `https://stube.test${path}`,
     fetch: (path, init) => {
-      if (path.includes(`/folders/${pathId(shown.id)}/children?`)) listingReads += 1;
+      if (path.includes("/changes?")) checks += 1;
       return path.startsWith("/api/v1/uploads") ||
       (init?.method === "POST" && path.startsWith("/api/files/v1/f"))
         ? server.api.fetch(path, init)
@@ -63,7 +63,7 @@ function open(shown = DOCS, server: FakeServer = fakeServer(), content?: Respons
     await handle.unmount();
   };
   cleanup.push(close);
-  return { el, ctx: base, server, close, loaded, listingReads: () => listingReads };
+  return { el, ctx: base, server, close, loaded, checks: () => checks };
 }
 
 /** Drops `files` from the operating system onto the loaded folder's contents. */
@@ -111,7 +111,7 @@ describe("Files uploads", () => {
     const window = open();
     const other = open(node(folderId(31), "Other"), window.server);
     await Promise.all([window.loaded(), other.loaded()]);
-    const before = window.listingReads();
+    await waitFor(() => { expect(window.checks()).toBe(1); });
     window.server.onRequest = (method, path) => {
       if (method !== "POST" || path !== "/api/files/v1/files") return undefined;
       if (closed) window.ctx.window.close();
@@ -119,7 +119,7 @@ describe("Files uploads", () => {
     };
     await drop(window, [fileOf("directions.md", 24)]);
     await waitFor(() => {
-      if (!closed) expect(window.listingReads()).toBeGreaterThan(before);
+      if (!closed) expect(window.checks()).toBeGreaterThan(1);
       expect((closed ? window : other).ctx.calls.toast).toEqual([]);
       expect((closed ? other : window).ctx.calls.toast).toContainEqual({
         message: "Saved a separate copy as directions (2).md.",
@@ -146,13 +146,13 @@ describe("Files uploads", () => {
     expect(ctx.calls.progress.at(-1)?.state).toBeNull();
   });
 
-  it("reloads_the_open_folder_after_upload_commits", async () => {
+  it("looks_for_changes_at_once_after_upload_commits", async () => {
     const window = open();
-    const initialReads = window.listingReads();
+    await waitFor(() => { expect(window.checks()).toBe(1); });
     await drop(window, [fileOf("fresh.bin", 3)]);
     await waitFor(() => {
       expect(window.server.files.map((file) => file.name)).toEqual(["fresh.bin"]);
-      expect(window.listingReads()).toBeGreaterThan(initialReads);
+      expect(window.checks()).toBeGreaterThan(1);
     });
   });
 

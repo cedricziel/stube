@@ -15,6 +15,8 @@ import {
   mountItem,
   node,
   nodePath,
+  placed,
+  placedPath,
   problem,
 } from "./fixtures.ts";
 
@@ -98,13 +100,12 @@ describe("Files live updates", () => {
     cleanup.push(() => {
       vi.useRealTimers();
     });
-    const list = children((n) =>
-      n === 1 ? [] : [node(fileId(8), "family.jpg")],
-    );
+    const list = children(() => []);
     let checks = 0;
     const { el } = open(`/folder/${DOCS.id}`, {
       ...folder(DOCS, [], [HOME_ROOT]),
       [childrenPath(DOCS.id)]: list.fixture,
+      [placedPath(DOCS.id)]: placed(() => [node(fileId(8), "family.jpg")]),
       [changesPath("s1")]: () =>
         Response.json(
           ++checks < 3 ? NO_CHANGES : { ...NO_CHANGES, created: [fileId(8)] },
@@ -117,6 +118,7 @@ describe("Files live updates", () => {
     expect(list.listed).toBe(1);
     await vi.advanceTimersByTimeAsync(10000);
     expect(names(el)).toEqual(["family.jpg"]);
+    expect(list.listed).toBe(1);
   });
 
   it("hidden_or_closed_window_stops_polling", async () => {
@@ -127,11 +129,11 @@ describe("Files live updates", () => {
       vi.useRealTimers();
     });
     const base = filesContext({ api: { [changesPath("s1")]: NO_CHANGES } });
-    const stop = followSpace(
+    const following = followSpace(
       base,
       { id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" },
       "s1",
-      () => false,
+      () => Promise.resolve(true),
       () => Promise.resolve("s1"),
       base.signal,
     );
@@ -144,13 +146,13 @@ describe("Files live updates", () => {
     document.dispatchEvent(new Event("visibilitychange"));
     await vi.advanceTimersByTimeAsync(0);
     expect(base.calls.api).toHaveLength(2);
-    stop();
+    following.stop();
     document.dispatchEvent(new Event("visibilitychange"));
     await vi.advanceTimersByTimeAsync(30000);
     expect(base.calls.api).toHaveLength(2);
   });
 
-  it("temporary_listing_failure_recovers_in_place", async () => {
+  it("temporary_failure_recovers_in_place", async () => {
     vi.useFakeTimers();
     cleanup.push(() => {
       vi.useRealTimers();
@@ -158,18 +160,14 @@ describe("Files live updates", () => {
     let calls = 0;
     const { el } = open(`/folder/${DOCS.id}`, {
       ...folder(DOCS, [], [HOME_ROOT]),
-      [childrenPath(DOCS.id)]: () =>
-        ++calls === 2
+      [placedPath(DOCS.id)]: (request: Request) =>
+        ++calls === 1
           ? problem(503, "urn:stube:problem:unavailable")
-          : Response.json({
-              items: calls === 1 ? [] : [node(fileId(8), "family.jpg")],
-              next_cursor: null,
-              state: "s1",
-            }),
+          : placed(() => [node(fileId(8), "family.jpg")])(request),
       [changesPath("s1")]: { ...NO_CHANGES, created: [fileId(8)] },
     });
     await vi.advanceTimersByTimeAsync(0);
-    expect(calls).toBe(2);
+    expect(calls).toBe(1);
     await vi.advanceTimersByTimeAsync(2000);
     expect(names(el)).toEqual(["family.jpg"]);
   });
@@ -220,15 +218,13 @@ describe("Files live updates", () => {
   });
 
   it("remote_upload_appears_without_reload", async () => {
-    const list = children((call) =>
-      call === 1
-        ? [node(fileId(6), "taxes.pdf")]
-        : [node(fileId(6), "taxes.pdf"), node(fileId(9), "upload.jpg")],
-    );
+    const rows = [node(fileId(6), "taxes.pdf"), node(fileId(9), "upload.jpg")];
+    const list = children(() => rows.slice(0, 1));
     let caughtUp = false;
     const { el, ctx, emit, listeners } = open(`/folder/${DOCS.id}`, {
       ...folder(DOCS, [], [HOME_ROOT]),
       [childrenPath(DOCS.id)]: list.fixture,
+      [placedPath(DOCS.id)]: placed(() => rows),
       // Nothing changed while the window subscribed; then the upload lands.
       [changesPath("s1")]: () => {
         const first = !caughtUp;
@@ -256,6 +252,7 @@ describe("Files live updates", () => {
     emit(changed("s2"));
     await Promise.resolve();
     expect(ctx.calls.api.filter((c) => c.includes("/changes"))).toHaveLength(2);
+    expect(list.listed).toBe(1);
   });
 
   it("changes_that_miss_the_folder_keep_the_listing", async () => {
@@ -331,11 +328,11 @@ describe("Files live updates", () => {
       },
     });
     let reloads = 0;
-    const stop = followSpace(
+    const following = followSpace(
       base,
       { id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" },
       "s1",
-      () => true,
+      () => Promise.resolve(false),
       () => {
         reloads += 1;
         return Promise.resolve("s2");
@@ -343,7 +340,9 @@ describe("Files live updates", () => {
       base.signal,
       () => 0,
     );
-    cleanup.push(stop);
+    cleanup.push(() => {
+      following.stop();
+    });
     await waitFor(() => {
       expect(reloads).toBe(1);
     });

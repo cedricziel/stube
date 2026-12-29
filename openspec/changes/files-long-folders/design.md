@@ -24,8 +24,16 @@ The folder, its path and its first page are read together. The folder's name can
 
 ## D4. Where a changed row belongs
 
-`GET /folders/{id}/children/placed` takes up to 100 IDs and answers, in list order, each child that is in the folder and that the caller may view, with the ID of the child after it. Every other ID is left out without a reason, so a caller cannot tell a file they may not see from one that does not exist. Rights are checked for each row and for each `next`.
+`GET /folders/{id}/children/placed` takes up to 100 IDs and answers, in list order, each child that is in the folder and that the caller may view, with the ID of the child before it as `previous`. Every other ID is left out without a reason, so a caller cannot tell a file they may not see from one that does not exist. Rights are checked for each row and for each `previous`; one that the caller may not view is left out of the answer, and the window then reads its pages again.
+
+`previous` and not the next child, because rows are known from the top: a new row right behind the last loaded one can be shown, and one further down is recognised by a `previous` that is not loaded.
+
+`Listing.update` asks for the changed IDs, for the folders among the rows, whose counts may have changed, and for rows that could not be placed the last time. It removes every row that it asked for and puts back what was answered, in one pass. It takes the place of a page request, so it never runs beside one. When it would take more requests than there are pages loaded, the pages are read again.
 
 A view link is refused, because its page does not follow changes and so never asks where a row belongs.
 
 The route has a `ParityExemption`: it exists to update a list on a screen, and `files_list` answers the same question for an assistant. The `name` filter is on `files_list` too.
+
+## D5. Rows of folders that were left
+
+The window keeps the rows, the cursor and the change state of the last eight folders. On the way back it reads the folder and its path first, shows the rows only when both answered, and asks for the changes since that state. When the state expired or rights changed, the server answers 410 and the window reads the pages again. A folder whose space is not known cannot be followed, so its pages are read again before it shows. The rows are in memory only, and a window belongs to one account and household.
