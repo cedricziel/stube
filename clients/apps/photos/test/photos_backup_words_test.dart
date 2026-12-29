@@ -124,6 +124,14 @@ void main() {
       'location; videos don’t.',
     );
     expect(
+      const BackupAccess(
+        media: LibraryAccess.limited,
+        location: true,
+        selectedCount: 1,
+      ).summary,
+      startsWith('Allowed to read 1 selected photo or video; '),
+    );
+    expect(
       const BackupAccess(media: LibraryAccess.full, location: true).summary,
       'Allowed to read all photos and videos. Photos keep their location.',
     );
