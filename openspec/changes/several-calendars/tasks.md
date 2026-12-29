@@ -37,14 +37,14 @@ guide (130). A person adds a calendar on web and in Hub and tells its events apa
 
 ## 3. Delete, restore and leave
 
-About 480 lines. A person can undo a deletion, and what only they saw is kept and removed
+About 1,900 lines in three pull requests, about half of them tests. A person can undo a deletion, and what only they saw is kept and removed
 like Private.
 
 - [x] 3.1 Start with `deleted_calendar_is_unknown_everywhere`, `restored_calendar_keeps_ids_and_etags`, `only_the_owner_deletes_or_restores`, `delete_calendar_parity`, `retried_deletion_answers_once` and `standing_approval_cannot_delete_a_calendar`. Add `DELETE`, `restore`, `deleted=true` and the tools.
 - [x] 3.2 Start with `calendar_is_gone_after_30_days`, `returning_owner_finds_added_calendars`, `deleted_account_leaves_no_added_calendar` and `added_calendars_wait_for_a_guest`. Extend the subscriber and the daily job.
 - [x] 3.3 Start with `account_export_holds_my_added_calendars`, also for a guest. Nobody else can view an added calendar yet. Group 8 adds the rule for shared ones.
 - [x] 3.4 Start with the tests of the dialogs for leaving a household, removing a member and deleting an account, each "says that calendars only … can see are deleted", in `web/system` and in Hub. Add the sentences of design decision 7 for calendars that nobody else sees, without a name or a number.
-- [ ] 3.5 Start with "says how many events go and that they can come back" and "restores a calendar". Add the question and **Deleted calendars** to the screens.
+- [x] 3.5 Start with "says how many events go and that they can come back" and "restores a calendar". Add the question and **Deleted calendars** to the screens.
 
 ## 4. Added calendars on the phone
 

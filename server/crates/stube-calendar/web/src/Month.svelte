@@ -222,7 +222,7 @@
   }
   .title {
     overflow: hidden;
-    border-inline-start: 3px solid var(--edge);
+    border-inline-start: var(--space-1) solid var(--edge);
     border-radius: var(--radius-sm);
     text-overflow: ellipsis;
     white-space: nowrap;

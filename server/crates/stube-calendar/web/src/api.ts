@@ -16,7 +16,12 @@ export interface Calendar {
   colour: Swatch;
   /** How many events are in it. */
   events: number;
+  /** Only for a deleted one: until when it can come back. */
+  restorable_until?: string;
 }
+/** How many events are in it, in words. */
+export const count = ({ events }: Calendar, locale: string) =>
+  `${events.toLocaleString(locale)} ${events === 1 ? "event" : "events"}`;
 const alone =
   "Only you see this event in Stube. Whoever runs the server can reach the stored data.";
 /** Who sees an event there. */
@@ -35,9 +40,16 @@ export const colours = (place: Calendar | undefined) => {
 };
 
 const order = { private: 0, shared: 1, added: 2 };
-/** Their own calendar comes first: a new event starts there. The added ones come last. */
-export async function calendars(ctx: ModuleContext): Promise<Calendar[]> {
-  const answer = await request(ctx, "/api/calendar/v1/calendars");
+/**
+ * Their own calendar comes first: a new event starts there. The added ones come last. With
+ * `deleted`, only those that they can bring back.
+ */
+export async function calendars(
+  ctx: ModuleContext,
+  deleted = false,
+): Promise<Calendar[]> {
+  const which = deleted ? "?deleted=true" : "";
+  const answer = await request(ctx, "/api/calendar/v1/calendars" + which);
   const { items } = (await answer.json()) as { items: Calendar[] };
   return items.sort((a, b) => order[a.kind] - order[b.kind]);
 }

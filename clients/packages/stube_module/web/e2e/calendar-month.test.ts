@@ -110,6 +110,15 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
               incomplete: false,
             },
           };
+        if (path === "/api/calendar/v1/calendars?deleted=true")
+          return {
+            body: {
+              items: [
+                { id: CLUB.replace(/3$/, "4"), kind: "added", name: "Choir", colour: "purple", events: 38, restorable_until: "2027-04-12T09:00:00Z" },
+                { id: CLUB.replace(/3$/, "5"), kind: "added", name: "House move", colour: "orange", events: 1, restorable_until: "2027-03-24T09:00:00Z" },
+              ],
+            },
+          };
         if (path === "/api/calendar/v1/calendars")
           return {
             body: {
@@ -145,6 +154,16 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       await page.getByText("Green", { exact: true }).click();
       await shoot("calendar");
       await page.getByRole("button", { name: "Cancel" }).click();
+      await page.getByRole("button", { name: "More for Chess club" }).click();
+      await page.getByRole("menuitem", { name: "Delete calendar" }).click();
+      await page.getByRole("dialog").waitFor();
+      await shoot("delete");
+      await page.getByRole("button", { name: "Cancel" }).click();
+      await page.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Deleted calendars" }).click();
+      await page.getByRole("button", { name: "Restore Choir" }).waitFor();
+      await shoot("deleted");
+      await page.getByRole("button", { name: "Close" }).last().click();
       await page.getByRole("button", { name: "Football practice" }).click();
       await page.getByRole("dialog").waitFor();
       await shoot("which");
