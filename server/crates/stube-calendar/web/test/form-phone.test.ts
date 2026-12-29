@@ -116,6 +116,33 @@ test("a keyboard over the page lifts Save and the field above it", async () => {
   });
 });
 
+// An iPhone at Safari's page zoom of 150 %, for larger text. It raises the scale as two fingers do.
+test("at 150 percent the keyboard leaves Save and the field in view", async () => {
+  const { view, form } = await open(268, 476);
+  const where = view.getByLabelText("Place");
+  where.focus();
+  const seen = window.visualViewport;
+  if (!seen) throw new Error("No visual viewport");
+  vi.spyOn(seen, "scale", "get").mockReturnValue(1.5);
+  vi.spyOn(seen, "height", "get").mockReturnValue(256);
+  seen.dispatchEvent(new Event("resize"));
+  const save = view.getByRole("button", { name: "Save" });
+  await waitFor(() => {
+    expect(box(save).bottom).toBeLessThanOrEqual(256);
+  });
+  await waitFor(() => {
+    expect(box(where).bottom).toBeLessThanOrEqual(box(bar(form)).top);
+  });
+  expect(box(where).top).toBeGreaterThanOrEqual(0);
+  // Two fingers on top of that show a part of the page, and Save does not follow them.
+  vi.spyOn(seen, "scale", "get").mockReturnValue(3);
+  vi.spyOn(seen, "width", "get").mockReturnValue(134);
+  vi.spyOn(seen, "height", "get").mockReturnValue(128);
+  seen.dispatchEvent(new Event("resize"));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(box(save).bottom).toBeGreaterThan(200);
+});
+
 test("Save does not take the room of a very low page", async () => {
   // A phone on its side with a keyboard.
   const { form } = await open(540, 150);
