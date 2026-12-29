@@ -420,7 +420,7 @@
     color: var(--danger);
   }
   .audience {
-    flex: 1 1 9rem;
+    flex: 1 1 14rem;
   }
   .actions {
     display: flex;

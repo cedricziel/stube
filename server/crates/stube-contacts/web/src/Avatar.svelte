@@ -50,8 +50,8 @@
     object-fit: cover;
   }
   .large {
-    inline-size: calc(var(--space-12) * 2);
-    block-size: calc(var(--space-12) * 2);
-    font: var(--type-display);
+    inline-size: var(--avatar, calc(var(--space-12) * 2));
+    block-size: var(--avatar, calc(var(--space-12) * 2));
+    font: var(--avatar-font, var(--type-display));
   }
 </style>
