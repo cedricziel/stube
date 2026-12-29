@@ -872,7 +872,7 @@ async fn message_names_the_target_first_whatever_the_arguments_say() {
 #[tokio::test]
 async fn message_shows_the_own_id_beside_the_name() {
     let harness = Harness::new().await;
-    let place = format!("Only 9 March 2027: {}", "x".repeat(200));
+    let place = format!("Only 9 March 2027: {}", "x".repeat(300));
     let result = harness
         .send(Call {
             args: json!({"id": ITEM, "place": place, "a": ITEM, "b": OTHER_ITEM}),
@@ -883,7 +883,7 @@ async fn message_shows_the_own_id_beside_the_name() {
         .as_str()
         .unwrap();
     let (first, others) = message.split_once('\n').unwrap();
-    let shown = format!("Only 9 March 2027: {}…", "x".repeat(101));
+    let shown = format!("Only 9 March 2027: {}…", "x".repeat(221));
     assert_eq!(first, format!("Delete item: \"{shown}\" ({ITEM})"));
     assert_eq!(others, format!("Also named: item {OTHER_ITEM}"));
 }

@@ -5,7 +5,8 @@ use crate::{
         PATH, components, event_id, if_match, inline, invalid, json_body, missing, named,
         operation, parameter, respond, revision, revision_answer,
     },
-    fields::{self, CalendarEventChange, CalendarEventFields, faults, refusal},
+    fields::{self, CalendarEventChange, CalendarEventFields, CalendarReminder, faults, refusal},
+    reminders::ALWAYS_ASKS,
 };
 use axum::{
     Extension, Json,
@@ -17,7 +18,7 @@ use axum::{
 use http::{HeaderMap, Method};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use stube_ical::{Refusal, Timestamp, change, create, delete_day, details};
+use stube_ical::{Refusal, Reminder, Timestamp, change, create, delete_day, details};
 use stube_sdk::{
     CoreProblem, FieldError, IdempotencyCompletion, ModuleCtx, Principal, Problem, RouteMeta,
     RouteSpec, StoredResponse,
@@ -48,7 +49,7 @@ struct CalendarEvent {
     /// Null for an event whose fields cannot be read. It can still be deleted.
     #[schema(required)]
     event: Option<CalendarEventFields>,
-    /// Whether a calendar app rings for it. Changing the fields keeps its reminders.
+    /// Whether a calendar app rings for it, as `reminders` of the event says in full.
     has_reminder: bool,
 }
 
@@ -113,7 +114,8 @@ async fn read(
         has_reminder: found
             .as_ref()
             .is_some_and(|found| !found.reminders.is_empty()),
-        event: found.map(|found| CalendarEventFields::of(calendar, &found.fields)),
+        event: found
+            .map(|found| CalendarEventFields::of(calendar, &found.fields, &found.reminders)),
     })
 }
 
@@ -154,7 +156,7 @@ async fn update(
     Ok(CalendarSavedEvent {
         id: format!("stube:calendar:event:{id}"),
         etag: format!("\"{tag}\""),
-        event: CalendarEventFields::of(place.global(), &found.fields),
+        event: CalendarEventFields::of(place.global(), &found.fields, &found.reminders),
     })
 }
 
@@ -185,12 +187,21 @@ async fn add(
 ) -> Result<CalendarSavedEvent, Problem> {
     let id = Uuid::now_v7();
     let fields = input.read()?;
-    let source = create(&id.to_string(), Timestamp::now(), &fields, &[]).map_err(faults)?;
+    let wanted = CalendarReminder::wanted(&input.reminders);
+    let source = create(&id.to_string(), Timestamp::now(), &fields, &wanted).map_err(faults)?;
+    let reminders: Vec<_> = wanted
+        .iter()
+        .enumerate()
+        .map(|(id, one)| Reminder {
+            id,
+            minutes_before_start: one.minutes_before_start,
+        })
+        .collect();
     let tag = store.put(place, id, None, &source).await?;
     Ok(CalendarSavedEvent {
         id: format!("stube:calendar:event:{id}"),
         etag: format!("\"{tag}\""),
-        event: CalendarEventFields::of(place.global(), &fields),
+        event: CalendarEventFields::of(place.global(), &fields, &reminders),
     })
 }
 
@@ -452,7 +463,7 @@ pub(super) fn routes() -> [RouteSpec; 4] {
         "The event, or the day, after the change. The quoted ETag identifies this revision",
         true,
     )
-    .description(Some("Changes the named fields of an event or of one of its days. Everything else that a calendar app stored stays as it is. A new start or repeat for an event with days that were changed one by one answers 409 until discard_changed_days is true"))
+    .description(Some("Changes the named fields of an event or of one of its days. Everything else that a calendar app stored stays as it is. A new start or repeat that would lose days that were changed one by one answers 409 until discard_changed_days is true"))
     .parameter(event_id())
     .parameter(if_match_parameter())
     .request_body(Some(json_body("CalendarEventChange")));
@@ -504,19 +515,20 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
         ToolSpec::builder(
             "create_event",
             "Add a calendar event",
-            "Add an event to a calendar from its title, start, end, repeat, place and notes. Name the calendar by its ID from calendar_list_calendars. Every member of the household except guests sees and can change an event in the shared calendar. Nobody else sees one in the private calendar. For the others, the list says who sees them. Use the private calendar unless the person asked to share the event.",
+            "Add an event to a calendar from its title, start, end, repeat, place, notes and reminders. Name the calendar by its ID from calendar_list_calendars. Every member of the household except guests sees and can change an event in the shared calendar. Nobody else sees one in the private calendar. For the others, the list says who sees them. Use the private calendar unless the person asked to share the event. A reminder rings on the phones and computers that have the calendar, for everyone who has it, and not in Stube. The person is asked first when others have it.",
         )
         .input_schema(inline("CalendarEventFields", &schemas))
         .output_schema(inline("CalendarSavedEvent", &schemas))
         .output_trust(OutputTrust::UserControlled)
         .annotations(ToolAnnotations::new(false, false, false, false))
+        .may_always_confirm(ALWAYS_ASKS)
         .transactional_replay()
         .rest_counterpart("POST", EVENTS)
         .build()?,
         ToolSpec::builder(
             "get_event",
             "Read a calendar event",
-            "Read an event or one of its days: title, start, end, repeat, place and notes, its current quoted etag, and the whole event as iCalendar text.",
+            "Read an event or one of its days: title, start, end, repeat, place, notes and reminders, its current quoted etag, and the whole event as iCalendar text.",
         )
         .input_schema(json!({"type":"object","properties":{"id":id,"recurrence_id":day},"required":["id"],"additionalProperties":false}))
         .output_schema(inline("CalendarEvent", &read_schemas()))
@@ -527,12 +539,13 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
         ToolSpec::builder(
             "update_event",
             "Change a calendar event",
-            "Change the named fields of an event, or of one day when recurrence_id is given, for everyone who can see it and on their phones. Everything else stays as it is. When a new start or repeat would lose days that were changed one by one, the answer says how many: ask the person before you send discard_changed_days true.",
+            "Change the named fields of an event, or of one day when recurrence_id is given, for everyone who can see it and on their phones. Everything else stays as it is. When a new start or repeat would lose days that were changed one by one, the answer says how many: ask the person before you send discard_changed_days true. The list of reminders replaces the old one: send the id of each that stays. The person is asked first when a new or moved one rings for others.",
         )
         .input_schema(change)
         .output_schema(inline("CalendarSavedEvent", &schemas))
         .output_trust(OutputTrust::UserControlled)
         .annotations(ToolAnnotations::new(false, true, true, false))
+        .may_always_confirm(ALWAYS_ASKS)
         .transactional_replay()
         .rest_counterpart("PATCH", PATH)
         .build()?,

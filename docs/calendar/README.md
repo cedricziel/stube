@@ -334,6 +334,9 @@ another app stored it, including reminders.
   repeating event ends in the second of them and you change only its start, the event
   ends in the first, an hour earlier. Check the end after saving, and set it to a later
   time if the event must last longer.
+- **A reminder from an assistant:** the devices that have the calendar ring, not Stube. If
+  other people have the calendar, the assistant always asks you before it sets one or changes
+  its time, also when you let it delete or overwrite without asking.
 - **Someone else was faster:** nothing is saved. The form shows the newer version and
   lists what you had entered, so that you can enter it again. The list stays until you
   save. If the event is gone, the page shows what you had entered before it closes.
@@ -427,6 +430,10 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/jso
 For an all-day event, give `{"date": "2027-03-02"}` for both. The end is the day after
 the last one.
 
+For reminders, add `"reminders": [{"minutes_before_start": 10}]`, at most five new ones. The
+devices that have the calendar ring, and Stube sends nothing. For an all-day event, count from
+midnight at its start: 900 is the day before at 9:00, and -540 is the day itself at 9:00.
+
 To change an event, send the fields that differ with PATCH to
 `/api/calendar/v1/events/{id}`, with the current `etag` as If-Match, or call
 `calendar_update_event`. Everything else that a phone saved stays as it is. Add
@@ -434,6 +441,12 @@ To change an event, send the fields that differ with PATCH to
 repeat does not fit days that were changed one by one. The server then answers 409 with
 their number until the request has `"discard_changed_days": true`. When only `until` or `count`
 differs, it does so only for changed days after the new end, and the others stay.
+
+`reminders` is the whole list. Name one that stays by the `id` from the last answer, and add
+`minutes_before_start` to change its time. One that is not in the list is removed. Without
+`reminders`, all stay. A reminder after the start, such as -540, does not fit an event with a
+time. A change from an all-day event to one with a time therefore answers 400 until that
+reminder gets another time or is left out of the list.
 
 To delete an event with all its days, send DELETE to the same address with the
 current `etag` as If-Match. Add `?recurrence_id=` to delete one day. A repeated request
@@ -534,9 +547,15 @@ calendar:write for import and deletion. Every member can see an event in the sha
 Before an assistant saves a new event with `calendar_put_event`, it asks you and names the
 calendar and who sees it: "Private, seen only by you" or "Household, seen by all but
 guests". Before it replaces, changes or deletes an event, the question says which calendar
-the event is in. `calendar_create_event` only adds an event and does not ask. If you allowed
-the assistant to change things unattended, it asks only before a move, an import or the
-deletion or a share of a calendar.
+the event is in. `calendar_create_event` only adds an event and does not ask, except for a
+reminder as below. If you allowed the assistant to change things unattended, it asks only
+before a move, an import, the deletion or a share of a calendar, and such a reminder.
+
+A new reminder that rings for other people always asks, and so does another time for one:
+through `calendar_create_event`, `calendar_update_event` and an alarm in the text of
+`calendar_put_event`. The question names the calendar, who sees it and the reminder. An app
+that cannot ask gets 403, and nothing is stored. The question before a move says when the
+event's reminder will ring for others.
 
 <!-- /contributors -->
 
