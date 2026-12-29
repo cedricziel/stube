@@ -212,8 +212,138 @@ describe("Photos phone grid in a real browser", () => {
       });
     }
 
+    const canvas = () => document.querySelector(".tile-canvas")?.getBoundingClientRect();
+    const strip = (): HTMLElement => {
+      const node = rail();
+      if (!node) throw new Error("expected the rail");
+      return node;
+    };
+    const opacity = () => getComputedStyle(strip()).opacity;
+    const atTheEdge = () => document.elementFromPoint(window.innerWidth - 20, window.innerHeight / 2);
+    /** The middle of the thumb, which runs from its own half below the top to its half above the bottom. */
+    const thumb = () => {
+      const box = slider().getBoundingClientRect();
+      const along = Number(slider().value) / Number(slider().max);
+      return { x: box.left + box.width / 2, y: box.top + 22 + along * (box.height - 44) };
+    };
+    const atTheThumb = () => document.elementFromPoint(thumb().x, thumb().y);
+    /** Drags the thumb from where it is to this far below the slider's top. */
+    async function dragThumb(to: number) {
+      const box = slider().getBoundingClientRect();
+      const x = box.width / 2;
+      await userEvent.dragAndDrop(slider(), slider(), {
+        sourcePosition: { x, y: thumb().y - box.top },
+        targetPosition: { x, y: to },
+        force: true,
+      });
+    }
+    const timeline = () => {
+      const grid = document.querySelector<HTMLElement>(".timeline");
+      if (!grid) throw new Error("expected the grid");
+      return grid;
+    };
+
+    it("the_photos_use_the_whole_width_with_the_same_margin_on_both_sides", async () => {
+      await openMonths(390);
+
+      // Nothing takes a column: no strip beside the grid and no scrollbar of its own.
+      expect(timeline().offsetWidth - timeline().clientWidth).toBe(0);
+      expect(Math.round(canvas()?.left ?? 0)).toBe(12);
+      expect(Math.round(canvas()?.right ?? 0)).toBe(390 - 12);
+    });
+
+    it("the_strip_is_out_of_sight_and_takes_no_taps_at_rest", async () => {
+      await openMonths(390);
+
+      await waitFor(() => {
+        expect(opacity()).toBe("0");
+      }, { timeout: 4000 });
+      expect(atTheEdge()?.closest(".rail")).toBeNull();
+    });
+
+    it("scrolling_shows_it_with_the_month_beside_the_thumb_and_it_goes_again", async () => {
+      await openMonths(390);
+      await waitFor(() => {
+        expect(opacity()).toBe("0");
+      }, { timeout: 4000 });
+
+      timeline().scrollTop = 400;
+
+      await waitFor(() => {
+        expect(opacity()).toBe("1");
+      });
+      const label = rail()?.querySelector<HTMLElement>(".bubble");
+      expect(label?.classList.contains("shown")).toBe(true);
+      expect(label?.textContent).toMatch(/^[A-Z][a-z]+ 2030$/);
+      expect(atTheThumb()).toBe(slider());
+      await waitFor(() => {
+        expect(opacity()).toBe("0");
+      }, { timeout: 4000 });
+    });
+
+    it("only_the_thumb_takes_touches_and_the_rest_of_the_strip_reaches_the_photos", async () => {
+      await openMonths(390, 60);
+      timeline().scrollTop = 40;
+      await waitFor(() => {
+        expect(opacity()).toBe("1");
+      });
+      const box = slider().getBoundingClientRect();
+
+      // The newest month is shown, so the thumb is at the top: a swipe or a tap lower down is the grid's.
+      expect(atTheThumb()).toBe(slider());
+      for (const y of [box.top + box.height / 2, box.bottom - 30]) {
+        const hit = document.elementFromPoint(window.innerWidth - 20, y);
+        expect(hit?.closest(".rail")).toBeNull();
+        expect(hit?.closest(".timeline")).not.toBeNull();
+      }
+    });
+
+    it("dragging_the_thumb_changes_the_month", async () => {
+      await openMonths(390, 60);
+      slider().focus();
+
+      await dragThumb(slider().getBoundingClientRect().height / 2);
+
+      await waitFor(() => {
+        expect(Number(slider().value)).toBeGreaterThan(20);
+      });
+      expect(timeline().scrollTop).toBeGreaterThan(0);
+    });
+
+    it("focus_keeps_it_in_sight", async () => {
+      await openMonths(390);
+
+      slider().focus();
+
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      expect(opacity()).toBe("1");
+      expect(slider().getBoundingClientRect().width).toBeGreaterThanOrEqual(24);
+    });
+
+    it("it_does_not_fade_where_motion_is_reduced", async () => {
+      await openMonths(390);
+      document.documentElement.dataset["motion"] = "reduce";
+
+      try {
+        expect(getComputedStyle(strip()).transitionDuration).toBe("0s");
+      } finally {
+        delete document.documentElement.dataset["motion"];
+      }
+    });
+
+    it("scrolling_shows_no_strip_where_everything_fits_on_about_one_screen", async () => {
+      await openMonths(390, 3);
+
+      timeline().scrollTop = 40;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      expect(opacity()).toBe("0");
+      expect(atTheEdge()?.closest(".rail")).toBeNull();
+    });
+
     it("scrubber_thumb_meets_touch_target_at_390", async () => {
       await openMonths(390, 60);
+      slider().focus();
       const box = slider().getBoundingClientRect();
 
       expect(box.width).toBeGreaterThanOrEqual(44);
@@ -222,28 +352,6 @@ describe("Photos phone grid in a real browser", () => {
       await userEvent.click(slider(), { position: { x: box.width / 2, y: 40 } });
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(slider().value).toBe("0");
-    });
-
-    it("scrubber_rail_does_not_overlap_tiles_at_390", async () => {
-      await openMonths(390);
-      const strip = rail()?.getBoundingClientRect();
-      if (!strip) throw new Error("expected the rail");
-
-      expect(options().length).toBeGreaterThan(0);
-      for (const rect of rects()) {
-        const apart = rect.right <= strip.left + 0.5 || rect.left >= strip.right - 0.5;
-        expect(apart).toBe(true);
-      }
-    });
-
-    it("scrubber_rail_is_slim_while_its_touch_target_covers_no_tile", async () => {
-      await openMonths(390);
-      const strip = rail()?.getBoundingClientRect();
-      const target = slider().getBoundingClientRect();
-
-      expect(strip?.width).toBeLessThanOrEqual(32);
-      expect(target.width).toBeGreaterThanOrEqual(44);
-      for (const rect of rects()) expect(rect.right).toBeLessThanOrEqual(target.left + 0.5);
     });
 
     for (const width of [360, 390]) {
@@ -262,20 +370,20 @@ describe("Photos phone grid in a real browser", () => {
 
     it("scrubber_vertical_orientation_newest_on_top", async () => {
       await openMonths(390);
+      slider().focus();
       const box = slider().getBoundingClientRect();
 
       expect(box.height).toBeGreaterThan(box.width);
-      // The thumb is 44 px tall and its centre runs from 22 px below the top to 22 px above the bottom, so a
-      // click 22 px above the bottom is on the last month exactly, which is the oldest. The grid shows it
-      // too: the last month is too short to scroll to the top of the grid, and the thumb still stays on it.
-      await userEvent.click(slider(), { position: { x: box.width / 2, y: box.height - 22 } });
+      // To the bottom of its run is the oldest month. The grid shows it too: the last month is too short to
+      // scroll to the top of the grid, and the thumb still stays on it.
+      await dragThumb(box.height - 22);
       await waitFor(() => {
         expect(slider().value).toBe("5");
       });
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(slider().value).toBe("5");
       // And near the top the newest.
-      await userEvent.click(slider(), { position: { x: box.width / 2, y: 4 } });
+      await dragThumb(4);
       await waitFor(() => {
         expect(slider().value).toBe("0");
       });

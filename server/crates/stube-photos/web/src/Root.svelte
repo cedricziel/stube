@@ -1106,11 +1106,28 @@
     if (load) void loadAround(index);
   }
 
+  /** Whether there is anywhere to jump to. */
+  const moreThanAScreen = $derived.by(() => {
+    const last = monthLayouts.at(-1);
+    // Nothing measured yet says nothing about what fits.
+    return viewportHeight === 0 || !last || last.top + last.height > viewportHeight * 1.25;
+  });
+
   /** A pointer is dragging the scrubber: the grid follows it, and only where it lands is read. */
   let scrubbing = $state(false);
-  /** The month bubble beside the dragged thumb, kept for a moment after the release. */
-  let bubble = $state(false);
-  let bubbleTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A phone's month strip lies over the photos: it shows while they move, and for a moment after. */
+  let stripShown = $state(false);
+  let stripTimer: ReturnType<typeof setTimeout> | undefined;
+  function showStrip(): void {
+    // Where all of it fits on about one screen there is nowhere to jump to.
+    if (!moreThanAScreen) return;
+    clearTimeout(stripTimer);
+    stripShown = true;
+    if (scrubbing) return;
+    stripTimer = setTimeout(() => {
+      stripShown = false;
+    }, 1500);
+  }
   /** The pointer that drags: another pointer's release or cancel is not the end of the drag. */
   let scrubPointer: number | undefined;
   /**
@@ -1119,10 +1136,9 @@
    */
   function startScrub(event: PointerEvent): void {
     if (!event.isPrimary || event.button !== 0 || (event.pointerType === "mouse" && event.ctrlKey)) return;
-    clearTimeout(bubbleTimer);
     scrubPointer = event.pointerId;
     scrubbing = true;
-    bubble = true;
+    showStrip();
   }
   /** The end of the dragging pointer, by release, cancel or lost capture, ends the drag; no other pointer's. */
   function endScrubFor(event: PointerEvent): void {
@@ -1134,10 +1150,7 @@
     scrubbing = false;
     scrubPointer = undefined;
     scrollToMonth(activeIndex);
-    clearTimeout(bubbleTimer);
-    bubbleTimer = setTimeout(() => {
-      bubble = false;
-    }, 1000);
+    showStrip();
   }
 
   let scrubberInput: HTMLInputElement | undefined = $state();
@@ -1195,13 +1208,14 @@
     return () => {
       window.removeEventListener("resize", measure);
       observer?.disconnect();
-      clearTimeout(bubbleTimer);
+      clearTimeout(stripTimer);
     };
   });
 
   function onScroll(): void {
     if (!viewport) return;
     scrollTop = viewport.scrollTop;
+    showStrip();
     // The scrubber owns the month while it is dragged and where it jumped to, however short that month is.
     if (scrubbing || (jumpedTo !== null && Math.abs(scrollTop - jumpedTo) < 1)) return;
     jumpedTo = null;
@@ -1788,6 +1802,7 @@
     <div
       bind:this={viewport}
       class="timeline"
+      class:phone={compact}
       role="listbox"
       aria-label="Photo timeline"
       aria-multiselectable={selecting ? "true" : undefined}
@@ -1883,11 +1898,11 @@
       {/each}
     </div>
     {#if compact}
-      <div class="rail">
+      <div class="rail" class:shown={stripShown}>
         {@render scrubber()}
         <span
           class="bubble"
-          class:shown={bubble}
+          class:shown={stripShown}
           aria-hidden="true"
           style:top="calc(var(--touch-target) / 2 + (100% - var(--touch-target)) * {activeIndex / Math.max(1, buckets.length - 1)})"
         >{monthLabel(activeBucket?.key ?? "2000-01")}</span>
@@ -2072,15 +2087,38 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  /* On a phone the scrubber is a strip beside the grid, so the grid's own width leaves it out. */
-  /* The column is slim; the slider stays a touch wide, reaching into the grid's own padding. */
+  /* Over the photos, at the window's edge: it takes no column. Only the thumb takes touches, so a swipe
+     or a tap beside it reaches the photos, and out of sight nothing does. It stays in the page, so that
+     the keyboard and a screen reader reach it at any time. */
   .rail {
-    position: relative;
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    z-index: 2;
     display: flex;
-    flex: none;
-    inline-size: var(--space-8);
+    inline-size: var(--touch-target);
     padding-block: var(--space-2);
     box-sizing: border-box;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--duration-fast);
+  }
+  .rail.shown,
+  .rail:focus-within {
+    opacity: 1;
+  }
+  /* One rule each: a browser drops a whole rule for a selector it does not know. */
+  .rail.shown input::-webkit-slider-thumb,
+  .rail:focus-within input::-webkit-slider-thumb {
+    pointer-events: auto;
+  }
+  .rail.shown input::-moz-range-thumb,
+  .rail:focus-within input::-moz-range-thumb {
+    pointer-events: auto;
+  }
+  :global([data-motion="reduce"]) .rail,
+  :global([data-motion="reduce"]) .bubble {
+    transition: none;
   }
   .rail input {
     position: relative;
@@ -2089,32 +2127,32 @@
     writing-mode: vertical-lr;
     width: var(--touch-target);
     height: 100%;
-    margin: 0 0 0 calc(var(--space-8) - var(--touch-target));
+    margin: 0;
     background: transparent;
     touch-action: none;
   }
   .rail input::-webkit-slider-runnable-track {
     width: var(--touch-target);
-    background: linear-gradient(var(--surface-sunken), var(--surface-sunken)) right var(--space-3)
+    background: linear-gradient(var(--surface-sunken), var(--surface-sunken)) right var(--space-1)
       center / var(--space-2) 100% no-repeat;
   }
   .rail input::-moz-range-track {
     width: var(--touch-target);
-    background: linear-gradient(var(--surface-sunken), var(--surface-sunken)) right var(--space-3)
+    background: linear-gradient(var(--surface-sunken), var(--surface-sunken)) right var(--space-1)
       center / var(--space-2) 100% no-repeat;
   }
   .rail input::-webkit-slider-thumb {
     appearance: none;
     width: var(--touch-target);
     height: var(--touch-target);
-    background: linear-gradient(var(--accent), var(--accent)) right var(--space-3) center /
+    background: linear-gradient(var(--accent), var(--accent)) right var(--space-1) center /
       var(--space-2) 100% no-repeat;
     border: 0;
   }
   .rail input::-moz-range-thumb {
     width: var(--touch-target);
     height: var(--touch-target);
-    background: linear-gradient(var(--accent), var(--accent)) right var(--space-3) center /
+    background: linear-gradient(var(--accent), var(--accent)) right var(--space-1) center /
       var(--space-2) 100% no-repeat;
     border: 0;
   }
@@ -2163,6 +2201,7 @@
     white-space: nowrap;
   }
   .body {
+    position: relative;
     display: flex;
     flex: 1;
     min-height: 0;
@@ -2177,6 +2216,12 @@
     scrollbar-gutter: stable;
     padding: var(--space-1) var(--space-6) var(--space-4);
     outline: none;
+  }
+  /* A phone scrolls by touch and by the month strip: a scrollbar would only widen one margin. */
+  .timeline.phone {
+    scrollbar-gutter: auto;
+    scrollbar-width: none;
+    padding-inline: var(--space-3);
   }
   .timeline:focus-visible {
     box-shadow: var(--focus-ring);
