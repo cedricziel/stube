@@ -145,6 +145,11 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
           animations: "disabled",
         });
       await shoot("month");
+      await page.getByText("Day", { exact: true }).click();
+      await page.getByRole("button", { name: /^Football practice/ }).waitFor();
+      await shoot("day");
+      await page.getByText("Month", { exact: true }).click();
+      await page.getByRole("grid").waitFor();
       await page.getByRole("button", { name: "More actions" }).click();
       await page.getByRole("menuitem", { name: "Save Household as a file" }).waitFor();
       await shoot("actions");

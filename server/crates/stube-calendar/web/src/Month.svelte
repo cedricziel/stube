@@ -17,6 +17,7 @@
     locale,
     label,
     events,
+    incomplete,
     places,
     choose,
   }: {
@@ -29,6 +30,8 @@
     label: string;
     /** What happens on each day. `undefined` while it is not known. */
     events: Map<string, Occurrence[]> | undefined;
+    /** Events are missing, so that a number is not a fact. */
+    incomplete: boolean;
     /** The calendars of this person, for the colour and the lock. */
     places: Calendar[];
     choose: (day: string) => void;
@@ -44,17 +47,13 @@
 
   function announce(day: string) {
     const count = events?.get(day)?.length ?? 0;
+    const known = `${String(count)} ${count === 1 ? "event" : "events"}`;
+    const none = incomplete ? "events may be missing" : "no events";
     return [
       long(day),
       ...(day === today ? ["today"] : []),
       ...(events
-        ? [
-            count === 0
-              ? "no events"
-              : count === 1
-                ? "1 event"
-                : `${String(count)} events`,
-          ]
+        ? [count === 0 ? none : incomplete ? `at least ${known}` : known]
         : []),
     ].join(", ");
   }
