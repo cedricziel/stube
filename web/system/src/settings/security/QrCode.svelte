@@ -36,6 +36,5 @@
     inline-size: 12rem;
     max-inline-size: 100%;
     block-size: auto;
-    justify-self: center;
   }
 </style>
