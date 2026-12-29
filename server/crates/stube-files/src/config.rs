@@ -199,7 +199,7 @@ impl FilesConfig {
 
     /// Checks every mount against the rules of design D14, with `protected` as the paths no
     /// mount may overlap. A path that does not exist, or whose disk gives no answer, only
-    /// warns (the mount starts `unavailable`). Blocks for [`PATIENCE`] at most.
+    /// warns (the mount starts `unavailable`). Blocks for `PATIENCE` at most.
     ///
     /// # Errors
     ///
