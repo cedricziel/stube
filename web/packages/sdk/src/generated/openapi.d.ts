@@ -172,7 +172,7 @@ export interface paths {
         delete: operations["deleteCalendarEvent"];
         options?: never;
         head?: never;
-        /** @description Changes the named fields of an event or of one of its days. Everything else that a calendar app stored stays as it is. A new start or repeat for an event with days that were changed one by one answers 409 until discard_changed_days is true */
+        /** @description Changes the named fields of an event or of one of its days. Everything else that a calendar app stored stays as it is. A new start or repeat that would lose days that were changed one by one answers 409 until discard_changed_days is true */
         patch: operations["updateCalendarEvent"];
         trace?: never;
     };
@@ -3691,7 +3691,7 @@ export interface components {
             /** @description The revision to send in `If-Match`. */
             etag: string;
             event: components["schemas"]["CalendarEventFields"] | null;
-            /** @description Whether a calendar app rings for it. Changing the fields keeps its reminders. */
+            /** @description Whether a calendar app rings for it, as `reminders` of the event says in full. */
             has_reminder: boolean;
             /** @description The whole event as iCalendar text, also when one day was asked for. */
             ical: string;
@@ -3725,6 +3725,13 @@ export interface components {
              * @default null
              */
             recurrence_id?: string;
+            /**
+             * @description All reminders that it shall have. One with only its `id` stays, and one that is left
+             *     out is removed. All stay when the whole list is left out. A reminder after the start
+             *     needs another time when an all-day event gets a time.
+             * @default null
+             */
+            reminders?: components["schemas"]["CalendarReminder"][];
             /** @default null */
             repeat?: components["schemas"]["CalendarRepeat"] | null;
             /** @default null */
@@ -3742,6 +3749,8 @@ export interface components {
             end: components["schemas"]["CalendarMoment"];
             location: string | null;
             notes: string | null;
+            /** @description At most 5 new ones, no two at the same time. Missing when there are none. */
+            reminders?: components["schemas"]["CalendarReminder"][];
             repeat: components["schemas"]["CalendarRepeat"] | null;
             start: components["schemas"]["CalendarMoment"];
             /** @description 1 to 255 characters. */
@@ -3893,6 +3902,21 @@ export interface components {
             incomplete: boolean;
             items: components["schemas"]["CalendarOccurrence"][];
             next_cursor: string | null;
+        };
+        /** @description When phones and computers that have the calendar ring for an event. Stube itself does not. */
+        CalendarReminder: {
+            /**
+             * Format: int32
+             * @description Its place in the event, to keep it or give it another time. Leave it out for a new one.
+             */
+            id?: number | null;
+            /**
+             * Format: int32
+             * @description 10 for 10 minutes before the start, and 0 for the start. An all-day event starts at
+             *     midnight: -540 is 9:00 on its first day, and 900 is 9:00 the day before. Null for one
+             *     that another app set in a way that this cannot say. A kept one needs only its `id`.
+             */
+            minutes_before_start?: number | null;
         };
         /** @description How an event repeats. Without `until` and `count` it goes on. */
         CalendarRepeat: {

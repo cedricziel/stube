@@ -61,9 +61,9 @@ const MAX_IDS: usize = 10;
 
 /// The most characters of an object's name that a question shows.
 const MAX_NAME: usize = 60;
-/// The most characters of what a module calls its target, which can also say which part of
-/// it changes.
-const MAX_TARGET: usize = 120;
+/// The most characters of what a module calls its target, which can also say who has it and
+/// what changes.
+const MAX_TARGET: usize = 240;
 
 /// Looks up the objects a question names.
 pub trait Names: Send + Sync {

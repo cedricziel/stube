@@ -100,8 +100,8 @@ ring nine hours after its start. Nobody can choose that, so:
 
 - **The form** says "9 hours after the start" and asks for another time, or to remove it, before
   it saves.
-- **REST and MCP** refuse the change of kind with 400 at `reminders`, and say which reminder
-  needs a new time. The request has to give it another time or leave it out of its list. Its
+- **REST and MCP** refuse the change of kind with 400 at the entry, `/reminders/N`, that needs a
+  new time. Without a list in the request, N counts in the list of the event. The request has to give it another time or leave it out of its list. Its
   `id` alone is not enough, and neither is a request without `reminders`.
 - **A phone** cannot be asked. Its change is stored as it is. Reading an event with a time
   therefore also names a time up to 1,439 minutes after the start, so that the form and both
@@ -170,11 +170,13 @@ Calendar is the only user at first, so the answer has two values and no more.
 "Others have the calendar" is Household, and every other calendar that someone else can see.
 When a call names a reminder and the calendar or event is unknown, not visible to the caller or
 cannot be read, Calendar answers `Always` too, so the answer does not tell which it is. Removing a reminder and
-keeping one need no question of their own, and neither does a new start of an event whose
-reminder stays: these calls ask as the tool does today.
+keeping one need no question of their own. Neither does a change that makes an existing reminder
+ring at another time or more often: a new start, a new repeat, or switching between whole days
+and a time. These calls ask as the tool does today.
 
 `calendar_move_event` always asks already. When the event has a reminder and others have the new
-calendar, its question says so. `calendar_import_events` always asks too and stays as it is.
+calendar, its question says so, and Calendar answers `Always` for it. A yes to a question from
+before the calendar was shared then does not count. `calendar_import_events` always asks too and stays as it is.
 
 **The question** names the calendar and who has it, then the reminder and that it rings for
 them too, and the title last, because a person wrote it.

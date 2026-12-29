@@ -1623,6 +1623,7 @@ class CalendarEventChange {
     this.location,
     this.notes,
     this.recurrenceId,
+    this.reminders,
     this.repeat,
     this.start,
     this.title,
@@ -1649,6 +1650,14 @@ class CalendarEventChange {
         recurrenceId: json['recurrence_id'] == null
             ? null
             : json['recurrence_id'] as String,
+        reminders: json['reminders'] == null
+            ? null
+            : (json['reminders'] as List<dynamic>)
+                  .map(
+                    (item) =>
+                        CalendarReminder.fromJson(item as Map<String, dynamic>),
+                  )
+                  .toList(),
         repeat: json.containsKey('repeat')
             ? (json['repeat'] == null
                   ? const Patch.clear()
@@ -1669,6 +1678,7 @@ class CalendarEventChange {
   final Patch<String>? location;
   final Patch<String>? notes;
   final String? recurrenceId;
+  final List<CalendarReminder>? reminders;
   final Patch<CalendarRepeat>? repeat;
   final CalendarMoment? start;
   final String? title;
@@ -1686,6 +1696,8 @@ class CalendarEventChange {
         PatchClear<String>() => null,
       },
     if (recurrenceId != null) 'recurrence_id': recurrenceId!,
+    if (reminders != null)
+      'reminders': reminders!.map((item) => item.toJson()).toList(),
     if (repeat != null)
       'repeat': switch (repeat!) {
         PatchSet<CalendarRepeat>(:final value) => value.toJson(),
@@ -1703,6 +1715,7 @@ class CalendarEventFields {
     required this.end,
     required this.location,
     required this.notes,
+    this.reminders,
     required this.repeat,
     required this.start,
     required this.title,
@@ -1714,6 +1727,14 @@ class CalendarEventFields {
         end: CalendarMoment.fromJson(json['end'] as Map<String, dynamic>),
         location: json['location'] == null ? null : json['location'] as String,
         notes: json['notes'] == null ? null : json['notes'] as String,
+        reminders: json['reminders'] == null
+            ? null
+            : (json['reminders'] as List<dynamic>)
+                  .map(
+                    (item) =>
+                        CalendarReminder.fromJson(item as Map<String, dynamic>),
+                  )
+                  .toList(),
         repeat: json['repeat'] == null
             ? null
             : CalendarRepeat.fromJson(json['repeat'] as Map<String, dynamic>),
@@ -1725,6 +1746,7 @@ class CalendarEventFields {
   final CalendarMoment end;
   final String? location;
   final String? notes;
+  final List<CalendarReminder>? reminders;
   final CalendarRepeat? repeat;
   final CalendarMoment start;
   final String title;
@@ -1733,6 +1755,8 @@ class CalendarEventFields {
     'end': end.toJson(),
     'location': location,
     'notes': notes,
+    if (reminders != null)
+      'reminders': reminders!.map((item) => item.toJson()).toList(),
     'repeat': repeat?.toJson(),
     'start': start.toJson(),
     'title': title,
@@ -2156,6 +2180,26 @@ class CalendarOccurrences {
     'incomplete': incomplete,
     'items': items.map((item) => item.toJson()).toList(),
     'next_cursor': nextCursor,
+  };
+}
+
+/// When phones and computers that have the calendar ring for an event. Stube itself does not.
+class CalendarReminder {
+  const CalendarReminder({this.id, this.minutesBeforeStart});
+
+  factory CalendarReminder.fromJson(Map<String, dynamic> json) =>
+      CalendarReminder(
+        id: json['id'] == null ? null : json['id'] as int,
+        minutesBeforeStart: json['minutes_before_start'] == null
+            ? null
+            : json['minutes_before_start'] as int,
+      );
+
+  final int? id;
+  final int? minutesBeforeStart;
+  Map<String, dynamic> toJson() => {
+    if (id != null) 'id': id!,
+    if (minutesBeforeStart != null) 'minutes_before_start': minutesBeforeStart!,
   };
 }
 
