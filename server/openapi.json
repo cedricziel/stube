@@ -9060,6 +9060,7 @@
         ]
       },
       "get": {
+        "description": "Reads a contact by its href in a book, or by its global ID from a search, which needs no book. The answer names the href and the book, which every change of the contact asks for",
         "operationId": "getContact",
         "parameters": [
           {

@@ -8,6 +8,7 @@ use crate::{
     Books, Card, Place,
     api::missing,
     details,
+    search::{Stored, Words},
     storage::{MOST_CARDS, database_error},
     summaries::{self, Summary},
 };
@@ -182,6 +183,7 @@ struct Entry {
     /// The vCard, which is a part of the file where that is possible.
     source: Bytes,
     summary: Column<Summary>,
+    words: Option<Words>,
 }
 
 impl Entry {
@@ -264,6 +266,7 @@ fn contents(file: &Bytes, place: Place, choices: Choices) -> Result<Contents, Pr
                 Cow::Owned(text) => text.clone().into(),
             },
             summary: summaries::of(&card),
+            words: Words::of(&card),
         };
         report.counts.converted += usize::from(ready.converted);
         if let Some(from) = ready.filled {
@@ -378,19 +381,23 @@ impl Books {
         Ok(by_uid.collect())
     }
 
-    async fn insert(&mut self, place: Place, entries: &[Entry]) -> Result<(), Problem> {
+    async fn insert(&mut self, place: Place, entries: Vec<Entry>) -> Result<(), Problem> {
         let mut columns = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for entry in entries {
+        for entry in &entries {
             columns.0.push(format!("{}.vcf", Uuid::now_v7()));
             columns.1.push(entry.uid.as_str());
             columns.2.push(Uuid::now_v7());
             columns.3.push(entry.source());
             columns.4.push(&entry.summary);
         }
+        let etags = columns.2.clone();
+        let ids: Vec<_> = etags.iter().map(|_| Uuid::now_v7()).collect();
         // The lock of the book keeps every other new contact away.
-        let done = sqlx::query(
-            "INSERT INTO cards (household_id,book_id,href,uid,etag,payload,summary)
-             SELECT $1,$2,* FROM unnest($3::text[],$4::text[],$5::uuid[],$6::text[],$7::jsonb[])",
+        let stored: Vec<Stored> = sqlx::query_as(
+            "INSERT INTO cards (household_id,book_id,href,uid,etag,payload,summary,id,revision)
+             SELECT $1,$2,*,core.next_version(0)
+             FROM unnest($3::text[],$4::text[],$5::uuid[],$6::text[],$7::jsonb[],$8::uuid[])
+             RETURNING id,revision,etag",
         )
         .bind(self.tx.household().uuid())
         .bind(place.column())
@@ -399,27 +406,32 @@ impl Books {
         .bind(columns.2)
         .bind(columns.3)
         .bind(columns.4)
-        .execute(self.tx.conn())
+        .bind(ids)
+        .fetch_all(self.tx.conn())
         .await
         .map_err(database_error)?;
-        complete(done.rows_affected(), entries.len())
+        self.stored(place, stored, etags, entries).await
     }
 
-    async fn overwrite(&mut self, place: Place, older: &[Older]) -> Result<(), Problem> {
+    async fn overwrite(&mut self, place: Place, older: Vec<Older>) -> Result<(), Problem> {
         let mut columns = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for (href, etag, entry) in older {
+        for (href, etag, entry) in &older {
             columns.0.push(href.as_str());
             columns.1.push(*etag);
             columns.2.push(Uuid::now_v7());
             columns.3.push(entry.source());
             columns.4.push(&entry.summary);
         }
-        let done = sqlx::query(
-            "UPDATE cards SET etag=new.etag,payload=new.payload,summary=new.summary
-             FROM unnest($3::text[],$4::uuid[],$5::uuid[],$6::text[],$7::jsonb[])
-                  AS new(href,seen,etag,payload,summary)
+        let etags = columns.2.clone();
+        let ids: Vec<_> = etags.iter().map(|_| Uuid::now_v7()).collect();
+        let stored: Vec<Stored> = sqlx::query_as(
+            "UPDATE cards SET etag=new.etag,payload=new.payload,summary=new.summary,
+                    id=coalesce(cards.id,new.id),revision=core.next_version(cards.revision)
+             FROM unnest($3::text[],$4::uuid[],$5::uuid[],$6::text[],$7::jsonb[],$8::uuid[])
+                  AS new(href,seen,etag,payload,summary,id)
              WHERE cards.household_id=$1 AND cards.book_id IS NOT DISTINCT FROM $2
-               AND cards.href=new.href AND cards.etag=new.seen",
+               AND cards.href=new.href AND cards.etag=new.seen
+             RETURNING cards.id,cards.revision,cards.etag",
         )
         .bind(self.tx.household().uuid())
         .bind(place.column())
@@ -428,19 +440,35 @@ impl Books {
         .bind(columns.2)
         .bind(columns.3)
         .bind(columns.4)
-        .execute(self.tx.conn())
+        .bind(ids)
+        .fetch_all(self.tx.conn())
         .await
         .map_err(database_error)?;
-        complete(done.rows_affected(), older.len())
+        let entries = older.into_iter().map(|(_, _, entry)| entry).collect();
+        self.stored(place, stored, etags, entries).await
     }
-}
 
-/// All or nothing: a statement that did less ends the transaction.
-fn complete(done: u64, wanted: usize) -> Result<(), Problem> {
-    if usize::try_from(done) == Ok(wanted) {
-        return Ok(());
+    /// Checks that everything was written, and lets search follow it. Each entry has the `ETag`
+    /// at its place in `etags`.
+    async fn stored(
+        &mut self,
+        place: Place,
+        stored: Vec<Stored>,
+        etags: Vec<Uuid>,
+        entries: Vec<Entry>,
+    ) -> Result<(), Problem> {
+        // All or nothing: a statement that did less ends the transaction.
+        if stored.len() != entries.len() {
+            return Err(Problem::core(CoreProblem::Conflict));
+        }
+        let words = entries.into_iter().map(|entry| entry.words);
+        let mut words: HashMap<_, _> = etags.into_iter().zip(words).collect();
+        for row in stored {
+            let words = words.remove(&row.2).flatten();
+            self.found(place, row, words).await?;
+        }
+        Ok(())
     }
-    Err(Problem::core(CoreProblem::Conflict))
 }
 
 /// Compares the file with the book and, unless this is a preview, stores it. The caller
@@ -512,10 +540,10 @@ async fn store(
     }
     if !choices.dry_run {
         for batch in batches(new, |entry| entry.source.len()) {
-            books.insert(place, &batch).await?;
+            books.insert(place, batch).await?;
         }
         for batch in batches(older, |(_, _, entry)| entry.source.len()) {
-            books.overwrite(place, &batch).await?;
+            books.overwrite(place, batch).await?;
         }
     }
     Ok(report)

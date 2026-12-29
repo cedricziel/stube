@@ -1,75 +1,10 @@
-import type { ApiAccess } from "@stube/sdk";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mount } from "../src/index.ts";
-import { pathId } from "../src/api.ts";
-import { parseNote } from "../src/note-tree.ts";
+import { describe, expect, it } from "vitest";
 import { axeViolations } from "./axe.ts";
-import { HOME, SPACES, filesContext, folderId, node, nodePath, problem } from "./fixtures.ts";
-import { DOCS, NOTE, notes } from "./note-server.ts";
+import { problem } from "./fixtures.ts";
+import { DOCS, NOTE } from "./note-server.ts";
+import { NOTES, edit, open } from "./note-window.ts";
 
-const NOTES = folderId(70);
-const cleanup: (() => unknown)[] = [];
-beforeEach(() => {
-  // jsdom has no workers.
-  vi.stubGlobal(
-    "Worker",
-    class {
-      onmessage?: (event: MessageEvent) => void;
-      postMessage(text: string): void {
-        queueMicrotask(() =>
-          this.onmessage?.(new MessageEvent("message", { data: parseNote(text) })),
-        );
-      }
-      terminate(): void {
-        return;
-      }
-    },
-  );
-});
-afterEach(async () => {
-  for (const off of cleanup.splice(0)) await off();
-  vi.unstubAllGlobals();
-  document.body.replaceChildren();
-});
-
-/** The page of a note for a person with `may`; without `parent` its folder is hidden from them. */
-function open(may: readonly string[], parent: string | null = DOCS.id, api: Record<string, unknown> = {}) {
-  const server = notes();
-  const el = document.createElement("div");
-  document.body.append(el);
-  const base = filesContext({
-    route: `/file/${NOTE}`,
-    api: {
-      ...SPACES,
-      [nodePath(NOTE)]: node(NOTE, "Route.MD", { parent }),
-      "POST /api/v1/authz/check": async (request: Request) => {
-        const { permission } = (await request.json()) as { permission: string };
-        return Response.json({ allowed: may.includes(permission) });
-      },
-      "POST /api/files/v1/folders": async (request: Request) => {
-        expect(await request.json()).toEqual({ parent: HOME, name: "Notes" });
-        return Response.json({ id: NOTES }, { status: 201 });
-      },
-      ...api,
-    },
-  });
-  const fetch: ApiAccess["fetch"] = async (path, init = {}) =>
-    (await server.route(path.replace("?disposition=inline", ""), init)) ??
-    (path.startsWith("/api/v1/uploads") ? server.upload(path, init) : base.api.fetch(path, init));
-  const handle = mount(el, { ...base, api: { ...base.api, fetch } });
-  cleanup.push(() => handle.unmount());
-  const file = server.files.get(pathId(NOTE));
-  if (!file) throw new Error("no note");
-  return { el, ctx: base, server, file, ui: within(el) };
-}
-
-async function edit(win: ReturnType<typeof open>, text: string) {
-  fireEvent.click(await win.ui.findByRole("button", { name: "Edit note" }));
-  const editor = await win.ui.findByDisplayValue("# Start");
-  fireEvent.input(editor, { target: { value: text } });
-  return editor;
-}
 const press = (win: ReturnType<typeof open>, name: string): void => {
   fireEvent.click(win.ui.getByRole("button", { name }));
 };
@@ -94,15 +29,6 @@ describe("Editing from a note's page", () => {
     expect(win.server.puts.map((put) => put.ifMatch)).toEqual(['"1"']);
     expect(win.server.creates).toEqual([]);
     expect(win.ui.getByRole("button", { name: "Edit note" })).toBeTruthy();
-  });
-
-  it("a_closed_draft_is_resumed", async () => {
-    const win = open(["edit"]);
-    await edit(win, "# Half");
-    press(win, "Close");
-    fireEvent.click(await win.ui.findByRole("button", { name: "Resume note" }));
-    expect(await win.ui.findByDisplayValue("# Half")).toBeTruthy();
-    expect(win.file.text).toBe("# Start");
   });
 
   it("a_viewer_gets_no_edit", async () => {

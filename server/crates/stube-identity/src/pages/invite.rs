@@ -14,14 +14,15 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Deserialize;
 use serde_json::json;
-use stube_sdk::{AccountId, Role};
+use stube_sdk::AccountId;
 use uuid::Uuid;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 use zeroize::Zeroizing;
 
+use super::texts::{self, Texts};
 use super::{
     Pages, RECOVERY_OFFER, csrf, json_error, json_rate_limited, json_registration_unavailable,
-    json_unavailable, login_link, message, page_not_found, rate_limited, render, unavailable,
+    json_unavailable, login_link, message_in, page_not_found, rate_limited, render, unavailable,
 };
 use crate::accounts::{AccountError, NewAccount, normalize_display_name, normalize_username};
 use crate::authn::login::LoginError;
@@ -38,8 +39,9 @@ const FORM: &str = "invite";
 #[derive(Template)]
 #[template(path = "invite.html")]
 struct InvitePage {
-    household: String,
-    role: &'static str,
+    t: &'static Texts,
+    join: String,
+    intro: String,
     action: String,
     /// The CSRF token when signed in; empty for a visitor.
     csrf: String,
@@ -54,22 +56,10 @@ struct InvitePage {
     enrolment: String,
 }
 
-const fn role_name(role: Role) -> &'static str {
-    match role {
-        Role::Owner => "an owner",
-        Role::Admin => "an admin",
-        Role::Member => "a member",
-        Role::Guest => "a guest",
-    }
-}
-
 /// The one page for every invalid token.
 fn invalid() -> Response {
-    message(
-        StatusCode::NOT_FOUND,
-        "This invitation is not valid",
-        "It may have expired, been revoked or been used. Ask for a new link.",
-    )
+    let t = texts::current();
+    message_in(t, StatusCode::NOT_FOUND, t.invite.invalid)
 }
 
 /// The invitations service, and a counted attempt from the client IP.
@@ -94,11 +84,13 @@ async fn attempt(
 }
 
 impl InvitePage {
-    fn new(pages: &Pages, token: &str, preview: Preview) -> Self {
+    fn new(pages: &Pages, token: &str, preview: &Preview) -> Self {
         let action = format!("/invite/{token}");
+        let t = texts::current();
         Self {
-            household: preview.household_name,
-            role: role_name(preview.role),
+            t,
+            join: (t.invite.join)(&preview.household_name),
+            intro: (t.invite.intro)(&preview.household_name, preview.role),
             login_link: login_link(&action),
             action,
             csrf: String::new(),
@@ -173,7 +165,7 @@ pub(super) async fn page(
         }
     };
     pages.0.login.release(reservation).await;
-    let mut page = InvitePage::new(&pages, &token, preview);
+    let mut page = InvitePage::new(&pages, &token, &preview);
     match pages.session(&headers).await {
         Ok(Some(session)) => {
             page.signed_in = true;
@@ -218,6 +210,7 @@ pub(super) async fn submit(
     Path(InvitePath { token }): Path<InvitePath>,
     request: Request,
 ) -> Response {
+    let t = texts::current();
     let ip = pages.request_ip(&request);
     let headers = request.headers().clone();
     let (invitations, ip, reservation) = match attempt(&pages, ip).await {
@@ -230,19 +223,19 @@ pub(super) async fn submit(
     };
     let Ok(Form(form)) = Form::<InviteForm>::from_request(request, &()).await else {
         pages.0.login.release(reservation).await;
-        return message(
+        return message_in(
+            t,
             StatusCode::BAD_REQUEST,
-            "Request refused",
-            "This form could not be read. Reload the page and try again.",
+            (t.common.refused, t.common.unreadable_form),
         );
     };
     if let Some(session) = session {
         if !csrf::verify(session.csrf_secret(), FORM, &form.csrf) {
             pages.0.login.release(reservation).await;
-            return message(
+            return message_in(
+                t,
                 StatusCode::FORBIDDEN,
-                "Request refused",
-                "This form has expired. Reload the page and try again.",
+                (t.common.refused, t.common.expired_form),
             );
         }
         return match invitations.accept(&token, session.account).await {
@@ -253,19 +246,11 @@ pub(super) async fn submit(
             Err(AccountError::NotFound) => invalid(),
             Err(AccountError::AlreadyMember) => {
                 pages.0.login.release(reservation).await;
-                message(
-                    StatusCode::CONFLICT,
-                    "You are already a member",
-                    "Your account already belongs to this household.",
-                )
+                message_in(t, StatusCode::CONFLICT, t.invite.already_member)
             }
             Err(AccountError::Forbidden) => {
                 pages.0.login.release(reservation).await;
-                message(
-                    StatusCode::FORBIDDEN,
-                    "This account cannot join",
-                    "This account may not join households.",
-                )
+                message_in(t, StatusCode::FORBIDDEN, t.invite.may_not_join)
             }
             Err(error) => {
                 tracing::error!(%error, "could not accept an invitation");
@@ -298,24 +283,17 @@ enum Refused {
 
 impl Refused {
     fn account(error: &AccountError) -> Self {
+        let t = &texts::current().invite;
         match error {
             AccountError::NotFound => Self::Link,
-            AccountError::UsernameTaken => Self::Form(
-                StatusCode::CONFLICT,
-                "That username is taken. Choose another one.",
-            ),
-            AccountError::InvalidUsername => Self::Form(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Use 1 to 64 characters from a-z, 0-9, dot, underscore and hyphen for the username.",
-            ),
-            AccountError::InvalidDisplayName => Self::Form(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Enter your name (up to 200 characters).",
-            ),
-            AccountError::CredentialInUse => Self::Form(
-                StatusCode::CONFLICT,
-                "That passkey is already in use. Try again with a new one.",
-            ),
+            AccountError::UsernameTaken => Self::Form(StatusCode::CONFLICT, t.username_taken),
+            AccountError::InvalidUsername => {
+                Self::Form(StatusCode::UNPROCESSABLE_ENTITY, t.username_invalid)
+            }
+            AccountError::InvalidDisplayName => {
+                Self::Form(StatusCode::UNPROCESSABLE_ENTITY, t.name_invalid)
+            }
+            AccountError::CredentialInUse => Self::Form(StatusCode::CONFLICT, t.passkey_in_use),
             error => {
                 tracing::error!(%error, "could not join with an invitation");
                 Self::Server
@@ -357,26 +335,23 @@ async fn with_password(
             return unavailable();
         }
     };
+    let t = &texts::current().invite;
     let secret = open_key(pages, token, &form.enrolment);
     let joined = async {
         // The form this server renders always carries a key; one from before an update does not.
         if form.password.is_empty() && form.enrolment.is_empty() {
             return Err(Refused::Form(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "This page was out of date, so it has been reloaded. Nothing was saved. Add a \
-                 passkey, or a password with the code from your authenticator.",
+                t.page_outdated,
             ));
         }
         if form.password.is_empty() {
-            return Err(Refused::Form(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Add a passkey, or a password with the code from your authenticator.",
-            ));
+            return Err(Refused::Form(StatusCode::UNPROCESSABLE_ENTITY, t.no_method));
         }
         let Some(secret) = &secret else {
             return Err(Refused::Form(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "This form has expired. Set up your authenticator with the new key.",
+                t.key_expired,
             ));
         };
         let new = free_name(pages, &form.username, &form.display_name).await?;
@@ -387,18 +362,15 @@ async fn with_password(
             .prepare_first(AccountId::new(), &form.password, secret, &form.code)
             .await
             .map_err(|error| match error {
-                PasswordError::TooShort => Refused::Form(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "Use at least 12 characters for the password.",
-                ),
-                PasswordError::TooLong => Refused::Form(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "Use at most 128 characters for the password.",
-                ),
-                PasswordError::InvalidTotpCode => Refused::Form(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "That code does not match. Enter the number your authenticator shows now.",
-                ),
+                PasswordError::TooShort => {
+                    Refused::Form(StatusCode::UNPROCESSABLE_ENTITY, t.password_short)
+                }
+                PasswordError::TooLong => {
+                    Refused::Form(StatusCode::UNPROCESSABLE_ENTITY, t.password_long)
+                }
+                PasswordError::InvalidTotpCode => {
+                    Refused::Form(StatusCode::UNPROCESSABLE_ENTITY, t.code_wrong)
+                }
                 error => {
                     tracing::error!(%error, "could not prepare a password");
                     Refused::Server
@@ -426,7 +398,7 @@ async fn with_password(
         Err(Refused::Link) => invalid(),
         Err(Refused::Server) => unavailable(),
         Err(Refused::Form(status, note)) => {
-            let mut page = InvitePage::new(pages, token, preview);
+            let mut page = InvitePage::new(pages, token, &preview);
             if !page.offer_key(pages, token, secret) {
                 return unavailable();
             }
@@ -455,13 +427,11 @@ struct SignUpFinish {
 }
 
 fn refused_json(refused: &Refused) -> Response {
+    let t = texts::current();
     match refused {
-        Refused::Link => json_error(StatusCode::NOT_FOUND, "This invitation is not valid."),
+        Refused::Link => json_error(StatusCode::NOT_FOUND, &format!("{}.", t.invite.invalid.0)),
         Refused::Form(status, note) => json_error(*status, note),
-        Refused::Server => json_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "A passkey cannot be added right now.",
-        ),
+        Refused::Server => json_error(StatusCode::SERVICE_UNAVAILABLE, t.passkey.unavailable),
     }
 }
 
@@ -486,7 +456,10 @@ pub(super) async fn passkey_start(
     };
     let response = async {
         let Ok(Json(who)) = Json::<SignUpStart>::from_request(request, &()).await else {
-            return json_error(StatusCode::BAD_REQUEST, "This form could not be read.");
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                texts::current().common.unreadable_form,
+            );
         };
         if let Err(refused) = live_invitation(&invitations, &token).await {
             return refused_json(&refused);
@@ -530,7 +503,7 @@ pub(super) async fn passkey_finish(
     };
     let response = async {
         let Ok(Json(finish)) = Json::<SignUpFinish>::from_request(request, &()).await else {
-            return json_error(StatusCode::BAD_REQUEST, "That passkey could not be added.");
+            return json_error(StatusCode::BAD_REQUEST, texts::current().passkey.refused);
         };
         if let Err(refused) = live_invitation(&invitations, &token).await {
             return refused_json(&refused);
@@ -549,7 +522,7 @@ pub(super) async fn passkey_finish(
             Err(PasskeyError::CeremonyInvalid | PasskeyError::RegistrationFailed(_)) => {
                 return json_error(
                     StatusCode::UNPROCESSABLE_ENTITY,
-                    "That passkey could not be added. Try again.",
+                    texts::current().passkey.try_again,
                 );
             }
             Err(error) => return json_registration_unavailable(&error),
@@ -570,7 +543,7 @@ pub(super) async fn passkey_finish(
                 .into_response(),
             None => json_error(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "Your account is set up. Sign in with your passkey.",
+                texts::current().invite.sign_in_again,
             ),
         }
     }
@@ -580,8 +553,15 @@ pub(super) async fn passkey_finish(
 
 #[derive(Template)]
 #[template(path = "joined.html")]
-struct JoinedPage;
+struct JoinedPage {
+    t: &'static Texts,
+}
 
 fn joined() -> Response {
-    render(&JoinedPage, StatusCode::OK)
+    render(
+        &JoinedPage {
+            t: texts::current(),
+        },
+        StatusCode::OK,
+    )
 }

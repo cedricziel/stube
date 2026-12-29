@@ -32,6 +32,8 @@ uuid = { workspace = true, features = ["serde", "v5", "v7"] }
 sqlx = { workspace = true, features = ["json", "postgres", "runtime-tokio", "time", "uuid"] }
 stube-authz.workspace = true
 stube-db = { workspace = true, features = ["testing"] }
+stube-identity.workspace = true
+stube-testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 
 [lints]

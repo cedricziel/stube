@@ -95,6 +95,12 @@ language of its own screen, and logs and assistants need one stable text. A tran
 screen has texts for the problem types it can meet, and a general one for the others that
 also shows the server's text.
 
+## One language on a page
+
+A page or screen is in one language throughout. One that is translated only in part stays
+in English and says so in `lang`. **Continue as** is an example: with administration rights
+or tools to approve it stays in English until those texts are translated too.
+
 ## Data
 
 - **Schema:** `core`, table `accounts`, column `language`. No new table, no events.
@@ -105,7 +111,7 @@ also shows the server's text.
 
 The first translated group adds a short word list to the `stube-ui` skill, such as
 "Haushalt", "Einladung" and "Wiederherstellungscode", so that every place uses the same
-words. A person who speaks German reads each group before it merges.
+words. It settles the wording; a correction from a reader changes the list first.
 
 ## Risks
 

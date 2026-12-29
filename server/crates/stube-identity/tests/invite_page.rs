@@ -426,3 +426,79 @@ async fn an_invitation_says_what_happens_next() {
     }
     assert_eq!(html.matches(r#"class="primary""#).count(), 1, "{html}");
 }
+
+fn asking(mut request: Request<Body>, languages: &'static str) -> Request<Body> {
+    request.headers_mut().insert(
+        header::ACCEPT_LANGUAGE,
+        http::HeaderValue::from_static(languages),
+    );
+    request
+}
+
+#[tokio::test]
+async fn invitation_is_german_for_a_german_browser() {
+    let f = Fixture::new().await;
+    let (_, path) = invitation(&f, Role::Member, 1).await;
+    let pages = f.pages();
+    let german = "de-AT, en;q=0.8";
+    let (status, headers, html) = send(&pages, asking(get(&path, None), german)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::VARY], "accept-language");
+    for text in [
+        "<html lang=\"de\">",
+        "<h1>Home beitreten</h1>",
+        "Deine Rolle: Mitglied.",
+        "Passkey erstellen und beitreten",
+        "data-not-added=\"Es wurde kein Passkey hinzugefügt.\"",
+    ] {
+        assert!(html.contains(text), "{text}: {html}");
+    }
+    // A form that comes back, a script's answer and a dead link are German too.
+    let (form, _) = password_form(&f, &pages, &path, "olga", "Olga").await;
+    let (status, _, html) = send(&pages, asking(post(&path, &form, None), german)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(html.contains("Dieser Benutzername ist vergeben."), "{html}");
+    let taken = serde_json::json!({ "username": "olga", "display_name": "Olga" });
+    let start = post_json(&format!("{path}/passkey/start"), &taken);
+    let (_, _, json) = send(&pages, asking(start, german)).await;
+    assert!(json.contains("Dieser Benutzername ist vergeben."), "{json}");
+    let (status, _, html) = send(&pages, asking(get("/invite/unknown", None), german)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(html.contains("Diese Einladung ist nicht gültig"), "{html}");
+}
+
+#[tokio::test]
+async fn invitation_stays_english_for_others() {
+    let f = Fixture::new().await;
+    let (_, path) = invitation(&f, Role::Member, 1).await;
+    let pages = f.pages();
+    for languages in ["fr", "en-GB, de;q=0.5"] {
+        let (_, _, html) = send(&pages, asking(get(&path, None), languages)).await;
+        assert!(html.contains("<html lang=\"en\">"), "{html}");
+        assert!(html.contains("You are invited to join Home as a member."));
+    }
+}
+
+#[tokio::test]
+async fn recovery_codes_are_offered_and_shown_in_german() {
+    let f = Fixture::new().await;
+    let (_, path) = invitation(&f, Role::Member, 1).await;
+    let pages = f.pages();
+    let (form, _) = password_form(&f, &pages, &path, "mara", "Mara").await;
+    let (_, headers, _) = send(&pages, post(&path, &form, None)).await;
+    let cookie = headers[header::SET_COOKIE].to_str().unwrap();
+    let cookie = cookie.split(';').next().unwrap();
+    let offer = get("/account/security/recovery-codes/offer", Some(cookie));
+    let (_, _, html) = send(&pages, asking(offer, "de")).await;
+    assert!(html.contains("<html lang=\"de\">"), "{html}");
+    assert!(html.contains("Wiederherstellungscodes sichern"), "{html}");
+    let csrf = between(&html, "name=\"csrf\" value=\"", '"');
+    let show = post(
+        "/account/security/recovery-codes",
+        &format!("csrf={csrf}"),
+        Some(cookie),
+    );
+    let (_, _, html) = send(&pages, asking(show, "de")).await;
+    assert!(html.contains("Ich habe sie gesichert"), "{html}");
+    assert!(html.contains("data-copied=\"Codes kopiert.\""), "{html}");
+}

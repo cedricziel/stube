@@ -660,7 +660,7 @@ Rate limit: a link's requests share one bucket for all its viewers (2400 at once
 
 Alternatives: MediaSource needs fragmented files, which phone recordings are not; a ticket in the URL or a cookie would break the guest page's rules. Saving a file is task 38.9, below.
 
-**Saving files and folders (task 38.9).** A guest saves through an HTML form that posts the access token to a route of its own, `POST /api/files/v1/files/{id}/link-download` or `…/folders/{id}/link-download`, and the browser writes the answer to disk as any download. The page holds none of the file. The routes use the new route credential `AuthMethods::LinkForm` (module contract 1.28), and the gateway, not the module, enforces its rules:
+**Saving files and folders (task 38.9).** A guest saves through an HTML form that posts the access token to a route of its own, `POST /api/files/v1/files/{id}/link-download` or `…/folders/{id}/link-download`, and the browser writes the answer to disk as any download. The page holds none of the file. The routes use the new route credential `AuthMethods::LinkForm` (module contract 1.30), and the gateway, not the module, enforces its rules:
 
 - The token is the `access_token` field of an `application/x-www-form-urlencoded` body of at most 8 KiB (RFC 6750 §2.2), the only field. A request with an `Authorization` header is refused, cookies are not read, and only a share link's principal is accepted. No other route reads a token from a body.
 - The token is then checked and rate limited exactly as a bearer token is, and the download runs the same handler and permission checks as its `GET`.
