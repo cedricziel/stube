@@ -1,5 +1,5 @@
 import type { ProblemError } from "@stube/sdk";
-import type { Address, Entry, Fields } from "./api.ts";
+import type { Address, Entry, Fields, Schemas } from "./api.ts";
 import { addressLines, dayInWords, labelWord } from "./words.ts";
 
 /** How the form ends. */
@@ -73,8 +73,8 @@ const texts: Record<Text, string> = {
 
 let keys = 0;
 /** A label that the list has, or own words. */
-function labelled(label: string | null, known: readonly string[]) {
-  const own = label !== null && !known.includes(label);
+function labelled(label: string | null | undefined, known: readonly string[]) {
+  const own = label != null && !known.includes(label);
   return { label: own ? OWN : (label ?? ""), words: own ? label : "" };
 }
 export const newEntry = (label: string): EntryDraft => ({
@@ -217,11 +217,11 @@ const keysOf = <T extends object>(of: T) => Object.keys(of) as (keyof T)[];
 
 /** Only what differs from what the form showed first. The rest keeps every byte. */
 export function changesOf(before: Draft, draft: Draft) {
-  const body: Record<string, unknown> = {};
+  const body: Schemas["ContactChange"] = {};
   for (const key of keysOf(texts))
     if (draft[key].trim() !== before[key].trim()) body[key] = draft[key].trim();
   if (birthdayOf(draft) !== birthdayOf(before))
-    body["birthday"] = birthdayOf(draft) ?? "";
+    body.birthday = birthdayOf(draft) ?? "";
   for (const list of ["phones", "emails"] as const) {
     const rows = filled[list](draft).map((row) =>
       sent(row, before[list], ["value"]),
@@ -231,10 +231,10 @@ export function changesOf(before: Draft, draft: Draft) {
   const rows = filled
     .addresses(draft)
     .map((row) => sent(row, before.addresses, parts));
-  if (differs(rows, before.addresses)) body["addresses"] = rows;
+  if (differs(rows, before.addresses)) body.addresses = rows;
   if (draft.photo !== undefined)
     // Only the base64 text of the address.
-    body["photo"] = draft.photo.slice(draft.photo.indexOf(",") + 1);
+    body.photo = draft.photo.slice(draft.photo.indexOf(",") + 1);
   return body;
 }
 

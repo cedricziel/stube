@@ -54,31 +54,6 @@
       "count": 3
     }
   },
-  "server/crates/stube-contacts/web/src/ContactForm.svelte": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "server/crates/stube-contacts/web/src/Import.svelte": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "server/crates/stube-contacts/web/src/Root.svelte": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "server/crates/stube-contacts/web/src/api.ts": {
-    "stube/generated-client": {
-      "count": 3
-    }
-  },
-  "server/crates/stube-contacts/web/src/save.ts": {
-    "stube/generated-client": {
-      "count": 3
-    }
-  },
   "server/crates/stube-files/web/src/DraftCopy.svelte": {
     "stube/generated-client": {
       "count": 1

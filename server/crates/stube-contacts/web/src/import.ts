@@ -1,27 +1,9 @@
-/** One contact of the file that the report names. */
-export interface Note {
-  /** The line of the file on which it begins. */
-  line: number;
-  name: string;
-  reason: string;
-}
+import type { Schemas } from "./api.ts";
 
+/** One contact of the file that the report names, and the line on which it begins. */
+export type Note = Schemas["ContactImportNote"];
 /** What an import did, or would do. The lists have at most 200 entries. */
-export interface Report {
-  counts: Record<
-    | "added"
-    | "unchanged"
-    | "kept"
-    | "replaced"
-    | "left_out"
-    | "filled"
-    | "converted",
-    number
-  >;
-  left_out: Note[];
-  filled: Note[];
-  different: Note[];
-}
+export type Report = Schemas["ContactImport"];
 
 /** The most bytes that the server reads. */
 export const LARGEST = 64 * 1024 * 1024;
