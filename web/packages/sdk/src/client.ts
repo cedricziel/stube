@@ -2,6 +2,7 @@
 import type {
   FilterKeys,
   HttpMethod,
+  IsOperationRequestBodyOptional,
   PathsWithMethod,
   RequestBodyJSON,
   RequiredKeysOf,
@@ -23,9 +24,15 @@ type ParamsOption<Found> = Found extends { parameters: infer Params }
     : { readonly params: Params }
   : object;
 
-type BodyOption<Found> = [RequestBodyJSON<Found>] extends [never]
+type Body<Found> = RequestBodyJSON<{
+  requestBody: NonNullable<FilterKeys<Found, "requestBody">>;
+}>;
+
+type BodyOption<Found> = [Body<Found>] extends [never]
   ? { readonly body?: never }
-  : { readonly body: RequestBodyJSON<Found> };
+  : IsOperationRequestBodyOptional<Found> extends true
+    ? { readonly body?: Body<Found> }
+    : { readonly body: Body<Found> };
 
 type Options<Found> = ParamsOption<Found> &
   BodyOption<Found> & {

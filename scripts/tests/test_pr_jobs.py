@@ -43,6 +43,8 @@ class PullRequestJobs(unittest.TestCase):
             "server/openapi.json": "api",
             "web/packages/sdk/src/generated/openapi.d.ts": "web architecture image api",
             "web/packages/sdk/package.json": "web architecture image api",
+            "pnpm-workspace.yaml": "web architecture image api",
+            "pnpm-lock.yaml": "web architecture image",
             "server/crates/stube-files/src/lib.rs": "rust architecture api machete image",
             "server/crates/stube-sdk/src/icons.rs": "rust architecture api machete image semver web",
             "Cargo.lock": "rust architecture api deny semver image",

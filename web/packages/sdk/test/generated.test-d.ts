@@ -21,6 +21,13 @@ describe("generated OpenAPI types", () => {
     expectTypeOf(data).toEqualTypeOf<undefined>();
   });
 
+  it("an_optional_body_may_be_sent_or_left_out", () => {
+    void client.POST("/api/v1/search/reindex");
+    void client.POST("/api/v1/search/reindex", { body: {} });
+    // @ts-expect-error -- not the body of this operation
+    void client.POST("/api/v1/search/reindex", { body: "all" });
+  });
+
   it("refuses_calls_the_document_does_not_have", () => {
     // @ts-expect-error -- no such path
     void client.GET("/api/v1/nowhere");
