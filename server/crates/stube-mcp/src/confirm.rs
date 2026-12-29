@@ -74,13 +74,22 @@ pub trait Names: Send + Sync {
         ids: &'a [GlobalId],
     ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>>;
 
-    /// The name of a member of `principal`'s household. `None` for everyone else, and when
+    /// The member `account` of `principal`'s household. `None` for everyone else, and when
     /// the lookup fails.
     fn member<'a>(
         &'a self,
         principal: &'a Principal,
         account: AccountId,
-    ) -> BoxFuture<'a, Option<String>>;
+    ) -> BoxFuture<'a, Option<Member>>;
+}
+
+/// A person whom a question names.
+#[derive(Debug, Clone)]
+pub struct Member {
+    /// The name that they chose.
+    pub name: String,
+    /// Whether they are a guest now.
+    pub guest: bool,
 }
 
 /// Which confirmations were used.
@@ -789,12 +798,13 @@ impl Confirm {
         let Some(said) = said.and_then(|said| harmless(&said, MAX_TARGET)) else {
             return asked;
         };
-        let name = match gain.account {
+        let member = match gain.account {
             Some(account) => self.names.member(principal, account).await,
             None => None,
         };
-        let name = name.and_then(|name| harmless(&name, MAX_NAME));
-        gain.question(&said, name.as_deref())
+        let guest = member.as_ref().is_some_and(|member| member.guest);
+        let name = member.and_then(|member| harmless(&member.name, MAX_NAME));
+        gain.question(&said, guest, name.as_deref())
     }
 
     /// The question for `request`, with the names that `principal` may see and its app may

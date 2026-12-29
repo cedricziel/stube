@@ -24,7 +24,8 @@ use stube_mcp::auth::{Approved, Membership, Recheck};
 use stube_mcp::catalog::{Catalog, Enablement};
 use stube_mcp::config::McpConfig;
 use stube_mcp::confirm::{
-    Asking, Caller, Confirm, Decision, Names, Nonces as _, PgNonces, STATE_TTL, sweep_expired,
+    Asking, Caller, Confirm, Decision, Member, Names, Nonces as _, PgNonces, STATE_TTL,
+    sweep_expired,
 };
 use stube_mcp::endpoint;
 use stube_mcp::pipeline::Dispatch;
@@ -205,7 +206,11 @@ impl Approvals for Stored {
 
 /// The objects the caller may see, `None` when looking them up fails, and what the person
 /// [`PERSON`] is called.
-struct Seen(Mutex<Option<Vec<ObjectSummary>>>, Mutex<Option<String>>);
+struct Seen(
+    Mutex<Option<Vec<ObjectSummary>>>,
+    Mutex<Option<String>>,
+    AtomicBool,
+);
 
 impl Names for Seen {
     fn resolve<'a>(
@@ -223,10 +228,11 @@ impl Names for Seen {
         })
     }
 
-    fn member<'a>(&'a self, _: &'a Principal, account: AccountId) -> BoxFuture<'a, Option<String>> {
+    fn member<'a>(&'a self, _: &'a Principal, account: AccountId) -> BoxFuture<'a, Option<Member>> {
         assert_eq!(account.to_string(), PERSON);
+        let guest = self.2.load(Ordering::SeqCst);
         let name = self.1.lock().unwrap().clone();
-        Box::pin(async move { name })
+        Box::pin(async move { name.map(|name| Member { name, guest }) })
     }
 }
 
@@ -287,7 +293,11 @@ impl Harness {
         let rows = Arc::new(Memory::default());
         let audit = Arc::new(Audit::new(rows.clone(), &sealer));
         let stored = Arc::new(Stored(Mutex::new(Some(approval(false)))));
-        let seen = Arc::new(Seen(Mutex::new(Some(Vec::new())), Mutex::default()));
+        let seen = Arc::new(Seen(
+            Mutex::new(Some(Vec::new())),
+            Mutex::default(),
+            AtomicBool::default(),
+        ));
         let sealer = Arc::new(sealer);
         let store: Arc<dyn stube_sdk::Idempotency> = Arc::new(
             stube_gateway::PgIdempotency::new(test_db.db().clone(), sealer.clone()).unwrap(),
@@ -969,6 +979,14 @@ async fn share_question_names_the_person_or_household() {
         .await,
         format!(
             "Change grant {GRANT} for {PERSON} on {ITEM} from editor to viewer and keep its expiry?"
+        )
+    );
+    harness.seen.2.store(true, Ordering::SeqCst);
+    assert_eq!(
+        share_question(&harness, "core_share", share(ITEM, PERSON, "viewer")).await,
+        format!(
+            "{GAIN}. Give viewer access to {ITEM} without an expiry to {PERSON}, a guest who \
+             cannot see it for now, a person who chose the name \"Anna\""
         )
     );
     // Someone who is not a member, or a lookup that failed.

@@ -72,14 +72,22 @@ impl<'a> Gain<'a> {
     }
 
     /// `said` is the module's word for what can be seen or changed. Whatever a person wrote
-    /// comes after everything else, so that it cannot push the consequences out.
-    pub(super) fn question(&self, said: &str, name: Option<&str>) -> String {
+    /// comes after everything else, so that it cannot push the consequences out. Every object
+    /// that gets this far is for members only, so a `guest` has nothing from it yet.
+    pub(super) fn question(&self, said: &str, guest: bool, name: Option<&str>) -> String {
         let Self { object, role, .. } = self;
         let who = match (self.account, name) {
             (None, _) => "everyone in the household except guests".to_owned(),
-            (Some(account), None) => account.to_string(),
-            (Some(account), Some(name)) => {
-                format!("{account}, a person who chose the name \"{name}\"")
+            (Some(account), name) => {
+                let guest = if guest {
+                    ", a guest who cannot see it for now"
+                } else {
+                    ""
+                };
+                let name = name.map_or_else(String::new, |name| {
+                    format!(", a person who chose the name \"{name}\"")
+                });
+                format!("{account}{guest}{name}")
             }
         };
         match self.grant {

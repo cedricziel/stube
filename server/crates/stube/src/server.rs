@@ -1317,11 +1317,14 @@ impl stube_mcp::confirm::Names for QuestionNames {
         &'a self,
         principal: &'a stube_sdk::Principal,
         account: stube_sdk::AccountId,
-    ) -> stube_sdk::BoxFuture<'a, Option<String>> {
+    ) -> stube_sdk::BoxFuture<'a, Option<stube_mcp::confirm::Member>> {
         Box::pin(async move {
             let member = self.households.member(principal.household_id()?, account);
             match member.await {
-                Ok(member) => Some(member?.display_name),
+                Ok(member) => member.map(|member| stube_mcp::confirm::Member {
+                    name: member.display_name,
+                    guest: member.role == stube_sdk::Role::Guest,
+                }),
                 Err(error) => {
                     tracing::warn!(%error, "an MCP confirmation shows an ID instead of a name");
                     None

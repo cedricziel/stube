@@ -347,7 +347,13 @@ async fn only_the_owner_shares_a_calendar() {
         let made = f.rest(session, "POST", SHARES, Some(new.clone()));
         let path = format!("{SHARES}/{}", theirs["id"].as_str().unwrap());
         let ended = f.rest(session, "DELETE", &path, None);
-        for answer in [list, made, ended] {
+        let headers = [
+            ("Content-Type", "application/json".to_owned()),
+            ("If-Match", theirs["etag"].as_str().unwrap().to_owned()),
+        ];
+        let role = json!({"role": "editor"}).to_string();
+        let raised = f.rest_with_headers(session, "PATCH", &path, &headers, Some(&role));
+        for answer in [list, made, raised, ended] {
             assert_eq!(answer.problem(), problem, "{}", answer.text);
         }
         let list = f.mcp_call(agent, "core_list_shares", &json!({"object": club}));
@@ -491,6 +497,17 @@ async fn share_that_names_a_guest_gives_nothing() {
     let shared = confirmed(&f, &anna.callers.1, "core_share", &share);
     assert_eq!(shared.structured()["role"], "editor", "{}", shared.text);
     assert_eq!(listed(&f, &anna, &club).len(), 1);
+    let asked = asks(
+        &f,
+        &anna.callers.1,
+        "core_share",
+        &keyed(give(&club, &account(&guest), "viewer")),
+    );
+    assert!(
+        words(&asked).contains(", a guest who cannot see it for now, "),
+        "{}",
+        asked.text
+    );
     assert!((400..500).contains(&guest.text(&f, &event).status));
     f.stop().await;
 }
