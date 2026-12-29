@@ -4904,6 +4904,10 @@ export interface components {
              *     is off too; absent for a module without a navigation entry.
              */
             name?: string | null;
+            /** @description The name in other languages, by BCP 47 tag such as `de`; absent when it has none. */
+            names?: {
+                [key: string]: string;
+            };
             /** @description The client protocols it serves. */
             protocols: string[];
             /** @description The client surface; absent while the module is off. */
