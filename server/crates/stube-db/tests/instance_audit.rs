@@ -50,9 +50,11 @@ async fn an_entry_cannot_be_changed_or_removed() {
             .await;
         let changed = done.ok().map(|done| done.rows_affected());
         assert_eq!(changed, expected, "{statement}");
+        if changed.is_some() {
+            tx.commit().await.unwrap();
+        }
+        assert_eq!(objects(test.db()).await, ["kept"], "{statement}");
     }
-
-    assert_eq!(objects(test.db()).await, ["kept"]);
 }
 
 #[tokio::test]

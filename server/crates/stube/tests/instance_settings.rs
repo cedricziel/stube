@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use stube_db::instance_settings::InstanceSettingsStore;
 use stube_db::testing::TestDb;
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+use stube_sdk::db::sqlx;
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
 use stube_sdk::{
@@ -367,6 +368,43 @@ async fn concurrent_patches_keep_every_writer() {
     for index in 0..8 {
         assert_eq!(document["mounts"][format!("m{index}")], json!(["*"]));
     }
+}
+
+/// `put` replaces the whole document, so it must not fall between the read and the write of
+/// a `patch`.
+#[tokio::test]
+async fn put_waits_for_another_writer_of_the_document() {
+    let fixture = Fixture::new().await;
+    let mut writer = fixture.db.instance_tx().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('core.module_instance_settings:notes'))")
+        .execute(writer.conn())
+        .await
+        .unwrap();
+    let document = json!({"limit": 6});
+    let mut put = std::pin::pin!(fixture.store.put(
+        &fixture.db,
+        "notes",
+        &document,
+        AccountId::new()
+    ));
+
+    let blocked = async {
+        while !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+              WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted)",
+        )
+        .fetch_one(writer.conn())
+        .await
+        .unwrap()
+        {}
+    };
+    tokio::select! {
+        done = &mut put => panic!("put did not wait: {done:?}"),
+        () = blocked => {}
+    }
+    writer.commit().await.unwrap();
+
+    assert_eq!(put.await.unwrap()["limit"], 6);
 }
 
 /// The `If-Match` header `value`, or none.
