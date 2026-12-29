@@ -5,9 +5,9 @@ slug: file-previews
 
 # Pictures and previews in Files
 
-A folder in the web app shows a small preview in place of the icon for your pictures (JPEG, PNG, WebP, GIF, AVIF and HEIC), in the list and in the grid.
+A folder in the web app shows a small preview in place of the icon for your pictures (JPEG, PNG, WebP, GIF, AVIF and HEIC), in the list and in the grid. A small icon at the corner of each preview still tells you what kind of file it is.
 
-![The folder Summer trip as a grid: four pictures, one of them from an iPhone, show a small preview, a note and a PDF keep their icon](images/files/previews.png)
+![The folder Summer trip as a grid: four pictures, one of them from an iPhone, show a small preview with a picture icon at its corner, a note and a PDF keep their icon](images/files/previews.png)
 
 A preview is made when a picture first comes into view, so the icon stays for a moment on new pictures. Some keep their icon: files in mounted folders, pictures the server cannot read or that are too large, and videos and documents.
 
