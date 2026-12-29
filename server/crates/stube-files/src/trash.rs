@@ -407,6 +407,26 @@ async fn restore_in(
     let node = row(tx, id).await?;
     let kind = Kind::parse(&node.1)?;
     let (space, old_parent, stored_name) = (node.2, node.3, node.4.clone());
+    let requested = request.parent.as_deref().map(node_id).transpose()?;
+    // The folder before the node, as every write locks them.
+    let before: Option<Uuid> = sqlx::query_scalar(
+        "SELECT trash_parent_id FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?
+    .ok_or_else(not_found)?;
+    let target = restore_target(tx, space, before, requested).await?;
+    sqlx::query(
+        "SELECT FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = $1 FOR UPDATE",
+    )
+    .bind(target)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
     let (trashed, purging, trash_parent): (Option<OffsetDateTime>, bool, Option<Uuid>) =
         sqlx::query_as(
             "SELECT trashed_at, purging, trash_parent_id FROM m_files.nodes \
@@ -420,11 +440,12 @@ async fn restore_in(
     if trashed.is_none() || purging {
         return Err(not_found());
     }
+    if trash_parent != before {
+        return Err(Problem::core(CoreProblem::PreconditionFailed));
+    }
     let authz = ctx.authz()?;
     let view = AuthzView { authz, principal };
     allow(authz, tx, principal, "delete", kind_object(kind, id)).await?;
-    let requested = request.parent.as_deref().map(node_id).transpose()?;
-    let target = restore_target(tx, space, trash_parent, requested).await?;
     check_target(ctx, tx, principal, id, target, &view).await?;
     // An external subtree takes no write, restore included: a restored node below a
     // mount folder would be a managed, writable pocket inside a read-only tree.

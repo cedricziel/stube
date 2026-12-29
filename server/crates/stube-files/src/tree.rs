@@ -1,5 +1,20 @@
 //! Tree primitives (files design D4, D5 and D27): the ancestor chain, liveness, depth, the
 //! visible path and sibling name conflicts.
+//!
+//! # Lock order
+//!
+//! Two transactions that lock the same rows in another order wait for each other until the
+//! database ends one of them, and a person sees an error. Every write to managed files takes
+//! its locks in this order:
+//!
+//! 1. folders, from the space's root down to the parent,
+//! 2. the files and folders in them that it changes, by ID when there are several,
+//! 3. stored contents, then the storage counters,
+//! 4. the space's list of changes, last.
+//!
+//! A write that starts with a file must not lock its folder afterwards. The foreign key does
+//! that unseen: a second update of a row in one transaction checks the key again and locks the
+//! folder. Such a write updates the row once.
 
 use std::collections::HashMap;
 use std::collections::HashSet;
