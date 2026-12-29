@@ -240,10 +240,26 @@ impl ApiHandle {
     ///
     /// # Errors
     ///
-    /// `forbidden` without `core:read` (or `instance:admin`).
-    pub fn session(&self, principal: &Principal) -> Result<serde_json::Value, Problem> {
+    /// `forbidden` without `core:read` (or `instance:admin`), and `internal` when the
+    /// database fails.
+    pub async fn session(&self, principal: &Principal) -> Result<serde_json::Value, Problem> {
         self_read(principal)?;
-        Ok(me::session_value(principal))
+        me::session_value(self.get()?, principal).await
+    }
+
+    /// Changes the language of `principal`'s account, as `PATCH /api/v1/me` does, for the
+    /// `core_set_language` tool.
+    ///
+    /// # Errors
+    ///
+    /// `validation` for a language this server does not have, `forbidden` for a caller that
+    /// is not a person, and `internal` when the database fails.
+    pub async fn set_language(
+        &self,
+        principal: &Principal,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, Problem> {
+        me::set_language(self, principal, args).await
     }
 
     /// The `GET /api/v1/me/households` object for `principal`, as the

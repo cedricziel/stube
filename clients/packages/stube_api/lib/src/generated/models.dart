@@ -1603,38 +1603,64 @@ class CalendarImportReport {
 /// A calendar that the caller can read.
 class CalendarInfo {
   const CalendarInfo({
+    required this.canChange,
+    this.canTakeOver,
     required this.colour,
     required this.events,
     required this.id,
     required this.kind,
     required this.name,
+    this.owner,
+    this.people,
     this.restorableUntil,
+    required this.seenBy,
   });
 
   factory CalendarInfo.fromJson(Map<String, dynamic> json) => CalendarInfo(
+    canChange: json['can_change'] as bool,
+    canTakeOver: json['can_take_over'] == null
+        ? null
+        : json['can_take_over'] as bool,
     colour: CalendarColour.fromJson(json['colour'] as String),
     events: json['events'] as int,
     id: json['id'] as String,
     kind: CalendarKind.fromJson(json['kind'] as String),
     name: json['name'] as String,
+    owner: json['owner'] == null ? null : json['owner'] as String,
+    people: json['people'] == null
+        ? null
+        : (json['people'] as List<dynamic>)
+              .map((item) => item as String)
+              .toList(),
     restorableUntil: json['restorable_until'] == null
         ? null
         : json['restorable_until'] as String,
+    seenBy: CalendarSeenBy.fromJson(json['seen_by'] as String),
   );
 
+  final bool canChange;
+  final bool? canTakeOver;
   final CalendarColour colour;
   final int events;
   final String id;
   final CalendarKind kind;
   final String name;
+  final String? owner;
+  final List<String>? people;
   final String? restorableUntil;
+  final CalendarSeenBy seenBy;
   Map<String, dynamic> toJson() => {
+    'can_change': canChange,
+    if (canTakeOver != null) 'can_take_over': canTakeOver!,
     'colour': colour.toJson(),
     'events': events,
     'id': id,
     'kind': kind.toJson(),
     'name': name,
+    if (owner != null) 'owner': owner!,
+    if (people != null) 'people': people!.map((item) => item).toList(),
     if (restorableUntil != null) 'restorable_until': restorableUntil!,
+    'seen_by': seenBy.toJson(),
   };
 }
 
@@ -1897,6 +1923,27 @@ class CalendarSavedEvent {
     'event': event.toJson(),
     'id': id,
   };
+}
+
+/// Who sees a calendar now.
+enum CalendarSeenBy {
+  you('you'),
+  household('household'),
+  people('people');
+
+  const CalendarSeenBy(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static CalendarSeenBy fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown CalendarSeenBy: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }
 
 /// A day of the week.
@@ -7136,30 +7183,38 @@ class TaskList {
   const TaskList({
     this.deletable,
     required this.id,
+    this.kind,
     required this.legacy,
     required this.name,
     required this.revision,
+    this.tasks,
   });
 
   factory TaskList.fromJson(Map<String, dynamic> json) => TaskList(
     deletable: json['deletable'] == null ? null : json['deletable'] as bool,
     id: json['id'] as String,
+    kind: json['kind'] == null ? null : json['kind'] as String,
     legacy: json['legacy'] == null ? null : json['legacy'] as String,
     name: json['name'] as String,
     revision: json['revision'] as int,
+    tasks: json['tasks'] == null ? null : json['tasks'] as int,
   );
 
   final bool? deletable;
   final String id;
+  final String? kind;
   final String? legacy;
   final String name;
   final int revision;
+  final int? tasks;
   Map<String, dynamic> toJson() => {
     if (deletable != null) 'deletable': deletable!,
     'id': id,
+    if (kind != null) 'kind': kind!,
     'legacy': legacy,
     'name': name,
     'revision': revision,
+    if (tasks != null) 'tasks': tasks!,
   };
 }
 

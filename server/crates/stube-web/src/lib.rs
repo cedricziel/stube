@@ -53,7 +53,6 @@ impl Web {
         Self {
             state: Arc::new(serve::ShellState {
                 shell,
-                desktop_csp: header(&serve::desktop_policy(&csp)),
                 csp: header(&csp),
             }),
         }

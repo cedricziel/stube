@@ -1332,16 +1332,43 @@ async fn register_subscribers(
     tx.commit().await
 }
 
-/// The object resolver service for the share routes and the questions of the MCP host.
+/// The object resolver service for the share routes.
 struct ObjectCatalog(crate::objects::Api);
 
-impl stube_mcp::confirm::Names for ObjectCatalog {
+/// The names in the questions of the MCP host.
+struct QuestionNames {
+    objects: ObjectCatalog,
+    households: stube_identity::household::HouseholdStore,
+}
+
+impl stube_mcp::confirm::Names for QuestionNames {
     fn resolve<'a>(
         &'a self,
         principal: &'a stube_sdk::Principal,
         ids: &'a [stube_sdk::GlobalId],
     ) -> stube_sdk::BoxFuture<'a, Result<Vec<stube_sdk::ObjectSummary>, stube_sdk::Problem>> {
-        stube_authz::shares::ShareObjects::resolve(self, principal, ids)
+        stube_authz::shares::ShareObjects::resolve(&self.objects, principal, ids)
+    }
+
+    /// Every member may read the household's list of members, also a guest.
+    fn member<'a>(
+        &'a self,
+        principal: &'a stube_sdk::Principal,
+        account: stube_sdk::AccountId,
+    ) -> stube_sdk::BoxFuture<'a, Option<stube_mcp::confirm::Member>> {
+        Box::pin(async move {
+            let member = self.households.member(principal.household_id()?, account);
+            match member.await {
+                Ok(member) => member.map(|member| stube_mcp::confirm::Member {
+                    name: member.display_name,
+                    guest: member.role == stube_sdk::Role::Guest,
+                }),
+                Err(error) => {
+                    tracing::warn!(%error, "an MCP confirmation shows an ID instead of a name");
+                    None
+                }
+            }
+        })
     }
 }
 
@@ -1537,7 +1564,10 @@ fn tool_confirmation(services: &SharedServices) -> Arc<stube_mcp::confirm::Confi
         Arc::clone(&services.sealer),
         Arc::new(stube_mcp::confirm::PgNonces::new(services.db.clone())),
         Arc::new(stube_mcp::approvals::PgApprovals::new(services.db.clone())),
-        Arc::new(ObjectCatalog(services.objects.clone())),
+        Arc::new(QuestionNames {
+            objects: ObjectCatalog(services.objects.clone()),
+            households: stube_identity::household::HouseholdStore::new(services.db.clone()),
+        }),
     ));
     stube_mcp::confirm::Confirm::spawn_sweeper(&confirm, services.db.clone());
     confirm

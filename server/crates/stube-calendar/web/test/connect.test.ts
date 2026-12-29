@@ -1,6 +1,6 @@
 import { cleanup, fireEvent } from "@testing-library/svelte";
 import { afterEach, expect, test, vi } from "vitest";
-import { Fake } from "./fake.ts";
+import { action, Fake } from "./fake.ts";
 
 afterEach(cleanup);
 
@@ -42,7 +42,7 @@ test("connect_a_phone_needs_access", async () => {
   const view = fake.open();
   await view.findByRole("button", { name: "More actions" });
   fake.denied = 403;
-  await fireEvent.click(view.getByText("Refresh"));
+  await action(view, "Refresh");
   await view.findByText("Access revoked");
   expect(view.queryByRole("button", { name: "More actions" })).toBeNull();
 });

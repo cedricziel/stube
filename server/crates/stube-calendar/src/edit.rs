@@ -115,7 +115,7 @@ async fn read(
     })
 }
 
-/// The stored text of the revision that the caller has seen. The statement that changes
+/// The stored text of the revision that the caller has seen and may change. The statement that changes
 /// it compares the revision again.
 pub(crate) async fn seen(
     store: &mut Store,
@@ -126,10 +126,11 @@ pub(crate) async fn seen(
         .stored(id)
         .await?
         .ok_or_else(|| store.refusal(missing()))?;
+    let place = store.place(event.calendar_id)?.editable()?;
     if event.etag != expected {
         return Err(Problem::core(CoreProblem::PreconditionFailed));
     }
-    Ok((store.place(event.calendar_id)?, event.payload))
+    Ok((place, event.payload))
 }
 
 async fn update(
@@ -201,7 +202,7 @@ async fn create_event(
     let mut store = Store::open(&ctx, &p, true).await?;
     let event: CalendarEventFields = input(serde_json::from_slice(&body))?;
     // Also before an answer that was given earlier: access can have ended since.
-    let place = store.named(&event.calendar)?;
+    let place = store.named(&event.calendar)?.editable()?;
     let stored = if let Some(Extension(stored)) = replay {
         stored
     } else {
@@ -228,7 +229,7 @@ pub(super) async fn call_create(
     let p = call.principal();
     let mut store = Store::open(ctx, p, true).await?;
     let event: CalendarEventFields = input(serde_json::from_value(args))?;
-    let place = store.named(&event.calendar)?;
+    let place = store.named(&event.calendar)?.editable()?;
     let value = if let Some(ToolReplay::Stored(value)) = call.replay() {
         value.clone()
     } else {
@@ -501,7 +502,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
         ToolSpec::builder(
             "create_event",
             "Add a calendar event",
-            "Add an event to a calendar from its title, start, end, repeat, place and notes. Name the calendar by its ID from calendar_list_calendars. Every member of the household except guests sees and can change an event in the shared calendar. Nobody else sees one in the private calendar. Use the private calendar unless the person asked to share the event.",
+            "Add an event to a calendar from its title, start, end, repeat, place and notes. Name the calendar by its ID from calendar_list_calendars. Every member of the household except guests sees and can change an event in the shared calendar. Nobody else sees one in the private calendar. For the others, the list says who sees them. Use the private calendar unless the person asked to share the event.",
         )
         .input_schema(inline("CalendarEventFields", &schemas))
         .output_schema(inline("CalendarSavedEvent", &schemas))

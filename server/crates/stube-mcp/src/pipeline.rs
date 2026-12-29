@@ -165,6 +165,9 @@ impl Pipeline {
                 return Err(PipelineError::Problem(Problem::validation(errors)));
             }
         }
+        if let Some(problem) = crate::core_tools::refuse_subject(name, &args) {
+            return Err(PipelineError::Problem(problem));
+        }
         let confirmed = admit(entry, tool, gate, &args, (self.dispatch.as_ref(), ctx)).await?;
         let result = self
             .dispatch

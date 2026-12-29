@@ -40,16 +40,20 @@ use crate::net;
 /// The MCP client id the fixture's approval names.
 pub const CLIENT: &str = "parity";
 
-/// The search types whose source declares a document version above 1. Add a type here when
-/// its source raises its version, so the `core.search-versions` job leaves test households
-/// alone ([`Fixture::mark_search_sources_current`]).
+/// The search types that a test may write documents of by hand and whose source declares a
+/// version above 1. Add a type here when both hold, so the `core.search-versions` job leaves
+/// its documents alone ([`Fixture::mark_search_sources_current`]). Events and contacts are
+/// missing because their tests make real ones, which an index run finds again.
+///
+/// Sorted, as the server's `core.search-versions` job writes the same rows at the same time
+/// in this order: another order can deadlock with it.
 const SEARCH_KINDS: [&str; 6] = [
-    "photos/asset",
     "files/file",
     "files/folder",
-    "tasks/list",
-    "tasks/item",
+    "photos/asset",
     "tasks/chore",
+    "tasks/item",
+    "tasks/list",
 ];
 
 /// A running server with one household, one account and the demo module.
@@ -732,6 +736,7 @@ impl Fixture {
                     "calendar_update_calendar".to_owned(),
                     "calendar_delete_calendar".to_owned(),
                     "calendar_restore_calendar".to_owned(),
+                    "calendar_take_over_calendar".to_owned(),
                     "calendar_create_event".to_owned(),
                     "calendar_update_event".to_owned(),
                     "calendar_list_events".to_owned(),

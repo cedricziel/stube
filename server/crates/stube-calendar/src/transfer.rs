@@ -55,7 +55,7 @@ async fn transfer(
     (id, expected): (Uuid, Uuid),
     calendar: &str,
 ) -> Result<CalendarMovedEvent, Problem> {
-    let target = store.named(calendar)?;
+    let target = store.named(calendar)?.editable()?;
     let (place, source) = seen(store, id, expected).await?;
     if place.id() == target.id() {
         let detail = "the event is already in this calendar";

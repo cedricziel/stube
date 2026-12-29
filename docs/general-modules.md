@@ -9,9 +9,9 @@ Stube Hub shows the apps your household has turned on. **Files**, **Photos**, **
 
 To check who belongs to the selected household, open **Settings → Household members**. You can see names, usernames and household roles. Household owners and admins manage that household. Server administration is a separate permission. Choose **Reload** to check for changes. On the web, open **Settings → Households** and choose **Members of** followed by the current household name.
 
-To remove someone, find them under **Household members**, tap **Remove**, check the name and household, and tap **Remove member**. They lose access to the household at once, and their app passwords and access tokens for it are deleted. If they join again, they set up calendar and contacts on their devices again and make new access tokens. Their own files and photos stay on the server, where other members cannot open them, and what they shared with others stays shared. Nobody can read their private calendar, calendars that only they can see and their private contacts. All are deleted after 30 days, unless they join again before then. Household owners can remove anyone else; household admins can remove members and guests. If Hub loses the response, choose **Retry removal**: Hub checks the list before it asks again.
+To remove someone, find them under **Household members**, tap **Remove**, check the name and household, and tap **Remove member**. They lose access to the household at once, and their app passwords and access tokens for it are deleted. If they join again, they set up calendar and contacts on their devices again and make new access tokens. Their own files and photos stay on the server, where other members cannot open them, and what they shared with others stays shared. Nobody can read their private calendar, calendars that only they can see, their private contacts and their private task list. All are deleted after 30 days, unless they join again before then. Household owners can remove anyone else; household admins can remove members and guests. If Hub loses the response, choose **Retry removal**: Hub checks the list before it asks again.
 
-To leave a household yourself, open **Household members**, tap **Leave household** and confirm. The same applies to your app passwords, access tokens, files, shares, private calendar, calendars that only you can see and private contacts. To keep your events and contacts, [save a copy](calendar/README.md#what-happens-when-someone-leaves) first. Hub signs you out, so sign in again to use another household; if this was your only one, you need a new invitation first. The only owner of a household cannot leave it: first make someone else an owner in web **Admin → Members**.
+To leave a household yourself, open **Household members**, tap **Leave household** and confirm. The same applies to your app passwords, access tokens, files, shares, private calendar, calendars that only you can see, private contacts and private task list. To keep your events and contacts, [save a copy](calendar/README.md#what-happens-when-someone-leaves) first. Hub signs you out, so sign in again to use another household; if this was your only one, you need a new invitation first. The only owner of a household cannot leave it: first make someone else an owner in web **Admin → Members**.
 
 To sign a member out without removing them, for example after a lost phone, find them under **Household members** and tap **Sign out of all devices**. Check the name and household, and tap **Sign out**. Their browsers, apps and connected devices such as phone backup lose access to this household until they sign in again. They stay a member, nothing is deleted, and other households are not affected. App passwords and access tokens keep working unless you tick **Also revoke app passwords and access tokens**. Household owners can sign out anyone else; household admins can sign out members and guests.
 
@@ -50,10 +50,23 @@ The launcher on the web (**Ctrl+K** or **Command+K**) and **Search household** i
 | Photos and albums | Name, description, month, place and camera of a photo; title and description of an album |
 | Music | Name of a track, album or artist; also the genre and year |
 | Tasks and chores | Title of a list, a task or a chore |
-
-Calendar events and contacts are not found yet. Look for them in **Calendar** and **Contacts**.
+| Contacts | Name, nickname, company, job title, phone number, email or postal address, and note. See [Find a contact](household-contacts.md) |
+| Events | Title, place and notes, see [Find an event](calendar/README.md#find-an-event) |
 
 You find only what you can open yourself.
+
+## Find a phone number in Hub
+
+1. On **Home**, tap **Search**. It is also under **Settings → Search household**.
+2. Enter a name, a company or a word from the note, such as `dentist`, and tap the magnifying glass.
+3. Check the line under the name. It says **Private** when only you can see the contact, and **Household** when the others can see it too.
+4. Tap the contact to open it in Contacts.
+
+<img src="images/general-modules/search.png" alt="Search household with two contacts, one marked Household and one Private, an event with its day, and a file (real widgets, synthetic data)" width="393">
+
+An event shows its next day and its calendar. Tap it to see it on that day in Calendar.
+
+If you find no contacts or events, open **Contacts** or **Calendar** once. If it says **Sign in again**, do that and repeat the search. Results of an app that is turned off for your household do not appear.
 
 ## Find a trip in Files and Photos
 
@@ -395,10 +408,10 @@ Look for both `/oauth/app-callback/general` and `/app/*` under Hub’s entry in 
 
 ## Regenerate the sample renders
 
-From `clients/apps/general/`. Text is drawn with the app's bundled Atkinson Hyperlegible; the committed images are older and used Arial. Run `flutter precache --material` if the Material Icons font is missing. The images are 393 × 852 logical pixels at 3×, light theme, 1× text scale. The app page and the list use the real Hub widgets with a synthetic server named “Home”.
+From `clients/apps/general/`. Text is drawn with the app's bundled Atkinson Hyperlegible; the committed images are older and used Arial. Run `flutter precache --material` if the Material Icons font is missing. The images are 393 × 852 logical pixels at 3×, or 393 × 472 for the search, light theme, 1× text scale. The app page and the list use the real Hub widgets with a synthetic server named “Home”.
 
 ```sh
-for screen in files-page modules upload-progress; do
+for screen in files-page modules search upload-progress; do
   GENERAL_SCREEN_EXPORT_DIR=../../../docs/images/general-modules \
     flutter test test/screen_export_test.dart --dart-define=GENERAL_SCREEN=$screen
 done

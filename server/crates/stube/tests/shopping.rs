@@ -10,7 +10,7 @@ mod net;
 mod parity;
 
 use parity::Fixture;
-use serde_json::json;
+use serde_json::{Value, json};
 use stube_sdk::db::sqlx;
 
 const SCOPES: &str = "core:read core:write tasks:read tasks:write";
@@ -114,35 +114,52 @@ async fn revoked_replay_denied() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    for reply in [
-        rest(),
-        f.rest(&user, "GET", SHOPPING, None),
-        f.rest(&user, "GET", LISTS, None),
-        f.rest(&user, "POST", LISTS, Some(json!({"name":"Trip"}))),
-        f.rest(
-            &user,
-            "PUT",
-            &format!("{LISTS}/{}", uuid::Uuid::now_v7()),
-            Some(json!({"name":"Trip","revision":0})),
+    // Only the private list is left to a guest, and no other can be made.
+    let left = f.rest(&user, "GET", LISTS, None).body;
+    assert_eq!(left["items"].as_array().unwrap().len(), 1);
+    assert_eq!(left["items"][0]["kind"], "private");
+    let listed = f.mcp_call(&agent, "tasks_list_lists", &json!({}));
+    assert_eq!(listed.structured(), &left);
+    let gone = (404, "urn:stube:problem:not-found");
+    let forbidden = (403, "urn:stube:problem:forbidden");
+    for (reply, expected) in [
+        (rest(), gone),
+        (f.rest(&user, "GET", SHOPPING, None), gone),
+        (
+            f.rest(&user, "POST", LISTS, Some(json!({"name":"Trip"}))),
+            forbidden,
+        ),
+        (
+            f.rest(
+                &user,
+                "PUT",
+                &format!("{LISTS}/{}", uuid::Uuid::now_v7()),
+                Some(json!({"name":"Trip","revision":0})),
+            ),
+            gone,
         ),
     ] {
-        assert_eq!(reply.status, 403);
-        assert_eq!(reply.problem(), "urn:stube:problem:forbidden");
+        assert_eq!((reply.status, reply.problem()), expected);
         assert!(!reply.idempotency_replayed());
     }
-    for reply in [
-        tool(),
-        f.mcp_call(&agent, "tasks_list_lists", &json!({})),
-        f.mcp_call(&agent, "tasks_create_list", &json!({"name":"Trip"})),
-        f.mcp_call(
-            &agent,
-            "tasks_rename_list",
-            &json!({"id":uuid::Uuid::now_v7(),"name":"Trip","revision":0}),
+    for (reply, (status, problem)) in [
+        (tool(), gone),
+        (
+            f.mcp_call(&agent, "tasks_create_list", &json!({"name":"Trip"})),
+            forbidden,
         ),
-        f.mcp_call(&agent, "tasks_list_shopping", &json!({})),
+        (
+            f.mcp_call(
+                &agent,
+                "tasks_rename_list",
+                &json!({"id":uuid::Uuid::now_v7(),"name":"Trip","revision":0}),
+            ),
+            gone,
+        ),
+        (f.mcp_call(&agent, "tasks_list_shopping", &json!({})), gone),
     ] {
-        assert_eq!(reply.tool_problem()["status"], 403, "{}", reply.text);
-        assert_eq!(reply.tool_problem()["type"], "urn:stube:problem:forbidden");
+        assert_eq!(reply.tool_problem()["status"], status, "{}", reply.text);
+        assert_eq!(reply.tool_problem()["type"], problem);
     }
     f.stop().await;
 }
@@ -217,14 +234,14 @@ async fn guest_and_foreign_update_denied() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    assert_eq!(change(&user).status, 403);
+    assert_eq!(change(&user).status, 404);
     let agent = f.token("agent", SCOPES, "/mcp", f.home);
     let denied = f.mcp_call(
         &agent,
         "tasks_set_checked",
         &json!({"id":id,"checked":true,"revision":0}),
     );
-    assert_eq!(denied.tool_problem()["status"], 403);
+    assert_eq!(denied.tool_problem()["status"], 404);
     f.stop().await;
 }
 
@@ -297,7 +314,7 @@ async fn stale_check_conflicts() {
 
 const CHORES: &str = "/api/tasks/v1/chores";
 
-fn bins(f: &Fixture) -> serde_json::Value {
+fn bins(f: &Fixture) -> Value {
     json!({"title":"Bins","due_on":"2026-12-29","assignee":f.account})
 }
 
@@ -365,13 +382,13 @@ async fn retry_chore_creation_once() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    assert_eq!(rest().status, 403);
-    assert_eq!(tool().tool_problem()["status"], 403);
-    assert_eq!(f.rest(&user, "GET", CHORES, None).status, 403);
+    assert_eq!(rest().status, 404);
+    assert_eq!(tool().tool_problem()["status"], 404);
+    assert_eq!(f.rest(&user, "GET", CHORES, None).status, 404);
     assert_eq!(
         f.mcp_call(&agent, "tasks_list_chores", &json!({}))
             .tool_problem()["status"],
-        403
+        404
     );
     f.stop().await;
 }
@@ -433,8 +450,8 @@ async fn completion_parity_and_retry() {
     .await
     .unwrap();
     tx.commit().await.unwrap();
-    assert_eq!(done().status, 403);
-    assert_eq!(tool().tool_problem()["status"], 403);
+    assert_eq!(done().status, 404);
+    assert_eq!(tool().tool_problem()["status"], 404);
     f.stop().await;
 }
 
@@ -506,11 +523,14 @@ async fn shared_task_lists() {
     );
     let second = f.other_member_token(SCOPES, "/api").await;
     let page = f.rest(&second, "GET", LISTS, None);
-    assert_eq!(
-        f.mcp_call(&agent, "tasks_list_lists", &json!({}))
-            .structured(),
-        &page.body
-    );
+    // Both see the same lists of the household, and each a private one of their own.
+    let shared = |body: &Value| {
+        let mut lists = body["items"].as_array().unwrap().clone();
+        lists.retain(|list| list["kind"] == "shared");
+        lists
+    };
+    let listed = f.mcp_call(&agent, "tasks_list_lists", &json!({}));
+    assert_eq!(shared(listed.structured()), shared(&page.body));
     assert!(
         page.body["items"]
             .as_array()

@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn mandatory_tool_confirmation_is_additive_for_module_contracts() {
-        assert_eq!(MODULE_CONTRACT_VERSION, semver::Version::new(1, 31, 0));
+        assert_eq!(MODULE_CONTRACT_VERSION, semver::Version::new(1, 32, 0));
 
         assert_eq!(
             check_contract(&WithContract("^1").manifest(), &MODULE_CONTRACT_VERSION),
@@ -512,6 +512,7 @@ mod tests {
         for requirement in [
             "^1.14", "^1.15", "^1.16", "^1.17", "^1.18", "^1.19", "^1.20", "^1.21", "^1.22",
             "^1.23", "^1.24", "^1.25", "^1.26", "^1.27", "^1.28", "^1.29", "^1.30", "^1.31",
+            "^1.32",
         ] {
             assert!(
                 check_contract(
@@ -522,7 +523,7 @@ mod tests {
             );
         }
         assert!(
-            check_contract(&WithContract("^1.32").manifest(), &MODULE_CONTRACT_VERSION).is_err()
+            check_contract(&WithContract("^1.33").manifest(), &MODULE_CONTRACT_VERSION).is_err()
         );
     }
 

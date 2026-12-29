@@ -12,9 +12,11 @@
   } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
   import {
+    alsoFor,
     audience,
     base,
     FORM,
+    lost as lostOne,
     path,
     read,
     request,
@@ -46,6 +48,7 @@
   let {
     ctx,
     day,
+    start,
     zone,
     places,
     opened: first,
@@ -55,6 +58,8 @@
     ctx: ModuleContext;
     /** The day that a new event starts on. */
     day: string;
+    /** The time that it starts at, such as "13:30", if the person chose one. */
+    start?: string | undefined;
     /** The time zone of this device. */
     zone: string;
     /** The calendars of this person, their own first. */
@@ -69,7 +74,7 @@
 
   let opened = $state.raw(untrack(() => first));
   const draftNow = (): Draft =>
-    opened?.event ? draftOf(opened.event, zone) : emptyDraft(day, zone);
+    opened?.event ? draftOf(opened.event, zone) : emptyDraft(day, zone, start);
   /** What the form showed first. Only what differs from it is sent. */
   let before = $state.raw(untrack(draftNow));
   let draft = $state(untrack(draftNow));
@@ -105,14 +110,15 @@
   let out = $state(untrack(() => lost));
   /** Whether what was typed may be thrown away. Waits for the person. */
   let leaving = $state.raw<(discard: boolean) => void>();
+  /** The calendars that an event can go to. */
+  const targets = $derived(places.filter(({ can_change }) => can_change));
   /** Where the event is, or where a new one goes. */
-  let chosen = $state(untrack(() => first?.calendar ?? places[0]?.id ?? ""));
+  let chosen = $state(untrack(() => first?.calendar ?? targets[0]?.id ?? ""));
   const place = $derived(places.find(({ id }) => id === chosen));
-  const kind = $derived(place?.kind ?? "shared");
   /** The calendars that the whole event can move to. */
   const others = $derived(
     opened?.recurrence === null
-      ? places.filter(({ id }) => id !== chosen)
+      ? targets.filter(({ id }) => id !== chosen)
       : [],
   );
   let form = $state<HTMLFormElement>();
@@ -337,7 +343,8 @@
     done("saved", stays ? undefined : dayAt(draft, zone));
   }
 
-  async function answer(error: unknown) {
+  /** `target` is the calendar that the event would have moved to. */
+  async function answer(error: unknown, target?: Calendar) {
     const problem = error instanceof ProblemError ? error : undefined;
     const status = problem?.status ?? 0;
     const lost = Number(problem?.extensions["changed_days"] ?? 0);
@@ -352,9 +359,18 @@
         gone = typed;
         await focusAlert();
       }
-    } else if (problem && [401, 403, 404].includes(status))
-      done("denied", problem);
-    else if (status === 409 && lost > 0) {
+    } else if (problem && [401, 403, 404].includes(status)) {
+      // The share of one calendar may have ended, or allow less now.
+      const one = await lostOne(ctx, place, target);
+      if (ctx.signal.aborted) return;
+      if (!one) {
+        done("denied", problem);
+        return;
+      }
+      unconfirmed = undefined;
+      refused = `You cannot change events in ${one.name} any more, so nothing was saved.`;
+      void showProblem();
+    } else if (status === 409 && lost > 0) {
       unconfirmed = undefined;
       losing = lost;
     } else if (status === 412) {
@@ -405,7 +421,7 @@
       refused = `You cannot use ${target.name} any more, so nothing was moved.`;
       await focusAlert();
     } catch (error) {
-      await answer(error);
+      await answer(error, target);
     }
   }
 </script>
@@ -614,17 +630,17 @@
       </p>
     {/if}
     {#if !gone}
-      {#if !opened && places.length > 1}
+      {#if !opened && targets.length > 1}
         <Choose
           label="Calendar"
-          {places}
+          places={targets}
           disabled={locked}
           bind:value={chosen}
         />
       {/if}
       <p class="audience">
         {#if opened}<b>{place?.name}.</b>{/if}
-        {audience[kind]}
+        {audience(place, "this event")}
       </p>
       {#if others[0]}
         {@const only = others.length === 1 ? others[0] : undefined}
@@ -697,7 +713,7 @@
       : `Lose ${String(losing)} changed days?`}
     description={(losing === 1 ? "This day was" : "These days were") +
       " changed, added or deleted one by one. The new start or repeat replaces that" +
-      (kind !== "shared" ? "." : ", for everyone in the household.")}
+      `${alsoFor(place)}.`}
   >
     {#snippet actions()}
       <Button onclick={() => (losing = 0)}>Keep editing</Button>
@@ -748,7 +764,7 @@
   <Delete
     {ctx}
     {opened}
-    kind={kind}
+    from={place}
     day={inFull(opened.day)}
     bind:busy={removing}
     done={(result: Outcome, denied?: ProblemError) =>

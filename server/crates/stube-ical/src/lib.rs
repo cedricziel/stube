@@ -16,6 +16,7 @@ mod days;
 mod edit;
 mod fields;
 mod file;
+mod found;
 mod guard;
 mod join;
 mod span;
@@ -28,6 +29,7 @@ pub use days::{Moment, Occurrence, Window, occurrences};
 pub use edit::{Change, Details, Refusal, change, delete_day, details, first_day};
 pub use fields::{End, Fault, Fields, Frequency, Point, Repeat, Rule, code, create, day};
 pub use file::{BadFile, CalendarFile, FileEvent, LeftOut, MAX_FILE_BYTES, Reason, digest};
+pub use found::{Words, nearest, words};
 pub use jiff::{
     Timestamp,
     civil::{Date, Weekday},
@@ -43,6 +45,8 @@ mod day_tests;
 mod edit_tests;
 #[cfg(test)]
 mod file_tests;
+#[cfg(test)]
+mod found_tests;
 #[cfg(test)]
 mod join_tests;
 #[cfg(test)]

@@ -184,3 +184,36 @@ async fn two_first_requests_make_one_collection() {
         .unwrap();
     assert_eq!(made, 3);
 }
+
+#[tokio::test]
+async fn private_only_makes_no_shared_collection() {
+    const DRAWERS: Collections = Collections::new("books", "shelf", "shelves").private_only();
+    let (db, ctx, home) = setup().await;
+    let anna = person(&db, home, Role::Member).await;
+    let bert = person(&db, home, Role::Owner).await;
+    let guest = person(&db, home, Role::Guest).await;
+    let mut own = Vec::new();
+    // Twice, because the second request finds what the first one made.
+    for who in [&anna, &bert, &guest, &anna] {
+        let mut tx = ctx
+            .begin(&TxScope::from_principal(who).unwrap())
+            .await
+            .unwrap();
+        let opened = DRAWERS.open(&ctx, &mut tx, who, "edit").await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(opened.shared, None);
+        own.push(opened.private);
+    }
+    assert_eq!(own[2], None);
+    assert_eq!(own[0], own[3]);
+    assert!(own[0].is_some() && own[1].is_some() && own[0] != own[1]);
+    let scope = TxScope::for_job(home, "books.test");
+    DRAWERS.tidy(&ctx, &scope).await.unwrap();
+    let mut tx = ctx.begin(&scope).await.unwrap();
+    let made: Vec<Option<Uuid>> = sqlx::query_scalar("SELECT account_id FROM shelves")
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+    assert_eq!(made.len(), 2);
+    assert!(made.iter().all(Option::is_some));
+}

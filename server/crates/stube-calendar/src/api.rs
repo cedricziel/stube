@@ -321,6 +321,7 @@ pub(super) fn routes() -> Vec<RouteSpec> {
     ];
     routes.extend(crate::manage::routes());
     routes.extend(crate::deleted::routes());
+    routes.push(crate::take_over::route());
     routes.extend(crate::edit::routes());
     routes
 }
@@ -328,7 +329,7 @@ pub(super) fn routes() -> Vec<RouteSpec> {
 pub(super) fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
     let id = json!({"type":"string","description":"Global stube:calendar:event UUIDv7 identifier"});
     let write = ToolSpec::builder(
-"put_event","Save an iCalendar event","Save one iCalendar event, with its changed days, in the calendar that you name by its ID from calendar_list_calendars. Every member of the household except guests sees and can change an event in the shared calendar. Nobody else sees one in the private calendar. Use the private calendar unless the person asked to share the event. Any repeat rule, alarms and unknown properties are kept as sent. To replace an event, supply its current quoted if_match and leave calendar out: it stays where it is.")
+"put_event","Save an iCalendar event","Save one iCalendar event, with its changed days, in the calendar that you name by its ID from calendar_list_calendars. Every member of the household except guests sees and can change an event in the shared calendar. Nobody else sees one in the private calendar. For the others, the list says who sees them. Use the private calendar unless the person asked to share the event. Any repeat rule, alarms and unknown properties are kept as sent. To replace an event, supply its current quoted if_match and leave calendar out: it stays where it is.")
  .input_schema(json!({
 "type":"object","properties":{"id":id,"ical":{"type":"string"},"calendar":{"type":"string","description":"The ID of the calendar for a new event"},"if_match":{"type":"string"}},"required":["id","ical"],"additionalProperties":false}))
  .output_schema(json!(CalendarRevision::schema()))
@@ -357,6 +358,7 @@ pub(super) fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
     tools.extend(crate::edit::tools()?);
     tools.extend(crate::manage::tools()?);
     tools.extend(crate::deleted::tools()?);
+    tools.push(crate::take_over::tool()?);
     Ok(tools)
 }
 
@@ -392,6 +394,7 @@ impl Calendar {
                 "update_calendar" => crate::manage::call_update(ctx, call, args).await,
                 "delete_calendar" => crate::deleted::call_delete(ctx, call, &args).await,
                 "restore_calendar" => crate::deleted::call_restore(ctx, call, &args).await,
+                "take_over_calendar" => crate::take_over::call(ctx, call, &args).await,
                 "create_event" => crate::edit::call_create(ctx, call, args).await,
                 "update_event" => crate::edit::call_update(ctx, call, args).await,
                 "move_event" => crate::transfer::call(ctx, call, &args).await,

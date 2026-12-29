@@ -1,0 +1,202 @@
+import type { MenuItem } from "@stube/ui";
+import type { Calendar } from "./api.ts";
+import type { Occurrence } from "./month.ts";
+
+/** What a view puts on the element of an event, so that its menu finds the event again. */
+export const keyOf = ({ id, recurrence_id }: Occurrence) =>
+  `${id} ${recurrence_id ?? ""}`;
+
+/** What has a menu in a view. */
+export const ITEMS =
+  "[data-event], [data-day], [data-empty], [data-hours], [data-calendar]";
+
+/** More calendars than this do not fit a menu. The event itself offers them all. */
+const NEAR = 4;
+
+export interface EventSteps {
+  /** `whole` is the event with all its days. */
+  readonly open: (whole: boolean) => void;
+  readonly move: (to: Calendar) => void;
+  readonly remove: (whole: boolean) => void;
+}
+
+/** What a person can do with an event of the calendar, or with one day of it. */
+export function eventActions(
+  row: Occurrence,
+  places: readonly Calendar[],
+  { open, move, remove }: EventSteps,
+): MenuItem[] {
+  /** This day can be opened alone, or all days. */
+  const both = row.repeats && !row.too_often && row.recurrence_id !== null;
+  /** What the event itself is here, when there is no such choice. */
+  const whole = row.too_often;
+  const others = places.filter(
+    ({ id, can_change }) => can_change && id !== row.calendar,
+  );
+  const changes = places.some(
+    ({ id, can_change }) => can_change && id === row.calendar,
+  );
+  // A day without its series cannot move alone.
+  const moves =
+    changes &&
+    (row.repeats || row.recurrence_id === null) && others.length <= NEAR;
+  const item = (
+    id: string,
+    label: string,
+    onselect: () => void,
+    more: Partial<MenuItem> = {},
+  ): MenuItem => ({ id, label, onselect, ...more });
+  return [
+    ...(both
+      ? [
+          item("open", "Open this day", () => {
+            open(false);
+          }),
+          item("open-all", "Open all days", () => {
+            open(true);
+          }),
+        ]
+      : [
+          item(
+            "open",
+            "Open",
+            () => {
+              open(whole);
+            },
+            { hint: "Enter" },
+          ),
+        ]),
+    ...(moves
+      ? others.map((to) =>
+          item(
+            `move ${to.id}`,
+            row.repeats ? `Move all days to ${to.name}` : `Move to ${to.name}`,
+            () => {
+              move(to);
+            },
+          ),
+        )
+      : []),
+    ...(!changes
+      ? []
+      : both
+      ? [
+          item(
+            "delete",
+            "Delete this day",
+            () => {
+              remove(false);
+            },
+            { danger: true },
+          ),
+          item(
+            "delete-all",
+            "Delete all days",
+            () => {
+              remove(true);
+            },
+            { danger: true },
+          ),
+        ]
+      : [
+          item(
+            "delete",
+            "Delete event",
+            () => {
+              remove(whole);
+            },
+            { danger: true },
+          ),
+        ]),
+  ];
+}
+
+export interface CalendarSteps {
+  readonly share: (calendar: Calendar) => void;
+  readonly hide: (calendar: Calendar) => void;
+  readonly leave: (calendar: Calendar) => void;
+  readonly takeOver: (calendar: Calendar) => void;
+  readonly rename: (calendar: Calendar) => void;
+  readonly save: (calendar: Calendar) => void;
+  readonly remove: (calendar: Calendar) => void;
+  /** A file is being saved now. */
+  readonly saving: boolean;
+}
+
+/** What a person can do with a calendar. Only its owner shares, renames and deletes it. */
+export function calendarActions(
+  calendar: Calendar,
+  { share, hide, leave, takeOver, rename, save, remove, saving }: CalendarSteps,
+): MenuItem[] {
+  const file: MenuItem = {
+    id: "save",
+    label: "Save as a file",
+    disabled: saving,
+    onselect: () => {
+      save(calendar);
+    },
+  };
+  if (calendar.kind !== "added") return [file];
+  if (!calendar.mine)
+    return [
+      file,
+      ...(calendar.can_take_over
+        ? [
+            {
+              id: "take-over",
+              label: "Take over calendar",
+              onselect: () => {
+                takeOver(calendar);
+              },
+            },
+          ]
+        : []),
+      ...(calendar.share !== undefined
+        ? [
+            {
+              id: "leave",
+              label: "Leave calendar",
+              danger: true,
+              onselect: () => {
+                leave(calendar);
+              },
+            },
+          ]
+        : calendar.seen_by === "household"
+        ? [
+            {
+              id: "hide",
+              label: "Hide (you cannot leave a household calendar)",
+              onselect: () => {
+                hide(calendar);
+              },
+            },
+          ]
+        : []),
+    ];
+  return [
+    {
+      id: "share",
+      label: "Share calendar",
+      onselect: () => {
+        share(calendar);
+      },
+    },
+    {
+      id: "change",
+      label: "Rename or change colour",
+      onselect: () => {
+        rename(calendar);
+      },
+    },
+    file,
+    {
+      id: "delete",
+      label: "Delete calendar",
+      danger: true,
+      onselect: () => {
+        remove(calendar);
+      },
+    },
+  ];
+}

@@ -5,6 +5,7 @@ import { type Api, type Backend, SESSION, startBackend } from "./backend.ts";
 import { filesHostPage, openFilesHost, toolbar } from "./files-host.ts";
 import { letterPhotos } from "./letter-photos.ts";
 import { moduleHost } from "./module-host.ts";
+import { LETTER } from "./pdf-files.ts";
 
 /**
  * Walks to every screen the Files, Photos and Tasks guides show, so a control a guide names cannot
@@ -139,6 +140,7 @@ const files: Api = ({ path }) => {
     return page_(above);
   }
   if (target && kind === "nodes" && !rest) return { body: target };
+  if (target === TICKETS && rest === "content") return { type: "application/pdf", body: LETTER };
   if (target && rest === "content") return { type: "text/markdown", body: target === MOVING ? PLAN : TEXT, headers: { etag: '"3"' } };
   if (target && rest === "thumbnail") return { type: "image/svg+xml", body: target.media_type === "application/pdf" ? firstPage : landscape(PICTURES.indexOf(target)) };
   if (target && rest === "versions")
@@ -189,9 +191,10 @@ const tasks: Api = ({ path }) => {
   const { pathname } = new URL(path, "http://stube.test");
   if (pathname.endsWith("/lists"))
     return page_([
-      { id: "shopping", name: "Shopping", legacy: "shopping", revision: 1 },
-      { id: "chores", name: "Chores", legacy: "chores", revision: 1 },
-      { id: "trip", name: "Summer trip", legacy: null, revision: 1, deletable: true },
+      { id: "shopping", name: "Shopping", legacy: "shopping", revision: 1, kind: "shared" },
+      { id: "chores", name: "Chores", legacy: "chores", revision: 1, kind: "shared" },
+      { id: "trip", name: "Summer trip", legacy: null, revision: 1, deletable: true, kind: "shared" },
+      { id: "own", name: "Private", legacy: null, revision: 0, deletable: false, kind: "private" },
     ]);
   if (pathname.endsWith("/members")) return page_(people);
   if (pathname.endsWith("/shopping"))
@@ -293,6 +296,14 @@ describe("the screens the guides show", () => {
     await page.keyboard.press("Space");
     await page.getByRole("img", { name: "IMG_4012.HEIC" }).last().waitFor();
     await save(page, "files/open-photo.png");
+  });
+
+  it("files-previews.md: a PDF to read", async () => {
+    const page = await open([TRIP.name], { height: 480 });
+    await option(page, TICKETS.name).click();
+    await page.keyboard.press("Space");
+    await page.getByRole("region", { name: "Page 1 of 3" }).locator("canvas").waitFor();
+    await save(page, "files/read-pdf.png");
   });
 
   it("files-previews.md: a note to read", async () => {

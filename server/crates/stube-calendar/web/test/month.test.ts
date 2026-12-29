@@ -2,8 +2,8 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
-import { addMonths, byDay, weeks, weekStart } from "../src/month.ts";
-import { Fake, occurrence } from "./fake.ts";
+import { addMonths, byDay, weekend, weeks, weekStart } from "../src/month.ts";
+import { action, Fake, occurrence } from "./fake.ts";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-17T10:00:00") });
@@ -91,13 +91,13 @@ test("clears the month on denial", async () => {
   const view = fake.open();
   await view.findByText("Zahnärztin", { selector: "button" });
   fake.denied = 403;
-  await fireEvent.click(view.getByRole("button", { name: "Refresh" }));
+  await action(view, "Refresh");
   await view.findByText("Access revoked");
   expect(view.queryByText("Zahnärztin")).toBeNull();
   expect(view.queryByRole("grid")).toBeNull();
   expect(view.queryByRole("button", { name: "New event" })).toBeNull();
   fake.denied = 0;
-  await fireEvent.click(view.getByRole("button", { name: "Refresh" }));
+  await action(view, "Refresh");
   await view.findByText("Zahnärztin", { selector: "button" });
 });
 
@@ -115,9 +115,17 @@ test("says when events are missing or repeat too often", async () => {
   expect((await view.findByRole("status")).textContent).toContain(
     "Some events are missing",
   );
-  await fireEvent.click(view.getByRole("button", { name: /1 March.*1 event/ }));
+  // Neither a number nor an empty day is a fact now.
+  await fireEvent.click(
+    view.getByRole("button", { name: /1 March.*, at least 1 event$/ }),
+  );
   expect(view.getByText("Repeats too often to show")).toBeTruthy();
-  expect(view.getAllByRole("button", { name: /, 1 event$/ })).toHaveLength(1);
+  expect(view.getAllByRole("button", { name: /at least 1/ })).toHaveLength(1);
+  await fireEvent.click(
+    view.getByRole("button", { name: /, 2 March.*, events may be missing$/ }),
+  );
+  expect(view.getByText("Events of this day may be missing")).toBeTruthy();
+  expect(view.queryByText(/No events/i)).toBeNull();
 });
 
 test("arrow keys move between days", async () => {
@@ -193,6 +201,12 @@ test("starts the week where the browser has no week data", () => {
     }
     expect(["de", "en-US", "ar-EG", "en-GB", "pt-BR"].map(weekStart)).toEqual([
       1, 0, 6, 1, 0,
+    ]);
+    expect(["de", "en-US", "ar-EG", "he-IL"].map(weekend)).toEqual([
+      [6, 0],
+      [6, 0],
+      [5, 6],
+      [5, 6],
     ]);
   }
   if (original) Object.defineProperty(proto, "getWeekInfo", original);
