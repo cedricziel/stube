@@ -29,10 +29,11 @@ English in Settings, and the desktop follows.
 
 ## 3. Shell and Settings in German
 
-Several pull requests: the shell with the shared texts of `@stube/ui`, then Settings, then
-Admin. A person finds their way around the desktop in German.
+Several pull requests: the texts of the shell in one catalogue, those of `@stube/ui` in
+another, then both in German, then Settings, then Admin. German starts only when the whole
+desktop has it. A person finds their way around the desktop in German.
 
-- [ ] 3.1 Start with a failing case for `no-literal-text` in `web/tools/lint`. Add the rule and turn it on for each package as it is translated.
+- [x] 3.1 Start with a failing case for `no-literal-text` in `web/tools/lint`. Add the rule and turn it on for each package as its texts move into a catalogue. The desktop is the first.
 - [ ] 3.2 Start with "opens the launcher in German" and "names the state of the connection in German". Translate the shell and `@stube/ui`, and load German on demand.
 - [ ] 3.3 Start with `translated_name_is_published` and "shows the translated name of a module". Add the names to `NavEntry` and its Dart and TypeScript types, and German names to each module. Update the `stube-module` skill.
 - [ ] 3.4 Start with "shows a known and an unknown problem in German". Translate Settings, Search and Admin.

@@ -3,6 +3,9 @@
   import { tick } from "svelte";
   import { focusDock } from "../keys/regions.ts";
   import type { Progress, ProgressTask } from "../context/progress.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let {
     progress,
@@ -37,13 +40,13 @@
 
 <!-- Shown while a task runs; the notifications tray (client architecture group 35) will keep it. -->
 {#if tasks.length}
-  <Popover title="Running tasks">
+  <Popover title={t.dock.tasks}>
     {#snippet trigger(props)}
       <IconButton
         {...props}
         id={triggerId}
         icon="upload"
-        label="Tasks, {tasks.length} running"
+        label={t.dock.tasksRunning(tasks.length)}
         size="lg"
       />
     {/snippet}

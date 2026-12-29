@@ -3,6 +3,7 @@
  * through the core, then open the object's deep link, or with a MIME type the enabled module
  * whose `open_with` matches it most specifically.
  */
+import { texts } from "../texts/index.ts";
 import type {
   ApiAccess,
   BaseContext,
@@ -96,7 +97,7 @@ export function createObjects(
           typeof idOrRef === "string" ? { id: idOrRef, type: "" } : idOrRef;
         if (ref.deep_link === undefined) [ref] = await resolve([ref.id]);
         if (!ref?.deep_link) {
-          toasts.show("This item was not found.", { kind: "error" });
+          toasts.show(texts().opening.noItem, { kind: "error" });
           return;
         }
         const modules = options.modules();
@@ -110,7 +111,7 @@ export function createObjects(
             }
           : { module: owner(modules, ref.deep_link), route: ref.deep_link };
         if (!target.module) {
-          toasts.show("The app for this item is not available.", {
+          toasts.show(texts().opening.noAppForItem, {
             kind: "error",
           });
           return;

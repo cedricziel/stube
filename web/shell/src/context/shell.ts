@@ -27,7 +27,7 @@ import {
   withAppearance,
 } from "../desktop/appearance.ts";
 import { openDeepLink } from "../desktop/deeplink.ts";
-import { SYSTEM_MODULES } from "../system.ts";
+import { systemModules } from "../system.ts";
 import {
   type DesktopState,
   type WindowLayoutStorage,
@@ -116,7 +116,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   });
   const modules = () => booted.manifest.modules;
   /** What windows can show: modules and system apps. */
-  const openable = () => [...booted.manifest.modules, ...SYSTEM_MODULES];
+  const openable = () => [...booted.manifest.modules, ...systemModules()];
 
   let session = booted.session;
   // Fixed until the page loads again, so that all windows agree.

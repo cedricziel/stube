@@ -5,7 +5,8 @@
 import { CONTRACT_VERSION } from "@stube/sdk";
 import type { IconName } from "@stube/tokens/icons";
 import type { Manifest, ManifestModule } from "./boot/types.ts";
-import { SYSTEM_APPS } from "./launcher/apps.ts";
+import { SYSTEM_ICONS } from "./launcher/apps.ts";
+import { texts } from "./texts/index.ts";
 
 type SystemApp = Manifest["system_apps"][number];
 
@@ -57,12 +58,15 @@ export function systemModule(app: {
  * manifest lists; deep links and restored windows open the others, which then show why the
  * person may not use them.
  */
-export const SYSTEM_MODULES: readonly ManifestModule[] = (
-  Object.keys(CHUNKS) as SystemApp[]
-).flatMap((app) => {
-  const [name, icon] = SYSTEM_APPS[app];
-  return systemModule({ id: `${SCHEME}${app}`, name, icon }) ?? [];
-});
+export const systemModules = (): readonly ManifestModule[] =>
+  (Object.keys(CHUNKS) as SystemApp[]).flatMap(
+    (app) =>
+      systemModule({
+        id: `${SCHEME}${app}`,
+        name: texts().systemApps[app],
+        icon: SYSTEM_ICONS[app],
+      }) ?? [],
+  );
 
 /**
  * The loader's `importModule`: system entries load their chunk, other URLs `import()` it. A
