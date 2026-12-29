@@ -11,6 +11,16 @@ Files SHALL show a signed-in member a Markdown note of up to 1 MiB formatted, on
 - **WHEN** a member opens `Pancakes.md` on the web or in Hub
 - **THEN** its headings, lists and checkboxes are shown as such, and **Source** shows the text as typed
 
+#### Scenario: A misleading note
+
+- **WHEN** a note holds a link with the words `https://bank.example` that leads to `evil.example`, and HTML that draws a dialog with a sign-in button
+- **THEN** the link shows `evil.example` behind its words, and the HTML is text without any button, field or dialog
+
+#### Scenario: A note that keeps the parser busy
+
+- **WHEN** a note of 1 MiB is nested without end or holds more parts than the page can draw
+- **THEN** its source is shown within seconds, and the window can be used meanwhile
+
 #### Scenario: A harmful note
 
 - **WHEN** a note holds a script, an HTML element with a handler, a `javascript:` link and a picture from the internet
