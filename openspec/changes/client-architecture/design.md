@@ -656,7 +656,22 @@ Ranges are not capped: a cap breaks playback in WebKit. Firefox gets no worker, 
 
 Rate limit: a link's requests share one bucket for all its viewers (2400 at once, 6000 a minute). A viewing takes one to three requests to start and about one per seek, so 20 seeks take about 25, near 1% of the burst.
 
-Alternatives: MediaSource needs fragmented files, which phone recordings are not; a ticket in the URL or a cookie would break the guest page's rules. Saving a large file to disk in ranges (`showSaveFilePicker`) is separate later work.
+Alternatives: MediaSource needs fragmented files, which phone recordings are not; a ticket in the URL or a cookie would break the guest page's rules. Saving a file is task 38.9, below.
+
+**Saving files and folders (task 38.9).** A guest saves through an HTML form that posts the access token to a route of its own, `POST /api/files/v1/files/{id}/link-download` or `…/folders/{id}/link-download`, and the browser writes the answer to disk as any download. The page holds none of the file. The routes use the new route credential `AuthMethods::LinkForm` (module contract 1.28), and the gateway, not the module, enforces its rules:
+
+- The token is the `access_token` field of an `application/x-www-form-urlencoded` body of at most 8 KiB (RFC 6750 §2.2), the only field. A request with an `Authorization` header is refused, cookies are not read, and only a share link's principal is accepted. No other route reads a token from a body.
+- The token is then checked and rate limited exactly as a bearer token is, and the download runs the same handler and permission checks as its `GET`.
+- A success is always an attachment with `nosniff`, a sandbox policy and `no-store`. Every refusal, rate limits included, is `204` with no body, so the guest's page stays.
+- `Sec-Fetch-Site`, when sent, must be `same-origin`, and no answer allows another origin to read it. The share page's CSP already limits `form-action` to `'self'`.
+
+Rejected, measured in Safari (iOS 27.2 Simulator):
+
+- The `/s/` worker answering a navigation with the attachment. It worked at 500 MB, but Safari read the whole file before the person tapped Download, with no back pressure, and 2 GB failed in two runs of two: the content process reached 1.2 GB, crashed once, and left a file of 0 bytes. The form saved 2 GB (2147483648 bytes), holding the server back until the tap.
+- `showSaveFilePicker`: no Safari or Firefox, so it would not serve a phone.
+- A ticket in the URL or a cookie: both break the guest page's rules.
+
+Not measured: a physical iPhone, a locked screen, Android.
 
 ### D28. Webview session handoff
 
