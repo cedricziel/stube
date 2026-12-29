@@ -14,7 +14,9 @@
     NOTE_LIMIT,
     readNote,
     save as saveNote,
+    saveCopy,
     type Base,
+    type Report,
   } from "./note-save.ts";
   import { Button, Dialog, Spinner, ProblemView } from "@stube/ui";
   import { previewOf } from "./open.ts";
@@ -28,6 +30,7 @@
     parent,
     label,
     uploadSource,
+    onsaved,
     discard,
   }: {
     open: boolean;
@@ -35,12 +38,19 @@
     source?: FileNode;
     /** The name of a new, blank note; it has no file anywhere until it is uploaded. */
     created?: string;
-    parent: string;
+    /** Null when the person cannot see the note's folder. */
+    parent: string | null;
     label: string;
-    uploadSource: symbol;
+    /** The window whose Uploads show a copy; without one the editor saves it itself. */
+    uploadSource?: symbol;
+    /** Called when the note has other text now, from here or from someone else. */
+    onsaved?: () => void;
     discard: () => void;
   } = $props();
 
+  /** Where a separate file goes; null for Notes in the person's Home. */
+  let folder = $state(untrack(() => parent));
+  const place = $derived(folder ? label : "Notes in your Home");
   let name = $state(untrack(() => created ?? ""));
   let text = $state("");
   let alive = true;
@@ -154,13 +164,22 @@
     const sent = typed;
     saving = true;
     notice = error = "";
-    const { message, written } = await saveNote(ctx.api, {
-      base: from,
-      parent,
-      name,
-      text: sent,
-    });
+    finish(await saveNote(ctx.api, { base: from, parent: folder, name, text: sent }), sent);
+  }
+
+  async function copy(): Promise<void> {
+    if (saving) return;
+    const sent = typed;
+    saving = true;
+    notice = error = "";
+    finish(await saveCopy(ctx.api, { parent: folder, name, text: sent }), sent);
+  }
+
+  function finish({ message, written, alone }: Report, sent: string): void {
     saving = false;
+    if (alone) folder = null;
+    if (written?.parent) folder = written.parent;
+    if (written || alone) onsaved?.();
     if (written) {
       base = written.base;
       name = written.name;
@@ -188,6 +207,10 @@
   }
 
   function upload(): void {
+    if (!uploadSource || !folder) {
+      void copy();
+      return;
+    }
     const file = new File([text], name, { type: "text/markdown" });
     const sent = text;
     // A new note that reached the folder leaves no draft behind, unless someone is looking at
@@ -203,7 +226,7 @@
       void follow(file, sent);
     };
     [pending] = uploads.add(
-      [{ parent, file }],
+      [{ parent: folder, file }],
       uploadSource,
       created ? completed : undefined,
     );
@@ -268,15 +291,15 @@
           is overwritten and your text is saved as a separate file. Save a copy
           leaves {name} unchanged.
         {:else if created}
-          The note is saved in {label} when you choose Create note. If the name is
+          The note is saved in {place} when you choose Create note. If the name is
           taken, both files are kept.
         {:else}
-          Only the note will upload to {label} as a separate copy.
+          Only the note will upload to {place} as a separate copy.
         {/if}
-        Unsaved edits last until you close this Files window.
+        Unsaved edits last until you {uploadSource ? "close this Files window" : "leave this note"}.
       </p>
     {/if}
-    {#if open && !reading && (!source || name)}
+    {#if parent && open && !reading && (!source || name)}
       {#await recovery then module}
         {#if module}
           {@const DraftCopy = module.default}
@@ -347,8 +370,8 @@
       Close
     </Button>
     {#if base}
-      <Button disabled={busy || !text || pending !== undefined} onclick={upload}>
-        Save a copy
+      <Button disabled={busy || saving || !text || pending !== undefined} onclick={upload}>
+        {folder ? "Save a copy" : "Save a copy in Notes"}
       </Button>
       <Button
         variant="primary"

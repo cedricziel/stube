@@ -1315,6 +1315,7 @@
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey)
       return;
     const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("dialog[open]")) return;
     if (event.key === " ") {
       if (event.shiftKey || target?.closest(OWN_KEYS)) return;
     } else if (event.key !== "Escape" || target?.closest("input, textarea, select, [contenteditable]")) {

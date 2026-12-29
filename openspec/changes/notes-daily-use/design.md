@@ -90,7 +90,9 @@ A link to another note opens it in Files. HEIC pictures appear once `files-open-
 
 ## D10. Notes shared on their own
 
-A person who may edit a single note, but cannot see its folder, cannot edit it today. Group 2 offers **Edit note** there. When someone else changed the note, no separate file can be put beside it, so Files keeps the draft and offers to save a copy in the person's own **Notes** folder.
+A person who may edit a single note, but cannot see its folder, cannot edit it today. Group 2 offers **Edit note** there. When someone else changed the note, no separate file can be put beside it, so Files keeps the draft and offers to save a copy in the person's own **Notes** folder. The same holds when the person sees the folder but may not add files to it.
+
+The page asks the core what the person may do, and shows no button when that question fails. The editor there has no list of uploads, so it saves a copy itself and says where it is.
 
 ## Data, events and portability
 

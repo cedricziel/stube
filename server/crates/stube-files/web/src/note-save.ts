@@ -5,7 +5,7 @@
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
 import { appendUpload, createUpload, INSUFFICIENT_STORAGE, send, transient } from "@stube/upload";
-import { fileContent, newKey, pathId, post, type FileNode } from "./api.ts";
+import { createFile, ensureFolder, fileContent, listSpaces, newKey, pathId, type FileNode } from "./api.ts";
 
 export const NOTE_LIMIT = 1024 * 1024;
 const FILES = "/api/files/v1/files";
@@ -59,8 +59,8 @@ export async function holding(
 
 export interface Request {
   readonly base: Base;
-  /** The folder a separate file goes to. */
-  readonly parent: string;
+  /** The folder a separate file goes to; null when the person cannot see it. */
+  readonly parent: string | null;
   readonly name: string;
   readonly text: string;
 }
@@ -73,7 +73,11 @@ export interface Report {
     /** What the next save replaces; unset when that version could not be read. */
     readonly base: Base | undefined;
     readonly name: string;
+    /** The folder of a separate file, unset when the note itself was written. */
+    readonly parent?: string;
   };
+  /** Someone else changed the note, and the person can add no file beside it. */
+  readonly alone?: true;
 }
 
 /** The keys of saves the server has not answered definitively, by base version and text. */
@@ -96,17 +100,78 @@ export async function save(api: ApiAccess, request: Request): Promise<Report> {
   }
 }
 
+/** Saves a draft as a new file in `parent`, or in the folder Notes in the person's Home. */
+export async function saveCopy(
+  api: ApiAccess,
+  { parent, name, text }: Omit<Request, "base">,
+): Promise<Report> {
+  const attempt = `${parent ?? ""} ${name} ${text}`;
+  const keys = unanswered.get(attempt) ?? { key: newKey(), copyKey: newKey() };
+  unanswered.set(attempt, keys);
+  // As in `save`.
+  const signal = new AbortController().signal;
+  try {
+    const folder = parent ?? (await notesFolder(api, signal));
+    const blob = await uploadText(api, text, signal);
+    const written = await beside(api, { parent: folder, name, text }, blob, keys.copyKey, signal);
+    unanswered.delete(attempt);
+    return {
+      message:
+        `Your text is saved as ${written.name}${parent ? "" : " in Notes in your Home"}.` +
+        (written.base ? " Save note now updates it." : ""),
+      written,
+    };
+  } catch (error) {
+    if (!transient(error)) unanswered.delete(attempt);
+    return refused(error)
+      ? { message: "You can't add files to this folder. Your text is still here.", alone: true }
+      : { message: refusal(error) };
+  }
+}
+
+async function notesFolder(api: ApiAccess, signal: AbortSignal): Promise<string> {
+  const home = (await listSpaces(api, signal)).find((space) => space.kind === "home");
+  if (!home) throw new Error("No Home");
+  return ensureFolder(api, home.root, "Notes", signal);
+}
+
+const refused = (error: unknown): boolean =>
+  error instanceof ProblemError && (error.status === 403 || error.status === 404);
+
+async function uploadText(api: ApiAccess, text: string, signal: AbortSignal): Promise<string> {
+  const content = new Blob([text], { type: "text/markdown" });
+  const location = await createUpload(api, content.size, null, signal);
+  const uploaded = await appendUpload(api, location, 0, content, true, signal);
+  if (!("blake3" in uploaded)) throw new Error("The upload did not complete");
+  return uploaded.blake3;
+}
+
+/** A new file; a taken name gets a number. */
+async function beside(
+  api: ApiAccess,
+  { parent, name, text }: { readonly parent: string; readonly name: string; readonly text: string },
+  blob: string,
+  key: string,
+  signal: AbortSignal,
+): Promise<NonNullable<Report["written"]>> {
+  const copy = await createFile(
+    api,
+    { parent, name, blob, media_type: "text/markdown", on_conflict: "rename" },
+    signal,
+    key,
+  );
+  // The copy exists now; failing to read its version only means the next save is a copy too.
+  const base = await holding(api, copy.id, text, signal).catch(() => undefined);
+  return { base, name: copy.name, parent };
+}
+
 async function write(
   api: ApiAccess,
   { base, parent, name, text }: Request,
   keys: { readonly key: string; readonly copyKey: string },
   signal: AbortSignal,
 ): Promise<Report> {
-  const content = new Blob([text], { type: "text/markdown" });
-  const location = await createUpload(api, content.size, null, signal);
-  const uploaded = await appendUpload(api, location, 0, content, true, signal);
-  if (!("blake3" in uploaded)) throw new Error("The upload did not complete");
-  const blob = uploaded.blake3;
+  const blob = await uploadText(api, text, signal);
   const saved = (next: Base | undefined, now: string, moved: boolean): Report => ({
     message: `Saved ${now}.${moved ? " It was renamed or moved since you opened it." : ""}`,
     written: { base: next, name: now },
@@ -127,7 +192,7 @@ async function write(
     return saved(
       etag ? { file: base.file, etag, text } : undefined,
       item.name,
-      item.name !== name || item.parent !== parent,
+      item.name !== name || (parent !== null && item.parent !== parent),
     );
   } catch (error) {
     if (!(error instanceof ProblemError) || error.status !== 412) throw error;
@@ -135,23 +200,25 @@ async function write(
   // The same text there means it is saved already: a lost reply, or the same edit elsewhere.
   const current = await holding(api, base.file, text, signal);
   if (current) return saved(current, name, false);
-  const response = await post(
-    api,
-    FILES,
-    { parent, name, blob, media_type: "text/markdown", on_conflict: "rename" },
-    signal,
-    "POST",
-    { "Idempotency-Key": keys.copyKey },
-  );
-  const copy = (await response.json()) as FileNode;
-  // The copy exists now; failing to read its version only means the next save is a copy too.
-  const next = await holding(api, copy.id, text, signal).catch(() => undefined);
-  return {
+  const alone: Report = {
     message:
-      `Someone else changed ${name} since you opened it, so nothing was overwritten. Your text is saved as ${copy.name}.` +
-      (next ? ` Save note now updates ${copy.name}.` : ""),
-    written: { base: next, name: copy.name },
+      `Someone else changed ${name} since you opened it, so nothing was overwritten. Your text is still here.` +
+      " You can't add files to its folder, so save a copy in your own Notes folder.",
+    alone: true,
   };
+  if (parent === null) return alone;
+  try {
+    const written = await beside(api, { parent, name, text }, blob, keys.copyKey, signal);
+    return {
+      message:
+        `Someone else changed ${name} since you opened it, so nothing was overwritten. Your text is saved as ${written.name}.` +
+        (written.base ? ` Save note now updates ${written.name}.` : ""),
+      written,
+    };
+  } catch (error) {
+    if (refused(error)) return alone;
+    throw error;
+  }
 }
 
 function refusal(error: unknown): string {
