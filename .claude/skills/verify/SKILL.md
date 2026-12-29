@@ -320,6 +320,13 @@ grep -qi '^content-type: application/problem+json' "$work/h"
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X DELETE -H 'If-Match: "verify"' \
   "http://127.0.0.1:$port/api/calendar/v1/events/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# So do importing a calendar file, which is not read before, and saving a calendar.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: text/calendar' -d 'BEGIN:VCALENDAR' \
+  "http://127.0.0.1:$port/api/calendar/v1/calendars/0190aa00-0000-7000-8000-000000000001/import?dry_run=true" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
+  "http://127.0.0.1:$port/api/calendar/v1/calendars/0190aa00-0000-7000-8000-000000000001/export" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 # Search and its household settings need a signed-in person.
 for path in search search/settings; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/$path" | grep -q '^401$'
@@ -404,6 +411,8 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
   -H 'content-type: application/json' -d '{"kind":"check"}' \
   "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/sync-pairings/0190aa00-0000-7000-8000-000000000002/contact" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# An address may make 60 requests without a sign-in in 12 seconds. Start a new budget.
+sleep 12
 # A stop request requires authentication even with a valid key.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
   -H 'idempotency-key: "verify-stop"' \
@@ -441,8 +450,6 @@ for action in retry cancel; do
     "http://127.0.0.1:$port/api/v1/jobs/$job_id/$action" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
-# An address may make 60 requests without a sign-in in 12 seconds. Start a new budget.
-sleep 12
 # Correcting a task needs a signed-in member.
 for path in shopping chores; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PUT -H 'content-type: application/json' -d '{}' \
@@ -468,11 +475,17 @@ for method in PATCH DELETE; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X "$method" -H 'If-Match: "verify"' "http://127.0.0.1:$port/api/contacts/v1/cards/nobody.vcf" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
+# So does saving an address book as a file.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/contacts/v1/books/0190aa00-0000-7000-8000-000000000001/export" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+# Importing a contacts file needs one too.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'content-type: text/vcard' -d 'BEGIN:VCARD' "http://127.0.0.1:$port/api/contacts/v1/books/0190aa00-0000-7000-8000-000000000001/import" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```
 
-For Contacts changes, run `cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change --test contacts_private` against the throwaway test database. This checks both address books alongside CardDAV, including guest denial and a private contact that nobody else finds.
+For Contacts changes, run `cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change --test contacts_private --test contacts_import --test contacts_export` against the throwaway test database. This checks both address books alongside CardDAV, including guest denial and a private contact that nobody else finds.
 
 ## Verify Flutter iOS builds
 
@@ -524,6 +537,16 @@ This test puts a link that loses the reply between `TokenManager` and a real ser
 cargo build -p stube
 server="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube"
 (cd clients/packages/stube_core && python3 ../../../scripts/live-server.py "$server" -- dart test test/refresh_retry_live_test.dart)
+```
+
+## Verify joining by invitation
+
+This test creates an invitation as the owner, joins with a passkey on a phone-sized screen and opens the apps, all in headless Chromium. Set `GUIDE_SHOTS="$PWD/docs/images"` to redraw the pictures in `docs/invite-someone.md` and `docs/join-a-household.md`. CI skips it, like the ones above.
+
+```bash
+cargo build -p stube
+STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
+  pnpm exec vitest run --project module-host-page-e2e guide-pictures-live
 ```
 
 ## Keep this current

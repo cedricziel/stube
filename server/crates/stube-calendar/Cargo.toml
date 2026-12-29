@@ -27,7 +27,8 @@ utoipa = { workspace = true, default-features = false, features = ["macros"] }
 stube-ical.workspace = true
 stube-sdk.workspace = true
 sqlx = { workspace = true, features = ["postgres", "uuid"] }
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tracing.workspace = true
 uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
@@ -37,7 +38,7 @@ stube-authz.workspace = true
 stube-db = { workspace = true, features = ["testing"] }
 stube-sdk = { workspace = true, features = ["core-mint"] }
 stube-testkit.workspace = true
-tokio = { workspace = true, features = ["macros"] }
+tokio = { workspace = true, features = ["macros", "test-util"] }
 
 [build-dependencies]
 stube-web-embed.workspace = true

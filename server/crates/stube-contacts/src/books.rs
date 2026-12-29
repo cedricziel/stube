@@ -41,6 +41,10 @@ impl Place {
         Self { id, private: true }
     }
 
+    pub(crate) const fn is_private(self) -> bool {
+        self.private
+    }
+
     pub(crate) const fn id(self) -> Uuid {
         self.id
     }

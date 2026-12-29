@@ -2,7 +2,7 @@ mod contribute;
 mod transfer;
 mod write;
 use crate::{
-    Place, books, details, photo,
+    Place, books, details, import, photo, save,
     summaries::{self, Summary},
 };
 use axum::{
@@ -100,6 +100,9 @@ pub(super) async fn target(
     action: &str,
     args: &Value,
 ) -> Option<String> {
+    if action == "import_cards" {
+        return Some(import::target(ctx, p, args).await);
+    }
     let href = args["card"].as_str().or_else(|| args["href"].as_str())?;
     let found = details::name_of(ctx, p, args["book"].as_str(), href).await;
     if action == "move_card" {
@@ -126,6 +129,7 @@ pub(super) async fn call(
         }
         "list_books" => books::call(ctx, call.principal()).await,
         "get_card" => details::call(ctx, call.principal(), &args).await,
+        "import_cards" => import::call(ctx, call, args).await,
         "move_card" => transfer::call(ctx, call, args).await,
         _ => write::tool(ctx, call, action, args).await,
     }
@@ -141,6 +145,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
         "company":{"type":["string","null"]},"has_photo":{"type":"boolean"}}});
     contribute::contribute(out, &item)?;
     transfer::contribute(out)?;
+    import::contribute(out)?;
     let page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":item},"next_cursor":{"type":["string","null"]}}});
     let query = json!({"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":0},"cursor":{"type":"string"},
         "q":{"type":"string","maxLength":LONGEST_SEARCH,"description":"Finds this in names, numbers, emails and companies. A number is found however it is written"},
@@ -157,6 +162,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
     out.add(books::tool().map_err(|e| ModuleError(e.to_string()))?);
     out.add(details::route());
     out.add(photo::route());
+    out.add(save::route()?);
     out.add(details::tool().map_err(|e| ModuleError(e.to_string()))?);
     out.add(
         ToolSpec::builder(

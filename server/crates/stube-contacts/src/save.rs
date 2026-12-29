@@ -1,0 +1,170 @@
+//! `GET /books/{id}/export`: an address book as one file that other programs import.
+//!
+//! The cards go out as stored, a part at a time. Each part asks again whether the caller may
+//! read the book, and no transaction waits for a slow reader. A download that cannot go on
+//! breaks off, so that a part of a book never looks like the whole.
+//!
+//! MCP parity exemption: a file download is for a person's device, and an agent reads the
+//! same contacts with `contacts_list_cards` and `contacts_get_card`. `ParityExemption` names a
+//! tool without a route, so it cannot record this.
+use crate::{Books, Place, export::gap, storage::database_error};
+use axum::{
+    body::{Body, Bytes},
+    extract::{Path, State},
+    response::Response,
+    routing::get,
+};
+use futures_util::{StreamExt as _, stream};
+use http::{
+    HeaderValue, Method,
+    header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE},
+};
+use serde_json::json;
+use stube_sdk::{
+    BoxFuture, GlobalId, ModuleCtx, ModuleError, ObjectResolver, ObjectSummary, Principal, Problem,
+    RouteSpec, TxScope, db::sqlx, http::HouseholdPrincipal, time::OffsetDateTime,
+};
+use uuid::Uuid;
+
+const PATH: &str = "/books/{id}/export";
+/// How much of a book is in memory for one download, or one card that is larger.
+const PART: i64 = 8 * 1024 * 1024;
+
+/// What the book is called outside Stube, where "Private" alone says too little.
+const fn title(private: bool) -> &'static str {
+    if private {
+        "Private contacts"
+    } else {
+        "Household contacts"
+    }
+}
+
+/// The cards after this one, and the name of the last of them. Nothing at the end.
+async fn part(
+    ctx: &ModuleCtx,
+    p: &Principal,
+    book: &str,
+    after: &str,
+) -> Result<(Place, Option<(Bytes, String)>), Problem> {
+    let mut books = Books::open(ctx, p, false).await?;
+    let place = books.named(book)?;
+    books.still(ctx, p, place, "view").await?;
+    let cards: Vec<(String, String)> = sqlx::query_as(
+        "SELECT href,payload FROM (
+             SELECT href,payload,
+                    sum(octet_length(payload)) OVER (ORDER BY href)-octet_length(payload) AS before
+             FROM (SELECT href,payload FROM cards
+                   WHERE household_id=$1 AND book_id IS NOT DISTINCT FROM $2 AND href>$3
+                   ORDER BY href LIMIT 500) AS next
+         ) AS sized WHERE before<$4 ORDER BY href",
+    )
+    .bind(books.tx.household().uuid())
+    .bind(place.column())
+    .bind(after)
+    .bind(PART)
+    .fetch_all(books.tx.conn())
+    .await
+    .map_err(database_error)?;
+    books.commit().await?;
+    let Some((last, _)) = cards.last() else {
+        return Ok((place, None));
+    };
+    let last = last.clone();
+    let mut text = String::new();
+    for (_, card) in cards {
+        text.push_str(&card);
+        text.push_str(gap(&card));
+    }
+    Ok((place, Some((text.into(), last))))
+}
+
+async fn save(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    Path(id): Path<String>,
+) -> Result<Response, Problem> {
+    let book = format!("stube:contacts:book:{id}");
+    let (place, first) = part(&ctx, &p, &book, "").await?;
+    let caller: Principal = (*p).clone();
+    let (first, last) = first.unzip();
+    let rest = stream::try_unfold(last, move |last| {
+        let (ctx, caller, book) = (ctx.clone(), caller.clone(), book.clone());
+        async move {
+            let Some(last) = last else { return Ok(None) };
+            let (_, next) = part(&ctx, &caller, &book, &last)
+                .await
+                .map_err(|_| std::io::Error::other("the book cannot be read any more"))?;
+            Ok(next.map(|(text, last)| (text, Some(last))))
+        }
+    });
+    let mut answer = Response::new(Body::from_stream(
+        stream::iter(first.map(Ok::<_, std::io::Error>)).chain(rest),
+    ));
+    let name = format!("attachment; filename=\"{}.vcf\"", title(place.is_private()));
+    let headers = answer.headers_mut();
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("text/vcard; charset=utf-8"),
+    );
+    if let Ok(name) = HeaderValue::from_str(&name) {
+        headers.insert(CONTENT_DISPOSITION, name);
+    }
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    Ok(answer)
+}
+
+pub(super) fn route() -> Result<RouteSpec, ModuleError> {
+    let operation = serde_json::from_value(json!({
+        "operationId":"exportContacts","tags":["contacts"],
+        "description":"The whole address book as one .vcf file, with every contact as stored. The download breaks off when the caller loses access",
+        "parameters":[{"in":"path","required":true,"name":"id","schema":{"type":"string","format":"uuid"},"description":"The address book's module-local UUID, the last part of its global ID"}],
+        "responses":{"200":{"description":"Every contact of the address book",
+            "content":{"text/vcard":{"schema":{"type":"string","format":"binary"}}}}}}))
+    .map_err(|e| ModuleError(e.to_string()))?;
+    Ok(RouteSpec::new(1, Method::GET, PATH, get(save), operation))
+}
+
+/// Names an address book for a host that saves it. The core has checked who may see it.
+pub(super) struct BookResolver;
+
+impl ObjectResolver for BookResolver {
+    fn object_type(&self) -> &'static str {
+        "contacts/book"
+    }
+
+    fn resolve<'a>(
+        &'a self,
+        ctx: &'a ModuleCtx,
+        scope: &'a TxScope,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+        Box::pin(async move {
+            let ids: Vec<_> = ids.iter().map(GlobalId::uuid).collect();
+            let mut tx = ctx.begin(scope).await?;
+            let rows: Vec<(Uuid, bool, OffsetDateTime)> = sqlx::query_as(
+                "SELECT id,account_id IS NOT NULL,now() FROM books
+                 WHERE household_id=$1 AND id=ANY($2)",
+            )
+            .bind(tx.household().uuid())
+            .bind(ids)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(database_error)?;
+            tx.commit().await?;
+            let summary = |(id, private, read)| {
+                let global = GlobalId::from_parts("contacts", "book", id)
+                    .map_err(|e| Problem::internal(&e))?;
+                Ok(ObjectSummary::new(
+                    global,
+                    self.object_type(),
+                    title(private),
+                    "contacts",
+                    read,
+                    "/contacts/cards",
+                )
+                .with_mime("text/vcard"))
+            };
+            rows.into_iter().map(summary).collect()
+        })
+    }
+}

@@ -1,0 +1,186 @@
+<script lang="ts">
+  import { Icon } from "@stube/ui";
+  import type { NotePart } from "./note-tree.ts";
+
+  /**
+   * A note, one fixed element for each part. Nothing from the note becomes an attribute besides
+   * the address of a link, which `note-tree.ts` checked, and nothing here may look like a control.
+   */
+  let { tree }: { tree: readonly NotePart[] } = $props();
+
+  /** How much of a long run of parts is drawn: the page stays usable while the rest follows. */
+  const STEP = 200;
+  let drawn = $state(STEP);
+  const longest = $derived(longestOf(tree));
+  $effect(() => {
+    if (drawn >= longest) return;
+    const next = setTimeout(() => (drawn += STEP));
+    return () => {
+      clearTimeout(next);
+    };
+  });
+  // A short run does not depend on `drawn`, so a step touches the long ones only.
+  const soFar = <T,>(run: readonly T[]): readonly T[] => (run.length > STEP ? run.slice(0, drawn) : run);
+
+  function longestOf(parts: readonly NotePart[]): number {
+    let most = parts.length;
+    for (const part of parts) {
+      if ("parts" in part) most = Math.max(most, longestOf(part.parts));
+      else if (part.is === "table") most = Math.max(most, part.rows.length);
+    }
+    return most;
+  }
+</script>
+
+{#snippet show(parts: readonly NotePart[])}
+  {#each soFar(parts) as part, at (at)}
+    {#if part.is === "text"}{part.text}{:else if part.is === "code"}<code>{part.text}</code
+      >{:else if part.is === "pre"}
+      <pre>{part.text}</pre>
+    {:else if part.is === "hr"}
+      <hr />
+    {:else if part.is === "br"}<br />{:else if part.is === "a"}<a
+        href={part.href}
+        target="_blank"
+        rel="noopener noreferrer"
+        >{@render show(part.parts)}{#if part.target}<span class="target">{` (${part.target})`}</span
+          >{/if}</a
+      >{:else if part.is === "ol"}
+      <ol start={part.start}>{@render show(part.parts)}</ol>
+    {:else if part.is === "li"}
+      <li class:task={part.done !== null}>
+        {#if part.done !== null}
+          <span class="box" class:done={part.done} role="img" aria-label={part.done ? "Done" : "Not done"}>
+            {#if part.done}<Icon name="check" size="sm" />{/if}
+          </span>
+          <div>{@render show(part.parts)}</div>
+        {:else}{@render show(part.parts)}{/if}
+      </li>
+    {:else if part.is === "table"}
+      <!-- Text a person wrote, not records to sort: the shared Table has nothing to add. -->
+      <table><tbody>
+        {#each soFar(part.rows) as row, line (line)}
+          <tr>
+            {#each row as cell, column (column)}
+              {#if line === 0}
+                <th scope="col" class={cell.align}>{@render show(cell.parts)}</th>
+              {:else}
+                <td class={cell.align}>{@render show(cell.parts)}</td>
+              {/if}
+            {/each}
+          </tr>
+        {/each}
+      </tbody></table>
+    {:else}<svelte:element this={part.is}>{@render show(part.parts)}</svelte:element>{/if}
+  {/each}
+{/snippet}
+
+<article>{@render show(tree)}</article>
+
+<style>
+  article {
+    place-self: start center;
+    box-sizing: border-box;
+    inline-size: min(100%, 45rem);
+    padding: var(--space-4);
+    /* Whatever a note holds is drawn inside its own box. */
+    contain: content;
+    font: var(--type-body-touch);
+    overflow-wrap: anywhere;
+  }
+  article :global(:is(p, h2, h3, h4, h5, h6, li, td, th)) {
+    /* A line typed on its own stays one. */
+    white-space: pre-line;
+  }
+  article :global(:is(p, ul, ol, blockquote, h2, h3, h4, h5, h6)),
+  pre,
+  table {
+    margin-block: 0 var(--space-3);
+  }
+  article :global(h2) {
+    font: var(--type-title);
+  }
+  article :global(:is(h3, h4, h5, h6)) {
+    font: var(--type-heading);
+  }
+  article :global(:is(h2, h3, h4, h5, h6):not(:first-child)) {
+    margin-block-start: var(--space-5);
+  }
+  article :global(:is(ul, ol)) {
+    padding-inline-start: var(--space-6);
+  }
+  article :global(li :is(p, ul, ol):last-child) {
+    margin-block-end: var(--space-1);
+  }
+  article :global(li p:has(+ :is(ul, ol))) {
+    margin-block-end: 0;
+  }
+  article :global(blockquote) {
+    margin-inline: 0;
+    padding-inline-start: var(--space-3);
+    border-inline-start: 2px solid var(--line-strong);
+    color: var(--ink-muted);
+  }
+  .task {
+    display: flex;
+    gap: var(--space-2);
+    margin-inline-start: calc(-1 * var(--space-6));
+  }
+  .box {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    box-sizing: border-box;
+    inline-size: var(--icon-md);
+    block-size: var(--icon-md);
+    margin-block-start: calc((1lh - var(--icon-md)) / 2);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-xs);
+  }
+  .done {
+    color: var(--accent);
+  }
+  a {
+    color: var(--accent);
+    unicode-bidi: isolate;
+  }
+  a:focus-visible {
+    border-radius: var(--radius-xs);
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+  .target {
+    color: var(--ink-muted);
+    unicode-bidi: isolate;
+  }
+  code,
+  pre {
+    font: var(--type-code);
+  }
+  pre {
+    white-space: pre-wrap;
+    padding-inline-start: var(--space-3);
+    border-inline-start: 2px solid var(--line);
+  }
+  table {
+    border-collapse: collapse;
+  }
+  th,
+  td {
+    padding: var(--space-1) var(--space-3) var(--space-1) 0;
+    border-block-end: 1px solid var(--line);
+    text-align: start;
+    vertical-align: top;
+  }
+  .right {
+    text-align: end;
+  }
+  .center {
+    text-align: center;
+  }
+  hr {
+    border: 0;
+    border-block-start: 1px solid var(--line);
+    margin-block: var(--space-4);
+  }
+</style>

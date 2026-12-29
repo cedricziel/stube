@@ -22,6 +22,8 @@ fn the_guide_says_what_is_read_what_is_not_and_who_finds_it() -> std::io::Result
         "a crooked one of up to 7 degrees is straightened",
         "Only the first 30 pages of a scan are read.",
         "A PDF with any text layer counts as text, so a scan with a typed cover page is found by the cover page only.",
+        "select it and open **Details**",
+        "| Partly read. Search finds the words of some pages |",
         "Nothing leaves your server.",
         "one page at a time on one processor core",
         "An encrypted PDF is never read, even if it opens without a password",

@@ -8,7 +8,10 @@
     Icon,
     IconButton,
     Checkbox,
+    itemMenu,
   } from "@stube/ui";
+  import { completeWord, type Menus } from "./item-actions.ts";
+  import ItemMenus from "./ItemMenus.svelte";
   import TaskEditor from "./TaskEditor.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -343,6 +346,17 @@
       ),
     });
   }
+  function editTask(row: Row) {
+    edited = row;
+    editedDone = isDone(row);
+    changed = "";
+  }
+  function editList(list: List) {
+    editing = list;
+    title = list.name;
+    changed = "";
+  }
+  let menus = $state<Menus>();
   function clearCompleted() {
     if (!selected) return;
     const list = selected.id;
@@ -593,13 +607,20 @@
   {#if denied}
     <p role="alert">You no longer have access to this list.</p>
   {:else}
-    <div class="workspace">
+    <div
+      class="workspace"
+      use:itemMenu={{
+        items: "[data-item]",
+        ask: (item, at) => menus?.ask(item, at) ?? false,
+      }}
+    >
       <nav aria-label="Household lists">
         <div class="wide">
           <h3>Lists</h3>
           {#each lists as list (list.id)}
             <Button
               variant="quiet"
+              data-item={list.id}
               aria-current={list.id === selected?.id ? "page" : undefined}
               disabled={locked}
               onclick={() => {
@@ -636,15 +657,13 @@
       </nav>
       <article>
         <header>
-          <h2>{selected?.name ?? "Tasks"}</h2>
+          <h2 data-item={selected?.id}>{selected?.name ?? "Tasks"}</h2>
           {#if selected}<Button
               variant="quiet"
               size="sm"
               disabled={blocked || !!editing || !!edited}
               onclick={() => {
-                editing = selected;
-                title = selected.name;
-                changed = "";
+                editList(selected);
               }}
             >
               Edit list
@@ -812,12 +831,8 @@
             <ul>
               {#each group as item (("title" in item ? "weekly" : "once") + item.id)}
                 {@const title = "title" in item ? item.title : item.label}
-                {@const action = done
-                  ? "Undo"
-                  : "assignee" in item && item.assignee === null
-                    ? "Complete and take over"
-                    : "Complete"}
-                <li>
+                {@const action = completeWord(item)}
+                <li data-item={edited?.id === item.id ? undefined : item.id}>
                   {#if edited?.id === item.id}
                     <TaskEditor
                       initial={{
@@ -864,9 +879,7 @@
                       data-edit={item.id}
                       disabled={blocked || !!editing || !!edited}
                       onclick={() => {
-                        edited = item;
-                        editedDone = done;
-                        changed = "";
+                        editTask(item);
                       }}
                     />
                   {/if}
@@ -877,6 +890,23 @@
         {/each}
       </article>
     </div>
+    <ItemMenus
+      bind:this={menus}
+      tasks={rows ?? []}
+      {lists}
+      current={selected}
+      busy={locked || !!editing || !!edited}
+      ready={!blocked}
+      complete={submit}
+      edit={editTask}
+      remove={deleteTask}
+      open={openList}
+      {editList}
+      removeList={(list: List) => {
+        editing = list;
+        deleteList(list);
+      }}
+    />
   {/if}
 </section>
 

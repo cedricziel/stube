@@ -1,12 +1,14 @@
 //! The words recognized on the pages of a scanned PDF, per household and content hash (the
 //! table `scan_text`, files-search-scans). The search document of a scan reads it.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use stube_sdk::db::sqlx;
-use stube_sdk::{HouseholdTx, Problem};
+use stube_sdk::{HouseholdTx, ModuleCtx, Principal, PrincipalKind, Problem, TxScope};
 
 use crate::content_text::{MAX_PDF_BYTES, Pending, with_gone};
+use crate::items::NodeItem;
 use crate::search::{LAST_TEXT_STEP, next_step};
 
 /// The version of the reader and of how its output is cleaned. Raise it when the stored
@@ -246,4 +248,121 @@ pub async fn sweep(tx: &mut HouseholdTx, limit: i64) -> Result<u64, Problem> {
     .await
     .map_err(|error| Problem::internal(&error))?;
     Ok(result.rows_affected())
+}
+
+/// What a person is told about the reading of a scan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Reading {
+    /// Not read yet, or to be read again.
+    Waiting,
+    /// Search finds its words.
+    Read,
+    /// Search finds the words of some pages.
+    Partial,
+    /// No words on any page.
+    NoWords,
+    /// No page could be read.
+    Failed,
+    /// The household turned reading off.
+    Off,
+}
+
+impl Reading {
+    /// Every value, as the API writes it.
+    pub(crate) const ALL: [&'static str; 6] =
+        ["waiting", "read", "partial", "no-words", "failed", "off"];
+
+    /// What the stored row says; `None` for an encrypted file, which nothing reads.
+    fn of(status: Option<&str>, version: i16, step: i32) -> Option<Self> {
+        // As `pending` selects: these are read again while the file has steps left.
+        let again = version < READER_VERSION && i64::from(step) <= LAST_TEXT_STEP;
+        match status {
+            None => Some(Self::Waiting),
+            Some("read") => Some(Self::Read),
+            Some("partial") => Some(Self::Partial),
+            Some("protected") => None,
+            Some("later" | "off") if i64::from(step) <= LAST_TEXT_STEP => Some(Self::Waiting),
+            Some(_) if again => Some(Self::Waiting),
+            Some("no-words") => Some(Self::NoWords),
+            Some(_) => Some(Self::Failed),
+        }
+    }
+}
+
+/// Sets [`NodeItem::scan_text`] on the scans among `items`, in one query. The caller has
+/// checked that `principal` may view each and that all are live. A share link's bearer is
+/// told nothing: the answer would say how the household has set up its server.
+///
+/// # Errors
+///
+/// The database refuses.
+pub(crate) async fn describe(
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    items: &mut [NodeItem],
+) -> Result<(), Problem> {
+    if principal.kind() == PrincipalKind::Link {
+        return Ok(());
+    }
+    let candidate = |item: &NodeItem| {
+        item.origin == "managed" && item.media_type.as_deref() == Some("application/pdf")
+    };
+    let hashes: Vec<&str> = items
+        .iter()
+        .filter(|item| candidate(item))
+        .filter_map(|item| item.blake3.as_deref())
+        .collect();
+    if hashes.is_empty() {
+        return Ok(());
+    }
+    let rows: Vec<(String, Option<String>, i16, i32)> = sqlx::query_as(
+        "SELECT encode(c.blob_hash, 'hex'), s.status, coalesce(s.reader_version, 0::smallint), \
+                coalesce(s.step, 0) \
+         FROM m_files.content_text c \
+         LEFT JOIN m_files.scan_text s \
+           ON s.household_id = c.household_id AND s.blob_hash = c.blob_hash \
+         WHERE c.household_id = core.current_household() AND c.status = 'no-text' \
+           AND c.blob_hash IN (SELECT decode(hash, 'hex') FROM unnest($1::text[]) AS h(hash))",
+    )
+    .bind(&hashes)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let readings: HashMap<String, Reading> = rows
+        .into_iter()
+        .filter_map(|(hash, status, version, step)| {
+            Some((hash, Reading::of(status.as_deref(), version, step)?))
+        })
+        .collect();
+    for item in items.iter_mut().filter(|item| candidate(item)) {
+        item.scan_text = item
+            .blake3
+            .as_ref()
+            .and_then(|hash| readings.get(hash))
+            .copied();
+    }
+    Ok(())
+}
+
+/// Says `off` for every scan [`describe`] found while the household's switch is off, also
+/// before the stored words are erased. Call it without an open transaction: the settings are
+/// read in their own.
+///
+/// # Errors
+///
+/// The settings service's failure.
+pub(crate) async fn apply_switch(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    items: &mut [NodeItem],
+) -> Result<(), Problem> {
+    if items.iter().any(|item| item.scan_text.is_some())
+        && !crate::settings::read_scans(ctx, scope).await?
+    {
+        for item in items {
+            item.scan_text = item.scan_text.map(|_| Reading::Off);
+        }
+    }
+    Ok(())
 }

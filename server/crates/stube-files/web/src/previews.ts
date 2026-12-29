@@ -2,7 +2,7 @@
  * The small previews of the pictures in view (spec `files-previews`, design D3): at most
  * {@link MOST} are waited for, top of the view first, and a row that leaves is forgotten.
  */
-import type { ApiAccess } from "@stube/sdk";
+import { type ApiAccess, ProblemError } from "@stube/sdk";
 import { SvelteMap } from "svelte/reactivity";
 import { type FileNode, pathId } from "./api.ts";
 
@@ -16,6 +16,9 @@ const RETRY_WAIT = 30;
 const TRIES = 3;
 /** The types the server makes previews of. */
 const TYPES = new Set(["jpeg", "png", "webp", "gif", "avif", "heic", "heif"].map((type) => `image/${type}`));
+
+/** The problems that say no picture can be made. */
+const NO_PICTURE = new Set(["urn:stube:problem:files:no-preview", "urn:stube:problem:insufficient-storage"]);
 
 interface Entry {
   readonly path: string;
@@ -34,8 +37,38 @@ const keyOf = (item: FileNode): string => `${item.id}@${item.blake3 ?? String(it
 const previewed = (item: FileNode): boolean =>
   item.kind === "file" && item.origin === "managed" && TYPES.has(item.media_type?.split(";")[0]?.trim().toLowerCase() ?? "");
 
+/** A new version of a file is another address, so a cached picture is never an old one. */
+const pathOf = (item: FileNode): string =>
+  `/api/files/v1/files/${pathId(item.id)}/thumbnail?v=${String(item.version)}`;
+
 const seconds = (response: Response | undefined, otherwise = WAIT): number =>
   Number(response?.headers.get("retry-after")) || otherwise;
+
+/**
+ * The picture the server makes of one open file, asked for until it is there; null when none can be
+ * made. Lost access and other failures are thrown.
+ */
+export async function pictureOf(api: ApiAccess, item: FileNode, signal: AbortSignal): Promise<Blob | null> {
+  for (;;) {
+    const response = await api.fetch(pathOf(item), { signal });
+    if (response.status === 200) return response.blob();
+    if (response.status !== 202 && response.status !== 429) {
+      const problem = await ProblemError.fromResponse(response);
+      if (problem && NO_PICTURE.has(problem.type)) return null;
+      throw problem ?? new Error(`The preview answered ${String(response.status)}`);
+    }
+    await pause(seconds(response), signal);
+  }
+}
+
+const pause = (wait: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, wait * 1000);
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      reject(new DOMException("The viewer closed", "AbortError"));
+    }, { once: true });
+  });
 
 export function createPreviews(api: ApiAccess) {
   const urls = new SvelteMap<string, string>();
@@ -163,7 +196,7 @@ export function createPreviews(api: ApiAccess) {
         if (!previewed(item)) return undefined;
         const found = {
           key: keyOf(item),
-          path: `/api/files/v1/files/${pathId(item.id)}/thumbnail?v=${String(item.version)}`,
+          path: pathOf(item),
         };
         keys.set(el, found);
         // Known already: the same picture drawn again stays.

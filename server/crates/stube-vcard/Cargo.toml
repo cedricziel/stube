@@ -13,7 +13,9 @@ kind = "helper"
 
 [dependencies]
 base64.workspace = true
+encoding_rs.workspace = true
 serde.workspace = true
+sha2.workspace = true
 stube-content-lines.workspace = true
 utoipa.workspace = true
 

@@ -66,13 +66,17 @@ async function open(route: string, role = "owner") {
       );
     return Promise.resolve(json({ items: [], albums: [] }));
   };
+  const toasts: string[] = [];
+  ctx.toast = (message) => {
+    toasts.push(message);
+  };
   const handle = mount(element, ctx);
   element.style.height = "100vh";
   mounted.push(() => void handle.unmount());
   await waitFor(() => {
     expect(tiles()).toHaveLength(2);
   });
-  return { writes };
+  return { writes, toasts };
 }
 
 const tiles = () => [...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')];
@@ -87,6 +91,16 @@ const offered = () =>
   [...(menu()?.querySelectorAll('[role="menuitem"]') ?? [])].map((each) =>
     each.textContent.replace(/\s+/g, " ").trim(),
   );
+const picked = () =>
+  tiles().flatMap((each, n) => (each.getAttribute("aria-selected") === "true" ? [n] : []));
+async function select(...wanted: number[]) {
+  const toggle = [...document.querySelectorAll("button")].find(
+    (each) => each.textContent.trim() === "Select",
+  );
+  if (!toggle) throw new Error("no Select");
+  await userEvent.click(toggle);
+  for (const n of wanted) await userEvent.click(tile(n));
+}
 const rightClick = (n: number) => userEvent.click(tile(n), { button: "right" });
 const choose = async (name: RegExp) => {
   const found = [...(menu()?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])].find(
@@ -102,7 +116,7 @@ describe("The menu of an item", () => {
 
     await rightClick(1);
 
-    expect(offered()).toEqual(["Open Enter", "Add to album…", "Favourite F"]);
+    expect(offered()).toEqual(["Open Enter", "Select", "Add to album", "Favourite F", "Archive"]);
     await choose(/^\s*Favourite/);
     await waitFor(() => {
       expect(writes).toEqual([
@@ -159,16 +173,69 @@ describe("The menu of an item", () => {
     expect(menu()).not.toBeNull();
   });
 
-  it("leaves_a_selection_to_its_bar", async () => {
+  it("starts_a_selection_with_that_item", async () => {
     await open("/");
-    const select = [...document.querySelectorAll("button")].find(
-      (each) => each.textContent.trim() === "Select",
-    );
-    if (select) await userEvent.click(select);
+
+    await rightClick(1);
+    await choose(/Select/);
+
+    expect(picked()).toEqual([1]);
+    expect(document.activeElement).toBe(listbox());
+  });
+
+  it("acts_on_the_whole_selection_from_an_item_inside_it", async () => {
+    const { writes } = await open("/");
+    await select(0, 1);
 
     await rightClick(0);
 
+    expect(menu()?.getAttribute("aria-label")).toBe("Actions for 2 photos");
+    expect(offered()).toEqual(["Add to album", "Favourite", "Archive", "Download"]);
+    expect(picked()).toEqual([0, 1]);
+    await choose(/Favourite/);
+    await waitFor(() => {
+      expect(writes.map((each) => each.body)).toEqual([
+        { assets: [photo(1).id, photo(2).id], favourite: true },
+      ]);
+    });
+  });
+
+  it("acts_on_the_item_alone_outside_the_selection_and_keeps_that", async () => {
+    const { writes } = await open("/");
+    await select(0);
+
+    await rightClick(1);
+
+    expect(menu()?.getAttribute("aria-label")).toBe("Photo actions");
+    await choose(/Favourite/);
+    await waitFor(() => {
+      expect(writes.map((each) => each.body)).toEqual([{ assets: [photo(2).id], favourite: true }]);
+    });
+    expect(picked()).toEqual([0]);
+  });
+
+  it("says_that_one_photo_was_archived", async () => {
+    const { writes, toasts } = await open("/");
+
+    await rightClick(0);
+    await choose(/Archive/);
+
+    await waitFor(() => {
+      expect(toasts).toEqual(["Archived 1 photo"]);
+    });
+    expect(writes.map((each) => each.body)).toEqual([{ assets: [photo(1).id], archived: true }]);
+  });
+
+  it("escape_closes_the_menu_and_keeps_the_selection_in_an_album", async () => {
+    await open(`/albums/${encodeURIComponent(ALBUM)}`);
+    await select(0);
+
+    await rightClick(0);
+    expect(offered()).toContain("Remove from album");
+    await userEvent.keyboard("{Escape}");
+
     expect(menu()).toBeNull();
+    expect(picked()).toEqual([0]);
   });
 
   it("offers_cover_and_removal_in_an_album_of_ones_own", async () => {
@@ -178,7 +245,9 @@ describe("The menu of an item", () => {
 
     expect(offered()).toEqual([
       "Open Enter",
+      "Select",
       "Set as album cover",
+      "Add to album",
       "Favourite F",
       "Remove from album",
     ]);

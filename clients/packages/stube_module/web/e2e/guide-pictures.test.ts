@@ -3,6 +3,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, it } from "vitest";
 import { type Api, type Backend, SESSION, startBackend } from "./backend.ts";
 import { filesHostPage, openFilesHost, toolbar } from "./files-host.ts";
+import { letterPhotos } from "./letter-photos.ts";
 import { moduleHost } from "./module-host.ts";
 
 /**
@@ -43,14 +44,15 @@ const TRIP = node(2, "Summer trip", null, 0, "2026-12-20T09:15:00Z");
 const PAPERS = node(3, "Paperwork", null, 0, "2026-12-18T17:40:00Z");
 const NOTE = node(10, "Directions.md", "text/markdown", 412, "2026-12-20T09:15:00Z");
 const TICKETS = node(11, "Ferry tickets.pdf", "application/pdf", 184_320, "2026-12-12T18:02:00Z");
-const PICTURES = ["Beach.jpg", "Harbour.jpg", "Mountains.jpg", "Sunset.jpg"].map((name, at) =>
-  node(20 + at, name, "image/jpeg", 2_400_000 + at * 310_000, `2026-08-0${String(at + 2)}T14:20:00Z`),
+const PICTURES = ["Beach.jpg", "Harbour.jpg", "IMG_4012.HEIC", "Sunset.jpg"].map((name, at) =>
+  node(20 + at, name, name.endsWith("HEIC") ? "image/heic" : "image/jpeg", 2_400_000 + at * 310_000, `2026-08-0${String(at + 2)}T14:20:00Z`),
 );
 const INSURANCE = node(12, "Letter 2026-11.pdf", "application/pdf", 96_256, "2026-11-28T08:30:00Z");
+const MOVING = node(13, "Moving house.md", "text/markdown", 420, "2026-12-18T17:40:00Z");
 const CHILDREN = new Map([
   [HOME.id, [PAPERS, TRIP]],
   [TRIP.id, [NOTE, TICKETS, ...PICTURES]],
-  [PAPERS.id, [INSURANCE]],
+  [PAPERS.id, [INSURANCE, MOVING]],
 ]);
 const NODES = [HOME, ...[...CHILDREN.values()].flat()];
 const parent = (id: string) => NODES.find((n) => CHILDREN.get(n.id)?.some((child) => child.id === id));
@@ -62,6 +64,20 @@ const TEXT = `# To the holiday house
 3. The key is with Mrs Example at number 7.
 
 Ferry: 14:30, be there 45 minutes early.
+`;
+
+const PLAN = `# Moving house
+
+Keys on **2 January** at 10:00. Van: [booking](https://vans.example/booking)
+
+- [x] Read the meters
+- [x] Order boxes
+- [ ] Forward the post
+
+| Room | Boxes |
+| --- | ---: |
+| Kitchen | 12 |
+| Study | 8 |
 `;
 
 /** A drawn landscape: no real photo is in the guides. */
@@ -91,7 +107,7 @@ const files: Api = ({ path }) => {
     return page_(above);
   }
   if (target && kind === "nodes" && !rest) return { body: target };
-  if (target && rest === "content") return { type: "text/markdown", body: TEXT, headers: { etag: '"3"' } };
+  if (target && rest === "content") return { type: "text/markdown", body: target === MOVING ? PLAN : TEXT, headers: { etag: '"3"' } };
   if (target && rest === "thumbnail") return { type: "image/svg+xml", body: landscape(PICTURES.indexOf(target)) };
   if (target && rest === "versions")
     return {
@@ -239,12 +255,69 @@ describe("the screens the guides show", () => {
     await save(page, "files/previews.png");
   });
 
+  it("files-previews.md: an open iPhone photo", async () => {
+    const page = await open([TRIP.name], { height: 480 });
+    await option(page, "IMG_4012.HEIC").click();
+    await page.keyboard.press("Space");
+    await page.getByRole("img", { name: "IMG_4012.HEIC" }).last().waitFor();
+    await save(page, "files/open-photo.png");
+  });
+
+  it("files-previews.md: a note to read", async () => {
+    const page = await open([PAPERS.name], { height: 480 });
+    await option(page, MOVING.name).click();
+    await page.keyboard.press("Space");
+    await page.getByRole("article").getByRole("heading", { name: "Moving house" }).waitFor();
+    await save(page, "files/read-note.png");
+  });
+
+  it("files-previews.md: editing a note from its page on a phone", async () => {
+    const page = await open([PAPERS.name], PHONE);
+    await option(page, MOVING.name).click();
+    await page.keyboard.press("Space");
+    await page.getByRole("article").getByRole("heading", { name: "Moving house" }).waitFor();
+    await page.getByRole("button", { name: "Share", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Edit note" }).waitFor();
+    await save(page, "files/note-phone.png");
+  });
+
+  it("files-previews.md: leaving a note that could not be saved", async () => {
+    const page = await open([PAPERS.name], PHONE);
+    await page.route("**/api/v1/uploads", (route) =>
+      route.fulfill({
+        status: 507,
+        contentType: "application/problem+json",
+        json: { type: "urn:stube:problem:insufficient-storage", title: "Insufficient storage", status: 507 },
+      }),
+    );
+    await option(page, MOVING.name).click();
+    await page.keyboard.press("Space");
+    await page.getByRole("button", { name: "Edit note" }).click();
+    await page.getByRole("textbox", { name: "Markdown" }).press("Control+End");
+    await page.keyboard.type("- [ ] Return the keys\n");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("button", { name: "Close preview" }).click();
+    await page.getByRole("button", { name: "Leave without saving" }).waitFor();
+    await save(page, "files/note-leave.png");
+  });
+
   it("files-search.md: a hit inside a PDF", async () => {
     const page = await open([], { height: 360 });
     await toolbar(page, "Search files");
     await page.getByRole("searchbox", { name: "Search files" }).fill("insurance");
     await page.getByText(/renews on 1 February/).waitFor();
     await save(page, "files/search.png");
+  });
+
+  it("paper-letters.md: a letter of two pages on a phone", async () => {
+    const page = await open([], { ...PHONE, height: 760 });
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Add paperwork" }).click();
+    await page.locator("input[type=file][accept^=image]").setInputFiles(await letterPhotos(page));
+    await page.getByText("Page 2", { exact: true }).waitFor();
+    await page.getByRole("textbox", { name: "Name" }).fill("Water bill 2026.pdf");
+    await page.getByText("Only you can see what's in here").waitFor();
+    await save(page, "files/add-paperwork-phone.png");
   });
 
   it("offline-directions.md: the note editor", async () => {

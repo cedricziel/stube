@@ -7,6 +7,7 @@ use stube_sdk::mcp::{
 };
 use stube_sdk::{CoreProblem, FieldError, ModuleCtx, Problem};
 
+use crate::scan_text::Reading;
 use crate::{folders, nodes, uploads};
 
 pub(crate) fn contribute(
@@ -27,14 +28,17 @@ fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
     let node = json!({"type":"object","required":["id","kind","name","size","blake3"],
         "properties":{"id":{"type":"string"},"kind":{"enum":["folder","file"]},
         "name":{"type":"string"},"size":{"type":["integer","null"]},"blake3":{"type":["string","null"]}}});
+    let mut listed = node.clone();
+    listed["properties"]["scan_text"] = json!({"enum":Reading::ALL,
+        "description":"Only on a PDF without a text layer: whether its printed words were read. Search finds the words of read and partial."});
     let string = json!({"type":"string"});
     let guard = json!({"type":"boolean","description":"Require a fresh name in your Home with no other reader."});
-    let list = ToolSpec::builder("list","List folder","Lists visible children of a Files folder by global ID. Pass next_cursor as cursor to continue.")
+    let list = ToolSpec::builder("list","List folder","Lists visible children of a Files folder by global ID. Pass next_cursor as cursor to continue. scan_text says whether a scanned PDF was read.")
         .input_schema(json!({"type":"object","required":["folder"],"additionalProperties":false,
           "properties":{"folder":string,"limit":{"type":"integer"},"cursor":string,
           "sort":{"enum":["name","modified","size"]},"order":{"enum":["asc","desc"]}}}))
         .output_schema(json!({"type":"object","required":["items","next_cursor"],
-          "properties":{"items":{"type":"array","items":node},"next_cursor":{"type":["string","null"]}}}))
+          "properties":{"items":{"type":"array","items":listed},"next_cursor":{"type":["string","null"]}}}))
         .annotations(ToolAnnotations::new(true,false,true,false))
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("GET","/folders/{id}/children").build()?;

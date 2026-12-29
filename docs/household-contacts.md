@@ -38,6 +38,10 @@ keeps but cannot read.
 
 ![The list with Private and Household selected and two contacts marked Private, beside the page of Ada Example with a line about who can see the contact and the buttons Move to Private, Delete and Edit](contacts/contact.png)
 
+Right-click a contact in the list to edit, move or delete it without opening it first. On a
+touch screen, press and hold it. With a keyboard, move to it and press Shift+F10 or the menu
+key. The names **Private** and **Household** above the list have a menu too.
+
 Choose **More actions → Refresh** to see a change from another device.
 
 <!-- contributors -->
@@ -87,6 +91,46 @@ To remove a contact, open it and choose **Delete**, then **Delete contact**. A
 **Household** contact disappears for everyone, and from their phones after their next
 refresh.
 
+## Bring contacts from another address book
+
+Most address books can save all their contacts as one `.vcf` file. It may be called
+**Export** or **Save as vCard** there. If you can choose a version, any of 2.1, 3.0 and 4.0
+works.
+
+1. In **Contacts** on the web or in Hub, choose **More actions → Import contacts**.
+2. Choose the address book. **Private** is selected. With **Household**, everyone in your
+   household except guests will see and can change the contacts.
+3. Choose **Choose file** and select the `.vcf` file. Stube checks it and adds nothing yet.
+4. Read what will happen. If a contact is already there with other details, choose
+   **Keep what is in Stube** or **Replace with the file**. Replacing removes details that
+   only Stube has for that contact.
+5. Choose **Add contacts**. The button names the number. Either all of them are added or
+   none.
+
+![The import with Private chosen and a file selected: 12 contacts will be added, 2 are already there with other details and can be kept or replaced, and 1 is left out with its reason and line](contacts/import.png)
+
+Photos and details that Stube does not show are kept. A photo that the file holds only as a
+web address is not fetched. The file itself is not stored on the server.
+
+| What you see | What it means |
+| --- | --- |
+| A contact is left out | The list gives the reason and the line of the file. All other contacts are still added. Add this one by hand, or correct the file and import it again. |
+| An incomplete name was filled in | The contact had no name, or only a part of one. Stube took it from the company, email address or phone number, or from the other part. |
+| It is not known whether the contacts were added | The answer got lost. Choose **Try again**, or import the same file later. Contacts that were added already are not added twice. |
+| The file is too large | Stube reads at most 64 MiB and 10,000 contacts at a time. Save your contacts in smaller parts. |
+| The file has more contacts than fit | An address book has room for 10,000 contacts. Nothing was added. |
+
+Keep the file until you have looked through your contacts in Stube.
+
+## Save an address book as a file
+
+Choose **More actions → Save Private as a file** or **Save Household as a file**. On the web
+the browser downloads the file. Hub asks where to save it. It has every contact of that
+address book with its photo, also contacts that a search hides at the moment. Other
+address books, and Stube itself, can import it.
+
+The file is not encrypted. Anyone who has it can read the contacts.
+
 ## Share a contact, or make it private
 
 Open the contact and choose **Move to Household** or **Move to Private**. Stube asks
@@ -107,13 +151,21 @@ Stube cannot take back what someone copied or exported before.
 | Change any field | `PATCH /api/contacts/v1/cards/{name}` | `contacts_update_card` |
 | Delete a contact | `DELETE /api/contacts/v1/cards/{name}` | `contacts_delete_card` |
 | Move a contact to another address book | `POST /api/contacts/v1/cards/{name}/move` | `contacts_move_card` |
+| Import a contacts file | `POST /api/contacts/v1/books/{id}/import` | `contacts_import_cards` |
+| Save an address book as a file | `GET /api/contacts/v1/books/{id}/export` | None |
 
 Name the address book with its `id` from the list of your address books: in the query as
 `?book=` to the API, or as `book` to a tool. Without `book`, a request means
 **Household**. A new contact needs `book` in the body, so nothing is shared by accident.
 To find contacts in every address book of yours, use `book=all`. A move takes the new
 address book as `to`, and its answer holds the contact's new name and revision.
-An assistant always asks you before it moves a contact.
+An assistant always asks you before it moves a contact or imports a file.
+
+To import, send the `.vcf` file as the body with `Content-Type: text/vcard`. Add
+`?dry_run=true` to get the report without storing anything, and `?replace=true` to replace
+contacts that differ. The `{id}` is the last part of the address book's `id`. An import
+needs no idempotency key, because sending a file again adds nothing. A tool takes files of
+at most 1 MiB.
 
 Read the contact first. Send its `revision` with a change, a move or a deletion: in
 `If-Match` with quotation marks to the API, or as `revision` to a tool. If someone
@@ -248,8 +300,8 @@ What you add to the household's address book stays when you leave. Nobody can re
 private address book then, not even the owner of the household or you. It is kept for 30
 days: if you join the same household again in that time, it is yours as before. Connect your
 phone again, because old app passwords do not work any more. After 30 days it is deleted. To
-take your contacts with you, open **Settings → My data** on the web before you leave and
-choose **Export my data**.
+take your contacts with you, save **Private** as a file before you leave, as described
+above. **Settings → My data → Export my data** on the web has them too.
 
 A guest keeps the private address book that they had as a member, and does not see the
 household's contacts.
@@ -285,7 +337,7 @@ beyond that so it can be asked for again. Clients requiring addressbook-query, i
 may fail. Keep the source contacts until you have checked the export.
 
 The synthetic gateway test runs with
-`cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change --test contacts_private`. It exercises
+`cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change --test contacts_private --test contacts_import --test contacts_export`. It exercises
 two accounts, private address books and membership removal. The phone steps above remain a separate check.
 
 The pictures are the real page with synthetic contacts. To render them again, run

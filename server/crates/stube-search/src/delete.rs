@@ -444,11 +444,14 @@ mod tests {
         let fixture = Fixture::new().await;
         let old = Uuid::now_v7();
         let fresh = Uuid::now_v7();
+        // A removed collection can come back after the days that an item's tombstone lasts.
+        let collection = Uuid::now_v7();
         let mut tx = fixture.begin().await;
-        for (object, days) in [(old, 8), (fresh, 1)] {
+        for (object, days) in [(old, 8), (fresh, 1), (collection, 29)] {
             sqlx::query(
-                "INSERT INTO core.search_tombstones (household_id, object_id, revision, deleted_at) \
-                 VALUES ($1, $2, 7, now() - make_interval(days => $3))",
+                "INSERT INTO core.search_tombstones \
+                   (household_id, object_id, revision, deleted_at, collection) \
+                 VALUES ($1, $2, 7, now() - make_interval(days => $3), $3 = 29)",
             )
             .bind(fixture.household)
             .bind(object)
@@ -463,5 +466,6 @@ mod tests {
 
         assert_eq!(fixture.tombstone(old).await, None);
         assert_eq!(fixture.tombstone(fresh).await, Some(7));
+        assert_eq!(fixture.tombstone(collection).await, Some(7));
     }
 }

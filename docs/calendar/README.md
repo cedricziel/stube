@@ -127,6 +127,11 @@ CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/c
 
 <!-- /contributors -->
 
+### Bring in another calendar
+
+Choose **Import** to add all events of another calendar from one file.
+[Move a calendar in](../calendar-import.md) shows how.
+
 ### Add an event
 
 Choose a day and then **New event**. Enter a title and when it starts and ends. Moving
@@ -274,6 +279,35 @@ calendar already has an event with this UID. An assistant asks you before every 
 when you allowed it to change things unattended. Moving needs calendar:read and
 calendar:write.
 
+To add a whole calendar file, send it with POST to `/api/calendar/v1/calendars/{id}/import`.
+`{id}` is the last part of the calendar's ID. Ask with `dry_run=true` first: the answer
+counts the events that are new, already there or different, and lists what is left out with
+its line and the reason. Nothing is stored then. The same request without `dry_run` stores
+all events or none.
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: text/calendar' \
+  --data-binary @calendar.ics \
+  'https://stube.example/api/calendar/v1/calendars/<id>/import?dry_run=true'
+```
+
+An event that is already there with other text stays as it is, unless you add
+`replace=true`. Events marked private or confidential are left out of the shared calendar,
+unless you add `include_private=true`. A repeated request adds nothing twice, so it needs no
+Idempotency-Key, and the route ignores one. A file has at most 32 MiB and 50,000 entries, and
+a calendar holds 20,000 events. A 429 means that two other files are being read: wait as
+long as `Retry-After` says. Importing needs calendar:read and calendar:write.
+
+To save a calendar as one .ics file, send GET to `/api/calendar/v1/calendars/{id}/export`.
+It needs calendar:read. A file that does not end with `END:VCALENDAR` was cut off: save it
+again. There is no tool for it, because the file does not fit in an answer to an assistant.
+
+An assistant uses `calendar_import_events` for a file of at most 1 MiB. It asks you before
+every import, also when you allowed it to change things unattended. The question names the
+calendar and who sees it, says when private events are shared or different ones replaced, and
+gives the numbers. It shows no text from the file. If Stube could not check the file first,
+the question says so.
+
 To ask what happens in a time range, send GET to `/api/calendar/v1/occurrences` or call
 `calendar_list_occurrences`. Both need calendar:read. `from` and `to` are dates at most
 400 days apart, and `to` itself is left out. `time_zone` is an IANA name such as
@@ -298,7 +332,7 @@ Before an assistant saves a new event with `calendar_put_event`, it asks you and
 calendar and who sees it: "Private, seen only by you" or "Household, seen by all but
 guests". Before it replaces, changes or deletes an event, the question says which calendar
 the event is in. `calendar_create_event` only adds an event and does not ask. If you allowed
-the assistant to change things unattended, it asks only before a move.
+the assistant to change things unattended, it asks only before a move or an import.
 
 <!-- /contributors -->
 
@@ -308,8 +342,9 @@ What you add to the household's calendar stays when you leave. Nobody can read y
 calendar then, not even the owner of the household or you. It is kept for 30 days: if you
 join the same household again in that time, it is yours as before. Connect your phone again,
 because old app passwords do not work any more. After 30 days it is deleted. To take your
-events with you, open **Settings → My data** on the web before you leave and choose
-**Export my data**.
+events with you, [save the calendar as a file](../calendar-import.md#save-a-calendar-from-stube)
+before you leave. To take everything that is yours, open **Settings → My data** on the web and
+choose **Export my data**.
 
 A guest keeps the private calendar that they had as a member, and does not see the
 household's calendar.
@@ -327,7 +362,7 @@ If you added Calendar or Contacts of this household to the device by hand before
 those accounts from the device first. Otherwise you see everything twice.
 
 1. On the device itself, open **Calendar** in Hub or on the web in Safari. Choose
-   **Connect a phone** and then **Set up this device**. Hub continues in your default
+   **More actions**, then **Connect a phone** and **Set up this device**. Hub continues in your default
    browser, which must be Safari.
 2. Check the device name and the apps. Calendar and Contacts are both selected. The server may
    ask for a new sign-in first. If the name is already connected, the setup replaces that
@@ -351,7 +386,7 @@ knows. Check that the server address in it is yours. Photos and Files are not pa
 the setup: they have their own Stube apps.
 
 To set up a phone or tablet from a computer, open **Calendar** on the web there, choose
-**Connect a phone** and then **Set up another device**. Name the device and choose
+**More actions**, then **Connect a phone** and **Set up another device**. Name the device and choose
 **Show code**. Scan the code with the device's camera, open it in Safari and go on with
 step 3. The code works once and for 10 minutes. Do not show it to anyone else, because it
 connects a device to your account.
@@ -361,8 +396,8 @@ connects a device to your account.
 No one has tried this on a real device yet. Android needs an extra app: install **DAVx5**
 first.
 
-1. On the phone, open **Calendar** in Hub or on the web. Choose **Connect a phone** and then
-   **Set up this device**, or scan the code from **Set up another device**.
+1. On the phone, open **Calendar** in Hub or on the web. Choose **More actions**, then
+   **Connect a phone** and **Set up this device**, or scan the code from **Set up another device**.
 2. Check that the account on the next page is yours, and choose **Continue with DAVx5**.
 3. Choose **Open DAVx5**. The server, username and password are filled in. Finish adding
    the account there. Then select **Private** and **Household** under CalDAV and under
@@ -385,8 +420,8 @@ downloaded stays until the profile is removed.
 
 ### Connect by hand
 
-1. Open **Calendar** on the web or in Hub and choose **Connect a phone**. The
-   page shows the server address, which ends in `/dav/calendar/`, and the
+1. Open **Calendar** on the web or in Hub. Choose **More actions**, then
+   **Connect a phone**. The page shows the server address, which ends in `/dav/calendar/`, and the
    username.
 2. Choose **Create app password** and name the phone. The password opens
    Calendar only and is shown once. The server may ask for a new sign-in first.
@@ -439,7 +474,7 @@ calendar-query with a VCALENDAR filter and optional VEVENT child, which may hold
 Stube could not check. Another filter answers 403 with `supported-filter`. Clients
 requiring partial components or incremental sync are unsupported. Requests use absolute paths inside the collection that they are sent to.
 Each XML request is limited to 64 KiB, multiget to 200 paths and reports to
-2,000 entries and 8 MiB of calendar content. Fetch larger sets in batches.
+20,000 entries and 8 MiB of calendar content. Fetch larger sets in batches.
 
 ## Save one change and refresh
 
@@ -448,8 +483,8 @@ with `PUT`, `Content-Type: text/calendar` and `If-None-Match: *`. For an edit,
 send the whole series with the same UID and the latest quoted ETag in
 `If-Match`. After a 412, fetch the current series and reconcile changes
 before saving. A 428 means a required condition is missing or unsupported.
-At 2,000 series the household can still edit and refresh existing entries,
-but a new series returns 507.
+At 20,000 events a calendar can still edit and refresh existing entries,
+but a new event returns 507.
 
 `DELETE` with the latest quoted ETag in `If-Match` removes the event for everyone.
 A 412 means that someone changed it since. A 404 means that it is already gone.

@@ -1094,6 +1094,32 @@ class CalendarCollections {
   };
 }
 
+/// The colour of a calendar, by name.
+enum CalendarColour {
+  teal('teal'),
+  blue('blue'),
+  purple('purple'),
+  pink('pink'),
+  red('red'),
+  orange('orange'),
+  green('green'),
+  grey('grey');
+
+  const CalendarColour(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static CalendarColour fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown CalendarColour: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
 /// An event as it is stored, and as a form shows it.
 class CalendarEvent {
   const CalendarEvent({
@@ -1287,24 +1313,163 @@ class CalendarImport {
   };
 }
 
-/// A calendar that the caller can read.
-class CalendarInfo {
-  const CalendarInfo({required this.id, required this.kind});
+/// The parts of the file that are left out for one reason.
+class CalendarImportLeftOut {
+  const CalendarImportLeftOut({
+    required this.count,
+    required this.parts,
+    required this.reason,
+  });
 
-  factory CalendarInfo.fromJson(Map<String, dynamic> json) => CalendarInfo(
-    id: json['id'] as String,
-    kind: CalendarKind.fromJson(json['kind'] as String),
+  factory CalendarImportLeftOut.fromJson(Map<String, dynamic> json) =>
+      CalendarImportLeftOut(
+        count: json['count'] as int,
+        parts: (json['parts'] as List<dynamic>)
+            .map(
+              (item) =>
+                  CalendarImportPart.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        reason: CalendarImportReason.fromJson(json['reason'] as String),
+      );
+
+  final int count;
+  final List<CalendarImportPart> parts;
+  final CalendarImportReason reason;
+  Map<String, dynamic> toJson() => {
+    'count': count,
+    'parts': parts.map((item) => item.toJson()).toList(),
+    'reason': reason.toJson(),
+  };
+}
+
+/// A part of the file that is not imported.
+class CalendarImportPart {
+  const CalendarImportPart({required this.line, required this.title});
+
+  factory CalendarImportPart.fromJson(Map<String, dynamic> json) =>
+      CalendarImportPart(
+        line: json['line'] as int,
+        title: json['title'] == null ? null : json['title'] as String,
+      );
+
+  final int line;
+  final String? title;
+  Map<String, dynamic> toJson() => {'line': line, 'title': title};
+}
+
+/// Why a part of the file is not imported.
+enum CalendarImportReason {
+  private('private'),
+  task('task'),
+  journal('journal'),
+  repeated('repeated'),
+  tooLarge('too_large'),
+  unreadable('unreadable'),
+  other('other');
+
+  const CalendarImportReason(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static CalendarImportReason fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown CalendarImportReason: $value'),
   );
 
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// What an import does, or did. The counts are of events with all their days.
+class CalendarImportReport {
+  const CalendarImportReport({
+    required this.calendar,
+    required this.different,
+    required this.dryRun,
+    required this.leftOut,
+    required this.new_,
+    required this.private,
+    required this.replaced,
+    required this.same,
+  });
+
+  factory CalendarImportReport.fromJson(Map<String, dynamic> json) =>
+      CalendarImportReport(
+        calendar: json['calendar'] as String,
+        different: json['different'] as int,
+        dryRun: json['dry_run'] as bool,
+        leftOut: (json['left_out'] as List<dynamic>)
+            .map(
+              (item) =>
+                  CalendarImportLeftOut.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        new_: json['new'] as int,
+        private: json['private'] as int,
+        replaced: json['replaced'] as int,
+        same: json['same'] as int,
+      );
+
+  final String calendar;
+  final int different;
+  final bool dryRun;
+  final List<CalendarImportLeftOut> leftOut;
+  final int new_;
+  final int private;
+  final int replaced;
+  final int same;
+  Map<String, dynamic> toJson() => {
+    'calendar': calendar,
+    'different': different,
+    'dry_run': dryRun,
+    'left_out': leftOut.map((item) => item.toJson()).toList(),
+    'new': new_,
+    'private': private,
+    'replaced': replaced,
+    'same': same,
+  };
+}
+
+/// A calendar that the caller can read.
+class CalendarInfo {
+  const CalendarInfo({
+    required this.colour,
+    required this.events,
+    required this.id,
+    required this.kind,
+    required this.name,
+  });
+
+  factory CalendarInfo.fromJson(Map<String, dynamic> json) => CalendarInfo(
+    colour: CalendarColour.fromJson(json['colour'] as String),
+    events: json['events'] as int,
+    id: json['id'] as String,
+    kind: CalendarKind.fromJson(json['kind'] as String),
+    name: json['name'] as String,
+  );
+
+  final CalendarColour colour;
+  final int events;
   final String id;
   final CalendarKind kind;
-  Map<String, dynamic> toJson() => {'id': id, 'kind': kind.toJson()};
+  final String name;
+  Map<String, dynamic> toJson() => {
+    'colour': colour.toJson(),
+    'events': events,
+    'id': id,
+    'kind': kind.toJson(),
+    'name': name,
+  };
 }
 
 /// Who a calendar is for.
 enum CalendarKind {
   shared('shared'),
-  private('private');
+  private('private'),
+  added('added');
 
   const CalendarKind(this.wire);
 
@@ -2329,6 +2494,148 @@ class ContactFields {
     'suffix': suffix,
     'unreadable': unreadable.map((item) => item).toList(),
   };
+}
+
+/// What an import did, or in a preview would do.
+class ContactImport {
+  const ContactImport({
+    required this.book,
+    required this.counts,
+    required this.different,
+    required this.dryRun,
+    required this.filled,
+    required this.leftOut,
+  });
+
+  factory ContactImport.fromJson(Map<String, dynamic> json) => ContactImport(
+    book: json['book'] as String,
+    counts: ContactImportCounts.fromJson(
+      json['counts'] as Map<String, dynamic>,
+    ),
+    different: (json['different'] as List<dynamic>)
+        .map((item) => ContactImportNote.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    dryRun: json['dry_run'] as bool,
+    filled: (json['filled'] as List<dynamic>)
+        .map((item) => ContactImportNote.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    leftOut: (json['left_out'] as List<dynamic>)
+        .map((item) => ContactImportNote.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final String book;
+  final ContactImportCounts counts;
+  final List<ContactImportNote> different;
+  final bool dryRun;
+  final List<ContactImportNote> filled;
+  final List<ContactImportNote> leftOut;
+  Map<String, dynamic> toJson() => {
+    'book': book,
+    'counts': counts.toJson(),
+    'different': different.map((item) => item.toJson()).toList(),
+    'dry_run': dryRun,
+    'filled': filled.map((item) => item.toJson()).toList(),
+    'left_out': leftOut.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// How many contacts of the file each thing happened to, or would happen to in a preview.
+class ContactImportCounts {
+  const ContactImportCounts({
+    required this.added,
+    required this.converted,
+    required this.filled,
+    required this.kept,
+    required this.leftOut,
+    required this.replaced,
+    required this.unchanged,
+  });
+
+  factory ContactImportCounts.fromJson(Map<String, dynamic> json) =>
+      ContactImportCounts(
+        added: json['added'] as int,
+        converted: json['converted'] as int,
+        filled: json['filled'] as int,
+        kept: json['kept'] as int,
+        leftOut: json['left_out'] as int,
+        replaced: json['replaced'] as int,
+        unchanged: json['unchanged'] as int,
+      );
+
+  final int added;
+  final int converted;
+  final int filled;
+  final int kept;
+  final int leftOut;
+  final int replaced;
+  final int unchanged;
+  Map<String, dynamic> toJson() => {
+    'added': added,
+    'converted': converted,
+    'filled': filled,
+    'kept': kept,
+    'left_out': leftOut,
+    'replaced': replaced,
+    'unchanged': unchanged,
+  };
+}
+
+/// One contact of the file.
+class ContactImportNote {
+  const ContactImportNote({
+    required this.line,
+    required this.name,
+    required this.reason,
+  });
+
+  factory ContactImportNote.fromJson(Map<String, dynamic> json) =>
+      ContactImportNote(
+        line: json['line'] as int,
+        name: json['name'] as String,
+        reason: ContactImportReason.fromJson(json['reason'] as String),
+      );
+
+  final int line;
+  final String name;
+  final ContactImportReason reason;
+  Map<String, dynamic> toJson() => {
+    'line': line,
+    'name': name,
+    'reason': reason.toJson(),
+  };
+}
+
+/// Why a contact of the file is named in the report.
+enum ContactImportReason {
+  tooLarge('too_large'),
+  tooManyLines('too_many_lines'),
+  unfinished('unfinished'),
+  nested('nested'),
+  version('version'),
+  characters('characters'),
+  noName('no_name'),
+  unreadable('unreadable'),
+  repeated('repeated'),
+  fromName('from_name'),
+  fromCompany('from_company'),
+  fromEmail('from_email'),
+  fromPhone('from_phone'),
+  different('different');
+
+  const ContactImportReason(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static ContactImportReason fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown ContactImportReason: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }
 
 /// Where a contact goes.

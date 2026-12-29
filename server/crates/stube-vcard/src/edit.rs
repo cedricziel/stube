@@ -23,15 +23,15 @@ const LABEL_TYPES: &[&str] = &[
 ];
 
 /// One line to write, in the raw text of its parts.
-struct Written {
+pub(crate) struct Written {
     /// With the group before it.
-    name: String,
-    params: Vec<String>,
-    value: String,
+    pub(crate) name: String,
+    pub(crate) params: Vec<String>,
+    pub(crate) value: String,
 }
 
 impl Written {
-    fn new(name: &str, value: &str) -> Self {
+    pub(crate) fn new(name: &str, value: &str) -> Self {
         Self {
             name: name.to_owned(),
             params: Vec::new(),
@@ -39,7 +39,7 @@ impl Written {
         }
     }
 
-    fn of(line: &Line<'_>) -> Self {
+    pub(crate) fn of(line: &Line<'_>) -> Self {
         let value = line.value().unwrap_or_default();
         let header = &line.text[..line.text.len() - value.len() - 1];
         let (mut quoted, mut parts) = (false, vec![String::new()]);
@@ -59,7 +59,7 @@ impl Written {
     }
 
     /// Leaves out a parameter that described the old value.
-    fn without(&mut self, name: &str, value: Option<&str>) {
+    pub(crate) fn without(&mut self, name: &str, value: Option<&str>) {
         self.params.retain(|param| {
             let (n, v) = param.split_once('=').unwrap_or((param, ""));
             !n.eq_ignore_ascii_case(name)
@@ -93,13 +93,14 @@ impl Written {
             .collect();
     }
 
-    fn key(&self) -> &str {
+    pub(crate) fn key(&self) -> &str {
         self.name
             .rsplit_once('.')
             .map_or(&self.name, |(_, key)| key)
     }
 
-    fn line(&self) -> String {
+    /// The whole line before it is folded.
+    pub(crate) fn text(&self) -> String {
         let mut text = self.name.clone();
         for param in &self.params {
             text.push(';');
@@ -107,7 +108,11 @@ impl Written {
         }
         text.push(':');
         text.push_str(&self.value);
-        fold(&text)
+        text
+    }
+
+    pub(crate) fn line(&self) -> String {
+        fold(&self.text())
     }
 }
 
@@ -774,7 +779,7 @@ fn replaced(value: &str, new: &[Option<&str>]) -> String {
 const ARRANGEMENTS: usize = 24;
 
 /// The first way has every part. The others leave some out or begin with the last name.
-fn arranged([last, first, middle, prefix, suffix]: [&str; 5], way: usize) -> String {
+pub(crate) fn arranged([last, first, middle, prefix, suffix]: [&str; 5], way: usize) -> String {
     let with = |bit: usize, part| if way & bit == 0 { part } else { "" };
     let (prefix, middle, suffix) = (with(1, prefix), with(2, middle), with(4, suffix));
     let family = format!("{last},");

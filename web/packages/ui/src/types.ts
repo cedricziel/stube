@@ -1,6 +1,7 @@
 import type { IconName } from "@stube/tokens/icons";
 import type { Snippet } from "svelte";
 import type { HTMLButtonAttributes } from "svelte/elements";
+import type { Point } from "./item-menu.ts";
 
 export type { IconName } from "@stube/tokens/icons";
 
@@ -92,6 +93,12 @@ export interface CollectionProps<T> {
    * not selected, keep selecting.
    */
   onpreview?: ((item: T, event: KeyboardEvent) => boolean) | undefined;
+  /**
+   * Opens the menu of this item at that point: asked for by a right click, press and hold, the menu
+   * key or Shift+F10. The item becomes the active one, and the selection stays. Return false when
+   * there is nothing to offer.
+   */
+  onmenu?: ((item: T, at: Point) => boolean) | undefined;
   /**
    * How far the list is scrolled, in px. Bind it to keep a position: a new list opens where the
    * bound value says, for example where the same folder was left.

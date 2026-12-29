@@ -6,6 +6,7 @@ Starts PostgreSQL in a container and the server on a free loopback port, creates
 a synthetic household with one member, and signs them in as Hub and as a browser.
 COMMAND reads the address, tokens and cookies from the JSON file named by
 STUBE_LIVE. Everything is removed afterwards. The exit status is COMMAND's.
+Set STUBE_LIVE_HOST=localhost for a server that offers passkeys: an address has none.
 """
 import base64
 import contextlib
@@ -91,7 +92,7 @@ class Browser:
         return self.request(path, urlencode(fields).encode(), {"Content-Type": "application/x-www-form-urlencoded"})
 
     def enrol(self, name, token):
-        self.form("/setup", token=token, username=name, display_name=name.title(), household="Synthetic")
+        self.form("/setup", token=token, username=name, display_name=name.title(), household="Example home")
         page = self.request("/account/security")
         secret = re.search('id="totp-secret">([^<]+)', page).group(1)
         self.form("/account/security/password", password=secrets.token_urlsafe(24), code=totp(secret),
@@ -143,9 +144,10 @@ def server(binary):
         psql("postgres", f"CREATE ROLE {name} LOGIN PASSWORD '{password}'", f"CREATE DATABASE {name}",
              f"GRANT CONNECT, CREATE ON DATABASE {name} TO {name}", f"REVOKE TEMPORARY ON DATABASE {name} FROM PUBLIC")
         psql(name, "CREATE EXTENSION vector")
+        origin = f"http://{os.environ.get('STUBE_LIVE_HOST', '127.0.0.1')}:{port}"
         # No developer configuration may leak in, except how this host runs a module's tools.
         env = {k: v for k, v in os.environ.items() if not k.startswith("STUBE_") or k.startswith("STUBE_MODULES__")}
-        env.update(RUST_LOG="warn", STUBE_SERVER__LISTEN=f"127.0.0.1:{port}",
+        env.update(RUST_LOG="warn", STUBE_SERVER__LISTEN=f"127.0.0.1:{port}", STUBE_SERVER__PUBLIC_URL=origin,
                    STUBE_OBSERVABILITY__ADMIN_LISTEN=f"127.0.0.1:{free_port()}",
                    STUBE_SERVER__DATA_DIR=f"{work}/data",
                    STUBE_DATABASE__URL=f"postgres://{name}:{password}@127.0.0.1:{db_port}/{name}")
@@ -153,7 +155,6 @@ def server(binary):
         process = subprocess.Popen([binary], cwd=work, env=env, stdout=log, stderr=log)
         undo.callback(process.wait)
         undo.callback(process.kill)
-        origin = f"http://127.0.0.1:{port}"
         for _ in range(300):
             if ready(origin) or process.poll() is not None:
                 break

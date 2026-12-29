@@ -3,6 +3,8 @@
 
 // ignore_for_file: type=lint
 
+import 'dart:async';
+
 import '../runtime/stube_client.dart';
 import 'models.dart';
 
@@ -18,6 +20,10 @@ class ContactsApi {
         body: body.toJson(),
         decode: (json) => json as Object,
       );
+
+  /// exportContacts
+  Future<Stream<List<int>>> exportContacts({required String id}) =>
+      _client.getStream('/api/contacts/v1/books/${id}/export');
 
   /// getContact
   Future<ContactCard> getContact({required String name, String? book}) =>

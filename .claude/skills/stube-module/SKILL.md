@@ -32,7 +32,9 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    | Search results                | `SearchSource`                                                                 | search-and-activity          |
    | Search-only hit summaries     | `SearchSource::summaries` (`SearchSummaries`; search only, no resolve)         | photos-online-search         |
    | New words in indexed documents | `SearchSource::version`: raise it and the core rebuilds that type once per household | search-source-versions       |
+   | Search of objects without an access rule of their own | `SearchSource::audience` and `IndexDocument::audience` (see private collections below) | search-everywhere |
    | Links to your objects         | `ObjectResolver` (`with_by_others` when someone else added or changed it: the question before a deletion says so), `ClientSurface` | core-foundation              |
+   | A further app with its own icon | `ClientSurface::app` with an `AppEntry` (contract 1.29): the same bundle and switch, `ctx.module.id` says which app to show | notes-app D1 |
    | Settings forms                | `SettingsSchema`                                                               | core-foundation              |
    | Instance-wide administration  | `RouteSpec` with `with_instance_admin()`, `InstanceSettingsSchema`             | files (D25)                  |
    | Portability                   | `Exporter`, `Importer`, `PurgeHook`, `SnapshotSource`                          | core-foundation              |
@@ -77,6 +79,7 @@ The default server build registers CardDAV at `/dav/contacts/`. The public well-
 Use GET /api/contacts/v1/cards and contacts_list_cards to list and search contacts from the `summary` column, without reading cards or photos. Write it with every card. GET /cards/{name} and contacts_get_card return one whole contact through `stube-vcard`, which reads fields from the stored lines. GET /cards/{name}/photo serves only a picture inside the card, typed by its first bytes, and never fetches a picture’s address. Every path finds its book through `Books` in `books.rs`: no `book` means the shared one, `all` in a list means each one of the caller, and a foreign, unknown or moved book or contact gets the same 404. A new surface goes into the comparison in `server/crates/stube/tests/contacts_private.rs`.
 Expose /contacts/cards through ClientSurface and the same embedded module on web and in Hub. Clear names, numbers and search input when access ends.
 Create via POST /cards or contacts_create_card, which need `book`, move with POST /cards/{name}/move or contacts_move_card (`always_confirm`), change with PATCH /cards/{name} or contacts_update_card, and delete with DELETE /cards/{name} or contacts_delete_card. PUT /cards/phone and contacts_update_phone are deprecated. Change a card only through `stube_vcard::Card::changed`, which keeps the bytes of every line that the change does not name; prove a new field in `change_keeps_every_other_line`. A photo is base64 in the same change, at most `MAX_PHOTO_BYTES`; above that it answers 413. Require the current revision, and approval for overwrites. Recheck access on replay. An answer that shows a contact, or tells whether one exists, needs `contacts:read` too (`Book::readable`).
+Import a file via POST /books/{id}/import or contacts_import_cards (`always_confirm`). A route that takes a large body uses `IdempotencyMode::None`, so that access is checked before the body is read, and makes repeats safe by content. Take a slot, read under a size and a time limit, and parse on a blocking thread (`import.rs`). `stube_vcard::cards` turns every card of a file into vCard 3.0 or says why not. GET /books/{id}/export streams the stored cards in parts (`save.rs`), and Hub saves the same file through the `contacts/book` resolver.
 
 For blind submissions, declare a link-only relation implying `submit` and use
 `ScopeLevel::Submit` on a bearer-only route. Check the link principal and the
@@ -181,6 +184,14 @@ notes `left_at` from the membership events, and its daily job deletes the collec
 asks `private_of` for the collection of its account.
 Test with an owner, an admin, a guest, a former member and another household, as in
 `stube/tests/calendar_private.rs`.
+To make the items of a collection searchable, name the collection types with
+`SearchSource::audience` (module contract 1.28) and the collection of each document with
+`IndexDocument::audience`. An item without one is a mistake and an error, so index the items
+of the shared collection under its ID. Summaries are required: open the collection with the
+caller's access and read the item again, since the core checks no single item. Raise the
+revision when an item changes its collection. Call `Search::remove_audience` in the
+transaction that deletes a collection, also when it can come back, and after
+`restore_audience` index its items again.
 GET /events and `calendar_list_events` list the shared calendar. Return global IDs only. Use the UUID segment for
 the module's REST event path and the complete ID for MCP. `Store::delete` serves
 REST, `calendar_delete_event` and CalDAV `DELETE`, always with the current revision. `Store::scan` serves
@@ -192,6 +203,12 @@ calendar from the caller through `Store::named`, which answers 404 for one that 
 cannot use, also before a stored answer is replayed. `PATCH` and `calendar_update_event`
 edit the stored text with `stube_ical::change`, line by line: never write an event again
 from parsed values, or a phone loses what we do not know. `recurrence_id` names one day.
+A file import (`import.rs`) checks the collection, takes a slot, reads the body with a time
+limit, parses off the request threads, then locks the collection and compares inside the
+storing transaction. Matching by content makes a repeat safe, so the route uses
+`IdempotencyMode::None`: with a key the gateway buffers the body before the handler's check.
+A whole collection as one file (`save.rs`) is a streaming route that reads in steps with an
+access check and a transaction each, and an `ObjectResolver` names it so that Hub can save it.
 A move (`transfer.rs`) makes a new object in the other collection and deletes the old one
 in one transaction, so no object changes its audience in place. Give a tool that changes
 who sees something `always_confirm`, and let `call_target` say where it goes before the title.

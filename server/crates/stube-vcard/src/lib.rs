@@ -1,11 +1,16 @@
 //! One stored vCard 3.0 (RFC 2426): its envelope, its fields as a form shows them and
 //! changes them, and its photo. The stored text is always the truth: reading never changes it,
-//! and a change writes only the lines that it names.
+//! and a change writes only the lines that it names. The cards of a file from elsewhere become
+//! such cards with [`cards`].
 
 mod change;
+mod convert;
 mod edit;
 #[cfg(test)]
 mod edit_tests;
+mod file;
+#[cfg(test)]
+mod file_tests;
 mod label;
 mod photo;
 mod read;
@@ -14,6 +19,7 @@ mod tests;
 
 pub use change::{ContactAddressChange, ContactChange, ContactEntryChange, Fault, Refused};
 pub use edit::create;
+pub use file::{Cards, Filled, Found, LeftOut, MAX_CARD_LINES, Ready, cards, same_lines};
 pub use photo::Photo;
 pub use read::{ContactAddress, ContactEntry, ContactExtra, ContactFields, Summary};
 

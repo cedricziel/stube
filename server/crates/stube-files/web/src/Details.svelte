@@ -2,7 +2,7 @@
   import { Icon, IconButton } from "@stube/ui";
   import type { Snippet } from "svelte";
   import type { Activity, FileNode } from "./api.ts";
-  import { type Formats, iconOf, kindOf } from "./format.ts";
+  import { type Formats, iconOf, kindOf, scanStatus } from "./format.ts";
   import RecentActivity from "./RecentActivity.svelte";
 
   let {
@@ -33,6 +33,8 @@
     sharing?: Snippet<[string]> | undefined;
     onclose: () => void;
   } = $props();
+
+  const scan = $derived(scanStatus(node));
 </script>
 
 <aside class="details" aria-label="Details">
@@ -55,6 +57,10 @@
     {#if node.media_type}
       <dt>Type</dt>
       <dd>{node.media_type}</dd>
+    {/if}
+    {#if scan}
+      <dt>Scan</dt>
+      <dd>{scan}</dd>
     {/if}
     {#if !node.available}
       <dt>Status</dt>

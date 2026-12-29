@@ -14,6 +14,9 @@
     "@tesseract.js-data/eng": "1.0.0",
     "@zip.js/zip.js": "2.28.1",
     "age-encryption": "0.4.0",
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-gfm": "3.1.0",
+    "micromark-extension-gfm": "3.0.0",
     "svelte": "catalog:",
     "tesseract.js-core": "6.1.2",
     "unicode-case-folding": "2.1.0"
@@ -23,6 +26,7 @@
     "@sveltejs/vite-plugin-svelte": "catalog:",
     "@testing-library/dom": "10.4.2",
     "@testing-library/svelte": "5.4.2",
+    "@types/mdast": "4.0.4",
     "@vitest/browser-playwright": "5.1.2",
     "axe-core": "4.14.1",
     "jsdom": "31.0.1",

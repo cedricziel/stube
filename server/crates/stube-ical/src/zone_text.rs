@@ -98,8 +98,20 @@ impl Rule {
 /// The definition of `zone` for times from `start` on. It is the same for every event
 /// that starts under the rules of today.
 pub(crate) fn definition(name: &str, zone: &TimeZone, start: Timestamp) -> Option<String> {
-    let year = zone.to_datetime(start).year();
-    let changes = changes(zone, year.min(1971) - 1, year + 1 + YEARS_OF_A_RULE)?;
+    since(name, zone, start, start)
+}
+
+/// The same for times from `start` on, with the rules that hold at `now`, which is not
+/// before it.
+pub(crate) fn since(
+    name: &str,
+    zone: &TimeZone,
+    start: Timestamp,
+    now: Timestamp,
+) -> Option<String> {
+    let year = zone.to_datetime(now).year();
+    let from = zone.to_datetime(start).year().min(1971) - 1;
+    let changes = changes(zone, from, year + 1 + YEARS_OF_A_RULE)?;
     let of_year = |year: i16| -> Vec<&Change> {
         changes
             .iter()

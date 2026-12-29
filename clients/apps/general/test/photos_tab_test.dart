@@ -709,6 +709,31 @@ void main() {
       'Spring',
     );
 
+    testWidgets('search_opens_a_note', (tester) async {
+      await findHits(tester, [
+        hit(id, 'files/file', 'Itinerary.md'),
+        hit(id.replaceFirst('02', '03'), 'files/file', 'notes.md.pdf'),
+      ]);
+      expect(find.text('Files · Note'), findsOneWidget);
+      expect(find.text('Files'), findsWidgets);
+      await tester.tap(find.text('Itinerary.md'));
+      await turnPage(tester);
+      await readyFiles(tester);
+      expect(platform.page.scripts.join(), contains('/file/$id'));
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('search_note_denied_on_open', (tester) async {
+      await findHits(tester, [hit(id, 'files/file', 'Itinerary.md')]);
+      households.objects[homeId]!.clear();
+      server.tripHits = [];
+      await tester.tap(find.text('Itinerary.md'));
+      await idle(tester);
+      expect(find.text('Itinerary.md'), findsNothing);
+      expect(households.resolves.single.ids, [id]);
+      expect(launched, isEmpty);
+    });
+
     testWidgets('search_opens_a_photo_album', (tester) async {
       await findHits(tester, [albumHit]);
       expect(find.text('Photos · Album'), findsOneWidget);

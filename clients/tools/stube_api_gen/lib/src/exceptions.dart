@@ -58,6 +58,11 @@ const Map<String, GeneratorException> generatorExceptions = {
     'The guest browser sends raw file bytes. A bodyless method would create an empty file.',
     omitMethod: true,
   ),
+  'importContacts': GeneratorException(
+    {GeneratorGap.nonJsonRequestBody},
+    'The Contacts bundle sends the file on web and in Hub. A bodyless method would import nothing.',
+    omitMethod: true,
+  ),
   'headFile': GeneratorException({
     GeneratorGap.unemittedMethod,
   }, 'HEAD is not emitted; clients read the same validators through GET.'),
@@ -99,6 +104,11 @@ const Map<String, GeneratorException> generatorExceptions = {
   'deleteCalendarEvent': GeneratorException(
     {GeneratorGap.unsupportedHeader},
     'The client sends If-Match only where a response has an ETag, and a deletion has none. The server refuses a deletion without it. The Calendar page sends both itself.',
+    omitMethod: true,
+  ),
+  'importCalendar': GeneratorException(
+    {GeneratorGap.nonJsonRequestBody},
+    'The Calendar page sends the bytes of a file itself. A bodyless method would import nothing.',
     omitMethod: true,
   ),
   'deleteContact': GeneratorException(

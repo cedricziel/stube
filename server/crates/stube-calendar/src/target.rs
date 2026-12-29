@@ -1,5 +1,5 @@
 //! What a person is asked before an assistant saves, changes, moves or deletes an event.
-use crate::{Store, api::named};
+use crate::{Store, api::named, calendars::short};
 use serde_json::Value;
 use stube_ical::{Repeat, Resource, details, first_day};
 use stube_sdk::{ModuleCtx, Principal};
@@ -18,7 +18,10 @@ pub(crate) async fn target(
         "put_event" if args["if_match"].as_str().is_none() => {
             let to = calendar(ctx, principal, args).await;
             let event = new_event(args).await;
-            Some(format!("{}: {event}", to.unwrap_or("Unknown calendar")))
+            Some(format!(
+                "{}: {event}",
+                to.as_deref().unwrap_or("Unknown calendar")
+            ))
         }
         "put_event" | "update_event" | "delete_event" => {
             Some(existing(ctx, principal, args, true).await)
@@ -26,18 +29,22 @@ pub(crate) async fn target(
         "move_event" => {
             let to = calendar(ctx, principal, args).await;
             let event = existing(ctx, principal, args, false).await;
-            Some(format!("To {}: {event}", to.unwrap_or("another calendar")))
+            Some(format!(
+                "To {}: {event}",
+                to.as_deref().unwrap_or("another calendar")
+            ))
         }
         _ => None,
     }
 }
 
 /// The calendar that a call names, if the caller may change it.
-async fn calendar(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> Option<&'static str> {
+async fn calendar(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> Option<String> {
     let store = Store::open(ctx, principal, true).await.ok()?;
     let place = store.named(args["calendar"].as_str()?).ok()?;
+    let words = store.words(place);
     store.commit().await.ok()?;
-    Some(place.words())
+    Some(words)
 }
 
 /// The event in the arguments, which nobody has checked yet.
@@ -73,12 +80,12 @@ async fn known(
     let mut store = Store::open(ctx, principal, false).await.ok()?;
     let event = store.stored(id).await.ok()??;
     let place = store.place(event.calendar_id).ok()?;
-    store.commit().await.ok()?;
     let place = if placed {
-        format!(", in {}", place.name())
+        format!(", in {}", short(store.name(place)))
     } else {
         String::new()
     };
+    store.commit().await.ok()?;
     read(move || {
         describe(
             &event.payload,

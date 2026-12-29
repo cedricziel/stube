@@ -27,9 +27,22 @@ A scan is a PDF that holds pictures of paper and no text layer. The server rende
 
 - German and English print is read. A page that lies sideways or upside down is turned first, and a crooked one of up to 7 degrees is straightened.
 - Only the first 30 pages of a scan are read. One file gets 5 minutes, and only the first 256 KiB of its text is kept.
-- Only PDFs are read. A photo or a `.jpg` of a letter is found by its name.
+- Only PDFs are read. A photo or a `.jpg` of a letter is found by its name. **Add paperwork** makes a PDF from photos, see [Keep a paper letter](paper-letters.md).
 - A PDF with any text layer counts as text, so a scan with a typed cover page is found by the cover page only.
 - Recognition makes mistakes. Small or faint print, stamps over text, handwriting and old German typefaces (Fraktur) are read badly or not at all. If a word is not found, try another one from the page.
+
+To see whether a scan was read, select it and open **Details**. The line **Scan** says one of these:
+
+| Details says | What it means |
+| ------------ | ------------- |
+| Waiting to be read | The server has not read it yet, or will try again. |
+| Read. Search finds its words | Every page within the limits was read. |
+| Partly read. Search finds the words of some pages | A page could not be read, or the scan is over a limit. |
+| No words found | The pages were read and hold no print. |
+| Could not be read. Search finds it by name | No page could be read. It is not tried again until the file changes. |
+| Not read. Reading scans is off | A household owner or admin turned reading off. |
+
+Only a scan has this line, and only people who can see the file see it. It changes when the folder is loaded again. A folder that you opened through a view link does not show it.
 
 Nothing leaves your server. The pages are read by programs in the server image, inside the sandbox described under [Keeping the server safe](#keeping-the-server-safe).
 
@@ -41,7 +54,7 @@ The `stube_files_scan_text_total{status}` counter on the metrics listener counts
 
 ## What is not read
 
-- **Photographs of paper.** Only PDFs are read, so a picture of a letter is found by its name.
+- **Photographs of paper.** Only PDFs are read, so a picture of a letter is found by its name. Add it with [**Add paperwork**](paper-letters.md) instead.
 - **Protected PDFs.** An encrypted PDF is never read, even if it opens without a password, for example one that only restricts printing or copying. A PDF that needs a password is not read either, and Stube never asks for it. That holds for scans too, and the file is found by its name. Words that an earlier version of Stube read from such a file are removed after the update.
 - **Files that only end in `.pdf`.** The server reads a file only when its first bytes say it is a PDF. A renamed text file, an encrypted file or any other content is left alone, and it is not reported as an error.
 - **Other documents.** Word, Excel and OpenDocument files are not read yet.

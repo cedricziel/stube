@@ -607,7 +607,8 @@ async fn guest_keeps_their_private_calendar_only() {
     set_role(&f, anna.account, "guest").await;
 
     let listed = anna.rest(&f, "GET", "/calendars", "", &Value::Null);
-    let only = json!({"items": [{"id": private, "kind": "private"}]});
+    let only = json!({"items": [{"id": private, "kind": "private", "name": "Private",
+                                 "colour": "teal", "events": 1}]});
     assert_eq!(listed.body, only);
     assert_eq!(
         anna.tool(&f, "list_calendars", &json!({})).structured(),
@@ -1134,7 +1135,7 @@ async fn assistant_asks_before_every_move() {
         format!(
             "Move an event to another calendar: \"To Household, seen by all but guests: \
              23 March 2027, 10:00 (Europe/Berlin): {SECRET}\" (stube:calendar:event:{id})\n\
-             Also named: calendar {shared}"
+             Also named: calendar \"Household calendar\" ({shared})"
         )
     );
     let no = anna.move_by_tool(&f, &args, &json!({"action": "decline"}));

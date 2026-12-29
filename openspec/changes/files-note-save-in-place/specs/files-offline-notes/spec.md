@@ -89,8 +89,9 @@ authorization check as `PUT /api/files/v1/files/{id}/content`.
 Signed-in Files on web and in General SHALL let a member edit a managed
 Markdown note or open a local Markdown copy and raster map without network
 access in an already open folder. Files SHALL treat text as inert, send
-nothing until the member asks, and leave a note unchanged unless the member
-chooses Save note.
+nothing while the member writes, and change a note only when the member
+chooses Save note, closes the editor or leaves (`files-notes`, "Leaving a note
+saves it").
 
 #### Scenario: Start from a shared note
 

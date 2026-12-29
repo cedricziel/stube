@@ -15,7 +15,9 @@ mod budget;
 mod days;
 mod edit;
 mod fields;
+mod file;
 mod guard;
+mod join;
 mod span;
 mod values;
 mod zone_text;
@@ -25,10 +27,12 @@ pub use budget::Budget;
 pub use days::{Moment, Occurrence, Window, occurrences};
 pub use edit::{Change, Details, Refusal, change, delete_day, details, first_day};
 pub use fields::{End, Fault, Fields, Frequency, Point, Repeat, Rule, code, create, day};
+pub use file::{BadFile, CalendarFile, FileEvent, LeftOut, MAX_FILE_BYTES, Reason, digest};
 pub use jiff::{
     Timestamp,
     civil::{Date, Weekday},
 };
+pub use join::JoinedFile;
 pub use span::Span;
 
 #[cfg(test)]
@@ -37,6 +41,10 @@ mod create_tests;
 mod day_tests;
 #[cfg(test)]
 mod edit_tests;
+#[cfg(test)]
+mod file_tests;
+#[cfg(test)]
+mod join_tests;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]

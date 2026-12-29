@@ -44,6 +44,9 @@ pub struct NodeItem {
     /// What a folder holds; only a folder listing sets it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub child_count: Option<ChildCount>,
+    /// Whether the words on a scan were read; only a listing and `POST /nodes/stat` set it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scan_text: Option<crate::scan_text::Reading>,
 }
 
 /// The live entries of a folder, each number stopping at [`ChildCount::CAP`].
@@ -151,6 +154,7 @@ impl NodeItem {
             blake3: blob_hash.as_deref().map(hex),
             available: true,
             child_count: None,
+            scan_text: None,
         })
     }
 

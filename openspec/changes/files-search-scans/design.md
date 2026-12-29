@@ -150,7 +150,11 @@ No MCP tool changes module settings today, for any module, and this change does 
 | `failed`   | Could not be read. Search finds it by name        |
 | `off`      | Not read. Reading scans is off                    |
 
-`waiting` covers a file with no row and one to be tried again. When the setting is off, the answer is `off` even before the erasing is done.
+`waiting` covers a file with no row and one to be tried again, also after a newer reader or after the household turned reading on again. Words found by an older reader stay `read` or `partial` meanwhile. When the setting is off, the answer is `off` even before the erasing is done. A file whose steps are used up (D4) and that has no words is `failed`: nothing reads it again.
+
+A file whose encryption was noticed only before its pages were read (`protected` in `scan_text`) has no `scan_text`: it is not a scan to the person, and no reader takes it.
+
+A share link's bearer gets no `scan_text`. `off` and `waiting` describe how the household runs its server, which a link must not tell.
 
 It is set by the folder listing and `POST /nodes/stat` in one query for the page, like `child_count`. `GET /nodes/{id}` leaves it out: that answer carries an `ETag` made from the node version, and the status changes without a new version. A folder that is already open shows the new status after its next refresh.
 

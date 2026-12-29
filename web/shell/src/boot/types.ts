@@ -71,6 +71,8 @@ export interface ManifestModule {
   readonly bundle: BundleInfo | null;
   readonly reason?: string;
   readonly content_reads: readonly string[];
+  /** The module whose bundle and switch an app uses; absent for a module itself. */
+  readonly app_of?: string;
 }
 
 export interface Manifest {

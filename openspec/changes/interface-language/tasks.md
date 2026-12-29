@@ -1,0 +1,72 @@
+# Tasks
+
+One group is one pull request, at most about 500 changed lines with its tests. Where a
+group says so, it is several. Each group runs its focused checks and the `verify` skill,
+and passes every applicable required CI check. The word list in the
+`stube-ui` skill settles the wording. Groups 1 and 2 come before new onboarding screens, so that nobody
+writes those texts twice.
+
+## 1. Join in German
+
+A person with a German phone reads the invitation, the account form, the recovery codes
+and **Continue as** in German.
+
+- [x] 1.1 Start with `language_lookup_prefers_the_closest_match`, with `de-AT`, a list with weights, `fr`, a broken header and no header. Add the lookup and `Texts` for English and German to `stube-identity`.
+- [x] 1.2 Start with `invitation_is_german_for_a_german_browser` and `invitation_stays_english_for_others`. Move the texts of the pages for joining and recovery codes and of **Continue as** into `Texts`, with `lang` and `Vary`. Include the texts that `webauthn.js` shows.
+- [ ] 1.3 Start with `sign_in_is_german_for_a_german_browser`. Do the same for the other sign-in, setup, security and error pages, and for the pages that list what an app may do. A second pull request.
+- [x] 1.4 Let `guide-pictures-live.test.ts` join once more with a German browser. Add the word list to the `stube-ui` skill.
+
+## 2. Choose the language
+
+Two pull requests: the account and its API, then the web. A person chooses "du", "Sie" or
+English in Settings, and the desktop follows.
+
+- [ ] 2.1 Start with `language_parity`, `unknown_language_is_refused`, `stale_language_change_is_refused`, `retried_language_change_applies_once` and `a_service_account_sets_no_language`. Add the column, `GET` and `PATCH /me`, `/me/session` with `core_whoami`, `core_set_language` and the data export. Run `make api-client`.
+- [ ] 2.2 Start with `account_choice_beats_the_browser` for **Continue as**, which knows the account. Add the texts with "Sie".
+- [ ] 2.3 Start with "follows the browser without a choice", "uses the account's choice" and "keeps the page when a window refuses to close". Give the shell its language and pass it on as `session.locale`.
+- [ ] 2.4 Start with "offers four languages and saves the choice". Add **Settings → Language** with the shared `RadioGroup`, and the sentence about apps that are still in English.
+
+## 3. Shell and Settings in German
+
+Several pull requests: the shell with the shared texts of `@stube/ui`, then Settings, then
+Admin. A person finds their way around the desktop in German.
+
+- [ ] 3.1 Start with a failing case for `no-literal-text` in `web/tools/lint`. Add the rule and turn it on for each package as it is translated.
+- [ ] 3.2 Start with "opens the launcher in German" and "names the state of the connection in German". Translate the shell and `@stube/ui`, and load German on demand.
+- [ ] 3.3 Start with `translated_name_is_published` and "shows the translated name of a module". Add the names to `NavEntry` and its Dart and TypeScript types, and German names to each module. Update the `stube-module` skill.
+- [ ] 3.4 Start with "shows a known and an unknown problem in German". Translate Settings, Search and Admin.
+
+## 4. Connect the apps in German
+
+Two pull requests. A person connects Hub or Photos, signs in and allows photo access in
+German.
+
+- [ ] 4.1 Start with `follows the phone's language`, `uses the account's choice after sign-in` and `starts offline in the chosen language`. Add the catalogue and the locale to `stube_ui`, Hub and Photos, and translate connecting, signing in and the account menu.
+- [ ] 4.2 Start with `offers four languages and saves the choice` in both apps. Add **Language** to the account menu, and pass the choice to the web pages in Hub.
+- [ ] 4.3 Start with `explains photo access in German`. Translate the setup of the backup, the texts for permissions on iPhone and Android, and Android's backup notification.
+
+## 5. The rest of the apps in German
+
+Several pull requests, one for each area. Start each with a widget test that opens the
+screen in German.
+
+- [ ] 5.1 Photos: library, albums, search and backup status, with `stube_photos`.
+- [ ] 5.2 Hub: home, household, tasks, notifications.
+- [ ] 5.3 Hub on the Mac: folder sync, menus and windows of its own.
+
+## 6. Files in German
+
+- [ ] 6.1 Start with "opens a folder in German". Translate Files on the web after the open changes there have merged.
+
+## 7. Photos and Music on the web in German
+
+- [ ] 7.1 Start with "opens the timeline in German" and "plays an album in German". Translate both modules.
+
+## 8. Calendar, Contacts and Tasks in German
+
+- [ ] 8.1 Start with "opens the month in German" and "opens a person in German". Translate the web screens after the open changes there have merged.
+
+## 9. Guides in German
+
+- [ ] 9.1 Publish German versions of the guides for joining, permissions and the first backup, with pictures from the same tests in German. Remove the sentence about apps that are still in English.
+- [ ] 9.2 Run the proof from the proposal with `verify` and record it here.

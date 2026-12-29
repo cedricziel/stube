@@ -1,7 +1,8 @@
 {% extends "base.html" %}
-{% block title %}You joined the household{% endblock %}
+{% block lang %}{{ t.lang }}{% endblock %}
+{% block title %}{{ t.invite.joined.0 }}{% endblock %}
 {% block content %}
-<h1>You joined the household</h1>
-<p class="intro">You can switch households from your account menu.</p>
-<a class="button primary" href="/">Open Stube</a>
+<h1>{{ t.invite.joined.0 }}</h1>
+<p class="intro">{{ t.invite.joined.1 }}</p>
+<a class="button primary" href="/">{{ t.common.open_stube }}</a>
 {% endblock %}

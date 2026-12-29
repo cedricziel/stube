@@ -11,8 +11,11 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_root.dart';
+import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/backup_start.dart';
+import 'package:photos/backup/library_source.dart' show LibraryAccess;
 import 'package:photos/backup/restore_check.dart';
+import 'package:photos/photos_backup_onboarding.dart';
 import 'package:photos/photos_backup_status.dart';
 import 'package:photos/photos_backup_status_screen.dart';
 import 'package:photos/signed_in_screen.dart';
@@ -26,6 +29,7 @@ import 'support/app_fixture.dart';
 import 'support/bundled_font.dart';
 import 'support/edit_album.dart';
 import 'support/library_capture_fixture.dart';
+import 'support/onboarding_ports.dart';
 import 'support/search_capture_fixture.dart';
 import 'support/search_session.dart';
 import 'support/send_copy_fixture.dart';
@@ -56,6 +60,8 @@ final _screens = {
   'albums-tab-left-behind',
   'albums-tab-left-behind-page',
   'albums-tab-left-behind-delete',
+  'photo-access',
+  'photo-access-off',
   'backup-restored',
   'backup-running',
   'backup-paused',
@@ -130,6 +136,43 @@ void main() {
         ),
       );
       await tester.pump();
+      await _export(tester, screen, _size, output!);
+      return;
+    }
+    if (screen.startsWith('photo-access')) {
+      final off = screen == 'photo-access-off';
+      final ports = FakePorts();
+      tester.view.physicalSize = _size * _pixelRatio;
+      tester.view.devicePixelRatio = _pixelRatio;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: const ValueKey('photos-screen-capture'),
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: _dark ? StubeTheme.dark() : StubeTheme.light(),
+            home: Scaffold(
+              body: PhotosBackupOnboarding(
+                scope: const AccountScope(
+                  server: 'https://home.example.org',
+                  account: 'alex',
+                ),
+                ports: ports.ports,
+                onFinished: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      ports.reads.single.complete(access(LibraryAccess.notDetermined));
+      await tester.pumpAndSettle();
+      if (off) {
+        await tester.tap(find.text('Allow access'));
+        await tester.pump();
+        ports.requests.single.complete(access(LibraryAccess.denied));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text(off ? 'Open settings' : 'Allow access'), findsOneWidget);
       await _export(tester, screen, _size, output!);
       return;
     }

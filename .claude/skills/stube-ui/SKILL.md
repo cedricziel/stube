@@ -99,7 +99,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `Popover`     | Non-modal content anchored to a trigger.                                                                           |
 | `Tooltip`     | A short label shown on hover or focus. Never put interactive content in it.                                        |
 | `MenuButton`  | A button that opens a `Menu`.                                                                                      |
-| `Menu`        | A list of commands with arrow keys and type-ahead. Given `at`, a context menu at that point; an item's `hint` names its key.                                                                 |
+| `Menu`        | A list of commands with arrow keys and type-ahead. Given `at`, a context menu at that point; an item's `hint` names its key. Ask for it with the `itemMenu` action on the element that holds the items: right click, press and hold, menu key and Shift+F10.                                                                 |
 | `Dialog`      | Modal content: traps focus, closes on `Escape`, returns focus to its opener.                                       |
 | `Tabs`        | Switching between views in one place; automatic activation.                                                        |
 | `Toolbar`     | A row of controls that is one tab stop, with arrow keys inside.                                                    |
@@ -128,6 +128,26 @@ A test checks that every custom property named in this section, the component ta
 - Spacing and shape: `--space-1` to `--space-6`, `--space-8`, `--space-10`, `--space-12`, `--space-16`, `--radius-xs` to `--radius-xl` and `--radius-full`, `--control-sm`, `--control-md`, `--control-lg`, `--icon-sm`, `--icon-md`, `--icon-lg`, `--target-min`, `--touch-target`.
 - Motion: `--duration-fast` (hover, toggles), `--duration-base` (menus, popovers), `--duration-slow` (windows), with `--easing-standard`, `--easing-enter` and `--easing-exit`.
 - State: `--focus-ring` for every focus indicator, `--opacity-disabled` for disabled controls.
+
+## Texts and languages
+
+The sign-in pages are in English and German; `interface-language` in `openspec/changes` plans the rest. A page takes its texts from `texts::current()` in `server/crates/stube-identity/src/pages/texts/`, never from the template or the handler. A text missing in one language does not compile. A page is in one language throughout: until all of it is translated, it stays in English and says so in `lang`.
+
+German says "du", in short sentences, and uses these words everywhere:
+
+| English | German |
+| --- | --- |
+| household | Haushalt |
+| owner, admin, member, guest | Haushaltsleitung, Admin, Mitglied, Gast |
+| invitation | Einladung |
+| join | beitreten |
+| account | Konto |
+| username | Benutzername |
+| sign in, sign out | anmelden, abmelden |
+| passkey | Passkey |
+| recovery code | Wiederherstellungscode |
+| authenticator app | Authenticator-App |
+| save (keep safe) | sichern |
 
 ## Accessibility checklist
 
@@ -191,6 +211,10 @@ Music uses one bundle for the desktop and Hub. A track route is `/track/<global 
 
 `Player.svelte` holds the window's one audio element until background surfaces exist. Set `src` and call `play()` inside the click handler, or the browser may refuse to start. Tests that check layout import `tokens.css`. Prettier skips module web folders (`.prettierignore`); format them with `--ignore-path /dev/null`.
 
+## Paper letters in Files
+
+**Add paperwork** (`AddPaperwork.svelte`) makes the PDF on the device in `letter-pdf.ts`. Keep only what draws a picture and never copy a segment you do not know: a shared letter must not tell where somebody was. The folder line says who can see it before anything is sent. The start of Files is close to its limit of 60 KB, so open rarely used windows through `lazily` in `App.svelte`. Run `make web`, `pnpm exec vitest run --project files` and `pnpm exec vitest run --project module-host-page-e2e files-paperwork`.
+
 ## Mac pairings in Files
 
 Folder details list a Home folder's Macs under **Check desktop sync** (`SyncPairings.svelte`, rendered by `SyncReport.svelte`). Hub hosts the same bundle, so never add a second screen for it. Name a Mac as Hub for Mac does, such as **Work Mac · DEF456**: the preset, then the last six characters of the pairing ID in capitals, or the full ID when two match. A refused stop (including 404 or 405 from an older server) must never read as requested. Never preselect a Mac. Clear rows before every read and when the window's signal ends. Keep a stop's `Idempotency-Key` through an uncertain reply and drop it after a refusal. Run `pnpm exec vitest run --project files`, then `make web` and `pnpm exec vitest run clients/packages/stube_module/web/e2e/files-pairings.test.ts`.
@@ -228,12 +252,14 @@ second screen needs a month. Take week start and names from the session's locale
 `EventForm.svelte` sends fields to the server and never writes iCalendar text; `form.ts` holds its rules without a page. An all-day end
 is the last day in the form and the day after it for the server. While a save is unconfirmed the form is locked and sends the same request again.
 A new event starts in the first of `calendars()`, the private one, and `audience` in `api.ts` says beside Save who sees it.
+`Import.svelte` holds the bytes of a chosen file and sends the same ones with `dry_run` and without, so the import is what the preview showed. It shares the form's route and state in `Root.svelte`. An import has no key: a repeat adds nothing twice, so after a lost answer the page offers the same request again. Its file input accepts `.ics` by ending only, because Hub on Android can filter by type only and phones disagree on it. `clients/packages/stube_module/web/e2e/calendar-import.test.ts` walks through it in Hub's page.
+`save.ts` saves a whole calendar: Hub's `ObjectSaver` takes a `calendar/calendar` ID, and a browser downloads from the export route after it asked once. Rare actions of the calendar are in its **More actions** menu, as in Contacts.
 Moving is a question of its own (`Move.svelte`, on `Confirm.svelte` as `Delete.svelte` is) that says who gains or loses sight. Never move with a save.
 The same form changes an event: it sends only the fields that differ from what it loaded, with the `etag` it loaded. Keep every
 byte question on the server. A 409 with `changed_days` asks before days are lost, and a 412 loads the newer event.
 What a person typed outlives a conflict, a lost connection and a 401; only 403, 404 and the end of the session close the form. The form has its
 own route (`/form`), so Back in Hub and on a phone returns to the month, and `mayLeave` asks before anything typed is dropped.
-To close such a view, call `ctx.navigate` with the route behind it and `replace: true`: the compact shell and Hub take that as a step back, so nothing is left for Back to stop at. Run `make web` and `pnpm exec vitest run server/crates/stube-calendar/web clients/packages/stube_module/web/e2e/calendar.test.ts`.
+To close such a view, call `ctx.navigate` with the route behind it and `replace: true`: the compact shell and Hub take that as a step back, so nothing is left for Back to stop at. Run `make web` and `pnpm exec vitest run server/crates/stube-calendar/web clients/packages/stube_module/web/e2e/calendar`.
 
 ## Household contacts
 

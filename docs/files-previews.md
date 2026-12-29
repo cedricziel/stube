@@ -1,25 +1,60 @@
 ---
-description: Picture previews and reading notes.
+description: Picture previews and opening files in place.
 slug: file-previews
 ---
 
-# Picture previews in Files
+# Pictures and previews in Files
 
-A folder in the web app shows a small preview in place of the icon for your pictures (JPEG, PNG, WebP, GIF, AVIF and HEIC), in the list and in the grid.
+A folder in the web app shows a small preview in place of the icon for your pictures (JPEG, PNG, WebP, GIF, AVIF and HEIC), in the list and in the grid. A small icon at the corner of each preview still tells you what kind of file it is.
 
-![The folder Summer trip as a grid: four pictures show a small preview, a note and a PDF keep their icon](images/files/previews.png)
+![The folder Summer trip as a grid: four pictures, one of them from an iPhone, show a small preview with a picture icon at its corner, a note and a PDF keep their icon](images/files/previews.png)
 
 A preview is made when a picture first comes into view, so the icon stays for a moment on new pictures. Some keep their icon: files in mounted folders, pictures the server cannot read or that are too large, and videos and documents.
 
 Only people who can view a file see its preview. Share links show icons.
 
+## Open a file
+
+Open a file to look at it without saving it first. **Download** saves the original.
+
+![An iPhone photo open in Files, with its name, its size and Download above it](images/files/open-photo.png)
+
+| File | What you see |
+| --- | --- |
+| Photos and pictures, also HEIC from an iPhone | The picture. A HEIC photo opens in the size of its preview, up to 512 pixels; the first time it can take a moment. |
+| CSV, JSON, YAML, code, logs, settings, calendar (ICS) and contact (VCF) files up to 1 MiB | The text as it is stored. Nothing in it runs. |
+| Audio and video | A player. If the browser can't play the format, Files says so and offers the download. |
+| PDF | The document in browsers that show PDFs. Stube Hub offers the download. |
+| SVG, HTML, office documents, archives and other files | **Download** only. |
+
+People who open a share link see common pictures, plain text, notes and recordings. They download everything else, HEIC photos included.
+
 ## Read a note
 
-Open a Markdown file of up to 1 MiB to read it in Files. It shows as plain text: headings, links and HTML in the note appear as typed, and nothing in it runs. A larger note offers **Download** only.
+Open a Markdown file of up to 1 MiB to read it in Files, with its headings, lists, checkboxes and tables. **Source** shows the text as typed. A larger note offers **Download** only.
+
+![The note Moving house open in Files: a heading, a list with two ticked boxes, a small table and a link that names vans.example](images/files/read-note.png)
+
+Another person may have written the note, so Files keeps it to text:
+
+- A link opens outside the note. Files shows where it leads behind its words, such as "booking (vans.example)".
+- A picture from the internet is not loaded, because loading it would tell its owner when you read the note. It shows as a link.
+- HTML in a note shows as typed, and nothing in it runs.
+- A block of properties at the top shows as plain text.
+
+![The note on a phone: Source, Edit note, Share and Download sit in one row under its name](images/files/note-phone.png)
+
+If you may edit the note, **Edit note** opens it to write in. **Save note** saves it in place, and the page then shows the new text. Closing the editor, leaving the note or switching to another app saves your changes too. If a save does not go through, **Resume note** brings your text back, and Files asks before you leave the note without it. If you may share the note, **Share** lets you choose who can view or edit it.
+
+![The question Leave without saving? on a phone: there is not enough storage space, with the buttons Keep editing and Leave without saving](images/files/note-leave.png)
+
+You can also edit a note that someone shared with you without its folder. If someone else saved it meanwhile, **Save note** overwrites nothing and your text stays. **Save a copy in Notes** then puts it in the folder **Notes** in your Home, which Files creates if it is missing.
+
+A note that is nested very deeply or has very many parts shows as its source. People who open a share link always see the source.
 
 <!-- contributors -->
 
-The picture uses synthetic data. To render it again, run this from the repository root:
+The pictures use synthetic data. To render them again, run this from the repository root:
 
 ```sh
 make web

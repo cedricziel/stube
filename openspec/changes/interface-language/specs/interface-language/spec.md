@@ -1,0 +1,131 @@
+## ADDED Requirements
+
+### Requirement: Follow the device's language
+
+Stube SHALL show its own texts in the best match for the languages of the person's browser
+or phone, unless the person chose a language. It SHALL use English if none matches, and
+"du" for German.
+
+#### Scenario: Join with a German browser
+
+- **WHEN** a person whose browser asks for `de-AT, en` opens a valid invitation
+- **THEN** the page is in German with "du", and its `lang` attribute is `de`
+- **AND** every page up to the first app is in German
+
+#### Scenario: A language that Stube does not have
+
+- **WHEN** a person whose browser asks only for `fr` opens the same invitation
+- **THEN** the page is in English, and its `lang` attribute is `en`
+
+#### Scenario: Region decides only on formats
+
+- **WHEN** a signed-in person with "Same as this device" uses a device set to `en-GB`
+- **THEN** the texts are the English ones, and dates are written as in the United Kingdom
+
+### Requirement: Choose a language
+
+A signed-in person SHALL be able to choose **Same as this device**, **English**,
+**Deutsch (du)** or **Deutsch (Sie)** on the web and in each app. The choice SHALL belong
+to the account and apply on each device where the person is signed in, at the latest when
+the client starts again.
+
+#### Scenario: Choose the formal address
+
+- **WHEN** a member chooses "Deutsch (Sie)" in Settings on the web
+- **THEN** the shell shows its texts with "Sie"
+- **AND** Hub on the member's phone does the same after it starts again
+
+#### Scenario: Go back to the device's language
+
+- **WHEN** the member chooses "Same as this device"
+- **THEN** the stored language is `null`, and each device follows its own language
+
+#### Scenario: Start without a connection
+
+- **WHEN** the member starts Hub offline after the choice reached it once
+- **THEN** Hub starts in the chosen language
+
+#### Scenario: Unsaved work
+
+- **WHEN** a window with unsaved changes refuses to close after a new choice
+- **THEN** the page does not reload, and the choice applies at the next load
+
+### Requirement: Change the language through REST and MCP
+
+`PATCH /api/v1/me` and the tool `core_set_language` SHALL store the same value through one
+service and one check. `GET /api/v1/me`, `GET /api/v1/me/session` and
+`core_whoami` SHALL return it.
+
+#### Scenario: Same result on both paths
+
+- **WHEN** a member sets `de-x-formal` through REST, and another member does so through MCP
+- **THEN** `GET /api/v1/me` returns `de-x-formal` for both
+
+#### Scenario: Unknown language
+
+- **WHEN** a member sets `language` to `xx`
+- **THEN** the answer is `urn:stube:problem:validation` with status 400 and the pointer
+  `/language`, and the stored value stays
+
+#### Scenario: Changed on another device meanwhile
+
+- **WHEN** `PATCH /api/v1/me` has an `If-Match` that is out of date
+- **THEN** the answer is `urn:stube:problem:precondition-failed` with status 412, and the
+  stored value stays
+
+#### Scenario: Retried change
+
+- **WHEN** the same request is sent twice with one `Idempotency-Key`
+- **THEN** both answers are the same, and the account changes once
+
+#### Scenario: Not allowed
+
+- **WHEN** a caller without a signed-in person, such as a service account or a share link,
+  or a token without the needed scope tries to change the language on either path
+- **THEN** the change is refused with status 403, and no account changes
+
+### Requirement: Modules translate themselves
+
+A module SHALL be able to translate its screens and its name in the launcher with the
+public SDK only.
+
+#### Scenario: Name in the launcher
+
+- **WHEN** a module declares "Files" with the German name "Dateien", and a member uses
+  German
+- **THEN** the launcher and the dock show "Dateien" on the web and in Hub
+
+#### Scenario: Module without a translation
+
+- **WHEN** a module declares only one name
+- **THEN** the launcher shows that name in each language, and the module opens as before
+
+#### Scenario: Module that the member may not use
+
+- **WHEN** the member has no access to the module
+- **THEN** its translated name is shown only where its English name is shown today
+
+### Requirement: No text goes missing
+
+A part of Stube that is translated SHALL have each of its texts in each language that it
+offers. A missing text SHALL fail the checks.
+
+#### Scenario: New English text only
+
+- **WHEN** a contributor adds an English text to a translated part without a German one
+- **THEN** a required CI check fails and names the text
+
+#### Scenario: Error that a screen does not know
+
+- **WHEN** a German screen gets a problem `type` without a German text
+- **THEN** it shows a general German sentence together with the server's text
+
+### Requirement: Leave people's own words alone
+
+Stube SHALL NOT translate or change what people wrote, such as names of files, albums,
+events and households.
+
+#### Scenario: Album named in English
+
+- **WHEN** a member who uses German opens an album that another member named "Files"
+- **THEN** the album is still called "Files"
