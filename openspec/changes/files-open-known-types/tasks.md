@@ -35,8 +35,8 @@ A member can read a sign in an iPhone photo.
 
 - [x] 4.1 A size on the SDK's thumbnail request, 2048 pixels and up to 4 MiB in the service; prove with `a_large_preview_is_separate_from_the_small_one`, `a_large_preview_has_no_metadata`, `new_content_removes_both_sizes` and `another_household_has_no_large_preview`.
 - [x] 4.2 `size=large` on the Files route; prove with `tests/thumbnail.rs` `a_viewer_gets_the_large_preview`, `an_unknown_size_is_a_validation_problem`, `without_view_the_large_preview_is_not_found` and `an_ended_share_ends_the_large_preview`.
-- [ ] 4.3 The viewer asks for the large picture; prove with `web/test/known-types.test.ts` `the_viewer_asks_for_the_large_picture_and_the_list_does_not`.
-- [ ] 4.4 Measure time, memory and size on ten public photos and record them in design D5. Amend `shared-thumbnails`, run `make api-client` and `make semver`, update the `stube-module` skill, and run the `verify` skill.
+- [x] 4.3 The viewer asks for the large picture; prove with `web/test/known-types.test.ts` `the_viewer_asks_for_the_large_picture_and_the_list_does_not`.
+- [x] 4.4 Measure time, memory and size on ten public photos and record them in design D5. Amend `shared-thumbnails`, run `make api-client` and `make semver`, update the `stube-module` skill, and run the `verify` skill.
 
 ## 5. The text of letters through REST and MCP (scope `files`)
 

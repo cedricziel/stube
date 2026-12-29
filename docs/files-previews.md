@@ -21,7 +21,7 @@ Open a file to look at it without saving it first. **Download** saves the origin
 
 | File | What you see |
 | --- | --- |
-| Photos and pictures, also HEIC from an iPhone | The picture. A HEIC photo opens in the size of its preview, up to 512 pixels; the first time it can take a moment. |
+| Photos and pictures, also HEIC from an iPhone | The picture. A HEIC photo opens as a copy of up to 2048 pixels on its longer side, sharp enough to read a sign; the first time it can take a moment. |
 | CSV, JSON, YAML, code, logs, settings, calendar (ICS) and contact (VCF) files up to 1 MiB | The text as it is stored. Nothing in it runs. |
 | Audio and video | A player. If the browser can't play the format, Files says so and offers the download. |
 | PDF | The document in browsers that show PDFs. Stube Hub offers the download. |

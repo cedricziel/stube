@@ -48,12 +48,12 @@ const seconds = (response: Response | undefined, otherwise = WAIT): number =>
   Number(response?.headers.get("retry-after")) || otherwise;
 
 /**
- * The picture the server makes of one open file, asked for until it is there; null when none can be
+ * The large picture the server makes of one open file, asked for until it is there; null when none can be
  * made. Lost access and other failures are thrown.
  */
 export async function pictureOf(api: ApiAccess, item: FileNode, signal: AbortSignal): Promise<Blob | null> {
   for (;;) {
-    const response = await api.fetch(pathOf(item), { signal });
+    const response = await api.fetch(`${pathOf(item)}&size=large`, { signal });
     if (response.status === 200) return response.blob();
     if (response.status !== 202 && response.status !== 429) {
       const problem = await ProblemError.fromResponse(response);
