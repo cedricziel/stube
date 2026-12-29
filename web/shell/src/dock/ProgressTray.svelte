@@ -10,10 +10,13 @@
   let {
     progress,
     moduleName,
+    captioned = false,
   }: {
     progress: Progress;
     /** The name the dock shows for a module id. */
     moduleName: (module: string) => string;
+    /** Names the button under its icon, as on a phone's bar. */
+    captioned?: boolean;
   } = $props();
 
   const triggerId = $props.id();
@@ -47,6 +50,7 @@
         id={triggerId}
         icon="upload"
         label={t.dock.tasksRunning(tasks.length)}
+        caption={captioned ? t.dock.tasksShort : undefined}
         size="lg"
       />
     {/snippet}

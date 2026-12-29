@@ -211,15 +211,17 @@
       </Desktop>
     </div>
   </div>
-  {#snippet end()}
-    <ProgressTray progress={shell.progress} {moduleName} />
+  {#snippet end(captioned: boolean)}
+    <ProgressTray progress={shell.progress} {moduleName} {captioned} />
     <NotificationTray
+      {captioned}
       enabled={booted.manifest.features.notifications}
       api={shell.api}
       objects={shell.objects}
       locale={shell.locale}
     />
     <AccountMenu
+      {captioned}
       account={shell.account}
       name={booted.session.display_name}
       household={booted.manifest.household}
