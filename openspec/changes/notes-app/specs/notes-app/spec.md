@@ -68,8 +68,14 @@ Notes SHALL list all folders and Markdown notes of a notebook, SHALL open a note
 
 #### Scenario: The list agrees with each item
 
-- **WHEN** a notebook holds a deeper note with a share of its own, a note in the trash and a nested notebook
+- **WHEN** a notebook holds a deeper note with a share of its own, a note trashed before the notebook was shared, a note below a trashed folder and a nested notebook
 - **THEN** the list holds exactly the folders and notes that the same person gets when asking for each one alone
+
+#### Scenario: In the trash
+
+- **WHEN** a note, or any folder above it, is in the trash
+- **THEN** no list, count, link, tag, picture or suggestion shows it, and a rename does not change it
+- **AND** a notebook that is itself in the trash or below a trashed folder is not listed
 
 #### Scenario: Settings of another program
 
