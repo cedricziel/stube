@@ -86,7 +86,8 @@ function symbolOf(currency: string): string {
 }
 
 /** The exact decimal number, `-84.20`. Browsers format it as it is; the types know numbers only. */
-function decimal(minor: number, digits: number): string {
+export function decimal(minor: number, currency: string): string {
+  const digits = DIGITS.get(currency) ?? 2;
   const text = String(Math.abs(minor)).padStart(digits + 1, "0");
   const at = text.length - digits;
   return `${minor < 0 ? "-" : ""}${text.slice(0, at)}${digits > 0 ? `.${text.slice(at)}` : ""}`;
@@ -100,7 +101,7 @@ export function showAmount(minor: number, currency: string, locale: string): str
     currency,
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
-  }).format(decimal(minor, digits) as unknown as bigint);
+  }).format(decimal(minor, currency) as unknown as bigint);
 }
 
 /** The day on the letter, which has no time zone. */
@@ -120,7 +121,7 @@ export function draftOf(values: Paperwork | null | undefined, locale: string): D
     amount:
       amount == null || !currency
         ? ""
-        : decimal(amount, DIGITS.get(currency) ?? 2).replace(".", point === "," ? "," : "."),
+        : decimal(amount, currency).replace(".", point === "," ? "," : "."),
     currency: currency ?? (DIGITS.has(last) ? last : "EUR"),
   };
 }

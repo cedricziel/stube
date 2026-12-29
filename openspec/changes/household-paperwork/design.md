@@ -82,9 +82,9 @@ The search document of the file gets the supplier, the date as `2026-11-03` and 
 - **What the file says counts.** Search learns of a change from a background job. A file that left paperwork, or got another date, is left out as soon as its own values say so. A letter that this page wrote values for stands on top until search has it. The page shows no counts, because they could be behind.
 - **Filter.** The year and the words are in the address. The years are those that the search reports for this person. A letter without a date is only under "All years".
 - **Order.** The last change comes first. A chosen year is read up to 500 letters before it shows, and stands in the order of the dates on the letters, the newest first. The columns sort only when every letter of the filter is there, because sorting a part would mislead. Amounts of different currencies stay apart.
-- **Words.** The search then puts the best match first and answers at most 200. The page says that the list holds only those.
+- **Words.** The search then puts the best match first and answers at most 200. The page says that the list and the download hold only those.
 
-**Download list** writes a CSV of everything the filter shows: name, folder, supplier, date, amount, currency and link. A cell that a spreadsheet would run as a formula is written as text. The page makes it, so it holds what this person may see.
+**Download list** writes a CSV of everything the filter shows: name, folder, sender, date, amount, currency and link. It reads every page first; if one fails, no file is written. The amount is a plain number with a point, so a credit note stays a number. Text that a person typed or named, and that a spreadsheet would run as a formula, is written as text. The page makes the file, so it holds what this person may see. Hub saves only files that Stube has, by their ID, so there the page says to open Files in a browser instead.
 
 ### D6. Suggestions are rules, on the server, and never saved alone
 

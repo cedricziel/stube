@@ -2,10 +2,13 @@
  * The place Paperwork (household-paperwork D5): the search names the files, and `nodes/stat` says
  * what they hold now. So a file that left paperwork leaves the list before the search knows it.
  */
-import type { ApiAccess } from "@stube/sdk";
+import { type ApiAccess, type ModuleContext, ProblemError } from "@stube/sdk";
 import { createApiClient } from "@stube/sdk/client";
 import type { components, paths } from "@stube/sdk/openapi";
-import { type Paperwork, justNoted } from "./paperwork.ts";
+import { type FileNode, type Space, getPath } from "./api.ts";
+import { canonicalLink } from "./link.ts";
+import { type Paperwork, decimal, justNoted } from "./paperwork.ts";
+import { locationOf } from "./search.ts";
 
 export interface Filter {
   /** Four digits, or empty for all years. */
@@ -19,6 +22,7 @@ export const BEST = 200;
 const PAGE = 100;
 /** A chosen year is read up to here before it shows, so that it can be sorted. */
 const YEAR = 500;
+const FOLDERS_AT_ONCE = 4;
 
 const PATH = "/paperwork";
 
@@ -99,6 +103,12 @@ export class PaperworkPages {
     while (this.more && this.rows.length === before) await this.#page();
   }
 
+  async all(): Promise<readonly PaperworkFile[]> {
+    await this.first();
+    while (this.more) await this.#page();
+    return this.rows;
+  }
+
   async #page(): Promise<void> {
     const { year, words } = this.filter;
     const query = {
@@ -166,4 +176,56 @@ export function sorted(rows: readonly PaperworkFile[], order: Order, collator: I
       return collator.compare(a.paperwork.currency ?? "", b.paperwork.currency ?? "") || sign * (x - y);
     return sign * collator.compare(String(x), String(y));
   });
+}
+
+/** The name of the folder of each of `rows`, by its ID; empty when it cannot be seen any more. */
+async function foldersOf(
+  api: ApiAccess,
+  rows: readonly PaperworkFile[],
+  spaces: readonly Space[],
+  signal: AbortSignal,
+): Promise<Map<string, string>> {
+  const one = new Map(rows.map(({ id, parent }) => [parent ?? id, id]));
+  const left = [...one];
+  const names = new Map<string, string>();
+  const work = async (): Promise<void> => {
+    for (let next = left.pop(); next; next = left.pop()) {
+      const [folder, file] = next;
+      const above = await getPath(api, file, signal).catch((error: unknown) => {
+        if (error instanceof ProblemError && error.status === 404) return null;
+        throw error;
+      });
+      names.set(folder, above ? locationOf(above, spaces) : "");
+    }
+  };
+  await Promise.all(Array.from({ length: FOLDERS_AT_ONCE }, work));
+  return names;
+}
+
+/** What people typed or named, so that no spreadsheet runs it as a formula. */
+const asText = (text: string): string => (/^\s*[=+\-@\uFF0B\uFF0D\uFF1D\uFF20]|^[\t\r\n]/.test(text) ? `'${text}` : text);
+const quoted = (cell: string): string => `"${cell.replaceAll('"', '""')}"`;
+
+/** The table of `rows` as CSV, with the byte order mark that spreadsheets need for umlauts. */
+export async function tableOf(
+  ctx: Pick<ModuleContext, "api" | "basePath">,
+  rows: readonly PaperworkFile[],
+  spaces: readonly Space[],
+  signal: AbortSignal,
+): Promise<string> {
+  const folders = await foldersOf(ctx.api, rows, spaces, signal);
+  const lines = rows.map((row) => {
+    const { supplier, document_date: date, amount_minor: amount, currency } = row.paperwork;
+    return [
+      asText(row.name),
+      asText(folders.get(row.parent ?? row.id) ?? ""),
+      asText(supplier ?? ""),
+      date ?? "",
+      amount == null || !currency ? "" : decimal(amount, currency),
+      amount == null ? "" : (currency ?? ""),
+      canonicalLink(ctx.api, ctx.basePath, row as Pick<FileNode, "id" | "kind">),
+    ];
+  });
+  const head = ["Name", "Folder", "Sender", "Date", "Amount", "Currency", "Link"];
+  return `\uFEFF${[head, ...lines].map((cells) => `${cells.map(quoted).join(",")}\r\n`).join("")}`;
 }
