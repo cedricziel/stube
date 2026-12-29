@@ -1,5 +1,5 @@
 //! A whole contact: reading it over REST and MCP.
-use crate::{Books, Card, Place, api::missing, books};
+use crate::{Books, Card, Place, api::missing, books, search};
 use axum::{
     Json,
     extract::{FromRequestParts, Path, Query, State},
@@ -112,12 +112,20 @@ async fn read(
     name: &str,
 ) -> Result<ContactCard, Problem> {
     let mut books = Books::open(ctx, p, false).await?;
-    let place = books.asked(book)?;
-    let (revision, source) = books.get(place, name).await?.ok_or_else(missing)?;
+    let asked = book.map(|book| books.named(book)).transpose()?;
+    let (place, name) = if search::is_id(name) {
+        let found = books.by_id(name).await?;
+        found
+            .filter(|(place, _)| asked.is_none_or(|asked| asked == *place))
+            .ok_or_else(missing)?
+    } else {
+        (books.asked(book)?, name.to_owned())
+    };
+    let (revision, source) = books.get(place, &name).await?.ok_or_else(missing)?;
     books.commit().await?;
     let card = Card::parse(&source).ok_or_else(|| Problem::core(CoreProblem::Internal))?;
     Ok(ContactCard {
-        href: name.to_owned(),
+        href: name,
         book: place.global(),
         revision,
         contact: card.fields(),
@@ -183,6 +191,7 @@ fn operation() -> Operation {
     );
     OperationBuilder::new()
         .operation_id(Some("getContact"))
+        .description(Some("Reads a contact by its href in a book, or by its global ID from a search, which needs no book. The answer names the href and the book, which every change of the contact asks for"))
         .tag("contacts")
         .parameter(name())
         .parameter(books::parameter())
@@ -202,7 +211,7 @@ pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "Read a whole contact: its name, phones, emails and addresses with labels, birthday, company, job title, notes, what else a phone saved, and whether there is a photo.",
     )
     .input_schema(json!({"type":"object","additionalProperties":false,"required":["card"],"properties":{
-        "card":{"type":"string","description":"The contact's href from contacts_list_cards"},
+        "card":{"type":"string","description":"The contact's href from contacts_list_cards, or its global ID from core_search, which needs no book"},
         "book":books::argument()}}))
     .output_schema(card_schema())
     .output_trust(OutputTrust::UserControlled)

@@ -5,6 +5,16 @@
 "use strict";
 
 (() => {
+  // A translated page gives the script its texts; the others are in English.
+  const texts = {
+    notAdded: "No passkey was added.",
+    refused: "That passkey could not be added.",
+    unavailable: "A passkey cannot be added right now.",
+    signInUnavailable: "Passkey sign-in is unavailable.",
+    notUsed: "No passkey was used.",
+    notSignedIn: "That passkey did not sign you in.",
+    ...document.currentScript.dataset,
+  };
   const b64urlToBytes = (value) => {
     const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
     const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
@@ -48,7 +58,7 @@
     const start = await postJson("/login/passkey/start", {});
     if (!start.ok || !start.body.options || !start.body.options.publicKey) {
       if (mediation !== "conditional") {
-        showError(start.body.message || "Passkey sign-in is not available right now.");
+        showError(start.body.message || texts.signInUnavailable);
       }
       return;
     }
@@ -69,7 +79,7 @@
         signal: controller.signal,
       });
     } catch {
-      if (mediation !== "conditional") showError("No passkey was used.");
+      if (mediation !== "conditional") showError(texts.notUsed);
       return;
     } finally {
       if (renew) clearTimeout(renew);
@@ -98,7 +108,7 @@
     if (finish.ok) {
       window.location.assign(finish.body.redirect || "/");
     } else {
-      showError(finish.body.message || "That passkey did not sign you in.");
+      showError(finish.body.message || texts.notSignedIn);
     }
   };
 
@@ -113,7 +123,7 @@
     try {
       created = await navigator.credentials.create({ publicKey });
     } catch {
-      showError("No passkey was added.");
+      showError(texts.notAdded);
       return null;
     }
     return {
@@ -137,7 +147,7 @@
       return;
     }
     if (!start.ok || !start.body.options || !start.body.options.publicKey) {
-      showError(start.body.message || "A passkey cannot be added right now.");
+      showError(start.body.message || texts.unavailable);
       return;
     }
     const credential = await createPasskey(start.body.options.publicKey);
@@ -151,7 +161,7 @@
     if (finish.ok || finish.body.redirect) {
       window.location.assign(finish.body.redirect || "/account/security");
     } else {
-      showError(finish.body.message || "That passkey could not be added.");
+      showError(finish.body.message || texts.refused);
     }
   };
 
@@ -165,7 +175,7 @@
       display_name: displayName.value,
     });
     if (!start.ok || !start.body.options || !start.body.options.publicKey) {
-      showError(start.body.message || "A passkey cannot be added right now.");
+      showError(start.body.message || texts.unavailable);
       return;
     }
     const credential = await createPasskey(start.body.options.publicKey);
@@ -177,7 +187,7 @@
     if (finish.ok) {
       window.location.assign(finish.body.redirect || "/");
     } else {
-      showError(finish.body.message || "That passkey could not be added.");
+      showError(finish.body.message || texts.refused);
     }
   };
 

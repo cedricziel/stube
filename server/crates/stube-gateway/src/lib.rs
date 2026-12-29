@@ -13,6 +13,7 @@ mod errors;
 mod household;
 mod idempotency;
 mod limits;
+mod link_form;
 mod lookup;
 mod migrations;
 mod openapi;

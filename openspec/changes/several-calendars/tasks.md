@@ -21,36 +21,38 @@ else finds.
 
 - [x] 1.1 Start with `default_calendars_ignore_added_ones` and `existing_events_keep_calendar_and_etag`. Add the migration, the view, and hand the view to `Collections`.
 - [x] 1.2 Start with `query_without_the_calendar_shows_too_little`. Add the type `calendar/added` without share roles, its resolver, `added.rs`, name, colour and number of events in the list, and take `Store` from two places to any number.
-- [ ] 1.3 Start with `create_calendar_parity`, `retried_creation_makes_one_calendar`, `guest_adds_no_calendar`, `twenty_first_calendar_is_refused` and `misleading_names_are_refused`. Add `POST` and `PATCH /calendars`, their tools.
-- [ ] 1.4 Start with `import_move_and_export_reach_an_added_calendar` and `added_calendar_leaves_no_name_in_audit_events_or_logs`.
+- [x] 1.3 Start with `owner_finds_no_added_calendar` and the same for an admin and a member, which try every route, tool, CalDAV address and error text, and `create_calendar_parity`, `retried_creation_makes_one_calendar`, `guest_adds_no_calendar`, `twenty_first_calendar_is_refused` and `misleading_names_are_refused`. Add `POST` and `PATCH /calendars`, their tools.
+- [x] 1.4 Start with `import_move_and_export_reach_an_added_calendar` and `added_calendar_leaves_no_name_in_audit_events_or_logs`.
 
 ## 2. See calendars by name and colour
 
-About 490 lines. A person adds a calendar on web and in Hub and tells its events apart.
+Four pull requests, about 850 lines without generated token files: the colours (30 and
+the token files), every calendar in the screens (370), adding one (490) and Hub with the
+guide (130). A person adds a calendar on web and in Hub and tells its events apart.
 
-- [ ] 2.1 Start with the contrast pairs in `make tokens-check`. Add the eight colours to `design/tokens`.
-- [ ] 2.2 Start with "adds a calendar that only you see", "renames it and changes its colour" and "says which field is wrong". Add **New calendar** and the menu of a calendar.
-- [ ] 2.3 Start with "offers every calendar in the form, the import and the move" and "names the calendar of each event without colour". Replace `kind` by the calendar in all screens, and keep the lock for Private.
-- [ ] 2.4 Start with `saves_an_added_calendar` in `object_saver_test.dart`. Let Hub save the new object type. Update the guide with a picture from synthetic data, and with what the audit shows.
+- [x] 2.1 Start with the contrast pairs in `make tokens-check`. Add the eight colours to `design/tokens`.
+- [x] 2.2 Start with "adds a calendar that only you see", "renames it and changes its colour" and "says which field is wrong". Add **New calendar** and the menu of a calendar.
+- [x] 2.3 Start with "offers every calendar in the form, the import and the move" and "names the calendar of each event without colour". Replace `kind` by the calendar in all screens, and keep the lock for Private.
+- [x] 2.4 Start with `saves_an_added_calendar` in `object_saver_test.dart`. Let Hub save the new object type. Update the guide with a picture from synthetic data, and with what the audit shows.
 
 ## 3. Delete, restore and leave
 
-About 480 lines. A person can undo a deletion, and what only they saw is kept and removed
+About 1,900 lines in three pull requests, about half of them tests. A person can undo a deletion, and what only they saw is kept and removed
 like Private.
 
-- [ ] 3.1 Start with `deleted_calendar_is_unknown_everywhere`, `restored_calendar_keeps_ids_and_etags`, `only_the_owner_deletes_or_restores`, `delete_calendar_parity`, `retried_deletion_answers_once` and `standing_approval_cannot_delete_a_calendar`. Add `DELETE`, `restore`, `deleted=true` and the tools.
-- [ ] 3.2 Start with `calendar_is_gone_after_30_days`, `returning_owner_finds_added_calendars`, `deleted_account_leaves_no_added_calendar` and `added_calendars_wait_for_a_guest`. Extend the subscriber and the daily job.
-- [ ] 3.3 Start with `account_export_holds_my_added_calendars`, also for a guest. Nobody else can view an added calendar yet. Group 8 adds the rule for shared ones.
-- [ ] 3.4 Start with the tests of the dialogs for leaving a household, removing a member and deleting an account, each "says that calendars only … can see are deleted", in `web/system` and in Hub. Add the sentences of design decision 7 for calendars that nobody else sees, without a name or a number.
-- [ ] 3.5 Start with "says how many events go and that they can come back" and "restores a calendar". Add the question and **Deleted calendars** to the screens.
+- [x] 3.1 Start with `deleted_calendar_is_unknown_everywhere`, `restored_calendar_keeps_ids_and_etags`, `only_the_owner_deletes_or_restores`, `delete_calendar_parity`, `retried_deletion_answers_once` and `standing_approval_cannot_delete_a_calendar`. Add `DELETE`, `restore`, `deleted=true` and the tools.
+- [x] 3.2 Start with `calendar_is_gone_after_30_days`, `returning_owner_finds_added_calendars`, `deleted_account_leaves_no_added_calendar` and `added_calendars_wait_for_a_guest`. Extend the subscriber and the daily job.
+- [x] 3.3 Start with `account_export_holds_my_added_calendars`, also for a guest. Nobody else can view an added calendar yet. Group 8 adds the rule for shared ones.
+- [x] 3.4 Start with the tests of the dialogs for leaving a household, removing a member and deleting an account, each "says that calendars only … can see are deleted", in `web/system` and in Hub. Add the sentences of design decision 7 for calendars that nobody else sees, without a name or a number.
+- [x] 3.5 Start with "says how many events go and that they can come back" and "restores a calendar". Add the question and **Deleted calendars** to the screens.
 
 ## 4. Added calendars on the phone
 
-About 380 lines. "Club" is on the phone with its name and colour.
+About 810 lines in two pull requests, half of them tests. "Club" is on the phone with its name and colour.
 
-- [ ] 4.1 Start with `phone_finds_added_calendars_with_name_and_colour`, `default_addresses_and_etags_are_unchanged` and `foreign_deleted_and_unknown_addresses_answer_alike`. Add the addresses, `calendar-color` and `current-user-privilege-set`.
-- [ ] 4.2 Start with `phone_colour_becomes_the_nearest_own_colour`, `phone_cannot_rename_a_calendar` and `mkcalendar_is_refused`. Add `PROPPATCH` and the table `calendar_display` with the own colour. Group 5 adds hiding.
-- [ ] 4.3 Update the setup steps with what a phone can and cannot change.
+- [x] 4.1 Start with `phone_finds_added_calendars_with_name_and_colour`, `default_addresses_and_etags_are_unchanged` and `foreign_deleted_and_unknown_addresses_answer_alike`. Add the addresses, `calendar-color` and `current-user-privilege-set`.
+- [x] 4.2 Start with `phone_colour_becomes_the_nearest_own_colour`, `phone_cannot_rename_a_calendar` and `mkcalendar_is_refused`. Add `PROPPATCH` and the table `calendar_display` with the own colour. Group 5 adds hiding.
+- [x] 4.3 Update the setup steps with what a phone can and cannot change.
 
 ## 5. Keep what a person hides
 
@@ -58,7 +60,7 @@ About 330 lines. An assistant or the API can hide a calendar for one person. Unb
 list of group 6.
 
 - [ ] 5.1 Start with `display_parity`, `own_choice_is_invisible_to_others`, `hidden_events_do_not_use_up_the_answer` and `display_of_a_foreign_calendar_is_not_found`. Add `PATCH /calendars/{id}/display`, its tool, and `shown` on `GET /occurrences` and its tool.
-- [ ] 5.2 Start with `choices_go_with_the_account`. Extend the daily job.
+- [ ] 5.2 Start with `choices_go_with_the_account`: the row of a hidden calendar goes with the private calendar, as the own colour does.
 
 ## 6. The list at the side
 
@@ -72,7 +74,7 @@ About 460 lines. A person switches calendars on and off, and it stays so.
 
 About 490 lines. A person sees how full a day is.
 
-- [ ] 7.1 Start with the pure tests "puts overlapping events in lanes", "splits an event at midnight", "moves 24 hours and more above the hours", "places both hours of the autumn change" and "leaves the missing hour of spring empty". Add the layout functions.
+- [x] 7.1 Start with the pure tests "puts overlapping events in lanes", "splits an event at midnight", "moves 24 hours and more above the hours", "places both hours of the autumn change" and "leaves the missing hour of spring empty". Add the layout functions.
 - [ ] 7.2 Start with "shows one day with all-day events above", "opens the rest behind +n", "says when events are missing" and "reads as a list in order of time", with an axe check. Build the hour grid with one column, and the choice between Day and Month with `RadioGroup`.
 - [ ] 7.3 Start with "opens with the last view". Keep it in the browser for each household and account. Until group 12, Month is the first view on a wide screen.
 
@@ -82,7 +84,7 @@ About 550 lines, in two pull requests if it grows: 8.4 comes first. A person can
 The screens follow in group 9.
 
 - [ ] 8.1 Start with `chosen_member_sees_and_others_do_not`, `whole_household_without_guests`, `editor_cannot_share_or_rename`, `viewer_cannot_change_an_event`, `private_and_household_cannot_be_shared` and `share_moves_the_epoch`. Add the share roles, `seen_by`, owner and people in the list, and 403 for a write to a "can see" calendar.
-- [ ] 8.2 Start with `ended_share_answers_like_an_unknown_calendar`, over REST, MCP and CalDAV in one test, and `ended_share_refuses_a_stored_answer`.
+- [ ] 8.2 Start with `ended_share_answers_like_an_unknown_calendar`, over REST, MCP and CalDAV in one test, `deleted_calendar_loses_its_shares` and `ended_share_refuses_a_stored_answer`.
 - [ ] 8.3 Start with `calendar_share_parity`, `calendar_share_needs_calendar_write`, `share_question_names_the_person_or_household`, which fails when the number of events, the events marked private or the people who join later are missing or stand after a name, `share_question_without_a_count_says_all_its_events`, `share_question_shows_an_instruction_as_a_name` and `files_share_question_is_unchanged`, byte for byte. Let the four core tools accept an added calendar and the household. Amend the sharing spec of `authorization`.
 - [ ] 8.4 Start with `guest_export_leaves_out_a_shared_calendar`: the owner becomes a guest, an editor adds an event, and the account export holds neither the events nor the name, also when it was asked for before. As a member again the owner gets it. Decide when the job reads.
 

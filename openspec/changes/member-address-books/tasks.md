@@ -64,7 +64,7 @@ About 480 lines. A member can keep a contact that nobody else can find, over RES
 
 - [x] 8.1 Start with `owner_and_admin_find_no_private_contact`, which tries every route, tool, CardDAV address, list, export and error text, `shared_uid_is_free_in_a_private_book`, `audit_is_unchanged_when_a_member_starts_using_contacts` and `existing_cards_stay_shared_with_their_etags`. Add the `books` table, `book_id`, `GET /books` and its tool, and take every query through the collection.
 - [x] 8.2 Start with `create_needs_a_book`. Require `book` on creation, and send it from the form.
-- [x] 8.3 Start with `private_write_leaves_no_event_activity_or_search_document`, `household_export_leaves_private_out_with_a_fixed_note` and `account_export_holds_only_my_private_book`.
+- [x] 8.3 Start with `private_write_leaves_no_event_or_activity_and_one_search_document`, `household_export_leaves_private_out_with_a_fixed_note` and `account_export_holds_only_my_private_book`.
 
 ## 9. Both books on the phone, and safe when someone leaves
 

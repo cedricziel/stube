@@ -174,3 +174,24 @@ async fn a_link_from_before_the_update_still_marks_its_audit_entry() {
     call(&fx, Method::POST, &path).await;
     assert_eq!(used_entries(&fx, alice).await, [true]);
 }
+
+#[tokio::test]
+async fn a_recovery_link_is_german_for_a_german_browser() {
+    let fx = Fixture::new().await;
+    alice(&fx).await;
+    let path = link(&fx).await;
+    let request = request(Method::GET, &path)
+        .header(header::ACCEPT_LANGUAGE, "de")
+        .body(Body::empty())
+        .unwrap();
+    let response = fx.pages().oneshot(request).await.unwrap();
+    let bytes = http_body_util::BodyExt::collect(response.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+    let html = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(
+        html.contains("<h1>Neuen Weg zum Anmelden hinzufügen</h1>"),
+        "{html}"
+    );
+}

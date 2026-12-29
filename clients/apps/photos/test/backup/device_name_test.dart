@@ -90,12 +90,12 @@ void main() {
 
   group('without a usable model the platform is named', () {
     for (final (platform, word) in [
-      (TargetPlatform.android, 'Android device'),
-      (TargetPlatform.iOS, 'iOS device'),
-      (TargetPlatform.macOS, 'This device'),
-      (TargetPlatform.windows, 'This device'),
-      (TargetPlatform.linux, 'This device'),
-      (TargetPlatform.fuchsia, 'This device'),
+      (TargetPlatform.android, 'Android phone'),
+      (TargetPlatform.iOS, 'iPhone'),
+      (TargetPlatform.macOS, 'My phone'),
+      (TargetPlatform.windows, 'My phone'),
+      (TargetPlatform.linux, 'My phone'),
+      (TargetPlatform.fuchsia, 'My phone'),
     ]) {
       test('$platform: $word', () {
         expect(suggestedDeviceName(platform: platform), word);
@@ -113,7 +113,7 @@ void main() {
       test('a model that is $label', () {
         expect(
           suggestedDeviceName(model: model, platform: TargetPlatform.iOS),
-          'iOS device',
+          'iPhone',
         );
       });
     }
@@ -124,7 +124,7 @@ void main() {
           manufacturer: 'Google',
           platform: TargetPlatform.android,
         ),
-        'Android device',
+        'Android phone',
       );
     });
 

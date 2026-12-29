@@ -3,10 +3,15 @@
 use serde::Serialize;
 use serde_json::json;
 use stube_sdk::{
-    CoreProblem, FieldError, HouseholdTx, ModuleCtx, Page, PageRequest, Principal, Problem,
-    TxScope, authz::ObjectRef, db::sqlx, query_fingerprint,
+    CoreProblem, FieldError, ModuleCtx, Page, PageRequest, Principal, Problem, db::sqlx,
+    query_fingerprint,
 };
 use uuid::Uuid;
+
+use crate::{
+    deletions::Kind,
+    store::{Store, failed},
+};
 
 /// A household shopping entry.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -21,55 +26,30 @@ pub struct Item {
     pub revision: i64,
 }
 
-/// A transaction authorized for the shared list.
-#[derive(Debug)]
-pub struct Shopping(HouseholdTx, pub(super) stube_sdk::AccountId);
-
-impl Shopping {
-    /// Checks live access before any read, mutation or replay.
-    ///
-    /// # Errors
-    /// Requires an account with household edit permission and a working database.
-    pub async fn open(ctx: &ModuleCtx, principal: &Principal) -> Result<Self, Problem> {
-        let scope = TxScope::from_principal(principal)?;
-        let household = ObjectRef::new("core/household", scope.household().uuid());
-        let mut tx = ctx.begin(&scope).await?;
-        let caller = principal
-            .account_id()
-            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
-        if !ctx
-            .authz()?
-            .check(&mut tx, principal, "edit", &household)
-            .await?
-        {
-            return Err(Problem::core(CoreProblem::Forbidden));
-        }
-        Ok(Self(tx, caller))
-    }
-
+impl Store {
     /// Adds an unchecked item. The caller commits the reply with the write.
     ///
     /// # Errors
     /// Returns validation for invalid labels or internal on database failure.
-    pub async fn add(&mut self, label: &str) -> Result<Item, Problem> {
-        self.add_to(label, None).await
+    pub async fn add_item(&mut self, label: &str) -> Result<Item, Problem> {
+        self.add_item_to(label, None).await
     }
-    pub(super) async fn add_to(
+    pub(super) async fn add_item_to(
         &mut self,
         label: &str,
         list_id: Option<Uuid>,
     ) -> Result<Item, Problem> {
         let label = valid_label(label)?;
-        let list_id = crate::lists::membership(&mut self.0, list_id, "shopping").await?;
+        let list_id = self.list(list_id, Kind::Item).await?;
         let id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO shopping_items (household_id, id, label,list_id) VALUES ($1, $2, $3,$4)",
         )
-        .bind(self.0.household())
+        .bind(self.tx.household())
         .bind(id)
         .bind(label)
         .bind(list_id)
-        .execute(self.0.conn())
+        .execute(self.tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
         Ok(Item {
@@ -90,18 +70,16 @@ impl Shopping {
         checked: bool,
         revision: i64,
     ) -> Result<Item, Problem> {
-        let (label, current, version): (String, bool, i64) = sqlx::query_as(
-            "SELECT label, checked, revision FROM shopping_items
-             WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
-        )
-        .bind(id)
-        .fetch_optional(self.0.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?
-        .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        let version = self.task(Kind::Item, id).await?;
         if version != revision {
             return Err(Problem::core(CoreProblem::Conflict));
         }
+        let (label, current): (String, bool) =
+            sqlx::query_as("SELECT label, checked FROM shopping_items WHERE id = $1")
+                .bind(id)
+                .fetch_one(self.tx.conn())
+                .await
+                .map_err(failed)?;
         let revision = if current == checked {
             version
         } else {
@@ -111,7 +89,7 @@ impl Shopping {
             )
             .bind(id)
             .bind(checked)
-            .fetch_one(self.0.conn())
+            .fetch_one(self.tx.conn())
             .await
             .map_err(|e| Problem::internal(&e))?
         };
@@ -127,32 +105,23 @@ impl Shopping {
     ///
     /// # Errors
     /// Invalid labels fail validation. A newer revision conflicts.
-    pub(super) async fn rename(
+    pub(super) async fn rename_item(
         &mut self,
         id: Uuid,
         label: &str,
         revision: i64,
     ) -> Result<Item, Problem> {
         let label = valid_label(label)?;
-        let (checked, version): (bool, i64) = sqlx::query_as(
-            "SELECT checked, revision FROM shopping_items
-                 WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
-        )
-        .bind(id)
-        .fetch_optional(self.0.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?
-        .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
-        if version != revision {
+        if self.task(Kind::Item, id).await? != revision {
             return Err(Problem::core(CoreProblem::Conflict));
         }
-        let revision = sqlx::query_scalar(
+        let (checked, revision) = sqlx::query_as(
             "UPDATE shopping_items SET label = $2, revision = core.next_version(revision),
-            updated_at = now() WHERE id = $1 RETURNING revision",
+            updated_at = now() WHERE id = $1 RETURNING checked, revision",
         )
         .bind(id)
         .bind(label)
-        .fetch_one(self.0.conn())
+        .fetch_one(self.tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
         Ok(Item {
@@ -161,12 +130,6 @@ impl Shopping {
             checked,
             revision,
         })
-    }
-
-    /// Returns the transaction for atomic reply storage and commit.
-    #[must_use]
-    pub fn into_transaction(self) -> HouseholdTx {
-        self.0
     }
 }
 
@@ -207,9 +170,10 @@ pub(super) async fn selected(
     selection: &crate::lists::Selection,
 ) -> Result<Page<Item>, Problem> {
     const OP: &str = "tasks_list_shopping";
-    let mut tx = Shopping::open(ctx, principal).await?.into_transaction();
+    let mut store = Store::open(ctx, principal).await?;
     let request = &selection.page;
-    let list_id = crate::lists::membership(&mut tx, selection.list_id, "shopping").await?;
+    let list_id = store.list(selection.list_id, Kind::Item).await?;
+    let mut tx = store.into_transaction();
     let fp = query_fingerprint(selection)?;
     let after = match &request.cursor {
         None => Uuid::nil(),

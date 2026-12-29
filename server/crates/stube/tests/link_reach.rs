@@ -41,6 +41,13 @@ const SHARED: &[&str] = &[
 /// Routes that answer anyone, with or without a token, and so tell a link nothing.
 const PUBLIC: &[&str] = &["GET /.well-known/stube", "POST /api/v1/share-links/redeem"];
 
+/// Downloads a guest's form posts. A token in a header gets the same empty `204` as any
+/// other refusal of theirs.
+const FORM_DOWNLOADS: &[&str] = &[
+    "POST /api/files/v1/files/{id}/link-download",
+    "POST /api/files/v1/folders/{id}/link-download",
+];
+
 /// Routes that let the token through to a handler that then knows nothing for a link.
 const REFUSED_BY_HANDLER: &[&str] = &[
     "GET /api/files/v1/files/{id}/text",
@@ -82,6 +89,7 @@ fn uuid(id: &Value) -> &str {
 
 /// A folder link made by a member, and what lies around the folder.
 struct Link {
+    id: String,
     token: String,
     folder: String,
     file: String,
@@ -130,6 +138,7 @@ fn link(f: &Fixture) -> Link {
         ])
         .collect();
     Link {
+        id: made["id"].as_str().unwrap().to_owned(),
         token: redeemed.body["access_token"].as_str().unwrap().to_owned(),
         folder: uuid(&shared).to_owned(),
         file: uuid(&inside).to_owned(),
@@ -224,7 +233,7 @@ async fn a_view_link_reaches_only_the_classed_routes() {
         }
     }
 
-    let classed: BTreeSet<String> = [SHARED, PUBLIC, REFUSED_BY_HANDLER]
+    let classed: BTreeSet<String> = [SHARED, PUBLIC, REFUSED_BY_HANDLER, FORM_DOWNLOADS]
         .concat()
         .into_iter()
         .map(str::to_owned)
@@ -293,6 +302,57 @@ async fn a_view_link_reaches_only_the_classed_routes() {
         );
         tells_nothing(&link, at, &reply);
     }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_downloads_with_a_form_and_nothing_else_does() {
+    let f = server().await;
+    let link = link(&f);
+    let file = format!("/api/files/v1/files/{}/link-download", link.file);
+    let folder = format!("/api/files/v1/folders/{}/link-download", link.folder);
+    let own = format!("access_token={}", link.token);
+    let member = f.token_for(f.account, "user", "core:read files:read", "/api");
+    let member = format!("access_token={member}");
+
+    let got = f.form(&file, &own, &[]);
+    assert_eq!((got.status, got.text.as_str()), (200, "Sunday"));
+    assert_eq!(got.headers["content-length"], "6");
+    assert!(got.headers["content-disposition"].starts_with("attachment; filename=\"inside.txt\""));
+    assert_eq!(got.headers["cache-control"], "no-store");
+    assert_eq!(got.headers["x-content-type-options"], "nosniff");
+    assert!(got.headers["content-security-policy"].contains("sandbox"));
+    tells_nothing(&link, "the file", &got);
+    // A download that asks to resume gets the whole file again, not a refusal.
+    let again = f.form(&file, &own, &[("Range", "bytes=2-")]);
+    assert_eq!((again.status, again.text.as_str()), (200, "Sunday"));
+    assert!(!again.headers.contains_key("accept-ranges"));
+
+    let zip = f.form(&folder, &own, &[]);
+    assert_eq!(zip.status, 200);
+    assert_eq!(zip.headers["content-type"], "application/zip");
+    assert!(zip.headers["content-disposition"].starts_with("attachment; filename=\"Shared.zip\""));
+    assert!(zip.bytes.windows(10).any(|w| w == b"inside.txt"));
+    assert!(!zip.bytes.windows(6).any(|w| w == b"SECRET"));
+
+    let refused = |at: &str, body: &str| {
+        let reply = f.form(at, body, &[]);
+        assert_eq!((reply.status, reply.text.as_str()), (204, ""), "{at}");
+    };
+    let outside = format!("/api/files/v1/files/{}/link-download", link.outside);
+    refused(&outside, &own);
+    refused(&file, &member);
+    refused(&folder, &member);
+    let ended = f.rest_with_idempotency(
+        &f.token_for(f.account, "user", "core:read core:write", "/api"),
+        "DELETE",
+        &format!("/api/v1/share-links/{}", link.id),
+        None,
+        "end",
+    );
+    assert_eq!(ended.status, 204, "{}", ended.text);
+    refused(&file, &own);
+    refused(&folder, &own);
     f.stop().await;
 }
 

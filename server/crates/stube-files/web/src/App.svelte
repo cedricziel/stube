@@ -71,6 +71,7 @@
     parseSearchRoute,
     searchPath,
   } from "./search.ts";
+  import { type Leaving, type MayLeave, addressOf, followRoutes } from "./leave.ts";
   import { followSpace } from "./live.ts";
   import { MARKER, claim, hold, keepOnly, nameList } from "./clipboard.ts";
   import {
@@ -172,9 +173,17 @@
 
   let route = $state(untrack(() => ctx.route));
   $effect(() =>
-    ctx.onRouteChange((next) => {
-      route = next;
-    }),
+    followRoutes(
+      ctx,
+      () => route,
+      // A draft of this window stays with it; one of a previewed note goes with the preview.
+      () => preview?.mayLeave() ?? true,
+      (next) => {
+        // The address came back to a preview that stays.
+        if (previewing && addressOf(next) === addressOf(route)) return;
+        route = next;
+      },
+    ),
   );
 
   let spaces = $state<readonly Space[]>([]);
@@ -1308,7 +1317,19 @@
     return true;
   }
 
-  function closePreview(): void {
+  let preview = $state.raw<Leaving | null>();
+  let editor = $state.raw<Leaving | null>();
+  /** Whether nothing unsaved goes with this window's page. */
+  export function mayLeave(): MayLeave {
+    const waiting = [editor, preview]
+      .map((held) => held?.mayLeave() ?? true)
+      .filter((may) => may !== true);
+    return waiting.length === 0 || Promise.all(waiting).then((all) => all.every(Boolean));
+  }
+
+  async function closePreview(): Promise<void> {
+    const may = preview?.mayLeave() ?? true;
+    if (may !== true && !(await may)) return;
     previewing = null;
     if (view.kind === "folder") ctx.window.setTitle(labelOf(view.folder));
     void tick().then(() => {
@@ -1334,7 +1355,7 @@
       return;
     }
     event.preventDefault();
-    if (!event.repeat) closePreview();
+    if (!event.repeat) void closePreview();
   }
 
   /** Whether keys go to a text field, which then keeps `/` for itself. */
@@ -2061,7 +2082,7 @@
   {/if}
 </div>
 {#if note && NoteEditor}
-  <NoteEditor {ctx} bind:open={editing} {...note} {uploadSource} discard={() => { note = null; }} />
+  <NoteEditor bind:this={editor} {ctx} bind:open={editing} {...note} {uploadSource} discard={() => { note = null; }} />
 {/if}
 {#if scans}
   <ReadScans {ctx} onclose={() => { scans = false; }} />
@@ -2099,7 +2120,7 @@
       el.focus();
     }}
   >
-    <Viewer {ctx} id={previewing.id} onclose={closePreview} />
+    <Viewer bind:this={preview} {ctx} id={previewing.id} onclose={() => void closePreview()} />
   </section>
 {/if}
 </div>

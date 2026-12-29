@@ -652,3 +652,20 @@ async fn single_household_swapped_after_the_page_is_access_denied() {
     assert_eq!(answer.param("error").as_deref(), Some("access_denied"));
     assert_eq!(codes(&fx).await.len(), 0);
 }
+
+#[tokio::test]
+async fn continue_as_is_german_for_a_german_browser() {
+    let fx = Fixture::new().await;
+    app_client(&fx).await;
+    let (mut browser, _, _) = member(&fx, "member").await;
+    browser.languages = Some("de-DE, en;q=0.5");
+
+    let request = params(APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT, "openid");
+    let page = browser.authorize(&request).await;
+    assert!(page.body.contains("<html lang=\"de\">"), "{}", page.body);
+    assert!(page.body.contains("Weiter als alice"), "{}", page.body);
+    assert!(page.body.contains("</strong> an.</p>"), "{}", page.body);
+    assert!(page.body.contains(">Abbrechen<"), "{}", page.body);
+    let answer = browser.decide(&page, "allow", None).await;
+    assert!(answer.param("code").is_some());
+}

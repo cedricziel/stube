@@ -4,7 +4,7 @@
     Button,
     Checkbox,
     Dialog,
-    RadioGroup,
+    MenuButton,
     Select,
     TextField,
     tooOldToRepeat,
@@ -15,7 +15,6 @@
     audience,
     base,
     FORM,
-    names,
     path,
     read,
     request,
@@ -24,6 +23,7 @@
     type Opened,
     type Outcome,
   } from "./api.ts";
+  import Choose from "./Choose.svelte";
   import Delete from "./Delete.svelte";
   import {
     changesOf,
@@ -88,7 +88,8 @@
   /** So many days that were changed one by one would be lost. */
   let losing = $state(0);
   let deleting = $state(false);
-  let moving = $state(false);
+  /** The calendar that the event would move to. */
+  let moving = $state.raw<Calendar>();
   /** The deletion or move was sent and is not answered yet. */
   let removing = $state(false);
   /** Someone else was faster. What this person had typed, in words. */
@@ -106,12 +107,13 @@
   let leaving = $state.raw<(discard: boolean) => void>();
   /** Where the event is, or where a new one goes. */
   let chosen = $state(untrack(() => first?.calendar ?? places[0]?.id ?? ""));
-  const kind = $derived(places.find(({ id }) => id === chosen)?.kind);
-  /** The calendar that the whole event can move to. */
-  const other = $derived(
+  const place = $derived(places.find(({ id }) => id === chosen));
+  const kind = $derived(place?.kind ?? "shared");
+  /** The calendars that the whole event can move to. */
+  const others = $derived(
     opened?.recurrence === null
-      ? places.find(({ id }) => id !== chosen)
-      : undefined,
+      ? places.filter(({ id }) => id !== chosen)
+      : [],
   );
   let form = $state<HTMLFormElement>();
   let heading = $state<HTMLElement>();
@@ -168,7 +170,7 @@
       ctx.onRouteChange(({ path }) => {
         if (path === FORM) return;
         const asking =
-          deleting || moving || losing > 0 || leaving !== undefined;
+          deleting || moving !== undefined || losing > 0 || leaving !== undefined;
         if (!typed && !sending && !asking) {
           done("closed");
           return;
@@ -178,7 +180,7 @@
         if (asking) {
           // Back closes the question first, as Escape does.
           deleting = false;
-          moving = false;
+          moving = undefined;
           losing = 0;
           leaving?.(false);
         } else
@@ -386,9 +388,9 @@
     result: Outcome,
     denied?: ProblemError,
   ) {
-    const target = other;
+    const target = moving;
     deleting = false;
-    moving = false;
+    moving = undefined;
     if (ctx.signal.aborted || result === "cancelled") return;
     if (result === "done") {
       done(what);
@@ -400,7 +402,7 @@
       if (!denied || !target) return;
       // The event is still there, so the other calendar is not.
       newer = undefined;
-      refused = `You cannot use ${names[target.kind]} any more, so nothing was moved.`;
+      refused = `You cannot use ${target.name} any more, so nothing was moved.`;
       await focusAlert();
     } catch (error) {
       await answer(error);
@@ -613,29 +615,39 @@
     {/if}
     {#if !gone}
       {#if !opened && places.length > 1}
-        <RadioGroup
-          legend="Calendar"
-          options={places.map(({ id, kind }) => ({
-            value: id,
-            label: names[kind],
-            disabled: locked,
-          }))}
+        <Choose
+          label="Calendar"
+          {places}
+          disabled={locked}
           bind:value={chosen}
         />
       {/if}
       <p class="audience">
-        {#if opened}<b>{names[kind ?? "shared"]}.</b>{/if}
-        {audience[kind ?? "shared"]}
+        {#if opened}<b>{place?.name}.</b>{/if}
+        {audience[kind]}
       </p>
-      {#if other}
+      {#if others[0]}
+        {@const only = others.length === 1 ? others[0] : undefined}
         <div class="move">
-          <Button
-            size="sm"
-            disabled={locked || typed}
-            onclick={() => (moving = true)}
-          >
-            Move to {names[other.kind]}
-          </Button>
+          {#if only !== undefined || locked || typed}
+            <Button
+              size="sm"
+              disabled={locked || typed}
+              onclick={() => (moving = only)}
+            >
+              Move to {only?.name ?? "…"}
+            </Button>
+          {:else}
+            <MenuButton
+              size="sm"
+              label="Move to …"
+              items={others.map((other) => ({
+                id: other.id,
+                label: other.name,
+                onselect: () => (moving = other),
+              }))}
+            />
+          {/if}
           {#if typed}
             <span class="audience">Save your changes before you move it.</span>
           {/if}
@@ -685,7 +697,7 @@
       : `Lose ${String(losing)} changed days?`}
     description={(losing === 1 ? "This day was" : "These days were") +
       " changed, added or deleted one by one. The new start or repeat replaces that" +
-      (kind === "private" ? "." : ", for everyone in the household.")}
+      (kind !== "shared" ? "." : ", for everyone in the household.")}
   >
     {#snippet actions()}
       <Button onclick={() => (losing = 0)}>Keep editing</Button>
@@ -736,18 +748,19 @@
   <Delete
     {ctx}
     {opened}
-    kind={kind ?? "shared"}
+    kind={kind}
     day={inFull(opened.day)}
     bind:busy={removing}
     done={(result: Outcome, denied?: ProblemError) =>
       confirmed("deleted", result, denied)}
   />
 {/if}
-{#if moving && opened && other}
+{#if moving && opened}
   <Move
     {ctx}
     {opened}
-    to={other}
+    from={place}
+    to={moving}
     bind:busy={removing}
     done={(result: Outcome, denied?: ProblemError) =>
       confirmed("moved", result, denied)}

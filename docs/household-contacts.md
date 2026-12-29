@@ -28,6 +28,20 @@ Contacts are sorted by name. A title such as "Dr." does not count. Search finds 
 any of the phone numbers. A number is found with or without its spaces,
 parentheses and dashes.
 
+Search in the web **Launcher** (**Ctrl+K** or **Command+K**) finds contacts too, also by a
+nickname, a postal address or a word in the notes. It finds a number by all of its digits
+or the first ones. The line under the name says **Private** or **Household**. Choose the
+result to open the contact.
+
+- Everyone in your household except guests finds the shared contacts.
+- Only you find your private ones. Household owners and admins do not find them, and
+  nothing tells them that a contact was left out.
+- An assistant or app that you allow to read your contacts finds what you find.
+- The server keeps a copy of the words for search. Whoever runs the server can reach the
+  stored data, also the copy that search uses.
+
+Contacts from before this version are found after a run in the background.
+
 Choose a contact to see everything a phone saved with it: numbers, emails and
 addresses with their labels, birthday, company, job title and notes, further
 values such as a nickname or a website, and the photo. A photo that the phone saved

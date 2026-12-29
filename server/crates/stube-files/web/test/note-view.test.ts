@@ -15,6 +15,12 @@ import {
   problem,
 } from "./fixtures.ts";
 
+const { fromMarkdown } = vi.hoisted(() => ({ fromMarkdown: vi.fn() }));
+vi.mock("mdast-util-from-markdown", async (original) => {
+  const real = await original<typeof import("mdast-util-from-markdown")>();
+  return { ...real, fromMarkdown: fromMarkdown.mockImplementation(real.fromMarkdown as () => unknown) };
+});
+
 const show = (source: string): HTMLElement => {
   const tree = parseNote(source);
   if (!tree) throw new Error("shown as source");
@@ -158,7 +164,43 @@ describe("A formatted note", () => {
   });
 
   it("a_note_with_very_many_parts_falls_back_to_the_source", () => {
-    expect(parseNote("- a\n".repeat(20_000))).toBeNull();
+    expect(parseNote("- a\n".repeat(7000))).toBeNull();
+  });
+
+  const MOST = 1024 * 1024;
+  it.each([
+    ["emphasis that never ends", "*_".repeat(MOST / 2)],
+    ["quotes in quotes", "> ".repeat(MOST / 2)],
+    ["lists in lists", "- ".repeat(MOST / 2) + "a"],
+    ["a few lists in lists", "- ".repeat(5000) + "a"],
+    ["numbers in numbers", "1. ".repeat(5000) + "a"],
+    ["brackets", "[".repeat(MOST)],
+    ["very many items", "- [ ] a\n".repeat(MOST / 8)],
+  ])("a_hopeless_note_is_not_parsed: %s", (_name, source) => {
+    fromMarkdown.mockClear();
+    expect(parseNote(source)).toBeNull();
+    expect(fromMarkdown).not.toHaveBeenCalled();
+  });
+
+  it("a_long_line_of_dashes_is_still_a_line", () => {
+    expect(all(show(`Trip\n\n${"-".repeat(200)}\n\n${"* ".repeat(60)}`), "hr")).toHaveLength(2);
+  });
+
+  it("a_long_note_is_drawn_in_slices", async () => {
+    const rows = "| a |\n| - |\n" + "| b |\n".repeat(450);
+    const el = show("- [ ] Tent\n".repeat(500) + "\n" + rows);
+    const most = { li: 0, tr: 0 };
+    new MutationObserver((changes) => {
+      // One call for each task: what the page draws without a pause.
+      const added = changes.flatMap(({ addedNodes }) => [...addedNodes]);
+      for (const tag of ["li", "tr"] as const)
+        most[tag] = Math.max(most[tag], added.filter(({ nodeName }) => nodeName.toLowerCase() === tag).length);
+    }).observe(el, { childList: true, subtree: true });
+    expect(el.querySelectorAll("li").length).toBe(200);
+    await waitFor(() => {
+      expect([el.querySelectorAll("li").length, el.querySelectorAll("tr").length]).toEqual([500, 451]);
+    });
+    expect(most).toEqual({ li: 200, tr: 200 });
   });
 
   it("properties_at_the_top_are_plain_text", () => {

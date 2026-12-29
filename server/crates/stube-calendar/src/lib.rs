@@ -3,11 +3,13 @@ mod added;
 mod api;
 mod calendars;
 mod dav;
+mod deleted;
 mod edit;
 mod export;
 mod fields;
 mod import;
 mod index;
+mod manage;
 mod occurrences;
 mod save;
 mod target;
@@ -65,6 +67,7 @@ impl Module for Calendar {
         c.add(COLLECTIONS.authz_type());
         c.add(ADDED.authz_type());
         COLLECTIONS.contribute(c, self.0.clone());
+        ADDED.contribute(c, self.0.clone());
         index::contribute(c, self.0.clone());
         for tool in api::tools().map_err(|e| stube_sdk::ModuleError(e.to_string()))? {
             c.add(tool);
@@ -139,6 +142,11 @@ impl Module for Calendar {
                 version: 6,
                 name: "added_calendars",
                 sql: include_str!("../migrations/0006_added_calendars.sql"),
+            },
+            Migration {
+                version: 7,
+                name: "display",
+                sql: include_str!("../migrations/0007_display.sql"),
             },
         ]
     }

@@ -86,7 +86,9 @@ void main() {
     );
     expect(
       find.textContaining(
-        'private calendar and private contacts are deleted after',
+        'Unless they join again, their private calendar, any calendars that '
+        'only they can see and their private contacts are deleted after 30 '
+        'days.',
       ),
       findsOneWidget,
     );
@@ -189,7 +191,8 @@ void main() {
     expect(find.textContaining('signs you out'), findsOneWidget);
     expect(
       find.textContaining(
-        'private calendar and private contacts are deleted after',
+        'Unless you join again, your private calendar, calendars that only '
+        'you can see and your private contacts are deleted after 30 days.',
       ),
       findsOneWidget,
     );

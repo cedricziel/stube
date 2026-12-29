@@ -189,6 +189,11 @@ export class Fake {
     const book = url.searchParams.get("book") ?? shared;
     if (name.endsWith("/move"))
       return this.move(name.slice(0, -"/move".length), book, body);
+    const id = /^stube:contacts:card:(.+)$/.exec(name)?.[1];
+    if (method === "GET" && id && !url.searchParams.has("book")) {
+      const card = this.cards.get(id + ".vcf");
+      return card ? Response.json(card) : problem(404, "Not found");
+    }
     if (method === "GET" && name) {
       const card = this.cards.get(name);
       return card?.book === book ? Response.json(card) : problem(404, "Not found");

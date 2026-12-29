@@ -5552,6 +5552,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
+ "form_urlencoded",
  "futures-util",
  "http",
  "http-body-util",
@@ -5573,6 +5574,7 @@ dependencies = [
  "tower",
  "tower-http 0.7.1",
  "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 
@@ -5932,8 +5934,10 @@ dependencies = [
  "sqlx",
  "stube-authz",
  "stube-db",
+ "stube-identity",
  "stube-jobs",
  "stube-sdk",
+ "stube-testkit",
  "thiserror 2.0.24",
  "time",
  "tokio",

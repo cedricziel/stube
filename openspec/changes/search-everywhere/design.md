@@ -23,9 +23,11 @@ SearchSource::new("calendar/event", documents)
 IndexDocument::new(event_id, …).audience(calendar_id)   // stube:calendar:calendar:<id>
 ```
 
-The audience is the global ID of a collection of the same module. A source that declares an audience refuses a document without one, and a source without an audience refuses a document that has one. The core checks both, so a module cannot forget it. These two are mistakes of a module, and its tests find them. **An audience of a type that the source does not name is no error.** The item is skipped: nothing is indexed, an older document of it is removed, and the write of the person or phone succeeds. The index run goes on with the next item and does not try this one again. When the source later names the type, its raised version indexes the item. So a new type of calendar can be added before search knows it.
+The audience is the global ID of a collection of the same module. A source that declares an audience refuses a document without one, and a source without an audience refuses a document that has one. The core checks both, so a module cannot forget it. These two are mistakes of a module, and its tests find them. **An audience of a type that the source does not name is no error.** The item is skipped: nothing is indexed, an older document of it is removed, and the write of the person or phone succeeds. The write leaves a removal in the queue, up to the revision before its own, so that an index run that read the item earlier cannot bring it back. The index run goes on with the next item and does not try this one again. When the source later names the type, its raised version indexes the item. So a new type of calendar can be added before search knows it.
 
 The shared calendar is an audience like any other: an item that names no calendar in its table is indexed under the ID of the shared one.
+
+A source with an audience must have summaries. The core checks no single item of it, so the summary is the only place where the item is read again with the caller's access. Startup refuses a source without them.
 
 `core.search_documents` and `core.search_pending` get the nullable columns `audience_kind` and `audience_id`, and an index on them.
 
@@ -40,8 +42,11 @@ Alternatives:
 For each query the core asks the engine for the collections of each declared type on which the caller holds `view`. That is one bounded list for each type: a member has two default calendars, at most 20 added ones, and those shared with them. Every statement that reads documents then contains
 
 ```sql
-AND (d.audience_id IS NULL OR (d.audience_kind, d.audience_id) IN (visible collections))
+AND ((d.audience_id IS NULL AND d.kind <> ALL (sources with an audience))
+     OR (d.kind, d.audience_kind, d.audience_id) IN (visible collections))
 ```
+
+A document of a source with an audience that names no collection matches neither part, so nobody finds it.
 
 This covers matches, matches of similar titles, listing without words, matches by meaning, facets and snippets. The condition lives in one function that builds all of them, and a test reads the source and fails for a statement on `core.search_documents` in a query path without it.
 
@@ -68,7 +73,7 @@ The audience is part of the document. When an item is indexed again with another
 
 The order matters, and so do two statements. If the queue is writing the old entry at that moment, the first step waits for it. A single statement would look for the document in the state from before it waited, and would miss the one that was just written. The second statement sees it. An entry with a lower revision than the newest is dropped, so a late one cannot return.
 
-`Search::remove_audience(collection)` does the same for all documents of a collection, and leaves one tombstone for the collection. Later documents that name it are skipped until `Search::restore_audience(collection)`.
+`Search::remove_audience(collection)` does the same for all documents of a collection, and leaves one tombstone for the collection. Later documents that name it are skipped until `Search::restore_audience(collection)`. The module then indexes the items again, at the revision they have. The tombstone of a collection does not expire after `tombstone_days`, because a calendar can come back after 30 days. A lock on the collection makes a save wait for a removal that is not committed yet, and the reverse.
 
 Every removal, by item, by collection, after 30 days or with an account, also deletes what was derived from the document in the same transaction: its vectors for search by meaning and its waiting entries. A vector is tied to its document by a foreign key, so it cannot outlive it. A document that is written again without vectors loses the old ones.
 
@@ -76,7 +81,7 @@ Every removal, by item, by collection, after 30 days or with an account, also de
 
 The core accepts a document only with a higher revision. Events and contacts have a random ETag, which has no order. Each table gets `revision bigint`, set with `core.next_version` on every write, as Files does. This also holds after a restore from a backup, and for an ID that a phone deletes and creates again.
 
-A contact is named by its book and a file name, and search needs a UUID. `m_contacts.cards` gets a nullable `id uuid`. New cards get one when they are written. The index run gives one to older cards. A moved card gets a new one, as it gets a new name today.
+A contact is named by its book and a file name, and search needs a UUID. `m_contacts.cards` gets a nullable `id uuid`. New cards get one when they are written. A change or the index run gives one to older cards. A moved card gets a new one, as it gets a new name today.
 
 The migrations change the schema only. Going back means restoring the backup made before the upgrade with the previous image, as for every migration.
 
@@ -90,7 +95,7 @@ The sources start with version 2, so the core indexes what households already ha
 | Contact | the name | company or first number, then the book: "Dental practice · Household" | the contact |
 | Note | the file name | its folder, as today | the note in Files |
 
-The words of an event are its title, place and note. The words of a contact are name, nickname, company, numbers, mail and postal addresses, and note. A number is also found by its digits, as inside Contacts. A photo in a card is not indexed. Text is cut at the limit that applies to every document.
+The words of an event are its title, place and note. The words of a contact are name, nickname, company, numbers, mail and postal addresses, and note. A number is also found by all of its digits or the first ones, however it is written. Contacts itself also finds digits from the middle. A photo in a card is not indexed. Text is cut at the limit that applies to every document.
 
 The snippet is the matching sentence, as for files. A result of a private calendar or book says **Private** in words, so that a person who shares a screen can tell.
 
@@ -100,7 +105,7 @@ Only the summary of a result reads the calendar's rules for repeating events. It
 
 Contacts already has a path for each contact. Calendar gets `/event/<id>?day=<day>`, which opens the month at that day with the event chosen. The ID and the day are in the address bar and never the title. Both paths read the item with the person's access. If it is gone or was never readable, the page says "This event is not in the calendar any more." in both cases.
 
-The deep link of an event is `/calendar/event/<id>`, and of a contact `/contacts/contact/<id>`. A contact link holds the new ID and not the file name, which can contain a person's name. The route reads the card by it.
+The deep link of an event is `/calendar/event/<id>`, and of a contact `/contacts/contact/<global ID>`. A contact link holds the new ID and not the file name, which can contain a person's name. `GET /cards/{name}` and `contacts_get_card` accept the global ID in the place of the name and look in every book of the caller, so an assistant can read what it found too. The answer names the book and the file name, which each change asks for.
 
 Hub opens both inside its Calendar and Contacts, through the way it opens music results. A result of an app that is turned off in the household does not appear.
 
@@ -151,4 +156,5 @@ Core: `core.search_documents` and `core.search_pending` get two columns. Calenda
 | A new query path forgets the audience | One builder for all statements, a test over the source, and a database test that puts 600 matching private events of one member beside another's single result |
 | The shared calendar's ID is missing for old households | The index run opens the collections first, which makes them for everyone at once, as opening Calendar does |
 | 20,000 events make the first index run long | It is paged and queued as for photos. Search answers from what is there. The time is measured in group 5 |
+| Search by meaning is approximate above 50,000 vectors in one space, and hidden vectors count towards that number | No source with an audience has vectors today. The first one that wants them settles this before it ships |
 | The audit shows who uses Calendar | Indexing opens no collection for one person and writes no audit row. The test that compares the audit before and after stays |

@@ -54,7 +54,13 @@ impl Multistatus {
                 }
                 out.push_str("</D:prop><D:status>");
                 out.push_str(&status_line(propstat.status));
-                out.push_str("</D:status></D:propstat>");
+                out.push_str("</D:status>");
+                if let Some(precondition) = propstat.error {
+                    out.push_str("<D:error><D:");
+                    out.push_str(&xml_tag(precondition));
+                    out.push_str("/></D:error>");
+                }
+                out.push_str("</D:propstat>");
             }
             if let Some(status) = response.status {
                 out.push_str("<D:status>");
@@ -108,6 +114,8 @@ pub struct PropStat {
     pub status: StatusCode,
     /// The properties.
     pub props: Vec<Property>,
+    /// The `DAV:` precondition that failed (RFC 4918, section 16).
+    pub error: Option<&'static str>,
 }
 
 impl PropStat {
@@ -117,13 +125,25 @@ impl PropStat {
         Self {
             status: StatusCode::OK,
             props,
+            error: None,
         }
     }
 
     /// Properties `href` could not return, e.g. `403 Forbidden`.
     #[must_use]
     pub fn failed(status: StatusCode, props: Vec<Property>) -> Self {
-        Self { status, props }
+        Self {
+            status,
+            props,
+            error: None,
+        }
+    }
+
+    /// Names the `DAV:` precondition that failed, e.g. `cannot-modify-protected-property`.
+    #[must_use]
+    pub fn because(mut self, precondition: &'static str) -> Self {
+        self.error = Some(precondition);
+        self
     }
 }
 

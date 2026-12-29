@@ -10,6 +10,7 @@ import 'backup/backup_access.dart';
 import 'backup/existing_device_folders.dart';
 import 'backup/library_source.dart' show LibraryAccess;
 import 'backup/pending_continue.dart';
+import 'device_word.dart';
 import 'photos_backup_album_choice.dart';
 import 'photos_backup_setup_form.dart';
 import 'photos_existing_folder_choice.dart';
@@ -566,7 +567,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
           },
           kept: submission.choice,
           notice:
-              'What this app may read changed while you were setting up, so '
+              'What Stube Photos may read changed while you were setting up, so '
               'please check the settings again.',
         );
       });
@@ -624,7 +625,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
           pinned: wasPinned,
           kept: submission.choice,
           notice:
-              'What this app may read changed while you were setting up, so '
+              'What Stube Photos may read changed while you were setting up, so '
               'please check the settings again.',
         );
       });
@@ -713,7 +714,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
           pinned: true,
           kept: submission.choice,
           notice:
-              'What this app may read changed before your backup started, so '
+              'What Stube Photos may read changed before your backup started, so '
               'please check the settings again.',
         );
       });
@@ -972,10 +973,12 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
         () => _finish(BackupOnboardingOutcome.skipped),
       ),
     ),
-    _Reading() => const StubeLoading(label: 'Checking access to your photos'),
+    _Reading() => const StubeLoading(
+      label: 'Checking access to your photos and videos',
+    ),
     _ReadFailed() => _Choice(
       body: const StubeMessageBlock.error(
-        message: 'Access to your photos could not be checked.',
+        message: 'Access to your photos and videos could not be checked.',
       ),
       primary: ('photos-backup-onboarding-retry', 'Try again', _recheck),
       onSkip: _skip,
@@ -1057,10 +1060,10 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
                 SizedBox(
                   height: Theme.of(context).extension<StubeTokens>()!.space4,
                 ),
-                const StubeMessageBlock.error(
+                StubeMessageBlock.error(
                   message:
                       'The settings could not be opened. Try again, or open '
-                      'them from your phone, then check again.',
+                      'them from your ${deviceWord()}, then check again.',
                 ),
               ],
             ],
@@ -1185,18 +1188,18 @@ class _Explanation extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Text('Back up your photos', style: text.headlineSmall),
+        Text('Back up your photos and videos', style: text.headlineSmall),
         SizedBox(height: tokens.space4),
-        const Text(
-          'Stube reads your photos and videos to back them up to your server. '
-          'Your phone will ask for access first. You can share only some items '
-          'instead, and then only those are backed up. Stube never changes or '
-          'deletes them.',
+        Text(
+          'Stube Photos reads your photos and videos to back them up to Stube. '
+          'Your ${deviceWord()} will ask for access first. You can share only '
+          'some photos and videos instead, and then only those are backed up. '
+          'Stube Photos never changes or deletes them.',
         ),
         if (defaultTargetPlatform == TargetPlatform.android) ...<Widget>[
           SizedBox(height: tokens.space2),
           const Text(
-            'Android may also ask whether Stube may see where photos were '
+            'Android may also ask whether Stube Photos may see where photos were '
             'taken. Please allow it: without it, only your videos are backed '
             'up and your photos wait.',
           ),

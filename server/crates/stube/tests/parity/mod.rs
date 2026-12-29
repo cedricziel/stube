@@ -728,6 +728,10 @@ impl Fixture {
                 .chain([
                     "files_list".to_owned(),
                     "calendar_list_calendars".to_owned(),
+                    "calendar_create_calendar".to_owned(),
+                    "calendar_update_calendar".to_owned(),
+                    "calendar_delete_calendar".to_owned(),
+                    "calendar_restore_calendar".to_owned(),
                     "calendar_create_event".to_owned(),
                     "calendar_update_event".to_owned(),
                     "calendar_list_events".to_owned(),
@@ -772,6 +776,10 @@ impl Fixture {
                     "files_sync_pairings".to_owned(),
                     "files_stop_sync_pairing".to_owned(),
                     "files_restore_version".to_owned(),
+                    "files_list_notebooks".to_owned(),
+                    "files_create_notebook".to_owned(),
+                    "files_remove_notebook".to_owned(),
+                    "files_list_notes".to_owned(),
                     "music_list_tracks".to_owned(),
                     "music_get_track".to_owned(),
                     "music_list_albums".to_owned(),
@@ -907,6 +915,23 @@ impl Fixture {
             headers.push(("Content-Length".to_owned(), length.to_string()));
         }
         request(&self.addr, method, path, &headers, body.as_deref())
+    }
+
+    /// A form post without credentials in a header, as a guest's page submits a download.
+    pub fn form(&self, path: &str, body: &str, extra: &[(&str, &str)]) -> Reply {
+        let mut headers = vec![
+            (
+                "Content-Type".to_owned(),
+                "application/x-www-form-urlencoded".to_owned(),
+            ),
+            ("Content-Length".to_owned(), body.len().to_string()),
+        ];
+        headers.extend(
+            extra
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+        );
+        request(&self.addr, "POST", path, &headers, Some(body))
     }
 
     /// A REST call with caller-supplied headers and an optional raw body.

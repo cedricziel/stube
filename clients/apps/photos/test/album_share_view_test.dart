@@ -349,7 +349,7 @@ void main() {
     expect(asked, [_album]);
     expect(find.textContaining('If a phone'), findsNothing);
     final notice = find.text(
-      'Backup adds new photos from your phone’s album to this album. '
+      'Backup adds new photos and videos from your phone or tablet’s album to this album. '
       'Everyone it is shared with sees them, with the location they carry.',
     );
     expect(notice, findsOneWidget);
@@ -374,7 +374,7 @@ void main() {
     expect(find.textContaining('Backup adds'), findsNothing);
     expect(
       find.text(
-        'If a phone’s backup fills this album, new photos are added and shared '
+        'If a phone or tablet’s backup fills this album, new photos and videos are added and shared '
         'too, with their location.',
       ),
       findsOneWidget,
@@ -385,7 +385,7 @@ void main() {
     await open(tester, sharing: roles);
     expect(
       find.text(
-        'If a phone’s backup fills this album, new photos are added and shared '
+        'If a phone or tablet’s backup fills this album, new photos and videos are added and shared '
         'too, with their location.',
       ),
       findsOneWidget,

@@ -8,6 +8,7 @@ import 'backup/backup_policy.dart';
 import 'backup/backup_registration.dart';
 import 'backup/existing_device_folders.dart';
 import 'backup/pending_continue.dart';
+import 'device_word.dart';
 import 'photos_backup_setup_form.dart' show BackupSetupChoice;
 
 /// What the person re-confirmed on [PhotosPendingContinue]: the pending Continue exactly as it
@@ -361,7 +362,8 @@ List<String> pendingContinueLines(BackupPolicy policy, DateTime? since) =>
         CellularUse.photosAndVideos =>
           'Network: Wi-Fi and mobile data for photos and videos',
       },
-      'Pause on battery saver: ${policy.pauseOnBatterySaver ? 'yes' : 'no'}',
+      '${batterySaverSetting()}: '
+          '${policy.pauseOnBatterySaver ? 'yes' : 'no'}',
       'Only while charging: ${policy.onlyWhileCharging ? 'yes' : 'no'}',
       'Videos: ${policy.includeVideos ? 'included' : 'left out'}',
       if (since == null)

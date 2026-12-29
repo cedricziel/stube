@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
+import '../device_word.dart';
 import 'device_folder_name.dart';
 
 bool _isControl(int c) => c < 0x20 || (c >= 0x7f && c <= 0x9f);
@@ -24,10 +25,11 @@ String suggestedDeviceName({
 }) {
   final named = _fromModel(manufacturer, model);
   if (named != null) return named;
+  final word = deviceWord(platform);
   return switch (platform ?? defaultTargetPlatform) {
-    TargetPlatform.android => 'Android device',
-    TargetPlatform.iOS => 'iOS device',
-    _ => 'This device',
+    TargetPlatform.android => 'Android $word',
+    TargetPlatform.iOS => word,
+    _ => 'My $word',
   };
 }
 

@@ -7,11 +7,13 @@ use std::sync::{Arc, OnceLock};
 
 use serde::Serialize;
 use stube_sdk::{
-    BoxFuture, Contributions, CoreProblem, HouseholdTx, ModuleCtx, Problem, TxScope,
+    BoxFuture, Contributions, CoreProblem, ModuleCtx, Problem, TxScope,
     db::sqlx,
     jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob},
 };
 use uuid::Uuid;
+
+use crate::store::{Store, failed};
 
 const PURGE: &str = "tasks.purge-deleted";
 
@@ -38,36 +40,34 @@ pub(super) enum Kind {
     Chore,
 }
 
-#[expect(clippy::needless_pass_by_value, reason = "passed to map_err")]
-fn failed(error: sqlx::Error) -> Problem {
-    Problem::internal(&error)
+impl Kind {
+    /// What `lists.legacy` calls the original list of this kind.
+    pub(super) const fn original(self) -> &'static str {
+        match self {
+            Self::Item => "shopping",
+            Self::Chore => "chores",
+        }
+    }
 }
 
 /// Deletes one task for the revision the member saw.
 pub(super) async fn delete(
-    tx: &mut HouseholdTx,
+    store: &mut Store,
     kind: Kind,
     id: Uuid,
     revision: i64,
 ) -> Result<Deletion, Problem> {
-    let (read, mark) = match kind {
-        Kind::Item => (
-            "SELECT revision FROM shopping_items WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
+    let mark = match kind {
+        Kind::Item => {
             "UPDATE shopping_items SET deleted_at=now(), deletion_id=$2,
-             revision=core.next_version(revision), updated_at=now() WHERE id=$1",
-        ),
-        Kind::Chore => (
-            "SELECT revision FROM chores WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
+             revision=core.next_version(revision), updated_at=now() WHERE id=$1"
+        }
+        Kind::Chore => {
             "UPDATE chores SET deleted_at=now(), deletion_id=$2,
-             revision=core.next_version(revision), updated_at=now() WHERE id=$1",
-        ),
+             revision=core.next_version(revision), updated_at=now() WHERE id=$1"
+        }
     };
-    let current: i64 = sqlx::query_scalar(read)
-        .bind(id)
-        .fetch_optional(tx.conn())
-        .await
-        .map_err(failed)?
-        .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    let current = store.task(kind, id).await?;
     if current != revision {
         return Err(Problem::core(CoreProblem::Conflict));
     }
@@ -75,7 +75,7 @@ pub(super) async fn delete(
     sqlx::query(mark)
         .bind(id)
         .bind(deletion_id)
-        .execute(tx.conn())
+        .execute(store.tx.conn())
         .await
         .map_err(failed)?;
     Ok(Deletion {
@@ -86,10 +86,10 @@ pub(super) async fn delete(
 
 /// Deletes every completed item of one list, `None` being the original Shopping list.
 pub(super) async fn clear_completed(
-    tx: &mut HouseholdTx,
+    store: &mut Store,
     list_id: Option<Uuid>,
 ) -> Result<Deletion, Problem> {
-    let list_id = crate::lists::membership(tx, list_id, "shopping").await?;
+    let list_id = store.list(list_id, Kind::Item).await?;
     let deletion_id = Uuid::now_v7();
     let count = sqlx::query(
         "UPDATE shopping_items SET deleted_at=now(), deletion_id=$1,
@@ -98,7 +98,7 @@ pub(super) async fn clear_completed(
     )
     .bind(deletion_id)
     .bind(list_id)
-    .execute(tx.conn())
+    .execute(store.tx.conn())
     .await
     .map_err(failed)?
     .rows_affected();
@@ -106,20 +106,9 @@ pub(super) async fn clear_completed(
 }
 
 /// Brings back what one deletion removed, for 30 days.
-pub(super) async fn restore(tx: &mut HouseholdTx, deletion_id: Uuid) -> Result<Restored, Problem> {
-    let known: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM shopping_items WHERE deletion_id=$1
-             AND (deleted_at IS NULL OR deleted_at > now() - interval '30 days'))
-         OR EXISTS (SELECT 1 FROM chores WHERE deletion_id=$1
-             AND (deleted_at IS NULL OR deleted_at > now() - interval '30 days'))",
-    )
-    .bind(deletion_id)
-    .fetch_one(tx.conn())
-    .await
-    .map_err(failed)?;
-    if !known {
-        return Err(Problem::core(CoreProblem::NotFound));
-    }
+pub(super) async fn restore(store: &mut Store, deletion_id: Uuid) -> Result<Restored, Problem> {
+    store.deletion(deletion_id).await?;
+    let tx = &mut store.tx;
     crate::lists::revive(tx, deletion_id).await?;
     let mut restored = 0;
     for sql in [
@@ -180,10 +169,10 @@ async fn purge(ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Problem> {
          WHERE deleted_at <= now() - interval '30 days' LIMIT $1)",
         "DELETE FROM chores WHERE id IN (SELECT id FROM chores
          WHERE deleted_at <= now() - interval '30 days' LIMIT $1)",
-        "DELETE FROM lists WHERE id IN (SELECT id FROM lists
+        "DELETE FROM lists WHERE id IN (SELECT id FROM household_lists AS old
          WHERE deleted_at <= now() - interval '30 days'
-         AND NOT EXISTS (SELECT 1 FROM shopping_items WHERE list_id=lists.id)
-         AND NOT EXISTS (SELECT 1 FROM chores WHERE list_id=lists.id) LIMIT $1)",
+         AND NOT EXISTS (SELECT 1 FROM shopping_items WHERE list_id=old.id)
+         AND NOT EXISTS (SELECT 1 FROM chores WHERE list_id=old.id) LIMIT $1)",
     ] {
         loop {
             let mut tx = ctx.begin(scope).await?;
