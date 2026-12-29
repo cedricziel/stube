@@ -5,16 +5,22 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use stube_sandbox::{Failure, Limits, Request};
-use stube_sdk::BoxFuture;
+use stube_sdk::{BoxFuture, ThumbnailSize};
 
 /// The preview's file name in the output directory.
 pub(crate) const OUTPUT: &str = "thumb.webp";
-/// The most bytes a preview may have.
-pub(crate) const OUTPUT_LIMIT: u64 = 1 << 20;
+/// The most bytes a preview of `size` may have.
+pub(crate) const fn output_limit(size: ThumbnailSize) -> u64 {
+    match size {
+        ThumbnailSize::Small => 1 << 20,
+        _ => 4 << 20,
+    }
+}
 
 /// The file name of a PDF's first page in the output directory.
 pub(crate) const PAGE: &str = "page.png";
-/// The longest side of that page in pixels, twice the preview's.
+/// The longest side of that page in pixels, twice the small preview's. The large one is
+/// no larger: a PDF is read in a viewer of its own.
 pub(crate) const PAGE_SIDE: u32 = 1024;
 /// The most bytes that page may have: a square of that side that does not compress.
 pub(crate) const PAGE_LIMIT: u64 = 4 << 20;
@@ -56,12 +62,13 @@ impl Default for DecoderSettings {
     }
 }
 
-/// Writes the preview of `input` to [`OUTPUT`] in `output_dir`.
+/// Writes the preview of `input` in `size` to [`OUTPUT`] in `output_dir`.
 pub(crate) trait Decode: Send + Sync {
     fn preview<'a>(
         &'a self,
         input: &'a Path,
         output_dir: &'a Path,
+        size: ThumbnailSize,
         cancelled: BoxFuture<'static, ()>,
     ) -> BoxFuture<'a, Result<(), Failure>>;
 
@@ -95,6 +102,7 @@ impl Decode for Vips {
         &'a self,
         input: &'a Path,
         output_dir: &'a Path,
+        size: ThumbnailSize,
         cancelled: BoxFuture<'static, ()>,
     ) -> BoxFuture<'a, Result<(), Failure>> {
         Box::pin(async move {
@@ -107,13 +115,14 @@ impl Decode for Vips {
             };
             // Auto-orientation is `thumbnail`'s own. `strip` asks for no metadata, which
             // older libvips ignores for WebP: the job drops it before storing.
+            let pixels = size.pixels().to_string();
             let output = format!("{}[Q=75,strip]", output_dir.join(OUTPUT).display());
             stube_sandbox::run(
                 &runner,
                 Limits {
                     timeout: settings.decode_timeout,
                     memory_bytes: settings.decode_memory,
-                    output_bytes: OUTPUT_LIMIT,
+                    output_bytes: output_limit(size),
                     allow_weak_sandbox: settings.allow_weak_sandbox,
                 },
                 cancelled,
@@ -126,9 +135,9 @@ impl Decode for Vips {
                         "thumbnail".into(),
                         input.display().to_string(),
                         output,
-                        "512".into(),
+                        pixels.clone(),
                         "--height".into(),
-                        "512".into(),
+                        pixels,
                         "--size".into(),
                         "down".into(),
                         // Parallel HEIC tile decoding can exhaust the address space.
@@ -258,12 +267,45 @@ mod tests {
             let page = page_dir.join(PAGE);
             assert!(std::fs::metadata(&page)?.len() <= PAGE_LIMIT);
             decoder
-                .preview(&page, &output, Box::pin(std::future::pending()))
+                .preview(
+                    &page,
+                    &output,
+                    ThumbnailSize::Small,
+                    Box::pin(std::future::pending()),
+                )
                 .await
                 .map_err(|failure| format!("{failure:?}"))?;
             let written = std::fs::read(output.join(OUTPUT))?;
             // The first page is 595 by 842 points, the second one lies on its side.
             assert_eq!(stube_image_size::size(&written), Some((362, 512)));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Linux with Landlock, vips and the sandbox launcher; run with --ignored"]
+    async fn real_large_previews_are_sharper_than_small_ones()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // Thin stripes, 3000 by 2000 pixels.
+        const SHARP: &[u8] = include_bytes!("../testdata/sharp.png");
+        for (asked, size) in [
+            (ThumbnailSize::Small, (512, 341)),
+            (ThumbnailSize::Large, (2048, 1365)),
+        ] {
+            let work = tempfile::tempdir()?;
+            let input = work.path().canonicalize()?.join("input");
+            let output = work.path().canonicalize()?.join("out");
+            std::fs::write(&input, SHARP)?;
+            std::fs::create_dir(&output)?;
+
+            Vips(DecoderSettings::default())
+                .preview(&input, &output, asked, Box::pin(std::future::pending()))
+                .await
+                .map_err(|failure| format!("{failure:?}"))?;
+
+            let written = std::fs::read(output.join(OUTPUT))?;
+            assert!(written.len() as u64 <= output_limit(asked));
+            assert_eq!(stube_image_size::size(&written), Some(size));
         }
         Ok(())
     }
@@ -279,7 +321,9 @@ mod tests {
     #[ignore = "needs Linux with Landlock, vips and the sandbox launcher; run with --ignored"]
     async fn real_previews_are_upright_and_say_nothing_about_the_picture()
     -> Result<(), Box<dyn std::error::Error>> {
-        for (format, source, size) in SOURCES {
+        for ((format, source, size), asked) in SOURCES.into_iter().flat_map(|source| {
+            [ThumbnailSize::Small, ThumbnailSize::Large].map(|asked| (source, asked))
+        }) {
             let work = tempfile::tempdir()?;
             let input = work.path().canonicalize()?.join("input");
             let output = work.path().canonicalize()?.join("out");
@@ -287,7 +331,7 @@ mod tests {
             std::fs::create_dir(&output)?;
 
             Vips(DecoderSettings::default())
-                .preview(&input, &output, Box::pin(std::future::pending()))
+                .preview(&input, &output, asked, Box::pin(std::future::pending()))
                 .await
                 .map_err(|failure| format!("{format}: {failure:?}"))?;
 

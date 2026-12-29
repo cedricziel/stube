@@ -4,7 +4,7 @@
 
 ### Requirement: One preview per file and content
 
-The core SHALL keep at most one preview per household, file, content and size, WebP, at most 512 pixels on the longer side, for JPEG, PNG, WebP, GIF (first frame), AVIF and HEIC/HEIF and of the first page of a PDF, with the orientation applied and all metadata removed, including place and camera.
+The core SHALL keep at most one preview per household, file, content and size, WebP, at most 512 pixels on the longer side or, when a module asks for the large one, 2048, for JPEG, PNG, WebP, GIF (first frame), AVIF and HEIC/HEIF and of the first page of a PDF, with the orientation applied and all metadata removed, including place and camera.
 
 #### Scenario: Two identical files
 
@@ -20,6 +20,11 @@ The core SHALL keep at most one preview per household, file, content and size, W
 
 - **WHEN** a second household holds the same bytes and nobody there looked at it
 - **THEN** that household has no preview and learns nothing about the first one
+
+#### Scenario: The large preview
+
+- **WHEN** a member opens a picture whose small preview exists
+- **THEN** the large one is made for itself, and both leave when the file's content does
 
 #### Scenario: A letter as a PDF
 
@@ -51,7 +56,7 @@ The service SHALL answer a module only for content an object of that module refe
 
 ### Requirement: Made when first looked at
 
-A preview SHALL be made only after a person looks at a picture, or be offered by a module. Requested previews SHALL run on their own queue, one at a time by default, behind no import or other background work, and at most one job SHALL exist per file and content.
+A preview SHALL be made only after a person looks at a picture, or be offered by a module. Requested previews SHALL run on their own queue, one at a time by default, behind no import or other background work, and at most one job SHALL exist per file, content and size.
 
 #### Scenario: A folder during a large import
 

@@ -16,7 +16,9 @@ use stube_sdk::authz::{
 use stube_sdk::principal::Scopes;
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::scratch::{ScratchError, ScratchFile, ScratchUsage};
-use stube_sdk::{AccountId, HouseholdId, Jti, Principal, PrincipalKind, Thumbnail, Thumbnails};
+use stube_sdk::{
+    AccountId, HouseholdId, Jti, Principal, PrincipalKind, Thumbnail, ThumbnailSize, Thumbnails,
+};
 use stube_testkit::fakes::TempScratch;
 
 use stube_sdk::{BlobError, ContentGrant};
@@ -33,6 +35,14 @@ VP8 \x06\0\0\0small!EXIF\x06\0\0\0where!";
 const PREVIEW: &[u8] = b"RIFF\x24\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0\x01\0\0\0\0\0\
 VP8 \x06\0\0\0small!";
 
+/// `image` one pixel wider, as the fake decoder writes a large preview.
+fn wider(image: &[u8]) -> Vec<u8> {
+    let mut image = image.to_vec();
+    // The low byte of the width less one, after three headers and the flags.
+    image[24] += 1;
+    image
+}
+
 #[derive(Default)]
 struct Writes(AtomicUsize, AtomicBool);
 
@@ -45,6 +55,7 @@ impl Decode for Writes {
         &'a self,
         input: &'a Path,
         output_dir: &'a Path,
+        size: ThumbnailSize,
         _: BoxFuture<'static, ()>,
     ) -> BoxFuture<'a, Result<(), Failure>> {
         self.0.fetch_add(1, Ordering::SeqCst);
@@ -58,7 +69,17 @@ impl Decode for Writes {
             if timed_out {
                 return Err(Failure::Retry("decoder-timeout"));
             }
-            tokio::fs::write(output_dir.join(OUTPUT), WRITTEN)
+            let written = if source.ends_with(b"too wide") {
+                let mut image = WRITTEN.to_vec();
+                // One pixel more than was asked for: the header holds the width less one.
+                image[24..26].copy_from_slice(&size.pixels().to_le_bytes());
+                image
+            } else if size == ThumbnailSize::Large && !source.ends_with(b"tiny") {
+                wider(WRITTEN)
+            } else {
+                WRITTEN.to_vec()
+            };
+            tokio::fs::write(output_dir.join(OUTPUT), written)
                 .await
                 .map_err(|_| Failure::Retry("write"))
         })
@@ -973,4 +994,111 @@ async fn an_offer_leaves_a_failed_row_as_it_is() {
 
     assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
     assert_eq!(f.count(PREVIEWS).await, 0);
+}
+
+impl Fixture {
+    async fn ask_large(&self, (file, hash): &(GlobalId, BlobHash)) -> Thumbnail {
+        ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
+            .request_sized(&self.scope(), file, hash, "image/gif", ThumbnailSize::Large)
+            .await
+            .unwrap()
+    }
+
+    /// Makes the one preview that waits.
+    async fn render_waiting(&self) {
+        let id = self
+            .value("SELECT id FROM core.thumbnails WHERE state = 'pending'")
+            .await;
+        self.renderer
+            .render(&self.scope(), id, Box::pin(std::future::pending()), false)
+            .await
+            .unwrap();
+    }
+}
+
+fn picture(thumbnail: Thumbnail) -> (u32, bytes::Bytes) {
+    let Thumbnail::Ready { width, data, .. } = thumbnail else {
+        panic!("not ready: {thumbnail:?}");
+    };
+    (width, data)
+}
+
+#[tokio::test]
+async fn a_large_preview_is_separate_from_the_small_one() {
+    let f = Fixture::new().await;
+    let file = f.previewed(PICTURE).await;
+
+    // The small one says nothing about the large one, and each is made once.
+    assert_eq!(f.ask_large(&file).await, Thumbnail::Pending);
+    assert_eq!(f.ask_large(&file).await, Thumbnail::Pending);
+    assert_eq!(f.count("SELECT count(*) FROM core.jobs").await, 2);
+    f.render_waiting().await;
+
+    assert_eq!(picture(f.ask_large(&file).await).0, 3);
+    assert_eq!(picture(f.ask(&file).await).0, 2);
+    assert_eq!(f.count(ROWS).await, 2);
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_large_preview_has_no_metadata() {
+    let f = Fixture::new().await;
+    let file = f.file(PICTURE).await;
+    f.ask_large(&file).await;
+
+    f.render_waiting().await;
+
+    let (width, data) = picture(f.ask_large(&file).await);
+    assert_eq!((width, &data[..]), (3, &wider(PREVIEW)[..]));
+}
+
+#[tokio::test]
+async fn new_content_removes_both_sizes() {
+    // A picture smaller than either size has the same bytes in both.
+    for (source, images) in [(PICTURE, 2), ("GIF89a\x04\x00\x03\x00 tiny", 1)] {
+        let f = Fixture::new().await;
+        let file = f.previewed(source).await;
+        f.ask_large(&file).await;
+        f.render_waiting().await;
+        assert_eq!((f.count(ROWS).await, f.count(PREVIEWS).await), (2, 2));
+        f.write(&file.0, "GIF89a\x04\x00\x03\x00 another").await;
+
+        f.release(&file.0, Some(&file.1)).await;
+
+        assert_eq!((f.count(ROWS).await, f.count(PREVIEWS).await), (0, 0));
+        assert_eq!(f.count(DROPPED).await, images, "{source}");
+    }
+}
+
+#[tokio::test]
+async fn a_preview_larger_than_asked_is_not_kept() {
+    for size in [ThumbnailSize::Small, ThumbnailSize::Large] {
+        let f = Fixture::new().await;
+        let file = f.file("GIF89a\x04\x00\x03\x00 too wide").await;
+        match size {
+            ThumbnailSize::Small => f.ask(&file).await,
+            _ => f.ask_large(&file).await,
+        };
+        let id = f.row().await;
+
+        let made = f
+            .renderer
+            .render(&f.scope(), id, Box::pin(std::future::pending()), false)
+            .await;
+
+        assert_eq!(made, Err("decode-failed"), "{size:?}");
+        assert_eq!(f.count(PREVIEWS).await, 0);
+    }
+}
+
+#[tokio::test]
+async fn a_size_of_a_later_version_is_not_made() {
+    let f = Fixture::new().await;
+    f.ask(&f.file(PICTURE).await).await;
+    f.set("UPDATE core.thumbnails SET size = 4096").await;
+
+    f.render().await;
+
+    assert_eq!(f.count(ROWS).await, 0);
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0);
 }

@@ -11,13 +11,13 @@ use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome};
 use stube_sdk::scratch::Scratch;
 use stube_sdk::{
     BlobError, BlobHash, Blobs, BoxFuture, ByteRange, ByteStream, CORE_ID, Contributions, GlobalId,
-    ModuleError, TxScope,
+    ModuleError, ThumbnailSize, TxScope,
 };
 use tokio::io::AsyncWriteExt as _;
 use uuid::Uuid;
 
 use crate::decode::{
-    Decode, DecoderSettings, OUTPUT, OUTPUT_LIMIT, PAGE, PAGE_LIMIT, PAGE_SIDE, Vips,
+    Decode, DecoderSettings, OUTPUT, PAGE, PAGE_LIMIT, PAGE_SIDE, Vips, output_limit,
 };
 
 /// The job kind that makes one preview.
@@ -155,6 +155,7 @@ struct Source {
     owner_id: Uuid,
     #[sqlx(rename = "source_hash")]
     content: Vec<u8>,
+    size: i16,
     unasked: bool,
 }
 
@@ -179,13 +180,13 @@ impl Renderer {
         if !self.has_room() {
             return self.remove(scope, id).await;
         }
-        let Some((owner, hash)) = self.wanted(scope, id).await? else {
+        let Some((owner, hash, size)) = self.wanted(scope, id).await? else {
             return Ok(());
         };
         let work = id.simple().to_string();
         // A server killed while decoding leaves its files behind.
         self.clear(&work).await;
-        let made = self.make(scope, &work, &hash, cancelled).await;
+        let made = self.make(scope, &work, &hash, size, cancelled).await;
         self.clear(&work).await;
         let kept = match made {
             Ok(Some(preview)) => self.keep(scope, id, &owner, &hash, preview).await,
@@ -226,13 +227,18 @@ impl Renderer {
         tx.commit().await.map_err(|_| "database")
     }
 
-    /// The file and content of row `id`, when it still waits for a preview. A row nobody
-    /// asked for lately, or whose file dropped the content, is removed.
-    async fn wanted(&self, scope: &TxScope, id: Uuid) -> Step<Option<(GlobalId, BlobHash)>> {
+    /// The file, content and size of row `id`, when it still waits for a preview. A row
+    /// nobody asked for lately, whose file dropped the content, or of a size this version
+    /// does not make, is removed.
+    async fn wanted(
+        &self,
+        scope: &TxScope,
+        id: Uuid,
+    ) -> Step<Option<(GlobalId, BlobHash, ThumbnailSize)>> {
         let mut tx = self.store.begin(scope).await.map_err(|_| "database")?;
         // A screen that still shows the picture asks again every few seconds.
         let row: Option<Source> = sqlx::query_as(
-            "SELECT owner_module, owner_type, owner_id, source_hash, \
+            "SELECT owner_module, owner_type, owner_id, source_hash, size, \
                     asked_at < now() - interval '15 seconds' AS unasked \
              FROM core.thumbnails \
              WHERE household_id = $1 AND id = $2 AND state = 'pending'",
@@ -248,6 +254,9 @@ impl Renderer {
         let owner = GlobalId::from_parts(&row.owner_module, &row.owner_type, row.owner_id)
             .map_err(|_| "database")?;
         let hash = BlobHash::from_bytes(row.content.try_into().map_err(|_| "database")?);
+        let size = [ThumbnailSize::Small, ThumbnailSize::Large]
+            .into_iter()
+            .find(|size| i32::from(size.pixels()) == i32::from(row.size));
         let wanted = !row.unasked
             && self
                 .store
@@ -255,11 +264,11 @@ impl Renderer {
                 .await
                 .map_err(|_| "database")?;
         tx.commit().await.map_err(|_| "database")?;
-        if !wanted {
+        let Some(size) = size.filter(|_| wanted) else {
             self.remove(scope, id).await?;
             return Ok(None);
-        }
-        Ok(Some((owner, hash)))
+        };
+        Ok(Some((owner, hash, size)))
     }
 
     /// The preview's bytes and size, or `None` when a picture is over the pixel limit,
@@ -270,6 +279,7 @@ impl Renderer {
         scope: &TxScope,
         work: &str,
         hash: &BlobHash,
+        asked: ThumbnailSize,
         cancelled: BoxFuture<'static, ()>,
     ) -> Step<Option<(Vec<u8>, u32, u32)>> {
         let read = self
@@ -312,19 +322,21 @@ impl Renderer {
         let directory =
             stube_sandbox::output::OutputDirectory::open(&output).map_err(|_| "scratch")?;
         self.decode
-            .preview(&input, &output, Box::pin(cancelled))
+            .preview(&input, &output, asked, Box::pin(cancelled))
             .await
             .map_err(|failure| {
                 tracing::warn!(?failure, "making a preview failed");
                 "decode-failed"
             })?;
         let bytes = directory
-            .read_regular_file(OUTPUT, OUTPUT_LIMIT)
+            .read_regular_file(OUTPUT, output_limit(asked))
             .await
             .map_err(|_| "decode-failed")?;
         // Whatever the installed libvips keeps of the picture's metadata, none is stored.
         let bytes = stube_image_size::webp::without_metadata(&bytes).ok_or("decode-failed")?;
-        let (width, height) = stube_image_size::size(&bytes).ok_or("decode-failed")?;
+        let (width, height) = stube_image_size::size(&bytes)
+            .filter(|(width, height)| *width.max(height) <= u32::from(asked.pixels()))
+            .ok_or("decode-failed")?;
         Ok(Some((bytes, width, height)))
     }
 

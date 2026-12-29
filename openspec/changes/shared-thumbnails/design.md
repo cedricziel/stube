@@ -4,7 +4,7 @@
 
 The service lives in a core crate and owns a table, a job and a blob per preview. A helper crate would give each module its own copy of the table, the queue and the cleanup, which is what task 11.2 forbids.
 
-`core.thumbnails` (forced row-level security, `household_id`): `id`, `source_owner` (the Files file), `source_hash`, `size`, `requested_by` (account), `state` (`pending`, `ready`, `failed`), `thumb_hash`, `width`, `height`, `recipe`, `failure`, `retry_at`, `job_id`, `asked_at`, `created_at`, unique on `(household_id, source_owner, source_hash, size)`. The preview blob is referenced by the owner `stube:core:thumbnail:<id>` with no account, so no person's storage pays for it. It counts in the household's stored bytes as Photos' previews do today. There is one size, 512 pixels on the longer side, which is Photos' `thumb`.
+`core.thumbnails` (forced row-level security, `household_id`): `id`, `source_owner` (the Files file), `source_hash`, `size`, `requested_by` (account), `state` (`pending`, `ready`, `failed`), `thumb_hash`, `width`, `height`, `recipe`, `failure`, `retry_at`, `job_id`, `asked_at`, `created_at`, unique on `(household_id, source_owner, source_hash, size)`. The preview blob is referenced by the owner `stube:core:thumbnail:<id>` with no account, so no person's storage pays for it. It counts in the household's stored bytes as Photos' previews do today. The small size has 512 pixels on the longer side, which is Photos' `thumb`; the large one has 2048 (files-open-known-types D5).
 
 A preview belongs to a file, not to bytes. With one row per content, a member could upload a picture and see from an instant `ready` that somebody already has it in a private home. Keying by space or owner is not enough, because a member who may edit one shared folder in another person's home could test the rest of that home. So the state, the failure and the timing of a preview depend only on its file and on what people who can see that file did. Two identical files are decoded separately. Their previews are the same bytes, which the blob store keeps once; nothing may skip decoding because that blob or another file's row exists.
 
@@ -12,12 +12,12 @@ The service emits and consumes no events.
 
 ## D2. SDK surface
 
-The `thumbnails` capability has two calls, both plain records, so it maps to a WIT interface as `request` and `offer` functions.
+The `thumbnails` capability has three calls, all plain records, so it maps to a WIT interface as `request`, `request-sized` and `offer` functions.
 
 - `request(owner, hash, media type)` answers `ready` with the preview, `pending`, or `unavailable`. `owner` is an object of the calling module that references `hash`; anything else is `not found`, as with `Blobs::read`. The module checks the caller's `view` on the object first.
 - `offer(grant, preview bytes)` records a preview the module already made for one file of another module. The grant is what the host hands out with a content read: it names the household, the reading module, the file and the content, and only the host can make one. An offer reaches only that file, never replaces a preview that exists, and never fails the job that makes it.
 
-Additive: module contract 1.20 (`request`) and 1.21 (`offer`).
+Additive: module contract 1.20 (`request`), 1.21 (`offer`) and 1.30 (`request-sized`, which takes the size; `request` answers the small preview).
 
 ## D3. Made only when looked at
 

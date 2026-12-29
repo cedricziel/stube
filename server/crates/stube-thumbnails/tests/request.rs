@@ -14,7 +14,8 @@ use stube_sdk::authz::{
 };
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{
-    BlobError, BlobHash, Blobs, CORE_ID, GlobalId, HouseholdId, Thumbnail, Thumbnails,
+    BlobError, BlobHash, Blobs, CORE_ID, GlobalId, HouseholdId, Thumbnail, ThumbnailSize,
+    Thumbnails,
 };
 use stube_thumbnails::ModuleThumbnails;
 use uuid::Uuid;
@@ -245,6 +246,46 @@ async fn another_household_has_no_preview() {
 
     assert!(matches!(asked, Err(BlobError::NotFound)));
     assert_eq!(f.rows().await, 0);
+}
+
+#[tokio::test]
+async fn another_household_has_no_large_preview() {
+    let f = Fixture::new().await;
+    let (mine, unrelated) = (file(), file());
+    let hash = f.keep("files", &mine, "a picture").await;
+    let photo = GlobalId::from_parts("photos", "asset", Uuid::now_v7()).unwrap();
+    let other = Households::new(f.db.db().clone())
+        .create("Elsewhere")
+        .await
+        .unwrap()
+        .id;
+    let ask = async |household, owner| {
+        f.thumbnails()
+            .request_sized(
+                &TxScope::for_job(household, "files.test"),
+                owner,
+                &hash,
+                "image/jpeg",
+                ThumbnailSize::Large,
+            )
+            .await
+    };
+
+    // Once before the picture was asked for in its own household, and once after.
+    for rows in [0, 1] {
+        let elsewhere = ask(other, &mine).await;
+        assert!(matches!(elsewhere, Err(BlobError::NotFound)));
+        assert!(matches!(
+            ask(f.home, &unrelated).await,
+            Err(BlobError::NotFound)
+        ));
+        assert!(matches!(
+            ask(f.home, &photo).await,
+            Err(BlobError::ForeignOwner)
+        ));
+        assert_eq!(f.rows().await, rows);
+        assert_eq!(ask(f.home, &mine).await.unwrap(), Thumbnail::Pending);
+    }
 }
 
 #[tokio::test]
