@@ -449,7 +449,7 @@
     padding: 0;
     font: var(--type-meta);
     letter-spacing: var(--type-meta-tracking);
-    color: var(--text-muted);
+    color: var(--ink-muted);
   }
   .row {
     display: flex;
@@ -473,7 +473,7 @@
   .count,
   .empty {
     margin: 0;
-    color: var(--text-muted);
+    color: var(--ink-muted);
     font: var(--type-meta);
     letter-spacing: var(--type-meta-tracking);
   }
