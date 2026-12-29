@@ -19,6 +19,7 @@ export const ICON_NAMES = [
   "error",
   "favourite",
   "file",
+  "file-pdf",
   "file-text",
   "files",
   "folder",

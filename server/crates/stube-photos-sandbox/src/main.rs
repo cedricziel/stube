@@ -447,13 +447,14 @@ fn open_regular_at(
 
 /// The kinds of work the launcher confines a decoder for.
 #[cfg(target_os = "linux")]
-const STAGES: [&str; 7] = [
+const STAGES: [&str; 8] = [
     "video-probe",
     "video-poster",
     "thumbnail",
     "preview",
     "pdf-text",
     "page-image",
+    "first-page",
     "page-text",
 ];
 
@@ -820,6 +821,7 @@ mod tests {
             "preview",
             "pdf-text",
             "page-image",
+            "first-page",
             "page-text",
         ] {
             assert!(super::validate_request(&request(stage)).is_ok(), "{stage}");

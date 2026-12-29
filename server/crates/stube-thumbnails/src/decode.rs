@@ -1,4 +1,5 @@
-//! Making a preview with `vips` inside the decoder sandbox (design D5).
+//! Making a preview with `vips` inside the decoder sandbox (design D5). The first page of a
+//! PDF is drawn by `pdftoppm` before, in a sandbox of its own (files-open-known-types D6).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -11,12 +12,24 @@ pub(crate) const OUTPUT: &str = "thumb.webp";
 /// The most bytes a preview may have.
 pub(crate) const OUTPUT_LIMIT: u64 = 1 << 20;
 
+/// The file name of a PDF's first page in the output directory.
+pub(crate) const PAGE: &str = "page.png";
+/// The longest side of that page in pixels, twice the preview's.
+pub(crate) const PAGE_SIDE: u32 = 1024;
+/// The most bytes that page may have: a square of that side that does not compress.
+pub(crate) const PAGE_LIMIT: u64 = 4 << 20;
+/// The time and memory drawing the page may take, as for reading a scan.
+const PAGE_TIME: Duration = Duration::from_secs(20);
+const PAGE_MEMORY: u64 = 512 << 20;
+
 /// The decoder's paths and limits, as the program that wires the server together reads
 /// them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecoderSettings {
     /// `vips`; `None` looks it up on `PATH`.
     pub vips_path: Option<PathBuf>,
+    /// `pdftoppm` (poppler); `None` looks it up on `PATH`.
+    pub pdftoppm_path: Option<PathBuf>,
     /// The sandbox launcher; `None` looks for it as every module does.
     pub sandbox_runner_path: Option<PathBuf>,
     /// The longest one decode may run.
@@ -33,6 +46,7 @@ impl Default for DecoderSettings {
     fn default() -> Self {
         Self {
             vips_path: None,
+            pdftoppm_path: None,
             sandbox_runner_path: None,
             decode_timeout: Duration::from_secs(120),
             decode_memory: 1 << 30,
@@ -50,23 +64,30 @@ pub(crate) trait Decode: Send + Sync {
         output_dir: &'a Path,
         cancelled: BoxFuture<'static, ()>,
     ) -> BoxFuture<'a, Result<(), Failure>>;
+
+    /// Draws the first page of the PDF `input` to [`PAGE`] in `output_dir`.
+    fn first_page<'a>(
+        &'a self,
+        input: &'a Path,
+        output_dir: &'a Path,
+        cancelled: BoxFuture<'static, ()>,
+    ) -> BoxFuture<'a, Result<(), Failure>>;
 }
 
 /// The real decoder.
 #[derive(Debug)]
 pub(crate) struct Vips(pub(crate) DecoderSettings);
 
-impl Vips {
-    fn executable(&self) -> Option<PathBuf> {
-        let path = self.0.vips_path.clone().or_else(|| {
-            std::env::split_paths(&std::env::var_os("PATH")?)
-                .map(|directory| directory.join("vips"))
-                .find(|path| stube_sandbox::executable_file(path))
-        })?;
-        path.canonicalize()
-            .ok()
-            .filter(|path| stube_sandbox::executable_file(path))
-    }
+/// The program at `configured`, or the one called `name` on `PATH`.
+fn executable(configured: Option<&PathBuf>, name: &str) -> Option<PathBuf> {
+    let path = configured.cloned().or_else(|| {
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .map(|directory| directory.join(name))
+            .find(|path| stube_sandbox::executable_file(path))
+    })?;
+    path.canonicalize()
+        .ok()
+        .filter(|path| stube_sandbox::executable_file(path))
 }
 
 impl Decode for Vips {
@@ -79,7 +100,7 @@ impl Decode for Vips {
         Box::pin(async move {
             let settings = &self.0;
             let (Some(vips), Some(runner)) = (
-                self.executable(),
+                executable(settings.vips_path.as_ref(), "vips"),
                 stube_sandbox::resolve_runner(settings.sandbox_runner_path.as_deref()),
             ) else {
                 return Err(Failure::Retry("decoder-unavailable"));
@@ -122,6 +143,64 @@ impl Decode for Vips {
             .map(|_| ())
         })
     }
+
+    fn first_page<'a>(
+        &'a self,
+        input: &'a Path,
+        output_dir: &'a Path,
+        cancelled: BoxFuture<'static, ()>,
+    ) -> BoxFuture<'a, Result<(), Failure>> {
+        Box::pin(async move {
+            let settings = &self.0;
+            let (Some(pdftoppm), Some(runner)) = (
+                executable(settings.pdftoppm_path.as_ref(), "pdftoppm"),
+                stube_sandbox::resolve_runner(settings.sandbox_runner_path.as_deref()),
+            ) else {
+                return Err(Failure::Retry("decoder-unavailable"));
+            };
+            let side = PAGE_SIDE.to_string();
+            // PNG, because `vips` refuses `pdftoppm`'s own format for untrusted files.
+            let mut arguments = [
+                "-q",
+                "-png",
+                "-scale-to",
+                &side,
+                "-f",
+                "1",
+                "-l",
+                "1",
+                "-singlefile",
+            ]
+            .map(str::to_owned)
+            .to_vec();
+            arguments.push(input.display().to_string());
+            // `pdftoppm` adds the extension.
+            arguments.push(output_dir.join("page").display().to_string());
+            stube_sandbox::run(
+                &runner,
+                Limits {
+                    timeout: PAGE_TIME,
+                    memory_bytes: PAGE_MEMORY,
+                    output_bytes: PAGE_LIMIT,
+                    allow_weak_sandbox: settings.allow_weak_sandbox,
+                },
+                cancelled,
+                Request {
+                    executable: &pdftoppm,
+                    stage: "first-page",
+                    input,
+                    output_dir,
+                    arguments,
+                    thumbhash_image: None,
+                    thumbhash_output: None,
+                    // Its messages can quote the document.
+                    quiet: true,
+                },
+            )
+            .await
+            .map(|_| ())
+        })
+    }
 }
 
 #[cfg(test)]
@@ -151,6 +230,42 @@ mod tests {
         [&b"SECRETCAM"[..], &little, &big]
             .iter()
             .any(|sign| bytes.windows(sign.len()).any(|window| window == *sign))
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Linux with Landlock, vips, pdftoppm and the sandbox launcher; run with --ignored"]
+    async fn real_first_pages_become_previews() -> Result<(), Box<dyn std::error::Error>> {
+        const LETTER: &[u8] = include_bytes!("../testdata/letter.pdf");
+        for (source, drawn) in [(LETTER, true), (&b"%PDF-1.7\nnot a document"[..], false)] {
+            let work = tempfile::tempdir()?;
+            let root = work.path().canonicalize()?;
+            let (input, page_dir, output) =
+                (root.join("input"), root.join("drawn"), root.join("out"));
+            std::fs::write(&input, source)?;
+            std::fs::create_dir(&page_dir)?;
+            std::fs::create_dir(&output)?;
+            let decoder = Vips(DecoderSettings::default());
+
+            let made = decoder
+                .first_page(&input, &page_dir, Box::pin(std::future::pending()))
+                .await;
+
+            if !drawn {
+                assert!(matches!(made, Err(Failure::Exited(_))), "{made:?}");
+                continue;
+            }
+            made.map_err(|failure| format!("{failure:?}"))?;
+            let page = page_dir.join(PAGE);
+            assert!(std::fs::metadata(&page)?.len() <= PAGE_LIMIT);
+            decoder
+                .preview(&page, &output, Box::pin(std::future::pending()))
+                .await
+                .map_err(|failure| format!("{failure:?}"))?;
+            let written = std::fs::read(output.join(OUTPUT))?;
+            // The first page is 595 by 842 points, the second one lies on its side.
+            assert_eq!(stube_image_size::size(&written), Some((362, 512)));
+        }
+        Ok(())
     }
 
     #[test]

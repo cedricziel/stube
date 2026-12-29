@@ -64,8 +64,8 @@ Requires: files-open-known-types group 6
 
 A member finds the right scan without opening each one.
 
-- [ ] 8.1 The PDF recipe in the thumbnail service; prove with `the_first_page_is_the_preview`, `a_broken_pdf_keeps_its_icon` and `a_member_without_view_queues_nothing`.
-- [ ] 8.2 Ask for them in the web list; prove with `web/test/previews.test.ts` `a_pdf_row_asks_for_its_first_page`. Update the guide picture and amend `shared-thumbnails`.
+- [x] 8.1 The PDF recipe in the thumbnail service; prove with `the_first_page_is_the_preview`, `a_broken_pdf_keeps_its_icon` and `a_member_without_view_queues_nothing`.
+- [x] 8.2 Ask for them in the web list; prove with `web/test/previews.test.ts` `a_pdf_row_asks_for_its_first_page`. Update the guide picture and amend `shared-thumbnails`.
 
 ## 9. Pictures of videos in lists (scope `core`)
 
