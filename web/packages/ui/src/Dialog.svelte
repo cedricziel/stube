@@ -207,6 +207,10 @@
     grid-template-rows: minmax(0, 1fr);
     grid-template-columns: minmax(0, 1fr);
     min-block-size: calc(var(--space-16) * 2);
+    /* Content that needs more scrolls here, not under the buttons. The padding is room for a focus ring. */
+    overflow-y: auto;
+    margin: calc(-1 * var(--space-1));
+    padding: var(--space-1);
   }
   /* Along the bottom edge, square where it meets the edge and at most 44rem wide. */
   .dialog.bottom {

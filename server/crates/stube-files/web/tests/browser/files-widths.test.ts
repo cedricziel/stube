@@ -263,3 +263,44 @@ describe("A new note from the keyboard", () => {
     }
   });
 });
+
+// An iPhone whose pages are shown at 150 %, for somebody who needs larger text.
+describe("A new note in large text", () => {
+  it.each([
+    ["upright", 268, 476],
+    ["sideways", 500, 225],
+  ])("nothing_covers_the_buttons_or_the_text %s", async (_, width, height) => {
+    const el = await open(width, height);
+    await userEvent.click(button(el, "Add") as HTMLElement);
+    await userEvent.click(page.getByRole("menuitem", { name: "New note" }));
+    await waitFor(() => {
+      expect(document.activeElement?.tagName).toBe("INPUT");
+    });
+    await userEvent.keyboard("Shopping{Enter}");
+    await waitFor(() => {
+      expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Text of/);
+    });
+    const dialog = document.activeElement?.closest("dialog");
+    if (!dialog) throw new Error("no editor");
+    await Promise.all(dialog.getAnimations().map((a) => a.finished));
+    await userEvent.keyboard("Milk");
+    const at = (part: Element | null): Element[] => {
+      if (!part) return [];
+      const { left, top, width, height } = part.getBoundingClientRect();
+      return document.elementsFromPoint(left + width / 2, top + height / 2);
+    };
+    expect(at(dialog.querySelector(".cm-line"))[0]?.closest(".cm-editor")).toBeTruthy();
+    const said = [...dialog.querySelectorAll("p, label")];
+    const buttons = [...dialog.querySelectorAll("button")];
+    expect(said.length).toBeGreaterThan(1);
+    for (const one of buttons) {
+      one.scrollIntoView({ block: "nearest" });
+      expect(at(one)[0]?.closest("button")).toBe(one);
+      expect(at(one).filter((under) => said.includes(under))).toEqual([]);
+    }
+    for (const one of said) {
+      one.scrollIntoView({ block: "nearest" });
+      expect(one.contains(at(one)[0] ?? null)).toBe(true);
+    }
+  });
+});
