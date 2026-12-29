@@ -343,12 +343,16 @@ pub fn failure(problem: &Problem) -> CallToolResult {
     result
 }
 
+/// The type `stube-search` answers with when the worker that reads the query is away.
+const SEMANTIC_UNAVAILABLE: &str = "urn:stube:problem:search:semantic-unavailable";
+
 /// Whether the client can act on a problem, so the call ends as a tool error that carries
-/// it (design D7). `not-ready` and `insufficient-storage` are server statuses, but they say
-/// to try again and to make room.
+/// it (design D7). Three have server statuses, but say what to do: `not-ready` to try again,
+/// `insufficient-storage` to make room, and `search:semantic-unavailable` to search by words.
 pub(crate) fn is_tool_problem(problem: &Problem) -> bool {
     let known = [CoreProblem::NotReady, CoreProblem::InsufficientStorage];
     !problem.status().is_server_error()
+        || problem.type_uri() == SEMANTIC_UNAVAILABLE
         || known
             .iter()
             .any(|known| problem.type_uri() == known.type_uri())
@@ -752,12 +756,23 @@ mod tests {
     #[tokio::test]
     async fn a_busy_or_full_server_is_a_tool_error_and_a_fault_is_not() {
         let settled = |problem| settle(async { Err(PipelineError::Problem(problem)) });
+        let unavailable = |name| {
+            let status = http::StatusCode::SERVICE_UNAVAILABLE;
+            Problem::module("search", name, status, "Unavailable")
+        };
 
         for (problem, name) in [
-            (CoreProblem::NotReady, "not-ready"),
-            (CoreProblem::InsufficientStorage, "insufficient-storage"),
+            (Problem::core(CoreProblem::NotReady), "not-ready"),
+            (
+                Problem::core(CoreProblem::InsufficientStorage),
+                "insufficient-storage",
+            ),
+            (
+                unavailable("semantic-unavailable"),
+                "search:semantic-unavailable",
+            ),
         ] {
-            let (result, verdict) = settled(Problem::core(problem)).await;
+            let (result, verdict) = settled(problem).await;
             let Ok(CallToolResponse::Complete(result)) = result else {
                 panic!("not a tool result: {result:?}");
             };
@@ -767,15 +782,17 @@ mod tests {
             assert_eq!(verdict.unwrap().outcome, crate::audit::Outcome::ToolError);
         }
 
-        let (result, verdict) = settled(Problem::core(CoreProblem::Internal)).await;
-        assert_eq!(
-            result.unwrap_err().code,
-            rmcp::model::ErrorCode::INTERNAL_ERROR
-        );
-        assert_eq!(
-            verdict.unwrap().outcome,
-            crate::audit::Outcome::InternalError
-        );
+        for problem in [Problem::core(CoreProblem::Internal), unavailable("other")] {
+            let (result, verdict) = settled(problem).await;
+            assert_eq!(
+                result.unwrap_err().code,
+                rmcp::model::ErrorCode::INTERNAL_ERROR
+            );
+            assert_eq!(
+                verdict.unwrap().outcome,
+                crate::audit::Outcome::InternalError
+            );
+        }
     }
 
     #[tokio::test]

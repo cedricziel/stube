@@ -115,6 +115,10 @@ pub struct SearchResponse {
     pub facets: Vec<SearchFacet>,
     /// Whether facet counts cover the complete visible match set.
     pub facets_exact: bool,
+    /// Whether the search also compared what photos show with the words. `false` for a search
+    /// by words only, also when the photo worker did not answer.
+    #[schema(required = false)]
+    pub semantic: bool,
 }
 
 /// The body of search settings routes.
@@ -339,6 +343,7 @@ async fn render_response(
             })
             .collect(),
         facets_exact: page.facets_exact,
+        semantic: page.semantic,
     })
 }
 

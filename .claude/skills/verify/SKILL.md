@@ -172,6 +172,9 @@ assert doc["paths"]["/api/tasks/v1/lists"]["post"]["operationId"] == "createTask
 assert doc["paths"]["/api/tasks/v1/lists/{id}"]["put"]["operationId"] == "renameTaskList"
 assert doc["paths"]["/api/photos/v1/timeline/buckets"]["get"]["operationId"] == "listTimelineBuckets", doc
 assert doc["paths"]["/api/photos/v1/timeline/buckets/{key}"]["get"]["operationId"] == "getTimelineBucket", doc
+# An answer says whether pictures were compared too; older servers did not, so it is optional.
+answer = doc["components"]["schemas"]["SearchResponse"]
+assert answer["properties"]["semantic"]["type"] == "boolean" and "semantic" not in answer["required"], answer
 assert doc["paths"]["/api/v1/search/reindex"]["post"]["operationId"] == "startSearchReindex", doc
 assert doc["paths"]["/api/v1/search/reindex/{id}"]["get"]["operationId"] == "getSearchReindex", doc
 PY

@@ -1360,6 +1360,50 @@ impl stube_sdk::Module for SearchNotesWithEmbedder {
     }
 }
 
+/// A search-capable fixture module whose notes have vectors and whose worker is stopped.
+pub struct SearchNotesWithStoppedWorker;
+
+impl stube_sdk::Module for SearchNotesWithStoppedWorker {
+    fn manifest(&self) -> stube_sdk::Manifest {
+        <SearchNotes as stube_sdk::Module>::manifest(&SearchNotes)
+    }
+
+    fn contribute(
+        &self,
+        contributions: &mut stube_sdk::Contributions,
+    ) -> Result<(), stube_sdk::ModuleError> {
+        use stube_sdk::search::{QueryEmbedder, SearchSource};
+
+        let embedder: Box<dyn QueryEmbedder> = Box::new(StoppedWorker);
+        contributions
+            .add(SearchSource::new("notes/note", Arc::new(EmptyNotes)).space(embedder.space()));
+        contributions.add(note_type(false));
+        let resolver: Box<dyn stube_sdk::ObjectResolver> = Box::new(NoteResolver);
+        contributions.add(resolver);
+        contributions.add(embedder);
+        Ok(())
+    }
+}
+
+struct StoppedWorker;
+
+impl stube_sdk::search::QueryEmbedder for StoppedWorker {
+    fn space(&self) -> stube_sdk::search::EmbeddingSpace {
+        ClipEmbedder.space()
+    }
+
+    fn embed_query<'a>(
+        &'a self,
+        _text: &'a str,
+    ) -> stube_sdk::BoxFuture<'a, Result<Vec<f32>, stube_sdk::search::SearchError>> {
+        Box::pin(async {
+            Err(stube_sdk::search::SearchError::Storage(
+                "ml-unavailable".to_owned(),
+            ))
+        })
+    }
+}
+
 struct ClipEmbedder;
 
 impl stube_sdk::search::QueryEmbedder for ClipEmbedder {
