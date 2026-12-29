@@ -2,6 +2,8 @@
 #![cfg(feature = "tables")]
 #![expect(clippy::unwrap_used, reason = "bad test responses fail the test")]
 
+#[path = "tables/apps.rs"]
+mod apps;
 #[path = "common/inprocess.rs"]
 mod inprocess;
 #[path = "common/net.rs"]
