@@ -99,7 +99,11 @@ void main() {
         expect(r.kind, ImportTrayKind.waiting, reason: reason);
         expect(r.label, 'Paused');
         expect(r.detail, ImportRowWords.pause(reason));
-        expect(r.detail, isNot(contains('Imports')), reason: 'nothing to do');
+        expect(
+          r.detail,
+          isNot(contains('Shared photos')),
+          reason: 'nothing to do',
+        );
       }
     });
 
@@ -130,7 +134,7 @@ void main() {
         expect(r.label, 'A share needs you');
         expect(
           r.detail,
-          '${ImportRowWords.pause(reason)} Tap to open Imports.',
+          '${ImportRowWords.pause(reason)} Tap to open Shared photos.',
         );
       }
     });
@@ -164,7 +168,7 @@ void main() {
       expect(r.kind, ImportTrayKind.needsPerson);
       expect(
         r.detail,
-        "Couldn't remove temporary copies. Tap to open Imports.",
+        "Couldn't remove temporary copies. Tap to open Shared photos.",
       );
     });
 

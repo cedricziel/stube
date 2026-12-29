@@ -456,7 +456,6 @@ class _SignedInScreenState extends State<SignedInScreen> {
                     builder: (context, shown, _) => !shown
                         ? const SizedBox.shrink()
                         : StubeSettingsGroup(
-                            title: 'Imports',
                             children: <Widget>[
                               StubeValueTile(
                                 title: 'Shared photos',

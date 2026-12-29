@@ -61,7 +61,7 @@ const openOrSignInWords = 'Open an account or sign in first.';
 /// What the person is told when taking a share failed unexpectedly. Before Add nothing was sent;
 /// after it something may have been queued and stays visible in Imports, so nothing is promised.
 String shareFailureWords({required bool confirmed}) => confirmed
-    ? 'Adding the shared items could not be completed. What was queued stays in Imports.'
+    ? 'Adding the shared items could not be completed. What was queued stays in Shared photos.'
     : 'That share could not be added. Nothing was sent.';
 
 /// What a Cancel says when the copies it was to delete could not be removed: nobody can try again

@@ -100,12 +100,12 @@ void main() {
       sources.add(q);
       await mount(tester, q);
 
-      expect(find.text('Reading your imports'), findsOneWidget);
+      expect(find.text('Reading your shared photos'), findsOneWidget);
       expect(find.text('No imports'), findsNothing);
       q.lists.add(['b1']);
       q.rows.others['b1'] = b('b1', ImportPhase.preparing);
       await tester.pump();
-      expect(find.text('Reading your imports'), findsNothing);
+      expect(find.text('Reading your shared photos'), findsNothing);
     });
 
     testWidgets('an empty queue says there is nothing to show, never that all '
@@ -181,8 +181,8 @@ void main() {
   );
 
   group('what cannot be read is not called empty', () {
-    final unavailable = find.text("Couldn't read your imports");
-    final stale = find.textContaining("Couldn't update your imports");
+    final unavailable = find.text("Couldn't read your shared photos");
+    final stale = find.textContaining("Couldn't update your shared photos");
 
     testWidgets('a first read that fails says it cannot read, offers a retry '
         'and never says "No imports"; the retry brings the rows', (
@@ -383,7 +383,7 @@ void main() {
       await tester.pump();
 
       expect(find.byType(ImportProgressRow), findsNothing);
-      expect(find.text("Couldn't read your imports"), findsOneWidget);
+      expect(find.text("Couldn't read your shared photos"), findsOneWidget);
       expect(tester.widget<TextButton>(retryQueue).onPressed, isNotNull);
     });
 
@@ -466,7 +466,7 @@ void main() {
       q.reloadHold!.complete();
       await tester.pump();
 
-      expect(find.text("Couldn't read your imports"), findsOneWidget);
+      expect(find.text("Couldn't read your shared photos"), findsOneWidget);
       expect(tester.widget<TextButton>(retryQueue).onPressed, isNotNull);
     });
   });
@@ -561,13 +561,13 @@ void main() {
       expect(find.byType(ImportProgressRow), findsNothing);
       expect(cancel, findsNothing);
       expect(find.text('No imports'), findsNothing);
-      expect(find.text("Couldn't read your imports"), findsOneWidget);
+      expect(find.text("Couldn't read your shared photos"), findsOneWidget);
       // A retry of an ended binding stays unreadable and shows no old row.
       q.reloadFails = const ImportAccountClosing();
       await tester.tap(find.byKey(const ValueKey('import-queue-retry')));
       await tester.pump();
       expect(find.byType(ImportProgressRow), findsNothing);
-      expect(find.text("Couldn't read your imports"), findsOneWidget);
+      expect(find.text("Couldn't read your shared photos"), findsOneWidget);
     });
 
     testWidgets('an ordinary failure keeps the rows and their Cancel, and a '
@@ -592,7 +592,7 @@ void main() {
       expect(cancel, findsNothing);
       expect(find.text('No imports'), findsNothing);
       expect(find.textContaining('may be out of date'), findsNothing);
-      expect(find.text("Couldn't read your imports"), findsOneWidget);
+      expect(find.text("Couldn't read your shared photos"), findsOneWidget);
     });
 
     testWidgets('what the first account says late is dropped: a list, a '
@@ -628,7 +628,7 @@ void main() {
       a.lists.addError(StateError('boom'));
       await tester.pump();
       expect(
-        find.textContaining("Couldn't update your imports"),
+        find.textContaining("Couldn't update your shared photos"),
         findsOneWidget,
       );
 
@@ -637,7 +637,7 @@ void main() {
 
       expect(find.byType(ImportProgressRow), findsNothing);
       expect(find.textContaining("Couldn't"), findsNothing);
-      expect(find.text('Reading your imports'), findsOneWidget);
+      expect(find.text('Reading your shared photos'), findsOneWidget);
     });
 
     testWidgets('one account id under two bindings (another household) is '
@@ -833,7 +833,7 @@ void main() {
 
       expect(
         tester
-            .getSemantics(find.text('Imports'))
+            .getSemantics(find.text('Shared photos'))
             .getSemanticsData()
             .flagsCollection
             .isHeader,
