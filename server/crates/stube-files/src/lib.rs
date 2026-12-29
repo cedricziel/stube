@@ -58,7 +58,7 @@ use std::sync::Arc;
 use stube_sdk::events::EventSubscriber;
 use stube_sdk::jobs::{JobKind, RecurringJob};
 use stube_sdk::snapshot::SnapshotSource;
-use stube_sdk::surface::{AppEntry, ClientSurface};
+use stube_sdk::surface::{AppEntry, ClientSurface, NavEntry};
 use stube_sdk::{
     BoxFuture, Capability, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError,
     ObjectResolver,
@@ -192,7 +192,7 @@ impl Module for Files {
         // server refuses a declared capability it does not provide, and discovery would
         // advertise WebDAV before it is served (files design D1, amended).
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
-            .contract("^1.34")
+            .contract("^1.35")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
@@ -282,7 +282,7 @@ impl Module for Files {
         ));
         contributions.add(
             ClientSurface::new()
-                .nav("Files", "folder")
+                .nav_entry(NavEntry::new("Files", "folder").named("de", "Dateien"))
                 .route("/files")
                 .route("/files/space/{id}")
                 .route("/files/folder/{id}")
@@ -418,6 +418,7 @@ fn add_other_forms(contributions: &mut Contributions, gate: &document_text::Gate
 /// The app that opens notebooks. Its window is in the bundle of Files.
 fn notes_app() -> AppEntry {
     AppEntry::new("notes", "Notes", "file-text")
+        .named("de", "Notizen")
         .route("/notes")
         .route("/notes/book/{book}")
         .route("/notes/book/{book}/note/{note}")
@@ -522,7 +523,7 @@ mod tests {
         let manifest = Files::default().manifest();
 
         assert_eq!(manifest.id, "files");
-        assert_eq!(manifest.contract, "^1.34");
+        assert_eq!(manifest.contract, "^1.35");
         assert!(manifest.default_enabled);
         assert_eq!(manifest.protocols, ["webdav"]);
         assert_eq!(

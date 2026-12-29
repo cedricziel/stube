@@ -5046,8 +5046,15 @@ export interface components {
              *     `ClientSurface` validator refuses any other name at startup.
              */
             icon: string;
-            /** @description The label. */
+            /** @description The label, in English and in every language without a name of its own. */
             name: string;
+            /**
+             * @description The label in other languages, by BCP 47 tag such as `de`. A client that uses one of
+             *     them shows its name.
+             */
+            names?: {
+                [key: string]: string;
+            };
         };
         /** @description The body of `POST /notebooks`: a new one by `name`, or an existing `folder`. */
         NewNotebook: {
