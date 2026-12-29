@@ -75,6 +75,8 @@ export interface Report {
     readonly name: string;
     /** The folder of a separate file, unset when the note itself was written. */
     readonly parent?: string;
+    /** The ID of that separate file. */
+    readonly copy?: string;
   };
   /** Someone else changed the note, and the person can add no file beside it. */
   readonly alone?: true;
@@ -100,18 +102,22 @@ export async function save(api: ApiAccess, request: Request): Promise<Report> {
   }
 }
 
-/** Saves a draft as a new file in `parent`, or in the folder Notes in the person's Home. */
+/**
+ * Saves a draft as a new file in `parent`, or in the folder Notes in the person's Home. `within`
+ * is the path of a folder in there, made with the file where it is missing.
+ */
 export async function saveCopy(
   api: ApiAccess,
-  { parent, name, text }: Omit<Request, "base">,
+  { parent, name, text, within }: Omit<Request, "base"> & { readonly within?: string | undefined },
 ): Promise<Report> {
-  const attempt = `${parent ?? ""} ${name} ${text}`;
+  const attempt = `${parent ?? ""} ${within ?? ""} ${name} ${text}`;
   const keys = unanswered.get(attempt) ?? { key: newKey(), copyKey: newKey() };
   unanswered.set(attempt, keys);
   // As in `save`.
   const signal = new AbortController().signal;
   try {
-    const folder = parent ?? (await notesFolder(api, signal));
+    let folder = parent ?? (await notesFolder(api, signal));
+    for (const part of within?.split("/") ?? []) folder = await ensureFolder(api, folder, part, signal);
     const blob = await uploadText(api, text, signal);
     const written = await beside(api, { parent: folder, name, text }, blob, keys.copyKey, signal);
     unanswered.delete(attempt);
@@ -162,7 +168,7 @@ async function beside(
   );
   // The copy exists now; failing to read its version only means the next save is a copy too.
   const base = await holding(api, copy.id, text, signal).catch(() => undefined);
-  return { base, name: copy.name, parent };
+  return { base, name: copy.name, parent, copy: copy.id };
 }
 
 async function write(

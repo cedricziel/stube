@@ -19,6 +19,7 @@ pub mod objects;
 mod scratch;
 pub mod search;
 pub mod server;
+mod server_folders;
 pub mod settings;
 pub mod startup;
 pub mod system;

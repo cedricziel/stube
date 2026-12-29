@@ -160,6 +160,12 @@ class FilesApi {
     decode: (json) => AttachedMounts.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listNoteTags
+  Future<NoteTags> listNoteTags({required String id}) => _client.get<NoteTags>(
+    '/api/files/v1/notebooks/${id}/tags',
+    decode: (json) => NoteTags.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listNotebooks
   Future<Notebooks> listNotebooks() => _client.get<Notebooks>(
     '/api/files/v1/notebooks',
@@ -171,9 +177,16 @@ class FilesApi {
     required String id,
     String? cursor,
     int? limit,
+    String? tag,
+    String? show,
   }) => _client.get<NotebookNotes>(
     '/api/files/v1/notebooks/${id}/notes',
-    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    query: {
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+      'tag': tag?.toString(),
+      'show': show?.toString(),
+    },
     decode: (json) => NotebookNotes.fromJson(json as Map<String, dynamic>),
   );
 
@@ -182,9 +195,16 @@ class FilesApi {
     required String id,
     String? cursor,
     int? limit,
+    String? tag,
+    String? show,
   }) => _client.pages(
     '/api/files/v1/notebooks/${id}/notes',
-    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    query: {
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+      'tag': tag?.toString(),
+      'show': show?.toString(),
+    },
     item: (json) => NotebookEntry.fromJson(json as Map<String, dynamic>),
   );
 
@@ -219,9 +239,25 @@ class FilesApi {
             FilesNodesExist.fromJson(json as Map<String, dynamic>),
       );
 
+  /// noteLinks
+  Future<NoteLinks> noteLinks({required String id}) => _client.get<NoteLinks>(
+    '/api/files/v1/files/${id}/note-links',
+    decode: (json) => NoteLinks.fromJson(json as Map<String, dynamic>),
+  );
+
   /// removeNotebook
   Future<void> removeNotebook({required String id}) =>
       _client.delete<void>('/api/files/v1/notebooks/${id}');
+
+  /// renameNote
+  Future<RenamedNote> renameNote({
+    required String id,
+    required RenameNote body,
+  }) => _client.post<RenamedNote>(
+    '/api/files/v1/files/${id}/note-rename',
+    body: body.toJson(),
+    decode: (json) => RenamedNote.fromJson(json as Map<String, dynamic>),
+  );
 
   /// renameSpace
   Future<void> renameSpace({required String id}) =>

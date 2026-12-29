@@ -1,6 +1,7 @@
 //! `STUBE_*` environment variables as configuration providers.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use figment::value::{Dict, Map, Value};
 use figment::{Error, Metadata, Profile, Provider};
@@ -123,15 +124,24 @@ pub(super) fn listen_alias(env: &BTreeMap<String, String>) -> Vars {
     }
 }
 
+/// What [`secret_files`] found.
+pub(super) struct SecretFiles {
+    pub(super) vars: Vars,
+    /// Every secret's `_FILE` variable name, set or not.
+    pub(super) names: Vec<String>,
+    /// The files that were read.
+    pub(super) read: Vec<PathBuf>,
+}
+
 /// Reads the file named by `STUBE_<KEY>_FILE` for every secret key path,
-/// dropping one trailing newline. Returns the values and every secret's
-/// `_FILE` variable name.
+/// dropping one trailing newline.
 pub(super) fn secret_files(
     sources: &Sources,
     secret_paths: &[String],
-) -> Result<(Vars, Vec<String>), ConfigError> {
+) -> Result<SecretFiles, ConfigError> {
     let env = &sources.env;
-    let mut file_vars = Vec::new();
+    let mut names = Vec::new();
+    let mut read = Vec::new();
     let mut values = Vec::new();
     for path in secret_paths {
         let segments: Vec<&str> = path.split('.').collect();
@@ -154,13 +164,14 @@ pub(super) fn secret_files(
                 segments.iter().map(ToString::to_string).collect(),
                 value.into(),
             ));
+            read.push(path);
         }
-        file_vars.push(file_var);
+        names.push(file_var);
     }
     let vars = Vars {
         name: "secret file",
         var: |keys| format!("{}_FILE", var_name(keys)),
         values,
     };
-    Ok((vars, file_vars))
+    Ok(SecretFiles { vars, names, read })
 }

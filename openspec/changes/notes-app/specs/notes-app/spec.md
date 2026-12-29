@@ -214,7 +214,13 @@ Renaming a note in Notes SHALL change the links to it in the notes of the notebo
 #### Scenario: Only single notes
 
 - **WHEN** a person who may edit the note, but may not view the whole notebook, renames it, or the note is in no notebook
-- **THEN** only the file is renamed, no other note changes, and the answer does not say that links to it may exist
+- **THEN** only the file is renamed, no other note changes, and the answer says that links were not checked, in the same words for both cases
+- **AND** it does not say whether a link to the note exists
+
+#### Scenario: An assistant renames
+
+- **WHEN** an app without a standing approval calls `files_rename_note`
+- **THEN** the person is asked first, and nothing changes until they agree
 
 #### Scenario: Denied
 

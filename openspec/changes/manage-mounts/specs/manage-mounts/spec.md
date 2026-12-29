@@ -92,6 +92,20 @@ Admin SHALL show a server admin every configured folder with its path and the ho
 - **WHEN** a household admin without `instance:admin` opens Admin
 - **THEN** the section is absent, and `GET /api/v1/admin/files/mounts` answers 403 with problem type `urn:stube:problem:forbidden`
 
+### Requirement: A server admin sees the households by name
+
+`GET /api/v1/admin/households` SHALL list the `id` and `name` of every household that is not deleted, for a server admin with an `instance:admin` token only. It SHALL NOT contain members, settings or data of a household.
+
+#### Scenario: Choosing a household
+
+- **WHEN** a server admin who belongs to no household calls the route
+- **THEN** the response is 200 and names every household
+
+#### Scenario: Household owner lists households
+
+- **WHEN** a household owner without the server-admin flag calls it
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and names no household
+
 ### Requirement: The assistant manages mounted folders
 
 MCP tools SHALL list, attach, scan and detach through the services and the authorization check of the REST routes. Attaching and detaching SHALL need the person's confirmation. The server admin's household list SHALL stay outside MCP, with a documented exemption, because it needs a step-up.
@@ -110,3 +124,80 @@ MCP tools SHALL list, attach, scan and detach through the services and the autho
 
 - **WHEN** a detach is repeated with the same idempotency key
 - **THEN** the same job is returned and nothing else changes
+
+### Requirement: No mount reaches the server's own folders
+
+The server SHALL NOT open or list a mounted folder that equals, contains or lies in its data, blob, staging or scratch folder, or that contains its master key, update record, settings file or other files that hold a secret of the server, also under a second name through a bind mount. It SHALL check the opened folder for each use, SHALL treat a doubt as an overlap and SHALL NOT tell a module any path. An overlap not already refused at start SHALL make only that mount unavailable.
+
+#### Scenario: Data folder under a second name
+
+- **WHEN** the data folder is also bound to `/srv/media/server`, and `/srv/media` is a configured mount
+- **THEN** the server starts, the mount is unavailable, no file of it can be opened, and a server admin reads what to change
+
+#### Scenario: Folder that holds a secret of the server
+
+- **WHEN** the server reads its database address from a file in `/srv/keys`, and `/srv/keys` is a configured mount
+- **THEN** the mount is unavailable and no file of it can be opened
+
+#### Scenario: Folder beside the data folder
+
+- **WHEN** the mount and the data folder are different folders of one disk, and neither contains the other
+- **THEN** the mount works
+
+### Requirement: A server admin adds folders in the app
+
+A server admin SHALL add, rename and remove folders inside the top folders that the settings file names, after a step-up and without a restart. The server SHALL accept a top folder's ID and a relative path only, SHALL refuse a hidden folder, a link and another filesystem in that path, and SHALL NOT change the path of an added folder later. It SHALL show paths to server admins only. At most 50 folders can be added.
+
+#### Scenario: Add a folder
+
+- **WHEN** a server admin adds `films` of the top folder `media` with the label "Films" and offers it to household H
+- **THEN** an admin of H finds "Films" on the Mounts page, without its path
+
+#### Scenario: Path that leaves the top folder
+
+- **WHEN** the path is absolute, contains `..`, or leads over a link
+- **THEN** the response is 422 with problem type `urn:stube:problem:validation` and nothing is stored
+
+#### Scenario: The server's own folders are not offered
+
+- **WHEN** a server admin lists a top folder that also holds the server's data folder, or adds a folder that overlaps it
+- **THEN** the list leaves that folder out and is not cached, and adding answers 422 without saying which folder of the server it overlaps
+
+#### Scenario: Swapped after adding
+
+- **WHEN** the added folder is replaced by a link to another folder
+- **THEN** nothing of the other folder is listed or opened, and the mount becomes unavailable
+
+#### Scenario: Household owner
+
+- **WHEN** a household owner who is not a server admin calls any of these routes
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and names no folder
+
+#### Scenario: Removed folder
+
+- **WHEN** a server admin removes a folder that two households attached
+- **THEN** the question names the two, the folder becomes unavailable for them, and every file on the disk is unchanged
+
+#### Scenario: Two admins at once
+
+- **WHEN** a rename carries the version from before another admin's change
+- **THEN** the response is 412 and the other change stays
+
+#### Scenario: Restored on another computer
+
+- **WHEN** a backup that holds added folders is restored
+- **THEN** each is unavailable until a server admin confirms it, and nothing recorded for the households is deleted
+
+### Requirement: Changes for server admins only are recorded
+
+The server SHALL record who added, renamed or removed a folder or changed its households, with the top folder, the relative path and the households, in the transaction of the change. Only a server admin SHALL read these entries. An entry SHALL NOT be changed, and SHALL be kept when its account is deleted, until the retention time ends.
+
+#### Scenario: Household admin reads the audit logs
+
+- **WHEN** a household admin reads every audit route they may call
+- **THEN** no entry names a path of the server
+
+#### Scenario: Refused change
+
+- **WHEN** a change fails
+- **THEN** no entry is written

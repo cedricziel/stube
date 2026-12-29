@@ -26,7 +26,7 @@ use stube_sdk::time::OffsetDateTime;
 use stube_sdk::{
     BlobHash, BlobMeta, ByteRange, ByteStream, ChangeKind, CoreProblem, ETag, FieldError, GlobalId,
     Grant, HouseholdTx, IdError, IfMatch, IfNoneMatch, IfNoneMatchFailed, ModuleCtx, Principal,
-    Problem, RouteMeta, RouteSpec, TxScope,
+    Problem, PutReceipt, RouteMeta, RouteSpec, TxScope,
 };
 use uuid::Uuid;
 
@@ -388,29 +388,10 @@ pub(crate) async fn replace_inline(
     let mut tx = ctx.begin(&scope).await?;
     let file = replaceable(ctx, &mut tx, principal, id).await?;
     current(&file)?;
-    let kept = media_type
-        .map(str::to_owned)
-        .or_else(|| file.media_type.clone());
-    let version = if file.holds(&meta.hash, kept.as_deref()) {
-        file.content_version
-    } else {
-        attach(
-            ctx,
-            &mut tx,
-            principal,
-            id,
-            &meta.hash,
-            Grant::Receipt(&receipt),
-            &file.hint,
-            None,
-            file.previous.as_ref().map(|hash| (hash, kept.as_deref())),
-        )
-        .await?;
-        let version = content_version(&mut tx, id).await?;
-        store_meta(&mut tx, id, &meta, version, kept.as_deref()).await?;
-        published(ctx, &mut tx, principal, id, Verb::Updated).await?;
-        version
-    };
+    let version = put_in(
+        ctx, &mut tx, principal, id, &file, media_type, &meta, &receipt,
+    )
+    .await?;
     let item = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
     let mut value = serde_json::to_value(item).map_err(|e| Problem::internal(&e))?;
     value["content_etag"] = format!("\"{version}\"").into();
@@ -419,6 +400,64 @@ pub(crate) async fn replace_inline(
     }
     tx.commit().await?;
     Ok(value)
+}
+
+/// Replaces the content of file `id` in `tx` while it is still at `version`, else
+/// `precondition-failed`.
+pub(crate) async fn replace_in(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+    version: i64,
+    meta: &BlobMeta,
+    receipt: &PutReceipt,
+) -> Result<(), Problem> {
+    let file = replaceable(ctx, tx, principal, id).await?;
+    if file.content_version != version {
+        return Err(Problem::core(CoreProblem::PreconditionFailed));
+    }
+    put_in(ctx, tx, principal, id, &file, None, meta, receipt).await?;
+    Ok(())
+}
+
+/// Puts stored bytes into the locked `file`; answers its content version.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one call site each for an inline replace and a replace in a larger change"
+)]
+async fn put_in(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+    file: &Writable,
+    media_type: Option<&str>,
+    meta: &BlobMeta,
+    receipt: &PutReceipt,
+) -> Result<i64, Problem> {
+    let kept = media_type
+        .map(str::to_owned)
+        .or_else(|| file.media_type.clone());
+    if file.holds(&meta.hash, kept.as_deref()) {
+        return Ok(file.content_version);
+    }
+    attach(
+        ctx,
+        tx,
+        principal,
+        id,
+        &meta.hash,
+        Grant::Receipt(receipt),
+        &file.hint,
+        None,
+        file.previous.as_ref().map(|hash| (hash, kept.as_deref())),
+    )
+    .await?;
+    let version = content_version(tx, id).await?;
+    store_meta(tx, id, meta, version, kept.as_deref()).await?;
+    published(ctx, tx, principal, id, Verb::Updated).await?;
+    Ok(version)
 }
 
 async fn publish(
