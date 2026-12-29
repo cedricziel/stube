@@ -605,11 +605,13 @@ mod tests {
     }
 
     /// `pairs` paired Live Photos and `singles` other photos over 48 months, all `ready`.
-    async fn live_library(tx: &mut HouseholdTx, pairs: i32, singles: i32) -> Vec<Uuid> {
+    async fn live_library(tx: &mut HouseholdTx, pairs: usize, singles: usize) -> Vec<Uuid> {
+        // Made here: PostgreSQL has `uuidv7()` only from version 18.
+        let ids = |count| -> Vec<Uuid> { (0..count).map(|_| Uuid::now_v7()).collect() };
         sqlx::query(
-            "WITH still AS (SELECT gen_random_uuid() AS id, n, \
-               timestamp '2026-07-01' - make_interval(months => n % 48) AS taken \
-             FROM generate_series(1, $1 + $2) n), \
+            "WITH still AS (SELECT id, n, \
+               timestamp '2026-07-01' - make_interval(months => (n % 48)::int) AS taken \
+             FROM unnest($1::uuid[]) WITH ORDINALITY AS made(id, n)), \
              photo AS (INSERT INTO m_photos.assets (household_id, id, file_id, content_version, \
                origin, kind, media_type, size, file_name, folder_path, state, taken_local, \
                taken_at, taken_source, space_id) \
@@ -619,13 +621,13 @@ mod tests {
              INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, \
                kind, media_type, size, file_name, folder_path, state, taken_local, taken_at, \
                taken_source, space_id, file_etag, motion_of) \
-             SELECT core.current_household(), gen_random_uuid(), gen_random_uuid(), 1, \
+             SELECT core.current_household(), clip.id, gen_random_uuid(), 1, \
                'managed', 'video', 'video/quicktime', 4, n || '.mov', 'Photos', 'ready', \
-               taken, taken, 'mtime', core.current_household(), 'etag', id \
-             FROM still WHERE n <= $1",
+               taken, taken, 'mtime', core.current_household(), 'etag', still.id \
+             FROM still JOIN unnest($2::uuid[]) WITH ORDINALITY AS clip(id, n) USING (n)",
         )
-        .bind(pairs)
-        .bind(singles)
+        .bind(ids(pairs + singles))
+        .bind(ids(pairs))
         .execute(tx.conn())
         .await
         .unwrap();
