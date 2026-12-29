@@ -246,16 +246,21 @@ impl Store {
         }
     }
 
-    /// The colours of the calendars that the caller may use.
+    /// The colours of the calendars that the caller may use, as this person sees them.
     pub(crate) async fn colours(&mut self) -> Result<HashMap<Uuid, CalendarColour>, Problem> {
         let places: Vec<_> = self.places().collect();
-        let rows: Vec<(Uuid, Option<String>)> =
-            sqlx::query_as("SELECT id,colour FROM calendars WHERE household_id=$1 AND id=ANY($2)")
-                .bind(self.tx.household().uuid())
-                .bind(places.iter().map(|place| place.id).collect::<Vec<_>>())
-                .fetch_all(self.tx.conn())
-                .await
-                .map_err(database_error)?;
+        let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+            "SELECT c.id,coalesce(d.colour,c.colour) FROM calendars c
+                 LEFT JOIN calendar_display d ON d.household_id=c.household_id
+                   AND d.calendar_id=c.id AND d.private_id=$3
+                 WHERE c.household_id=$1 AND c.id=ANY($2)",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(places.iter().map(|place| place.id).collect::<Vec<_>>())
+        .bind(self.private.map(Place::id))
+        .fetch_all(self.tx.conn())
+        .await
+        .map_err(database_error)?;
         let colours = rows.into_iter().map(|(id, colour)| {
             let colour = match (colour, self.shared) {
                 (Some(colour), _) => CalendarColour::named(&colour),
@@ -265,6 +270,35 @@ impl Store {
             (id, colour)
         });
         Ok(colours.collect())
+    }
+
+    /// Gives a calendar another colour for this person only, or its own colour again. The
+    /// choice hangs on their private calendar, which goes when they do.
+    pub(crate) async fn choose_colour(
+        &mut self,
+        place: Place,
+        colour: Option<CalendarColour>,
+    ) -> Result<(), Problem> {
+        let private = self
+            .private
+            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+        let query = if colour.is_some() {
+            "INSERT INTO calendar_display (household_id,private_id,calendar_id,colour)
+             VALUES ($1,$2,$3,$4)
+             ON CONFLICT (household_id,private_id,calendar_id) DO UPDATE SET colour=$4"
+        } else {
+            "DELETE FROM calendar_display
+             WHERE household_id=$1 AND private_id=$2 AND calendar_id=$3 AND $4::text IS NULL"
+        };
+        sqlx::query(query)
+            .bind(self.tx.household().uuid())
+            .bind(private.id)
+            .bind(place.id)
+            .bind(colour.map(CalendarColour::name))
+            .execute(self.tx.conn())
+            .await
+            .map_err(database_error)?;
+        Ok(())
     }
 
     /// The first colour that none of the caller's calendars has.

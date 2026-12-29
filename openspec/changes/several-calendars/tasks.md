@@ -48,11 +48,11 @@ like Private.
 
 ## 4. Added calendars on the phone
 
-About 380 lines. "Club" is on the phone with its name and colour.
+About 810 lines in two pull requests, half of them tests. "Club" is on the phone with its name and colour.
 
 - [x] 4.1 Start with `phone_finds_added_calendars_with_name_and_colour`, `default_addresses_and_etags_are_unchanged` and `foreign_deleted_and_unknown_addresses_answer_alike`. Add the addresses, `calendar-color` and `current-user-privilege-set`.
-- [ ] 4.2 Start with `phone_colour_becomes_the_nearest_own_colour`, `phone_cannot_rename_a_calendar` and `mkcalendar_is_refused`. Add `PROPPATCH` and the table `calendar_display` with the own colour. Group 5 adds hiding.
-- [ ] 4.3 Update the setup steps with what a phone can and cannot change.
+- [x] 4.2 Start with `phone_colour_becomes_the_nearest_own_colour`, `phone_cannot_rename_a_calendar` and `mkcalendar_is_refused`. Add `PROPPATCH` and the table `calendar_display` with the own colour. Group 5 adds hiding.
+- [x] 4.3 Update the setup steps with what a phone can and cannot change.
 
 ## 5. Keep what a person hides
 
@@ -60,7 +60,7 @@ About 330 lines. An assistant or the API can hide a calendar for one person. Unb
 list of group 6.
 
 - [ ] 5.1 Start with `display_parity`, `own_choice_is_invisible_to_others`, `hidden_events_do_not_use_up_the_answer` and `display_of_a_foreign_calendar_is_not_found`. Add `PATCH /calendars/{id}/display`, its tool, and `shown` on `GET /occurrences` and its tool.
-- [ ] 5.2 Start with `choices_go_with_the_account`. Extend the daily job.
+- [ ] 5.2 Start with `choices_go_with_the_account`: the row of a hidden calendar goes with the private calendar, as the own colour does.
 
 ## 6. The list at the side
 

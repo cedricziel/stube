@@ -213,3 +213,115 @@ async fn mkcalendar_is_refused() {
     assert_eq!(home.matches("<D:response>").count(), 3, "{home}");
     f.stop().await;
 }
+
+const PALE: &str = "#D6409FFF";
+const PINK: &str = "#A83F73";
+const CHOICES: &str = "SELECT count(*) FROM m_calendar.calendar_display";
+
+/// Sets properties, given as XML.
+fn patch(phone: &Phone, path: &str, props: &str) -> Reply {
+    let body = format!(
+        r#"<D:propertyupdate xmlns:D="DAV:" xmlns:A="http://apple.com/ns/ical/"><D:set><D:prop>{props}</D:prop></D:set></D:propertyupdate>"#
+    );
+    phone.send("PROPPATCH", path, &[], &body)
+}
+
+fn paint(phone: &Phone, path: &str, colour: &str) -> Reply {
+    let props = format!("<A:calendar-color>{colour}</A:calendar-color>");
+    patch(phone, path, &props)
+}
+
+/// The colour of a calendar in the list, by its name.
+fn listed(f: &Fixture, who: &Person, name: &str) -> String {
+    let list = who.rest(f, "GET", "/calendars", "", &Value::Null);
+    let items = list.body["items"].as_array().unwrap();
+    let found = items.iter().find(|item| item["name"] == name).unwrap();
+    found["colour"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn phone_colour_becomes_the_nearest_own_colour() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let (id, club) = add(&f, &anna, &json!({"name": "Club", "colour": "red"}));
+    for (path, name) in [
+        (HOUSEHOLD, "Household"),
+        (PRIVATE, "Private"),
+        (club.as_str(), "Club"),
+    ] {
+        let set = paint(&anna.phone, path, PALE);
+        assert_eq!(set.status, 207, "{}", set.text);
+        assert!(set.text.contains("HTTP/1.1 200 OK"), "{}", set.text);
+        assert!(!set.text.contains("HTTP/1.1 4"), "{}", set.text);
+        assert!(coloured(&at(&anna.phone, path), PINK), "{name}");
+        assert_eq!(listed(&f, &anna, name), "pink");
+    }
+    assert!(coloured(&at(&ben.phone, HOUSEHOLD), "#3767B5"));
+    assert_eq!(listed(&f, &ben, "Household"), "blue");
+    assert_eq!(listed(&f, &ben, "Private"), "teal");
+    assert_eq!(people::count(&f, CHOICES).await, 3);
+
+    // One that cannot be read changes nothing.
+    let odd = paint(&anna.phone, &club, "salmon");
+    assert!(odd.text.contains("HTTP/1.1 409 Conflict"), "{}", odd.text);
+    assert_eq!(listed(&f, &anna, "Club"), "pink");
+    // The person changes the colour in Stube later. That is what they see from then on.
+    let change = |body: Value| {
+        let saved = anna.rest(&f, "PATCH", &format!("/calendars/{id}"), "", &body);
+        assert_eq!(saved.status, 200, "{}", saved.text);
+        saved.body["colour"].clone()
+    };
+    assert_eq!(change(json!({"name": "Club"})), "pink");
+    assert_eq!(change(json!({"colour": "green"})), "green");
+    assert!(coloured(&at(&anna.phone, &club), "#3F7029"));
+    let remove = r#"<D:propertyupdate xmlns:D="DAV:" xmlns:A="http://apple.com/ns/ical/"><D:remove><D:prop><A:calendar-color/></D:prop></D:remove></D:propertyupdate>"#;
+    let removed = anna.phone.send("PROPPATCH", HOUSEHOLD, &[], remove);
+    assert_eq!(removed.status, 207, "{}", removed.text);
+    assert_eq!(listed(&f, &anna, "Household"), "blue");
+
+    // A phone that may only read, and somebody else's calendar.
+    let reader = Phone::scoped(&f, anna.account, &["calendar:read"]).await;
+    assert_eq!(paint(&reader, HOUSEHOLD, PALE).status, 403);
+    let nothing = Uuid::now_v7().to_string();
+    let theirs = paint(&ben.phone, &club, PALE);
+    let unknown = paint(&ben.phone, &format!("{HOME}{nothing}/"), PALE);
+    assert_eq!(theirs.status, 404);
+    assert_eq!(shape(&theirs, &id), shape(&unknown, &nothing));
+    assert_eq!(people::count(&f, CHOICES).await, 1);
+    // What is left goes with the account.
+    people::publish(&f, "account.deleted", anna.account).await;
+    people::reaches(&f, CHOICES, 0).await;
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn phone_cannot_rename_a_calendar() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (_, club) = add(&f, &anna, &json!({"name": "Club", "colour": "red"}));
+    for path in [HOUSEHOLD, PRIVATE, &club] {
+        let before = at(&anna.phone, path);
+        for fixed in [
+            "<D:displayname>Family</D:displayname>",
+            "<A:calendar-order>3</A:calendar-order>",
+        ] {
+            let colour = format!("<A:calendar-color>{PALE}</A:calendar-color>");
+            let answer = patch(&anna.phone, path, &format!("{colour}{fixed}"));
+            assert_eq!(answer.status, 207, "{}", answer.text);
+            for part in [
+                "HTTP/1.1 403 Forbidden",
+                "<D:error><D:cannot-modify-protected-property/></D:error>",
+                "HTTP/1.1 424 Failed Dependency",
+            ] {
+                assert!(answer.text.contains(part), "{part}: {}", answer.text);
+            }
+        }
+        assert_eq!(at(&anna.phone, path), before);
+    }
+    assert_eq!(people::count(&f, CHOICES).await, 0);
+    for path in [HOME, "/dav/calendar/me/"] {
+        assert_eq!(paint(&anna.phone, path, PALE).status, 405);
+    }
+    f.stop().await;
+}

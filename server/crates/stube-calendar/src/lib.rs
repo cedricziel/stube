@@ -143,6 +143,11 @@ impl Module for Calendar {
                 name: "added_calendars",
                 sql: include_str!("../migrations/0006_added_calendars.sql"),
             },
+            Migration {
+                version: 7,
+                name: "display",
+                sql: include_str!("../migrations/0007_display.sql"),
+            },
         ]
     }
 }

@@ -51,7 +51,10 @@
         "Content-Type": "application/json",
         "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
       },
-      body: JSON.stringify({ name, colour }),
+      // A colour that did not change may be only this person's own.
+      body: JSON.stringify(
+        colour === calendar?.colour ? { name } : { name, colour },
+      ),
     },
   });
 

@@ -1,4 +1,5 @@
 //! `CalDAV` discovery, and the calendars as collections of files.
+mod colour;
 mod report;
 use crate::{
     Store,
@@ -104,7 +105,7 @@ async fn handle(
     if principal.kind() != PrincipalKind::User {
         return Status::FORBIDDEN.into_response();
     }
-    let write = matches!(method, Method::PUT | Method::DELETE);
+    let write = matches!(method, Method::PUT | Method::DELETE) || method.as_str() == "PROPPATCH";
     let limit = match method.as_str() {
         "PUT" => stube_ical::MAX_BYTES,
         // Room for 200 names.
@@ -132,7 +133,10 @@ async fn handle(
             Status::NO_CONTENT,
             [
                 ("dav", "1, calendar-access"),
-                ("allow", "OPTIONS, PROPFIND, REPORT, GET, HEAD, PUT, DELETE"),
+                (
+                    "allow",
+                    "OPTIONS, PROPFIND, REPORT, GET, HEAD, PUT, DELETE, PROPPATCH",
+                ),
             ],
         )
             .into_response()),
@@ -142,6 +146,10 @@ async fn handle(
         }
         "REPORT" => match folder.filter(|folder| folder.path == uri.path()) {
             Some(folder) => report::report(&mut store, &folder, &bytes).await,
+            None => Err(Status::METHOD_NOT_ALLOWED),
+        },
+        "PROPPATCH" => match folder.filter(|folder| folder.path == uri.path()) {
+            Some(folder) => colour::recolour(&mut store, &folder, &bytes).await,
             None => Err(Status::METHOD_NOT_ALLOWED),
         },
         "PUT" => upload(&mut store, folder, uri.path(), &headers, matching, &bytes).await,

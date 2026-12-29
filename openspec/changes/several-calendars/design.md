@@ -306,8 +306,9 @@ Every calendar has these properties (RFC 4791, section 5.2 and RFC 3744, section
 | Creates a calendar with `MKCALENDAR` or `MKCOL` | 403. RFC 4791 section 5.3.1 recommends the method and does not require it |
 | Deletes a calendar | 403, as today |
 
-Nearest means the smallest distance in OKLab to the light edges; the last two digits, the
-opacity, are ignored. An unreadable value is 409. A name is refused because others see
+Nearest means the smallest distance in OKLab to the light edges, in `a` and `b` only. The
+lightness and the last two digits, the opacity, are ignored: all edges are dark, so with the
+lightness a light grey would become orange. An unreadable value is 409. A name is refused because others see
 it, and deletion because the phone asks without naming the others.
 
 RFC 6578 `sync-collection` from group 17 of `member-calendars` covers added calendars
@@ -425,19 +426,21 @@ CREATE VIEW default_calendars WITH (security_invoker = true) AS
     SELECT household_id, id, account_id, left_at FROM calendars WHERE NOT added;
 CREATE TABLE calendar_display (
     household_id uuid NOT NULL,
-    account_id uuid NOT NULL,
+    private_id uuid NOT NULL, -- the private calendar of the person who chose
     calendar_id uuid NOT NULL,
-    colour text,
+    colour text, -- group 5 adds "hidden" and lets the colour be null
     hidden boolean NOT NULL DEFAULT false,
-    PRIMARY KEY (household_id, account_id, calendar_id),
+    PRIMARY KEY (household_id, private_id, calendar_id),
+    FOREIGN KEY (household_id, private_id) REFERENCES calendars (household_id, id)
+        ON DELETE CASCADE,
     FOREIGN KEY (household_id, calendar_id) REFERENCES calendars (household_id, id)
         ON DELETE CASCADE
 );
 ```
 
 For an added calendar, `account_id` null means without an owner. `calendar_display` has
-forced row-level security. Its rows go when the account is deleted, or 30 days after the
-membership ended, by the daily job. No existing row is rewritten: `calendar_id IS NULL`
+forced row-level security. Its rows go with the person's private calendar: when the account
+is deleted, or 30 days after the membership ended. No existing row is rewritten: `calendar_id IS NULL`
 stays Household.
 
 **Rollback.** Restore the pre-upgrade backup and start the previous binary, as in
@@ -493,6 +496,12 @@ Found while building this change:
 - Decision 9: until group 4, a phone did not show added calendars, and the screens and the
   assistant's question said so. The privileges also follow the scopes of the app password:
   without `calendar:write` it gets only those to read.
+- Decision 9: the nearest colour ignores the lightness. By plain distance a neutral grey
+  became orange.
+- Decision 4 and Data: a choice hangs on the person's private calendar and not on the
+  account, so it goes with it and the daily job has nothing to do.
+- Decision 3: when the owner gives a calendar another colour, their own choice for it ends.
+  Otherwise the change would not show to them. Saving only a new name keeps the choice.
 - Decision 10: up to four calendars are radio buttons, more of them a list. With more than
   one other calendar, **Move to …** is a menu.
 - Decision 11: `RadioGroup` gets `swatch` here, for the choice of a colour. An added

@@ -501,8 +501,10 @@ it up again. Events that are saved in Stube come back. Do the same if a calendar
 added does not appear. In DAVx5, open the account, refresh its list of calendars and select
 the new one.
 
-On the device you can add, change and delete events in all of these calendars. Do the rest
-in Stube: the server refuses to add, rename or delete a calendar from a device.
+On the device you can add, change and delete events in all of these calendars. You can also
+choose another colour there. Stube takes the nearest of its eight colours and shows it to
+you everywhere; nobody else sees a change. Do the rest in Stube: the server refuses to add,
+rename or delete a calendar from a device.
 
 ### See and disconnect phones
 
@@ -523,7 +525,10 @@ own calendar. Guests cannot browse the shared one. A calendar that someone added
 `/dav/calendar/<id>/`, where the ID is the last part of its global ID. The address stays when
 the calendar is renamed or restored. An unknown, deleted or foreign one is 404.
 `calendar-color` holds its colour and `current-user-privilege-set` what the app password may
-do there. `MKCALENDAR` and `MKCOL` answer 403.
+do there. `PROPPATCH` sets `calendar-color` for the caller only, to the nearest colour of
+Stube without regard to lightness and opacity; an unreadable value is 409. Another property
+is refused with `cannot-modify-protected-property`, and then nothing changes. `MKCALENDAR`
+and `MKCOL` answer 403.
 
 Refresh uses full ETag listings and whole-event calendar-multiget or
 calendar-query with a VCALENDAR filter and optional VEVENT child, which may hold a
