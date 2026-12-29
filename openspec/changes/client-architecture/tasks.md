@@ -363,4 +363,4 @@ Requires: client-architecture group 43 ("Typed client in the web apps")
 The Apple TV app writes its paths and response types by hand, so a change to the API shows only when a person opens the app.
 
 - [x] 44.1 `StubeAPI`, a Swift package generated with the Dart client from the operations an app lists; prove with `swift_test.dart` in `stube_api_gen` and the package's own tests (`make swift-check`, CI job `swift`).
-- [ ] 44.2 The Apple TV app reads through it, its existing tests stay green, and `scripts/check-api-ratchet.py` refuses hand-written API paths in Swift apps.
+- [x] 44.2 The Apple TV app reads through it, its existing tests stay green, and `scripts/check-api-ratchet.py` refuses hand-written API paths in Swift apps.
