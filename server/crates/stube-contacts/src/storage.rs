@@ -7,7 +7,7 @@ use crate::{
     summaries,
 };
 use stube_sdk::{
-    CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem,
+    AccountId, CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem,
     authz::ObjectRef,
     db::sqlx,
     scope::{HouseholdTx, TxScope},
@@ -298,6 +298,26 @@ impl Books {
         .bind(uid)
         .bind(place.column())
         .fetch_optional(self.tx.conn())
+        .await
+        .map_err(database_error)
+    }
+
+    /// Changes with every name and `ETag` in a book. The account goes in, so that two people
+    /// cannot compare what they see.
+    pub(crate) async fn ctag(
+        &mut self,
+        place: Place,
+        account: Option<AccountId>,
+    ) -> Result<String, Problem> {
+        sqlx::query_scalar(
+            "SELECT encode(sha256(convert_to(concat($3::text,
+                    string_agg(etag::text || href, E'\\n' ORDER BY href)),'UTF8')),'hex')
+             FROM cards WHERE household_id=$1 AND book_id IS NOT DISTINCT FROM $2",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(place.column())
+        .bind(account.map(|account| account.to_string()))
+        .fetch_one(self.tx.conn())
         .await
         .map_err(database_error)
     }
