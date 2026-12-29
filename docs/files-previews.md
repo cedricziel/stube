@@ -24,11 +24,24 @@ Open a file to look at it without saving it first. **Download** saves the origin
 | Photos and pictures, also HEIC from an iPhone | The picture. A HEIC photo opens in the size of its preview, up to 512 pixels; the first time it can take a moment. |
 | CSV, JSON, YAML, code, logs, settings, calendar (ICS) and contact (VCF) files up to 1 MiB | The text as it is stored. Nothing in it runs. |
 | Audio and video | A player. If the browser can't play the format, Files says so and offers the download. |
-| PDF | The document in browsers that show PDFs. Stube Hub offers the download. |
+| PDF up to 64 MB | The pages, on the web and in Stube Hub. See [Read a PDF](#read-a-pdf). |
 | Letters in DOCX and ODT up to 50 MB | The text, without pictures and page layout. |
 | SVG, HTML, spreadsheets, presentations, archives and other files | **Download** only. |
 
 People who open a share link see common pictures, plain text, notes and recordings. They download everything else, HEIC photos included.
+
+## Read a PDF
+
+Open a PDF, or select it and press **Space**, to read its pages under each other. **Space** or **Escape** closes it again.
+
+![The PDF Ferry tickets open in Files: its first page fits the window, and below it are the page number and the zoom](images/files/read-pdf.png)
+
+- The page fits the width. Use **−** and **+** to zoom, or those keys. The percentage between them, or the **0** key, fits the page again.
+- You can select and copy text. A scan is a picture, so it has no text to select.
+- A link asks first and shows where it leads. Links to another place in the same PDF do nothing.
+- Nothing in a PDF runs, and you can't fill in a form. Download the file for that.
+
+Files says so when a PDF is damaged, needs a password, is too large or takes too long. **Download** always gives you the original.
 
 ## Read a letter
 
@@ -71,6 +84,12 @@ The pictures use synthetic data. To render them again, run this from the reposit
 make web
 GUIDE_SHOTS="$PWD/docs/images" \
   pnpm exec vitest run --project module-host-page-e2e guide-pictures
+```
+
+To check PDFs in another browser, start a page with synthetic files and the policies of the web app and Hub, then open the addresses it prints. It needs `make web` and nothing else:
+
+```sh
+node clients/packages/stube_module/web/e2e/pdf-check.ts
 ```
 
 <!-- /contributors -->

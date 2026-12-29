@@ -57,7 +57,10 @@
     detail?.discs?.flatMap((disc) => disc.tracks) ?? [],
   );
 
+  /** Counts what they chose to hear. An album that answers after a later choice stays silent. */
+  let choice = 0;
   function play(tracks: Entry[], start = 0) {
+    choice++;
     player.play(
       tracks.map((track) => ({
         id: track.id,
@@ -74,10 +77,12 @@
 
   /** From a list, where the tracks of the album are not known yet. */
   async function playAlbum(album: Entry) {
+    const mine = ++choice;
     try {
       const response = await ctx.api.fetch("/api/music/v1/albums/" + album.id, {
         signal: ctx.signal,
       });
+      if (mine !== choice) return;
       if (!response.ok) {
         ctx.toast(
           [403, 404].includes(response.status)
@@ -88,9 +93,9 @@
         return;
       }
       const { discs } = (await response.json()) as Entry;
-      play(discs?.flatMap((disc) => disc.tracks) ?? []);
+      if (mine === choice) play(discs?.flatMap((disc) => disc.tracks) ?? []);
     } catch {
-      if (!ctx.signal.aborted)
+      if (!ctx.signal.aborted && mine === choice)
         ctx.toast("Couldn’t play this album. Try again.", { kind: "error" });
     }
   }

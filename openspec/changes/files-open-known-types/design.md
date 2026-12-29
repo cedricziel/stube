@@ -12,6 +12,8 @@ Everything new in groups 1 to 9 applies to signed-in members only. The share pag
 
 ## D2. Hub: the system's viewer
 
+This is for office files, RTF and other types that Files does not show itself. PDFs open in Files (D8).
+
 Apple documents its previewer for office documents, RTF, PDF, images, text and CSV on iPhone and iPad ([QLPreviewController](https://developer.apple.com/documentation/quicklook/qlpreviewcontroller)) and offers the same function on the Mac ([QLPreviewPanel](https://developer.apple.com/documentation/quicklookui/qlpreviewpanel)).
 
 The page calls an optional `ctx.objects.preview(id)`. As with `ctx.objects.save`, it passes a global id and nothing else. The host resolves the object, reads the content with the person's session into a new private cache directory, opens the viewer and deletes the directory when the viewer closes, the person signs out or the household changes. A leftover from a crash is deleted at the next start.
@@ -82,6 +84,29 @@ Guests can open the content of a shared file, so a picture of it tells them noth
 
 This was approved on 28 December 2026. Because it touches the share page's rules, group 10 starts after group 4 and once its rules are agreed with the work on the share page. PDFs and active content stay downloads.
 
+## D8. PDFs: Files draws the pages
+
+Group 1 first framed the PDF as a `blob:` for the browser's own viewer. That showed nothing in daily use outside Chromium ([#2317](https://github.com/cedricziel/stube/issues/2317)), and the page that hosts Files in Hub allows no frames at all. The cause outside Chromium is not proven. A likely one is that the framed document inherits the policy of the page.
+
+**Decision:** Files draws the pages with [PDF.js](https://github.com/mozilla/pdf.js) (`pdfjs-dist` 6.5.438, Apache-2.0), in every browser and in Hub. It needs no app build. `frame-src` is `'none'` again for every document, and no other rule of the policy changes.
+
+D3 keeps libraries that parse office documents out of the signed-in page. A PDF is different: the library reads it in a worker, which has no page and no session of its own, and the page gets drawing steps, text and rectangles.
+
+| Risk | Answer |
+| --- | --- |
+| Scripts, forms, actions, attachments | The library's scripting part is not in the bundle, and XFA forms and page editing are removed when it is built. Files never asks for actions or attachments. A form shows what is filled in, as a picture. |
+| Evaluated code | None. The build also removes the step that turns a function in a PDF into a WebAssembly program. The two fixed WebAssembly decoders, for scans in JBIG2 and JPEG 2000, run in the worker, as text recognition does. |
+| Links | Only `http`, `https`, `mailto` and `tel`, by the rules for notes. Files shows where a link leads and asks first. Links inside the document do nothing. |
+| Requests | Files reads the PDF through the content route. The document causes no request. |
+| A file made to keep the reader busy | The worker ends after 20 seconds for opening or for one page, and when the preview closes. Pages are drawn in a second worker, because one shape of many pieces takes seconds and nothing can interrupt it: 190,000 pieces took 2.5 seconds here and more than 5 on a slower machine. Even a worker that is told to end finishes the shape first, so a page with more than 600,000 numbers in one shape is not drawn. For a filled shape or a clip the limit is 150,000, which is 50,000 straight pieces: at 100,000 pieces WebKit took 15.6 seconds to fill a shape and then left the paper empty without an error. Where a browser cannot draw in a worker, the limit is 100,000. A page of more than 1,000,000 drawing steps is not drawn either: nine million took the page of the browser to 1.5 to 3.3 GB. The tiles of patterns and the letters of Type 3 fonts hold steps of their own. All of them together may have 100,000 steps on a page, and at most 1,000,000 of these run while it is drawn; their shapes have the same limits. `pdf.limits.ts` counts them, and the build makes PDF.js ask it. At most 10,000 pieces of text for each page can be selected. |
+| Memory | Up to 64 MB for a file, as before, and 5,000 pages. Only pages near the view are drawn, with 24 million pixels together, and pages out of view are freed. |
+
+The build changes lines of PDF.js and stops when a new version reads differently, so an update cannot bring the removed parts back unseen. Advisories for `pdfjs-dist` count for this bundle.
+
+The bundle limit was 8 MiB for all files of Files when this was built, and is 16 MiB since. Character maps for common Chinese, Japanese and Korean encodings are included. Rare ones and the UTF-8 and UTF-32 ones are not, and text that needs them stays empty. Fonts a PDF only names come from the device, except the two symbol fonts, which are included. ICC colour profiles are not applied.
+
+Files up to the limit are read whole. Reading by ranges would show the first page of a large file sooner and can follow if people miss it.
+
 ## Data, events and portability
 
 No new table, migration or event. Originals are never changed. Large pictures and list pictures are derived, are not exported and can be made again. Going back means starting the previous image; the extra rows are harmless to it.
@@ -104,5 +129,6 @@ Take the next free number if another change lands first.
 ## Risks
 
 - Apple says its list of supported types can change between system releases. The page falls back to **Download**.
-- On an iPhone, older reports say a framed PDF shows only its first page. This is not verified on current systems. Task 1.4 checks it and offers the download if it is still true.
+- PDF.js draws PDFs in Chromium in the tests. Safari, an iPhone and Firefox are checked by hand with `pdf-check.ts` (task 1.6).
+- A PDF can unpack to much more memory than its size before the time limit ends it. A phone may then reload the page.
 - People may take the text of a document for the whole document. The page says "Text only. Download the file for its layout and pictures."
