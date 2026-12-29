@@ -21,6 +21,7 @@ pub mod chores;
 mod corrections;
 mod deletions;
 mod lists;
+mod moves;
 mod search;
 pub mod shopping;
 mod store;
@@ -86,6 +87,17 @@ impl Module for Tasks {
                 .ok_or_else(|| Problem::core(stube_sdk::CoreProblem::Internal))?;
             api::call(ctx, call, action, args).await
         })
+    }
+
+    fn call_target<'a>(
+        &'a self,
+        call: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        action: &'a str,
+        args: &'a serde_json::Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        Box::pin(
+            async move { moves::question(self.0.get()?, call.principal(), action, args).await },
+        )
     }
 
     fn migrations(&self) -> &'static [Migration] {

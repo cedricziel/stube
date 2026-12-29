@@ -133,6 +133,21 @@ pub(super) async fn sync(
     submit(ctx, tx, kind, "id=$1", id).await
 }
 
+/// Removes a task that got another ID, whatever its new list is.
+pub(super) async fn remove(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    kind: Indexed,
+    id: Uuid,
+    revision: i64,
+) -> Result<(), Problem> {
+    ctx.search()
+        .map_err(|e| Problem::internal(&e))?
+        .remove(tx, &global(kind, id)?, revision)
+        .await
+        .map_err(|e| Problem::internal(&e))
+}
+
 /// Documents what a deletion removed, or what its undo brought back.
 pub(super) async fn sync_deletion(
     ctx: &ModuleCtx,
