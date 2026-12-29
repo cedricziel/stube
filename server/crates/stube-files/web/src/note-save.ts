@@ -78,6 +78,10 @@ export interface Report {
     /** The ID of that separate file. */
     readonly copy?: string;
   };
+  /** Why nothing was written, without what became of the text. */
+  readonly why?: string;
+  /** No answer came, so the change may have been made. */
+  readonly unsure?: true;
   /** Someone else changed the note, and the person can add no file beside it. */
   readonly alone?: true;
 }
@@ -98,7 +102,7 @@ export async function save(api: ApiAccess, request: Request): Promise<Report> {
     return report;
   } catch (error) {
     if (!transient(error)) unanswered.delete(attempt);
-    return { message: refusal(error) };
+    return refusal(error);
   }
 }
 
@@ -131,7 +135,7 @@ export async function saveCopy(
     if (!transient(error)) unanswered.delete(attempt);
     return refused(error)
       ? { message: "You can't add files to this folder. Your text is still here.", alone: true }
-      : { message: refusal(error) };
+      : refusal(error);
   }
 }
 
@@ -227,9 +231,13 @@ async function write(
   }
 }
 
-function refusal(error: unknown): string {
+function refusal(error: unknown): Report {
   if (!(error instanceof ProblemError) || transient(error))
-    return "Stube didn't confirm the save. Your text is still here. Choose Save note to try again.";
+    return {
+      message: "Stube didn't confirm the save. Your text is still here. Choose Save note to try again.",
+      why: "Stube didn't confirm it.",
+      unsure: true,
+    };
   const why =
     error.status === 404
       ? "You can no longer open this note."
@@ -238,5 +246,5 @@ function refusal(error: unknown): string {
         : error.type === INSUFFICIENT_STORAGE
           ? "There isn't enough storage space."
           : `${error.title}.`;
-  return `${why} Nothing was saved. Your text is still here.`;
+  return { message: `${why} Nothing was saved. Your text is still here.`, why };
 }

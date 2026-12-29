@@ -6,6 +6,7 @@ import type { ApiAccess } from "@stube/sdk";
 import { SvelteMap } from "svelte/reactivity";
 import type { Base, Report } from "../note-save.ts";
 import { save, saveCopy } from "../note-save.ts";
+import type { Ticks } from "../note-tick.ts";
 
 export interface Draft {
   /** The version it replaces; unset for a note that has no file yet. */
@@ -32,6 +33,8 @@ export class Desk {
   readonly #api: ApiAccess;
   readonly #drafts = new SvelteMap<string, Draft>();
   readonly #running = new SvelteMap<string, Running>();
+  /** The ticks of the notes opened here, which may still be on their way. */
+  readonly #ticks = new SvelteMap<string, Ticks>();
 
   constructor(api: ApiAccess) {
     this.#api = api;
@@ -39,7 +42,12 @@ export class Desk {
 
   /** Whether some text is not confirmed yet. */
   get waiting(): boolean {
-    return this.#drafts.size > 0;
+    return this.#drafts.size > 0 || [...this.#ticks.values()].some((one) => one.waiting);
+  }
+
+  /** Lets the window wait for the ticks of a note. */
+  follow(id: string, ticks: Ticks): void {
+    this.#ticks.set(id, ticks);
   }
 
   /** Remembers a text without sending it. */
@@ -79,6 +87,7 @@ export class Desk {
 
   /** What was typed into note `id` and could not be saved, once no save is running. */
   async left(id: string): Promise<Draft | undefined> {
+    await this.#ticks.get(id)?.flush();
     await this.#running.get(id)?.report;
     return this.#drafts.get(id);
   }
@@ -103,6 +112,7 @@ export class Desk {
 
   /** Tries every text again. False when one is still not saved. */
   async saveAll(): Promise<boolean> {
+    await Promise.all([...this.#ticks.values()].map((one) => one.flush()));
     await Promise.all([...this.#running.values()].map((run) => run.report));
     for (const [id, draft] of [...this.#drafts]) await this.save(id, draft);
     return !this.waiting;

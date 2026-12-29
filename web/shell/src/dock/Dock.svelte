@@ -93,7 +93,7 @@
               icon={iconOf(item.module)}
               face={tile}
               size="lg"
-              title={nameOf(item.module)}
+              tip={nameOf(item.module)}
               style="anchor-name: {anchor}"
               popovertarget={several ? menuId(item) : undefined}
               aria-haspopup={several ? "menu" : undefined}

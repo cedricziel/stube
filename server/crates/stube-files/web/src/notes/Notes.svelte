@@ -11,7 +11,6 @@
     IconButton,
     ProblemView,
     Spinner,
-    Tooltip,
   } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
@@ -415,42 +414,29 @@
             onclosed={() => void refresh()}
           />
           <span class="tools">
-            <Tooltip text="Open a note by its name (Ctrl or Cmd + O)">
-              {#snippet trigger(attributes)}
-                <IconButton
-                  {...attributes}
-                  label="Open a note"
-                  icon="search"
-                  disabled={!current}
-                  onclick={() => {
-                    finding = true;
-                  }}
-                />
-              {/snippet}
-            </Tooltip>
-            <Tooltip text="The note for today">
-              {#snippet trigger(attributes)}
-                <IconButton
-                  {...attributes}
-                  label="Today"
-                  icon="calendar"
-                  disabled={!current}
-                  onclick={today}
-                />
-              {/snippet}
-            </Tooltip>
+            <IconButton
+              tip="Open a note by its name (Ctrl or Cmd + O)"
+              label="Open a note"
+              icon="search"
+              disabled={!current}
+              onclick={() => {
+                finding = true;
+              }}
+            />
+            <IconButton
+              tip="The note for today"
+              label="Today"
+              icon="calendar"
+              disabled={!current}
+              onclick={today}
+            />
             {#if book?.can_edit}
-              <Tooltip text="New note">
-                {#snippet trigger(attributes)}
-                  <IconButton
-                    {...attributes}
-                    label="New note"
-                    icon="plus"
-                    disabled={!current}
-                    onclick={write}
-                  />
-                {/snippet}
-              </Tooltip>
+              <IconButton
+                label="New note"
+                icon="plus"
+                disabled={!current}
+                onclick={write}
+              />
             {/if}
           </span>
         </header>
