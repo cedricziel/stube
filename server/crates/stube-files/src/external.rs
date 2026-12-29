@@ -9,19 +9,28 @@
 //! The root is opened for each read instead of being held: an open root keeps its disk
 //! busy, and nobody could disconnect it while Stube runs.
 
-use std::fs::File;
+use std::collections::HashMap;
+use std::fs::{File, Metadata};
+use std::io;
+use std::ops::Range;
 use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::fs::FileExt as _;
 use std::path::Path;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
+use bytes::Bytes;
+use futures_util::stream::{self, StreamExt as _};
 use http::header::RETRY_AFTER;
 use http::{HeaderValue, StatusCode};
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, openat, statat};
 use rustix::io::Errno;
+use stube_sdk::conditional::ETag;
 use stube_sdk::db::sqlx;
 use stube_sdk::jobs::JobError;
 use stube_sdk::scope::TxScope;
-use stube_sdk::{CoreProblem, ModuleCtx, Problem};
+use stube_sdk::{BlobError, ByteRange, ByteStream, CoreProblem, ModuleCtx, Problem};
+use time::OffsetDateTime;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
@@ -58,9 +67,43 @@ const LIST: OFlags = OFlags::RDONLY
 /// How long a disk may take to answer before the read gives up.
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// Opens under way. A disk that hangs keeps its threads, so they are counted until they
-/// return and can never use up the threads other work needs.
-static OPENING: Semaphore = Semaphore::const_new(32);
+/// How long the first step on a disk waits for its turn: whoever comes to a disk that hangs
+/// learns it soon, and not after everyone who is stuck there.
+const TURN: Duration = Duration::from_secs(2);
+
+/// Threads one disk may hold. A call on a disk that hangs may never return, and it keeps
+/// its thread and its turn until then, also when nobody waits for it any more. So a dead
+/// disk never holds more threads than this, and none of another disk.
+const TURNS_PER_DISK: usize = 8;
+
+/// The turns of a disk, by the server's name for the mounted folder.
+fn turns_of(disk: &str) -> Arc<Semaphore> {
+    static TURNS: LazyLock<Mutex<HashMap<String, Arc<Semaphore>>>> = LazyLock::new(Mutex::default);
+    let mut disks = TURNS.lock().unwrap_or_else(PoisonError::into_inner);
+    let turns = disks
+        .entry(disk.to_owned())
+        .or_insert_with(|| Arc::new(Semaphore::new(TURNS_PER_DISK)));
+    Arc::clone(turns)
+}
+
+/// Runs `work` off the async threads, for at most [`PATIENCE`], once one of `turns` came
+/// within `wait`. `None` when the disk did not answer in time.
+async fn on_thread<T: Send + 'static>(
+    turns: Arc<Semaphore>,
+    wait: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let turn = tokio::time::timeout(wait, turns.acquire_owned()).await;
+    let turn = turn.ok()?.ok()?;
+    let work = tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        work()
+    });
+    tokio::time::timeout(PATIENCE, work).await.ok()?.ok()
+}
+
+/// The most bytes one read takes from the disk.
+const PIECE: usize = 256 * 1024;
 
 /// Which file or folder a path led to: its device and inode, as the rows record them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +117,7 @@ pub struct Identity {
 impl Identity {
     /// The identity of what `metadata` describes.
     #[must_use]
-    pub fn of(metadata: &std::fs::Metadata) -> Self {
+    pub fn of(metadata: &Metadata) -> Self {
         Self::from_stored(file_id::of(metadata))
     }
 
@@ -399,7 +442,93 @@ pub struct Opened {
     /// The file, opened for reading.
     pub file: File,
     /// What the disk says of it now.
-    pub metadata: std::fs::Metadata,
+    pub metadata: Metadata,
+    /// The content version the scan recorded.
+    version: i64,
+    /// Whether the content is no longer what the scan recorded.
+    changed: bool,
+    /// The turns of its disk.
+    turns: Arc<Semaphore>,
+}
+
+impl Opened {
+    /// The size in bytes.
+    pub(crate) fn size(&self) -> u64 {
+        self.metadata.len()
+    }
+
+    /// When the content last changed.
+    pub(crate) fn modified_at(&self) -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp_nanos(i128::from(crate::scan::modified_ns(
+            &self.metadata,
+        )))
+        .unwrap_or(OffsetDateTime::UNIX_EPOCH)
+    }
+
+    /// The validator of these bytes: the content version, as in a listing, or one of its
+    /// own until a change on the disk is scanned.
+    pub(crate) fn tag(&self) -> ETag {
+        let version = self.version;
+        self.changed
+            .then(|| {
+                let modified = crate::scan::modified_ns(&self.metadata);
+                ETag::new(format!("{version}.{modified:x}.{:x}", self.size()))
+            })
+            .flatten()
+            .unwrap_or_else(|| ETag::strong(u64::try_from(version).unwrap_or_default()))
+    }
+
+    /// The bytes in `range`, never more than the file had when it was opened. The first
+    /// ones are read before this returns, so a disk that does not answer is a problem and
+    /// not an answer that breaks off.
+    ///
+    /// # Errors
+    ///
+    /// `416 blobs:range-not-satisfiable` for a range outside the file;
+    /// `503 files:mount-unavailable` when the disk does not give the first bytes.
+    pub(crate) async fn read(self, range: ByteRange) -> Result<(Range<u64>, ByteStream), Problem> {
+        let size = self.size();
+        let range = range
+            .resolve(size)
+            .ok_or(BlobError::RangeNotSatisfiable { size })
+            .map_err(Problem::from)?;
+        let (file, turns, end) = (Arc::new(self.file), self.turns, range.end);
+        let next = move |at: u64, wait: Duration| {
+            let (file, turns) = (Arc::clone(&file), Arc::clone(&turns));
+            async move {
+                if at >= end {
+                    return Ok(None);
+                }
+                let bytes = on_thread(turns, wait, move || piece(&file, at, end - at))
+                    .await
+                    .unwrap_or_else(|| Err(io::ErrorKind::TimedOut.into()))?;
+                let after = at + bytes.len() as u64;
+                io::Result::Ok(Some((bytes, after)))
+            }
+        };
+        let first = next(range.start, TURN).await.map_err(|_| unavailable())?;
+        let rest = first.as_ref().map_or(end, |(_, after)| *after);
+        let body = stream::iter(first.map(|(bytes, _)| Ok(bytes)))
+            .chain(stream::try_unfold(rest, move |at| next(at, PATIENCE)));
+        Ok((range, Box::pin(body)))
+    }
+}
+
+/// Up to `left` bytes of `file` from `at`. A file that ends early fails, so a download
+/// never looks complete when it is not.
+fn piece(file: &File, at: u64, left: u64) -> io::Result<Bytes> {
+    let mut bytes = vec![0; usize::try_from(left).map_or(PIECE, |left| left.min(PIECE))];
+    let read = loop {
+        match file.read_at(&mut bytes, at) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            read => break read?,
+        }
+    };
+    if read == 0 {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    bytes.truncate(read);
+    Ok(Bytes::from(bytes))
 }
 
 type Row = (
@@ -413,6 +542,7 @@ type Row = (
     String,
     Option<i64>,
     Option<i64>,
+    i64,
 );
 
 /// Opens the content of the mounted file `node`. A file that is gone or was replaced is
@@ -429,7 +559,8 @@ pub async fn open(ctx: &ModuleCtx, scope: &TxScope, node: Uuid) -> Result<Opened
     let mut tx = ctx.begin(scope).await?;
     let row: Option<Row> = sqlx::query_as(
         "SELECT n.ext_path, n.ext_dev, n.ext_ino, n.ext_mtime_ns, n.size, \
-                m.id, m.config_id, m.state, m.root_dev, m.root_ino \
+                m.id, m.config_id, m.state, m.root_dev, m.root_ino, \
+                n.content_version \
            FROM m_files.nodes n JOIN m_files.mounts m \
              ON m.household_id = n.household_id AND m.id = n.mount_id \
           WHERE n.household_id = core.current_household() AND n.id = $1 \
@@ -440,7 +571,8 @@ pub async fn open(ctx: &ModuleCtx, scope: &TxScope, node: Uuid) -> Result<Opened
     .await
     .map_err(|error| Problem::internal(&error))?;
     tx.rollback().await?;
-    let Some((rel, dev, ino, mtime, size, mount, config_id, state, root_dev, root_ino)) = row
+    let Some((rel, dev, ino, mtime, size, mount, config_id, state, root_dev, root_ino, version)) =
+        row
     else {
         return Err(Problem::core(CoreProblem::NotFound));
     };
@@ -466,10 +598,18 @@ pub async fn open(ctx: &ModuleCtx, scope: &TxScope, node: Uuid) -> Result<Opened
         ino: root_ino,
     };
     let expected = Identity { dev, ino };
-    let opened = on_disk(ctx.clone(), spec, root, rel.clone(), expected).await;
+    let turns = turns_of(&config_id);
+    let (disk, path) = (ctx.clone(), rel.clone());
+    let opened = on_thread(Arc::clone(&turns), TURN, move || {
+        let file = ExternalFs::of_mount(&disk, &spec, root)?.file(&path, expected)?;
+        let metadata = file.metadata().map_err(|_| OpenError::Unreadable)?;
+        Ok((file, metadata))
+    })
+    .await
+    .unwrap_or(Err(OpenError::Unreadable));
 
     let differs = match &opened {
-        Ok(Opened { metadata, .. }) => {
+        Ok((_, metadata)) => {
             i64::try_from(metadata.len()) != Ok(size)
                 || mtime != Some(crate::scan::modified_ns(metadata))
         }
@@ -482,34 +622,17 @@ pub async fn open(ctx: &ModuleCtx, scope: &TxScope, node: Uuid) -> Result<Opened
             tracing::warn!(%mount, problem = problem.type_uri(), "no scan of a changed folder queued");
         }
     }
-    opened.map_err(|error| match error {
+    let (file, metadata) = opened.map_err(|error| match error {
         OpenError::NotFound | OpenError::Changed => Problem::core(CoreProblem::NotFound),
         OpenError::Root | OpenError::Unreadable => unavailable(),
+    })?;
+    Ok(Opened {
+        file,
+        metadata,
+        version,
+        changed: differs,
+        turns,
     })
-}
-
-/// [`ExternalFs::file`] of a mount off the async threads, for at most [`PATIENCE`].
-async fn on_disk(
-    ctx: ModuleCtx,
-    spec: MountConfig,
-    root: Identity,
-    rel: String,
-    expected: Identity,
-) -> Result<Opened, OpenError> {
-    let work = async {
-        let turn = OPENING.acquire().await.map_err(|_| OpenError::Unreadable)?;
-        tokio::task::spawn_blocking(move || {
-            let _turn = turn;
-            let file = ExternalFs::of_mount(&ctx, &spec, root)?.file(&rel, expected)?;
-            let metadata = file.metadata().map_err(|_| OpenError::Unreadable)?;
-            Ok(Opened { file, metadata })
-        })
-        .await
-        .map_err(|_| OpenError::Unreadable)?
-    };
-    tokio::time::timeout(PATIENCE, work)
-        .await
-        .unwrap_or(Err(OpenError::Unreadable))
 }
 
 async fn scan_again(
@@ -829,9 +952,60 @@ mod tests {
             let mut file = fs.file("album/song.txt", disk.song()).unwrap();
             let mode = rustix::fs::fcntl_getfl(&file).unwrap() & OFlags::ACCMODE;
             assert_eq!(mode, OFlags::RDONLY);
-            std::io::Write::write_all(&mut file, b"x").unwrap_err();
+            io::Write::write_all(&mut file, b"x").unwrap_err();
         }
         let song = std::fs::read(disk.media.join("album/song.txt")).unwrap();
         assert_eq!(song, b"song");
+    }
+
+    /// A song opened from a disk with `turns`.
+    fn song_on(disk: &Disk, turns: &Arc<Semaphore>) -> Opened {
+        let root = disk.opened().remove(0);
+        let file = root.file("album/song.txt", disk.song()).unwrap();
+        Opened {
+            metadata: file.metadata().unwrap(),
+            file,
+            version: 1,
+            changed: false,
+            turns: Arc::clone(turns),
+        }
+    }
+
+    /// Eight calls that never return, of which nobody waits for one any more.
+    #[tokio::test]
+    async fn a_dead_disk_holds_eight_threads_and_refuses_the_ninth_reader_soon() {
+        let disk = Disk::new();
+        let (dead, healthy) = (turns_of("dead"), turns_of("healthy"));
+        let (release, hang) = std::sync::mpsc::channel::<()>();
+        let hang = Arc::new(Mutex::new(hang));
+        for _ in 0..TURNS_PER_DISK {
+            let hang = Arc::clone(&hang);
+            let stuck = on_thread(turns_of("dead"), TURN, move || {
+                hang.lock().map(|hang| hang.recv().is_ok()).is_ok()
+            });
+            let gave_up = tokio::time::timeout(Duration::from_millis(20), stuck).await;
+            assert!(gave_up.is_err(), "the call hangs");
+        }
+        assert_eq!(dead.available_permits(), 0, "each keeps its turn");
+
+        let asked = std::time::Instant::now();
+        let ninth = song_on(&disk, &dead).read(ByteRange::Full).await;
+        let problem = ninth.err().unwrap();
+        assert_eq!(problem.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(asked.elapsed() < TURN * 2, "{:?}", asked.elapsed());
+
+        let asked = std::time::Instant::now();
+        let (range, body) = song_on(&disk, &healthy)
+            .read(ByteRange::Full)
+            .await
+            .unwrap();
+        let read: Vec<_> = body.map(Result::unwrap).collect().await;
+        assert_eq!((range, read.concat()), (0..4, b"song".to_vec()));
+        assert!(asked.elapsed() < TURN, "another disk waits for nothing");
+
+        drop(release);
+        let back = dead.acquire_many(u32::try_from(TURNS_PER_DISK).unwrap());
+        drop(tokio::time::timeout(PATIENCE, back).await.unwrap().unwrap());
+        song_on(&disk, &dead).read(ByteRange::Full).await.unwrap();
     }
 }
