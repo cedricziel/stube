@@ -223,6 +223,18 @@ async fn a_household_and_a_guest_reach_no_private_event() {
 
 const CALENDARS: &str = "SELECT count(*) FROM m_calendar.calendars";
 
+/// The fixture writes the switch past the server, which remembers for a moment what a job asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_finds_calendar_right_after_the_fixture_enables_it() {
+    let f = Fixture::with_modules(vec![Box::new(stube_calendar::Calendar::default())]).await;
+    let anna = Person::new(&f, f.account).await;
+    let off = anna.rest(&f, "GET", "/calendars", "", &Value::Null);
+    assert_eq!(off.status, 404, "{}", off.text);
+    enable(&f, f.home).await;
+    anna.calendars(&f);
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_first_requests_make_one_calendar() {
     let f = enabled().await;
