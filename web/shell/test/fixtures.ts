@@ -10,6 +10,7 @@ export const sessionFixture: Session = {
   account_id: "stube:core:account:0190aa00-0000-7000-8000-000000000001",
   household_id: "stube:core:household:0190aa00-0000-7000-8000-000000000002",
   display_name: "Ada",
+  language: null,
   role: "owner",
   scopes: ["core:read", "core:write", "files:read", "files:write"],
   csrf_token: "csrf-token",
@@ -112,11 +113,13 @@ export function shellFixture(
     compact = false,
     windowStorage = new TestStorage(),
     manifest = manifestFixture,
+    session = sessionFixture,
   }: {
     popup?: boolean;
     compact?: boolean;
     windowStorage?: WindowLayoutStorage;
     manifest?: Manifest;
+    session?: Session;
   } = {},
 ) {
   const channels: { name: string; listeners: ((e: MessageEvent) => void)[] }[] =
@@ -153,7 +156,7 @@ export function shellFixture(
     timeZone: "Europe/Berlin",
     document: new EventTarget() as unknown as ShellEnv["document"],
   };
-  const shell = createShell({ session: sessionFixture, manifest }, env);
+  const shell = createShell({ session, manifest }, env);
   return {
     shell,
     channels,

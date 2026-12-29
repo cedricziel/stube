@@ -149,4 +149,17 @@ describe("account menu", () => {
     expect(storage.length).toBe(0);
     expect(assign).toHaveBeenCalledWith("/");
   });
+
+  it("keeps the page when a window refuses to close", async () => {
+    const refused = account(
+      () => json({}),
+      () => Promise.resolve(false),
+    );
+    expect(await refused.account.restart()).toBe(false);
+    expect(refused.reload).not.toHaveBeenCalled();
+
+    const agreed = account(() => json({}));
+    expect(await agreed.account.restart()).toBe(true);
+    expect(agreed.reload).toHaveBeenCalledOnce();
+  });
 });

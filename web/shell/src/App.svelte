@@ -231,6 +231,7 @@
       {pinned}
       {position}
       {apple}
+      locale={shell.locale}
       {end}
       onsearch={() => {
         launcher = true;
