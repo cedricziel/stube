@@ -9,10 +9,7 @@ import { parseInPage } from "./parse-in-page.ts";
 const GARDEN = fileId(11);
 const TRIPS = folderId(2);
 const MAP = fileId(20);
-beforeAll(async () => {
-  await parseInPage();
-  await import("../src/notes/Notes.svelte");
-});
+beforeAll(parseInPage);
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();

@@ -14,10 +14,7 @@ import { parseInPage } from "./parse-in-page.ts";
 const PACKING = fileId(10);
 const GARDEN = fileId(11);
 const BACKPACK = fileId(12);
-beforeAll(async () => {
-  await parseInPage();
-  await import("../src/notes/Notes.svelte");
-});
+beforeAll(parseInPage);
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();
