@@ -17,7 +17,9 @@ use uuid::Uuid;
 
 const PATH: &str = "/calendars";
 
-pub(crate) const COLLECTIONS: Collections = Collections::new("calendar", "calendar", "calendars");
+/// The calendars that everyone has. The view leaves out the ones that a person adds.
+pub(crate) const COLLECTIONS: Collections =
+    Collections::new("calendar", "calendar", "default_calendars");
 
 /// A calendar that the caller may use. [`Store::open`] checked it.
 #[derive(Debug, Clone, Copy)]
