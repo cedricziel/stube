@@ -69,7 +69,7 @@ Requires: notes-daily-use group 10
 
 Requires: notes-daily-use group 12
 
-Goes live together with group 14.
+Goes live together with groups 14 and 15.
 
 - [x] 13.1 Save after a pause and at least every 30 seconds, one save at a time, for the version that was read. Measure versions and storage for an hour of writing first and choose the pause with them. Amend D7.
 - [x] 13.2 Show "Saved", "Saving…" and "Not saved: no connection"; the text stays in the window and is tried again (`notes-saving.test.ts`). Keeping it on the device is #2659.
@@ -82,3 +82,9 @@ Requires: notes-daily-use group 13
 Decided by the user on 29 December 2026: every save stays a version for ever. Nothing is merged or deleted.
 
 - [x] 14.1 Show the saves of one person with less than about 30 minutes between them as one line that opens to the single saves, with right times and counts across pages.
+
+## 15. Two people in one note (scope `files`)
+
+Requires: notes-daily-use group 13
+
+- [x] 15.1 Join the changes of two people line by line, save the joined text for the newest version, and keep both texts where the same block changed: `note-join.test.ts`, `notes-together.test.ts`. After a conflict there is one copy, and typing goes on in it.

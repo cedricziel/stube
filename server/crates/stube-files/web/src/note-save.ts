@@ -42,6 +42,16 @@ export async function readNote(
   return { bytes: bytes.subarray(0, size), etag: response.headers.get("etag") };
 }
 
+/** Decodes a note, or undefined when its bytes would not come back the same. */
+export function exact(bytes: BufferSource): string | undefined {
+  try {
+    // A byte order mark stays in the text, so a save keeps it.
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
 /** The version of `file`, when it holds exactly `text`. */
 export async function holding(
   api: ApiAccess,
@@ -63,6 +73,8 @@ export interface Request {
   readonly parent: string | null;
   readonly name: string;
   readonly text: string;
+  /** Joins two texts that began as `base`; undefined when both have to be kept. */
+  readonly join?: ((base: string, mine: string, theirs: string) => Promise<string | undefined>) | undefined;
 }
 
 export interface Report {
@@ -70,7 +82,10 @@ export interface Report {
   readonly message: string;
   /** Unset when nothing was written. */
   readonly written?: {
-    /** What the next save replaces; unset when that version could not be read. */
+    /**
+     * What the next save replaces; unset when that version could not be read. Its text is another
+     * one than was sent when somebody else's changes are in it now.
+     */
     readonly base: Base | undefined;
     readonly name: string;
     /** The folder of a separate file, unset when the note itself was written. */
@@ -88,6 +103,9 @@ export interface Report {
 
 /** The keys of saves the server has not answered definitively, by base version and text. */
 const unanswered = new Map<string, { readonly key: string; readonly copyKey: string }>();
+
+/** How often a text is joined again because the note moved on meanwhile. */
+const JOINS = 3;
 
 export async function save(api: ApiAccess, request: Request): Promise<Report> {
   const { base, text } = request;
@@ -175,9 +193,27 @@ async function beside(
   return { base, name: copy.name, parent, copy: copy.id };
 }
 
+/** Replaces the contents while the file is at `etag`. */
+async function put(
+  api: ApiAccess,
+  file: string,
+  etag: string,
+  blob: string,
+  key: string,
+  signal: AbortSignal,
+): Promise<{ item: FileNode; etag: string | null }> {
+  const response = await send(api, `${FILES}/${pathId(file)}/content`, {
+    method: "PUT",
+    headers: { "content-type": "application/json", "If-Match": etag, "Idempotency-Key": key },
+    body: JSON.stringify({ blob, media_type: "text/markdown" }),
+    signal,
+  });
+  return { item: (await response.json()) as FileNode, etag: response.headers.get("etag") };
+}
+
 async function write(
   api: ApiAccess,
-  { base, parent, name, text }: Request,
+  { base, parent, name, text, join }: Request,
   keys: { readonly key: string; readonly copyKey: string },
   signal: AbortSignal,
 ): Promise<Report> {
@@ -187,18 +223,7 @@ async function write(
     written: { base: next, name: now },
   });
   try {
-    const response = await send(api, `${FILES}/${pathId(base.file)}/content`, {
-      method: "PUT",
-      headers: {
-        "content-type": "application/json",
-        "If-Match": base.etag,
-        "Idempotency-Key": keys.key,
-      },
-      body: JSON.stringify({ blob, media_type: "text/markdown" }),
-      signal,
-    });
-    const item = (await response.json()) as FileNode;
-    const etag = response.headers.get("etag");
+    const { item, etag } = await put(api, base.file, base.etag, blob, keys.key, signal);
     return saved(
       etag ? { file: base.file, etag, text } : undefined,
       item.name,
@@ -210,6 +235,10 @@ async function write(
   // The same text there means it is saved already: a lost reply, or the same edit elsewhere.
   const current = await holding(api, base.file, text, signal);
   if (current) return saved(current, name, false);
+  if (join && base.text !== undefined) {
+    const next = await together(api, { base, text, common: base.text, join }, signal);
+    if (next) return saved(next, name, false);
+  }
   const alone: Report = {
     message:
       `Someone else changed ${name} since you opened it, so nothing was overwritten. Your text is still here.` +
@@ -229,6 +258,38 @@ async function write(
     if (refused(error)) return alone;
     throw error;
   }
+}
+
+/** Saves `text` with what somebody else changed in other lines, over the version that has it. */
+async function together(
+  api: ApiAccess,
+  {
+    base,
+    text,
+    common,
+    join,
+  }: Pick<Request, "base" | "text"> & {
+    readonly common: string;
+    readonly join: NonNullable<Request["join"]>;
+  },
+  signal: AbortSignal,
+): Promise<Base | undefined> {
+  for (let tries = 0; tries < JOINS; tries++) {
+    const found = await readNote(api, base.file, signal);
+    const theirs = found && exact(found.bytes);
+    if (!found?.etag || theirs === undefined || theirs === null) return undefined;
+    const both = await join(common, text, theirs);
+    if (both === undefined || new Blob([both]).size > NOTE_LIMIT) return undefined;
+    // An answer that was lost: the text is there already.
+    if (both === theirs) return { file: base.file, etag: found.etag, text: both };
+    try {
+      const next = await put(api, base.file, found.etag, await uploadText(api, both, signal), newKey(), signal);
+      return next.etag ? { file: base.file, etag: next.etag, text: both } : await holding(api, base.file, both, signal);
+    } catch (error) {
+      if (!(error instanceof ProblemError) || error.status !== 412) throw error;
+    }
+  }
+  return undefined;
 }
 
 function refusal(error: unknown): Report {

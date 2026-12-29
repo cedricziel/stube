@@ -24,7 +24,7 @@ To change a note, open it, click or tap where you want to write, and type. The n
 
 Notes saves by itself: shortly after you stop typing, at least every 30 seconds while you go on, and when you leave the note. The words at the top of the note say **Saving…** or **Saved**. To save at once, press Ctrl+S, or Cmd+S on a Mac.
 
-If the connection is lost, the top says **Not saved: no connection**. Go on writing. Notes saves your text once the connection is back. Until then, keep the window open: reloading or closing the browser tab loses text that is not saved yet, so your browser asks first. If someone else changed the note meanwhile, both texts are kept. Theirs stays in the note, and yours is in a note of its own beside it.
+If the connection is lost, the top says **Not saved: no connection**. Go on writing. Notes saves your text once the connection is back. Until then, keep the window open: reloading or closing the browser tab loses text that is not saved yet, so your browser asks first. If somebody else changed other lines at the same time, the note gets the changes of both of you. If you both changed the same place, both texts are kept, and yours is in a note of its own beside it.
 
 A new note gets its name from its first line, when you go to the next line or leave the note.
 

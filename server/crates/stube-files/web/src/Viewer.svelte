@@ -224,7 +224,7 @@
         const text = csv ? csv.decoded(bytes) : new TextDecoder().decode(bytes);
         // A guest reads a note as typed.
         if (!signed && isNote(node)) {
-          const { exact } = await import("./note-tick.ts");
+          const { exact } = await import("./note-save.ts");
           const read = exact(bytes);
           const note = await readNote(read ?? text, signal);
           const ticks = note ? await ticksOf(node, response.headers.get("etag"), read, note) : undefined;

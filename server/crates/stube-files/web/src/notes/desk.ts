@@ -20,9 +20,17 @@ export interface Draft {
   readonly text: string;
 }
 
+/** Two texts as one, when the code for it is there. Otherwise both are kept. */
+export const join = (base: string, mine: string, theirs: string): Promise<string | undefined> =>
+  import("./join.ts").then(
+    ({ joined }) => joined(base, mine, theirs),
+    () => undefined,
+  );
+
 interface Running {
   /** What the save replaces. */
   readonly from: Base | undefined;
+  readonly text: string;
   readonly report: Promise<Report>;
 }
 
@@ -66,18 +74,22 @@ export class Desk {
     const report = (async () => {
       const last = (await before?.report)?.written?.base;
       // What was typed during a save goes on where that save went, also into a separate note.
-      const base =
+      const goesOn =
         last &&
         (!draft.base ||
           draft.base.file === last.file ||
-          same(draft.base, before?.from))
-          ? last
-          : draft.base;
+          same(draft.base, before?.from));
+      const base = goesOn
+        ? before?.from && last.text !== before.text
+          ? // Somebody else's changes are there now, and this text does not have them yet.
+            { ...before.from, text: before.text }
+          : last
+        : draft.base;
       return base
-        ? save(this.#api, { ...draft, base })
+        ? save(this.#api, { ...draft, base, join })
         : saveCopy(this.#api, draft);
     })();
-    const run: Running = { from: draft.base, report };
+    const run: Running = { from: draft.base, text: draft.text, report };
     this.#running.set(id, run);
     const { written } = await report;
     if (this.#running.get(id) === run) this.#running.delete(id);

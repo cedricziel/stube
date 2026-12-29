@@ -15,7 +15,7 @@
   import { onMount, untrack } from "svelte";
   import type { NoteLink } from "../note-marks.ts";
   import type { Offer } from "../notes/tree.ts";
-  import { placeOf, sourceOf, stateOf } from "./bytes.ts";
+  import { placeOf, sourceOf, stateOf, towards } from "./bytes.ts";
   import { markdown } from "./grammar.ts";
   import { block, cell, edge, indent, link, toggle } from "./commands.ts";
   import { once } from "./late.ts";
@@ -152,7 +152,7 @@
     },
   };
 
-  /** The change that is under way is a tick somebody else saves. */
+  /** The change that is under way is not for this page to save. */
   let kept = false;
 
   /** Shows the heading that says `wanted`, and starts there. */
@@ -275,6 +275,13 @@
   $effect(() => {
     const next = text;
     if (!view || next === sourceOf(view.state)) return;
+    const change = towards(view.state, next);
+    if (change) {
+      kept = true;
+      view.dispatch(change);
+      kept = false;
+      return;
+    }
     const caret = view.state.selection.main.head;
     view.setState(untrack(() => stateOf(next, extensions(), caret)));
   });

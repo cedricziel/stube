@@ -4,6 +4,7 @@
  */
 import { invertedEffects } from "@codemirror/commands";
 import {
+  type ChangeSpec,
   EditorState,
   type Extension,
   MapMode,
@@ -13,7 +14,11 @@ import {
   StateEffect,
   StateField,
   Text,
+  Transaction,
+  type TransactionSpec,
 } from "@codemirror/state";
+
+import { linesOf, matches } from "./lines.ts";
 
 const BREAK = /\r\n|\r|\n/g;
 const MARK = "\uFEFF";
@@ -99,6 +104,50 @@ export function stateOf(source: string, extensions: Extension, cursor = 0): Edit
     selection: { anchor: Math.min(cursor, doc.length) },
     extensions: [field.init(() => ({ before, usual, others: RangeSet.of(others) })), undoable, extensions],
   });
+}
+
+/**
+ * What makes `state` say `source`, so that the cursor stays in its words and an undo takes back only
+ * what was typed here. Undefined when the line ends differ, which no change of the text can say.
+ */
+export function towards(state: EditorState, source: string): TransactionSpec | undefined {
+  const next = stateOf(source, []);
+  const now = state.field(field);
+  const then = next.field(field);
+  if (now.others.size || then.others.size || now.before !== then.before || now.usual !== then.usual) return undefined;
+  return {
+    changes: differences(state.doc, next.doc),
+    annotations: Transaction.addToHistory.of(false),
+    filter: false,
+  };
+}
+
+/** Each place where `b` differs from `a`, so that a cursor between two of them stays. */
+function differences(a: Text, b: Text): ChangeSpec[] {
+  const from = linesOf(a.toString());
+  const to = linesOf(b.toString());
+  const found: ChangeSpec[] = [];
+  let [i, j, at, into] = [0, 0, 0, 0];
+  for (const [n, m] of [...matches(from, to), [from.length, to.length] as const]) {
+    const old = from.slice(i, n).join("");
+    const put = to.slice(j, m).join("");
+    if (old !== put) {
+      const most = Math.min(old.length, put.length);
+      let head = 0;
+      while (head < most && old[head] === put[head]) head += 1;
+      let tail = 0;
+      while (tail < most - head && old[old.length - 1 - tail] === put[put.length - 1 - tail]) tail += 1;
+      found.push({
+        from: at + head,
+        to: at + old.length - tail,
+        insert: b.slice(into + head, into + put.length - tail),
+      });
+    }
+    at += old.length + (from[n]?.length ?? 0);
+    into += put.length + (to[m]?.length ?? 0);
+    [i, j] = [n + 1, m + 1];
+  }
+  return found;
 }
 
 /** The note as it goes into its file. */

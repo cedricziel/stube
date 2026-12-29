@@ -5,7 +5,7 @@
 import type { ApiAccess } from "@stube/sdk";
 import { SvelteMap } from "svelte/reactivity";
 import { readNote as parse } from "./note-read.ts";
-import { type Base, type Report, readNote, save } from "./note-save.ts";
+import { type Base, exact, type Report, readNote, save } from "./note-save.ts";
 import type { NotePart } from "./note-tree.ts";
 
 /** Ticks made within this time of each other are one version of the note. */
@@ -52,16 +52,6 @@ function linesOf(text: string, places: ReadonlySet<number>): Map<string, number 
     lines.set(line, lines.has(line) ? null : at);
   }
   return lines;
-}
-
-/** Decodes a note, or undefined when its bytes would not come back the same. */
-export function exact(bytes: BufferSource): string | undefined {
-  try {
-    // A byte order mark stays in the text, so a save keeps it.
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    return undefined;
-  }
 }
 
 interface Page {
