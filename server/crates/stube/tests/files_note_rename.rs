@@ -598,7 +598,9 @@ async fn an_assistant_asks_before_a_rename() {
         .as_str()
         .unwrap();
     assert!(
-        question.starts_with("Rename note and links to it: ") && question.contains("List.md"),
+        question.starts_with(
+            "Rename note: \"This note and the links to it in other notes: List.md\" ("
+        ),
         "{question}"
     );
     let answer = |action: &str, agreed: bool| {
@@ -617,6 +619,50 @@ async fn an_assistant_asks_before_a_rename() {
     assert_eq!(n.text(&trip), "[[Shoes]]");
     let again = call(json!({"arguments": args}), &forms);
     assert_eq!(again.structured(), done.structured());
+    n.f.stop().await;
+}
+
+/// Without the links the person agrees to something else, so the question says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_question_says_that_links_stop_working() {
+    let n = Notes::new().await;
+    let (_, _, other_agent) = n.other().await;
+    let book = n.book();
+    let list = n.note(&book, "List.md", "Shoes");
+    let trip = n.note(&book, "Trip.md", "[[List]]");
+    n.f.admin_sql(&["UPDATE core.mcp_approvals SET unattended_writes = false"])
+        .await;
+    let forms = json!({"elicitation": {"form": {}}});
+    let question = |agent: &str, id: &str| {
+        let args = json!({"id": id, "name": "Shoes", "change_links": false,
+            "idempotency_key": "alone"});
+        let asked = n.f.mcp_call_params(
+            agent,
+            "files_rename_note",
+            json!({"arguments": args}),
+            &forms,
+        );
+        asked.body["result"]["inputRequests"]["confirm"]["params"]["message"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let asked = question(&n.agent, &list);
+    let said = "Rename note: \"Only this note, links to it stop working: List.md\" (";
+    assert!(asked.starts_with(said), "{asked}");
+    assert_eq!(
+        (n.name(&list).as_str(), n.text(&trip).as_str()),
+        ("List.md", "[[List]]")
+    );
+
+    // A note the caller may not view reads like an unknown one.
+    let unknown = "stube:files:file:01920000-0000-7000-8000-000000000001";
+    let hidden = question(&other_agent, &list);
+    assert!(!hidden.contains("List"), "{hidden}");
+    assert_eq!(
+        hidden.replace(&list, unknown),
+        question(&other_agent, unknown)
+    );
     n.f.stop().await;
 }
 
