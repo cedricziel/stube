@@ -51,6 +51,24 @@ impl ModuleTxSource {
 
 impl TxSource for ModuleTxSource {
     fn begin<'a>(&'a self, scope: &'a TxScope) -> BoxFuture<'a, Result<HouseholdTx, Problem>> {
+        self.begin_scoped(scope, "BEGIN ISOLATION LEVEL READ COMMITTED")
+    }
+}
+
+impl ModuleTxSource {
+    /// Only read-only exports can use an older snapshot. Never commit module writes here.
+    pub(crate) fn read_snapshot<'a>(
+        &'a self,
+        scope: &'a TxScope,
+    ) -> BoxFuture<'a, Result<HouseholdTx, Problem>> {
+        self.begin_scoped(scope, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+    }
+
+    fn begin_scoped<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        statement: &'static str,
+    ) -> BoxFuture<'a, Result<HouseholdTx, Problem>> {
         Box::pin(async move {
             let household = scope.household();
             // Jobs and events are not checked: a purge waits for the module's running
@@ -63,11 +81,7 @@ impl TxSource for ModuleTxSource {
             // The commit's check reads the household's choice after taking a lock, which
             // an older snapshot would not show; a core transaction may carry that check
             // too.
-            let begun = self
-                .db
-                .pool()
-                .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
-                .await;
+            let begun = self.db.pool().begin_with(statement).await;
             let mut tx = begun.map_err(|e| match e {
                 // Overload, not a fault: callers may retry.
                 sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed => {
