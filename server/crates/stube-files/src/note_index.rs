@@ -39,7 +39,7 @@ const RUN: Budget = Budget {
     time: Duration::from_secs(30),
 };
 /// A longer note has no marks.
-const MAX_BYTES: i64 = 1024 * 1024;
+const MAX_BYTES: usize = 1024 * 1024;
 /// The longest link or tag kept, as the table checks.
 const MAX_TEXT: usize = 1000;
 /// How long a note waits that could not be read, or that is in a dot folder.
@@ -145,13 +145,14 @@ fn hidden(chain: &Chain) -> bool {
 }
 
 /// The text of a note, empty when it is too long or no text. `None` when the storage could
-/// not give it.
+/// not give it or the upload is not settled.
 pub(crate) async fn content(
     ctx: &ModuleCtx,
     scope: &TxScope,
     note: &Stored,
 ) -> Result<Option<String>, Problem> {
-    if note.size > MAX_BYTES {
+    let long = |size: u64| size > MAX_BYTES as u64;
+    if long(note.size.unsigned_abs()) {
         return Ok(Some(String::new()));
     }
     let hash: [u8; 32] = note
@@ -166,9 +167,17 @@ pub(crate) async fn content(
         .read(scope, &id, &BlobHash::from_bytes(hash), ByteRange::Full)
         .await;
     let Ok(mut blob) = blob else { return Ok(None) };
+    // The file's own size is 0 until its upload is settled, so such a note is read later.
+    let too_long = || (note.size > 0).then(String::new);
+    if long(blob.meta.size) {
+        return Ok(too_long());
+    }
     let mut bytes = Vec::new();
     while let Some(part) = blob.body.next().await {
         let Ok(part) = part else { return Ok(None) };
+        if bytes.len() + part.len() > MAX_BYTES {
+            return Ok(too_long());
+        }
         bytes.extend_from_slice(&part);
     }
     Ok(Some(String::from_utf8(bytes).unwrap_or_default()))

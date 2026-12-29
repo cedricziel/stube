@@ -8,6 +8,7 @@ mod inprocess;
 #[path = "common/net.rs"]
 mod net;
 #[path = "common/notes.rs"]
+#[expect(dead_code, reason = "helpers the other test binaries use")]
 mod notes;
 #[path = "parity/mod.rs"]
 mod parity;

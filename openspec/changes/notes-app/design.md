@@ -86,7 +86,8 @@ Renaming in Notes, or with `files_rename_note`, renames the file. If the person 
 If the person sees only single notes of the notebook, or the note is in no notebook, only the file is renamed. A link that others read as a nearer note of the same name, hidden from this person, would otherwise be sent to the wrong note. With this rule the rename never meets a note that is hidden from the person.
 
 - The texts are read and rewritten first. One transaction then renames the file and saves each changed note, so either everything has the new name or nothing changed. It changes only live notes (D3) that this person may edit at that moment, each through the ordinary save, so each change is an earlier version that can be restored and names who made it.
-- One request changes at most 500 notes and 16 MiB of text. The rest stays as it is and is counted as not changed.
+- One request changes at most 500 notes and 16 MiB of text. The rest stays as it is and is counted as not changed. The bytes read and written count, not the size in the file's row, which is 0 until an upload is settled.
+- It stores new content, so it needs `core:write` besides `files:write`, as the other ways to save do. That holds for `dry_run` too.
 - **Other people's notes.** In a shared notebook their notes change too when the person may edit them, since a shared notebook is one collection. Notes the person may only view stay as they are, and the answer says how many. When only the file is renamed, `links_checked` is `false` and the window says that links did not change. The answer is the same whether the note is in no notebook or in one that this person cannot see, and it never says that a link exists.
 - A note that somebody saved after it was read stays as it is and is counted. A repeated request with the same key changes nothing twice.
 - A link that meant another note of the same name is left alone.

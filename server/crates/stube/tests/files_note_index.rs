@@ -203,6 +203,36 @@ async fn a_note_that_fails_does_not_stop_the_others() {
     n.f.stop().await;
 }
 
+/// The size of a file is 0 from the moment its content is attached until its upload is settled.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_note_is_not_read_while_its_size_is_unknown() {
+    let n = Notes::new().await;
+    let text = format!("[[Shoes]]\n{}", "a".repeat(1024 * 1024));
+    let long = n.upload(&n.home, "Long.md", &text);
+    let short = n.note(&n.home, "Short.md", "[[Shoes]]");
+    n.wait_read(&[&long, &short]).await;
+    n.f.admin_sql(&[
+        "UPDATE m_files.nodes SET size = 0 WHERE name IN ('Long.md', 'Short.md')",
+        "DELETE FROM m_files.note_marks",
+        "DELETE FROM m_files.note_index",
+    ])
+    .await;
+    let new = n.note(&n.home, "New.md", "Sunday");
+    n.wait_read(&[&new, &long, &short]).await;
+    assert_eq!(n.marks(&long).await, []);
+    assert_eq!(n.marks(&short).await, [mark("link", "shoes", "Shoes")]);
+    let mut tx = n.tx().await;
+    let later: Vec<String> = sqlx::query_scalar(
+        "SELECT n.name FROM m_files.note_index i JOIN m_files.nodes n ON n.id = i.note_id \
+         WHERE i.retry_after IS NOT NULL",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    assert_eq!(later, ["Long.md"]);
+    n.f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deleted_note_leaves_no_rows() {
     let n = Notes::new().await;

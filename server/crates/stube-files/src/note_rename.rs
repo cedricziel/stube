@@ -42,7 +42,7 @@ const PATH: &str = "/files/{id}/note-rename";
 /// The most notes whose links one rename changes. The rest stays as it is and is counted.
 const LIMIT: usize = 500;
 /// The most bytes of text one rename reads and writes.
-const MAX_BYTES: i64 = 16 * 1024 * 1024;
+const MAX_BYTES: usize = 16 * 1024 * 1024;
 /// The notes read first, so that a link saved a moment ago is known.
 const FRESH: note_index::Budget = note_index::Budget {
     notes: 50,
@@ -141,8 +141,8 @@ fn rewritten(link: &Link, new: &str, note: &Target, targets: &[Target], folder: 
 }
 
 /// `text` with `rename` put in the place of the names it answers for; `None` when that would
-/// change anything else in how the note reads.
-fn replace(text: &str, rename: impl Fn(&Link) -> Option<String>) -> Option<String> {
+/// change anything else in how the note reads, or make it longer than `most` bytes.
+fn replace(text: &str, most: usize, rename: impl Fn(&Link) -> Option<String>) -> Option<String> {
     let mut wanted = note_marks::read(text);
     let mut out = String::with_capacity(text.len());
     let mut done = 0;
@@ -152,6 +152,9 @@ fn replace(text: &str, rename: impl Fn(&Link) -> Option<String>) -> Option<Strin
         out.push_str(&name);
         done = link.at.end;
         link.name = name;
+        if out.len() + text.len() - done > most {
+            return None;
+        }
     }
     if done == 0 {
         return None;
@@ -262,28 +265,35 @@ async fn plan(
     .map_err(|e| Problem::internal(&e))?;
     tx.commit().await?;
     notes.truncate(LIMIT);
-    let mut bytes = 0;
-    notes.retain(|note| {
-        bytes += note.size;
-        bytes <= MAX_BYTES
-    });
     plan.not_changed = from.len() - notes.len();
+    let mut bytes = 0;
     for stored in notes {
         let folder = from.get(&stored.id).copied().flatten();
-        let text = note_index::content(ctx, scope, &stored).await?;
+        let text = if bytes > MAX_BYTES {
+            None
+        } else {
+            note_index::content(ctx, scope, &stored).await?
+        };
+        let read = text.as_ref().map_or(0, String::len);
+        bytes += read;
+        let text = text.filter(|_| bytes <= MAX_BYTES);
         let changed = text.zip(folder).and_then(|(text, folder)| {
-            replace(&text, |link| {
+            // A long name can make a note with many links much longer.
+            replace(&text, MAX_BYTES - bytes + read, |link| {
                 let means = note_marks::key(&link.name) == old_key
                     && resolve(&now, &link.name, Some(folder)) == Some(id);
                 means.then(|| rewritten(link, new, &note, &then, folder))
             })
         });
         match changed {
-            Some(text) => plan.changes.push(Change {
-                id: stored.id,
-                version: stored.content_version,
-                text,
-            }),
+            Some(text) => {
+                bytes += text.len().saturating_sub(read);
+                plan.changes.push(Change {
+                    id: stored.id,
+                    version: stored.content_version,
+                    text,
+                });
+            }
             None => plan.not_changed += 1,
         }
     }
@@ -462,7 +472,10 @@ pub(crate) fn spec() -> RouteSpec {
     RouteSpec::new(1, Method::POST, PATH, post(route), operation)
         .with_components(components)
         .with_meta(
-            RouteMeta::rest(&Method::POST).with_idempotency(IdempotencyMode::ReplayAuthorized),
+            // It stores new content, like the content routes.
+            RouteMeta::rest(&Method::POST)
+                .with_extra_scope("core:write")
+                .with_idempotency(IdempotencyMode::ReplayAuthorized),
         )
 }
 
@@ -477,6 +490,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "name":{"type":"string","description":"The new name; .md is added"},
         "dry_run":{"type":"boolean"}}}))
     .output_schema(json!(RenamedNote::schema()))
+    .extra_scopes(["core:write"])
     .transactional_replay()
     .annotations(ToolAnnotations::new(false, true, true, false))
     .output_trust(OutputTrust::UserControlled)
@@ -510,21 +524,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_text_stays_within_the_limit() {
+        let text = "[[List]] [[List]] end";
+        let new = |most| replace(text, most, |_| Some("Shoes".into()));
+        assert_eq!(new(23).as_deref(), Some("[[Shoes]] [[Shoes]] end"));
+        assert_eq!(new(22), None);
+    }
+
+    #[test]
     fn only_the_name_changes() {
         let text = "---\nup: \"[[List]]\"\n---\r\n# [[list#Shoes|shoes]] `[[List]]`\r\n\
                     | a |\n| - |\n| [[ Trips/List.md \\| x]] |\n\n[[Lists]] ![[List]] &amp;";
-        let new = replace(text, |link| {
+        let new = replace(text, usize::MAX, |link| {
             (note_marks::key(&link.name) == "list").then(|| link.name.replace("ist", "ist 2"))
         });
         let wanted = "---\nup: \"[[List]]\"\n---\r\n# [[list 2#Shoes|shoes]] `[[List]]`\r\n\
                       | a |\n| - |\n| [[ Trips/List 2.md \\| x]] |\n\n[[Lists]] ![[List 2]] &amp;";
         assert_eq!(new.as_deref(), Some(wanted));
-        assert_eq!(replace(text, |_| None), None);
+        assert_eq!(replace(text, usize::MAX, |_| None), None);
     }
 
     #[test]
     fn a_name_that_would_read_as_something_else_is_not_written() {
-        let read = |name: &str| replace("**[[List]]**", |_| Some(name.to_owned()));
+        let read = |name: &str| replace("**[[List]]**", usize::MAX, |_| Some(name.to_owned()));
         assert_eq!(read("A <b>").as_deref(), None);
         assert_eq!(read("A `b`").as_deref(), None);
         assert_eq!(read("a_b * c").as_deref(), Some("**[[a_b * c]]**"));

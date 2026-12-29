@@ -55,6 +55,26 @@ impl Notes {
         made.structured()["id"].as_str().unwrap().to_owned()
     }
 
+    /// A note of any length, sent like the app does.
+    pub(crate) fn upload(&self, parent: &str, name: &str, text: &str) -> String {
+        let headers = [
+            ("Upload-Complete", "?1".to_owned()),
+            ("Upload-Length", text.len().to_string()),
+            ("Content-Type", "text/markdown".to_owned()),
+        ];
+        let sent =
+            self.f
+                .rest_with_headers(&self.user, "POST", "/api/v1/uploads", &headers, Some(text));
+        assert_eq!(sent.status, 201, "{}", sent.text);
+        let body = json!({"parent": parent, "name": name, "blob": sent.body["blake3"]});
+        let path = "/api/files/v1/files";
+        let made = self
+            .f
+            .rest_with_idempotency(&self.user, "POST", path, Some(body), name);
+        assert_eq!(made.status, 201, "{}", made.text);
+        made.body["id"].as_str().unwrap().to_owned()
+    }
+
     pub(crate) fn mark(&self, token: &str, folder: &str) -> Reply {
         self.f
             .rest(token, "POST", BOOKS, Some(json!({"folder": folder})))

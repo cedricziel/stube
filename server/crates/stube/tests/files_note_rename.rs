@@ -324,6 +324,59 @@ async fn a_change_meanwhile_is_kept() {
     n.f.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rename_needs_the_scope_that_stores_content() {
+    let n = Notes::new().await;
+    let book = n.book();
+    let list = n.note(&book, "List.md", "Shoes");
+    let trip = n.note(&book, "Trip.md", "[[List]]");
+    let scopes = "core:read files:read files:write";
+    let user = n.f.token("user", scopes, "/api", n.f.home);
+    let agent = n.f.token("agent", scopes, "/mcp", n.f.home);
+    for dry_run in [true, false] {
+        let rest = n.rename(&user, &list, json!({"name": "Shoes", "dry_run": dry_run}));
+        assert_eq!(rest.status, 403, "{}", rest.text);
+        let args = json!({"id": list, "name": "Shoes", "dry_run": dry_run,
+            "idempotency_key": format!("scope {dry_run}")});
+        let tool = n.f.mcp_call(&agent, "files_rename_note", &args);
+        assert_eq!(tool.status, 403, "{}", tool.text);
+    }
+    assert_eq!(n.name(&list), "List.md");
+    assert_eq!(n.text(&trip), "[[List]]");
+    n.f.stop().await;
+}
+
+/// The size of a file is 0 from the moment its content is attached until its upload is settled.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_limits_count_what_is_read() {
+    let n = Notes::new().await;
+    let book = n.book();
+    let list = n.note(&book, "List.md", "Shoes");
+    // With the long name the first note takes 15.9 MB, so the second would pass 16 MiB.
+    n.upload(&book, "First.md", &"[[List]]\n".repeat(65_000));
+    let text = format!("[[List]]\n{}", "a".repeat(999_991));
+    n.upload(&book, "Second.md", &text);
+    n.upload(&book, "Too long.md", &text.repeat(2));
+    // The links are entered by hand, so that no reading of notes is needed for them.
+    n.f.admin_sql(&[
+        "UPDATE m_files.nodes SET size = 0 WHERE name <> 'List.md' AND kind = 'file'",
+        "INSERT INTO m_files.note_marks (household_id, note_id, kind, text, key) \
+         SELECT household_id, id, 'link', 'List', 'list' FROM m_files.nodes \
+         WHERE size = 0 AND kind = 'file' ON CONFLICT DO NOTHING",
+        "INSERT INTO m_files.note_index (household_id, note_id, content_version, rules) \
+         SELECT household_id, id, content_version, 1000 FROM m_files.nodes \
+         WHERE size = 0 AND kind = 'file' \
+         ON CONFLICT (household_id, note_id) DO UPDATE SET rules = 1000, \
+           content_version = excluded.content_version, retry_after = NULL",
+    ])
+    .await;
+    let dry = json!({"name": "a".repeat(240), "dry_run": true});
+    assert_eq!(counts(&n.rename(&n.user, &list, dry)), (1, 2));
+    let dry = json!({"name": "Shoes", "dry_run": true});
+    assert_eq!(counts(&n.rename(&n.user, &list, dry)), (2, 1));
+    n.f.stop().await;
+}
+
 /// A new note is saved again while the rename looks for links.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_note_saved_during_the_search_counts() {
