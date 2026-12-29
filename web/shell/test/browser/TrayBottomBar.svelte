@@ -8,7 +8,7 @@
     $props();
 </script>
 
-<BottomBar {windows} onhome={() => undefined}>
+<BottomBar {windows} onhome={() => undefined} onsearch={() => undefined}>
   {#snippet end()}
     <ProgressTray {progress} moduleName={(id: string): string => id} />
   {/snippet}

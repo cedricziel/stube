@@ -8,7 +8,7 @@
   import type { WindowEntry } from "./context/windows.ts";
   import ToastRegion from "./context/ToastRegion.svelte";
   import Desktop from "./desktop/Desktop.svelte";
-  import EmptyDesktop from "./desktop/EmptyDesktop.svelte";
+  import Home from "./desktop/Home.svelte";
   import {
     Button,
     EmptyState,
@@ -78,19 +78,14 @@
     });
   });
 
-  /** Back past the first app shows the open apps, or the launcher without any. */
-  function home(): void {
-    const switcher = document.querySelector<HTMLElement>(
-      ".bottom-bar .switcher button",
-    );
-    if (switcher) switcher.click();
-    else launcher = true;
-  }
   $effect(() =>
     untrack(() =>
       syncLocation(shell.windows, window, {
         compact: () => compact.current,
-        onhome: home,
+        // Back past the first app.
+        onhome: () => {
+          shell.windows.showHome();
+        },
       }),
     ),
   );
@@ -138,6 +133,13 @@
     const module = app.module ?? systemModule(app);
     if (module) shell.windows.open(module);
   }
+  /** Resolved afresh, so that a file whose access ended does not open from an old answer. */
+  function openFile(id: string): void {
+    void shell.objects.open(id).catch((error: unknown) => {
+      console.error(error);
+      shell.toasts.show(t.opening.noItem, { kind: "error" });
+    });
+  }
   function openBackups(): void {
     const app = apps.find((a) => a.id === "system:admin");
     const module = app && systemModule(app);
@@ -176,13 +178,26 @@
         compact={compact.current}
       >
         {#snippet empty()}
-          <EmptyDesktop
+          <Home
             {apps}
-            onlauncher={() => {
-              launcher = true;
-            }}
+            name={booted.session.display_name}
+            household={booted.manifest.household.name}
+            locale={shell.locale}
             onopen={openApp}
-          />
+          >
+            {#snippet parts()}
+              {#if apps.some((app) => app.id === "files")}
+                {#await import("./desktop/RecentFiles.svelte") then { default: RecentFiles }}
+                  <RecentFiles
+                    api={shell.api}
+                    household={booted.session.household_id}
+                    locale={shell.locale}
+                    onopen={openFile}
+                  />
+                {/await}
+              {/if}
+            {/snippet}
+          </Home>
         {/snippet}
         {#snippet content(entry: WindowEntry)}
           {#if entry.turnedOff}
@@ -236,6 +251,9 @@
     <BottomBar
       windows={shell.windows}
       onhome={() => {
+        shell.windows.showHome();
+      }}
+      onsearch={() => {
         launcher = true;
       }}
       {end}

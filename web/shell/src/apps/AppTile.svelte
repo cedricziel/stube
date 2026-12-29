@@ -6,18 +6,22 @@
     app,
     icon,
     small = false,
+    large = false,
   }: {
     /** A module id, or `system:<app>`. */
     app: string;
     icon: IconName;
     /** The title bar's size; the dock's is larger. */
     small?: boolean;
+    /** Home's size. */
+    large?: boolean;
   } = $props();
 </script>
 
 <span
   class="tile {appColour(app)}"
   class:small
+  class:large
   data-app-tile
   aria-hidden="true"
 >
@@ -39,6 +43,12 @@
     inline-size: var(--space-6);
     block-size: var(--space-6);
     border-radius: var(--radius-sm);
+  }
+
+  .large {
+    inline-size: calc(var(--space-12) + var(--space-2));
+    block-size: calc(var(--space-12) + var(--space-2));
+    border-radius: var(--radius-xl);
   }
 
   .files {

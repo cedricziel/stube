@@ -4,6 +4,12 @@ body {
   margin: 0;
 }
 
+/* On a phone held sideways, Safari enlarges some of the text, and keeps it so when turned back. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
   background: var(--desktop);
   color: var(--ink);

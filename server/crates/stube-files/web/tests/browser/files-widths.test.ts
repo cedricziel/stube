@@ -36,8 +36,8 @@ afterEach(async () => {
 });
 
 /** A folder two levels down with a Markdown file selected, the most the toolbar ever holds. */
-async function open(width: number) {
-  await page.viewport(width, 700);
+async function open(width: number, height = 700) {
+  await page.viewport(width, height);
   const box = document.createElement("div");
   box.style.cssText =
     "display: grid; grid-template-rows: minmax(0, 1fr); height: 100vh";
@@ -208,5 +208,58 @@ describe("A new note from the keyboard", () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(opener);
     });
+  });
+
+  it("shows_the_line_when_the_keyboard_is_open_already", async () => {
+    const seen = Object.assign(new EventTarget(), {
+      width: 750,
+      height: 338,
+      offsetTop: 0,
+      scale: 1,
+    });
+    const real = window.visualViewport;
+    const matches = window.matchMedia.bind(window);
+    Object.defineProperty(window, "visualViewport", { value: seen, configurable: true });
+    window.matchMedia = (query) =>
+      query === "(pointer: coarse)"
+        ? Object.assign(new EventTarget(), matches("all"), { matches: true })
+        : matches(query);
+    try {
+      const el = await open(750, 338);
+      await userEvent.click(button(el, "Add") as HTMLElement);
+      await userEvent.click(page.getByRole("menuitem", { name: "New note" }));
+      await waitFor(() => {
+        expect(document.activeElement?.tagName).toBe("INPUT");
+      });
+      const keyboard = (height: number): void => {
+        seen.height = height;
+        seen.dispatchEvent(new Event("resize"));
+      };
+      // The keyboard comes for the name and stays for the text.
+      keyboard(46);
+      await userEvent.keyboard("Shopping{Enter}");
+      await waitFor(() => {
+        expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Text of/);
+      });
+      const inView = async (): Promise<void> => {
+        // The text scrolls once more after it was laid out.
+        for (let n = 0; n < 5; n++) await new Promise(requestAnimationFrame);
+        const line = document.activeElement?.querySelector(".cm-line");
+        const { top, bottom } = line?.getBoundingClientRect() ?? {};
+        expect(top).toBeGreaterThanOrEqual(0);
+        expect(bottom).toBeLessThanOrEqual(46);
+      };
+      await inView();
+      for (const letter of "Milk") {
+        await userEvent.keyboard(letter);
+        await inView();
+      }
+      keyboard(338);
+      keyboard(46);
+      await inView();
+    } finally {
+      Object.defineProperty(window, "visualViewport", { value: real, configurable: true });
+      window.matchMedia = matches;
+    }
   });
 });

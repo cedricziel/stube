@@ -52,9 +52,9 @@ You can also choose **Later** and create the codes another time, in **Settings**
 
    ![The page Continue as Mara with the buttons Continue, Cancel and Use another account](images/joining/continue.png)
 
-2. Choose **Open launcher**. The launcher lists your apps.
+2. Stube opens **Home**, which shows a tile for each of your apps.
 
-   ![The launcher on a phone with a list of apps, such as Contacts, Files and Photos](images/joining/apps-phone.png)
+   ![Home on a phone with a greeting and a tile for each app, such as Contacts, Files and Photos](images/joining/apps-phone.png)
 
 ## Set up the apps on your phone
 
