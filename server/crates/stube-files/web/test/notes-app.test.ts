@@ -340,7 +340,7 @@ describe("Editing a note", () => {
   it("a_save_by_hand_says_so", async () => {
     const { type, ui, area, garden } = await edit();
     type("Beans in June");
-    expect(await ui.findByText("Not saved yet")).toBeTruthy();
+    expect(await ui.findByText("Saving…")).toBeTruthy();
     saveNow(area);
     expect(await ui.findByText("Saved")).toBeTruthy();
     expect(textOf(area)).toBe("Beans in June");
@@ -520,7 +520,8 @@ describe("Editing a note", () => {
     fireEvent.click(ui.getByRole("treeitem", { name: "Garden" }));
     expect(await ui.findByText("Beans in June")).toBeTruthy();
     server.fail = undefined;
-    fireEvent.click(ui.getByRole("button", { name: "Save note" }));
+    // It is tried again without being asked, and at once when the connection is back.
+    window.dispatchEvent(new Event("online"));
     await waitFor(() => {
       expect(garden()?.text).toBe("Beans in June");
     });

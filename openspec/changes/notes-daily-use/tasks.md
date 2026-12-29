@@ -71,8 +71,9 @@ Requires: notes-daily-use group 12
 
 Goes live together with group 14.
 
-- [ ] 13.1 Save after a pause and at least every 30 seconds, one save at a time, for the version that was read. Measure versions and storage for an hour of writing first and choose the pause with them. Amend D7.
-- [ ] 13.2 Show "Saved", "Saving…" and "Not saved: no connection", and keep the text on the device until the server has it.
+- [x] 13.1 Save after a pause and at least every 30 seconds, one save at a time, for the version that was read. Measure versions and storage for an hour of writing first and choose the pause with them. Amend D7.
+- [x] 13.2 Show "Saved", "Saving…" and "Not saved: no connection"; the text stays in the window and is tried again (`notes-saving.test.ts`). Keeping it on the device is #2659.
+- [ ] 13.3 Write in the page of a Markdown file in Files, without a dialog.
 
 ## 14. Versions as sittings (scope `files`)
 

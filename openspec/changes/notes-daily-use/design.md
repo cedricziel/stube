@@ -68,7 +68,25 @@ The rules of D5 stay for a tick. Moving parts of a note by dragging comes later.
 
 Unsaved text is lost today when the Files window closes or a phone stops the app. Group 6 saves a changed note in place when its editor closes, when its page, preview or window goes, and when the app goes to the background. A new note that has text is created in the same way once it can be started in one step. The rules of **Save note** stay: another person's change is never overwritten. An empty new note leaves nothing behind.
 
-It saves when leaving and not while typing, so an evening of writing makes a few versions instead of hundreds. Versions count toward storage.
+In Files it saves when leaving and not while typing. Versions count toward storage.
+
+**Saving while writing.** Changed on 29 December 2026, by the decision of the user that every save stays a version for ever. Notes also saves five seconds after the last key, and after 30 seconds at the latest while somebody writes without a pause. One save of a note runs at a time, for the version that was read, so the rules of a conflict stay as they are. Text that is back as it was makes no version.
+
+- The header says **Saving…**, **Saved** or **Not saved: no connection**. A screen reader is told only about a save the person asked for, a failure, and that saving works again.
+- A save without an answer is sent again after 5, 10, 20 and then every 30 seconds, with the next pause in typing, and when the browser is online again. It keeps its `Idempotency-Key`, so a lost answer makes no second file. A refusal is said once and is not repeated by itself.
+- A new note has no file while the cursor is in its first line, because that line gives the name. No "Untitled" file appears.
+- A save while writing does not read the notebook again. The look every 30 seconds does.
+
+**The pause.** Measured on 29 December 2026. The typing is simulated: three people from fluent to halting, 20 hours each. The bytes, times and queries come from 1,100 real saves on a throwaway server on a busy host.
+
+| An hour of writing | 2 seconds | 5 seconds |
+| --- | --- | --- |
+| Versions | 169 to 206 | 114 to 117 |
+| Counted storage, note of 5 KB | 1.5 to 1.8 MB | 0.8 to 1.2 MB |
+| Counted storage, note of 100 KB | 17 to 21 MB | 12 MB |
+| Counted storage, note of 200 KB | 34 to 41 MB | 23 to 24 MB |
+
+Five seconds makes a third to almost a half fewer versions. Leaving a note, switching away and Ctrl or Cmd with S save at once, so nobody waits for the pause. Most saves then come from the limit of 30 seconds, so a longer pause gains little. One save took 0.23 seconds in the middle. A version of a small note takes about 34 KB on the disk of that host and 4 to 15 KB in the database, whatever its size. The first page of the history took 23 ms with 1,000 versions of a note, 42 ms with 11,000 and 60 ms with 51,000, so nothing changes there. Versions of large notes could be stored smaller later; none is dropped.
 
 A phone may stop the app before the save ends. The text is then still lost unless a locked copy exists; saving earlier by hand stays possible. A failed save keeps the draft as today.
 
