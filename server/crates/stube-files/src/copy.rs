@@ -75,6 +75,29 @@ impl CopyRow {
             depth: row.try_get("depth")?,
         })
     }
+
+    fn content(&self) -> Result<Option<BlobHash>, Problem> {
+        let bytes = self.blob_hash.as_deref().map(<[u8; 32]>::try_from);
+        Ok(bytes
+            .transpose()
+            .map_err(|error| Problem::internal(&error))?
+            .map(BlobHash::from_bytes))
+    }
+}
+
+/// A row that was added for a copy, whose content is not attached yet.
+struct Copied {
+    id: Uuid,
+    kind: Kind,
+    source: Uuid,
+    hash: Option<BlobHash>,
+    name: Name,
+}
+
+/// Who copies: a person in a request, or the job that goes on for them.
+enum Copier<'a> {
+    Person(&'a Principal),
+    Job(&'a TxScope),
 }
 
 impl<'row> sqlx::FromRow<'row, sqlx::postgres::PgRow> for CopyRow {
@@ -428,6 +451,7 @@ async fn copy_rows(
         rows,
     } = plan;
     let mut copies = BTreeMap::new();
+    let mut inserted = Vec::with_capacity(rows.len());
     for row in &rows {
         let parent = match row.parent {
             Some(source_parent) if row.id != root_source => *copies
@@ -440,9 +464,11 @@ async fn copy_rows(
         } else {
             Name::parse(&row.name, "/name")?
         };
-        let new_id = copy_node(ctx, tx, principal, destination_space, parent, row, &name).await?;
-        copies.insert(row.id, new_id);
+        let copy = insert_copy(ctx, tx, principal, destination_space, parent, row, name).await?;
+        copies.insert(row.id, copy.id);
+        inserted.push(copy);
     }
+    publish_copies(ctx, tx, &Copier::Person(principal), &inserted).await?;
     copies
         .get(&root_source)
         .copied()
@@ -458,17 +484,25 @@ async fn copy_node(
     source: &CopyRow,
     name: &Name,
 ) -> Result<Uuid, Problem> {
+    let copy = insert_copy(ctx, tx, principal, space, parent, source, name.clone()).await?;
+    let id = copy.id;
+    publish_copies(ctx, tx, &Copier::Person(principal), &[copy]).await?;
+    Ok(id)
+}
+
+/// Adds the copy of one row and its permission. [`publish_copies`] has to follow.
+async fn insert_copy(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    space: Uuid,
+    parent: Uuid,
+    source: &CopyRow,
+    name: Name,
+) -> Result<Copied, Problem> {
     let kind = Kind::parse(&source.kind)?;
     let id = Uuid::now_v7();
-    let hash = source
-        .blob_hash
-        .as_deref()
-        .map(|bytes| {
-            <[u8; 32]>::try_from(bytes)
-                .map(BlobHash::from_bytes)
-                .map_err(|error| Problem::internal(&error))
-        })
-        .transpose()?;
+    let hash = source.content()?;
     sqlx::query(
         "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
          name_key, origin, blob_hash, media_type, size, created_by, modified_by, written_by) \
@@ -501,49 +535,65 @@ async fn copy_node(
             &[],
         )
         .await?;
-    if let Some(hash) = hash {
-        reference_copy(ctx, tx, principal, source.id, id, hash, name).await?;
-    }
-    crate::events::node(
-        ctx,
-        tx,
-        Some(principal),
-        crate::events::verb(kind, crate::events::Verb::Created),
-        ChangeKind::Created,
+    Ok(Copied {
         id,
-        &[],
-    )
-    .await?;
-    Ok(id)
+        kind,
+        source: source.id,
+        hash,
+        name,
+    })
 }
 
-async fn reference_copy(
+/// Attaches the contents of `copies` and publishes them.
+///
+/// This comes after every permission of the transaction, and takes all contents at once, as
+/// the lock order in [`crate::tree`] asks for.
+async fn publish_copies(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
-    principal: &Principal,
-    source: Uuid,
-    copy: Uuid,
-    hash: BlobHash,
-    name: &Name,
+    author: &Copier<'_>,
+    copies: &[Copied],
 ) -> Result<(), Problem> {
-    let source_gid =
-        GlobalId::from_parts("files", "file", source).map_err(|error| Problem::internal(&error))?;
-    let owner =
-        GlobalId::from_parts("files", "file", copy).map_err(|error| Problem::internal(&error))?;
-    let blobs = ctx.blobs().map_err(|error| {
-        tracing::error!(%error, "the blob store is unavailable");
-        Problem::core(CoreProblem::Internal)
-    })?;
-    blobs
-        .reference(
+    let contents: Vec<BlobHash> = copies.iter().filter_map(|copy| copy.hash).collect();
+    let blobs = ctx.blobs().map_err(|error| Problem::internal(&error))?;
+    blobs.lock(tx, &contents).await?;
+    for copy in copies {
+        let Some(hash) = &copy.hash else { continue };
+        let global = |id| {
+            GlobalId::from_parts("files", "file", id).map_err(|error| Problem::internal(&error))
+        };
+        let (source, owner) = (global(copy.source)?, global(copy.id)?);
+        let name = Some(copy.name.as_str());
+        match author {
+            Copier::Person(principal) => {
+                let via = Grant::Via(&source);
+                blobs
+                    .reference(tx, principal, hash, &owner, via, name)
+                    .await?;
+            }
+            Copier::Job(scope) => {
+                blobs
+                    .reference_from_scoped(tx, scope, hash, &source, &owner, name)
+                    .await?;
+            }
+        }
+    }
+    let principal = match author {
+        Copier::Person(principal) => Some(*principal),
+        Copier::Job(_) => None,
+    };
+    for copy in copies {
+        crate::events::node(
+            ctx,
             tx,
             principal,
-            &hash,
-            &owner,
-            Grant::Via(&source_gid),
-            Some(name.as_str()),
+            crate::events::verb(copy.kind, crate::events::Verb::Created),
+            ChangeKind::Created,
+            copy.id,
+            &[],
         )
         .await?;
+    }
     Ok(())
 }
 
@@ -720,30 +770,25 @@ pub async fn step(
         tx.commit().await?;
         return Ok(true);
     }
+    // The job may only use the scoped writes, and a WebDAV request, which copies the batches
+    // itself, only the principal's.
+    let author = match scope.actor() {
+        Actor::Principal(principal) => Copier::Person(principal),
+        _ => Copier::Job(scope),
+    };
     let mut batch = CopyBatchContext { scope, space };
+    let mut copies = Vec::with_capacity(rows.len());
     for batch_row in &rows {
         let name = Name::parse(&batch_row.source.name, "/name")?;
         let parent = batch_row.destination_parent;
         let source = &batch_row.source;
-        // The job may only use the scoped writes, and a WebDAV request, which copies
-        // the batches itself, only the principal's.
-        let id = if let Actor::Principal(principal) = scope.actor() {
-            copy_node(ctx, &mut tx, principal, space, parent, source, &name).await?
-        } else {
-            // The scoped copy publishes nothing, unlike the principal's.
-            let id = copy_node_scoped(ctx, &mut tx, &mut batch, parent, source, &name).await?;
-            let kind = Kind::parse(&source.kind)?;
-            crate::events::node(
-                ctx,
-                &mut tx,
-                None,
-                crate::events::verb(kind, crate::events::Verb::Created),
-                ChangeKind::Created,
-                id,
-                &[],
-            )
-            .await?;
-            id
+        let copy = match &author {
+            Copier::Person(principal) => {
+                insert_copy(ctx, &mut tx, principal, space, parent, source, name).await?
+            }
+            Copier::Job(_) => {
+                insert_copy_scoped(ctx, &mut tx, &mut batch, parent, source, name).await?
+            }
         };
         sqlx::query(
             "UPDATE m_files.copy_nodes SET target_id = $3 WHERE household_id = core.current_household() \
@@ -751,11 +796,13 @@ pub async fn step(
         )
         .bind(request.target)
         .bind(batch_row.source.id)
-        .bind(id)
+        .bind(copy.id)
         .execute(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
+        copies.push(copy);
     }
+    publish_copies(ctx, &mut tx, &author, &copies).await?;
     // The parent tuple writes above serialize this transaction with ACL updates.
     // Check while holding that lock so a denial rolls back the entire batch.
     authorize_batch(ctx, &mut tx, request, &rows).await?;
@@ -883,25 +930,18 @@ async fn record_copy_node(
     Ok(())
 }
 
-async fn copy_node_scoped(
+/// Like [`insert_copy`], for the job.
+async fn insert_copy_scoped(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     batch: &mut CopyBatchContext<'_>,
     parent: Uuid,
     source: &CopyRow,
-    name: &Name,
-) -> Result<Uuid, Problem> {
+    name: Name,
+) -> Result<Copied, Problem> {
     let kind = Kind::parse(&source.kind)?;
     let id = Uuid::now_v7();
-    let hash = source
-        .blob_hash
-        .as_deref()
-        .map(|bytes| {
-            <[u8; 32]>::try_from(bytes)
-                .map(BlobHash::from_bytes)
-                .map_err(|error| Problem::internal(&error))
-        })
-        .transpose()?;
+    let hash = source.content()?;
     sqlx::query(
         "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
          name_key, origin, blob_hash, media_type, size, written_by) \
@@ -929,27 +969,13 @@ async fn copy_node_scoped(
     ctx.authz()?
         .write_scoped(tx, batch.scope, &[tuple], &[])
         .await?;
-    if let Some(hash) = hash {
-        let source_gid = GlobalId::from_parts("files", "file", source.id)
-            .map_err(|error| Problem::internal(&error))?;
-        let owner =
-            GlobalId::from_parts("files", "file", id).map_err(|error| Problem::internal(&error))?;
-        let blobs = ctx.blobs().map_err(|error| {
-            tracing::error!(%error, "the blob store is unavailable");
-            Problem::core(CoreProblem::Internal)
-        })?;
-        blobs
-            .reference_from_scoped(
-                tx,
-                batch.scope,
-                &hash,
-                &source_gid,
-                &owner,
-                Some(name.as_str()),
-            )
-            .await?;
-    }
-    Ok(id)
+    Ok(Copied {
+        id,
+        kind,
+        source: source.id,
+        hash,
+        name,
+    })
 }
 
 async fn copy_job(ctx: JobCtx, request: CopyPayload) -> JobOutcome {

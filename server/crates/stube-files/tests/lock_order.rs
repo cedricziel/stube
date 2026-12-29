@@ -17,12 +17,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    FakeJobs, FixedSettings, Storage, app, begin, call, context_with_services, home, household,
-    linked_file, linked_folder, member, migrated,
+    FakeJobs, FixedSettings, RecordedJobs, Storage, app, begin, call, context_with_services, home,
+    household, linked_file, linked_folder, member, migrated,
 };
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use stube_db::testing::TestDb;
+use stube_files::copy::{self, CopyPayload};
 use stube_files::purge::{self, PurgeRequest};
 use stube_files::subtree::{self, SyncRequest};
 use stube_sdk::scope::{HouseholdTx, TxScope};
@@ -267,6 +268,7 @@ async fn a_move_takes_folders_first() {
 struct Contents {
     db: TestDb,
     storage: Storage,
+    jobs: Arc<RecordedJobs>,
     ctx: ModuleCtx,
     household: HouseholdId,
     alice: Principal,
@@ -279,17 +281,19 @@ impl Contents {
         let household = household(db.db(), "A").await;
         let alice = member(db.db(), household, "member").await;
         let storage = Storage::unlimited(db.db());
+        let jobs = Arc::new(RecordedJobs::default());
         let ctx = context_with_services(
             db.db(),
             storage.handle(),
             Value::Null,
             Arc::new(FixedSettings::default()),
-            Arc::new(FakeJobs::default()),
+            jobs.clone(),
         );
         let (_, root) = home(&ctx, &alice).await;
         Self {
             db,
             storage,
+            jobs,
             ctx,
             household,
             alice,
@@ -328,6 +332,12 @@ impl Contents {
             .await;
         let body = json!({"blob": hash.to_string()});
         self.send(Method::PUT, &format!("files/{file}/content"), body)
+            .await;
+    }
+
+    async fn copy(&self, folder: Uuid) {
+        let body = json!({"parent": format!("stube:files:folder:{}", self.root), "name": "Again"});
+        self.send(Method::POST, &format!("nodes/{folder}/copy"), body)
             .await;
     }
 
@@ -417,6 +427,53 @@ async fn a_save_also_takes_the_earlier_one_in_order() {
     let upload = world.storage.upload(&world.alice, high.as_bytes(), None);
     assert_eq!(upload.await, hash(&high));
     world.beside(&low, &high, world.save(list, &high)).await;
+}
+
+#[tokio::test]
+async fn a_copied_folder_takes_its_contents_in_order() {
+    let world = Contents::new().await;
+    let [low, high, _] = texts("Shoes");
+    let folder = world.folder("Trip").await;
+    world.create(folder, "1.md", &high).await;
+    world.create(folder, "2.md", &low).await;
+
+    world.beside(&low, &high, world.copy(folder)).await;
+}
+
+/// A large folder is copied by a job, which holds the contents of one batch at a time.
+#[tokio::test]
+async fn the_job_that_copies_a_folder_takes_the_contents_of_a_batch_in_order() {
+    let world = Contents::new().await;
+    let [low, high, _] = texts("Shoes");
+    let folder = world.folder("Trip").await;
+    world.create(folder, "1.md", &high).await;
+    world.create(folder, "2.md", &low).await;
+    world
+        .execute(
+            "INSERT INTO m_files.nodes SELECT (jsonb_populate_record(n, jsonb_build_object( \
+               'id', gen_random_uuid(), 'parent_id', n.id, 'name', 'Day ' || g, \
+               'name_key', 'day ' || g))).* \
+             FROM m_files.nodes n, generate_series(1, 500) g WHERE n.name = 'Trip'",
+        )
+        .await;
+    world
+        .execute(
+            "INSERT INTO core.authz_tuples SELECT (jsonb_populate_record(t, jsonb_build_object( \
+               'id', gen_random_uuid(), 'object_id', day.id, 'subject_id', day.parent_id))).* \
+             FROM core.authz_tuples t \
+             JOIN m_files.nodes trip ON trip.id = t.object_id AND trip.name = 'Trip' \
+             JOIN m_files.nodes day ON day.parent_id = trip.id AND day.name LIKE 'Day %'",
+        )
+        .await;
+    world.copy(folder).await;
+    let queued = world.jobs.of_kind("files.copy-tree");
+    let payload: CopyPayload = serde_json::from_str(&queued[0].payload).unwrap();
+    let scope = TxScope::for_job(world.household, "files.copy-tree");
+
+    let step = copy::step(&world.ctx, &scope, &payload);
+    let done = world.beside(&low, &high, step).await;
+
+    assert!(!done.unwrap(), "some folders are left for the next batch");
 }
 
 #[tokio::test]
