@@ -63,7 +63,7 @@ impl Sources {
 
     /// The configuration file: `--config`, else `STUBE_CONFIG`, else
     /// `./stube.toml` if it exists.
-    fn file(&self) -> Result<Option<PathBuf>, ConfigError> {
+    pub(crate) fn file(&self) -> Result<Option<PathBuf>, ConfigError> {
         let named = self
             .config_arg
             .clone()
