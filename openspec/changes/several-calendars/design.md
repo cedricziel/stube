@@ -407,8 +407,9 @@ Day, Work week and Week are one component with one or more columns.
   browsers that have none: Friday and Saturday where that is the weekend, else Saturday
   and Sunday. It belongs to the week of the chosen day, also when that is on a weekend.
 - **Overlapping events** share the width. Events that overlap in a chain form a group;
-  each takes the first free lane. At most four lanes are drawn in Day and three in the
-  others. The rest is one button, "+3", which opens the list of that day.
+  each takes the first free lane. There are at most four lanes in Day and three in the
+  others. When more are needed, the last lane is one button, "+3", which opens the list of
+  that day.
 - **Over midnight:** an event shorter than 24 hours is drawn in both columns, and its cut
   end says that it goes on. All-day events and those of 24 hours and more are bars in the
   row above, over all their days. The row shows three lines and then "+n".
@@ -533,6 +534,10 @@ Found while building this change:
   became orange.
 - Decision 4 and Data: a choice hangs on the person's private calendar and not on the
   account, so it goes with it and the daily job has nothing to do.
+- Decision 12: the button for what is not drawn takes the last lane. Beside three full lanes
+  of a week it had no width.
+- Tasks: groups 7 and 12, the views, come before groups 5 and 6. They need nothing of them,
+  and people see them most. Until group 5, hiding a calendar lasts while the page is open.
 - Decision 3: when the owner gives a calendar another colour, their own choice for it ends.
   Otherwise the change would not show to them. Saving only a new name keeps the choice.
 - Decision 10: up to four calendars are radio buttons, more of them a list. With more than

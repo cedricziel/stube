@@ -52,17 +52,23 @@ export function today(timeZone: string) {
   return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
+/** What the browser knows (CLDR), from 1 for Monday to 7 for Sunday. Not every browser does. */
 interface WeekInfo {
   firstDay: number;
+  weekend: number[];
 }
-
-/** The first day of the week where the person lives, 0 for Sunday to 6 for Saturday. */
-export function weekStart(locale: string) {
-  const info = new Intl.Locale(locale) as Intl.Locale & {
+const weekInfo = (locale: Intl.Locale) => {
+  const known = locale as Intl.Locale & {
     getWeekInfo?: () => WeekInfo;
     weekInfo?: WeekInfo;
   };
-  const first = info.getWeekInfo?.().firstDay ?? info.weekInfo?.firstDay;
+  return known.getWeekInfo?.() ?? known.weekInfo;
+};
+
+/** The first day of the week where the person lives, 0 for Sunday to 6 for Saturday. */
+export function weekStart(locale: string) {
+  const info = new Intl.Locale(locale);
+  const first = weekInfo(info)?.firstDay;
   if (first) return first % 7;
   // Browsers without week data (CLDR): most of the world starts on Monday.
   const region = info.maximize().region ?? "";
@@ -74,18 +80,36 @@ export function weekStart(locale: string) {
     : 1;
 }
 
+/** The days of the weekend where the person lives, 0 for Sunday to 6 for Saturday. */
+export function weekend(locale: string) {
+  const info = new Intl.Locale(locale);
+  const days = weekInfo(info)?.weekend;
+  if (days) return days.map((day) => day % 7);
+  const region = info.maximize().region ?? "";
+  return /^(BH|DZ|EG|IL|IQ|JO|KW|LY|OM|QA|SA|SD|SY|YE)$/.test(region)
+    ? [5, 6]
+    : [6, 0];
+}
+
+/** 0 for Sunday to 6 for Saturday. */
+export const weekday = (day: string) => utc(day).getUTCDay();
+
+/** The seven days of the week that a day is in. */
+export function week(day: string, firstDay: number) {
+  const start = addDays(day, -((weekday(day) - firstDay + 7) % 7));
+  return Array.from({ length: 7 }, (_, n) => addDays(start, n));
+}
+
 /** Whole weeks that cover the month of a day. */
 export function weeks(day: string, firstDay: number) {
   const first = day.slice(0, 8) + "01";
   const last = addDays(addMonths(first, 1), -1);
   const result: string[][] = [];
-  let start = addDays(first, -((utc(first).getUTCDay() - firstDay + 7) % 7));
-  while (start <= last) {
-    const from = start;
-    result.push(Array.from({ length: 7 }, (_, n) => addDays(from, n)));
-    start = addDays(start, 7);
+  for (let start = first; ; start = addDays(start, 7)) {
+    const days = week(start, firstDay);
+    if ((days[0] ?? start) > last) return result;
+    result.push(days);
   }
-  return result;
 }
 
 /** The last day that an occurrence reaches into. */
@@ -123,4 +147,88 @@ export function dateFormat(
     timeZone: "UTC",
   });
   return (day: string) => format.format(utc(day));
+}
+
+/** When an event is, in words for one of its days. A date stands with a time of another day. */
+export function timeWords(locale: string, zone: string) {
+  const clock = new Intl.DateTimeFormat(locale, {
+    timeZone: zone,
+    timeStyle: "short",
+  });
+  const date = dateFormat(locale, { day: "numeric", month: "short" });
+  /** When the clocks go back, an hour comes twice. Its times say which one they mean. */
+  const twice = (at: number, time: string) =>
+    [-60, -30, 30, 60].some(
+      (minutes) => clock.format(at + minutes * 60_000) === time,
+    );
+  function moment(value: string, day: string) {
+    const at = Date.parse(value);
+    const time = clock.format(at);
+    const on = value.slice(0, 10);
+    return (
+      (on === day ? "" : `${date(on)}, `) +
+      time +
+      (twice(at, time) ? ` (UTC${value.slice(19)})` : "")
+    );
+  }
+  return (event: Occurrence, day: string) => {
+    if (event.too_often) return "Repeats too often to show";
+    if (event.all_day) {
+      const last = lastDay(event);
+      return last === event.start
+        ? "All day"
+        : `All day · ${date(event.start)} – ${date(last)}`;
+    }
+    return event.start === event.end
+      ? moment(event.start, day)
+      : `${moment(event.start, day)} – ${moment(event.end, day)}`;
+  };
+}
+
+/** The minutes since midnight by the clock of a time zone. */
+export function clockMinutes(at: number, timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone,
+    numberingSystem: "latn",
+    hourCycle: "h23",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).formatToParts(at);
+  const part = (type: string) =>
+    Number(parts.find((part) => part.type === type)?.value ?? 0);
+  return part("hour") * 60 + part("minute");
+}
+
+/** Two days and what is between them, such as "15 – 21 March 2027". */
+export function rangeFormat(locale: string) {
+  const format = new Intl.DateTimeFormat(locale, {
+    dateStyle: "long",
+    timeZone: "UTC",
+  });
+  return (from: string, to: string) => format.formatRange(utc(from), utc(to));
+}
+
+/**
+ * A day with today and the number of its events, for the name of a button. When events are
+ * missing, neither a number nor an empty day is a fact.
+ */
+export function dayWords(locale: string) {
+  const long = dateFormat(locale, { dateStyle: "full" });
+  return (
+    day: string,
+    today: string,
+    events: Map<string, Occurrence[]> | undefined,
+    incomplete: boolean,
+  ) => {
+    const count = events?.get(day)?.length ?? 0;
+    const known = `${String(count)} ${count === 1 ? "event" : "events"}`;
+    const none = incomplete ? "events may be missing" : "no events";
+    return [
+      long(day),
+      ...(day === today ? ["today"] : []),
+      ...(events
+        ? [count === 0 ? none : incomplete ? `at least ${known}` : known]
+        : []),
+    ].join(", ");
+  };
 }

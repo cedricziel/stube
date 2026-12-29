@@ -1,6 +1,6 @@
 ---
 title: Use the household calendar
-description: See the month, change events and connect a phone.
+description: See your days, weeks and months, change events and connect a phone.
 slug: calendar
 ---
 
@@ -87,29 +87,53 @@ The reader needs UTF-8 with CRLF line ends and `VERSION:2.0`. It refuses:
 
 <!-- /contributors -->
 
-## See the month on the web
+## See the calendar on the web
 
 The server image includes the web page. If you build the server yourself, run
 `make web` first. When Calendar is on, choose **Calendar**.
 
+![Calendar showing the week from March 14 to 20, 2027, with a column for each day, the hours from 7 AM at the left, a line at 10 AM on Wednesday, March 17, which is marked as today, the events of that day at their hours with two of them beside each other, and three events above the hours of other days](week.png)
+
+Choose how much to see:
+
+- **Day** shows one day by the hour.
+- **Work week** shows the week without the weekend.
+- **Week** shows all seven days.
+- **Month** shows titles on the days, and the events of the chosen day as a list.
+
+The page opens with the view that you used last in this browser. The first time that is
+**Week**, or **Day** in a narrow window. Use the arrows beside **Today** to move by the
+length of the view, and **Today** to come back.
+
+### Days and weeks
+
+Events that overlap are beside each other, and events of a whole day or longer are above
+the hours. **+3** means that three more events are at that time: choose it to list the whole
+day. The red line is the present time. Choose the date above a column to see that day alone.
+In a narrow window a week shows where events are, without their titles.
+
+### The month
+
 ![Calendar showing March 2027 with today, March 17, marked, titles on the days that have events with the colour of their calendar at the edge, a lock at private ones, a list of the four events of that day with the name of each calendar beside the month, and a checkbox each for Private, Household and Chess club and New calendar above it](month.png)
 
-The page opens on this month with today marked and chosen. Choose a day to list its
-events with their times and places. Use the arrows beside **Today** to change the month
-and **Today** to come back. On a narrow screen each day shows the number of its events,
-and the list is below the month.
+Today is marked. Choose a day to list its events with their times and places. On a narrow
+screen each day shows the number of its events, and the list is below the month.
+
+### In every view
 
 You have two calendars. **Household** is the one that you share, and **Private** is only
 yours. A lock marks private events. You can [add more](#add-a-calendar). The edge of an
 event has the colour of its calendar, and the list of the day names the calendar. Clear a
-calendar above the month to hide its events for now. All show again when you save an event
+calendar at the top to hide its events for now. All show again when you save an event
 or open the page again. A guest sees only **Private**, if they were a member before.
 
-With a keyboard, move between days with the arrow keys, to the start or end of the week
-with Home and End, and to another month with Page Up and Page Down.
+With a keyboard, move between days with the arrow keys and to the start or end of the week
+with Home and End. Page Up and Page Down move by a month in **Month** and by a week in the
+week views. In a week, Enter opens the day.
 
 Times use the device's time zone. The first day of the week and the names follow your
-language. **Refresh** loads the month again with current access. A note above the month
+language. **Refresh** and **Import** are in **More actions**, the button with three
+dots, when the window is narrow. **Refresh** loads the events again with current access. A note above them
 says when events are missing because they need too much work. An event that repeats too
 often to work out appears once, marked **Repeats too often to show**. Personal calendars
 on your device stay separate.
@@ -119,8 +143,8 @@ on your device stay separate.
 ### Render the pictures again
 
 The picture is the real page with synthetic events. To render it again, run `make web`,
-then this from the repository root, and copy `month-wide-light.png` to
-`docs/calendar/month.png`, `event-wide-light.png` to `docs/calendar/event.png` and
+then this from the repository root, and copy `week-wide-light.png` to
+`docs/calendar/week.png`, `month-wide-light.png` to `docs/calendar/month.png`, `event-wide-light.png` to `docs/calendar/event.png` and
 `calendar-wide-light.png` to `docs/calendar/calendar.png`:
 
 ```sh
@@ -132,7 +156,7 @@ CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/c
 ### Add a calendar
 
 Add a calendar for events that belong together, such as those of a club. Choose **New
-calendar** above the month, give it a name and a colour, and select **Add calendar**.
+calendar** at the top, give it a name and a colour, and select **Add calendar**.
 
 ![The question New calendar with the name Allotment, eight colours of which Green is chosen, a line that says that only you see the calendar and what is in it, and Cancel and Add calendar](calendar.png)
 
@@ -190,7 +214,7 @@ added. The line above **Save** says who sees it:
 the same event, so it is added only once. After a day, the page asks you to look for the
 event in the calendar first.
 
-**Back** returns to the month. If you entered something that is not saved, the page asks
+**Back** returns to the calendar. If you entered something that is not saved, the page asks
 before it discards it. While a question is open, **Back** closes the question only.
 
 ### Change an event
@@ -223,6 +247,14 @@ another app stored it, including reminders.
   that made it.
 
 Invited people are not told about a change.
+
+### Use the menu of an event, a day or a calendar
+
+Right-click it, press and hold it, or press Shift+F10 or the menu key while it has the focus.
+An event offers **Open**, **Move to** another calendar and **Delete event**; one that repeats says
+whether each is about this day or all days. A day offers **New event here**. In **Day**, **Work
+week** and **Week**, an empty time offers it too, and the event starts at the half hour you point
+at. A calendar in the list offers what the button beside it does.
 
 ### Move an event to another calendar
 

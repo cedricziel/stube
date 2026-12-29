@@ -2,7 +2,7 @@ import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Calendar } from "../src/api.ts";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
-import {
+import { action,
   calendar,
   club,
   events,
@@ -318,7 +318,7 @@ test("offers every calendar in the form, the import and the move", async () => {
   await save();
   expect(fake.bodies[0]?.["calendar"]).toBe(club);
 
-  await fireEvent.click(view.getByRole("button", { name: "Import" }));
+  await action(view, "Import");
   await view.findByRole("radiogroup", { name: "Import into" });
   expect(names()).toEqual(["Private", "Household", "Club"]);
   await fireEvent.click(view.getByRole("button", { name: "Cancel" }));
@@ -328,7 +328,7 @@ test("offers every calendar in the form, the import and the move", async () => {
     place(club + "a", "added", "Work", "grey"),
     place(club + "b", "added", "School", "pink"),
   );
-  await fireEvent.click(view.getByRole("button", { name: "Refresh" }));
+  await action(view, "Refresh");
   await view.findByRole("checkbox", { name: "School" });
   await start();
   const chosen = view.getByRole("combobox", { name: "Calendar" });

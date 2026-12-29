@@ -81,12 +81,17 @@ A text field, a link inside an item and selected text SHALL keep the menu of the
 
 ### Requirement: An empty time in the calendar
 
-The menu of an empty time in the calendar SHALL offer "New event here" to a person who may add an event, and SHALL start the event at that time.
+The menu of an empty time in the calendar SHALL offer "New event here" to a person who may add an event, and SHALL start the event at that time. Among the hours of a day that is the half hour under the pointer.
 
 #### Scenario: Someone may add events
 
 - **WHEN** a member right-clicks an empty day and chooses "New event here"
 - **THEN** the form for a new event opens with that day
+
+#### Scenario: A time among the hours
+
+- **WHEN** a member right-clicks at 13:45 in the week view, where no event is, and chooses "New event here"
+- **THEN** the form for a new event opens with that day and 13:30
 
 #### Scenario: Someone may add none
 
