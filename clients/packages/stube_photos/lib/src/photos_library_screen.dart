@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_add.dart' show albumItemWords;
 import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'owner_albums_section.dart';
 import 'photos_archive_save.dart';
@@ -289,6 +290,17 @@ class PhotosLibraryScreen extends StatefulWidget {
 
 /// What selection holds: photos, each with the accepted month it was taken from.
 class _Selection {
+  _Selection() : before = null, single = false;
+
+  /// One photo that its menu acts on, beside the selection [before].
+  _Selection.single(this.before) : single = true;
+
+  /// What is selected again once this one ends.
+  final _Selection? before;
+
+  /// Whether it ends together with its action.
+  final bool single;
+
   /// As many as one request to add photos to an album takes.
   static const limit = 500;
 
@@ -1101,7 +1113,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _indexAccepted = false;
       _reauthenticationRequired = false;
       _status = null;
-      _selection?.closeAction();
+      _closeSelectionAction();
       _cancelWait();
     });
   }
@@ -1122,7 +1134,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _indexAccepted = false;
       _reauthenticationRequired = false;
       _status = null;
-      _selection?.closeAction();
+      _closeSelectionAction();
       _handledIndexError = null;
       _handledMonthErrors.clear();
     });
@@ -1210,7 +1222,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _thumbnailLoader.clear();
       setState(() {
         _indexAccepted = false;
-        _selection?.closeAction();
+        _closeSelectionAction();
       });
       if (_parentRefreshRequest != widget.refreshRequest) {
         // Navigation already owns the return refresh; didUpdateWidget will
@@ -1394,7 +1406,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           _reauthenticationRequired = false;
           // It comes back with the list once a retry reads it.
           if (status is PhotosLibraryRetryable) {
-            _selection?.closeAction();
+            _closeSelectionAction();
           } else {
             _selection = null;
           }
@@ -1531,7 +1543,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       photos.remove(id);
     }
     if (photos.length != count) {
-      selection.closeAction();
+      _closeSelectionAction();
       selection.overLimit = false;
     }
     _keepMonths();
@@ -1590,6 +1602,17 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     );
   }
 
+  /// Ends what the selection is doing, and a menu's single photo with it.
+  void _closeSelectionAction() {
+    final selection = _selection;
+    if (selection == null) return;
+    if (selection.single) {
+      _selection = selection.before;
+    } else {
+      selection.closeAction();
+    }
+  }
+
   /// Back from the album picker, or out of selection.
   void _closeSelection() {
     final selection = _selection;
@@ -1599,12 +1622,109 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       if (selection.choosing ||
           selection.saving != null ||
           selection.sharing != null) {
-        selection.closeAction();
+        _closeSelectionAction();
       } else {
         _selection = null;
       }
     });
     _keepMonths();
+  }
+
+  /// What can be done with the selected photos: the bar shows all of it, and a menu what is
+  /// possible now.
+  List<({String label, VoidCallback? run})> _selectionActions(
+    _Selection selection,
+  ) {
+    final count = selection.photos.length;
+    final sendCopy = widget.sendCopy;
+    final canAdd = _canAdd(selection);
+    // Asked again: the app may have moved on since this build.
+    VoidCallback? when(bool offered, VoidCallback change) => !offered
+        ? null
+        : () {
+            if (_onScreen &&
+                identical(_selection, selection) &&
+                _canAdd(selection)) {
+              setState(change);
+            }
+          };
+    return [
+      (
+        label: 'Add to album',
+        run: when(canAdd, () => selection.choosing = true),
+      ),
+      if (sendCopy != null)
+        (
+          label: 'Share',
+          run: when(
+            canAdd && count <= photosShareMaxItems,
+            () => selection.sharing = [
+              for (final MapEntry(:key, :value) in selection.photos.entries)
+                PhotosSendItem(assetId: key, video: value.item.kind == 'video'),
+            ],
+          ),
+        ),
+      if (sendCopy?.archiveDialog case final dialog? when count >= 2)
+        (
+          label: archiveAction(dialog),
+          run: when(
+            canAdd,
+            () => selection.saving = List.unmodifiable(selection.photos.keys),
+          ),
+        ),
+    ];
+  }
+
+  /// The menu of a photo: the selection it is part of, or that photo alone.
+  StubeMenu _photoMenu(
+    PhotosTimelineBucketItem item, {
+    required bool selectable,
+    required VoidCallback open,
+  }) {
+    final selection = _selection;
+    final selected = selection?.photos.containsKey(item.id) ?? false;
+    final words = selected
+        ? albumItemWords(selection!.photos.length, video: selection.hasVideo)
+        : albumItemWords(1, video: item.kind == 'video');
+    return (
+      label: 'Actions for $words',
+      actions: () {
+        if (selected) {
+          return [
+            for (final (:label, :run) in _selectionActions(selection!))
+              if (run != null) StubeMenuAction(label: label, onSelected: run),
+          ];
+        }
+        final month = _monthOf[item];
+        if (month == null) return const [];
+        final single = _Selection.single(selection)
+          ..photos[item.id] = (item: item, month: month);
+        return [
+          if (selection == null)
+            StubeMenuAction(label: 'Open', onSelected: open),
+          if (selection != null || selectable)
+            StubeMenuAction(
+              label: 'Select',
+              onSelected: () =>
+                  selection == null ? _selectFrom(item) : _toggleSelected(item),
+            ),
+          for (final (:label, :run) in _selectionActions(single))
+            if (run != null)
+              StubeMenuAction(
+                label: label,
+                onSelected: () {
+                  if (!identical(_selection, selection)) return;
+                  _selection = single;
+                  run();
+                  // Nothing began, as when the app moved on meanwhile.
+                  if (!single.choosing && single.sharing == null) {
+                    _selection = selection;
+                  }
+                },
+              ),
+        ];
+      },
+    );
   }
 
   Widget _withOfflineBanner(Widget content) {
@@ -1750,6 +1870,20 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     if (widget.onPick != null) _selection ??= _Selection();
     final selection = _selection;
     final canOpen = widget.createPreviewClient != null;
+    void openStill(PhotosTimelineBucketItem item) => _openStillPreview(
+      owner: owner,
+      accepted: _monthOf[item],
+      session: session,
+      generation: generation,
+      item: item,
+    );
+    void openVideo(PhotosTimelineBucketItem item) => _openVideo(
+      owner: owner,
+      accepted: _monthOf[item],
+      session: session,
+      generation: generation,
+      item: item,
+    );
     final grid = PhotosLibraryTimelineThumbnails(
       key: ObjectKey(owner),
       months: months,
@@ -1763,23 +1897,17 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       onLongPress: !canOpen || selection != null ? null : _selectFrom,
       onOpen: selection != null
           ? _toggleSelected
-          : !canOpen
+          : canOpen
+          ? openStill
+          : null,
+      onOpenVideo: !canOpen || selection != null ? null : openVideo,
+      menuOf: !canOpen || widget.onPick != null
           ? null
-          : (item) => _openStillPreview(
-              owner: owner,
-              accepted: _monthOf[item],
-              session: session,
-              generation: generation,
-              item: item,
-            ),
-      onOpenVideo: !canOpen || selection != null
-          ? null
-          : (item) => _openVideo(
-              owner: owner,
-              accepted: _monthOf[item],
-              session: session,
-              generation: generation,
-              item: item,
+          : (item, {required selectable}) => _photoMenu(
+              item,
+              selectable: selectable,
+              open: () =>
+                  item.kind == 'video' ? openVideo(item) : openStill(item),
             ),
       semanticsEpoch: _gridEpoch,
       tileReturn: _tileReturn,
@@ -1870,55 +1998,11 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           ),
           ..._unreadSelection(selection),
         ] else if (!selection.choosing) ...[
-          TextButton(
-            onPressed: !_canAdd(selection)
-                ? null
-                // Asked again: the app may have moved on since this build.
-                : () => setState(() => selection.choosing = _canAdd(selection)),
-            child: const Text('Add to album'),
-          ),
-          if (widget.sendCopy != null)
-            TextButton(
-              onPressed: !_canAdd(selection) || count > photosShareMaxItems
-                  ? null
-                  : () {
-                      if (_onScreen &&
-                          identical(_selection, selection) &&
-                          _canAdd(selection)) {
-                        setState(
-                          () => selection.sharing = [
-                            for (final MapEntry(:key, :value)
-                                in selection.photos.entries)
-                              PhotosSendItem(
-                                assetId: key,
-                                video: value.item.kind == 'video',
-                              ),
-                          ],
-                        );
-                      }
-                    },
-              child: const Text('Share'),
-            ),
-          if (widget.sendCopy != null && count > photosShareMaxItems)
-            const Text(photosShareTooMany),
-          if (widget.sendCopy?.archiveDialog != null && count >= 2)
-            TextButton(
-              onPressed: !_canAdd(selection)
-                  ? null
-                  : () {
-                      if (_onScreen &&
-                          identical(_selection, selection) &&
-                          _canAdd(selection) &&
-                          selection.photos.length >= 2) {
-                        setState(
-                          () => selection.saving = List.unmodifiable(
-                            selection.photos.keys,
-                          ),
-                        );
-                      }
-                    },
-              child: Text(archiveAction(widget.sendCopy!.archiveDialog!)),
-            ),
+          for (final (:label, :run) in _selectionActions(selection)) ...[
+            TextButton(onPressed: run, child: Text(label)),
+            if (label == 'Share' && count > photosShareMaxItems)
+              const Text(photosShareTooMany),
+          ],
           ..._unreadSelection(selection),
         ],
         // Announced on each attempt, which a live region would not do.
@@ -2034,9 +2118,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       close: (keep) {
         if (!identical(_selection, selection)) return;
         setState(() {
-          selection.sharing = null;
           selection.photos.removeWhere((id, _) => !keep.contains(id));
-          if (keep.isEmpty) _selection = null;
+          _closeSelectionAction();
+          if (keep.isEmpty) _selection = selection.before;
         });
         _keepMonths();
       },

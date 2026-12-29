@@ -1234,3 +1234,45 @@ async fn a_browser_without_passkeys_is_not_told_to_use_one() {
         assert!(html.contains(expected), "{expected}: {html}");
     }
 }
+
+fn in_german(mut request: Request<Body>) -> Request<Body> {
+    request.headers_mut().insert(
+        header::ACCEPT_LANGUAGE,
+        http::HeaderValue::from_static("de-DE"),
+    );
+    request
+}
+
+#[tokio::test]
+async fn sign_in_is_german_for_a_german_browser() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    for (uri, expected) in [
+        ("/login", "Mit Passkey anmelden"),
+        (
+            "/login",
+            "data-not-used=\"Es wurde kein Passkey verwendet.\"",
+        ),
+        ("/login/password", "<h1>Mit Passwort anmelden</h1>"),
+        (
+            "/login/recovery",
+            "<h1>Wiederherstellungscode verwenden</h1>",
+        ),
+        ("/recover/unknown", "Dieser Link funktioniert nicht"),
+        ("/nothing-here", "Seite nicht gefunden"),
+    ] {
+        let get = request(Method::GET, uri).body(Body::empty()).unwrap();
+        let html = body(pages.clone().oneshot(in_german(get)).await.unwrap()).await;
+        assert!(html.contains("<html lang=\"de\">"), "{uri}: {html}");
+        assert!(html.contains(expected), "{uri}: {html}");
+    }
+
+    let wrong = post_form("/login/password", "username=x&password=y&code=000000");
+    let refused = pages.clone().oneshot(in_german(wrong)).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    let html = body(refused).await;
+    assert!(
+        html.contains("Mit diesen Angaben hat das Anmelden nicht geklappt."),
+        "{html}"
+    );
+}

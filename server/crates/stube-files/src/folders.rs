@@ -545,7 +545,7 @@ async fn child(
 }
 
 /// The existing folder `name` below `parent`, or a new one; `mkdir -p` for one segment.
-async fn descend_or_create(
+pub(crate) async fn descend_or_create(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &stube_sdk::Principal,
@@ -655,7 +655,7 @@ fn folder(id: Uuid) -> stube_sdk::authz::ObjectRef {
 }
 
 /// `409 files:not-a-folder`.
-fn not_a_folder() -> Problem {
+pub(crate) fn not_a_folder() -> Problem {
     Problem::module(
         "files",
         "not-a-folder",

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 use stube_sdk::contributions::ContributionError;
-use stube_sdk::{CORE_ID, IdempotencyMode};
+use stube_sdk::{AuthMethods, CORE_ID, IdempotencyMode};
 
 use crate::scope::required;
 use crate::table::{Documented, RouteEntry, RouteTable};
@@ -111,10 +111,14 @@ fn operation(route: &Documented, mut op: Map<String, Value>) -> Value {
         meta: route.meta.clone(),
         instance_admin: route.instance_admin,
     };
-    op.insert(
-        "security".to_owned(),
-        json!([{ SCHEME: required(&entry, &route.method) }]),
-    );
+    let link_form = route.meta.auth == AuthMethods::LinkForm;
+    let security = if link_form {
+        // The credential is a field of the body, which the operation describes.
+        json!([])
+    } else {
+        json!([{ SCHEME: required(&entry, &route.method) }])
+    };
+    op.insert("security".to_owned(), security);
     if route.meta.idempotency != IdempotencyMode::None {
         let parameters = op
             .entry("parameters")
@@ -137,7 +141,10 @@ fn operation(route: &Documented, mut op: Map<String, Value>) -> Value {
     let responses = op
         .entry("responses")
         .or_insert_with(|| Value::Object(Map::new()));
-    if let Value::Object(responses) = responses {
+    // The gateway answers every refusal of a link form with an empty 204.
+    if let Value::Object(responses) = responses
+        && !link_form
+    {
         for (status, description) in ERRORS.into_iter().chain(validation) {
             responses
                 .entry(status)

@@ -323,7 +323,7 @@ fn registry() -> Registry {
         .register(Box::new(stube_files::Files::default()))
         .unwrap();
     for (module, object_type) in [
-        ("notes", "notes/note"),
+        ("recipes", "recipes/recipe"),
         ("contacts", "contacts/contact"),
         ("music", "music/track"),
         ("sticky", "sticky/thing"),
@@ -343,11 +343,11 @@ struct Fixture {
     api: ApiHandle,
     household: HouseholdId,
     alice: Principal,
-    notes: &'static str,
+    recipes: &'static str,
     contacts: &'static str,
 }
 
-/// Notes and contacts enabled, music compiled in but off by default.
+/// Recipes and contacts enabled, music compiled in but off by default.
 async fn fixture() -> Fixture {
     let test_db = TestDb::new().await.unwrap();
     let db = test_db.db().clone();
@@ -387,7 +387,7 @@ async fn fixture() -> Fixture {
         Arc::new(stube_db::household_modules::HouseholdModulesStore::new(
             db.clone(),
             [
-                ("notes", true),
+                ("recipes", true),
                 ("contacts", true),
                 ("music", false),
                 ("sticky", true),
@@ -428,7 +428,7 @@ async fn fixture() -> Fixture {
         api: handle,
         household,
         alice,
-        notes: "notes/note",
+        recipes: "recipes/recipe",
         contacts: "contacts/contact",
     }
 }
@@ -543,7 +543,7 @@ async fn share(fixture: &Fixture, object: GlobalId) {
         .begin(&scope)
         .await
         .unwrap();
-    let notes = AuthzTypeDef::new("note")
+    let recipes = AuthzTypeDef::new("recipe")
         .relation("viewer", [SubjectType::ACCOUNT])
         .permission("view", ["viewer"])
         .visibility("view");
@@ -560,7 +560,7 @@ async fn share(fixture: &Fixture, object: GlobalId) {
         .permission("view", ["viewer"])
         .visibility("view");
     let defs = [
-        ("notes", &notes),
+        ("recipes", &recipes),
         ("contacts", &contacts),
         ("sticky", &sticky),
         ("music", &music),
@@ -601,18 +601,18 @@ fn request(ids: &[GlobalId]) -> ResolveRequest {
 #[tokio::test]
 async fn mixed_modules_in_request_order() {
     let fixture = fixture().await;
-    let (note, contact) = (Uuid::now_v7(), Uuid::now_v7());
+    let (recipe, contact) = (Uuid::now_v7(), Uuid::now_v7());
     TITLES
         .lock()
         .unwrap()
-        .extend([(note, "A note"), (contact, "Ada Lovelace")]);
-    let (note, contact) = (gid(fixture.notes, note), gid(fixture.contacts, contact));
-    share(&fixture, note.clone()).await;
+        .extend([(recipe, "A recipe"), (contact, "Ada Lovelace")]);
+    let (recipe, contact) = (gid(fixture.recipes, recipe), gid(fixture.contacts, contact));
+    share(&fixture, recipe.clone()).await;
     share(&fixture, contact.clone()).await;
     let result = resolve(
         &fixture.api,
         &fixture.alice,
-        &request(&[contact.clone(), note.clone()]),
+        &request(&[contact.clone(), recipe.clone()]),
     )
     .await
     .unwrap();
@@ -621,15 +621,15 @@ async fn mixed_modules_in_request_order() {
     assert_eq!(result.items.len(), 2);
     assert_eq!(result.items[0].id, contact.to_string());
     assert_eq!(result.items[0].type_name, fixture.contacts);
-    assert_eq!(result.items[1].id, note.to_string());
-    assert_eq!(result.items[1].type_name, fixture.notes);
+    assert_eq!(result.items[1].id, recipe.to_string());
+    assert_eq!(result.items[1].type_name, fixture.recipes);
 }
 
 #[tokio::test]
 async fn invisible_and_missing_are_indistinguishable() {
     let fixture = fixture().await;
-    let hidden = gid(fixture.notes, Uuid::now_v7());
-    let missing = gid(fixture.notes, Uuid::now_v7());
+    let hidden = gid(fixture.recipes, Uuid::now_v7());
+    let missing = gid(fixture.recipes, Uuid::now_v7());
     // The missing id is viewable but its row is gone; the hidden id is not shared.
     share(&fixture, missing.clone()).await;
 
@@ -673,7 +673,7 @@ async fn disabled_module_ids_are_not_found() {
 async fn too_many_or_malformed_ids_point_at_field() {
     let fixture = fixture().await;
     let too_many: Vec<String> = (0..=100)
-        .map(|_| gid(fixture.notes, Uuid::now_v7()).to_string())
+        .map(|_| gid(fixture.recipes, Uuid::now_v7()).to_string())
         .collect();
     let error = resolve(
         &fixture.api,
@@ -686,8 +686,8 @@ async fn too_many_or_malformed_ids_point_at_field() {
     let value = serde_json::to_value(&error).unwrap();
     assert_eq!(value["errors"][0]["pointer"], "/ids");
 
-    let mut ids = vec![gid(fixture.notes, Uuid::now_v7()).to_string(); 4];
-    ids[3] = "stube:notes:note:xyz".to_owned();
+    let mut ids = vec![gid(fixture.recipes, Uuid::now_v7()).to_string(); 4];
+    ids[3] = "stube:recipes:recipe:xyz".to_owned();
     let error = resolve(&fixture.api, &fixture.alice, &ResolveRequest { ids })
         .await
         .unwrap_err();

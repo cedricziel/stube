@@ -18,6 +18,7 @@
   import Sectioned from "../Sectioned.svelte";
   import Backups from "./Backups.svelte";
   import { isInstanceAdmin } from "./instance.ts";
+  import MountHouseholds from "./MountHouseholds.svelte";
   import RecoveryLinks from "./RecoveryLinks.svelte";
   import { canAdmin } from "./roles.ts";
   import { SECTIONS } from "./sections.ts";
@@ -34,6 +35,7 @@
     {#if instanceAdmin}
       <div class="instance">
         <Backups {ctx} />
+        <MountHouseholds {ctx} />
         <section>
           <RecoveryLinks {ctx} />
         </section>

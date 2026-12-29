@@ -2,7 +2,7 @@ use super::*;
 use crate::{Store, chores::list};
 use stube_sdk::PageRequest;
 
-async fn member(db: &TestDb, scope: &TxScope, role: &str) -> Uuid {
+pub(super) async fn member(db: &TestDb, scope: &TxScope, role: &str) -> Uuid {
     let id = Uuid::now_v7();
     let mut tx = db.db().instance_tx().await.unwrap();
     sqlx::query("INSERT INTO core.accounts(id,kind,username,display_name,created_at) VALUES ($1,'person',$2,'Test',now())")
@@ -11,6 +11,12 @@ async fn member(db: &TestDb, scope: &TxScope, role: &str) -> Uuid {
  .bind(scope.household()).bind(id).bind(role).execute(tx.conn()).await.unwrap();
     tx.commit().await.unwrap();
     id
+}
+
+/// Makes the private lists, which holds back every change of members until it is committed.
+async fn visit(ctx: &ModuleCtx, who: &Principal) {
+    let store = Store::open(ctx, who).await.unwrap();
+    store.into_transaction().commit().await.unwrap();
 }
 
 pub(super) async fn bins(ctx: &ModuleCtx, scope: &TxScope, id: Uuid) -> GlobalId {
@@ -120,14 +126,16 @@ async fn chore_export_hides_ineligible_assignee() {
 async fn assign_current_editor_only() {
     let (db, a, b) = fixture().await;
     let ctx = context(&db);
-    let alex = shopper(&a, Role::Member);
+    let alex = AccountId::from_uuid(member(&db, &a, "member").await).unwrap();
+    let alex = shopper(&a, Role::Member).with_account_id(alex);
     let sam = member(&db, &a, "member").await;
-    let mut service = Store::open(&ctx, &alex).await.unwrap();
-    for id in [
+    let others = [
         member(&db, &a, "guest").await,
         member(&db, &b, "member").await,
         Uuid::now_v7(),
-    ] {
+    ];
+    let mut service = Store::open(&ctx, &alex).await.unwrap();
+    for id in others {
         assert_eq!(
             service
                 .add_chore(&ctx, "Bins", "2026-12-29", id)
@@ -217,6 +225,7 @@ async fn stale_completion_conflicts() {
     let sam = member(&db, &a, "member").await;
     let key = bins(&ctx, &a, sam).await.uuid();
     let caller = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(sam).unwrap());
+    visit(&ctx, &caller).await;
     let mut first = Store::open(&ctx, &caller).await.unwrap();
     let mut second = Store::open(&ctx, &caller).await.unwrap();
     first
@@ -330,6 +339,7 @@ async fn demoted_caller_cannot_complete_after_open() {
     let alex = member(&db, &a, "member").await;
     let caller = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(alex).unwrap());
     let key = bins(&ctx, &a, sam).await.uuid();
+    visit(&ctx, &caller).await;
     let mut service = Store::open(&ctx, &caller).await.unwrap();
     let mut tx = db.db().instance_tx().await.unwrap();
     sqlx::query("UPDATE core.memberships SET role='guest' WHERE account_id=$1 AND household_id=$2")
@@ -370,6 +380,7 @@ async fn demoted_caller_cannot_edit_after_open() {
     let alex = member(&db, &a, "member").await;
     let caller = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(alex).unwrap());
     let key = bins(&ctx, &a, sam).await.uuid();
+    visit(&ctx, &caller).await;
     let mut service = Store::open(&ctx, &caller).await.unwrap();
     let mut tx = db.db().instance_tx().await.unwrap();
     sqlx::query("UPDATE core.memberships SET role='guest' WHERE account_id=$1 AND household_id=$2")

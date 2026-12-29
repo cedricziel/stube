@@ -18,5 +18,5 @@ Group 1 is #1944. Groups 2 and 3 are one PR each, commit scope `files`. Each tas
 
 ## 3. Later (separate changes)
 
-- [ ] 3.1 Office documents in the same table and job: planned in `household-paperwork` group 5.
+- [x] 3.1 Office documents in the same table and job: DOCX and ODT with `household-paperwork` group 5.
 - [ ] 3.2 Reading scans (OCR), starting from the `no-text` rows: planned in the change `files-search-scans`.

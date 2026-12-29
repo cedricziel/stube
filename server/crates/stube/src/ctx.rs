@@ -43,6 +43,8 @@ pub(crate) struct SharedServices {
     pub(crate) settings: Arc<SettingsStore>,
     /// Stored instance settings behind `ctx.instance_settings`.
     pub(crate) instance_settings: Arc<InstanceSettingsStore>,
+    /// The server's own folders behind `ctx.overlaps_server_folders`.
+    pub(crate) server_folders: Arc<dyn stube_sdk::ServerFolders>,
     /// The compiled-in, instance-enabled modules, as the household list shows them.
     pub(crate) modules: Vec<crate::household_modules::ModuleEntry>,
     pub(crate) metrics: Arc<SharedMetrics>,
@@ -116,6 +118,7 @@ pub(crate) fn shared_services(
     scratch: Arc<crate::scratch::ScratchRoot>,
     schemas: CompiledSchemas,
     search_config: &stube_search::SearchConfig,
+    server_folders: crate::server_folders::ServerFolders,
 ) -> SharedServices {
     let crate::startup::Started { db, sealer, blobs } = started;
     let Engines {
@@ -229,6 +232,7 @@ pub(crate) fn shared_services(
         household_modules_store: store,
         settings,
         instance_settings,
+        server_folders: Arc::new(server_folders),
         metrics,
         authz,
         authz_engine,
@@ -297,6 +301,7 @@ pub(crate) fn module_ctx(
             Arc::clone(&services.instance_settings),
         ),
     ))
+    .server_folders(Arc::clone(&services.server_folders))
     .cursors(Arc::clone(&services.cursors))
     // Kept only when the manifest declares `search`.
     .search(search)
@@ -543,6 +548,9 @@ mod tests {
             household_modules_store: store,
             settings: Arc::new(SettingsStore::new(std::iter::empty())),
             instance_settings: Arc::new(InstanceSettingsStore::new(std::iter::empty())),
+            server_folders: Arc::new(
+                crate::server_folders::ServerFolders::new([staging.path().to_owned()]).unwrap(),
+            ),
             modules: Vec::new(),
             db: db.clone(),
             sealer: Arc::new(NoSealer),
@@ -867,6 +875,9 @@ mod tests {
             household_modules_store: store,
             settings: Arc::new(SettingsStore::new(std::iter::empty())),
             instance_settings: Arc::new(InstanceSettingsStore::new(std::iter::empty())),
+            server_folders: Arc::new(
+                crate::server_folders::ServerFolders::new([staging.path().to_owned()]).unwrap(),
+            ),
             modules: Vec::new(),
             db: db.clone(),
             sealer: Arc::new(NoSealer),

@@ -49,7 +49,7 @@ void main() {
     server = HouseholdServer();
     server.modules[homeId] = [
       navModule('files', 'Files', icon: 'folder'),
-      navModule('notes', 'Notes', icon: 'file-text'),
+      navModule('recipes', 'Recipes', icon: 'file-text'),
     ];
     server.modules[cabinId] = [navModule('files', 'Files', icon: 'folder')];
     server.objects[homeId] = {
@@ -468,7 +468,7 @@ void main() {
     await openShell(tester, shared: inbox);
     await mountFiles(tester);
     final reads = server.manifestReads.length;
-    inbox.offer('$home/app/notes');
+    inbox.offer('$home/app/recipes');
     await idle(tester);
     expect(onLinkScreen(), isTrue);
     expect(launched, isEmpty);
@@ -478,7 +478,7 @@ void main() {
     expect(launched, isEmpty);
     await tester.tap(find.text('Open in browser'));
     await idle(tester);
-    expect(launched, [Uri.parse('$home/app/notes')]);
+    expect(launched, [Uri.parse('$home/app/recipes')]);
     expect(server.manifestReads, hasLength(reads));
     expect(server.resolves, isEmpty);
   });
@@ -495,13 +495,13 @@ void main() {
     for (final address in [
       '$home/app/off',
       '$home/app/hidden',
-      '$home/app/notes?token=secret',
-      '$home/app/notes/../notes',
-      '$home/app/notes/page',
+      '$home/app/recipes?token=secret',
+      '$home/app/recipes/../recipes',
+      '$home/app/recipes/page',
       '$home/app/missing',
       '$home/app/files?x=1',
       '$home/app/files#fragment',
-      '$home/app/notes/../files',
+      '$home/app/recipes/../files',
       'https://other.example.org/app/files',
       'https://me@home.example.org/app/files',
     ]) {
@@ -902,7 +902,9 @@ void main() {
   });
 
   testWidgets('browser_only_household_reviews_pasted_address', (tester) async {
-    server.modules[homeId] = [navModule('notes', 'Notes', icon: 'file-text')];
+    server.modules[homeId] = [
+      navModule('recipes', 'Recipes', icon: 'file-text'),
+    ];
     await openShell(tester);
     await openLinkScreen(tester);
     expect(find.textContaining('Files'), findsNothing);
@@ -910,7 +912,7 @@ void main() {
     expect(find.text('Copy shortcut link'), findsNothing);
     await submit(tester);
     expect(find.textContaining("Files isn't available here"), findsOneWidget);
-    await paste(tester, '$home/app/notes');
+    await paste(tester, '$home/app/recipes');
     await submit(tester);
     expect(onLinkScreen(), isFalse);
     expect(find.text('Opens in your browser.'), findsOneWidget);
@@ -919,8 +921,8 @@ void main() {
   });
 
   for (final (source, link) in [
-    ('shared', '$home/app/notes'),
-    ('shortcut', PrivateLink.shortcut(Uri.parse('$home/app/notes'))!),
+    ('shared', '$home/app/recipes'),
+    ('shortcut', PrivateLink.shortcut(Uri.parse('$home/app/recipes'))!),
   ]) {
     testWidgets(
       '${source}_browser_address_without_files_waits_for_confirmation',
@@ -936,7 +938,7 @@ void main() {
         expect(launched, isEmpty);
         await tester.tap(find.text('Open in browser'));
         await idle(tester);
-        expect(launched, [Uri.parse('$home/app/notes')]);
+        expect(launched, [Uri.parse('$home/app/recipes')]);
         expect(server.resolves, isEmpty);
       },
     );
@@ -945,13 +947,13 @@ void main() {
   testWidgets('paste_title_and_link_on_separate_lines', (tester) async {
     await openShell(tester, hosted: false);
     await openLinkScreen(tester);
-    const message = 'Shopping list\n$home/app/notes';
+    const message = 'Shopping list\n$home/app/recipes';
     await paste(tester, message);
     final field = tester.widget<TextField>(find.byType(TextField));
     expect(field.controller!.text, message);
     await tester.tap(find.text('Use link only'));
     await idle(tester);
-    expect(field.controller!.text, '$home/app/notes');
+    expect(field.controller!.text, '$home/app/recipes');
     expect(onLinkScreen(), isTrue);
     await tester.testTextInput.receiveAction(TextInputAction.go);
     await idle(tester);
@@ -975,14 +977,14 @@ void main() {
   testWidgets('keep_app_address_without_files', (tester) async {
     final inbox = SharedLinkInbox();
     await openShell(tester, hosted: false, shared: inbox);
-    const message = 'Shopping list\n$home/app/notes';
+    const message = 'Shopping list\n$home/app/recipes';
     inbox.offer(message);
     await idle(tester);
     final field = tester.widget<TextField>(find.byType(TextField));
     expect(field.controller!.text, message);
     await tester.tap(find.text('Use link only'));
     await idle(tester);
-    expect(field.controller!.text, '$home/app/notes');
+    expect(field.controller!.text, '$home/app/recipes');
     expect(field.focusNode!.hasFocus, isTrue);
     expect(onLinkScreen(), isTrue);
     expect(find.text('Use link only'), findsNothing);
@@ -991,7 +993,7 @@ void main() {
     expect(launched, isEmpty);
     await tester.tap(find.text('Open in browser'));
     await idle(tester);
-    expect(launched, [Uri.parse('$home/app/notes')]);
+    expect(launched, [Uri.parse('$home/app/recipes')]);
     expect(server.resolves, isEmpty);
   });
 
@@ -1000,9 +1002,9 @@ void main() {
     await openShell(tester, hosted: false, shared: inbox);
     for (final message in [
       'Visit $home/app/missing',
-      'Visit $home/app/notes?secret=1',
-      'Visit https://other.example/app/notes',
-      'Visit $home/app/notes $folderLink',
+      'Visit $home/app/recipes?secret=1',
+      'Visit https://other.example/app/recipes',
+      'Visit $home/app/recipes $folderLink',
       'Visit $folderLink',
     ]) {
       inbox.offer(message);
@@ -1510,26 +1512,28 @@ void main() {
     }
 
     testWidgets('share_reviewed_app_address', (tester) async {
-      server.modules[homeId] = [navModule('notes', 'Notes', icon: 'file-text')];
+      server.modules[homeId] = [
+        navModule('recipes', 'Recipes', icon: 'file-text'),
+      ];
       await openShell(tester);
       await openLinkScreen(tester);
       final reads = server.manifestReads.length;
-      final web = '$home/app/notes';
-      final share = find.byTooltip('Share Notes address');
+      final web = '$home/app/recipes';
+      final share = find.byTooltip('Share Recipes address');
       final (shared, copies) = recordActions(tester);
       await paste(tester, wrap(web));
       expect(share, findsNothing);
       await inspect(tester);
       await tester.tap(share);
       await tester.pump();
-      await tester.tap(find.byTooltip('Copy Notes address'));
+      await tester.tap(find.byTooltip('Copy Recipes address'));
       await tester.pump();
       await tester.tap(find.text('Copy shortcut link'));
       await tester.pump();
       expect(shared, [web]);
       expect(copies, [web, wrap(web)]);
       for (final invalid in [
-        'https://other.example/app/notes',
+        'https://other.example/app/recipes',
         '$web?secret=1',
         '$web#x',
         '$web/page',
@@ -1629,17 +1633,20 @@ void main() {
 
     testWidgets('keyboard_review_uses_the_edited_address', (tester) async {
       await startReview(tester);
-      await paste(tester, PrivateLink.shortcut(Uri.parse('$home/app/notes'))!);
+      await paste(
+        tester,
+        PrivateLink.shortcut(Uri.parse('$home/app/recipes'))!,
+      );
       await tester.testTextInput.receiveAction(TextInputAction.go);
       await idle(tester);
-      expect(fieldText(tester), '$home/app/notes');
+      expect(fieldText(tester), '$home/app/recipes');
       expect(launched, isEmpty);
-      await paste(tester, 'https://other.example.net/app/notes');
+      await paste(tester, 'https://other.example.net/app/recipes');
       await submit(tester);
       expect(reviewScreen(), findsOneWidget);
       expect(server.resolves, isEmpty);
       expect(launched, isEmpty);
-      await paste(tester, '$home/app/notes');
+      await paste(tester, '$home/app/recipes');
       await submit(tester);
       expect(find.text('Opens in your browser.'), findsOneWidget);
       expect(launched, isEmpty);

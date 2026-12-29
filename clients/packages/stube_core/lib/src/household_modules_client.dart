@@ -52,6 +52,37 @@ List<ModuleDestination> moduleDestinations(Iterable<ModuleItem> modules) {
   return found;
 }
 
+final RegExp _appId = RegExp(r'^[a-z][a-z0-9-]{0,31}$');
+
+/// [modules] with the further apps their surfaces name (`apps`) as entries of their own.
+///
+/// An app is on exactly when its module is and has the module's version, so it needs no more than
+/// its own id and navigation entry. One whose id is not valid or already taken is left out.
+List<ModuleItem> withApps(Iterable<ModuleItem> modules) {
+  final all = [...modules];
+  final taken = {for (final module in all) module.id};
+  for (final module in modules) {
+    if (!module.enabled) continue;
+    final apps = module.surface?['apps'];
+    if (apps is! List) continue;
+    for (final app in apps) {
+      if (app is! Map) continue;
+      final id = app['id'];
+      if (id is! String || !_appId.hasMatch(id) || !taken.add(id)) continue;
+      all.add(
+        ModuleItem(
+          enabled: true,
+          id: id,
+          protocols: const [],
+          surface: {'nav': app['nav']},
+          version: module.version,
+        ),
+      );
+    }
+  }
+  return all;
+}
+
 /// Reads the signed-in account's household modules (`GET /api/v1/household/modules`).
 class HouseholdModulesClient {
   /// Creates a client bound to one account session.

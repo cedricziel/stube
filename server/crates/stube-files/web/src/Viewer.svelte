@@ -17,12 +17,16 @@
     getNode,
     toProblem,
   } from "./api.ts";
+  import type { Letter } from "./document-text.ts";
   import { Formats, iconOf } from "./format.ts";
   import type { Leaving, MayLeave } from "./leave.ts";
   import { isNote, readNote } from "./note-read.ts";
+  import { goToHeading } from "./note-heading.ts";
+  import type { NoteLink } from "./note-marks.ts";
   import type { NotePart } from "./note-tree.ts";
   import {
     NOT_FROM_LINK,
+    isCsv,
     type Preview,
     memberPreviewOf,
     mounted,
@@ -50,6 +54,8 @@
     new Formats(ctx.session.locale, ctx.session.timeZone),
   );
 
+  let article: HTMLElement | undefined = $state();
+
   type Shown =
     | { readonly kind: "loading" }
     | {
@@ -67,6 +73,10 @@
         readonly offer?: string | undefined;
         /** A note's parts; null when only its source is shown, unset for another file. */
         readonly note?: readonly NotePart[] | null | undefined;
+        /** The text of an office document, once it is there, or the table in a CSV file. */
+        readonly letter?: Letter | null;
+        /** A PDF's bytes, which `PdfView.svelte` draws. */
+        readonly paper?: ArrayBuffer;
       };
 
   /**
@@ -124,9 +134,7 @@
           : signed
             ? previewOf(node.media_type)
             : memberPreviewOf(node);
-      // The share page allows no frames, and a browser without a PDF viewer would leave one empty.
-      if (preview === "pdf" && (signed || !navigator.pdfViewerEnabled))
-        preview = null;
+      if (preview === "pdf" && signed) preview = null;
       // A host whose media elements send no credential may still have an address they can play.
       const address =
         signed && played(preview)
@@ -147,6 +155,14 @@
         if (!picture) return { kind: "file", node, preview: null, body: null } as const;
         url = URL.createObjectURL(picture);
         return { kind: "file", node, preview, body: url } as const;
+      }
+      if (preview === "letter") {
+        shown = { kind: "file", node, preview, body: null };
+        const { readLetter } = await import("./document-text.ts");
+        const letter = await readLetter(ctx.api, node, signal);
+        return letter
+          ? ({ kind: "file", node, preview, body: null, letter } as const)
+          : ({ kind: "file", node, preview: null, body: null } as const);
       }
       if (!streamed && (node.size ?? 0) > limit) {
         if (signed && played(preview))
@@ -169,16 +185,17 @@
         } as const;
       const response = await fileContent(ctx.api, id, true, signal);
       if (preview === "text") {
-        const text = await response.text();
+        const csv = !signed && isCsv(node) ? await import("./document-text.ts") : null;
+        const text = csv ? csv.decoded(await response.arrayBuffer()) : await response.text();
         // A guest reads a note as typed.
         const note = !signed && isNote(node) ? await readNote(text, signal) : undefined;
-        return { kind: "file", node, preview, body: text, note } as const;
+        const letter = csv?.csvOf(text, node.name) ?? null;
+        return { kind: "file", node, preview, body: text, note, letter } as const;
       }
-      let blob = await response.blob();
-      if (signal.aborted) return null;
-      // What is framed is typed here, never by the file or the server.
       if (preview === "pdf")
-        blob = new Blob([blob], { type: "application/pdf" });
+        return { kind: "file", node, preview, body: null, paper: await response.arrayBuffer() } as const;
+      const blob = await response.blob();
+      if (signal.aborted) return null;
       url = URL.createObjectURL(blob);
       return { kind: "file", node, preview, body: url } as const;
     })().then(
@@ -222,20 +239,29 @@
     if (shown === at) mediaFailed = lost ? "lost" : "unplayable";
   }
 
-  /** A page whose policy allows no frames refuses the PDF's: offer the download instead. */
-  function onrefused(event: SecurityPolicyViolationEvent): void {
-    if (shown.kind !== "file" || shown.preview !== "pdf") return;
-    if (event.violatedDirective !== "frame-src") return;
-    if (!event.blockedURI.startsWith("blob")) return;
-    if (shown.body) URL.revokeObjectURL(shown.body);
-    shown = { ...shown, preview: null, body: null };
-  }
-
   /**
    * Saves the file. A host with its own save dialog gets the id and nothing else, and no bytes
    * pass through the page; cancelling it is not an outcome. Otherwise the browser downloads the
    * file, reusing the bytes a preview already holds.
    */
+  /** Opens the note that a link in this one names. */
+  async function follow(from: FileNode, link: NoteLink): Promise<void> {
+    if (!link.name) {
+      goToHeading(article, link.heading);
+      return;
+    }
+    try {
+      const { target } = await import("./note-follow.ts");
+      const found = await target(ctx.api, from, link, ctx.signal);
+      if (id !== from.id) return;
+      if (found) ctx.navigate(`/file/${found}`);
+      // The same words for a note that is missing and for one the person may not see.
+      else ctx.toast(`There is no note called ${link.name} here.`);
+    } catch (error) {
+      if (!ctx.signal.aborted) ctx.toast(toProblem(error).title, { kind: "error" });
+    }
+  }
+
   async function download(
     node: FileNode,
     preview: Preview | null,
@@ -245,23 +271,23 @@
     try {
       if (ctx.objects.save) {
         const { saved } = await ctx.objects.save(node.id);
-        if (saved) ctx.toast(`Saved ${node.name}.`, { kind: "success" });
+        if (saved)
+          ctx.toast(
+            signed
+              ? "Your browser is downloading this file."
+              : `Saved ${node.name}.`,
+            { kind: "success" },
+          );
       } else if (
         // Only bytes the page already holds; a media element's address is not for saving.
         held?.startsWith("blob:") &&
-        (preview === "image" || preview === "pdf" || played(preview))
+        (preview === "image" || played(preview))
       )
         saveUrl(held, node.name);
       else {
         const response = await fileContent(ctx.api, node.id, false, ctx.signal);
         const blob = await response.blob();
-        // Saved as plain bytes, a link's file renders nothing on this origin if it is opened.
-        saveBlob(
-          signed
-            ? new Blob([blob], { type: "application/octet-stream" })
-            : blob,
-          node.name,
-        );
+        saveBlob(blob, node.name);
       }
     } catch (error) {
       console.error(error);
@@ -270,13 +296,6 @@
       downloading = false;
     }
   }
-  // Svelte types no attribute for this event, so it is added by hand.
-  $effect(() => {
-    document.addEventListener("securitypolicyviolation", onrefused);
-    return () => {
-      document.removeEventListener("securitypolicyviolation", onrefused);
-    };
-  });
 </script>
 
 {#snippet backButton()}
@@ -303,21 +322,21 @@
     {/if}
     <ProblemView problem={shown.problem} />
   {:else}
-    {@const { node, preview, body, offer, note } = shown}
+    {@const { node, preview, body, offer, note, letter, paper } = shown}
     {@const url = preview === "text" ? null : body}
     <header class="bar" class:many={!signed && preview === "text" && isNote(node)}>
       {@render backButton()}
       <Icon name={iconOf(node)} />
       <span class="name">{node.name}</span>
       <span class="size">{formats.size(node.size)}</span>
-      {#if note}
+      {#if (note ?? letter) && preview === "text"}
         <Button
           variant="quiet"
           onclick={() => {
             source = !source;
           }}
         >
-          {source ? "Formatted" : "Source"}
+          {source ? (letter ? "Table" : "Formatted") : "Source"}
         </Button>
       {/if}
       {#if !signed && preview === "text" && isNote(node)}
@@ -340,7 +359,7 @@
         </Button>
       {/if}
     </header>
-    <div class="body">
+    <div class="body" bind:this={article}>
       {#if mediaFailed && played(preview)}
         <div class="center" role="alert">
           <div>
@@ -362,9 +381,20 @@
         {#await import("./NoteView.svelte")}
           <Spinner />
         {:then { default: NoteView }}
-          <NoteView tree={note} />
+          <NoteView
+            tree={note}
+            onfollow={(link: NoteLink) => void follow(node, link)}
+          />
         {:catch}
           <SourceText text={body ?? ""} />
+        {/await}
+      {:else if letter && !source}
+        {#await import("./LetterView.svelte")}
+          <Spinner />
+        {:then { default: LetterView }}
+          <LetterView {letter} />
+        {:catch}
+          <p>This preview could not be loaded. Download the file to open it.</p>
         {/await}
       {:else if preview === "text"}
         <div class="text">
@@ -373,10 +403,10 @@
           {/if}
           <SourceText text={body ?? ""} />
         </div>
-      {:else if preview === "picture" && !url}
+      {:else if (preview === "picture" && !url) || preview === "letter"}
         <div class="center waiting">
           <Spinner />
-          <p role="status">Preparing the picture…</p>
+          <p role="status">{preview === "letter" ? "Reading the text…" : "Preparing the picture…"}</p>
         </div>
       {:else if url && (preview === "image" || preview === "picture")}
         <img src={url} alt={node.name} />
@@ -400,8 +430,14 @@
             onerror={(event) => void mediaStopped(event.currentTarget as HTMLMediaElement)}
           ></video>
         {/key}
-      {:else if url && preview === "pdf"}
-        <iframe src={url} title={node.name}></iframe>
+      {:else if paper}
+        {#await import("./PdfView.svelte")}
+          <Spinner label="Loading" />
+        {:then { default: PdfView }}
+          <PdfView bytes={paper} />
+        {:catch}
+          <p class="center" role="alert">This PDF could not be shown. Download it to open it.</p>
+        {/await}
       {:else}
         <div class="center">
           {#if offer}
@@ -421,9 +457,11 @@
             {#if withheld(node)}
               {NOT_FROM_LINK}.
             {:else}
-              {node.available
-                ? "This file can't be shown here. Download it to open it."
-                : "This file is on a disk that is not available right now."}
+              {!node.available
+                ? "This file is on a disk that is not available right now."
+                : !signed && previewOf(node.media_type) === "pdf"
+                  ? "This PDF is too large to show here. Download it to open it."
+                  : "This file can't be shown here. Download it to open it."}
             {/if}
           </p>
           {/if}
@@ -495,12 +533,6 @@
     max-inline-size: 100%;
     max-block-size: 100%;
     object-fit: contain;
-  }
-  iframe {
-    place-self: stretch;
-    border: 0;
-    inline-size: 100%;
-    block-size: 100%;
   }
   .center {
     display: grid;

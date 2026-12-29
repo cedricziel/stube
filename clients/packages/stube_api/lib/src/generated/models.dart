@@ -357,6 +357,40 @@ class AdminAccounts {
   };
 }
 
+class AdminHousehold {
+  const AdminHousehold({required this.id, required this.name});
+
+  factory AdminHousehold.fromJson(Map<String, dynamic> json) =>
+      AdminHousehold(id: json['id'] as String, name: json['name'] as String);
+
+  final String id;
+  final String name;
+  Map<String, dynamic> toJson() => {'id': id, 'name': name};
+}
+
+class AdminHouseholds {
+  const AdminHouseholds({required this.items, this.nextCursor});
+
+  factory AdminHouseholds.fromJson(Map<String, dynamic> json) =>
+      AdminHouseholds(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => AdminHousehold.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<AdminHousehold> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
 /// A safe instance-admin summary. It includes the owning household, never the payload.
 class AdminJobItem {
   const AdminJobItem({
@@ -784,6 +818,46 @@ class ArtistSummary {
   };
 }
 
+/// The body of `POST /mounts`.
+class AttachMount {
+  const AttachMount({
+    required this.configId,
+    required this.name,
+    required this.parent,
+  });
+
+  factory AttachMount.fromJson(Map<String, dynamic> json) => AttachMount(
+    configId: json['config_id'] as String,
+    name: json['name'] as String,
+    parent: json['parent'] as String,
+  );
+
+  final String configId;
+  final String name;
+  final String parent;
+  Map<String, dynamic> toJson() => {
+    'config_id': configId,
+    'name': name,
+    'parent': parent,
+  };
+}
+
+/// The body of the mount listings.
+class AttachedMounts {
+  const AttachedMounts({required this.items});
+
+  factory AttachedMounts.fromJson(Map<String, dynamic> json) => AttachedMounts(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => MountItem.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<MountItem> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
 /// Which roles a household audience covers.
 enum Audience {
   members('members'),
@@ -884,6 +958,49 @@ class AuditPage {
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
     if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// A configured mount the household may attach.
+class AvailableMount {
+  const AvailableMount({
+    required this.attached,
+    required this.configId,
+    required this.label,
+  });
+
+  factory AvailableMount.fromJson(Map<String, dynamic> json) => AvailableMount(
+    attached: json['attached'] as bool,
+    configId: json['config_id'] as String,
+    label: json['label'] as String,
+  );
+
+  final bool attached;
+  final String configId;
+  final String label;
+  Map<String, dynamic> toJson() => {
+    'attached': attached,
+    'config_id': configId,
+    'label': label,
+  };
+}
+
+/// The body of the mount listings.
+class AvailableMounts {
+  const AvailableMounts({required this.items});
+
+  factory AvailableMounts.fromJson(Map<String, dynamic> json) =>
+      AvailableMounts(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => AvailableMount.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+
+  final List<AvailableMount> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
   };
 }
 
@@ -1486,38 +1603,64 @@ class CalendarImportReport {
 /// A calendar that the caller can read.
 class CalendarInfo {
   const CalendarInfo({
+    required this.canChange,
+    this.canTakeOver,
     required this.colour,
     required this.events,
     required this.id,
     required this.kind,
     required this.name,
+    this.owner,
+    this.people,
     this.restorableUntil,
+    required this.seenBy,
   });
 
   factory CalendarInfo.fromJson(Map<String, dynamic> json) => CalendarInfo(
+    canChange: json['can_change'] as bool,
+    canTakeOver: json['can_take_over'] == null
+        ? null
+        : json['can_take_over'] as bool,
     colour: CalendarColour.fromJson(json['colour'] as String),
     events: json['events'] as int,
     id: json['id'] as String,
     kind: CalendarKind.fromJson(json['kind'] as String),
     name: json['name'] as String,
+    owner: json['owner'] == null ? null : json['owner'] as String,
+    people: json['people'] == null
+        ? null
+        : (json['people'] as List<dynamic>)
+              .map((item) => item as String)
+              .toList(),
     restorableUntil: json['restorable_until'] == null
         ? null
         : json['restorable_until'] as String,
+    seenBy: CalendarSeenBy.fromJson(json['seen_by'] as String),
   );
 
+  final bool canChange;
+  final bool? canTakeOver;
   final CalendarColour colour;
   final int events;
   final String id;
   final CalendarKind kind;
   final String name;
+  final String? owner;
+  final List<String>? people;
   final String? restorableUntil;
+  final CalendarSeenBy seenBy;
   Map<String, dynamic> toJson() => {
+    'can_change': canChange,
+    if (canTakeOver != null) 'can_take_over': canTakeOver!,
     'colour': colour.toJson(),
     'events': events,
     'id': id,
     'kind': kind.toJson(),
     'name': name,
+    if (owner != null) 'owner': owner!,
+    if (people != null) 'people': people!.map((item) => item).toList(),
     if (restorableUntil != null) 'restorable_until': restorableUntil!,
+    'seen_by': seenBy.toJson(),
   };
 }
 
@@ -1780,6 +1923,27 @@ class CalendarSavedEvent {
     'event': event.toJson(),
     'id': id,
   };
+}
+
+/// Who sees a calendar now.
+enum CalendarSeenBy {
+  you('you'),
+  household('household'),
+  people('people');
+
+  const CalendarSeenBy(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static CalendarSeenBy fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown CalendarSeenBy: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }
 
 /// A day of the week.
@@ -3192,6 +3356,141 @@ class FilesCopyRequest {
   };
 }
 
+/// One part of a document.
+sealed class FilesDocumentBlock {
+  const FilesDocumentBlock();
+
+  factory FilesDocumentBlock.fromJson(Object? json) {
+    if (json is! Map<String, dynamic>) {
+      throw FormatException('Expected an object of FilesDocumentBlock');
+    }
+    final tag = json['kind'];
+    return switch (tag) {
+      'heading' => FilesDocumentBlockHeading.fromJson(json),
+      'paragraph' => FilesDocumentBlockParagraph.fromJson(json),
+      'item' => FilesDocumentBlockItem.fromJson(json),
+      'table' => FilesDocumentBlockTable.fromJson(json),
+      _ => throw FormatException('Unknown FilesDocumentBlock kind $tag'),
+    };
+  }
+
+  /// The discriminant of this variant.
+  String get kind;
+
+  Map<String, dynamic> toJson();
+}
+
+final class FilesDocumentBlockHeading extends FilesDocumentBlock {
+  const FilesDocumentBlockHeading({required this.level, required this.text});
+
+  factory FilesDocumentBlockHeading.fromJson(Map<String, dynamic> json) =>
+      FilesDocumentBlockHeading(
+        level: json['level'] as int,
+        text: json['text'] as String,
+      );
+
+  final int level;
+  final String text;
+
+  @override
+  String get kind => 'heading';
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'kind': 'heading',
+    'level': level,
+    'text': text,
+  };
+}
+
+final class FilesDocumentBlockParagraph extends FilesDocumentBlock {
+  const FilesDocumentBlockParagraph({required this.text});
+
+  factory FilesDocumentBlockParagraph.fromJson(Map<String, dynamic> json) =>
+      FilesDocumentBlockParagraph(text: json['text'] as String);
+
+  final String text;
+
+  @override
+  String get kind => 'paragraph';
+
+  @override
+  Map<String, dynamic> toJson() => {'kind': 'paragraph', 'text': text};
+}
+
+final class FilesDocumentBlockItem extends FilesDocumentBlock {
+  const FilesDocumentBlockItem({required this.level, required this.text});
+
+  factory FilesDocumentBlockItem.fromJson(Map<String, dynamic> json) =>
+      FilesDocumentBlockItem(
+        level: json['level'] as int,
+        text: json['text'] as String,
+      );
+
+  final int level;
+  final String text;
+
+  @override
+  String get kind => 'item';
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'kind': 'item',
+    'level': level,
+    'text': text,
+  };
+}
+
+final class FilesDocumentBlockTable extends FilesDocumentBlock {
+  const FilesDocumentBlockTable({required this.rows});
+
+  factory FilesDocumentBlockTable.fromJson(Map<String, dynamic> json) =>
+      FilesDocumentBlockTable(
+        rows: (json['rows'] as List<dynamic>)
+            .map(
+              (item) => (item as List<dynamic>)
+                  .map((item) => item as String)
+                  .toList(),
+            )
+            .toList(),
+      );
+
+  final List<List<String>> rows;
+
+  @override
+  String get kind => 'table';
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'kind': 'table',
+    'rows': rows.map((item) => item.map((item) => item).toList()).toList(),
+  };
+}
+
+/// The text of a document. Pictures, page layout and list numbers are missing. A sheet of a
+/// workbook is a heading with its name and a table; the title of a slide is a heading.
+class FilesDocumentText {
+  const FilesDocumentText({required this.blocks, required this.truncated});
+
+  factory FilesDocumentText.fromJson(Map<String, dynamic> json) =>
+      FilesDocumentText(
+        blocks: (json['blocks'] as List<dynamic>)
+            .map(
+              (item) =>
+                  FilesDocumentBlock.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        truncated: json['truncated'] as bool,
+      );
+
+  final List<FilesDocumentBlock> blocks;
+  final bool truncated;
+  Map<String, dynamic> toJson() => {
+    'blocks': blocks.map((item) => item.toJson()).toList(),
+    'truncated': truncated,
+  };
+}
+
 class FilesNode {
   const FilesNode({
     required this.available,
@@ -4096,6 +4395,18 @@ class LinkRequest {
   };
 }
 
+/// A note that links to the one asked for.
+class LinkedNote {
+  const LinkedNote({required this.id, required this.name});
+
+  factory LinkedNote.fromJson(Map<String, dynamic> json) =>
+      LinkedNote(id: json['id'] as String, name: json['name'] as String);
+
+  final String id;
+  final String name;
+  Map<String, dynamic> toJson() => {'id': id, 'name': name};
+}
+
 /// One page of live links.
 class LinksPage {
   const LinksPage({required this.items, this.nextCursor});
@@ -4271,6 +4582,139 @@ class ModulesPage {
   };
 }
 
+/// An attachment as household admins see it.
+class MountItem {
+  const MountItem({
+    required this.configId,
+    required this.entries,
+    required this.folder,
+    this.heldRemovals,
+    required this.id,
+    this.lastScan,
+    this.lastScanAt,
+    this.problem,
+    required this.rootChanged,
+    required this.state,
+  });
+
+  factory MountItem.fromJson(Map<String, dynamic> json) => MountItem(
+    configId: json['config_id'] as String,
+    entries: json['entries'] as int,
+    folder: json['folder'] as String,
+    heldRemovals: json['held_removals'] == null
+        ? null
+        : json['held_removals'] as int,
+    id: json['id'] as String,
+    lastScan: json['last_scan'] == null
+        ? null
+        : MountScan.fromJson(json['last_scan'] as Map<String, dynamic>),
+    lastScanAt: json['last_scan_at'] == null
+        ? null
+        : json['last_scan_at'] as String,
+    problem: json['problem'] == null
+        ? null
+        : MountProblem.fromJson(json['problem'] as String),
+    rootChanged: json['root_changed'] as bool,
+    state: json['state'] as String,
+  );
+
+  final String configId;
+  final int entries;
+  final String folder;
+  final int? heldRemovals;
+  final String id;
+  final MountScan? lastScan;
+  final String? lastScanAt;
+  final MountProblem? problem;
+  final bool rootChanged;
+  final String state;
+  Map<String, dynamic> toJson() => {
+    'config_id': configId,
+    'entries': entries,
+    'folder': folder,
+    if (heldRemovals != null) 'held_removals': heldRemovals!,
+    'id': id,
+    if (lastScan != null) 'last_scan': lastScan!.toJson(),
+    if (lastScanAt != null) 'last_scan_at': lastScanAt!,
+    if (problem != null) 'problem': problem!.toJson(),
+    'root_changed': rootChanged,
+    'state': state,
+  };
+}
+
+/// Why an attachment is `unavailable`, or its last scan incomplete, as far as the server
+/// can tell; clients say what a person can do about each.
+enum MountProblem {
+  notAllowed('not_allowed'),
+  missing('missing'),
+  unreadable('unreadable'),
+  empty('empty'),
+  replaced('replaced'),
+  scanFailed('scan_failed');
+
+  const MountProblem(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static MountProblem fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown MountProblem: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// What one scan did, stored as the attachment's `last_scan`.
+class MountScan {
+  const MountScan({
+    required this.created,
+    required this.deleted,
+    required this.moved,
+    required this.skippedInvalidNames,
+    required this.skippedOtherFilesystems,
+    required this.skippedSpecial,
+    required this.skippedSymlinks,
+    required this.skippedTooDeep,
+    required this.updated,
+  });
+
+  factory MountScan.fromJson(Map<String, dynamic> json) => MountScan(
+    created: json['created'] as int,
+    deleted: json['deleted'] as int,
+    moved: json['moved'] as int,
+    skippedInvalidNames: json['skipped_invalid_names'] as int,
+    skippedOtherFilesystems: json['skipped_other_filesystems'] as int,
+    skippedSpecial: json['skipped_special'] as int,
+    skippedSymlinks: json['skipped_symlinks'] as int,
+    skippedTooDeep: json['skipped_too_deep'] as int,
+    updated: json['updated'] as int,
+  );
+
+  final int created;
+  final int deleted;
+  final int moved;
+  final int skippedInvalidNames;
+  final int skippedOtherFilesystems;
+  final int skippedSpecial;
+  final int skippedSymlinks;
+  final int skippedTooDeep;
+  final int updated;
+  Map<String, dynamic> toJson() => {
+    'created': created,
+    'deleted': deleted,
+    'moved': moved,
+    'skipped_invalid_names': skippedInvalidNames,
+    'skipped_other_filesystems': skippedOtherFilesystems,
+    'skipped_special': skippedSpecial,
+    'skipped_symlinks': skippedSymlinks,
+    'skipped_too_deep': skippedTooDeep,
+    'updated': updated,
+  };
+}
+
 class MyHousehold {
   const MyHousehold({
     required this.current,
@@ -4324,6 +4768,177 @@ class MyHouseholds {
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
     'next_cursor': nextCursor,
+  };
+}
+
+/// The body of `POST /notebooks`: a new one by `name`, or an existing `folder`.
+class NewNotebook {
+  const NewNotebook({this.ensure, this.folder, this.name});
+
+  factory NewNotebook.fromJson(Map<String, dynamic> json) => NewNotebook(
+    ensure: json['ensure'] == null ? null : json['ensure'] as bool,
+    folder: json['folder'] == null ? null : json['folder'] as String,
+    name: json['name'] == null ? null : json['name'] as String,
+  );
+
+  final bool? ensure;
+  final String? folder;
+  final String? name;
+  Map<String, dynamic> toJson() => {
+    if (ensure != null) 'ensure': ensure!,
+    if (folder != null) 'folder': folder!,
+    if (name != null) 'name': name!,
+  };
+}
+
+/// The notes that link to a note.
+class NoteLinks {
+  const NoteLinks({required this.linkedFrom, required this.truncated});
+
+  factory NoteLinks.fromJson(Map<String, dynamic> json) => NoteLinks(
+    linkedFrom: (json['linked_from'] as List<dynamic>)
+        .map((item) => LinkedNote.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    truncated: json['truncated'] as bool,
+  );
+
+  final List<LinkedNote> linkedFrom;
+  final bool truncated;
+  Map<String, dynamic> toJson() => {
+    'linked_from': linkedFrom.map((item) => item.toJson()).toList(),
+    'truncated': truncated,
+  };
+}
+
+/// A tag and how many notes hold it.
+class NoteTag {
+  const NoteTag({required this.notes, required this.tag});
+
+  factory NoteTag.fromJson(Map<String, dynamic> json) =>
+      NoteTag(notes: json['notes'] as int, tag: json['tag'] as String);
+
+  final int notes;
+  final String tag;
+  Map<String, dynamic> toJson() => {'notes': notes, 'tag': tag};
+}
+
+/// The tags of a notebook.
+class NoteTags {
+  const NoteTags({required this.items, required this.truncated});
+
+  factory NoteTags.fromJson(Map<String, dynamic> json) => NoteTags(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => NoteTag.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    truncated: json['truncated'] as bool,
+  );
+
+  final List<NoteTag> items;
+  final bool truncated;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'truncated': truncated,
+  };
+}
+
+/// A folder that opens as a notebook.
+class Notebook {
+  const Notebook({
+    required this.canEdit,
+    required this.id,
+    required this.name,
+    required this.own,
+    required this.shared,
+  });
+
+  factory Notebook.fromJson(Map<String, dynamic> json) => Notebook(
+    canEdit: json['can_edit'] as bool,
+    id: json['id'] as String,
+    name: json['name'] as String,
+    own: json['own'] as bool,
+    shared: json['shared'] as bool,
+  );
+
+  final bool canEdit;
+  final String id;
+  final String name;
+  final bool own;
+  final bool shared;
+  Map<String, dynamic> toJson() => {
+    'can_edit': canEdit,
+    'id': id,
+    'name': name,
+    'own': own,
+    'shared': shared,
+  };
+}
+
+/// A note, or a folder inside a notebook.
+class NotebookEntry {
+  const NotebookEntry({
+    required this.id,
+    required this.kind,
+    required this.modifiedAt,
+    required this.name,
+    required this.parent,
+  });
+
+  factory NotebookEntry.fromJson(Map<String, dynamic> json) => NotebookEntry(
+    id: json['id'] as String,
+    kind: json['kind'] as String,
+    modifiedAt: json['modified_at'] as String,
+    name: json['name'] as String,
+    parent: json['parent'] as String,
+  );
+
+  final String id;
+  final String kind;
+  final String modifiedAt;
+  final String name;
+  final String parent;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'kind': kind,
+    'modified_at': modifiedAt,
+    'name': name,
+    'parent': parent,
+  };
+}
+
+/// One page of a notebook, in no order a person would expect.
+class NotebookNotes {
+  const NotebookNotes({required this.items, this.nextCursor});
+
+  factory NotebookNotes.fromJson(Map<String, dynamic> json) => NotebookNotes(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => NotebookEntry.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<NotebookEntry> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// The notebooks a person may open.
+class Notebooks {
+  const Notebooks({required this.items});
+
+  factory Notebooks.fromJson(Map<String, dynamic> json) => Notebooks(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => Notebook.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<Notebook> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
   };
 }
 
@@ -5984,6 +6599,23 @@ class ReindexRun {
   Map<String, dynamic> toJson() => {'id': id, 'state': state};
 }
 
+/// The body of `POST /files/{id}/note-rename`.
+class RenameNote {
+  const RenameNote({this.dryRun, required this.name});
+
+  factory RenameNote.fromJson(Map<String, dynamic> json) => RenameNote(
+    dryRun: json['dry_run'] == null ? null : json['dry_run'] as bool,
+    name: json['name'] as String,
+  );
+
+  final bool? dryRun;
+  final String name;
+  Map<String, dynamic> toJson() => {
+    if (dryRun != null) 'dry_run': dryRun!,
+    'name': name,
+  };
+}
+
 class RenameShoppingItem {
   const RenameShoppingItem({required this.label, required this.revision});
 
@@ -6009,6 +6641,38 @@ class RenameTaskList {
   final String name;
   final int revision;
   Map<String, dynamic> toJson() => {'name': name, 'revision': revision};
+}
+
+/// What a rename did, or would do.
+class RenamedNote {
+  const RenamedNote({
+    required this.changed,
+    required this.id,
+    required this.linksChecked,
+    required this.name,
+    required this.notChanged,
+  });
+
+  factory RenamedNote.fromJson(Map<String, dynamic> json) => RenamedNote(
+    changed: json['changed'] as int,
+    id: json['id'] as String,
+    linksChecked: json['links_checked'] as bool,
+    name: json['name'] as String,
+    notChanged: json['not_changed'] as int,
+  );
+
+  final int changed;
+  final String id;
+  final bool linksChecked;
+  final String name;
+  final int notChanged;
+  Map<String, dynamic> toJson() => {
+    'changed': changed,
+    'id': id,
+    'links_checked': linksChecked,
+    'name': name,
+    'not_changed': notChanged,
+  };
 }
 
 /// The answer of an accepted rescan.
@@ -6765,30 +7429,38 @@ class TaskList {
   const TaskList({
     this.deletable,
     required this.id,
+    this.kind,
     required this.legacy,
     required this.name,
     required this.revision,
+    this.tasks,
   });
 
   factory TaskList.fromJson(Map<String, dynamic> json) => TaskList(
     deletable: json['deletable'] == null ? null : json['deletable'] as bool,
     id: json['id'] as String,
+    kind: json['kind'] == null ? null : json['kind'] as String,
     legacy: json['legacy'] == null ? null : json['legacy'] as String,
     name: json['name'] as String,
     revision: json['revision'] as int,
+    tasks: json['tasks'] == null ? null : json['tasks'] as int,
   );
 
   final bool? deletable;
   final String id;
+  final String? kind;
   final String? legacy;
   final String name;
   final int revision;
+  final int? tasks;
   Map<String, dynamic> toJson() => {
     if (deletable != null) 'deletable': deletable!,
     'id': id,
+    if (kind != null) 'kind': kind!,
     'legacy': legacy,
     'name': name,
     'revision': revision,
+    if (tasks != null) 'tasks': tasks!,
   };
 }
 

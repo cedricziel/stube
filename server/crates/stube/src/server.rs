@@ -42,6 +42,8 @@ pub struct Loaded {
     contributions: Arc<AllContributions>,
     /// Each compiled-in module's `[modules.<id>]` section without `enabled`.
     sections: BTreeMap<&'static str, Value>,
+    /// The folders and files the server keeps its own data in.
+    pub(crate) server_folders: crate::server_folders::ServerFolders,
     /// The `[identity]` section.
     identity: stube_identity::IdentityConfig,
     /// Filled with identity's services once it started; its `/api/v1`
@@ -156,6 +158,10 @@ impl Loaded {
 
     /// Builds service contexts for owners of the worker's queues without starting module
     /// lifecycle services or migrating the database.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the worker's start-up sequence reads as one story"
+    )]
     pub(crate) async fn initialize_worker_modules(
         self,
         queues: &[String],
@@ -164,6 +170,7 @@ impl Loaded {
     ) -> Result<WorkerServices, WorkerContextError> {
         let Loaded {
             core,
+            server_folders,
             modules_config,
             registry,
             sections,
@@ -225,6 +232,7 @@ impl Loaded {
             Arc::clone(&scratch),
             schemas,
             &search_config,
+            server_folders,
         );
         // Core jobs release blobs here too, such as the module purge's.
         blobs_api.set(services.blobs.clone());
@@ -366,6 +374,32 @@ pub(crate) const SERVER_ONLY_QUEUES: [(&str, &str); 2] = [
         "upload expiry needs the locks of running uploads and must run in the server",
     ),
 ];
+
+/// The folders and files the server keeps its own data in, which modules may not offer.
+fn server_folders(
+    config: &Config,
+    core: &CoreConfig,
+    blobs: &stube_blobs::BlobsConfig,
+    scratch: &ScratchConfig,
+) -> Result<crate::server_folders::ServerFolders, ConfigError> {
+    let data_dir = &core.server.data_dir;
+    let own = [
+        data_dir.clone(),
+        blobs.path(data_dir),
+        blobs.staging_dir(data_dir),
+        scratch.dir(data_dir),
+        core.server.key_file(),
+        core.server.update_record_file(),
+    ];
+    let read = config.files().iter().cloned();
+    crate::server_folders::ServerFolders::new(own.into_iter().chain(read)).map_err(|error| {
+        ConfigError::Invalid {
+            key: "server.data_dir".into(),
+            origin: "the working directory".into(),
+            reason: error.to_string(),
+        }
+    })
+}
 
 /// Loads the configuration from `sources` for the core and `modules`, runs every enabled
 /// module's `validate_config`, reports unknown keys, then resolves the startup order and
@@ -517,7 +551,9 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         .map(|(_, source)| source.type_name.clone())
         .collect();
     source_types.sort();
+    let server_folders = server_folders(&config, &core, &blobs, &scratch)?;
     Ok(Loaded {
+        server_folders,
         core,
         secrets,
         modules_config,
@@ -1026,6 +1062,7 @@ pub async fn serve(
 ) -> Result<(), ServeError> {
     let Loaded {
         core,
+        server_folders,
         modules_config,
         registry,
         contributions,
@@ -1166,6 +1203,7 @@ pub async fn serve(
         Arc::new(scratch),
         schemas,
         &search_config,
+        server_folders,
     );
     blobs_api.set(services.blobs.clone());
     crate::thumbnails::start(&thumbnails, &services, &sections).await;
@@ -1294,16 +1332,43 @@ async fn register_subscribers(
     tx.commit().await
 }
 
-/// The object resolver service for the share routes and the questions of the MCP host.
+/// The object resolver service for the share routes.
 struct ObjectCatalog(crate::objects::Api);
 
-impl stube_mcp::confirm::Names for ObjectCatalog {
+/// The names in the questions of the MCP host.
+struct QuestionNames {
+    objects: ObjectCatalog,
+    households: stube_identity::household::HouseholdStore,
+}
+
+impl stube_mcp::confirm::Names for QuestionNames {
     fn resolve<'a>(
         &'a self,
         principal: &'a stube_sdk::Principal,
         ids: &'a [stube_sdk::GlobalId],
     ) -> stube_sdk::BoxFuture<'a, Result<Vec<stube_sdk::ObjectSummary>, stube_sdk::Problem>> {
-        stube_authz::shares::ShareObjects::resolve(self, principal, ids)
+        stube_authz::shares::ShareObjects::resolve(&self.objects, principal, ids)
+    }
+
+    /// Every member may read the household's list of members, also a guest.
+    fn member<'a>(
+        &'a self,
+        principal: &'a stube_sdk::Principal,
+        account: stube_sdk::AccountId,
+    ) -> stube_sdk::BoxFuture<'a, Option<stube_mcp::confirm::Member>> {
+        Box::pin(async move {
+            let member = self.households.member(principal.household_id()?, account);
+            match member.await {
+                Ok(member) => member.map(|member| stube_mcp::confirm::Member {
+                    name: member.display_name,
+                    guest: member.role == stube_sdk::Role::Guest,
+                }),
+                Err(error) => {
+                    tracing::warn!(%error, "an MCP confirmation shows an ID instead of a name");
+                    None
+                }
+            }
+        })
     }
 }
 
@@ -1499,7 +1564,10 @@ fn tool_confirmation(services: &SharedServices) -> Arc<stube_mcp::confirm::Confi
         Arc::clone(&services.sealer),
         Arc::new(stube_mcp::confirm::PgNonces::new(services.db.clone())),
         Arc::new(stube_mcp::approvals::PgApprovals::new(services.db.clone())),
-        Arc::new(ObjectCatalog(services.objects.clone())),
+        Arc::new(QuestionNames {
+            objects: ObjectCatalog(services.objects.clone()),
+            households: stube_identity::household::HouseholdStore::new(services.db.clone()),
+        }),
     ));
     stube_mcp::confirm::Confirm::spawn_sweeper(&confirm, services.db.clone());
     confirm

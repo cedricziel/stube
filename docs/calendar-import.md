@@ -20,7 +20,8 @@ The file holds everything that is in the calendar. Delete it when you are done.
 
 ## Import it
 
-1. Open **Calendar** on the web or in Hub and choose **Import**.
+1. Open **Calendar** on the web or in Hub and choose **Import**. In a narrow window it
+   is in **More actions**, the button with three dots.
 2. Choose where the events go:
    - **Private:** only you see them in Stube. Whoever runs the server can reach the stored
      data.

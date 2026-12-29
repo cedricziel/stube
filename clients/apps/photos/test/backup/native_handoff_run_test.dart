@@ -500,7 +500,11 @@ void main() {
 
     expect(ended.stopReason, 'system-full');
     expect((await ledger.run(ended.runId))!.stopReason, 'system-full');
-    final status = await ledger.readStatus('dev-1', listLimit: 500);
+    final status = await ledger.readStatus(
+      'dev-1',
+      listLimit: 500,
+      includeVideos: true,
+    );
     expect(
       status.lastRunCompleted,
       isFalse,

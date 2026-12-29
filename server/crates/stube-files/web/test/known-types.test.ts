@@ -200,8 +200,8 @@ describe("Text files", () => {
   };
 
   it("a_csv_with_a_spreadsheet_type_opens_as_text", async () => {
-    const { el } = text("budget.CSV", "application/vnd.ms-excel", "Rent;950");
-    expect((await found(el, "pre")).textContent).toBe("Rent;950");
+    const { el } = text("budget.CSV", "application/vnd.ms-excel", "Rent 950");
+    expect((await found(el, "pre")).textContent).toBe("Rent 950");
   });
 
   it("a_typescript_file_is_no_video", async () => {

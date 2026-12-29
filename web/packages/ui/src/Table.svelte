@@ -101,20 +101,20 @@
 </script>
 
 <section class="frame" aria-label={label}>
-  <div class="actions">
-    {#if selectable && selection.length}<span role="status">
-        {selection.length} selected
-      </span>{/if}
-    {#if onExport}<button type="button" onclick={onExport}>
-        Export current filters as CSV
-      </button>{/if}
-    {#if Object.values(filters).some(Boolean)}<button
-        type="button"
-        onclick={() => onFiltersChange?.({})}
-      >
-        Clear all filters
-      </button>{/if}
-  </div>
+  {#if selectable || filterable || onExport}<div class="actions">
+      {#if selectable && selection.length}<span role="status">
+          {selection.length} selected
+        </span>{/if}
+      {#if onExport}<button type="button" onclick={onExport}>
+          Export current filters as CSV
+        </button>{/if}
+      {#if Object.values(filters).some(Boolean)}<button
+          type="button"
+          onclick={() => onFiltersChange?.({})}
+        >
+          Clear all filters
+        </button>{/if}
+    </div>{/if}
   <div class="scroll">
     <table>
       <caption>{label}</caption>
@@ -249,7 +249,7 @@
     font: inherit;
     color: inherit;
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);
     min-height: var(--control-md);
     padding: 0 var(--space-2);
@@ -276,7 +276,7 @@
   th,
   td {
     padding: var(--space-2);
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--line);
   }
   thead {
     position: sticky;
@@ -289,6 +289,9 @@
     bottom: 0;
     background: var(--surface);
     font: var(--type-body-strong);
+  }
+  th {
+    text-align: start;
   }
   .align-end {
     text-align: end;
@@ -306,6 +309,9 @@
   }
   .sentinel {
     height: var(--space-2);
+  }
+  .sentinel > td {
+    border: 0;
   }
   .detail {
     display: none;

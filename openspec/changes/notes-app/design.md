@@ -40,9 +40,9 @@ Rollback: restore the backup made before the update with the previous image. Not
 `GET /notebooks/{id}/notes` answers folders and Markdown files as one flat list with `id`, `parent`, `name`, `kind` and `modified_at`, in pages of up to 2,000. The window builds the tree from it, and **Open note** and the suggestions search in it without asking again, so they answer while typing.
 
 - Access is checked once on the notebook, because everything below a folder can be viewed by whoever may view the folder. A test compares the list, and later the tags and links, with what the same person gets for each item alone. Its notebook has a deeper note with a share of its own, a note put in the trash before the notebook was shared, a note below a trashed folder and a nested notebook.
-- **Only live items.** `view` stays true for something in the trash, so it is not enough. An item counts only when neither it nor any folder above it is in the trash, the rule of `Chain::is_live`. That holds for every list, count, link, tag, picture and suggestion, and for the rename job. A note below a trashed folder has no mark of its own, so the folders above it decide. A notebook in the trash, or inside a trashed folder, is not listed and its address answers `404`.
+- **Only live items.** `view` stays true for something in the trash, so it is not enough. An item counts only when neither it nor any folder above it is in the trash, the rule of `Chain::is_live`. That holds for every list, count, link, tag, picture and suggestion, and for a rename. A note below a trashed folder has no mark of its own, so the folders above it decide. A notebook in the trash, or inside a trashed folder, is not listed and its address answers `404`.
 - Names that start with a dot are left out, with everything below them. Those are the settings folders of other programs. They are never read, listed or changed.
-- The window follows changes with the existing `/changes` of the space.
+- The answer has an `ETag` for the whole list, whichever page is asked for. The window asks at most every 30 seconds, not while it is hidden and at once when it shows again, with `If-None-Match`, and reads the list again only when it changed. The `/changes` of the space cannot serve here: a person with one shared folder may not read the changes of the Home around it.
 
 Searching in the words of notes uses the search that exists, limited to the notebook's folder.
 
@@ -62,6 +62,10 @@ The forms, everywhere outside code:
 - A name is compared as Files compares names: without regard to case, and without `.md`.
 - If several notes have the name, the one in the folder of the linking note wins, then the shortest path, then the first by path.
 - A link looks only inside its notebook, or, for a note in no notebook, in its folder. It looks only at what the reader may view. A link that finds nothing shows its words and the offer to make the note; it is the same for a missing and for a hidden note.
+- In Files, a link works within the folders the reader can see. That holds for a member with one shared folder and for a guest with a share link; for them the visible part of the path is all there is.
+- A link to a missing note in a missing folder, such as `[[Trips/New]]`, makes the folder together with the note when it is first saved, so the link works afterwards. A link to a name that begins with a dot makes no note, because the list would hide it.
+- A name that no link can hold, with `#`, `|`, `[` or `]` in it, is not suggested.
+- Pictures by name show in Notes only. The list of notes names them on request (`show=pictures`), so a window without such a picture never asks. Files shows `![[map.png]]` as its words.
 - The web reader (`note-tree.ts`) and the server use the same table of cases, a JSON file both test suites read, so they cannot drift apart.
 
 ## D5. The index lives in Files and follows its events
@@ -69,7 +73,7 @@ The forms, everywhere outside code:
 `m_files.note_marks` holds one row for each distinct link and tag: `household_id`, `note_id`, `kind` (`link`, `embed` or `tag`), `key` (the compared form) and `text` (as written). `m_files.note_index` holds the content version that was read for each note. Both have forced row-level security and are deleted with the file.
 
 - It is derived from the files and can be rebuilt. It is in no export.
-- The job `files.note-index` reads a note after `file.created`, `file.updated` and `file.restored`, usually within seconds. It compares the content version, so a repeated or late event changes nothing. The same job, on a schedule, reads notes that have no current row. That covers notes from before the update.
+- The job `files.note-index` reads a note after `file.created`, `file.updated` and `file.restored`, usually within seconds. It compares the content version, so a repeated or late event changes nothing. The same job, on a schedule, reads notes that have no current row. That covers notes from before the update. A note that cannot be read is noted and tried again an hour later, and the job goes on with the next one.
 - It covers managed Markdown files up to 1 MiB outside dot folders, whether they are in a notebook or not, so a folder that becomes a notebook works at once.
 - The index stores the written name and not the target. The target is found when someone asks, so a new, moved or renamed note needs no second pass.
 
@@ -77,15 +81,18 @@ The forms, everywhere outside code:
 
 ## D6. What a rename does
 
-Renaming in Notes, or with `files_rename_note`, renames the file. If the person may view the whole notebook of the note, the same transaction queues one job that replaces the old name in the links of the other notes in that notebook. Only the name changes: the heading, the other words and every other byte stay.
+Renaming in Notes, or with `files_rename_note`, renames the file. If the person may view the whole notebook of the note, the same request replaces the old name in the links of the other notes in that notebook. Only the name changes: the heading, the other words and every other byte stay.
 
-If the person sees only single notes of the notebook, or the note is in no notebook, only the file is renamed. A link that others read as a nearer note of the same name, hidden from this person, would otherwise be sent to the wrong note. With this rule the job never meets a note that is hidden from the person.
+If the person sees only single notes of the notebook, or the note is in no notebook, only the file is renamed. A link that others read as a nearer note of the same name, hidden from this person, would otherwise be sent to the wrong note. With this rule the rename never meets a note that is hidden from the person.
 
-- The job acts for the person who renamed and checks first that they may still view the notebook. It changes only live notes (D3) that this person may edit at that moment, each through the ordinary save with the version that was read, so each change is an earlier version that can be restored and names who made it.
-- **Other people's notes.** In a shared notebook their notes change too when the person may edit them, since a shared notebook is one collection. Notes the person may only view stay as they are, and the answer says how many. When only the file is renamed, the answer says nothing about links, not even that there may be some.
-- A note that changed meanwhile is read again and tried again. A note that already has the new name is left alone, so a repeated job is harmless.
+- The texts are read and rewritten first. One transaction then renames the file and saves each changed note, so either everything has the new name or nothing changed. It changes only live notes (D3) that this person may edit at that moment, each through the ordinary save, so each change is an earlier version that can be restored and names who made it.
+- One request changes at most 500 notes and 16 MiB of text. The rest stays as it is and is counted as not changed. The bytes read and written count, not the size in the file's row, which is 0 until an upload is settled.
+- It stores new content, so it needs `core:write` besides `files:write`, as the other ways to save do. That holds for `dry_run` too.
+- **Other people's notes.** In a shared notebook their notes change too when the person may edit them, since a shared notebook is one collection. Notes the person may only view stay as they are, and the answer says how many. When only the file is renamed, `links_checked` is `false` and the window says that links did not change. The answer is the same whether the note is in no notebook or in one that this person cannot see, and it never says that a link exists.
+- A note that somebody saved after it was read stays as it is and is counted. A repeated request with the same key changes nothing twice.
 - A link that meant another note of the same name is left alone.
 - `dry_run` answers how many notes would change, for the question before a rename that touches notes of others.
+- `files_rename_note` can change many notes, so it is marked destructive: an app asks the person first, as for `files_replace`.
 
 A rename in Files, over WebDAV or by desktop sync changes no other file, as today. An editor on a synced copy changes its links itself, and two programs doing it would conflict.
 

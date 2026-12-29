@@ -183,6 +183,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   bool _loadingMore = false;
   int _generation = 0;
   PhotosAlbumSummary? _openAlbum;
+
+  /// What the menu of [_openAlbum] asked its page to do.
+  AlbumStep? _step;
   // Keep focus here while the editor buttons are disabled or the list is
   // reloading. A Tab away during either step takes precedence over restoration.
   final _sectionFocus = FocusNode();
@@ -644,8 +647,45 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     );
   }
 
-  void _openOwnerAlbum(PhotosAlbumSummary album) {
-    setState(() => _openAlbum = album);
+  void _openOwnerAlbum(PhotosAlbumSummary album, [AlbumStep? step]) {
+    setState(() {
+      _openAlbum = album;
+      _step = step;
+    });
+  }
+
+  /// [card] with the menu of its album: what the album's page offers.
+  Widget _withMenu(PhotosAlbumSummary album, Widget card) {
+    final owned = album.role == 'owner';
+    StubeMenuAction step(
+      String label,
+      AlbumStep step, {
+      bool destructive = false,
+    }) => StubeMenuAction(
+      label: label,
+      destructive: destructive,
+      onSelected: () => _openOwnerAlbum(album, step),
+    );
+    return StubeItemMenu(
+      label: 'Actions for ${album.title}',
+      hold: true,
+      actions: () => [
+        StubeMenuAction(
+          label: 'Open',
+          onSelected: () => _openOwnerAlbum(album),
+        ),
+        if (owned || album.role == 'contributor')
+          step('Add photos', AlbumStep.add),
+        if (owned) step('Share album', AlbumStep.share),
+        if (owned && !_busy && !_loading && !_loadingMore && _remaining == null)
+          StubeMenuAction(
+            label: 'Edit album',
+            onSelected: () => _edit(album.id),
+          ),
+        if (!owned) step('Leave album', AlbumStep.leave, destructive: true),
+      ],
+      child: card,
+    );
   }
 
   void _returnToAlbums() {
@@ -1710,15 +1750,18 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       child: _withSharpCover(
         album,
         ValueKey(('featured', album.id)),
-        (context, cover) => PhotosAlbumFeatureCard(
-          focusNode: album.id == _albumRowId ? _albumRow : null,
-          title: album.title,
-          sharedWith: albumSharedWith(audience, people),
-          count: AlbumPage.count(album.count),
-          people: people,
-          newMark: _newMark(album),
-          cover: cover,
-          onOpen: () => _openOwnerAlbum(album),
+        (context, cover) => _withMenu(
+          album,
+          PhotosAlbumFeatureCard(
+            focusNode: album.id == _albumRowId ? _albumRow : null,
+            title: album.title,
+            sharedWith: albumSharedWith(audience, people),
+            count: AlbumPage.count(album.count),
+            people: people,
+            newMark: _newMark(album),
+            cover: cover,
+            onOpen: () => _openOwnerAlbum(album),
+          ),
         ),
       ),
     );
@@ -1796,13 +1839,16 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   Widget _card(PhotosAlbumSummary album, Set<String> seen) {
     // The card keeps its focus through a refresh. Pages can repeat an album.
     final key = seen.add(album.id) ? ValueKey(album.id) : ObjectKey(album);
-    Widget card(BuildContext context, ImageProvider? cover) => PhotosAlbumCard(
-      focusNode: album.id == _albumRowId ? _albumRow : null,
-      title: album.title,
-      details: _albumDetails(album),
-      newMark: _newMark(album),
-      cover: cover,
-      onOpen: () => _openOwnerAlbum(album),
+    Widget card(BuildContext context, ImageProvider? cover) => _withMenu(
+      album,
+      PhotosAlbumCard(
+        focusNode: album.id == _albumRowId ? _albumRow : null,
+        title: album.title,
+        details: _albumDetails(album),
+        newMark: _newMark(album),
+        cover: cover,
+        onOpen: () => _openOwnerAlbum(album),
+      ),
     );
     return _withCover(album, key, card);
   }
@@ -1938,6 +1984,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         onMembershipChanged: () => _needsRefresh = true,
         ownerName: _names[openAlbum.owner],
         onLeft: _leftAlbum,
+        step: _step,
         copies: widget.copies,
         filledByBackup: widget.filledByBackup,
         fillsPage: widget.fillsPage,

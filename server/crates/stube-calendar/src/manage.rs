@@ -97,8 +97,12 @@ fn colour(name: &str) -> Result<CalendarColour, Problem> {
     })
 }
 
-pub(crate) async fn describe(store: &mut Store, place: Place) -> Result<CalendarInfo, Problem> {
-    let described = store.described(&[place]).await?.pop();
+pub(crate) async fn describe(
+    ctx: &ModuleCtx,
+    store: &mut Store,
+    place: Place,
+) -> Result<CalendarInfo, Problem> {
+    let described = store.described(ctx, &[place]).await?.pop();
     described.ok_or_else(|| Problem::core(CoreProblem::Internal))
 }
 
@@ -125,12 +129,13 @@ async fn create(
             "You can add {LIMIT} calendars. A deleted one counts until it is gone for good."
         ))
     })?;
-    let place = Place::new(row.id, CalendarKind::Added);
+    let place = Place::new(row.id, CalendarKind::Added, row.edits);
     store.added.push(row);
-    describe(store, place).await
+    describe(ctx, store, place).await
 }
 
 async fn change(
+    ctx: &ModuleCtx,
     principal: &Principal,
     store: &mut Store,
     place: Place,
@@ -165,7 +170,7 @@ async fn change(
     if !colour.is_empty() {
         store.choose_colour(place, None).await?;
     }
-    describe(store, place).await
+    describe(ctx, store, place).await
 }
 
 /// Whether an earlier answer may be given again. Who has lost that calendar since gets the
@@ -231,7 +236,7 @@ async fn update(
         stored
     } else {
         let wanted = input(serde_json::from_slice(&body))?;
-        let response = answer(200, &change(&p, &mut store, place, &wanted).await?)?;
+        let response = answer(200, &change(&ctx, &p, &mut store, place, &wanted).await?)?;
         if let Some(Extension(ticket)) = completion {
             ticket.complete(store.tx.conn(), &response).await?;
         }
@@ -284,7 +289,7 @@ pub(crate) async fn call_update(
         value.clone()
     } else {
         let wanted = input(serde_json::from_value(args))?;
-        let value = json!(change(call.principal(), &mut store, place, &wanted).await?);
+        let value = json!(change(ctx, call.principal(), &mut store, place, &wanted).await?);
         if let Some(ticket) = call.replay() {
             ticket.complete(&mut store.tx, &value).await?;
         }
@@ -301,9 +306,9 @@ pub(crate) async fn changed_calendar(
     args: &Value,
 ) -> String {
     let known = async {
-        let store = Store::open(ctx, principal, false).await.ok()?;
+        let mut store = Store::open(ctx, principal, false).await.ok()?;
         let place = store.named(args["calendar"].as_str()?).ok()?;
-        let words = store.words(place);
+        let words = store.words(ctx, place).await.ok()?;
         store.commit().await.ok()?;
         Some(words)
     };

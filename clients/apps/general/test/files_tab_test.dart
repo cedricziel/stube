@@ -53,7 +53,7 @@ void main() {
     server = HouseholdServer();
     server.modules[homeId] = [
       navModule('files', 'Files', icon: 'folder'),
-      navModule('notes', 'Notes', icon: 'file-text'),
+      navModule('recipes', 'Recipes', icon: 'file-text'),
     ];
     server.modules[cabinId] = [navModule('files', 'Files', icon: 'folder')];
     cookies = FakeCookieStore();
@@ -325,6 +325,64 @@ void main() {
     expect(launched, isEmpty);
   });
 
+  testWidgets('notes_opens_inside_hub', (tester) async {
+    final files = navModule('files', 'Files', icon: 'folder');
+    (files['surface']! as Map<String, Object?>)['apps'] = [notesApp];
+    server.modules[homeId] = [files];
+    server.extraManifestModules.add({
+      'id': 'notes',
+      'app_of': 'files',
+      'version': '0.1.0',
+      'authorized': true,
+      'surface': {
+        'nav': {'name': 'Notes', 'icon': 'file-text'},
+        'routes': ['/notes'],
+        'open_with': <Object>[],
+        'share_targets': <Object>[],
+      },
+      'bundle': {
+        'entry': '/ui/modules/files/index.js',
+        'css': <String>[],
+        'contract': '^1.3',
+        'runtime': 'shared',
+        'windows': {'multi': false},
+        'backgrounds': <Object>[],
+        'accepts': <String>[],
+      },
+      'content_reads': <String>[],
+    });
+    await open(tester);
+    await tester.tap(inBar('Notes'));
+    bool isNotes(HostController host) =>
+        host.pages.any((page) => page.html.contains('"id":"notes"'));
+    final hosts = platform.controllers.whereType<HostController>();
+    await settleOrFail(
+      tester,
+      done: () => hosts.any(isNotes),
+      what: 'Notes in its own page',
+    );
+    hosts.firstWhere(isNotes)
+      ..post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 1,
+          'method': 'session.verify',
+          'args': {'accountId': subject, 'householdId': homeId},
+        }),
+      )
+      ..post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 2,
+          'method': 'ready',
+          'args': {'route': '/'},
+        }),
+      );
+    await idle(tester);
+    expect(opened(), isTrue);
+    expect(launched, isEmpty);
+  });
+
   testWidgets('contacts_open_inside_hub', (tester) async {
     expect(generalOAuthApp.modules, contains('contacts'));
     server.modules[homeId] = [
@@ -421,9 +479,9 @@ void main() {
     await open(tester);
     await mountFiles(tester);
 
-    await tester.tap(inBar('Notes'));
+    await tester.tap(inBar('Recipes'));
     await idle(tester);
-    expect(opened(), isFalse, reason: 'Files is hidden while Notes is open');
+    expect(opened(), isFalse, reason: 'Files is hidden while Recipes is open');
     await openFiles(tester);
 
     expect(opened(), isTrue);
@@ -600,7 +658,7 @@ void main() {
     final loads = original.html.length;
     final scripts = original.scripts.length;
     final field = find.byType(TextField);
-    for (final query in ['  ', 'es', 'missing', 'Notes']) {
+    for (final query in ['  ', 'es', 'missing', 'Recipes']) {
       await tester.enterText(field, query);
       await tester.pump();
       await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -628,7 +686,9 @@ void main() {
     await tester.enterText(field, 'files');
     await tester.pump();
     final submit = tester.widget<TextField>(field).onSubmitted!;
-    server.modules[homeId] = [navModule('notes', 'Notes', icon: 'file-text')];
+    server.modules[homeId] = [
+      navModule('recipes', 'Recipes', icon: 'file-text'),
+    ];
     await tester.tap(find.byTooltip('Refresh apps'));
     await settle(
       tester,
@@ -647,7 +707,9 @@ void main() {
     final action = tester
         .widget<TextButton>(find.widgetWithText(TextButton, 'Open in Hub'))
         .onPressed!;
-    server.modules[homeId] = [navModule('notes', 'Notes', icon: 'file-text')];
+    server.modules[homeId] = [
+      navModule('recipes', 'Recipes', icon: 'file-text'),
+    ];
     await tester.tap(find.byTooltip('Refresh apps'));
     await settle(tester, done: () => find.text('Files').evaluate().isEmpty);
     expect(find.text('Open in Hub'), findsNothing);
@@ -667,14 +729,14 @@ void main() {
       'Browser · Version 0.1.0',
       reason: 'not mounted yet',
     );
-    expect(labels['Notes'], 'Browser · Version 0.1.0');
+    expect(labels['Recipes'], 'Browser · Version 0.1.0');
     await closeModules(tester);
 
     await openFiles(tester);
     await mountFiles(tester);
     labels = await modes(tester);
     expect(labels['Files'], 'Web · Version 0.1.0');
-    expect(labels['Notes'], 'Browser · Version 0.1.0');
+    expect(labels['Recipes'], 'Browser · Version 0.1.0');
   });
 
   testWidgets('cleanup_that_cannot_finish_loads_nothing_until_it_does', (
@@ -885,7 +947,9 @@ void main() {
     await open(tester);
     await mountFiles(tester);
     final files = page();
-    server.modules[homeId] = [navModule('notes', 'Notes', icon: 'file-text')];
+    server.modules[homeId] = [
+      navModule('recipes', 'Recipes', icon: 'file-text'),
+    ];
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
@@ -909,7 +973,7 @@ void main() {
     await open(tester);
     await mountFiles(tester);
 
-    await tester.tap(inBar('Notes'));
+    await tester.tap(inBar('Recipes'));
     await idle(tester);
 
     expect(find.text('Open in browser'), findsOneWidget);
@@ -976,7 +1040,7 @@ void main() {
       );
 
       // The upload keeps running, and stays on screen, in every other tab.
-      await tester.tap(inBar('Notes'));
+      await tester.tap(inBar('Recipes'));
       await idle(tester);
       expect(opened(), isFalse, reason: 'Files is hidden');
       expect(find.text('Uploading 2 files'), findsOneWidget);
@@ -1054,7 +1118,7 @@ void main() {
     await idle(tester);
     final shortcut = find.byTooltip('Return to Files');
     expect(shortcut, findsNothing);
-    await tester.tap(inBar('Notes'));
+    await tester.tap(inBar('Recipes'));
     await idle(tester);
     final scripts = original.scripts.length;
     await tester.tap(shortcut);
@@ -1188,7 +1252,9 @@ void main() {
     filesProgress(files, 1024);
     await tester.pump();
     expect(trayRows(), findsOneWidget);
-    server.modules[homeId] = [navModule('notes', 'Notes', icon: 'file-text')];
+    server.modules[homeId] = [
+      navModule('recipes', 'Recipes', icon: 'file-text'),
+    ];
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);

@@ -13,6 +13,7 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 #[path = "common/calendar_people.rs"]
+#[expect(dead_code, reason = "helpers the other test binaries use")]
 mod people;
 #[path = "common/phone.rs"]
 mod phone;
@@ -223,6 +224,18 @@ async fn a_household_and_a_guest_reach_no_private_event() {
 
 const CALENDARS: &str = "SELECT count(*) FROM m_calendar.calendars";
 
+/// The fixture writes the switch past the server, which remembers for a moment what a job asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_finds_calendar_right_after_the_fixture_enables_it() {
+    let f = Fixture::with_modules(vec![Box::new(stube_calendar::Calendar::default())]).await;
+    let anna = Person::new(&f, f.account).await;
+    let off = anna.rest(&f, "GET", "/calendars", "", &Value::Null);
+    assert_eq!(off.status, 404, "{}", off.text);
+    enable(&f, f.home).await;
+    anna.calendars(&f);
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_first_requests_make_one_calendar() {
     let f = enabled().await;
@@ -293,7 +306,7 @@ async fn someone_who_joins_later_gets_a_calendar_before_they_open_it() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn private_write_leaves_no_event_activity_or_search_document() {
+async fn private_write_leaves_only_a_search_document() {
     const TRACES: &str = "SELECT (SELECT count(*) FROM core.events)
         + (SELECT count(*) FROM core.activities) + (SELECT count(*) FROM core.notifications)
         + (SELECT count(*) FROM core.search_documents) + (SELECT count(*) FROM core.change_log)";
@@ -302,6 +315,7 @@ async fn private_write_leaves_no_event_activity_or_search_document() {
     let [_, private] = anna.calendars(&f);
     let before = count(&f, TRACES).await;
     let (id, tag) = anna.create(&f, &private, SECRET);
+    reaches(&f, TRACES, before + 1).await;
     let path = format!("/events/{id}");
     let changed = anna.rest(&f, "PATCH", &path, &tag, &json!({"title": "Clinic, moved"}));
     assert_eq!(changed.status, 200, "{}", changed.text);
@@ -455,7 +469,8 @@ async fn guest_keeps_their_private_calendar_only() {
 
     let listed = anna.rest(&f, "GET", "/calendars", "", &Value::Null);
     let only = json!({"items": [{"id": private, "kind": "private", "name": "Private",
-                                 "colour": "teal", "events": 1}]});
+                                 "colour": "teal", "events": 1, "can_change": true,
+                                 "seen_by": "you"}]});
     assert_eq!(listed.body, only);
     assert_eq!(
         anna.tool(&f, "list_calendars", &json!({})).structured(),

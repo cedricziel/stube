@@ -11,11 +11,13 @@
   import {
     type BreadcrumbItem,
     type MenuItem,
+    type Point,
     Breadcrumbs,
     Button,
     IconButton,
     Icon,
     Tooltip,
+    Menu,
     MenuButton,
     ProblemView,
     SharePanel,
@@ -83,8 +85,7 @@
     refOf,
     transfer,
   } from "./moves.ts";
-  import { openersFor } from "./open.ts";
-  import MountBanner from "./MountBanner.svelte";
+  import { fileActions, opensWith } from "./file-actions.ts";
   import MoveDialog from "./MoveDialog.svelte";
   import Bills from "./Bills.svelte";
   import ReadScans from "./ReadScans.svelte";
@@ -110,6 +111,7 @@
   import Viewer from "./Viewer.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
+  const menuId = $props.id();
 
   // A window's context never changes while it is mounted.
   const formats = untrack(
@@ -581,29 +583,43 @@
       : null,
   );
 
-  /** What the household's modules open; read when a file is first selected, empty on failure. */
+  /**
+   * The item whose details a menu asked for while other items are selected. It counts until the
+   * selection changes or the details close.
+   */
+  let beside = $state.raw<{ id: string; selection: string } | null>(null);
+  const detailed = $derived(
+    (beside?.selection === selected.join()
+      ? shown.find((item) => item.id === beside?.id)
+      : undefined) ?? focus,
+  );
+  function showDetails(item: FileNode): void {
+    beside = selected.includes(item.id)
+      ? null
+      : { id: item.id, selection: selected.join() };
+    details = true;
+  }
+  $effect(() => {
+    if (!details) beside = null;
+  });
+
+  /** What the household's modules open; read when a file is first shown, empty on failure. */
   let openers = $state.raw<readonly Opener[]>([]);
   let openersRead = false;
   $effect(() => {
-    if (focus?.kind !== "file" || openersRead) return;
+    if (openersRead || !shown.some((item) => item.kind === "file")) return;
     openersRead = true;
     listOpeners(ctx.api, ctx.signal).then(
       (all) => {
         openers = all;
       },
       (error: unknown) => {
-        // The next file selected tries again.
+        // The next listing tries again.
         openersRead = false;
         if (!ctx.signal.aborted) console.error(error);
       },
     );
   });
-  /** The modules that open the selected file, for "Open with". */
-  const openWith = $derived(
-    focus?.kind === "file"
-      ? openersFor(focus.media_type ?? "application/octet-stream", openers)
-      : [],
-  );
 
   /** Opens `file` in the module `opener` names rather than the one the shell would pick. */
   function openIn(opener: Opener, file: FileNode): void {
@@ -963,7 +979,6 @@
       },
     };
   }
-  const editAction = $derived(focus && selected.length === 1 ? noteAction(focus) : null);
 
   /** Creates `name` in the shown folder, lists it again in place and selects the new folder. */
   async function newFolder(name: string): Promise<void> {
@@ -1041,12 +1056,10 @@
   let moveOpen = $state(false);
   let filesEl: HTMLElement | undefined = $state();
 
-  /** What "Move to…" would move: the selected items this window may move, as the server lists them. */
-  const movable = $derived(
+  /** The selected items, as the server lists them. */
+  const chosenItems = $derived(
     view.kind === "folder"
-      ? view.items.filter(
-          (item) => selected.includes(item.id) && item.origin === "managed",
-        )
+      ? view.items.filter((item) => selected.includes(item.id))
       : [],
   );
   /** The moving items that are still in the shown folder. */
@@ -1434,59 +1447,47 @@
     sheetOpen = true;
   }
 
-  const sheetActions = $derived.by((): readonly MenuItem[] => {
-    const item = acting;
-    if (!item) return [];
-    const managed = item.origin === "managed";
-    const edit = noteAction(item);
-    return [
-      {
-        id: "open",
-        label: "Open",
-        icon: item.kind === "folder" ? "folder" : "file",
-        onselect: () => {
-          open(item);
-        },
+  const actionsOn = (items: readonly FileNode[]): MenuItem[] =>
+    fileActions(items, {
+      mayChange: !viewOnly,
+      openers,
+      note: noteAction,
+      open,
+      openIn,
+      details: showDetails,
+      move: startMove,
+      rename: (item) => {
+        renaming = item;
+        renameOpen = true;
       },
-      ...(edit ? [edit] : []),
-      {
-        id: "details",
-        label: "Details",
-        icon: "info",
-        onselect: () => {
-          details = true;
-        },
+      trash: (items) => {
+        void trash(items);
       },
-      ...(managed
-        ? [
-            {
-              id: "move",
-              label: "Move to…",
-              onselect: () => {
-                startMove([item]);
-              },
-            },
-            {
-              id: "rename",
-              label: "Rename",
-              onselect: () => {
-                renaming = item;
-                renameOpen = true;
-              },
-            },
-            {
-              id: "trash",
-              label: "Move to trash",
-              icon: "trash" as const,
-              danger: true,
-              onselect: () => {
-                void trash([item]);
-              },
-            },
-          ]
-        : []),
-    ];
-  });
+    });
+  const sheetActions = $derived(acting ? actionsOn([acting]) : []);
+
+  /** What the bar offers for the selected items. */
+  const offered = $derived(actionsOn(chosenItems));
+  const moveAction = $derived(offered.find((action) => action.id === "move"));
+  const editAction = $derived(offered.find((action) => action.id === "edit-note"));
+  const openWith = $derived(offered.filter(opensWith));
+
+  /** The items a menu was asked for, and where. */
+  let asked = $state.raw<{ ids: readonly string[]; at: Point } | null>(null);
+  const askedItems = $derived(
+    asked && view.kind === "folder"
+      ? view.items.filter((item) => asked?.ids.includes(item.id))
+      : [],
+  );
+
+  /** The menu of a selected item is about the whole selection; another item's leaves it alone. */
+  function askMenu(item: FileNode, at: Point): boolean {
+    const ids = selected.includes(item.id) ? [...selected] : [item.id];
+    asked = { ids, at };
+    if (actionsOn(askedItems).length > 0) return true;
+    asked = null;
+    return false;
+  }
 
   const newFolderItem = $derived<MenuItem>({
     id: "new-folder",
@@ -1581,14 +1582,14 @@
         ]
       : []),
   ]);
-  /** The one file "Open with" acts on. */
-  const opened = $derived(focus?.kind === "file" ? focus : null);
   /** Each sort, and what the active one says of its direction: ascending, then descending. */
   const SORTS: readonly [SortKey, string, string, string][] = [
     ["name", "Sort by name", "A to Z", "Z to A"],
     ["modified", "Sort by date modified", "oldest first", "newest first"],
     ["size", "Sort by size", "smallest first", "largest first"],
   ];
+  /** The Mounts page is no listing, so it has no list or grid view. */
+  const onMounts = $derived(view.kind === "place" && view.key === "mounts");
   const moreItems = $derived<MenuItem[]>([
     ...(alone ? places : []).map((place) => ({
       id: `place-${place.key}`,
@@ -1599,14 +1600,18 @@
       },
     })),
     { id: "search", label: "Search files", icon: "search", onselect: openSearch },
-    {
-      id: "view",
-      label: mode === "list" ? "Show as grid" : "Show as list",
-      icon: mode === "list" ? "grid" : "list",
-      onselect: () => {
-        show(mode === "list" ? "grid" : "list");
-      },
-    },
+    ...(onMounts
+      ? []
+      : [
+          {
+            id: "view",
+            label: mode === "list" ? "Show as grid" : "Show as list",
+            icon: mode === "list" ? ("grid" as const) : ("list" as const),
+            onselect: () => {
+              show(mode === "list" ? "grid" : "list");
+            },
+          },
+        ]),
     ...(view.kind === "folder"
       ? SORTS.map(([key, label, up, down]) => ({
           id: `sort-${key}`,
@@ -1633,15 +1638,7 @@
     ...(editAction && !toolItems.some((item) => item.label === editAction.label && view.kind === "folder")
       ? [{ id: "edit", label: editAction.label, icon: "file-text" as const, onselect: editAction.onselect }]
       : []),
-    ...(opened
-      ? openWith.map((opener) => ({
-          id: `open-${opener.module}`,
-          label: `Open with ${opener.name}`,
-          onselect: () => {
-            openIn(opener, opened);
-          },
-        }))
-      : []),
+    ...openWith,
     ...(view.kind === "folder" ? toolItems : toolItems.filter((item) => item.id === "note" && note && !editAction)),
   ]);
 </script>
@@ -1688,31 +1685,21 @@
   }}
 >
 {#snippet selectionActions(size: "sm" | "md")}
-  {#if view.kind === "folder" && movable.length > 0}
-    <Button
-      variant="quiet"
-      {size}
-      onclick={() => {
-        startMove(movable);
-      }}
-    >
-      Move to…
+  {#if moveAction}
+    <Button variant="quiet" {size} onclick={moveAction.onselect}>
+      {moveAction.label}
     </Button>
   {/if}
   {#if editAction}
     <Button {size} onclick={editAction.onselect}>{editAction.label}</Button>
   {/if}
-  {#if focus?.kind === "file" && openWith.length > 0}
-    {@const file = focus}
+  {#if openWith.length > 0}
     <MenuButton
       label="Open with"
       {size}
-      items={openWith.map((opener) => ({
-        id: opener.module,
-        label: opener.name,
-        onselect: () => {
-          openIn(opener, file);
-        },
+      items={openWith.map((action) => ({
+        ...action,
+        label: action.label.replace("Open with ", ""),
       }))}
     />
   {/if}
@@ -1807,18 +1794,20 @@
           </Button>
         {/if}
         <Toolbar label="View">
-          <span class="switch">
-            {#each ["list", "grid"] as const as choice (choice)}
-              <IconButton
-                label="Show as {choice}"
-                icon={choice}
-                aria-pressed={mode === choice}
-                onclick={() => {
-                  show(choice);
-                }}
-              />
-            {/each}
-          </span>
+          {#if !onMounts}
+            <span class="switch">
+              {#each ["list", "grid"] as const as choice (choice)}
+                <IconButton
+                  label="Show as {choice}"
+                  icon={choice}
+                  aria-pressed={mode === choice}
+                  onclick={() => {
+                    show(choice);
+                  }}
+                />
+              {/each}
+            </span>
+          {/if}
           <Tooltip text="Search files">
             {#snippet trigger(props)}
               <IconButton {...props} label="Search files" icon="search" onclick={openSearch} />
@@ -1847,8 +1836,10 @@
       {/if}
     </header>
     <div hidden={searching !== null}>
-      {#if view.kind === "folder"}
-        <MountBanner {ctx} {trail} {labelOf} />
+      {#if trail.some((node) => node.origin === "external")}
+        {#await import("./MountBanner.svelte") then { default: MountBanner }}
+          <MountBanner {ctx} {trail} {labelOf} />
+        {/await}
       {/if}
     </div>
     {#if searching}
@@ -1900,7 +1891,24 @@
           <div class="center"><Button onclick={retry}>Try again</Button></div>
         {/if}
       {:else if view.kind === "place"}
-        <PlaceList place={view} onopen={openEntry} />
+        {#if view.key === "mounts"}
+          {#await import("./Mounts.svelte")}
+            <div class="center"><Spinner label="Loading" /></div>
+          {:then { default: Mounts }}
+            <Mounts
+              {ctx}
+              {formats}
+              {spaces}
+              {labelOf}
+              showHidden={settings.show_hidden}
+              onopen={go}
+            />
+          {:catch error}
+            <ProblemView problem={toProblem(error)} onretry={retry} />
+          {/await}
+        {:else}
+          <PlaceList place={view} onopen={openEntry} />
+        {/if}
       {:else}
         {@const folder = view.folder.id}
         {#if shared.line}
@@ -1932,6 +1940,7 @@
           attach={attachRow}
           tapToOpen={touch.current}
           onlongpress={longPressed}
+          onmenu={askMenu}
           {formats}
           showHidden={settings.show_hidden}
           sortInMenu
@@ -1941,15 +1950,9 @@
     <div class="status">
       {#if view.kind === "folder" && searching === null}
         <p data-summary>{summary}</p>
-        {#if menus && movable.length > 0}
-          <Button
-            variant="quiet"
-            size="sm"
-            onclick={() => {
-              startMove(movable);
-            }}
-          >
-            Move to…
+        {#if menus && moveAction}
+          <Button variant="quiet" size="sm" onclick={moveAction.onselect}>
+            {moveAction.label}
           </Button>
         {:else if tight}
           <span class="actions">{@render selectionActions("sm")}</span>
@@ -1997,6 +2000,17 @@
         onclose={movedFocus}
       />
     {/if}
+    <Menu
+      id="{menuId}-items"
+      label={askedItems.length === 1 && askedItems[0]
+        ? `Actions for ${labelOf(askedItems[0])}`
+        : `Actions for ${String(askedItems.length)} items`}
+      items={actionsOn(askedItems)}
+      at={askedItems.length > 0 ? (asked?.at ?? null) : null}
+      ontoggle={(opened: boolean) => {
+        if (!opened) asked = null;
+      }}
+    />
     {#if acting}
       <ActionSheet
         bind:open={sheetOpen}
@@ -2008,10 +2022,10 @@
       />
     {/if}
   </section>
-  {#if details && focus}
+  {#if details && detailed}
     <Details
-      node={focus}
-      label={labelOf(focus)}
+      node={detailed}
+      label={labelOf(detailed)}
       {formats}
       loadActivity={(id: string, signal: AbortSignal) =>
         recentActivity(ctx.api, id, AbortSignal.any([ctx.signal, signal]))}

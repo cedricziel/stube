@@ -1,6 +1,7 @@
 # The decoder tests that only run on Linux with the real programs: the Photos derive worker
 # (photo thumbnail and preview, video probe and poster) and the Files PDF text reader
-# (`pdftotext`), each through the real sandbox launcher, in a container with the packages of
+# (`pdftotext`) and letter reader (`stube-document-text`), each through the real sandbox
+# launcher, in a container with the packages of
 # the server image (`deploy/image/runtime-packages.txt`). Nothing else runs them: they are
 # `#[ignore]`d. Called by ci.yml for a change to what they cover, and daily on main here.
 name: decoder-tests

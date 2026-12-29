@@ -104,12 +104,17 @@
             },
           ]
         : []),
-      {
-        id: "edit",
-        label: "Edit list",
-        disabled: busy,
-        onselect: first(editList),
-      },
+      // The private list keeps its name.
+      ...(list.kind === "private"
+        ? []
+        : [
+            {
+              id: "edit",
+              label: "Edit list",
+              disabled: busy,
+              onselect: first(editList),
+            },
+          ]),
       ...(list.deletable
         ? [
             {

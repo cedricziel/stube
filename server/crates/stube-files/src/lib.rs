@@ -8,16 +8,26 @@ pub mod config;
 pub mod content_text;
 pub mod copy;
 pub mod dav;
+mod document_text;
 pub mod download;
 pub mod events;
+pub mod external;
+mod file_id;
 pub mod folders;
 mod history;
 pub mod items;
 mod jobs;
+mod link_download;
 mod mcp;
 pub mod mounts;
 pub mod names;
 pub mod nodes;
+pub mod note_index;
+pub mod note_links;
+pub mod note_marks;
+pub mod note_rename;
+pub mod note_tags;
+pub mod notebooks;
 mod notices;
 pub mod page_reader;
 mod path_ids;
@@ -25,6 +35,7 @@ pub mod pdf_text;
 pub mod place_recovery;
 pub mod purge;
 pub mod resolvers;
+mod root_look;
 pub mod scan;
 pub mod scan_job;
 pub mod scan_text;
@@ -47,7 +58,7 @@ use std::sync::Arc;
 use stube_sdk::events::EventSubscriber;
 use stube_sdk::jobs::{JobKind, RecurringJob};
 use stube_sdk::snapshot::SnapshotSource;
-use stube_sdk::surface::ClientSurface;
+use stube_sdk::surface::{AppEntry, ClientSurface};
 use stube_sdk::{
     BoxFuture, Capability, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError,
     ObjectResolver,
@@ -150,6 +161,16 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "link_uploads",
         sql: include_str!("../migrations/0018_link_uploads.sql"),
     },
+    Migration {
+        version: 19,
+        name: "notebooks",
+        sql: include_str!("../migrations/0019_notebooks.sql"),
+    },
+    Migration {
+        version: 20,
+        name: "note_marks",
+        sql: include_str!("../migrations/0020_note_marks.sql"),
+    },
 ];
 
 /// The Files module.
@@ -161,6 +182,8 @@ pub struct Files {
     pdf_counts: pdf_text::Counts,
     /// The scans read, by status, for `stube_files_scan_text_total`.
     scan_counts: scan_job::Counts,
+    /// Lets one office document be read at a time.
+    document_gate: document_text::Gate,
 }
 
 impl Module for Files {
@@ -169,7 +192,7 @@ impl Module for Files {
         // server refuses a declared capability it does not provide, and discovery would
         // advertise WebDAV before it is served (files design D1, amended).
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
-            .contract("^1.30")
+            .contract("^1.34")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
@@ -190,10 +213,7 @@ impl Module for Files {
         for def in authz::types() {
             contributions.add(def);
         }
-        for route in spaces::routes() {
-            contributions.add(path_ids::describe(route));
-        }
-        for route in folders::routes() {
+        for route in spaces::routes().into_iter().chain(folders::routes()) {
             contributions.add(path_ids::describe(route));
         }
         for route in nodes::routes() {
@@ -209,9 +229,7 @@ impl Module for Files {
         for route in thumbnail::routes() {
             contributions.add(path_ids::describe(route));
         }
-        for route in archive::routes() {
-            contributions.add(path_ids::describe(route));
-        }
+        add_other_forms(contributions, &self.document_gate);
         for route in mounts::routes() {
             contributions.add(path_ids::describe(route));
         }
@@ -227,6 +245,7 @@ impl Module for Files {
         }
         add_history(contributions)?;
         add_sync_report(contributions)?;
+        add_notebooks(contributions, &self.context)?;
         for route in uploads::routes() {
             contributions.add(path_ids::describe(route));
         }
@@ -273,7 +292,8 @@ impl Module for Files {
                 .route("/files/mounts")
                 .route("/files/save")
                 .open_with("*/*", "/files/file/{id}")
-                .share_target("*/*", "/files/save"),
+                .share_target("*/*", "/files/save")
+                .app(notes_app()),
         );
         contributions.add(stube_web_embed::bundle!("web/dist"));
         contributions.add(settings::schema());
@@ -319,9 +339,18 @@ impl Module for Files {
                 .get()
                 .ok_or_else(|| stube_sdk::Problem::core(stube_sdk::CoreProblem::Internal))?;
             match action {
+                "read_text" => {
+                    document_text::call(module, &self.document_gate, ctx.principal(), &args).await
+                }
                 "stop_sync_pairing" => sync_pairings::stop::call(module, ctx, args).await,
                 "sync_pairings" => sync_pairings::call(module, ctx.principal(), args).await,
                 "sync_report" => sync_report::call(module, ctx.principal(), args).await,
+                "list_notebooks" | "create_notebook" | "remove_notebook" | "list_notes" => {
+                    notebooks::call(module, ctx, action, args).await
+                }
+                "note_links" => note_links::call(module, ctx, &args).await,
+                "rename_note" => note_rename::call(module, ctx, args).await,
+                "list_note_tags" => note_tags::call(module, ctx, &args).await,
                 "versions" | "restore_version" => versions::call(module, ctx, action, args).await,
                 _ => mcp::call(module, ctx, action, args).await,
             }
@@ -370,6 +399,47 @@ fn add_sync_report(contributions: &mut Contributions) -> Result<(), ModuleError>
     contributions.add(sync_pairings::stop::tool().map_err(|error| ModuleError(error.to_string()))?);
     contributions.add(sync_pairings::tool().map_err(|error| ModuleError(error.to_string()))?);
     contributions.add(sync_report::tool().map_err(|error| ModuleError(error.to_string()))?);
+    Ok(())
+}
+
+/// The routes that give a file or folder in another form: its text, an archive, a guest's form post.
+fn add_other_forms(contributions: &mut Contributions, gate: &document_text::Gate) {
+    for route in document_text::routes(gate) {
+        contributions.add(path_ids::describe(route));
+    }
+    for route in archive::routes() {
+        contributions.add(path_ids::describe(route));
+    }
+    for route in link_download::routes() {
+        contributions.add(path_ids::describe(route));
+    }
+}
+
+/// The app that opens notebooks. Its window is in the bundle of Files.
+fn notes_app() -> AppEntry {
+    AppEntry::new("notes", "Notes", "file-text")
+        .route("/notes")
+        .route("/notes/book/{book}")
+        .route("/notes/book/{book}/note/{note}")
+}
+
+fn add_notebooks(
+    contributions: &mut Contributions,
+    context: &jobs::Slot,
+) -> Result<(), ModuleError> {
+    note_index::contribute(contributions, context);
+    contributions.add(path_ids::describe(note_links::spec()));
+    contributions.add(note_links::tool().map_err(|error| ModuleError(error.to_string()))?);
+    contributions.add(path_ids::describe(note_rename::spec()));
+    contributions.add(note_rename::tool().map_err(|error| ModuleError(error.to_string()))?);
+    contributions.add(path_ids::describe(note_tags::spec()));
+    contributions.add(note_tags::tool().map_err(|error| ModuleError(error.to_string()))?);
+    for route in notebooks::routes() {
+        contributions.add(path_ids::describe(route));
+    }
+    for tool in notebooks::tools().map_err(|error| ModuleError(error.to_string()))? {
+        contributions.add(tool);
+    }
     Ok(())
 }
 
@@ -452,7 +522,7 @@ mod tests {
         let manifest = Files::default().manifest();
 
         assert_eq!(manifest.id, "files");
-        assert_eq!(manifest.contract, "^1.30");
+        assert_eq!(manifest.contract, "^1.34");
         assert!(manifest.default_enabled);
         assert_eq!(manifest.protocols, ["webdav"]);
         assert_eq!(

@@ -60,6 +60,7 @@ describe("Link mode", () => {
         kind: "open",
         objects: [{ id: TRIP.id, type: "files/folder" }],
       },
+      save: () => Promise.resolve({ saved: true }),
       api: {
         // The server may name ancestors above the link; they are never shown.
         ...folder(TRIP, [DAY, BEACH], [node(HOME, "")]),
@@ -70,6 +71,7 @@ describe("Link mode", () => {
           }),
       },
     });
+    Object.assign(ctx.objects, { folderArchives: true });
     const handle = mount(el, ctx);
     cleanup.push(() => handle.unmount());
 
@@ -88,26 +90,22 @@ describe("Link mode", () => {
       ),
     ).toEqual([]);
 
-    // The folder downloads as one ZIP named after it.
-    const saved: string[] = [];
-    const from: string[] = [];
-    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
-      this: HTMLAnchorElement,
-    ) {
-      saved.push(this.download);
-      from.push(new URL(this.href).protocol);
-    });
+    // The host saves the folder as one ZIP; the page reads none of it.
     const download = [...el.querySelectorAll("button")].find(
       (b) => b.textContent.trim() === "Download folder",
     );
     if (!download) throw new Error("no Download folder");
     fireEvent.click(download);
     await waitFor(() => {
-      expect(saved).toEqual(["Trip.zip"]);
+      expect(ctx.calls.toast).toEqual([
+        {
+          message: "Your browser is downloading this file.",
+          opts: { kind: "success" },
+        },
+      ]);
     });
-    expect(ctx.calls.api).toContain(archive(TRIP.id));
-    // A link signs its requests in the page, which a browser's own download would not.
-    expect(from).toEqual(["blob:"]);
+    expect(ctx.calls.saves).toEqual([TRIP.id]);
+    expect(ctx.calls.api).not.toContain(archive(TRIP.id));
 
     // Opening a subfolder stays inside the link; the trail starts at its root.
     const listbox = el.querySelector<HTMLElement>("[role=listbox]");
@@ -167,7 +165,9 @@ describe("Link mode", () => {
       },
       api,
       ...(streamUrl ? { streamUrl } : {}),
+      save: () => Promise.resolve({ saved: true }),
     });
+    Object.assign(ctx.objects, { folderArchives: true });
     const handle = mount(el, ctx);
     cleanup.push(() => handle.unmount());
     return { el, ctx };
@@ -321,22 +321,14 @@ describe("Link mode", () => {
     expect(ctx.calls.api.filter((call) => call.includes("/content"))).toEqual(
       [],
     );
-    // A download does not go through the media element's address.
-    const saved: string[] = [];
-    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:film");
-    vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
-    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
-      this: HTMLAnchorElement,
-    ) {
-      saved.push(this.href);
-    });
+    // Nor to download it: the host saves it.
     const save = button(el, "Download");
     if (!save) throw new Error("no Download");
     fireEvent.click(save);
     await waitFor(() => {
-      expect(saved).toEqual(["blob:film"]);
+      expect(ctx.calls.saves).toEqual([film.id]);
     });
-    expect(ctx.calls.api).toContain(`GET ${content}`);
+    expect(ctx.calls.api).not.toContain(`GET ${content}`);
   });
 
   it("offers a download where the host has no stream address for it", async () => {
@@ -351,38 +343,31 @@ describe("Link mode", () => {
     expect(el.querySelector("video")).toBeNull();
   });
 
-  /** Opened by its address, a saved file renders nothing on Stube's origin. */
+  /** A guest's download is the browser's: the page reads none of the file. */
   it.each([
     ["page.html", "text/html"],
     ["drawing.svg", "image/svg+xml"],
-    ["run.js", "text/javascript"],
-  ])("only downloads %s, as bytes no browser renders", async (name, type) => {
+  ])("downloads %s without reading it", async (name, type) => {
     const file = node(fileId(27), name, { media_type: type });
-    const content = `GET /api/files/v1/files/${pathId(file.id)}/content`;
-    const made: string[] = [];
-    vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
-      made.push((blob as Blob).type);
-      return "blob:saved";
-    });
-    vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
-    vi.spyOn(HTMLAnchorElement.prototype, "click").mockReturnValue();
-    const { el, ctx } = open(file, {
-      ...folder(file, []),
-      [content]: () =>
-        new Response("<script>1</script>", {
-          headers: { "content-type": type },
-        }),
-    });
+    const made = vi.spyOn(URL, "createObjectURL");
+    const { el, ctx } = open(file, folder(file, []), () => undefined);
+    const label = () => button(el, "Download");
     await waitFor(() => {
-      expect(button(el, "Download")).toBeDefined();
+      expect(label()).toBeDefined();
     });
-    expect(el.querySelector("iframe, img, object, embed, script")).toBeNull();
-    expect(ctx.calls.api).not.toContain(content);
-    const save = button(el, "Download");
-    if (!save) throw new Error("no Download");
-    fireEvent.click(save);
+    label()?.click();
     await waitFor(() => {
-      expect(made).toEqual(["application/octet-stream"]);
+      expect(ctx.calls.toast).toEqual([
+        {
+          message: "Your browser is downloading this file.",
+          opts: { kind: "success" },
+        },
+      ]);
     });
+    expect(ctx.calls.saves).toEqual([file.id]);
+    expect(ctx.calls.api.filter((call) => call.includes("/content"))).toEqual(
+      [],
+    );
+    expect(made).not.toHaveBeenCalled();
   });
 });

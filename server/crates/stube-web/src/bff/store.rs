@@ -122,6 +122,8 @@ pub(crate) struct Session {
     pub account: AccountId,
     pub household: Option<HouseholdId>,
     pub display_name: String,
+    /// The language the person chose, if any.
+    pub language: Option<String>,
     /// The account's live role in the bound household.
     pub role: String,
     pub scopes: Vec<String>,
@@ -139,6 +141,7 @@ type Row = (
     AccountId,
     Option<HouseholdId>,
     String,
+    Option<String>,
     Option<String>,
     Vec<String>,
     Vec<u8>,
@@ -165,7 +168,7 @@ pub(crate) async fn find_hashed(
     let mut tx = bff.db.instance_tx().await?;
     let row: Option<Row> = sqlx::query_as(
         "SELECT s.id, s.last_seen_at, s.absolute_expires_at, \
-           s.account_id, s.household_id, a.display_name, \
+           s.account_id, s.household_id, a.display_name, a.language, \
            (SELECT m.role FROM core.memberships m \
               WHERE m.account_id = s.account_id AND m.household_id = s.household_id), \
            s.scopes, s.csrf_secret, s.admin_sid IS NOT NULL, s.admin_auth_time, s.idle_expires_at \
@@ -186,6 +189,7 @@ pub(crate) async fn find_hashed(
         account,
         household,
         display_name,
+        language,
         role,
         scopes,
         csrf_secret,
@@ -214,6 +218,7 @@ pub(crate) async fn find_hashed(
         account,
         household,
         display_name,
+        language,
         role,
         scopes,
         csrf_token: csrf_token(&csrf_secret),

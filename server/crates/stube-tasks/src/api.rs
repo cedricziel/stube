@@ -3,7 +3,7 @@ use crate::deletions::{self, Kind};
 use crate::lists::{self, List, Selection};
 use crate::search::{self, Indexed};
 use crate::shopping::{self, Item};
-use crate::store::Store;
+use crate::store::{Store, Target};
 use axum::{
     Extension,
     extract::{Path, Query, State, rejection::QueryRejection},
@@ -132,6 +132,21 @@ impl Write {
             "delete_list" => Self::DeleteList(id, parse(args)?),
             _ => return Err(Problem::core(CoreProblem::NotFound)),
         })
+    }
+
+    /// What it is about, to check again before a stored answer is repeated.
+    fn target(&self) -> Target {
+        match self {
+            Self::Create(_) => Target::NewList,
+            Self::Rename(id, _) | Self::DeleteList(id, _) => Target::List(*id),
+            Self::Assign(input) => Target::In(input.list_id),
+            Self::Add(input) => Target::In(input.list_id),
+            Self::Clear(input) => Target::In(input.list_id),
+            Self::Complete(id, _) | Self::EditChore(id, _) => Target::Task(Kind::Chore, *id),
+            Self::Check(id, _) | Self::RenameItem(id, _) => Target::Task(Kind::Item, *id),
+            Self::Delete(kind, id, _) => Target::Task(*kind, *id),
+            Self::Restore(id) => Target::Deletion(*id),
+        }
     }
 
     async fn apply(self, ctx: &ModuleCtx, store: &mut Store) -> Result<Value, Problem> {
@@ -279,6 +294,7 @@ pub(super) async fn write(
 ) -> Result<Response, Problem> {
     let mut store = Store::open(&ctx, &p).await?;
     if let Some(Extension(stored)) = saved {
+        store.replay(input.target()).await?;
         store.into_transaction().commit().await?;
         let mut response = Response::builder().status(stored.status);
         for (name, value) in &stored.headers {
@@ -344,6 +360,7 @@ pub(super) async fn call(
             let input = Write::from_tool(action, args)?;
             let mut store = Store::open(ctx, p).await?;
             if let Some(ToolReplay::Stored(value)) = call.replay() {
+                store.replay(input.target()).await?;
                 store.into_transaction().commit().await?;
                 return Ok(value.clone());
             }
@@ -615,8 +632,10 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
     let revision = json!({"type":"integer","format":"int64"});
     let list = json!({"type":"object","required":["id","name","revision","legacy"],"properties":{
         "id":id,"name":name,"revision":revision,"legacy":{"type":["string","null"]},
-        // Optional: servers without list deletion send none.
-        "deletable":{"type":"boolean"}}});
+        // Optional: older servers send none of these.
+        "deletable":{"type":"boolean"},
+        "kind":{"type":"string","description":"shared: everyone in the household except guests reads and changes the list. private: only the caller does. Treat others as unknown."},
+        "tasks":{"type":"integer","format":"int64","description":"Number of tasks in the list, completed ones too."}}});
     let create = json!({"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":name}});
     let mut rename = json!({"type":"object","additionalProperties":false,"required":["name","revision"],"properties":{"name":name,"revision":revision}});
     let mut page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/TaskList"}},"next_cursor":{"type":["string","null"]}}});
@@ -628,7 +647,7 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
         json!({"operationId":"listTaskLists","tags":["tasks"],"parameters":[
         {"in":"query","required":false,"name":"cursor","schema":query["properties"]["cursor"]},
         {"in":"query","required":false,"name":"limit","schema":query["properties"]["limit"]}],
-        "responses":{"200":{"description":"Shared task lists","content":{"application/json":{"schema":{"$ref":"#/components/schemas/TaskListPage"}}}}}}),
+        "responses":{"200":{"description":"The task lists that the caller can use, the household's first","content":{"application/json":{"schema":{"$ref":"#/components/schemas/TaskListPage"}}}}}}),
     )?;
     out.add(
         RouteSpec::new(1, Method::GET, LISTS, get(list_lists), read).with_components(components),
@@ -638,7 +657,7 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
         ToolSpec::builder(
             "list_lists",
             "Task lists",
-            "List shared task lists. Pass next_cursor as cursor to continue.",
+            "List the task lists that the person can use. Everyone in the household except guests reads and changes the shared ones; nobody else sees the private one. Pass next_cursor as cursor to continue.",
         )
         .input_schema(query.clone())
         .output_schema(page)

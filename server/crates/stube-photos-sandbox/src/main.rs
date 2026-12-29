@@ -450,7 +450,7 @@ fn open_regular_at(
 
 /// The kinds of work the launcher confines a decoder for.
 #[cfg(target_os = "linux")]
-const STAGES: [&str; 8] = [
+const STAGES: [&str; 9] = [
     "video-probe",
     "video-poster",
     "thumbnail",
@@ -459,6 +459,7 @@ const STAGES: [&str; 8] = [
     "page-image",
     "first-page",
     "page-text",
+    "document-text",
 ];
 
 /// What a stage adds to its decoder's cleared environment. Tesseract would otherwise start
@@ -826,6 +827,7 @@ mod tests {
             "page-image",
             "first-page",
             "page-text",
+            "document-text",
         ] {
             assert!(super::validate_request(&request(stage)).is_ok(), "{stage}");
         }

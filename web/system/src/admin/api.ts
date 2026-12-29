@@ -144,3 +144,19 @@ export interface IdentityProvider {
   readonly allow_account_creation: boolean;
   readonly trusted_for_auto_join: boolean;
 }
+
+/** One entry of `GET /api/v1/admin/households`. */
+export interface AdminHousehold {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** One entry of `GET /api/v1/admin/files/mounts`: a folder the settings file names. */
+export interface AdminMount {
+  readonly id: string;
+  readonly path: string;
+  /** Household UUIDs, or `["*"]` for every household. */
+  readonly configured_households: readonly string[];
+  readonly admin_households: readonly string[];
+  readonly state_at_startup: "present" | "missing";
+}

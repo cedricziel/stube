@@ -5,7 +5,7 @@
     locale = navigator.languages,
   }: {
     /** The person's language and region, which also decide between 12 and 24 hours. */
-    locale?: string | readonly string[];
+    locale?: string | readonly string[] | undefined;
   } = $props();
 
   let now = $state(new Date());

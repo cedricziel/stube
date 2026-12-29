@@ -17,7 +17,7 @@ The `thumbnails` capability has three calls, all plain records, so it maps to a 
 - `request(owner, hash, media type)` answers `ready` with the preview, `pending`, or `unavailable`. `owner` is an object of the calling module that references `hash`; anything else is `not found`, as with `Blobs::read`. The module checks the caller's `view` on the object first.
 - `offer(grant, preview bytes)` records a preview the module already made for one file of another module. The grant is what the host hands out with a content read: it names the household, the reading module, the file and the content, and only the host can make one. An offer reaches only that file, never replaces a preview that exists, and never fails the job that makes it.
 
-Additive: module contract 1.20 (`request`), 1.21 (`offer`) and 1.30 (`request-sized`, which takes the size; `request` answers the small preview).
+Additive: module contract 1.20 (`request`), 1.21 (`offer`) and 1.34 (`request-sized`, which takes the size; `request` answers the small preview).
 
 ## D3. Made only when looked at
 
