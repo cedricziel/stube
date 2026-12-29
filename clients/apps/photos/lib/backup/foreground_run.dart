@@ -758,10 +758,15 @@ final class _Session {
   // An item with a part that has failed or is too large is not done when its other part is:
   // the run's count stands as the Backup screen does.
   Future<void> _standingAgainst() async {
-    final rows = await run.ledger.partsStandingAgainst(
-      run.deviceId,
-      includeVideos: _policy.includeVideos,
-    );
+    final List<AssetRow> rows;
+    try {
+      rows = await run.ledger.partsStandingAgainst(
+        run.deviceId,
+        includeVideos: _policy.includeVideos,
+      );
+    } on LedgerReadFailed {
+      return; // Only what the run shows depends on it.
+    }
     for (final row in rows) {
       _tally.stands(
         row.localId,

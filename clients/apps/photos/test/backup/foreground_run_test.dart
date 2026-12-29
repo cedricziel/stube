@@ -3971,6 +3971,23 @@ void main() {
           .run(origin: RunOrigin.explicit)
           .then<Object?>((_) => null, onError: (Object e) => e);
 
+      test('what_only_the_counts_read_failing_does_not_stop_the_run', () async {
+        library.assetList = [photo(2), photo(1)];
+        var failed = 0;
+        // The read of what stands against an item: the statuses, and in no order.
+        gate.failSelect = (sql) {
+          final it =
+              sql.contains('"status" IN (?, ?)') && !sql.contains('ORDER BY');
+          if (it) failed++;
+          return it;
+        };
+
+        final ended = await runOnce(with_: watched());
+
+        expect((failed, ended.uploaded), (1, 2));
+        expect((events.last.itemsDone, events.last.itemsOver), (2, 2));
+      });
+
       test('a_failing_final_read_of_the_waits_ends_the_events_with_an_error', () async {
         policy = const BackupPolicy(cellular: CellularUse.photos);
         now = _cellular;
