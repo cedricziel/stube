@@ -29,6 +29,7 @@ mod handover;
 pub mod http;
 mod identify;
 pub mod ingest;
+pub mod intelligence;
 mod left_behind;
 mod library;
 mod lifecycle;
@@ -66,11 +67,24 @@ use stube_sdk::{
 };
 
 pub use config::PhotosConfig;
+pub use intelligence::{PhotoIntelligence, PhotosStore};
 pub use manifest::MODULE_ID;
 
 /// The Photos module.
 #[derive(Debug, Default, Clone)]
-pub struct Photos(Arc<OnceLock<ModuleCtx>>, handoff::Store);
+pub struct Photos(Arc<OnceLock<ModuleCtx>>, handoff::Store, intelligence::Hook);
+
+impl Photos {
+    /// Photos with the photo intelligence that `build` makes from the store it may use.
+    #[must_use]
+    pub fn with_intelligence(
+        build: impl FnOnce(PhotosStore) -> Arc<dyn PhotoIntelligence>,
+    ) -> Self {
+        let photos = Self::default();
+        let hook = build(PhotosStore::new(Arc::clone(&photos.0)));
+        Self(photos.0, photos.1, Some(hook))
+    }
+}
 
 impl Module for Photos {
     fn manifest(&self) -> Manifest {
@@ -91,9 +105,10 @@ impl Module for Photos {
         for tool in handoff::tools().map_err(|error| ModuleError(error.to_string()))? {
             contributions.add(tool);
         }
-        ingest::contribute(contributions, self.0.clone());
+        ingest::contribute(contributions, self.0.clone(), &self.2);
         thumbnails::contribute(contributions, self.0.clone());
         extract::contribute(contributions, self.0.clone());
+        derive::contribute(contributions, self.0.clone(), &self.2);
         identify::contribute(contributions, self.0.clone());
         for tool in albums_mcp::tools().map_err(|error| ModuleError(error.to_string()))? {
             contributions.add(tool);
@@ -113,6 +128,9 @@ impl Module for Photos {
         contributions.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(resolver::AlbumResolver));
         contributions.add(surface::surface());
         contributions.add(settings::schema());
+        if let Some(intelligence) = &self.2 {
+            intelligence.contribute(contributions)?;
+        }
         contributions.add(stube_web_embed::bundle!("web/dist"));
         Ok(())
     }

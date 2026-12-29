@@ -2,6 +2,10 @@
 
 use serde_json::json;
 use stube_sdk::SettingsSchema;
+use stube_sdk::scope::TxScope;
+use stube_sdk::{ModuleCtx, Problem};
+
+use crate::intelligence::Wants;
 
 /// The household key that lets photos be searched for faces.
 const FACE_RECOGNITION: &str = "face_recognition";
@@ -21,6 +25,22 @@ pub fn schema() -> SettingsSchema {
         }),
         none,
     )
+}
+
+/// What the household in `scope` lets photo intelligence do.
+///
+/// # Errors
+///
+/// The settings service's failure: without the setting nobody may look for faces.
+pub(crate) async fn wants(ctx: &ModuleCtx, scope: &TxScope) -> Result<Wants, Problem> {
+    let effective = ctx.settings(scope).await?;
+    Ok(Wants {
+        faces: effective
+            .household
+            .get(FACE_RECOGNITION)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+    })
 }
 
 #[cfg(test)]

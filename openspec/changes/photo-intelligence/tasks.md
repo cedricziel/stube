@@ -59,7 +59,7 @@ Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)").
 
 Requires: photos group 1 ("Crate scaffold, manifest and configuration"); photos group 2 ("Asset schema and authorization types"); core-foundation group 7 ("`stube-db`: pool and migration runner"); search-and-activity group 1 ("Search contracts in stube-sdk").
 
-- [ ] 8.1 Implement `PhotoIntelligence::migrations` returning versions 0003 (`ml_tables.sql`) and 0004 (`ml_recluster_memory.sql`) of D7, appended after Photos' 0001–0002; prove with failing tests `intelligence::tests::migrations_continue_after_photos`, `tests/ml_schema.rs::ml_tables_pass_startup_invariants` and `tests/ml_schema.rs::other_household_rows_invisible`
+- [ ] 8.1 Add `ml_tables.sql` and `ml_recluster_memory.sql` of D7 to Photos' migrations with the next free numbers (photos SA-11); prove with failing tests `tests/ml_schema.rs::ml_tables_pass_startup_invariants` and `tests/ml_schema.rs::other_household_rows_invisible`
 - [ ] 8.2 Add the `[modules.photos]` keys of the configuration table, `ml_token` in `secret_keys`, catalog resolution of `clip_model`/`face_model`; prove with failing tests `config::tests::unknown_clip_model_names_key`, `config::tests::token_required_when_a_model_is_set`, `config::tests::ml_token_file_variant_works`
 
 ## 9. ML client, fake worker and query embedder (`photos`)

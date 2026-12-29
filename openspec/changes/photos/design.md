@@ -256,50 +256,46 @@ Persons, faces, face embeddings, clustering, the `photos/person` type and resolv
 - **The people UI** (D21) on photo-intelligence's `/api/photos/v1/persons` API, and the client route `/photos/person/{id}`. Guests do not see persons (`view = household:edit`), so the UI hides People for guests.
 - **The `person=` filter** on `GET /assets` and `GET /search`: Photos asks the hook for the person's asset ids (`person_assets`, D13), which applies photo-intelligence's visibility rules for the caller, and intersects them with the caller's visible set (D9). An invisible or unknown person yields 404 `not-found`.
 - **The MWG export** of named faces in sidecars and the export archive (D5, Data portability), from the hook's `named_regions`.
-- **The household settings** `face_recognition` (default `false`) and `semantic_search` (default `true`) in Photos' `SettingsSchema`; the hook reads them through `PhotosStore::settings`.
+- **The household settings** `face_recognition` (default `false`) and, with task 14.3, `semantic_search` (default `true`) in Photos' `SettingsSchema`; the hook reads them through `PhotosStore::settings`.
 
 ### D13. Intelligence hook (implemented by photo-intelligence)
 
 photo-intelligence compiles into the `stube-photos` crate behind Cargo feature `intelligence` (module id stays `photos`). The hook is the only coupling between the two changes: photo-intelligence implements `preview_ready()` instead of reading event data (reconciliation F2).
 
 ```rust
-/// Implemented by photo-intelligence; registered with PhotosModule::builder().intelligence(Arc<dyn PhotoIntelligence>).
-pub trait PhotoIntelligence: Send + Sync {
-    fn info(&self) -> IntelligenceInfo;                                     // semantic space Photos declares in its SearchSource
-    fn migrations(&self) -> &'static [Migration];                           // appended to m_photos after Photos' 0001–0002
-    fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError>; // its routes, tools, jobs, events, person type, resolver, search source, QueryEmbedder
-    /// In `photos.derive`'s final transaction, after the preview is stored. Enqueue work here.
+/// Implemented by photo-intelligence; registered with Photos::with_intelligence(|store| ...).
+pub trait PhotoIntelligence: Debug + Send + Sync {
+    fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError>; // its routes, jobs, events, person type, resolver
+    /// In `photos.derive`'s final transaction, after the preview is stored. Mark work as due here.
     fn preview_ready<'a>(&'a self, tx: &'a mut HouseholdTx, asset: AssetRef, wants: Wants) -> BoxFuture<'a, Result<(), Problem>>;
     /// In the transaction that deletes an asset.
-    fn asset_deleted<'a>(&'a self, tx: &'a mut HouseholdTx, asset: Id<Asset>) -> BoxFuture<'a, Result<(), Problem>>;
-    /// Named MWG regions parsed from XMP during extraction (D4).
-    fn imported_regions<'a>(&'a self, tx: &'a mut HouseholdTx, asset: Id<Asset>, regions: Vec<NamedRegion>) -> BoxFuture<'a, Result<(), Problem>>;
-    /// Search-document additions: the embedding only (no person names or ids, reconciliation-2 Part C).
-    fn document_extras<'a>(&'a self, tx: &'a mut HouseholdTx, assets: &'a [Id<Asset>]) -> BoxFuture<'a, Result<BTreeMap<Id<Asset>, DocExtras>, Problem>>;
-    /// Named faces for sidecars and export.
-    fn named_regions<'a>(&'a self, tx: &'a mut HouseholdTx, asset: Id<Asset>) -> BoxFuture<'a, Result<Vec<NamedRegion>, Problem>>;
-    /// Asset ids of a person visible to `p`; Err(not-found) when the person is not visible to `p`.
-    fn person_assets<'a>(&'a self, tx: &'a mut HouseholdTx, p: &'a Principal, person: &'a GlobalId) -> BoxFuture<'a, Result<Vec<Id<Asset>>, Problem>>;
-    /// The `intelligence` section of GET /status for `p`.
-    fn status<'a>(&'a self, tx: &'a mut HouseholdTx, p: &'a Principal) -> BoxFuture<'a, Result<serde_json::Value, Problem>>;
+    fn asset_deleted<'a>(&'a self, tx: &'a mut HouseholdTx, asset: Uuid) -> BoxFuture<'a, Result<(), Problem>>;
 }
-#[non_exhaustive] pub struct IntelligenceInfo { pub semantic: Option<EmbeddingSpace> }
-#[non_exhaustive] pub struct AssetRef { pub id: Id<Asset>, pub revision: i64, pub kind: AssetKind }
-#[non_exhaustive] pub struct Wants { pub embedding: bool /* semantic_search */, pub faces: bool /* face_recognition */ }
-#[non_exhaustive] pub struct DocExtras { pub embedding: Option<Vec<f32>> }
+pub struct AssetRef { pub id: Uuid, pub revision: i64, pub kind: AssetKind }
+pub struct Wants { pub faces: bool /* face_recognition */ }
 
 /// Given to photo-intelligence; the only way it touches Photos data.
 pub struct PhotosStore { /* ctx */ }
 impl PhotosStore {
-    pub fn preview(&self, scope: &TxScope, asset: Id<Asset>) -> BoxFuture<'_, Result<Bytes, Problem>>;          // JPEG preview (D6)
-    pub fn assets_page(&self, tx: &mut HouseholdTx, after: Option<Id<Asset>>, limit: u32) -> BoxFuture<'_, Result<Vec<AssetRef>, Problem>>; // reconcile
-    pub fn resubmit_documents(&self, tx: &mut HouseholdTx, assets: &[Id<Asset>]) -> BoxFuture<'_, Result<(), Problem>>;
-    pub fn sidecars_changed(&self, tx: &mut HouseholdTx, assets: &[Id<Asset>]) -> BoxFuture<'_, Result<(), Problem>>;   // enqueue photos.sidecar
-    pub fn visible_assets(&self, tx: &mut HouseholdTx, p: &Principal, ids: &[Id<Asset>]) -> BoxFuture<'_, Result<Vec<bool>, Problem>>;
-    pub fn settings(&self, scope: &TxScope) -> BoxFuture<'_, Result<Wants, Problem>>;
+    pub async fn preview(&self, scope: &TxScope, asset: Uuid) -> Result<Bytes, Problem>; // JPEG preview (D6); checks no person's access
+    pub async fn settings(&self, scope: &TxScope) -> Result<Wants, Problem>;
 }
 ```
 
+The other members join the trait and the store with the task that first uses them (SA-11):
+
+| member | added by |
+| --- | --- |
+| `PhotosStore::assets_page` (reconcile) | photo-intelligence 10.2 |
+| `imported_regions`, `named_regions`, `PhotosStore::sidecars_changed` | photo-intelligence 13.3 and 13.4 |
+| `PhotosStore::visible_assets` (visible-face rule) | photo-intelligence 15.2 |
+| `person_assets` (visible to the caller, `not-found` otherwise) | photos 15.1 |
+| `call_tool`, for the tools it contributes | photo-intelligence 20.2 |
+| `status` (the `intelligence` section of `GET /status`) | photos 16.2 |
+| `info`, `document_extras`, `Wants::embedding`, `PhotosStore::resubmit_documents` and the setting `semantic_search` | photos 14.3 (#2667) |
+
+- The tables of photo-intelligence are ordinary migrations of `m_photos` with the next free numbers. They exist without an implementation and stay empty.
+- An error from the hook undoes the change it was told about: the derive job is tried again, and a deletion is delivered again.
 - Without an implementation (`intelligence` feature off), `GET /status` reports `intelligence: null`, the people UI is hidden, `person=` answers 404 `not-found`, and semantic mode returns core search's `semantic-unavailable`.
 - Photos' `SearchSource` for `photos/asset` declares `info().semantic` at startup, so search-and-activity creates its index; embeddings live in photo-intelligence's tables and reach the document through `document_extras` (batches of 500 during reindex).
 - WIT: the hook is crate-internal and never crosses the module boundary, so it is not part of the module contract; a WASM Photos would keep it as a Rust trait inside the component.
@@ -439,7 +435,7 @@ CREATE INDEX album_items_asset ON album_items (household_id, asset_id);
 -- every table above: SELECT core.enable_tenant_isolation('<table>');
 ```
 
-Each table gets `core.enable_tenant_isolation`; there are no instance-scope policies (Photos runs no instance work). The SQL above is the union of this change's migrations, split per task group: 0001 assets, overrides, account state, derivatives, sidecars; 0002 timeline cache revisions; 0003 `sidecar_files.pairing_revision`; 0004 `space_id` on assets and sidecar_files (see D3 pairing recovery, Spec amendments). 0005 `content_identifier` on assets (task 6.2). 0006 the partial `assets_motion_of` index for the motion partner lookup, replaced in 0008 by a unique index plus a household-scoped foreign key that clears `motion_of` when the still is deleted; 0007 `identifier_version` on assets (task 6.2): assets extracted before 0005 cannot tell "no identifier" from "never read". Photo-intelligence's `ml_*` tables (persons, faces, embeddings) are appended to `m_photos` through `PhotoIntelligence::migrations` after Photos' own versions.
+Each table gets `core.enable_tenant_isolation`; there are no instance-scope policies (Photos runs no instance work). The SQL above is the union of this change's migrations, split per task group: 0001 assets, overrides, account state, derivatives, sidecars; 0002 timeline cache revisions; 0003 `sidecar_files.pairing_revision`; 0004 `space_id` on assets and sidecar_files (see D3 pairing recovery, Spec amendments). 0005 `content_identifier` on assets (task 6.2). 0006 the partial `assets_motion_of` index for the motion partner lookup, replaced in 0008 by a unique index plus a household-scoped foreign key that clears `motion_of` when the still is deleted; 0007 `identifier_version` on assets (task 6.2): assets extracted before 0005 cannot tell "no identifier" from "never read". Photo-intelligence's `ml_*` tables (persons, faces, embeddings) are further migrations of `m_photos` with the next free numbers (SA-11).
 
 Blob references per asset: derivatives (D6) and the Stube sidecar (D5), owner = asset global id.
 
@@ -447,7 +443,7 @@ Blob references per asset: derivatives (D6) and the Stube sidecar (D5), owner = 
 
 - `ObjectResolver`s: `photos/asset` → title = description first line or file name, subtitle = `taken_local` date and place (place omitted for link principals); the caller's hidden assets are omitted (D8), icon `photo`/`video`, mime = media type, deep link `/photos/asset/{id}` (module-qualified route, F6); `photos/album` → title, subtitle "N items", icon `album`. The `photos/person` resolver is photo-intelligence's.
 - `ClientSurface`: nav `{name: "Photos", icon: "photos"}`; routes `/photos`, `/photos/asset/{id}`, `/photos/albums`, `/photos/album/{id}`, `/photos/people`, `/photos/person/{id}`, `/photos/map`, `/photos/favourites`, `/photos/archive`, `/photos/hidden`, `/photos/search`, `/photos/file/{id}`; `open_with` `image/*` and `video/*` → `/photos/file/{id}`; `share_targets` `image/*`, `video/*` → `/photos/add-to-album`.
-- `SettingsSchema`: household `{face_recognition: boolean = false}`, and `semantic_search: boolean = true` with task 14.3; unknown keys are refused; account `{default_view: "timeline" | "albums" = "timeline"}`.
+- `SettingsSchema`: household `{face_recognition: boolean = false}`, and `semantic_search: boolean = true` with task 14.3; unknown keys are refused; account `{default_view: "timeline" | "albums" = "timeline"}` with the screen that uses it, none until then.
 - Config `[modules.photos]`: `header_bytes` (4 MiB), `max_library_set` (200 000), `hidden_reauth` ("10m"), `[derivatives] extra_formats` ([]), `decode_timeout` ("120s"), `decode_memory` ("1GiB"), `allow_weak_sandbox` (false), `max_pixels` (200 000 000), `live_photos_pairing` (true, SA-10; `false` lets every pair go, SA-7), `vips_path`/`ffmpeg_path`/`ffprobe_path` (PATH lookup), `[map] tile_url`, `attribution`. Validated in `validate_config` (tools executable, sizes in range); a missing tool fails startup naming the key. Until the decode jobs land (group 7), `validate_config` refuses only a tool path that is set and unusable, and a tool that is neither set nor on `PATH` warns from `start`; group 7 turns that warning into the startup failure.
 
 ### D20. Lifecycle: membership, module purge, household deletion
@@ -526,7 +522,7 @@ Reconciled with `docs/mvp-reconciliation.md` (Part A binding).
 3. The subscriber also covers video MIME types, XMP sidecar files and folder events.
 4. Photos' `AuthzTypeDef`s are `photos/asset` and `photos/album`; `photos/person` is photo-intelligence's.
 5. Embedding and face work belongs to photo-intelligence through the D13 hook, in the same crate and module id.
-6. Settings: household `face_recognition` (as in the walkthrough) plus `semantic_search`; account `default_view`.
+6. Settings: household `face_recognition` (as in the walkthrough) plus `semantic_search` with task 14.3; account `default_view` with the screen that uses it.
 
 No `Module` trait or `ModuleCtx` change is made by this change; the SDK additions it uses (content service, job/event-scope writes, `scratch`) are owned by files, music and notifications-and-outbound.
 
@@ -544,7 +540,7 @@ No `Module` trait or `ModuleCtx` change is made by this change; the SDK addition
 
 ## Migration Plan
 
-- New module: the binary gains Cargo feature `photos` (default on). First start creates `m_photos` and applies 0001–0002 (photo-intelligence's migrations follow); enabling the module for a household triggers the Files snapshot backfill (jobs-and-events D12), so existing files are indexed without user action.
+- New module: the binary gains Cargo feature `photos` (default on). First start creates `m_photos` and applies every migration of `m_photos`, photo-intelligence's included; enabling the module for a household triggers the Files snapshot backfill (jobs-and-events D12), so existing files are indexed without user action.
 - Forward-only, schema-only migrations (core-foundation D6). Rollback: stop the server, restore the pre-upgrade database backup, start the previous binary; for the first release, disabling the module and `DELETE /api/v1/household/modules/photos/data` per household removes all Photos data and blob references, and `DROP SCHEMA m_photos CASCADE` after removing the feature removes the schema.
 - Derived data is rebuildable: `POST /assets/{id}/reprocess`, or purge and re-enable, regenerates everything from Files.
 
@@ -624,8 +620,12 @@ Someone with an upload link may add files but not edit the folder. A name was en
 
 `live_photos_pairing` defaults to `true`, where "Before activation" kept it `false` until its list was done. The list is done, the sweep pairs a library from before (SA-6) and the setting lets every pair go again (SA-7). A server with no value for the setting starts pairing: its hourly `photos.pair-sweep` pairs the existing library, and a still and its clip are one item in the timeline, counts and albums (a clip is no longer counted as a video of its own). A configuration that says `false` stays off. Two things stay open and are not part of this decision: Photos has no delete of its own for a photo yet, and when it gets one, deleting a still must take its paired clip along, or the clip would show as a video of its own; and the legacy MP4 etag backfill under "Before activation" runs where it is needed, an etag-less video is simply no candidate.
 
-### SA-11: Settings and hook start with what faces need (D13, D18, group 14)
+### SA-11: The hook starts with what faces need (D13, D18, group 14)
 
-- **`semantic_search` waits for #2667** (task 14.3). Until something embeds photos, a setting that says it is on would be untrue. Unknown keys are refused, so nobody can store it early.
+Three points of D13 did not survive contact with the code.
 
-`face_recognition` can be stored before anything looks for faces. No screen shows it until photo-intelligence 19.1 acts on it. Rollback: an older binary ignores the stored value.
+- **No `migrations()` on the hook.** Photos was to have two migrations when photo-intelligence appended its own. It has 19 and gets more. Versions appended at run time would move with each new Photos migration, and an installed server would refuse to start. The `ml_*` tables are therefore ordinary migrations of `m_photos` with fixed numbers, whether or not an implementation is present.
+- **Only members with a caller.** The trait starts with `contribute`, `preview_ready` and `asset_deleted`, and the store with `preview` and `settings`. D13 names the task that adds each other member. `semantic_search` waits for #2667: until something embeds photos, a setting that says it is on would be untrue.
+- **The fake lives in `stube-photos`.** `stube-photos` uses `stube-testkit` in its tests, so a fake there would implement the trait of another copy of the crate.
+
+`face_recognition` can be stored before anything looks for faces. No screen shows it until photo-intelligence 19.1 acts on it. Rollback: an older binary ignores the stored value. A binary with `face_recognition` but without `semantic_search` refuses a stored document that has both and uses the defaults, so face recognition is off until an admin turns it on again.
