@@ -21,6 +21,7 @@ use serde::Deserialize;
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::openapi::ToSchema;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::{
@@ -30,16 +31,19 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
+use crate::describe::{answer, body, exchanged};
 use crate::events::{self, Verb};
 use crate::items::NodeItem;
 use crate::names::Name;
+use crate::scan::problem_response;
 use crate::tree::{Chain, Kind, OnConflict, Resolved, global_id, resolve_name};
 
 /// The fallback media type of a file whose name and upload say nothing.
 const OCTET_STREAM: &str = "application/octet-stream";
 
-/// The body of `POST /files`: a file from a completed upload (files design D7).
-#[derive(Debug, Deserialize)]
+/// The body of `POST /files`: a file from a completed upload.
+#[derive(Debug, Deserialize, ToSchema)]
+#[schema(as = FilesNewFile)]
 #[serde(deny_unknown_fields)]
 pub struct NewFile {
     /// Require a fresh creation in the caller's private Home.
@@ -53,11 +57,12 @@ pub struct NewFile {
     pub blob: String,
     /// The media type; the upload's, the name's guess and `octet-stream` fill in.
     pub media_type: Option<String>,
-    /// What to do when a live sibling holds the name (files design D4).
+    /// What to do when a live sibling holds the name.
     #[serde(default)]
     pub on_conflict: OnConflict,
     /// When the file was last modified on the client.
     #[serde(default, with = "stube_sdk::time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime)]
     pub modified_at: Option<OffsetDateTime>,
 }
 
@@ -1450,8 +1455,18 @@ pub fn routes() -> Vec<RouteSpec> {
                 .operation_id(Some("createFile"))
                 .description(Some("Set private_home_only to true to require a fresh file under the caller’s private Home with on_conflict fail."))
                 .tag("files")
+                .request_body(Some(body::<NewFile>()))
+                .response(
+                    "200",
+                    answer::<NodeItem>("With `on_conflict` `replace`, the file with its new content"),
+                )
+                .response("201", answer::<NodeItem>("The new file"))
+                .response("403", problem_response("The caller may not add to the folder"))
+                .response("404", problem_response("No such folder"))
+                .response("409", problem_response("The name is taken, or the parent is a file"))
                 .build(),
         )
+        .with_components(exchanged::<NewFile, NodeItem>())
         .with_meta(create_meta),
         RouteSpec::new(
             1,

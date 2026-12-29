@@ -28,6 +28,7 @@ use std::collections::HashSet;
 use http::StatusCode;
 use stube_sdk::authz::{Authz, ObjectRef};
 use stube_sdk::db::sqlx;
+use stube_sdk::openapi::ToSchema;
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{BoxFuture, CoreProblem, Principal, Problem};
 use uuid::Uuid;
@@ -381,8 +382,9 @@ impl ViewCheck for AuthzView<'_> {
     }
 }
 
-/// What to do when a live sibling has the requested name (D4).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+/// What to do when a live sibling has the requested name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, ToSchema)]
+#[schema(as = FilesOnConflict)]
 #[serde(rename_all = "snake_case")]
 pub enum OnConflict {
     /// Refuse with `409 files:name-conflict`.
