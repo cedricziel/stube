@@ -9814,6 +9814,94 @@
         ]
       }
     },
+    "/api/files/v1/files/{id}/link-download": {
+      "post": {
+        "description": "For a share link's guest page: a form post whose answer the browser saves.",
+        "operationId": "downloadFileByForm",
+        "parameters": [
+          {
+            "description": "The file's UUID, not its full ID `stube:files:file:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "access_token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "access_token"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "description": "The access token of a share link; no header is read.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The file, as an attachment"
+          },
+          "204": {
+            "description": "Refused. The answer is empty, so the page that posted the form stays."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [],
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/api/files/v1/files/{id}/thumbnail": {
       "get": {
         "operationId": "fileThumbnail",
@@ -10271,6 +10359,94 @@
             ]
           }
         ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/folders/{id}/link-download": {
+      "post": {
+        "description": "For a share link's guest page: a form post whose answer the browser saves.",
+        "operationId": "downloadFolderByForm",
+        "parameters": [
+          {
+            "description": "The folder's UUID, not its full ID `stube:files:folder:<uuid>`",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "access_token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "access_token"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "description": "The access token of a share link; no header is read.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The folder as a ZIP archive, as an attachment"
+          },
+          "204": {
+            "description": "Refused. The answer is empty, so the page that posted the form stays."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [],
         "tags": [
           "files"
         ]
