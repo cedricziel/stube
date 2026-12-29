@@ -1,13 +1,14 @@
 //! Principal, home and address book discovery.
 
 use super::{
-    Books, CONTENT_TYPE, Folder, HOUSEHOLD, IntoResponse, PRIVATE, Request, Response, Status,
-    VCARD, resource,
+    Books, CONTENT_TYPE, Folder, HOUSEHOLD, IntoResponse, PRIVATE, Place, Request, Response,
+    Status, VCARD, resource,
 };
 use stube_dav::{
     Depth, Multistatus, PropFindMode, PropName, PropStat, Property, Response as Entry, parse_depth,
     parse_propfind,
 };
+use stube_sdk::AccountId;
 
 const HOME: &str = "/dav/contacts/";
 const ME: &str = "/dav/contacts/me/";
@@ -31,6 +32,33 @@ pub(super) fn xml(result: &Multistatus) -> Response {
         result.render(),
     )
         .into_response()
+}
+
+/// Changes with every name and `ETag` in a book, so a phone need not list one that is as it
+/// was. A vendor extension that many clients read; the standard one is RFC 6578.
+fn ctag_name() -> PropName {
+    PropName::new("http://calendarserver.org/ns/", "getctag")
+}
+
+fn asks_ctag(mode: &PropFindMode) -> bool {
+    matches!(mode, PropFindMode::Prop(names) if names.contains(&ctag_name()))
+}
+
+/// The book at `path`, with its tag when the phone asks for it.
+async fn book(
+    books: &mut Books,
+    place: Place,
+    path: &str,
+    account: Option<AccountId>,
+    mode: &PropFindMode,
+) -> Result<Entry, Response> {
+    let mut props = collection(path);
+    if asks_ctag(mode) {
+        let tag = books.ctag(place, account).await;
+        let tag = tag.map_err(|p| p.status().into_response())?;
+        props.push(Property::text(ctag_name(), tag));
+    }
+    Ok(entry(path, props, mode))
 }
 
 fn collection(path: &str) -> Vec<Property> {
@@ -103,6 +131,7 @@ pub(super) fn entry(path: &str, mut props: Vec<Property>, mode: &PropFindMode) -
 pub(super) async fn find(
     books: &mut Books,
     folder: Option<Folder>,
+    account: Option<AccountId>,
     req: &Request,
     body: &[u8],
 ) -> Result<Response, Response> {
@@ -124,7 +153,10 @@ pub(super) async fn find(
     let path = req.uri.path();
     let mut result = Multistatus::new();
     match path {
-        HOME | ME | HOUSEHOLD | PRIVATE => result.push(entry(path, collection(path), &mode)),
+        HOME | ME | HOUSEHOLD | PRIVATE => result.push(match &folder {
+            Some(folder) => book(books, folder.place, path, account, &mode).await?,
+            None => entry(path, collection(path), &mode),
+        }),
         _ => {
             let (folder, href) = resource(folder, path)?;
             let (id, _) = books
@@ -149,8 +181,8 @@ pub(super) async fn find(
     }
     if depth == Depth::One && path == HOME {
         for (path, place) in [(HOUSEHOLD, books.shared), (PRIVATE, books.private)] {
-            if place.is_some() {
-                result.push(entry(path, collection(path), &mode));
+            if let Some(place) = place {
+                result.push(book(books, place, path, account, &mode).await?);
             }
         }
     }

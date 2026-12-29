@@ -243,6 +243,26 @@ change does not name SHALL keep its bytes, apart from `DTSTAMP`, `LAST-MODIFIED`
 - **WHEN** another member names a private event, or a former member uses an old session
 - **THEN** the answer is 404 `urn:stube:problem:not-found` or 401, and the event stays
 
+### Requirement: Tell whether anything changed
+
+CalDAV and CardDAV SHALL answer `getctag` for each calendar and address book that the caller can
+list, with a value that differs whenever a name or an ETag in it differs.
+
+#### Scenario: Nothing changed
+
+- **WHEN** a phone asks twice and nothing was added, changed, removed or moved in between
+- **THEN** both values are the same
+
+#### Scenario: Something changed
+
+- **WHEN** an event or contact is added, changed or removed, or moves into or out of the collection
+- **THEN** the value of that collection differs, and the values of the others stay
+
+#### Scenario: Two people
+
+- **WHEN** two members ask for the same shared collection
+- **THEN** they get different values, so they learn nothing by comparing them
+
 ### Requirement: Refresh only what changed
 
 CalDAV SHALL support the RFC 6578 `sync-collection` report for each calendar.
