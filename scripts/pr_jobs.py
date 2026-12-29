@@ -102,6 +102,13 @@ def jobs_for(path: str) -> set[str]:
         return WEB | {"dart"}
     if path == "web/packages/sdk/src/index.ts":
         return WEB | SERVER | {"dart"}
+    # The generated types and the version and options of their generator.
+    # TypeScript, which prints them, has its version in the workspace file.
+    if path.startswith("web/packages/sdk/src/generated/") or path in {
+        "web/packages/sdk/package.json",
+        "pnpm-workspace.yaml",
+    }:
+        return WEB | {"api"}
     if path in {
         "web/packages/sdk/shared-specifiers.json",
         "web/packages/tokens/dist/tokens.css",
@@ -115,7 +122,6 @@ def jobs_for(path: str) -> set[str]:
         ".nvmrc",
         "package.json",
         "pnpm-lock.yaml",
-        "pnpm-workspace.yaml",
         "tsconfig.base.json",
         "tsconfig.json",
     }:

@@ -111,24 +111,28 @@ web-check: web web-browsers
 	pnpm run typecheck
 	pnpm run test
 
-# The committed OpenAPI document (`server/openapi.json`), for the Dart client generator.
+# The committed OpenAPI document (`server/openapi.json`), for the Dart and TypeScript generators.
 openapi:
 	cargo run -q -p stube --locked -- openapi > server/openapi.json
 	cargo test -q -p stube-openapi-fixtures --locked -- --ignored write_fixture
 
-# Regenerates the document, the shape fixture and `stube_api`'s generated sources.
+# Regenerates the document, the shape fixture, `stube_api`'s generated sources and the web client's types.
 api-client: openapi
 	cd clients && dart pub get
 	cd clients && dart run stube_api_gen ../server/openapi.json packages/stube_api/lib/src/generated
 	cd clients && dart format packages/stube_api/lib/src/generated
+	pnpm install --frozen-lockfile
+	pnpm --filter @stube/sdk run generate-openapi "$(CURDIR)/server/openapi.json" -o "$(CURDIR)/web/packages/sdk/src/generated/openapi.d.ts"
 
 # Fails when the committed document, fixture or generated sources are stale.
 api-check:
-	@set -eu; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	@set -eu; pnpm install --frozen-lockfile >/dev/null; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	cargo run -q -p stube --locked -- openapi > "$$tmp/openapi.json"; \
 	diff -u server/openapi.json "$$tmp/openapi.json"; \
 	STUBE_OPENAPI_FIXTURE="$$tmp/utoipa.json" cargo test -q -p stube-openapi-fixtures --locked -- --ignored write_fixture >/dev/null; \
 	diff -u clients/tools/stube_api_gen/test/fixtures/utoipa.json "$$tmp/utoipa.json"; \
+	pnpm --filter @stube/sdk run generate-openapi "$$tmp/openapi.json" -o "$$tmp/openapi.d.ts" >/dev/null; \
+	diff -u web/packages/sdk/src/generated/openapi.d.ts "$$tmp/openapi.d.ts"; \
 	cd clients; \
 	dart pub get >/dev/null; \
 	dart run stube_api_gen "$$tmp/openapi.json" "$$tmp/generated"; \
