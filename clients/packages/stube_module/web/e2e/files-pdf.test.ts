@@ -278,6 +278,22 @@ describe("Reading a PDF", () => {
     await expect.poll(() => page.workers().length, { timeout: 15_000 }).toBe(0);
   });
 
+  it.each(["one shape of many pieces", "a clip as large as that shape"])(
+    "a_filled_shape_too_large_to_draw_says_so: %s",
+    async (name) => {
+      await start("Hub");
+      await open(`Busy, ${name}`);
+      await page.getByText("This page could not be shown.").waitFor();
+    },
+  );
+
+  it("a_line_of_the_size_of_a_refused_shape_is_drawn", async () => {
+    await start("Hub");
+    await open("Busy, a line as long as that shape");
+    await drawn(1).waitFor();
+    expect(await ink(1)).toBeGreaterThan(0.001);
+  });
+
   it("a_browser_that_draws_in_no_worker_shows_pages_and_refuses_a_shape_of_many_pieces", async () => {
     await start("Hub");
     await page.evaluate(() => {

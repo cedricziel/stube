@@ -159,6 +159,8 @@ export const BUSY: Readonly<Record<string, () => Buffer>> = {
   "drawing without end": () => pdf([{ content: "0 0 m 9 9 l S\n".repeat(9_000_000) }]),
   "one line of many pieces": () => pieces(1_500_000, "S"),
   "one shape of many pieces": () => pieces(190_000, "f*"),
+  "a line as long as that shape": () => pieces(190_000, "S"),
+  "a clip as large as that shape": () => pieces(190_000, "W n\n0 0 595 842 re f"),
   "many shapes of many pieces": () => {
     const shape = `0 0 m\n${Array.from({ length: 30_000 }, (_, n) => `${String((n * 13) % 595)} ${n % 2 ? "842" : "0"} l\n`).join("")}f*\n`;
     return pdf([{ content: shape.repeat(20) }]);
