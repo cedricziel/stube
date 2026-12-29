@@ -5356,6 +5356,16 @@
               "null"
             ]
           },
+          "names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The name in other languages, by BCP 47 tag such as `de`; absent when it has none.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "protocols": {
             "description": "The client protocols it serves.",
             "items": {

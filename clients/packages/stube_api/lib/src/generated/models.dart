@@ -5460,6 +5460,7 @@ class ModuleItem {
     required this.enabled,
     required this.id,
     this.name,
+    this.names,
     required this.protocols,
     this.surface,
     required this.version,
@@ -5469,6 +5470,11 @@ class ModuleItem {
     enabled: json['enabled'] as bool,
     id: json['id'] as String,
     name: json['name'] == null ? null : json['name'] as String,
+    names: json['names'] == null
+        ? null
+        : (json['names'] as Map<String, dynamic>).map(
+            (key, item) => MapEntry(key, item as String),
+          ),
     protocols: (json['protocols'] as List<dynamic>)
         .map((item) => item as String)
         .toList(),
@@ -5483,6 +5489,7 @@ class ModuleItem {
   final bool enabled;
   final String id;
   final String? name;
+  final Map<String, String>? names;
   final List<String> protocols;
   final Map<String, Object?>? surface;
   final String version;
@@ -5490,6 +5497,7 @@ class ModuleItem {
     'enabled': enabled,
     'id': id,
     if (name != null) 'name': name!,
+    if (names != null) 'names': names!.map((key, item) => MapEntry(key, item)),
     'protocols': protocols.map((item) => item).toList(),
     if (surface != null)
       'surface': surface!.map((key, item) => MapEntry(key, item)),
