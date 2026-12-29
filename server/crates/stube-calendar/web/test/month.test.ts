@@ -115,9 +115,17 @@ test("says when events are missing or repeat too often", async () => {
   expect((await view.findByRole("status")).textContent).toContain(
     "Some events are missing",
   );
-  await fireEvent.click(view.getByRole("button", { name: /1 March.*1 event/ }));
+  // Neither a number nor an empty day is a fact now.
+  await fireEvent.click(
+    view.getByRole("button", { name: /1 March.*, at least 1 event$/ }),
+  );
   expect(view.getByText("Repeats too often to show")).toBeTruthy();
-  expect(view.getAllByRole("button", { name: /, 1 event$/ })).toHaveLength(1);
+  expect(view.getAllByRole("button", { name: /at least 1/ })).toHaveLength(1);
+  await fireEvent.click(
+    view.getByRole("button", { name: /, 2 March.*, events may be missing$/ }),
+  );
+  expect(view.getByText("Events of this day may be missing")).toBeTruthy();
+  expect(view.queryByText(/No events/i)).toBeNull();
 });
 
 test("arrow keys move between days", async () => {

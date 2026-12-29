@@ -105,6 +105,11 @@ event has the colour of its calendar, and the list of the day names the calendar
 calendar above the month to hide its events for now. All show again when you save an event
 or open the page again. A guest sees only **Private**, if they were a member before.
 
+Choose **Day** to see one day by the hour. Events that overlap are beside each other, and
+events of a whole day or longer are above the hours. **+3** means that three more events
+are at that time: choose it to list the whole day. The red line is the present time. The
+page opens with the view that you used last in this browser.
+
 With a keyboard, move between days with the arrow keys, to the start or end of the week
 with Home and End, and to another month with Page Up and Page Down.
 
