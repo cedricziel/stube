@@ -9,6 +9,9 @@
   import Loaded from "../Loaded.svelte";
   import type { Me, MyHousehold } from "./api.ts";
   import type { SettingsContext } from "./appearance.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -75,15 +78,15 @@
     }
     leaving = false;
     // The session still points at the household just left, so it moves on.
-    const left = current?.name ?? "the household";
+    const left = current?.name;
     const next = households.find((h) => !h.current);
     households = households.filter((h) => !h.current);
     if (next) await switchTo(next);
     else await account?.signOut();
     // Still here: a window kept the page open, or the switch failed.
     failure ??= next
-      ? `You left ${left}. Switch to another household to keep using Stube.`
-      : `You left ${left}. Sign out from the account menu to finish.`;
+      ? t.households.leftSwitch(left)
+      : t.households.leftSignOut(left);
   }
 
   async function create(event: SubmitEvent): Promise<void> {
@@ -104,7 +107,7 @@
         { id: data.id, name: data.name, role: "owner", current: false },
       ];
       name = "";
-      ctx.toast(`${data.name} was created. You are its owner.`);
+      ctx.toast(t.households.created(data.name));
     } catch (error) {
       const problem = asProblem(error);
       retry.settle(problem);
@@ -115,14 +118,14 @@
   }
 </script>
 
-<h2 class="type-title">Households</h2>
-<p class="intro type-body">The homes you belong to.</p>
+<h2 class="type-title">{t.settings.sections.households}</h2>
+<p class="intro type-body">{t.households.intro}</p>
 <Loaded {load}>
   {#if failure}
     <p class="error" role="alert">{failure}</p>
   {/if}
   <div class="card">
-    <ul class="list" aria-label="Your households">
+    <ul class="list" aria-label={t.households.list}>
       {#each households as household (household.id)}
         <li class="row">
           <div class="text">
@@ -130,15 +133,15 @@
             <span class="type-meta muted">{roleLabel(household.role)}</span>
           </div>
           {#if household.current}
-            <span class="badge type-label">Current</span>
+            <span class="badge type-label">{t.households.current}</span>
           {:else if account}
             <Button
-              aria-label="Switch to {household.name}"
+              aria-label={t.households.switchTo(household.name)}
               loading={switching === household.id}
               disabled={switching !== null}
               onclick={() => void switchTo(household)}
             >
-              Switch
+              {t.households.switch}
             </Button>
           {/if}
         </li>
@@ -152,12 +155,12 @@
           reviewing = true;
         }}
       >
-        Members of {current.name}
+        {t.households.members(current.name)}
       </Button>
       <Dialog
         bind:open={reviewing}
-        title="Members of {current.name}"
-        description="These roles apply to this household only. Server administration is separate."
+        title={t.households.members(current.name)}
+        description={t.households.membersAdvice}
       >
         <Members {ctx} readOnly />
         {#snippet actions()}
@@ -166,7 +169,7 @@
               reviewing = false;
             }}
           >
-            Close
+            {t.common.close}
           </Button>
         {/snippet}
       </Dialog>
@@ -175,8 +178,8 @@
 
   {#if mayCreate}
     <form class="form card" onsubmit={create}>
-      <h3 class="type-heading">New household</h3>
-      <TextField label="Household name" bind:value={name} required />
+      <h3 class="type-heading">{t.households.new}</h3>
+      <TextField label={t.households.name} bind:value={name} required />
       {#if createFailure}
         <p class="error" role="alert">{createFailure}</p>
       {/if}
@@ -187,7 +190,7 @@
           loading={creating}
           disabled={name.trim() === ""}
         >
-          Create household
+          {t.households.create}
         </Button>
       </div>
     </form>
@@ -196,18 +199,18 @@
   {#if current}
     <div class="card danger">
       <p class="type-body">
-        Leaving ends your access to what {current.name} holds.
+        {t.households.leaveEffect(current.name)}
       </p>
       <div>
         <Button
           variant="danger"
-          aria-label="Leave {current.name}"
+          aria-label={t.households.leaveOne(current.name)}
           onclick={() => {
             leaving = true;
             refusal = null;
           }}
         >
-          Leave
+          {t.households.leave}
         </Button>
       </div>
     </div>
@@ -216,16 +219,13 @@
 
 <Dialog
   bind:open={leaving}
-  title="Leave {current?.name ?? 'this household'}?"
+  title={t.households.leaveQuestion(current?.name)}
   description={households.length > 1
-    ? "You lose access to its content at once, and Stube switches you to another household."
-    : "You lose access to its content at once. It is your only household, so you are signed out."}
+    ? t.households.leaveToOther
+    : t.households.leaveLast}
 >
   <p>
-    Unless you join again, your private calendar, calendars that only you can
-    see, your private contacts and your private task list are deleted after 30
-    days. Nobody can read them until then. Calendars that you share stay for the
-    people who can see them.
+    {t.households.leavePrivate}
   </p>
   {#if refusal}
     <p class="error" role="alert">{refusal}</p>
@@ -236,10 +236,10 @@
         leaving = false;
       }}
     >
-      Cancel
+      {t.common.cancel}
     </Button>
     <Button variant="danger" loading={busy} onclick={() => void leave()}>
-      Leave household
+      {t.households.leaveAction}
     </Button>
   {/snippet}
 </Dialog>

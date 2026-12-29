@@ -10,10 +10,12 @@ const WEB = ["web/**", "server/crates/*/web/**"];
 /** Directories whose styles must use tokens (design D19, D20). */
 const STYLED = ["web/shell/**", "web/packages/ui/**"];
 /** What takes its texts from a catalogue; a package joins once it is translated. */
-const TRANSLATED = ["web/shell/src", "web/packages/ui/src"].flatMap((dir) => [
-  `${dir}/**/*.svelte`,
-  `${dir}/**/*.ts`,
-]);
+const TRANSLATED = [
+  "web/shell/src/**",
+  "web/packages/ui/src/**",
+  "web/system/src",
+  "web/system/src/settings",
+].flatMap((dir) => [`${dir}/*.svelte`, `${dir}/*.ts`]);
 /**
  * The catalogues, the pages that open before the desktop or without an account, and what only
  * apps use, which is translated with the first of them.
@@ -28,6 +30,13 @@ const UNTRANSLATED = [
   "web/shell/src/BootFailed.svelte",
   "web/shell/src/GuestPage.svelte",
   "web/shell/src/Submission.svelte",
+  "web/system/src/settings/AppChoices.svelte",
+  "web/system/src/settings/AppPasswords.svelte",
+  "web/system/src/settings/DeviceSetup.svelte",
+  "web/system/src/settings/PhoneSetup.svelte",
+  "web/system/src/settings/Tokens.svelte",
+  "web/system/src/settings/Access.svelte",
+  "web/system/src/settings/phone.ts",
 ];
 const styleFiles = (dirs: string[]) =>
   dirs.flatMap((dir) => [`${dir}/*.svelte`, `${dir}/*.css`]);

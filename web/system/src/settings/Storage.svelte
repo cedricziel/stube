@@ -5,6 +5,9 @@
   import { bytes } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import { householdStats, type StorageUsage } from "../storage.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -35,24 +38,29 @@
   }
 </script>
 
-<h2 class="type-title">Storage</h2>
-<p class="intro type-body">How much space you use.</p>
+<h2 class="type-title">{t.settings.sections.storage}</h2>
+<p class="intro type-body">{t.storage.intro}</p>
 <Loaded {load}>
   {#snippet children(usage: StorageUsage)}
     {@const room = space(usage)}
     <section class="card">
-      <h3 class="type-heading">Your storage</h3>
+      <h3 class="type-heading">{t.storage.yours}</h3>
       {#if room}
-        {@const words = `${size(usage.account.used_bytes)} of ${size(room.limit)} used`}
+        {@const words = t.storage.usedOf(
+          size(usage.account.used_bytes),
+          size(room.limit),
+        )}
         <p class="type-body">{words}</p>
         <ProgressBar label={words} value={room.fraction} />
       {:else}
-        <p class="type-body">{size(usage.account.used_bytes)} used</p>
-        <p class="type-meta muted">No limit set for your account.</p>
+        <p class="type-body">
+          {t.storage.used(size(usage.account.used_bytes))}
+        </p>
+        <p class="type-meta muted">{t.storage.noLimit}</p>
       {/if}
       {#if usage.account.reserved_bytes > 0}
         <p class="type-meta muted">
-          {size(usage.account.reserved_bytes)} is reserved for uploads in progress.
+          {t.storage.reserved(size(usage.account.reserved_bytes))}
         </p>
       {/if}
       {#if room?.nearly}
@@ -60,15 +68,13 @@
           <Icon name={room.full ? "error" : "warning"} />
           <div>
             <p class="type-body">
-              {room.full
-                ? "Your storage is full."
-                : "Your storage is nearly full."}
+              {room.full ? t.storage.full : t.storage.nearlyFull}
             </p>
             <p class="type-meta">
               {room.full
-                ? "New uploads are refused until there is room or your quota is raised."
-                : `A file larger than ${size(room.left)} is refused.`}
-              Files in the trash still count until they are deleted for good.
+                ? t.storage.fullEffect
+                : t.storage.largerRefused(size(room.left))}
+              {t.storage.trashCounts}
             </p>
           </div>
         </div>
@@ -76,7 +82,7 @@
     </section>
     {#if usage.household}
       <section class="card">
-        <h3 class="type-heading">Household</h3>
+        <h3 class="type-heading">{t.storage.household}</h3>
         <StatGrid
           columns={3}
           stats={householdStats(ctx.session, usage.household)}

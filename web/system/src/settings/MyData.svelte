@@ -5,6 +5,9 @@
   import Export from "../Export.svelte";
   import Loaded from "../Loaded.svelte";
   import type { Me } from "./api.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -45,31 +48,27 @@
   }
 </script>
 
-<h2 class="type-title">My data</h2>
-<p class="intro type-body">Take a copy of your data, or delete your account.</p>
+<h2 class="type-title">{t.settings.sections.data}</h2>
+<p class="intro type-body">{t.data.intro}</p>
 {#if deleted}
   <div class="card">
-    <p class="type-body" role="status">Your account was deleted.</p>
+    <p class="type-body" role="status">{t.data.deleted}</p>
     <p class="type-body">
-      You are signed out everywhere. <a href="/">Go to sign-in</a>
+      {t.data.signedOut} <a href="/">{t.data.toSignIn}</a>
     </p>
   </div>
 {:else}
   <section class="card">
-    <h3 class="type-heading">Export</h3>
+    <h3 class="type-heading">{t.data.export}</h3>
     <p class="type-meta muted">
-      A ZIP archive of your account and of what you stored in this household,
-      readable without Stube. The download stays available for 7 days.
+      {t.data.exportAdvice}
     </p>
-    <Export {ctx} scope="account" label="Export my data" />
+    <Export {ctx} scope="account" label={t.data.exportMine} />
   </section>
   <section class="card danger">
-    <h3 class="type-heading">Delete account</h3>
+    <h3 class="type-heading">{t.data.delete}</h3>
     <p class="type-meta muted">
-      Deletes your account and signs you out everywhere. You leave every
-      household; what you shared there stays with the household. If you are the
-      only owner of a household, make someone else owner or delete the household
-      first.
+      {t.data.deleteEffect}
     </p>
     <!-- The user name to type comes from /me; the export does not wait for it. -->
     <Loaded {load}>
@@ -82,7 +81,7 @@
             refusal = null;
           }}
         >
-          Delete account
+          {t.data.delete}
         </Button>
       </div>
     </Loaded>
@@ -91,15 +90,13 @@
 
 <Dialog
   bind:open={deleting}
-  title="Delete your account?"
-  description="This cannot be undone. Export your data first if you want to keep it."
+  title={t.data.deleteQuestion}
+  description={t.data.deleteFinal}
 >
   <p>
-    Your private calendar, calendars that only you can see, your private
-    contacts and your private task list are deleted at once, in every household.
-    Calendars that you share stay for the people who can see them.
+    {t.data.deletePrivate}
   </p>
-  <TextField label="Type {username} to confirm" bind:value={typed} />
+  <TextField label={t.data.typeToConfirm(username)} bind:value={typed} />
   {#if refusal}
     <p class="error" role="alert">{refusal}</p>
   {/if}
@@ -109,7 +106,7 @@
         deleting = false;
       }}
     >
-      Cancel
+      {t.common.cancel}
     </Button>
     <Button
       variant="danger"
@@ -117,7 +114,7 @@
       disabled={typed !== username}
       onclick={() => void deleteAccount()}
     >
-      Delete account
+      {t.data.delete}
     </Button>
   {/snippet}
 </Dialog>

@@ -3,6 +3,9 @@
   import { RadioGroup } from "@stube/ui";
   import { untrack } from "svelte";
   import type { Appearance, SettingsContext } from "./appearance.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -17,50 +20,49 @@
 
   const SYSTEM = {
     value: "system",
-    label: "System",
-    description: "Follows this device's settings.",
+    label: t.appearance.system,
+    description: t.appearance.systemAdvice,
   } as const;
 </script>
 
-<h2 class="type-title">Appearance</h2>
-<p class="intro type-body">How Stube looks and moves on your desktop.</p>
+<h2 class="type-title">{t.settings.sections.appearance}</h2>
+<p class="intro type-body">{t.appearance.intro}</p>
 {#if access && current}
   <div class="groups card">
     {#if !access.saved}
       <p class="note">
-        Your desktop could not be loaded, so these choices last until you reload
-        the page.
+        {t.appearance.unsaved}
       </p>
     {/if}
     <RadioGroup
-      legend="Theme"
+      legend={t.appearance.theme}
       value={current.theme}
       options={[
         SYSTEM,
-        { value: "light", label: "Light" },
-        { value: "dark", label: "Dark" },
+        { value: "light", label: t.appearance.light },
+        { value: "dark", label: t.appearance.dark },
       ]}
       onchange={(theme: Appearance["theme"]) => {
         choose({ theme });
       }}
     />
     <RadioGroup
-      legend="Contrast"
+      legend={t.appearance.contrast}
       value={current.contrast}
-      options={[SYSTEM, { value: "more", label: "More contrast" }]}
+      options={[SYSTEM, { value: "more", label: t.appearance.moreContrast }]}
       onchange={(contrast: Appearance["contrast"]) => {
         choose({ contrast });
       }}
     />
     <RadioGroup
-      legend="Motion"
+      legend={t.appearance.motion}
       value={current.motion}
       options={[
         SYSTEM,
         {
           value: "reduced",
-          label: "Reduce motion",
-          description: "Windows and menus fade instead of moving.",
+          label: t.appearance.reduceMotion,
+          description: t.appearance.reduceMotionAdvice,
         },
       ]}
       onchange={(motion: Appearance["motion"]) => {
@@ -68,12 +70,12 @@
       }}
     />
     <RadioGroup
-      legend="Dock position"
+      legend={t.appearance.dock}
       value={current.dock}
       options={[
-        { value: "bottom", label: "Bottom" },
-        { value: "left", label: "Left" },
-        { value: "right", label: "Right" },
+        { value: "bottom", label: t.appearance.bottom },
+        { value: "left", label: t.appearance.left },
+        { value: "right", label: t.appearance.right },
       ]}
       onchange={(dock: Appearance["dock"]) => {
         choose({ dock });
@@ -81,7 +83,7 @@
     />
   </div>
 {:else}
-  <p class="note">Appearance can be changed in the Stube desktop.</p>
+  <p class="note">{t.appearance.elsewhere}</p>
 {/if}
 
 <style>

@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/svelte";
 import { describe, expect, it } from "vitest";
-import { SECTIONS } from "../../src/settings/sections.ts";
+import { settingsSections } from "../../src/settings/sections.ts";
 import { json, openSettings } from "./fixtures.ts";
 
 const home = {
@@ -16,7 +16,7 @@ const after = (first: Element, second: Element) =>
   );
 
 describe("Settings: sections", () => {
-  it.each(SECTIONS.map((s) => [s.label, s.path]))(
+  it.each(settingsSections().map((s) => [s.label, s.path]))(
     "%s has one title and one sentence",
     (label, route) => {
       const { el } = openSettings({ route });
