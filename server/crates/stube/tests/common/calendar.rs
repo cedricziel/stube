@@ -17,6 +17,22 @@ pub(crate) async fn enable(f: &Fixture, household: stube_sdk::HouseholdId) {
         .unwrap();
     sqlx::query("INSERT INTO core.household_modules(household_id,module_id,enabled,updated_by) VALUES($1,'calendar',true,$2)").bind(household).bind(f.account).execute(tx.conn()).await.unwrap();
     tx.commit().await.unwrap();
+    // The server keeps for 5 seconds what a job asked before this, and a real switch would
+    // have told it. Search jobs ask every five minutes.
+    let token = f.token("user", "core:read", "/api", household);
+    let mut tries = 0;
+    loop {
+        let modules = f.rest(&token, "GET", "/api/v1/household/modules", None);
+        let items = modules.body["items"].as_array();
+        let calendar = items.and_then(|items| items.iter().find(|item| item["id"] == "calendar"));
+        // Someone who does not belong there cannot ask.
+        if calendar.is_none_or(|item| item["enabled"] == true) {
+            return;
+        }
+        tries += 1;
+        assert!(tries < 120, "the server never saw that Calendar is on");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
 }
 
 /// Makes the account a guest who never had a private calendar.
@@ -51,6 +67,7 @@ pub(crate) fn callers(f: &Fixture) -> (String, String) {
 pub(crate) fn shared_id(f: &Fixture) -> String {
     let token = f.token("user", "calendar:read", "/api", f.home);
     let listed = f.rest(&token, "GET", "/api/calendar/v1/calendars", None);
+    assert_eq!(listed.status, 200, "{}", listed.text);
     let items = listed.body["items"].as_array().unwrap();
     let shared = items.iter().find(|item| item["kind"] == "shared").unwrap();
     shared["id"].as_str().unwrap().to_owned()

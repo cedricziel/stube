@@ -43,6 +43,7 @@ struct Person {
 impl Person {
     fn new(f: &Fixture, account: AccountId, (rest, agent): (String, String)) -> Self {
         let listed = f.rest(&rest, "GET", "/api/calendar/v1/calendars", None);
+        assert_eq!(listed.status, 200, "{}", listed.text);
         let of = |kind: &str| {
             let items = listed.body["items"].as_array().unwrap();
             let found = items.iter().find(|item| item["kind"] == kind);
