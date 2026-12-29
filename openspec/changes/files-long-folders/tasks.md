@@ -25,4 +25,4 @@ One PR per group, commit scope `files`. Each task names the test that proves it.
 
 ## 4. Follow-up
 
-- [ ] 4.1 The server sorts names by the numbers in them, so long and short folders agree. Try an ICU collation with numeric order and an index first.
+- [x] 4.1 The server sorts names by the numbers in them, so long and short folders agree; prove with `folders.rs` `names_are_listed_as_people_count_across_pages`.
