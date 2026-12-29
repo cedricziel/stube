@@ -254,6 +254,12 @@ async fn import(
     let (mut store, place) = open(ctx, principal, calendar).await?;
     let private = file.events().iter().filter(|event| event.is_private());
     let private = private.count();
+    if !choices.dry_run {
+        // A share that somebody writes now is seen below, or waits until the events are there.
+        ctx.authz()?
+            .write(&mut store.tx, principal, &[], &[])
+            .await?;
+    }
     let (seen_by, _) = store.seen_by(ctx, place).await?;
     let public_only = seen_by != CalendarSeenBy::You && !choices.include_private;
     if !choices.dry_run {

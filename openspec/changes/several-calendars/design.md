@@ -222,6 +222,7 @@ for the household lock, so no two of these wait for each other.
 | Restore | household lock, calendar row | `delete`, and deleted less than 30 days ago. Takes the shares away again |
 | Owner leaves or returns | household lock (trigger of the core on memberships) | – |
 | Daily job, and the events about members | household lock, calendar row | who belongs to the household, and who sees the calendar |
+| Import, not the preview | household lock, then the lock for new events of the calendar | who sees the calendar, before it takes events marked private |
 | Take over | household lock, calendar row | that it has no owner, and the caller's role |
 
 REST looks up the object and checks `share` before it has the lock. So a share can be written
