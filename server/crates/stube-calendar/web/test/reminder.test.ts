@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import type { Fields } from "../src/form.ts";
@@ -304,6 +304,51 @@ test("reminders fit a narrow window and large text", async () => {
   const section = view.container.querySelector("section");
   expect(section?.scrollWidth).toBe(section?.clientWidth);
   expect(await axeViolations(view.container)).toEqual([]);
+});
+
+/** A keyboard alone, with the real keys and the real focus of the browser. */
+test("sets, changes and removes reminders with a keyboard alone", async () => {
+  const { view, field, shown, save } = await open({ reminders: [at(0, 10)] });
+  const focused = () => document.activeElement;
+  const another = () => view.queryByRole("button", { name: "Add another reminder" });
+  field().focus();
+
+  // Add: the new line takes the focus, and there is no second empty one to add.
+  await userEvent.keyboard("{Tab}");
+  expect(focused()).toBe(another());
+  await userEvent.keyboard("{Enter}");
+  await waitFor(() => {
+    expect(focused()).toBe(field("Reminder 2"));
+  });
+  expect(another()).toBeNull();
+  await userEvent.keyboard("{Enter}{End}{Enter}");
+  expect(shown("Reminder 2")).toBe("1 day before");
+  expect(focused()).toBe(field("Reminder 2"));
+
+  // Change the time of the first. Escape leaves the list, not the form.
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  expect(focused()).toBe(field());
+  await userEvent.keyboard("{Enter}{ArrowDown}{Escape}");
+  expect(shown()).toBe("10 minutes before");
+  expect(field().getAttribute("aria-expanded")).toBe("false");
+  expect(view.getByRole("form", { name: "Choir" })).toBeTruthy();
+  await userEvent.keyboard("{Enter}{ArrowDown}{Enter}");
+  expect(shown()).toBe("1 hour before");
+
+  // Remove it: its line stays for another choice, and so does the focus.
+  await userEvent.keyboard("{Enter}{Home}{Enter}");
+  expect(shown()).toBe("No reminder");
+  expect(focused()).toBe(field());
+  expect(another()).toBeNull();
+  await userEvent.keyboard("{Tab}");
+  expect(focused()).toBe(field("Reminder 2"));
+  // The next one is the field after the reminders, not the page.
+  await userEvent.keyboard("{Tab}");
+  expect(focused()).toBe(view.getByLabelText("Place"));
+
+  expect(await save()).toMatchObject({
+    reminders: [{ minutes_before_start: 1_440 }],
+  });
 });
 
 test("says when a reminder rings", () => {
