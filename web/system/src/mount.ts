@@ -18,17 +18,19 @@ export function mountApp<P extends { uiTexts?: UiTexts }>(
 
 /**
  * `mountApp` for an app that is translated: German loads before it shows, and its root component
- * provides `uiTexts`. English mounts at once.
+ * provides `uiTexts`. English mounts at once. `loadOwn` loads a catalogue of the app's own.
  */
 export function mountTranslated(
   component: Component<{ ctx: ModuleContext; uiTexts?: UiTexts }>,
   el: HTMLElement,
   ctx: ModuleContext,
+  loadOwn: typeof loadTexts = () => null,
 ): MountHandle | Promise<MountHandle> {
   const { locale } = ctx.session;
   const german = loadTexts(locale);
+  const own = loadOwn(locale);
   if (!german) return mountApp(component, el, ctx);
-  return Promise.all([loadUiTexts(locale), german]).then(([uiTexts]) => {
+  return Promise.all([loadUiTexts(locale), german, own]).then(([uiTexts]) => {
     // The desktop marks every app as English.
     el.lang = "de";
     return mountApp(component, el, ctx, { uiTexts });

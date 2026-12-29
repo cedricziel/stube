@@ -2,6 +2,8 @@ import { en as shared } from "../en.ts";
 
 /** The texts of Admin in English, grouped by section. */
 export const en = {
+  /** Picks the names that the server sends in several languages. */
+  language: "en",
   /** Said the same way in Settings. */
   common: shared.common,
   roles: shared.roles,
@@ -238,6 +240,30 @@ export const en = {
     removeEffect:
       "Nobody can sign in with it any more, and join rules that use it are removed too.",
     removed: (provider: string) => `${provider} was removed.`,
+  },
+  serverFolders: {
+    title: "Folders on the server's disks",
+    intro:
+      "Choose which households may show a folder in Files. Their owners and admins then attach it under Mounts. Stube never changes the files in it.",
+    show: "Show folders",
+    none: 'The server\'s settings file names no folders yet. The guide "Mounted folders" describes how to add one.',
+    list: "Folders",
+    missing: "This folder was not there when Stube started. Check its disk.",
+    fixed: "Set in the settings file",
+    fixedHousehold: "Set in the settings file.",
+    choose: "Choose households",
+    chooseFor: (folder: string) => `Choose households for ${folder}`,
+    question: (folder: string) => `Who may use ${folder}?`,
+    effect:
+      "A household you take away can no longer use the folder. The files on the disk stay.",
+    households: "Households",
+    everyone: "Every household",
+    everyoneAdvice: "Those added later too.",
+    nobody: "No household yet",
+    changed: (folder: string, households: string) =>
+      `${folder}: ${households}.`,
+    notChanged: (folder: string, reason: string) =>
+      `${folder} was not changed: ${reason}`,
   },
   backups: {
     title: "Backups",

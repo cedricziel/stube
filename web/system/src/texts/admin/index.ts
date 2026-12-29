@@ -1,10 +1,13 @@
+import { catalogue } from "../catalogue.ts";
 import { en } from "./en.ts";
 
 /** Every text of Admin in one language. */
 export type AdminTexts = typeof en;
 
-/**
- * The texts of Admin; read them when they are shown, never while a file loads. Apart from those of
- * Settings, so that Admin stays in English until all of it is translated.
- */
-export const adminTexts = (): AdminTexts => en;
+/** Apart from the texts of Settings, so that opening one app does not load the other's. */
+export const { texts: adminTexts, load: loadAdminTexts } =
+  catalogue<AdminTexts>(
+    en,
+    () => import("./de.ts").then((m) => m.de),
+    () => import("./de-formal.ts").then((m) => m.deFormal),
+  );

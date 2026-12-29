@@ -39,7 +39,7 @@
     );
     apps = items.map((m) => ({
       id: m.id,
-      name: m.name ?? m.id,
+      name: m.names?.[t.language] ?? m.name ?? m.id,
       enabled: m.enabled,
       // `files/file` is read from Files: the type's prefix is the owning module.
       reads: [

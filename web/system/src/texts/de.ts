@@ -347,7 +347,7 @@ export const de: Texts = {
     yours: "Dein Speicher",
     usedOf: (used, limit) => `${used} von ${limit} belegt`,
     used: (used) => `${used} belegt`,
-    noLimit: "Für dein Konto gibt es keine Grenze.",
+    noLimit: "Für dein Konto gibt es kein Limit.",
     reserved: (size) => `${size} sind für laufende Uploads reserviert.`,
     full: "Dein Speicher ist voll.",
     nearlyFull: "Dein Speicher ist fast voll.",
@@ -360,7 +360,7 @@ export const de: Texts = {
     householdUsed: "Vom Haushalt belegt",
     householdReserved: "Für Uploads reserviert",
     householdQuota: "Speicher für den Haushalt",
-    householdNoLimit: "Keine Grenze",
+    householdNoLimit: "Kein Limit",
   },
   appearance: {
     intro: "So sieht Stube auf deinem Schreibtisch aus und bewegt sich.",
@@ -392,7 +392,7 @@ export const de: Texts = {
     german: "Deutsch (du)",
     formalGerman: "Deutsch (Sie)",
     progress:
-      "Der Schreibtisch und die Einstellungen sind auch auf Deutsch. Die Verwaltung und die Apps sind noch auf Englisch und folgen mit späteren Updates.",
+      "Der Schreibtisch, die Einstellungen und die Verwaltung sind auch auf Deutsch. Die Apps sind noch auf Englisch und folgen mit späteren Updates.",
     later:
       "Gespeichert. Stube verwendet die Sprache, wenn du die Seite das nächste Mal lädst.",
   },
