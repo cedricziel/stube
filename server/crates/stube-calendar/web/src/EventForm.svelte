@@ -9,23 +9,21 @@
     TextField,
     tooOldToRepeat,
     unanswered,
+    zoomedIn,
   } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
   import {
     alsoFor,
     audience,
-    base,
     FORM,
-    idIn,
     lost as lostOne,
-    path,
     read,
-    request,
     signedOut,
     type Calendar,
     type Opened,
     type Outcome,
   } from "./api.ts";
+  import { clientOf, local, newKey } from "./client.ts";
   import Choose from "./Choose.svelte";
   import Delete from "./Delete.svelte";
   import {
@@ -45,6 +43,7 @@
   } from "./form.ts";
   import { dateFormat } from "./month.ts";
   import Move from "./Move.svelte";
+  import Reminders from "./Reminders.svelte";
   import RepeatFields from "./RepeatFields.svelte";
 
   let {
@@ -96,8 +95,7 @@
   let failed = $state(false);
   /** A request that may have arrived. It is only sent again as it was. */
   let unconfirmed = $state.raw<{
-    path: string;
-    init: RequestInit;
+    send: (api: ReturnType<typeof clientOf>) => Promise<{ data: { id: string } }>;
     started: number;
   }>();
   /** So many days that were changed one by one would be lost. */
@@ -191,7 +189,7 @@
     const seen = window.visualViewport;
     // A person who zooms in moves about in the page themselves.
     const end =
-      seen?.scale === 1
+      seen && !zoomedIn(seen)
         ? Math.min(page.bottom, seen.offsetTop + seen.height)
         : page.bottom;
     const before = room;
@@ -256,7 +254,7 @@
   });
 
   /** Where the server says that something is wrong, by the field that shows it. */
-  const pointers: Record<keyof Problems, string> = {
+  const pointers: Record<Exclude<keyof Problems, "reminders">, string> = {
     title: "/title",
     start: "/start",
     end: "/end",
@@ -269,7 +267,7 @@
     const found: Problems = {};
     const others: string[] = [];
     for (const { pointer, detail } of answer.errors) {
-      const field = (Object.keys(pointers) as (keyof Problems)[]).find(
+      const field = (Object.keys(pointers) as (keyof typeof pointers)[]).find(
         (field) => pointers[field] === pointer,
       );
       if (field) found[field] = detail;
@@ -294,38 +292,34 @@
     form?.querySelector<HTMLElement>("[data-zone] [role=combobox]")?.focus();
   }
 
-  const send = (path: string, method: string, body: object, etag?: string) => ({
-    path,
-    started: Date.now(),
-    init: {
-      method,
-      headers: {
-        "Content-Type": "application/json",
-        "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
-        ...(etag ? { "If-Match": etag } : {}),
-      },
-      body: JSON.stringify(body),
-    },
-  });
-
-  function prepare(discard: boolean) {
-    if (!opened)
-      return send(base, "POST", {
-        calendar: chosen,
-        ...fieldsOf(draft),
-      });
-    return send(
-      path(opened),
-      "PATCH",
-      {
-        ...changesOf(before, draft),
-        ...(opened.recurrence === null
-          ? {}
-          : { recurrence_id: opened.recurrence }),
-        ...(discard ? { discard_changed_days: true } : {}),
-      },
-      opened.etag,
-    );
+  /** The save of what the form shows now, which can be sent again as it is. */
+  function prepare(discard: boolean): NonNullable<typeof unconfirmed> {
+    const started = Date.now();
+    const key = newKey();
+    if (!opened) {
+      const body = { calendar: chosen, ...fieldsOf(draft) };
+      const params = { header: key };
+      return {
+        started,
+        send: (api) => api.POST("/api/calendar/v1/events", { params, body }),
+      };
+    }
+    const body = {
+      ...changesOf(before, draft),
+      ...(opened.recurrence === null
+        ? {}
+        : { recurrence_id: opened.recurrence }),
+      ...(discard ? { discard_changed_days: true } : {}),
+    };
+    const params = {
+      path: { id: local(opened.id) },
+      header: { ...key, "If-Match": opened.etag },
+    };
+    return {
+      started,
+      send: (api) =>
+        api.PATCH("/api/calendar/v1/events/{id}", { params, body }),
+    };
   }
 
   /** What was typed, also before an earlier conflict. */
@@ -377,20 +371,28 @@
     // A first attempt that was lost may have been made, whatever the next one answers.
     const again = unconfirmed !== undefined;
     let id: string | undefined;
+    const change = { made: false };
     sending = true;
     try {
       const sent = unconfirmed ?? prepare(discard);
       unconfirmed = sent;
-      id = await idIn(await request(ctx, sent.path, sent.init));
+      const api = clientOf(ctx, ({ ok }) => (change.made = ok));
+      ({ id } = (await sent.send(api)).data);
     } catch (error) {
-      sending = false;
-      if (ctx.signal.aborted) return;
-      if (signedOut(error)) {
-        if (!again) unconfirmed = undefined;
-        out = true;
-        await focusAlert();
-      } else await answer(error);
-      return;
+      if (ctx.signal.aborted) {
+        sending = false;
+        return;
+      }
+      // The change is made, also when nobody can read the answer.
+      if (!change.made) {
+        sending = false;
+        if (signedOut(error)) {
+          if (!again) unconfirmed = undefined;
+          out = true;
+          await focusAlert();
+        } else await answer(error);
+        return;
+      }
     }
     // A series is shown where the person was. Its first day may be long ago.
     const stays =
@@ -699,6 +701,14 @@
           custom={before.repeat === "custom"}
         />
       {/if}
+      <Reminders
+        bind:draft
+        {problems}
+        {locked}
+        {locale}
+        {place}
+        own={opened && changesOf(before, draft).reminders ? opened.changed : 0}
+      />
       <TextField
         label="Place"
         bind:value={draft.location}
@@ -732,7 +742,7 @@
         {/if}
       </p>
     {/if}
-    {#if opened?.has_reminder && !gone}
+    {#if opened?.has_reminder && !opened.event && !gone}
       <p class="audience">
         A phone or another app added a reminder. It stays as it is.
       </p>

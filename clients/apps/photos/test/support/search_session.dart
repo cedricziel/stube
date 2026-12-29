@@ -387,7 +387,7 @@ class SignedInSearch {
 
   Future<void> signOut(WidgetTester tester) async {
     await accountSheetUnderSearch(tester);
-    await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+    await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
     await frames(tester);
     await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
     await settleOrFail(

@@ -1,6 +1,7 @@
 //! The Files module (files design D1): spaces, folders and files over REST, MCP, `WebDAV`
 //! and the web desktop. The web UI lives in `web/`.
 
+pub mod added_folders;
 pub mod archive;
 pub mod authz;
 pub mod changes;
@@ -30,6 +31,7 @@ pub mod note_rename;
 pub mod note_tags;
 pub mod notebooks;
 mod notices;
+mod offered;
 pub mod page_reader;
 pub mod paperwork;
 mod path_ids;
@@ -242,7 +244,7 @@ impl Module for Files {
             contributions.add(path_ids::describe(route));
         }
         add_other_forms(contributions, &self.document_gate);
-        for route in mounts::routes() {
+        for route in mounts::routes().into_iter().chain(added_folders::routes()) {
             contributions.add(path_ids::describe(route));
         }
         for protocol in dav::protocols() {
@@ -291,7 +293,7 @@ impl Module for Files {
                 "dev.stube.core.module.enabled",
                 "dev.stube.core.module.disabled",
             ],
-            Arc::new(watch::Rearm),
+            Arc::new(watch::Rearm(Arc::clone(&self.context))),
         ));
         contributions.add(
             ClientSurface::new()

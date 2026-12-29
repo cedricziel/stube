@@ -377,7 +377,7 @@ void main() {
 
   Future<void> askToSignOut(WidgetTester tester) async {
     await leaveHome(tester);
-    await tester.tap(find.text('Sign out'));
+    await tester.tap(find.text('Abmelden'));
     await tester.pumpAndSettle();
   }
 
@@ -407,7 +407,7 @@ void main() {
     expect(find.text('Von https://home.example.org abmelden?'), findsOneWidget);
     expect(find.textContaining('Ihre Daten bleiben'), findsOneWidget);
 
-    await tester.tap(find.text('Abmelden'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Abmelden'));
     await settleOrFail(
       tester,
       done: () => find

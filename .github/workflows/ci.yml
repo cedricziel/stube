@@ -65,7 +65,11 @@ jobs:
       STUBE_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
       # `ort-sys` downloads ONNX Runtime here; the cached build output points to it.
       ORT_CACHE_DIR: /home/runner/.cache/ort.pyke.io
+      # Tests that mount a folder may not be skipped here.
+      STUBE_TEST_REQUIRE_OWN_MOUNTS: "1"
     steps:
+      # They do it in a user namespace, which Ubuntu refuses by default.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -380,10 +384,19 @@ jobs:
       contents: read
     uses: ./.github/workflows/decoder-tests.yml
 
+  # The photo worker with its published model: only for a change to the worker or Cargo.lock
+  # (scripts/pr_jobs.py `embeds`), and weekly on main by ml-models.yml itself.
+  ml-models:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'ml-models')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ml-models.yml
+
   # Single required check for the main-branch ruleset.
   ci:
     if: always()
-    needs: [changes, rust, release-db, release-restore, postgres-restore, restore-drill, architecture, deny, machete, dart, swift, api, web, specs, semver, image, decoder-tests]
+    needs: [changes, rust, release-db, release-restore, postgres-restore, restore-drill, architecture, deny, machete, dart, swift, api, web, specs, semver, image, decoder-tests, ml-models]
     runs-on: ubuntu-latest
     steps:
       # always(): cancelling a run skips a step without it, and this check would pass.

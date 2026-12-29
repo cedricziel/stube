@@ -143,4 +143,8 @@ class GermanTexts extends StubeTexts {
   };
   @override
   String get signOut => 'Abmelden';
+  @override
+  String get licenses => 'Lizenzen';
+  @override
+  String get licensesMeaning => 'Open-Source-Software und Schriften';
 }

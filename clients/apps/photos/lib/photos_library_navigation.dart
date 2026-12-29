@@ -395,25 +395,44 @@ class _AccountAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final trimmed = name.trim();
-    final scheme = Theme.of(context).colorScheme;
-    final style = Theme.of(context).textTheme;
     return IconButton(
       tooltip: 'Account',
       onPressed: onPressed,
       icon: Semantics(
         label: trimmed.isEmpty ? 'Account' : 'Account, $trimmed',
         excludeSemantics: true,
-        child: CircleAvatar(
-          backgroundColor: scheme.primaryContainer,
-          foregroundColor: scheme.onPrimaryContainer,
-          child: trimmed.isEmpty
-              ? const StubeIcon('user')
-              : Text(
-                  trimmed.characters.first.toUpperCase(),
-                  style: style.labelLarge,
-                ),
-        ),
+        child: PhotosAccountCircle(name: trimmed),
       ),
+    );
+  }
+}
+
+/// The circle that stands for an account: the first letter of its name.
+class PhotosAccountCircle extends StatelessWidget {
+  /// Creates the circle for [name].
+  const PhotosAccountCircle({required this.name, this.radius, super.key});
+
+  /// The account's name; empty shows a person.
+  final String name;
+
+  /// The circle's radius; null is the default size.
+  final double? radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmed = name.trim();
+    final scheme = Theme.of(context).colorScheme;
+    final style = Theme.of(context).textTheme;
+    return CircleAvatar(
+      radius: radius,
+      backgroundColor: scheme.primaryContainer,
+      foregroundColor: scheme.onPrimaryContainer,
+      child: trimmed.isEmpty
+          ? const StubeIcon('user')
+          : Text(
+              trimmed.characters.first.toUpperCase(),
+              style: style.labelLarge,
+            ),
     );
   }
 }

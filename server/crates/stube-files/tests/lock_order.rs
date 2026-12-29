@@ -17,12 +17,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    FakeJobs, FixedSettings, Storage, app, begin, call, context_with_services, home, household,
-    linked_file, linked_folder, member, migrated,
+    FakeJobs, FixedSettings, RecordedJobs, Storage, app, begin, call, context_with_services, home,
+    household, linked_file, linked_folder, member, migrated,
 };
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use stube_db::testing::TestDb;
+use stube_files::copy::{self, CopyPayload};
 use stube_files::purge::{self, PurgeRequest};
 use stube_files::subtree::{self, SyncRequest};
 use stube_sdk::scope::{HouseholdTx, TxScope};
@@ -267,6 +268,7 @@ async fn a_move_takes_folders_first() {
 struct Contents {
     db: TestDb,
     storage: Storage,
+    jobs: Arc<RecordedJobs>,
     ctx: ModuleCtx,
     household: HouseholdId,
     alice: Principal,
@@ -277,19 +279,22 @@ impl Contents {
     async fn new() -> Self {
         let db = migrated().await;
         let household = household(db.db(), "A").await;
-        let alice = member(db.db(), household, "member").await;
+        // Only an admin may create a shared space.
+        let alice = member(db.db(), household, "admin").await;
         let storage = Storage::unlimited(db.db());
+        let jobs = Arc::new(RecordedJobs::default());
         let ctx = context_with_services(
             db.db(),
             storage.handle(),
             Value::Null,
             Arc::new(FixedSettings::default()),
-            Arc::new(FakeJobs::default()),
+            jobs.clone(),
         );
         let (_, root) = home(&ctx, &alice).await;
         Self {
             db,
             storage,
+            jobs,
             ctx,
             household,
             alice,
@@ -329,6 +334,27 @@ impl Contents {
         let body = json!({"blob": hash.to_string()});
         self.send(Method::PUT, &format!("files/{file}/content"), body)
             .await;
+    }
+
+    async fn copy(&self, folder: Uuid) {
+        let body = json!({"parent": format!("stube:files:folder:{}", self.root), "name": "Again"});
+        self.send(Method::POST, &format!("nodes/{folder}/copy"), body)
+            .await;
+    }
+
+    /// Moves or copies `from` over `to`, as an editor that saves through `WebDAV` does.
+    async fn over(&self, method: &[u8], from: &str, to: &str) {
+        let target = format!("http://files.test/dav/files/home/{to}");
+        let (status, ..) = common::send(
+            app(&self.db, self.ctx.clone(), self.alice.clone(), "test"),
+            Method::from_bytes(method).unwrap(),
+            &format!("/dav/files/home/{from}"),
+            "test",
+            &[("host", "files.test"), ("destination", &target)],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
     }
 
     async fn execute(&self, statement: &'static str) {
@@ -417,6 +443,125 @@ async fn a_save_also_takes_the_earlier_one_in_order() {
     let upload = world.storage.upload(&world.alice, high.as_bytes(), None);
     assert_eq!(upload.await, hash(&high));
     world.beside(&low, &high, world.save(list, &high)).await;
+}
+
+#[tokio::test]
+async fn a_copied_folder_takes_its_contents_in_order() {
+    let world = Contents::new().await;
+    let [low, high, _] = texts("Shoes");
+    let folder = world.folder("Trip").await;
+    world.create(folder, "1.md", &high).await;
+    world.create(folder, "2.md", &low).await;
+
+    world.beside(&low, &high, world.copy(folder)).await;
+}
+
+/// A large folder is copied by a job, which holds the contents of one batch at a time.
+#[tokio::test]
+async fn the_job_that_copies_a_folder_takes_the_contents_of_a_batch_in_order() {
+    let world = Contents::new().await;
+    let [low, high, _] = texts("Shoes");
+    let folder = world.folder("Trip").await;
+    world.create(folder, "1.md", &high).await;
+    world.create(folder, "2.md", &low).await;
+    world
+        .execute(
+            "INSERT INTO m_files.nodes SELECT (jsonb_populate_record(n, jsonb_build_object( \
+               'id', gen_random_uuid(), 'parent_id', n.id, 'name', 'Day ' || g, \
+               'name_key', 'day ' || g))).* \
+             FROM m_files.nodes n, generate_series(1, 500) g WHERE n.name = 'Trip'",
+        )
+        .await;
+    world
+        .execute(
+            "INSERT INTO core.authz_tuples SELECT (jsonb_populate_record(t, jsonb_build_object( \
+               'id', gen_random_uuid(), 'object_id', day.id, 'subject_id', day.parent_id))).* \
+             FROM core.authz_tuples t \
+             JOIN m_files.nodes trip ON trip.id = t.object_id AND trip.name = 'Trip' \
+             JOIN m_files.nodes day ON day.parent_id = trip.id AND day.name LIKE 'Day %'",
+        )
+        .await;
+    world.copy(folder).await;
+    let queued = world.jobs.of_kind("files.copy-tree");
+    let payload: CopyPayload = serde_json::from_str(&queued[0].payload).unwrap();
+    let scope = TxScope::for_job(world.household, "files.copy-tree");
+
+    let step = copy::step(&world.ctx, &scope, &payload);
+    let done = world.beside(&low, &high, step).await;
+
+    assert!(!done.unwrap(), "some folders are left for the next batch");
+}
+
+#[tokio::test]
+async fn a_file_moved_over_a_note_takes_all_contents_in_order() {
+    let world = Contents::new().await;
+    let [low, high, _] = texts("Shoes");
+    world.create(world.root, "List.md", &high).await;
+    let new = world.create(world.root, "new.txt", &low).await;
+    world.save(new, "Boots").await;
+
+    let moved = world.over(b"MOVE", "new.txt", "List.md");
+    world.beside(&low, &high, moved).await;
+}
+
+#[tokio::test]
+async fn a_note_copied_over_a_note_takes_all_contents_in_order() {
+    let world = Contents::new().await;
+    let [low, high, _] = texts("Shoes");
+    world.create(world.root, "List.md", &low).await;
+    world.create(world.root, "New.md", &high).await;
+
+    let copied = world.over(b"COPY", "New.md", "List.md");
+    world.beside(&low, &high, copied).await;
+}
+
+/// The earlier save of a file stays behind when the file moves to a shared space.
+#[tokio::test]
+async fn a_move_to_another_space_takes_permissions_before_contents() {
+    let world = Contents::new().await;
+    let list = world.create(world.root, "List.txt", "Shoes").await;
+    world.save(list, "Boots").await;
+    let body = json!({"name": "Family", "audience": "members", "role": "editor"});
+    let family = world.send(Method::POST, "spaces", body).await;
+    let mut other = begin(world.db.db(), world.household).await;
+    sqlx::query("SELECT FROM core.authz_revisions FOR UPDATE")
+        .execute(other.conn())
+        .await
+        .unwrap();
+
+    let path = format!("nodes/{list}");
+    let moved = world.send(Method::PATCH, &path, json!({"parent": family["root"]}));
+    let other = async {
+        until(&mut other, WAITS_FOR_ME).await;
+        assert_eq!(lock_content(&mut other, "Shoes").await.unwrap(), 1);
+        other.commit().await.unwrap();
+    };
+    both(moved, other).await;
+}
+
+#[tokio::test]
+async fn the_earlier_saves_of_a_member_who_left_go_in_order() {
+    let world = Contents::new().await;
+    let [low, high, _] = texts("Shoes");
+    let first = world.create(world.root, "First.txt", &high).await;
+    world.save(first, "Boots").await;
+    let second = world.create(world.root, "Second.txt", &low).await;
+    world.save(second, "Socks").await;
+    let mut tx = world.db.db().instance_tx().await.unwrap();
+    sqlx::query("DELETE FROM core.memberships WHERE account_id = $1")
+        .bind(world.alice.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let before = world.kept().await;
+
+    let scope = TxScope::for_job(world.household, "files.trash-retention");
+    let expired = purge::expire(&world.ctx, &scope);
+    world.beside(&low, &high, expired).await.unwrap();
+
+    let after = world.kept().await;
+    assert_eq!(after, (before.0, before.1, before.2 - 2));
 }
 
 #[tokio::test]

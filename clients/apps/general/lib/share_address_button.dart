@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'texts/hub_texts.dart';
+
 /// One system share sheet per page, even when several rows offer addresses.
 mixin AddressSharing<T extends StatefulWidget> on State<T> {
   bool _sharing = false;
@@ -16,7 +18,7 @@ mixin AddressSharing<T extends StatefulWidget> on State<T> {
   }) => Builder(
     key: key ?? ValueKey(address),
     builder: (button) => IconButton(
-      tooltip: 'Share ${appName ?? 'server'} address',
+      tooltip: HubTexts.ofScreen(button).shareAddress(appName),
       onPressed: enabled && !_sharing ? () => _share(button, address) : null,
       icon: const Icon(Icons.share),
     ),
@@ -27,10 +29,12 @@ mixin AddressSharing<T extends StatefulWidget> on State<T> {
 
   /// Inline feedback for the affected address, cleared on the next attempt.
   Widget? shareError(String address) => _failedAddress == address
-      ? Semantics(
-          liveRegion: true,
-          child: StubeMessageBlock.error(
-            message: "Couldn't open the share sheet. Try again.",
+      ? Builder(
+          builder: (context) => Semantics(
+            liveRegion: true,
+            child: StubeMessageBlock.error(
+              message: HubTexts.ofScreen(context).shareNotOpened,
+            ),
           ),
         )
       : null;

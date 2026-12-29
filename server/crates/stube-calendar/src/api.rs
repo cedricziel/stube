@@ -335,7 +335,8 @@ pub(super) fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
 "type":"object","properties":{"id":id,"ical":{"type":"string"},"calendar":{"type":"string","description":"The ID of the calendar for a new event"},"if_match":{"type":"string"}},"required":["id","ical"],"additionalProperties":false}))
  .output_schema(json!(CalendarRevision::schema()))
 .output_trust(OutputTrust::Trusted)
- .annotations(ToolAnnotations::new(false,true,true,false)).transactional_replay()
+ .annotations(ToolAnnotations::new(false,true,true,false))
+ .may_always_confirm(crate::reminders::ALWAYS_ASKS).transactional_replay()
 .rest_counterpart("PUT",PATH).build()?;
     let list = ToolSpec::builder(
         "list_events",

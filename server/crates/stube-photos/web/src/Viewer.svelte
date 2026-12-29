@@ -9,7 +9,7 @@
   import { tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError, type ApiAccess } from "@stube/sdk";
-  import { Button, Dialog, Icon, IconButton, Spinner } from "@stube/ui";
+  import { Button, Dialog, focusedElement, Icon, IconButton, Spinner } from "@stube/ui";
   import AddToAlbum from "./AddToAlbum.svelte";
   import { clientOf } from "./client.ts";
   import { detailRows, fetchAsset, type AssetDetails } from "./asset.ts";
@@ -244,7 +244,7 @@
    * dialog, `←` and `→` navigate and the next Tab reaches the player.
    */
   function leavePlayer(): void {
-    const active = document.activeElement;
+    const active = focusedElement();
     if (active instanceof HTMLVideoElement) active.closest("dialog")?.focus();
   }
 
@@ -285,7 +285,7 @@
     if (first || !changed) return;
     void tick().then(() => {
       if (!open || adding) return;
-      const active = document.activeElement;
+      const active = focusedElement();
       const stranded =
         !active ||
         active === document.body ||
@@ -695,10 +695,12 @@
 
   function onkeydown(event: KeyboardEvent): void {
     if (!open || adding || event.altKey || event.ctrlKey || event.metaKey) return;
+    // What the window hears of a key in an app says it is on the app, not on the control.
+    const [on] = event.composedPath();
     // The player's own controls take the arrow keys, to seek.
-    if (event.target instanceof Element && event.target.closest("video")) return;
+    if (on instanceof Element && on.closest("video")) return;
     // The zoomed photo's scroller pans with the arrow keys and the page keys, natively.
-    if (event.target instanceof Element && event.target.closest(".canvas.actual")) {
+    if (on instanceof Element && on.closest(".canvas.actual")) {
       if (PANNING.has(event.key)) return;
     }
     if (event.key === "ArrowLeft") move(-1);

@@ -253,7 +253,11 @@ void main() {
 
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Bea on $_secondServer'));
+    await tester.tap(
+      find.byKey(
+        const ValueKey<String>('photos-account:Bea on $_secondServer'),
+      ),
+    );
     await settle(
       tester,
       done: () =>

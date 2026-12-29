@@ -3,6 +3,7 @@
   import { Button, Dialog, TextField, unanswered } from "@stube/ui";
   import { untrack } from "svelte";
   import {
+    type AvailableMount,
     type FileNode,
     type Space,
     attachMount,
@@ -11,12 +12,12 @@
     toProblem,
   } from "./api.ts";
   import FolderPicker from "./FolderPicker.svelte";
-  import { nameOf } from "./mounts.ts";
+  import { offerName } from "./mounts.ts";
   import { canReceive } from "./moves.ts";
 
   let {
     ctx,
-    configId,
+    offer,
     spaces,
     labelOf,
     showHidden,
@@ -25,7 +26,7 @@
   }: {
     ctx: ModuleContext;
     /** The server's name for the folder. */
-    configId: string;
+    offer: AvailableMount;
     spaces: readonly Space[];
     labelOf: (node: FileNode) => string;
     showHidden: boolean;
@@ -35,7 +36,7 @@
 
   const id = $props.id();
   let open = $state(true);
-  let name = $state(untrack(() => nameOf(configId)));
+  let name = $state(untrack(() => offerName(offer)));
   /** The folders from a space's root down to the one shown; null shows the spaces. */
   let path = $state.raw<readonly FileNode[] | null>(null);
   let listingFailed = $state(false);
@@ -86,7 +87,7 @@
       nameError = "Enter a name.";
       return;
     }
-    const request = { config_id: configId, parent: destination.id, name: wanted };
+    const request = { config_id: offer.config_id, parent: destination.id, name: wanted };
     const body = JSON.stringify(request);
     if (sent?.body !== body) sent = { body, key: newKey() };
     busy = true;
@@ -110,7 +111,7 @@
 
 <Dialog
   bind:open
-  title="Attach {nameOf(configId)}"
+  title="Attach {offerName(offer)}"
   description="Files shows the folder and never changes anything on the disk."
   {onclose}
 >

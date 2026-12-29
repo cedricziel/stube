@@ -1,7 +1,7 @@
 // MCP host interface (mcp-host design D3). A module contributes its tools, resources and
 // prompts through the generic contributions import; the host calls back into the
 // `mcp-handler` export this document declares.
-package stube:core@1.40.0;
+package stube:core@1.41.0;
 
 interface mcp-types {
   record tool-annotations {
@@ -14,6 +14,7 @@ interface mcp-types {
   enum output-trust { trusted, user-controlled }
   record tool-spec {
     always-confirm: bool,
+    may-always-confirm: option<string>,
     transactional-replay: bool,
     action: string,
     title: string,
@@ -26,6 +27,7 @@ interface mcp-types {
     output-trust: output-trust,
     rest-counterpart: option<tuple<string, string>>,
   }
+  enum call-confirmation { as-tool, always }
   record resource-spec { type-name: string, mime-type: string, listable: bool }
   record prompt-argument { name: string, description: string, required: bool }
   record prompt-spec {
@@ -56,7 +58,7 @@ interface call-context {
 // Exported by the guest; contributions are added through the generic contributions import.
 interface mcp-handler {
   use call-context.{call-ctx};
-  use mcp-types.{resource-contents, prompt-message};
+  use mcp-types.{call-confirmation, resource-contents, prompt-message};
   use types.{problem};
 
   call-tool: func(ctx: borrow<call-ctx>, action: string, arguments: string)
@@ -64,6 +66,9 @@ interface mcp-handler {
   // What the question before a destructive call shows as the changed object.
   call-target: func(ctx: borrow<call-ctx>, action: string, arguments: string)
     -> option<string>;
+  // Whether this call always asks; read only for tools with `may-always-confirm`.
+  call-confirmation: func(ctx: borrow<call-ctx>, action: string, arguments: string)
+    -> call-confirmation;
   read-resource: func(ctx: borrow<call-ctx>, global-id: string)
     -> result<resource-contents, problem>;
   get-prompt: func(ctx: borrow<call-ctx>, action: string, arguments: list<tuple<string, string>>)

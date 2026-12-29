@@ -83,6 +83,8 @@ pub(crate) async fn leave_space(
     .fetch_one(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
+    // The move changes permissions, and those are locked before contents.
+    lock_permissions(ctx, tx, principal).await?;
     if note {
         adopt(ctx, tx, principal, id).await
     } else {
@@ -177,6 +179,39 @@ pub(crate) async fn lock_for_purge(
     .await
     .map_err(|error| Problem::internal(&error))?;
     lock(ctx, tx, held, None).await
+}
+
+/// Locks, once and in one order, the permissions and contents that [`follow_rename`] changes
+/// when `incoming` replaces `replaced`.
+pub(crate) async fn lock_for_handover(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    replaced: Uuid,
+    incoming: Uuid,
+) -> Result<(), Problem> {
+    lock_permissions(ctx, tx, principal).await?;
+    let held = sqlx::query_scalar(
+        "SELECT blob_hash FROM m_files.nodes WHERE id IN ($1, $2) AND blob_hash IS NOT NULL \
+         UNION SELECT blob_hash FROM m_files.previous_versions WHERE file_id IN ($1, $2) \
+         UNION SELECT blob_hash FROM m_files.note_versions WHERE file_id = $2 AND size = 0",
+    )
+    .bind(replaced)
+    .bind(incoming)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    lock(ctx, tx, held, None).await
+}
+
+/// Holds the household's permissions through the commit: even an empty change locks them.
+async fn lock_permissions(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+) -> Result<(), Problem> {
+    ctx.authz()?.write(tx, principal, &[], &[]).await?;
+    Ok(())
 }
 
 async fn lock(
@@ -363,9 +398,8 @@ pub(crate) async fn follow_rename(
     };
     let note = ObjectRef::new("files/file", replaced);
     let authz = ctx.authz()?;
-    // Even an empty batch holds the household's authorization lock through
-    // commit, so no grant lands between this comparison and the handover.
-    authz.write(tx, principal, &[], &[]).await?;
+    // With the permissions held, no grant lands between this comparison and the handover.
+    lock_for_handover(ctx, tx, principal, replaced, incoming).await?;
     let editors = authz.list_subjects(tx, &note, "edit").await?;
     let arriving = authz
         .list_subjects(tx, &ObjectRef::new("files/file", incoming), "edit")
@@ -467,6 +501,14 @@ pub(crate) async fn expire(ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Probl
             .fetch_all(tx.conn())
             .await
             .map_err(|error| Problem::internal(&error))?;
+            let held = sqlx::query_scalar(
+                "SELECT blob_hash FROM m_files.previous_versions WHERE file_id = ANY($1)",
+            )
+            .bind(&ids)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+            lock(ctx, &mut tx, held, None).await?;
             for &id in &ids {
                 discard(ctx, &mut tx, id).await?;
             }

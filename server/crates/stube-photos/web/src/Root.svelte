@@ -4,7 +4,7 @@
   import { SvelteMap, SvelteSet, SvelteURLSearchParams } from "svelte/reactivity";
   import type { ModuleContext, Route } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, EmptyState, Icon, itemMenu, Menu, ProblemView, RadioGroup, Spinner, type Point } from "@stube/ui";
+  import { Button, EmptyState, focusedElement, Icon, itemMenu, Menu, ProblemView, RadioGroup, Spinner, type Point } from "@stube/ui";
   import Download from "./Download.svelte";
   import FootLine from "./FootLine.svelte";
   import { offersDownload } from "./save-original.ts";
@@ -186,7 +186,7 @@
   let albumNews = $state(0);
   function selectSection(section: "timeline" | "albums"): void {
     // The tabs of the other title line take over, and the chosen one keeps the focus.
-    if (document.activeElement?.closest("nav[aria-label='Photos sections']")) {
+    if (focusedElement()?.closest("nav[aria-label='Photos sections']")) {
       void tick().then(() => {
         focusSection(section);
       });
@@ -513,7 +513,7 @@
     const started = generation;
     // A newer write takes the run: what an older one still has to do after its answer is not done.
     const run = ++bulkRun;
-    const origin = document.activeElement;
+    const origin = focusedElement();
     const current = () => !ctx.signal.aborted && started === generation && run === bulkRun;
     // Tiles that leave the view are replaced under the member by the nearest one that stays.
     const leaving = leavesView(view, { flag, value });
@@ -555,7 +555,7 @@
     await revalidate();
     if (!leaving) return;
     const still = (): boolean => {
-      const focus = document.activeElement;
+      const focus = focusedElement();
       return (
         current() &&
         intent - own === baseline &&
@@ -1174,7 +1174,7 @@
   $effect.pre(() => {
     const now = compact;
     refocusScrubber = untrack(
-      () => now !== placedCompact && scrubberInput !== undefined && document.activeElement === scrubberInput,
+      () => now !== placedCompact && scrubberInput !== undefined && focusedElement() === scrubberInput,
     );
   });
   $effect(() => {
@@ -1193,7 +1193,7 @@
     const now = compact;
     refocusSection = untrack(() => {
       if (now === navCompact) return null;
-      const focused = document.activeElement;
+      const focused = focusedElement();
       return focused instanceof HTMLElement && focused.closest("nav[aria-label='Photos sections']")
         ? (focused.dataset["section"] ?? null)
         : null;

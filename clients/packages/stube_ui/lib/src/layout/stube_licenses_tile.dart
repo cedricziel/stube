@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../texts/stube_language.dart';
+import '../texts/stube_texts.dart';
 import 'stube_settings_tiles.dart';
 
 /// The settings row that opens the licences of what [appName] is built with.
@@ -11,10 +13,22 @@ class StubeLicensesTile extends StatelessWidget {
   final String appName;
 
   @override
-  Widget build(BuildContext context) => StubeValueTile(
-    title: 'Licences',
-    value: 'Open source software and fonts',
-    icon: 'info',
-    onTap: () => showLicensePage(context: context, applicationName: appName),
-  );
+  Widget build(BuildContext context) {
+    final says = StubeTexts.ofScreen(context);
+    final translated =
+        StubeTranslated.languageOf(context) != StubeLanguage.english;
+    return StubeValueTile(
+      title: says.licenses,
+      value: says.licensesMeaning,
+      icon: 'info',
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) {
+            final page = LicensePage(applicationName: appName);
+            return translated ? StubeTranslated(child: page) : page;
+          },
+        ),
+      ),
+    );
+  }
 }

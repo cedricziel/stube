@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use stube_mcp::pipeline::Dispatch;
-use stube_sdk::mcp::ToolCallCtx;
+use stube_sdk::mcp::{CallConfirmation, ToolCallCtx};
 use stube_sdk::{BoxFuture, CoreProblem, Module, Problem};
 
 /// The modules a tool call may reach, by id.
@@ -72,6 +72,19 @@ impl Dispatch for McpDispatch {
         match self.modules.get(owner) {
             Some(module) => module.call_target(ctx, action, args),
             None => Box::pin(async { None }),
+        }
+    }
+
+    fn confirmation<'a>(
+        &'a self,
+        owner: &'a str,
+        action: &'a str,
+        ctx: &'a dyn ToolCallCtx,
+        args: &'a Value,
+    ) -> BoxFuture<'a, CallConfirmation> {
+        match self.modules.get(owner) {
+            Some(module) => module.call_confirmation(ctx, action, args),
+            None => Box::pin(async { CallConfirmation::Always }),
         }
     }
 

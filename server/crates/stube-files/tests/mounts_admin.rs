@@ -11,13 +11,12 @@ use std::sync::Arc;
 
 use common::{
     MemoryInstanceSettings, app_with_tokens, call, call_with, context_with_instance_settings,
-    household, member, migrated,
+    household, instance_admin, member, migrated,
 };
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use stube_db::testing::TestDb;
-use stube_sdk::principal::{Jti, PrincipalKind};
-use stube_sdk::{AccountId, HouseholdId, ModuleCtx, Principal};
+use stube_sdk::{HouseholdId, ModuleCtx, Principal};
 use tempfile::TempDir;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -252,17 +251,6 @@ impl stube_sdk::jobs::JobControl for Complete {
     ) -> stube_sdk::BoxFuture<'a, Result<(), stube_sdk::jobs::JobError>> {
         Box::pin(async { Ok(()) })
     }
-}
-
-/// An instance administrator: `instance:admin`, an account and no household.
-fn instance_admin() -> Principal {
-    Principal::mint(
-        PrincipalKind::User,
-        Jti::new("admin"),
-        ["instance:admin"].into_iter().collect(),
-    )
-    .with_account_id(AccountId::new())
-    .with_auth_time(OffsetDateTime::now_utc())
 }
 
 fn problem_type(body: &Value) -> &str {

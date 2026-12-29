@@ -67,7 +67,7 @@ void main() {
     ),
   );
 
-  final entryInPicker = find.widgetWithText(TextButton, 'Imports');
+  final entryInPicker = find.widgetWithText(ListTile, 'Shared photos');
   final entryInDetails = find.text('Shared photos');
 
   Future<void> openPicker(WidgetTester tester) async {
@@ -96,7 +96,7 @@ void main() {
       expect(opened, hasLength(1));
       expect(identical(opened.single, active), isTrue);
 
-      await openPicker(tester);
+      // Settings stays open behind what the row opened.
       offered.value = false;
       await tester.pump();
       expect(entryInPicker, findsNothing);

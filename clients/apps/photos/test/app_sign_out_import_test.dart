@@ -612,7 +612,7 @@ void main() {
         await arrange(tester);
         await seed(tester, alex, household: _household);
         await start(tester);
-        final entry = find.widgetWithText(TextButton, 'Imports');
+        final entry = find.widgetWithText(ListTile, 'Shared photos');
         // The holder reads the file after the frame: wait for the entry.
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 300)),

@@ -70,6 +70,19 @@ class _Sessions extends AccountSessions {
 }
 
 void main() {
+  /// Leaves a page, and Settings too when the page was opened from there.
+  Future<void> backToLibrary(WidgetTester tester) async {
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    if (find
+        .byKey(const ValueKey<String>('photos-settings'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+  }
+
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
   late Phone phone;
@@ -144,12 +157,19 @@ void main() {
     await realFor(tester, const Duration(milliseconds: 150));
   }
 
+  /// Opens Settings, unless a page opened from it was just left and it is still there.
   Future<void> openMenu(WidgetTester tester) async {
+    if (find
+        .byKey(const ValueKey<String>('photos-settings'))
+        .evaluate()
+        .isNotEmpty) {
+      return;
+    }
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
   }
 
-  final importsEntry = find.widgetWithText(TextButton, 'Imports');
+  final importsEntry = find.widgetWithText(ListTile, 'Shared photos');
 
   setUp(() {
     opens = [];
@@ -266,8 +286,7 @@ void main() {
       expect(opens.single.$1.path, queueOf(alex).path);
       expect(opens.single.$2, scopeOf(alex));
 
-      await tester.pageBack();
-      await tester.pumpAndSettle();
+      await backToLibrary(tester);
       expect(find.byType(ImportQueueScreen), findsNothing);
       expect(find.text('Library for Alex'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -292,7 +311,11 @@ void main() {
 
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Bea on $_secondServer'));
+    await tester.tap(
+      find.byKey(
+        const ValueKey<String>('photos-account:Bea on $_secondServer'),
+      ),
+    );
     await settle(
       tester,
       done: () => find.text('Library for Bea').evaluate().isNotEmpty,
@@ -410,6 +433,8 @@ void main() {
     await resume(tester);
 
     expect(find.byType(ImportQueueScreen), findsNothing);
+    // The screen was opened from Settings, which is still there.
+    await backToLibrary(tester);
     expect(find.text('Library for Alex'), findsOneWidget);
     expect(await tester.runAsync(() => closed(queues.first)), isTrue);
   });
@@ -470,10 +495,13 @@ void main() {
     );
     await start(tester);
     await openImportsScreen(tester);
-    await tester.pageBack();
-    await tester.pumpAndSettle();
+    await backToLibrary(tester);
     await openMenu(tester);
-    await tester.tap(find.text('Bea on $_secondServer'));
+    await tester.tap(
+      find.byKey(
+        const ValueKey<String>('photos-account:Bea on $_secondServer'),
+      ),
+    );
     await settle(
       tester,
       done: () => find.text('Library for Bea').evaluate().isNotEmpty,
@@ -612,8 +640,7 @@ void main() {
 
     await openImportsScreen(tester);
     await resume(tester);
-    await tester.pageBack();
-    await tester.pumpAndSettle();
+    await backToLibrary(tester);
     await openMenu(tester);
     await resume(tester);
 

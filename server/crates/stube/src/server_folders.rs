@@ -284,6 +284,33 @@ mod tests {
         assert!(!overlap(&own, &top.join("media/films")));
     }
 
+    /// A bound folder has the same content under a second name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_bound_to_a_second_place_overlaps() {
+        use stube_testkit::own_mounts::{bind, in_own_mounts};
+
+        if !in_own_mounts("server_folders::tests::a_folder_bound_to_a_second_place_overlaps") {
+            return;
+        }
+        let (_dir, top) = disk();
+        for folder in ["media/films/bound", "media/music", "media/books"] {
+            std::fs::create_dir(top.join(folder)).unwrap();
+        }
+        let own = own(&[top.join("data")]);
+        assert!(!overlap(&own, &top.join("media")));
+
+        bind(&top.join("data"), &top.join("media/films/bound"));
+        bind(&top.join("data/blobs"), &top.join("media/music"));
+
+        assert!(overlap(&own, &top.join("media/films/bound")));
+        assert!(overlap(&own, &top.join("media/films/bound/blobs")));
+        assert!(overlap(&own, &top.join("media/films")));
+        assert!(overlap(&own, &top.join("media/music")));
+        assert!(overlap(&own, &top.join("media")));
+        assert!(!overlap(&own, &top.join("media/books")));
+    }
+
     #[test]
     fn a_name_that_only_starts_the_same_is_no_overlap() {
         let (_dir, top) = disk();

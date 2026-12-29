@@ -80,6 +80,7 @@ test("starts on the chosen day without a repeat", async () => {
       repeat: null,
       location: null,
       notes: "Bring water\nand the folder",
+      reminders: [],
     },
   ]);
 });

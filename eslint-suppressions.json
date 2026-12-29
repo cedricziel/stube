@@ -1,9 +1,4 @@
 {
-  "server/crates/stube-calendar/web/src/EventForm.svelte": {
-    "stube/generated-client": {
-      "count": 3
-    }
-  },
   "server/crates/stube-calendar/web/src/api.ts": {
     "stube/generated-client": {
       "count": 2
@@ -11,12 +6,7 @@
   },
   "server/crates/stube-files/web/src/api.ts": {
     "stube/generated-client": {
-      "count": 37
-    }
-  },
-  "server/crates/stube-files/web/src/notes/api.ts": {
-    "stube/generated-client": {
-      "count": 3
+      "count": 7
     }
   }
 }

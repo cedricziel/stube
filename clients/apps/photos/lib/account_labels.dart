@@ -16,7 +16,15 @@ String accountLabelKey(String value) => unorm.nfc(value);
 typedef AccountLabelInput = ({String? name, String? email, String origin});
 
 /// A label and whether its visible text still collides with another account.
-typedef AccountLabel = ({String label, bool ambiguous});
+typedef AccountLabel = ({
+  String label,
+  bool ambiguous,
+
+  /// The saved name, empty without one, and the email when the label shows it: what the label
+  /// is made of, for words that do not use it whole.
+  String name,
+  String? email,
+});
 
 /// Builds privacy-safe labels shared by recovery and signed-in account choices.
 ///
@@ -102,6 +110,11 @@ List<AccountLabel> buildAccountLabels(
   }
   return [
     for (var i = 0; i < entries.length; i++)
-      (label: labels[i], ambiguous: ambiguous[i] || counts[keys[i]]! > 1),
+      (
+        label: labels[i],
+        ambiguous: ambiguous[i] || counts[keys[i]]! > 1,
+        name: accountLabelValue(accounts[i].name),
+        email: showEmails[i] ? entries[i].email : null,
+      ),
   ];
 }

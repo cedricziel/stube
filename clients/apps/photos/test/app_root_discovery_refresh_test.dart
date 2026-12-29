@@ -320,7 +320,9 @@ void main() {
 
         await tester.tap(find.byTooltip('Account'));
         await settleFrames(tester);
-        await tester.tap(find.text('Bea on $_second'));
+        await tester.tap(
+          find.byKey(const ValueKey<String>('photos-account:Bea on $_second')),
+        );
         await settle(tester, done: () => shows('Bea'));
         await elapse(tester);
 
@@ -430,7 +432,7 @@ void main() {
 
       await tester.tap(find.byTooltip('Account'));
       await settleFrames(tester);
-      await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+      await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
       await settleFrames(tester);
       await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
       await settleOrFail(

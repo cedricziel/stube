@@ -105,6 +105,11 @@ and SHALL say when other people are reminded too.
 - **AND** without a reminder, or in a calendar that only the caller has, the event is added without a question
 - **AND** an unknown calendar and one that the caller may not see get the same answer, so it does not tell whether the calendar exists
 
+#### Scenario: The calendar is shared while the question waits
+
+- **WHEN** the person agrees to a change, a text or a move that sets a reminder, and others got the calendar after the question was asked
+- **THEN** that yes does not count, nothing is stored, and the next question says that the reminder rings for them too
+
 ### Requirement: Reminders of a repeating event
 
 The reminders of a series SHALL be for every day of it, and one day SHALL be able to have its
@@ -133,7 +138,7 @@ own.
 #### Scenario: An app changes the kind of event
 
 - **WHEN** a request through REST or MCP makes the same change and gives that reminder no other time, or does not name it at all
-- **THEN** the answer is 400 `urn:stube:problem:validation` at `reminders`, it names the reminder, and the event stays
+- **THEN** the answer is 400 `urn:stube:problem:validation` at that reminder, as `/reminders/N` in the list of the request or, without one, in the list of the event, and the event stays
 - **AND** a request whose list leaves the reminder out removes it and is stored
 
 #### Scenario: A phone changes the kind of event

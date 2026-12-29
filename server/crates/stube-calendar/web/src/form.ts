@@ -1,3 +1,11 @@
+import type { Schemas } from "./client.ts";
+import {
+  inWords as reminderWords,
+  linesOf,
+  wantedOf,
+  wrongLines,
+  type DraftReminder,
+} from "./reminders.ts";
 import { addDays, clockMinutes, dateFormat, today } from "./month.ts";
 
 /** How the form ends. */
@@ -11,30 +19,20 @@ export type Result =
   | "denied";
 
 /** An event as `POST` takes it and every answer shows it. */
-export interface Fields {
-  calendar: string;
-  title: string;
-  start: Moment;
-  end: Moment;
-  repeat: Repeat | null;
-  location: string | null;
-  notes: string | null;
-}
-export interface Moment {
-  date?: string;
-  date_time?: string;
-  time_zone?: string;
-}
-export const weekdays = ["mo", "tu", "we", "th", "fr", "sa", "su"] as const;
-export type Weekday = (typeof weekdays)[number];
-export type Frequency = "daily" | "weekly" | "monthly" | "yearly" | "custom";
-export interface Repeat {
-  frequency: Frequency;
-  interval: number;
-  weekdays?: Weekday[];
-  until?: string;
-  count?: number;
-}
+export type Fields = Schemas["CalendarEventFields"];
+export type Moment = Schemas["CalendarMoment"];
+export type Repeat = Schemas["CalendarRepeat"];
+export type Frequency = Schemas["CalendarFrequency"];
+export type Weekday = Schemas["CalendarWeekday"];
+export const weekdays = [
+  "mo",
+  "tu",
+  "we",
+  "th",
+  "fr",
+  "sa",
+  "su",
+] as const satisfies Weekday[];
 
 /** What the form holds: text as it is typed, and an all-day end as its last day. */
 export interface Draft {
@@ -55,6 +53,8 @@ export interface Draft {
   ends: "never" | "until" | "count";
   until: string;
   count: string;
+  /** At least one line to choose in. */
+  reminders: DraftReminder[];
   location: string;
   notes: string;
 }
@@ -90,6 +90,7 @@ export function emptyDraft(day: string, zone: string, start = "09:00"): Draft {
     ends: "never",
     until: "",
     count: "10",
+    reminders: linesOf(),
     location: "",
     notes: "",
   };
@@ -98,7 +99,7 @@ export function emptyDraft(day: string, zone: string, start = "09:00"): Draft {
 /** An event that is there already, as the form shows it. */
 export function draftOf(event: Fields, zone: string): Draft {
   const { start, end, repeat } = event;
-  const allDay = start.date !== undefined;
+  const allDay = !!start.date;
   // Seconds only when there are any.
   const clock = (moment: Moment, other: string) =>
     moment.date_time?.slice(11).replace(/:00$/, "") ?? other;
@@ -116,14 +117,15 @@ export function draftOf(event: Fields, zone: string): Draft {
       ? ([day, addDays(end.date, -1)].sort()[1] ?? day)
       : (end.date_time ?? "").slice(0, 10),
     endTime: clock(end, "10:00"),
-    zone: allDay ? zone : start.time_zone,
-    endZone: allDay ? zone : end.time_zone,
+    zone: allDay ? zone : (start.time_zone ?? undefined),
+    endZone: allDay ? zone : (end.time_zone ?? undefined),
     repeat: repeat?.frequency ?? "never",
     interval: String(repeat?.interval ?? 1),
     weekdays: repeat?.weekdays ?? [],
     ends: repeat?.until ? "until" : repeat?.count ? "count" : "never",
     until: repeat?.until ?? "",
     count: String(repeat?.count ?? 10),
+    reminders: linesOf(event.reminders),
     location: event.location ?? "",
     notes: event.notes ?? "",
   };
@@ -183,7 +185,10 @@ export type Problems = Partial<
     "title" | "start" | "end" | "repeat" | "interval" | "until" | "count",
     string
   >
->;
+> & {
+  /** By line. */
+  reminders?: (string | undefined)[];
+};
 
 const whole = (text: string, most: number) =>
   /^\d{1,5}$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= most;
@@ -235,6 +240,12 @@ export function check(draft: Draft, before?: Draft): Problems {
     if (draft.ends === "count" && !whole(draft.count, 9999))
       found.count = "Enter 1 to 9,999.";
   }
+  const lines = wrongLines(
+    draft.reminders,
+    draft.allDay,
+    before?.allDay ?? draft.allDay,
+  );
+  if (lines.some(Boolean)) found.reminders = lines;
   return found;
 }
 
@@ -257,6 +268,7 @@ export function fieldsOf(draft: Draft): Omit<Fields, "calendar"> {
       draft.endZone,
     ),
     repeat: repeatOf(draft),
+    reminders: wantedOf(draft.reminders),
     location: draft.location.trim() || null,
     notes: draft.notes.trim() || null,
   };
@@ -327,7 +339,7 @@ export function inWords(
       ...(count ? [`${String(count)} times`] : []),
     ].join(", ");
   };
-  const { title, start, end, location, notes } = changes;
+  const { title, start, end, reminders, location, notes } = changes;
   const words: [string, string][] = [];
   if (title !== undefined) words.push(["Title", title]);
   if (start) words.push(["Starts", moment(after.startDay, after.startTime)]);
@@ -341,6 +353,14 @@ export function inWords(
       [...new Set([after.zone, after.endZone])].map(zoneName).join(", "),
     ]);
   if ("repeat" in changes) words.push(["Repeats", repeat(changes.repeat)]);
+  if (reminders) {
+    const lines = after.reminders.flatMap(({ minutes }) =>
+      minutes === undefined
+        ? []
+        : [reminderWords(minutes, after.allDay, locale)],
+    );
+    words.push(["Reminders", lines.join(", ") || "None"]);
+  }
   if (location !== undefined) words.push(["Place", location ?? "None"]);
   if (notes !== undefined) words.push(["Notes", notes ?? "None"]);
   return words;
