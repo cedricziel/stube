@@ -5,6 +5,9 @@
   import type { ManifestModule } from "../boot/types.ts";
   import { errorMessage } from "../context/http.ts";
   import { LoadError, type ModuleLoader, unmountWithin } from "./loader.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let {
     module,
@@ -127,15 +130,17 @@
       icon="error"
       tone="danger"
       title={failure.retryable
-        ? (words?.failed ?? "This app stopped working")
-        : "This app can't run in this version of Stube"}
+        ? (words?.failed ?? t.opening.stopped)
+        : t.opening.unfit}
       description={words && failure.retryable ? words.advice : failure.message}
     >
       {#snippet actions()}
         {#if failure?.retryable}
-          <Button variant="primary" onclick={retry}>Try again</Button>
+          <Button variant="primary" onclick={retry}>{t.common.tryAgain}</Button>
         {/if}
-        {#if !words}<Button onclick={onclose}>Close window</Button>{/if}
+        {#if !words}<Button onclick={onclose}>
+            {t.common.closeWindow}
+          </Button>{/if}
       {/snippet}
     </EmptyState>
   </div>

@@ -462,7 +462,7 @@ final class BackupRunStart {
             savedPolicy: () => savedBackupPolicy(durable, scope),
             since: () => setup!.since,
             albums: () => setup!.albums,
-            sharedAlbums: () => setup!.sharedAlbums,
+            sharedAlbums: () => setup!.coveredShared,
             savedChoiceHolds: (albums) async {
               try {
                 final saved = await readBackupSetup(durable, scope);

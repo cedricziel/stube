@@ -331,8 +331,8 @@ Photos SHALL extract capture time and offset, GPS, dimensions, orientation, dura
 
 #### Scenario: Large HEIC photos that failed to decode are tried again
 
-- **WHEN** a HEIC or HEIF photo failed with `decode-failed`, and the server starts with a release that decodes large ones within the memory limit
-- **THEN** its thumbnail and preview are made again once, without the person doing anything and after the household's new uploads; a photo that is broken fails again the same way and is not tried a third time
+- **WHEN** a HEIC or HEIF photo, also one stored as `application/octet-stream` whose name ends in `.heic` or `.heif` in any case, failed with `decode-failed`, and the server starts with a release that decodes large ones within the memory limit
+- **THEN** its thumbnail and preview are made again once, without the person doing anything and after the household's new uploads; a photo that is broken fails again the same way and then rests
 - **AND** a photo in another format, one that failed for another reason, a video, a trashed photo and another version of the file are left alone, and delivering the same file again queues nothing more
 
 #### Scenario: Video metadata

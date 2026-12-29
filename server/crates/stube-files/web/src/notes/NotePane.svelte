@@ -17,6 +17,7 @@
   import { goToHeading } from "../note-heading.ts";
   import { readNote as parse } from "../note-read.ts";
   import { type Base, readNote, saveCopy } from "../note-save.ts";
+  import { Ticks, exact } from "../note-tick.ts";
   import { type NotePart, holdsPicture } from "../note-parts.ts";
   import NoteView from "../NoteView.svelte";
   import { type Entry, listNotes } from "./api.ts";
@@ -103,6 +104,8 @@
   // A textarea hands back LF only; a note written with CRLF keeps it.
   let crlf = $state(false);
   let parts = $state.raw<readonly NotePart[] | null>();
+  /** The checkboxes of the text shown. */
+  let ticks = $state.raw<Ticks>();
   let editing = $state(false);
   let saving = $state(false);
   let failure = $state("");
@@ -169,7 +172,9 @@
   onMount(() => {
     void open();
     const hidden = (): void => {
-      if (document.hidden) void keep();
+      if (!document.hidden) return;
+      void ticks?.flush();
+      void keep();
     };
     // A phone may end a page it hid, and nothing runs after that.
     document.addEventListener("visibilitychange", hidden);
@@ -184,12 +189,15 @@
   });
   onDestroy(() => {
     gone = true;
+    void ticks?.flush();
     void keep();
   });
 
   // Somebody else's change shows by itself, unless there is text of one's own to keep.
   let seen: string | undefined;
   $effect(() => {
+    // A tick is saved over the version that was read, and finds such a change itself.
+    if (ticks?.waiting) return;
     const now = entry?.modified_at;
     if (seen !== undefined && seen !== now && !changed && !saving) void load();
     seen = now;
@@ -230,14 +238,8 @@
       }
       if (phase === "ready" && found.etag !== null && found.etag === base?.etag)
         return;
-      let read: string;
-      try {
-        // A byte order mark stays in the text, so a save keeps it.
-        read = new TextDecoder("utf-8", {
-          fatal: true,
-          ignoreBOM: true,
-        }).decode(found.bytes);
-      } catch {
+      const read = exact(found.bytes);
+      if (read === undefined) {
         phase = "binary";
         return;
       }
@@ -256,8 +258,24 @@
   }
 
   async function format(source: string): Promise<void> {
-    const next = await parse(source.replace(/^\uFEFF/, ""), ctx.signal);
-    if (source === typed) parts = next;
+    const next = await parse(source, ctx.signal);
+    if (source !== typed) return;
+    parts = next;
+    ticks = undefined;
+    if (!entry || !next || base?.text !== source) return;
+    ticks = new Ticks(ctx.api, title, { ...base, text: source }, next, {
+      show: (now, other) => {
+        base = now;
+        text = now.text;
+        crlf = now.text.includes("\r\n");
+        if (other !== undefined) parts = other;
+        if (!gone) onsaved();
+      },
+      say: (words) => {
+        ctx.toast(words, { kind: "error" });
+      },
+    });
+    desk.follow(id, ticks);
   }
 
   /** Puts what was typed into the file. True when nothing is left to save. */
@@ -339,6 +357,12 @@
   }
 
   async function edit(): Promise<void> {
+    if (ticks?.waiting) {
+      saving = true;
+      await ticks.flush();
+      saving = false;
+      if (gone) return;
+    }
     editing = true;
     await tick();
     area?.focus(fresh ? text.length : 0);
@@ -528,6 +552,7 @@
         }}
         {ontag}
         picture={pictureAt}
+        ticks={canEdit && !lost ? ticks : undefined}
       />
     {:else if text.trim()}
       <pre>{text}</pre>

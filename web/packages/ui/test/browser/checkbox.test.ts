@@ -52,17 +52,43 @@ describe("Checkbox with a colour", () => {
     },
   );
 
+  const touch = (enabled: boolean) =>
+    session().send("Emulation.setTouchEmulationEnabled", {
+      enabled,
+      ...(enabled ? { maxTouchPoints: 1 } : {}),
+    });
+
   it("is large enough for a finger", async () => {
-    const touch = (enabled: boolean) =>
-      session().send("Emulation.setTouchEmulationEnabled", {
-        enabled,
-        ...(enabled ? { maxTouchPoints: 1 } : {}),
-      });
     await touch(true);
     try {
       render(Checkbox, { label: "Club", swatch: "red" });
       const label = screen.getByText("Club").getBoundingClientRect();
       expect(label.height).toBeGreaterThanOrEqual(44);
+    } finally {
+      await touch(false);
+    }
+  });
+
+  it("keeps its colour and its place without words", async () => {
+    await touch(true);
+    try {
+      const { container } = render(Checkbox, {
+        label: "Club",
+        swatch: "red",
+        hideLabel: true,
+        checked: true,
+      });
+      const box = screen.getByRole("checkbox", { name: "Club" });
+      box.style.setProperty("outline-color", "var(--swatch-red)");
+      const { backgroundColor, outlineColor } = getComputedStyle(box);
+      expect(backgroundColor).toBe(outlineColor);
+      // The line of words that the coloured box lines up with is not there.
+      const row = container.querySelector(".row");
+      const at = box.getBoundingClientRect();
+      expect(at.top).toBe(row?.getBoundingClientRect().top);
+      expect(
+        document.elementFromPoint(at.right + 11, at.top + at.height / 2),
+      ).toBe(box);
     } finally {
       await touch(false);
     }

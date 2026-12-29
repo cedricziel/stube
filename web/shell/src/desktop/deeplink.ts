@@ -3,6 +3,7 @@
  * `/?open=<global id>` opens the object. Afterwards the URL follows the focused window with
  * `replaceState`, so a reload neither repeats `?open=` nor loses the window.
  */
+import { texts } from "../texts/index.ts";
 import type { ObjectAccess, Unsubscribe } from "@stube/sdk";
 import {
   closedLayer,
@@ -38,7 +39,7 @@ export async function openDeepLink(
     } catch (error) {
       // A malformed id or a failing resolve looks the same to the person.
       console.error(error);
-      toasts.show("This item was not found.", { kind: "error" });
+      toasts.show(texts().opening.noItem, { kind: "error" });
     }
     return;
   }
@@ -52,9 +53,9 @@ export async function openDeepLink(
   const moduleId = route.split(/[/?]/)[1] ?? "";
   const module = env.modules.find((m) => m.id === moduleId);
   if (!module) {
-    toasts.show("This app is not available in this household.");
+    toasts.show(texts().opening.notHere);
   } else if (!module.bundle) {
-    toasts.show(`${nameOf(module)} cannot be opened in the browser.`);
+    toasts.show(texts().opening.notInBrowser(nameOf(module)));
   } else {
     // A module the session may not read opens anyway; its first request asks for access.
     // `/files/` is the app's root, `/files`, as the windows store it.

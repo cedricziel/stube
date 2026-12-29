@@ -24,7 +24,6 @@
     onmenu,
     formats,
     showHidden = false,
-    sortInMenu = false,
     attach,
     emptyHint = "Files you add here appear in this list.",
     sharing,
@@ -60,8 +59,6 @@
     formats: Formats;
     /** Whether hidden entries count in what a folder holds. */
     showHidden?: boolean;
-    /** A narrow list has a menu to sort by, so its header shows the active sort alone. */
-    sortInMenu?: boolean;
     /** Runs for each row's element, e.g. to make it draggable; a returned function cleans up. */
     attach?: ((el: HTMLElement, item: FileNode) => unknown) | undefined;
     /** Below "This folder is empty". */
@@ -251,7 +248,7 @@
 >
   {#if view === "list"}
     {#if items.length > 0}
-      <div class="header" class:in-menu={sortInMenu} role="presentation">
+      <div class="header" role="presentation">
         {#each COLUMNS as [key, name] (key)}
           {#if key === "modified" && sharing}
             <span class="column shared">Shared</span>
@@ -558,8 +555,8 @@
       display: flex;
     }
 
-    /* Where More sorts, the header only names the active sort. */
-    .header.in-menu .column:not([aria-pressed="true"]) {
+    /* With one column left, the header only names the active sort. */
+    .header .column:not([aria-pressed="true"]) {
       display: none;
     }
 

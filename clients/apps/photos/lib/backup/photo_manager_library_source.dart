@@ -70,8 +70,12 @@ final class PhotoManagerLibrarySource
     try {
       final counts = <String>[
         if (albums.isNotEmpty)
-          for (final album in [...await this.albums(), ...await sharedAlbums()])
+          for (final album in await this.albums())
             if (albums.contains(album.id)) '${album.id}:${album.count}',
+        if (albums.isNotEmpty)
+          for (final album in await sharedAlbums())
+            if (namesSharedAlbum(albums, album.id))
+              '${album.id}:${album.count}',
       ]..sort();
       return [granted.name, await platform.newestChange(), ...counts].join('|');
     } on Object {

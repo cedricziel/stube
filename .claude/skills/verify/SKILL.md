@@ -507,6 +507,14 @@ for method in PATCH DELETE; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X "$method" -H 'If-Match: "verify"' "http://127.0.0.1:$port/api/contacts/v1/cards/nobody.vcf" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
+# Notebooks, the links and tags in notes, and a rename need a signed-in member.
+note=0190aa00-0000-7000-8000-000000000001
+for call in 'GET notebooks' 'POST notebooks' "DELETE notebooks/$note" "GET notebooks/$note/notes" \
+  "GET notebooks/$note/tags" "GET files/$note/note-links" "POST files/$note/note-rename"; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X "${call% *}" -H 'content-type: application/json' \
+    "http://127.0.0.1:$port/api/files/v1/${call#* }" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
 # So does saving an address book as a file.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/contacts/v1/books/0190aa00-0000-7000-8000-000000000001/export" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
@@ -589,6 +597,16 @@ This test creates an invitation as the owner, joins with a passkey on a phone-si
 cargo build -p stube
 STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
   pnpm exec vitest run --project module-host-page-e2e guide-pictures-live
+```
+
+## Verify notes on every surface
+
+This test makes a notebook with the API, writes into it with an assistant, and works on it on the desktop and in the page Hub loads. It renames a note and checks that all four see the same. A second member then sees only the notebook shared with them, also in search and in the notes that link to a note, and nothing after the access ends. The folder leaves Notes unchanged. CI skips it, like the ones above.
+
+```bash
+make web && cargo build -p stube
+STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 python3 scripts/live-server.py target/debug/stube -- \
+  pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/notes-live.test.ts
 ```
 
 ## Keep this current

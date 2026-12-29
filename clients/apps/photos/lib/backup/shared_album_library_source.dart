@@ -14,7 +14,8 @@ final class SharedAlbumsSource implements LibraryListingSource {
   final LibrarySource _library;
   final SharedAlbumSource _shared;
 
-  /// The ticked albums' ids. One that is gone from the phone contributes nothing.
+  /// The ticked albums' ids, or [everySharedAlbum]. One that is gone from the phone contributes
+  /// nothing.
   final Set<String> albumIds;
 
   /// Told when an album cannot be listed; the listing then goes on without it. Without this the
@@ -41,7 +42,16 @@ final class SharedAlbumsSource implements LibraryListingSource {
     final found = <String, LibraryListing>{};
     final albums = <String, Set<String>>{};
     // One album at a time, so one that fails does not hide the others.
-    for (final albumId in albumIds) {
+    final Set<String> ids;
+    try {
+      ids = await sharedAlbumIds(_shared, albumIds);
+    } on LibraryPlatformFailed {
+      final unlisted = onUnlisted;
+      if (unlisted == null) rethrow;
+      unlisted();
+      return;
+    }
+    for (final albumId in ids) {
       try {
         await for (final listed in _shared.sharedListing({albumId})) {
           if (own.contains(listed.localId)) continue;
@@ -66,7 +76,9 @@ final class SharedAlbumsSource implements LibraryListingSource {
   Stream<LibraryAsset> assets() async* {
     yield* _library.assets();
     if (!await _readable()) return;
-    await for (final listed in _shared.sharedListing(albumIds)) {
+    await for (final listed in _shared.sharedListing(
+      await sharedAlbumIds(_shared, albumIds),
+    )) {
       final asset = await _shared.namedAsset(listed);
       if (asset != null) yield asset;
     }

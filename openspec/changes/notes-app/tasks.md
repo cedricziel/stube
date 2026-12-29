@@ -83,5 +83,5 @@ Requires: notes-app group 4
 
 ## 10. Proof
 
-- [ ] 10.1 Move an existing folder of linked notes in, make it a notebook, follow links, share one of two notebooks and take the folder out unchanged; prove with `server/crates/stube/tests/files_notebooks.rs` `a_notebook_comes_in_and_goes_out_unchanged` and a cross-client run recorded in #2477.
+- [x] 10.1 Move an existing folder of linked notes in, make it a notebook, follow links, share one of two notebooks and take the folder out unchanged; prove with `server/crates/stube/tests/files_notebooks.rs` `a_notebook_comes_in_and_goes_out_unchanged` and a cross-client run recorded in #2477.
 - [ ] 10.2 Run the focused local checks and the `verify` skill; every required CI check passes.

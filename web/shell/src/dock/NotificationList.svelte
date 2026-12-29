@@ -7,6 +7,9 @@
     NotificationClient,
     Page,
   } from "../context/notifications.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let {
     inbox,
@@ -58,7 +61,7 @@
     unsaved = null;
     try {
       categories = await client.choose(category, on);
-      said = "Saved";
+      said = t.notifications.saved;
     } catch {
       unsaved = category;
       said = "";
@@ -69,7 +72,7 @@
     said = "";
     if (!(await ondismiss(id))) return;
     await tick();
-    said = "Dismissed";
+    said = t.notifications.dismissed;
     // The pressed button is gone: focus goes to the one that took its place.
     const buttons =
       list?.querySelectorAll<HTMLButtonElement>(".dismiss button");
@@ -119,21 +122,21 @@
 <div class="panel" bind:this={list} tabindex="-1">
   {#if failed}
     <div class="problem" role="alert">
-      <span>Notifications could not be loaded.</span>
-      <Button onclick={() => void onretry()}>Try again</Button>
+      <span>{t.notifications.failed}</span>
+      <Button onclick={() => void onretry()}>{t.common.tryAgain}</Button>
     </div>
   {/if}
   {#if refused}
-    <p class="problem" role="alert">That did not work. Try again.</p>
+    <p class="problem" role="alert">{t.notifications.refused}</p>
   {/if}
   {#if unopened}
-    <p class="problem" role="alert">That could not be opened. Try again.</p>
+    <p class="problem" role="alert">{t.notifications.unopened}</p>
   {/if}
   {#if inbox}
     {#if inbox.unread_count}
       <div class="all">
         <Button variant="quiet" onclick={() => void readAll()}>
-          Mark all read
+          {t.notifications.markAllRead}
         </Button>
       </div>
     {/if}
@@ -146,14 +149,16 @@
               class="open"
               onclick={(event) => void open(event, index, notice)}
             >
-              {#if !notice.read_at}<span class="hidden">Unread: </span>{/if}
+              {#if !notice.read_at}<span class="hidden">
+                  {`${t.notifications.unreadMark} `}
+                </span>{/if}
               <span class="title">{notice.title}</span>
               {#if notice.subject}
                 <span class="subject">{notice.subject.title}</span>
               {/if}
               {#if notice.body}<span class="body">{notice.body}</span>{/if}
               <span class="meta">
-                {#if notice.actor}{`${notice.actor.name ?? "From someone who left"} · `}{/if}<time
+                {#if notice.actor}{`${notice.actor.name ?? t.notifications.left} · `}{/if}<time
                   datetime={notice.created_at}
                 >
                   {when.format(new Date(notice.created_at))}
@@ -162,7 +167,7 @@
             </button>
             <span class="dismiss">
               <IconButton
-                label="Dismiss: {name(notice)}"
+                label={t.notifications.dismiss(name(notice))}
                 icon="close"
                 size="sm"
                 onclick={() => void dismiss(index, notice.id)}
@@ -173,29 +178,31 @@
       </ul>
       {#if stalled}
         <p class="problem" role="alert">
-          Older notifications could not be loaded.
+          {t.notifications.olderFailed}
         </p>
       {/if}
       {#if inbox.next_cursor}
         <Button variant="quiet" onclick={() => void onmore()}>
-          {stalled ? "Try again" : "Show more"}
+          {stalled ? t.common.tryAgain : t.notifications.more}
         </Button>
       {/if}
     {:else}
-      <p class="empty">Nothing new.</p>
+      <p class="empty">{t.notifications.none}</p>
     {/if}
   {:else if !failed}
-    <Spinner label="Loading notifications" />
+    <Spinner label={t.notifications.loading} />
   {/if}
   {#if categories.length}
     <details>
-      <summary>What to notify me about</summary>
+      <summary>{t.notifications.choose}</summary>
       <div class="switches">
         {#each categories as category (category.id)}
           <!-- The server's answer moves the switch, so a refused change leaves it. -->
           <Switch
             label={category.title}
-            error={unsaved === category.id ? "Not saved" : undefined}
+            error={unsaved === category.id
+              ? t.notifications.notSaved
+              : undefined}
             bind:checked={
               () => category.channels.in_app,
               (on: boolean) => void choose(category.id, on)
@@ -206,7 +213,7 @@
     </details>
   {/if}
   {#if unloaded}
-    <p class="empty">Notification settings could not be loaded.</p>
+    <p class="empty">{t.notifications.settingsFailed}</p>
   {/if}
   <span class="hidden" role="status">{said}</span>
 </div>

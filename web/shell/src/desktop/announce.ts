@@ -2,17 +2,8 @@
  * What the desktop's polite live region says after a window change (design D14): a window
  * opened, closed, focused, minimised, snapped or restored.
  */
+import { texts } from "../texts/index.ts";
 import * as wm from "../wm/index.ts";
-
-const ZONES: Record<wm.SnapZone, string> = {
-  left: "snapped to the left half",
-  right: "snapped to the right half",
-  "top-left": "snapped to the top left quarter",
-  "top-right": "snapped to the top right quarter",
-  "bottom-left": "snapped to the bottom left quarter",
-  "bottom-right": "snapped to the bottom right quarter",
-  maximised: "maximised",
-};
 
 /**
  * The announcement for the change from `before` to `after`, or null when nothing worth saying
@@ -23,22 +14,24 @@ export function announcement(
   after: wm.Desktop,
   title: (id: string) => string,
 ): string | null {
+  const { said } = texts();
   const was = new Map(before.windows.map((w) => [w.id, w]));
   const is = new Map(after.windows.map((w) => [w.id, w]));
   for (const w of after.windows)
-    if (!was.has(w.id)) return `${title(w.id)} window opened`;
+    if (!was.has(w.id)) return said.opened(title(w.id));
   for (const w of before.windows)
-    if (!is.has(w.id)) return `${title(w.id)} window closed`;
+    if (!is.has(w.id)) return said.closed(title(w.id));
   for (const w of after.windows) {
     const old = was.get(w.id);
     if (!old) continue;
-    if (w.minimised && !old.minimised) return `${title(w.id)} minimised`;
-    if (!w.minimised && old.minimised) return `${title(w.id)} restored`;
+    if (w.minimised && !old.minimised) return said.minimised(title(w.id));
+    if (!w.minimised && old.minimised) return said.restored(title(w.id));
     if (w.snapped?.zone !== old.snapped?.zone)
-      return `${title(w.id)} ${w.snapped ? ZONES[w.snapped.zone] : "restored"}`;
+      return w.snapped
+        ? said.snapped(title(w.id), w.snapped.zone)
+        : said.restored(title(w.id));
   }
   const top = wm.focused(after)?.id;
-  if (top && top !== wm.focused(before)?.id)
-    return `${title(top)} window focused`;
+  if (top && top !== wm.focused(before)?.id) return said.focused(title(top));
   return null;
 }

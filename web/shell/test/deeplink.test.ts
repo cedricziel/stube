@@ -5,7 +5,7 @@ import { Toasts } from "../src/context/toasts.ts";
 import { Windows } from "../src/context/windows.ts";
 import { openDeepLink, syncLocation } from "../src/desktop/deeplink.ts";
 import type { ManifestModule } from "../src/boot/types.ts";
-import { SYSTEM_MODULES } from "../src/system.ts";
+import { systemModules } from "../src/system.ts";
 import { manifestFixture } from "./fixtures.ts";
 
 const FOLDER = "stube:files:folder:0190aa00-0000-7000-8000-000000000001";
@@ -107,7 +107,7 @@ describe("deep links", () => {
   it("system_app_link_opens_the_app_at_its_route", async () => {
     const { windows, go } = setup({}, [
       ...manifestFixture.modules,
-      ...SYSTEM_MODULES,
+      ...systemModules(),
     ]);
     await go("/app/system/settings/sessions");
     expect(windows.focusedEntry()?.route).toBe("/system:settings/sessions");
@@ -120,7 +120,7 @@ describe("deep links", () => {
   it("settings_and_admin_answer_to_their_short_addresses", async () => {
     const { windows, go } = setup({}, [
       ...manifestFixture.modules,
-      ...SYSTEM_MODULES,
+      ...systemModules(),
     ]);
     await go("/app/settings");
     expect(windows.focusedEntry()?.route).toBe("/system:settings");

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { SvelteSet } from "svelte/reactivity";
-  import { Icon } from "@stube/ui";
+  import { Checkbox, Icon } from "@stube/ui";
   import type { NoteLink } from "./note-marks.ts";
+  import { itemWords } from "./note-parts.ts";
+  import type { Ticks } from "./note-tick.ts";
   import type { NotePart } from "./note-tree.ts";
 
   /**
@@ -15,6 +17,7 @@
     known,
     ontag,
     picture,
+    ticks,
   }: {
     tree: readonly NotePart[];
     /** Opens what a link between notes names; without it, such a link is only its words. */
@@ -25,6 +28,8 @@
     ontag?: ((tag: string) => void) | undefined;
     /** Where a picture is that the reader may see: by its name, or by its address from the note. */
     picture?: ((what: { readonly name: string } | { readonly path: string }) => string | undefined) | undefined;
+    /** Set for a person who may tick the checkboxes; without it they only show what is done. */
+    ticks?: Pick<Ticks, "of" | "set"> | undefined;
   } = $props();
 
   const broken = new SvelteSet<string>();
@@ -108,7 +113,20 @@
       <ol start={part.start}>{@render show(part.parts)}</ol>
     {:else if part.is === "li"}
       <li class:task={part.done !== null}>
-        {#if part.done !== null}
+        {#if part.done !== null && part.at !== undefined && ticks}
+          {@const { at, done } = part}
+          <span class="tick">
+            <Checkbox
+              hideLabel
+              label={itemWords(part.parts)}
+              checked={ticks.of(at, done)}
+              onchange={(now: boolean) => {
+                ticks.set(at, now);
+              }}
+            />
+          </span>
+          <div class="ticked">{@render show(part.parts)}</div>
+        {:else if part.done !== null}
           <span class="box" class:done={part.done} role="img" aria-label={part.done ? "Done" : "Not done"}>
             {#if part.done}<Icon name="check" size="sm" />{/if}
           </span>
@@ -198,6 +216,18 @@
   }
   .done {
     color: var(--accent);
+  }
+  .tick {
+    display: flex;
+    flex: none;
+    margin-block-start: calc((1lh - var(--space-5)) / 2);
+  }
+  @media (pointer: coarse) {
+    /* Each box keeps the height of a finger to itself. */
+    .ticked > :global(p:first-child) {
+      min-block-size: var(--touch-target);
+      margin-block-end: 0;
+    }
   }
   a {
     color: var(--accent);

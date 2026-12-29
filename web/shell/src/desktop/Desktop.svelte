@@ -5,12 +5,15 @@
   import WindowFrame from "./WindowFrame.svelte";
   import { announcement } from "./announce.ts";
   import { focusDock, focusWindow } from "../keys/regions.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let {
     windows,
     content,
     empty,
-    label = "Desktop",
+    label = t.desktop.unnamed,
     compact = false,
   }: {
     windows: Windows;
@@ -61,7 +64,11 @@
     const after = desktop;
     const current = windows.entries().map((e) => [e.id, e.title] as const);
     const known = new Map([...titles, ...current]);
-    const said = announcement(before, after, (id) => known.get(id) ?? "App");
+    const said = announcement(
+      before,
+      after,
+      (id) => known.get(id) ?? t.desktop.app,
+    );
     // A trailing no-break space on every other message changes the text, so a repeated
     // announcement is spoken again.
     if (said) message = said + (message.endsWith("\u00a0") ? "" : "\u00a0");

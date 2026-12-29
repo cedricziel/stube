@@ -132,7 +132,7 @@ describe("The selection bar", () => {
     // Only the number is drawn; the words are spoken.
     expect(document.querySelector(".count [aria-hidden]")?.textContent).toBe("2");
     const download = screen.getByRole("button", { name: "Download" });
-    expect(download.title).toBe("Download");
+    expect(download.getAttribute("aria-label")).toBe("Download");
     expect(download.textContent.trim()).toBe("");
   });
 
