@@ -253,7 +253,8 @@
     flex: 1 1 8rem;
   }
 
-  .drill .content :global(.card ~ .card) {
+  /* Not the tiles inside a card, which their grid spaces. */
+  .drill .content :global(.card ~ .card:not(.card .card)) {
     margin-block-start: var(--space-4);
   }
 
