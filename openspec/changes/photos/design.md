@@ -447,7 +447,7 @@ Blob references per asset: derivatives (D6) and the Stube sidecar (D5), owner = 
 
 - `ObjectResolver`s: `photos/asset` → title = description first line or file name, subtitle = `taken_local` date and place (place omitted for link principals); the caller's hidden assets are omitted (D8), icon `photo`/`video`, mime = media type, deep link `/photos/asset/{id}` (module-qualified route, F6); `photos/album` → title, subtitle "N items", icon `album`. The `photos/person` resolver is photo-intelligence's.
 - `ClientSurface`: nav `{name: "Photos", icon: "photos"}`; routes `/photos`, `/photos/asset/{id}`, `/photos/albums`, `/photos/album/{id}`, `/photos/people`, `/photos/person/{id}`, `/photos/map`, `/photos/favourites`, `/photos/archive`, `/photos/hidden`, `/photos/search`, `/photos/file/{id}`; `open_with` `image/*` and `video/*` → `/photos/file/{id}`; `share_targets` `image/*`, `video/*` → `/photos/add-to-album`.
-- `SettingsSchema`: household `{face_recognition: boolean = false, semantic_search: boolean = true}`; account `{default_view: "timeline" | "albums" = "timeline"}`.
+- `SettingsSchema`: household `{face_recognition: boolean = false}`, and `semantic_search: boolean = true` with task 14.3; unknown keys are refused; account `{default_view: "timeline" | "albums" = "timeline"}`.
 - Config `[modules.photos]`: `header_bytes` (4 MiB), `max_library_set` (200 000), `hidden_reauth` ("10m"), `[derivatives] extra_formats` ([]), `decode_timeout` ("120s"), `decode_memory` ("1GiB"), `allow_weak_sandbox` (false), `max_pixels` (200 000 000), `live_photos_pairing` (true, SA-10; `false` lets every pair go, SA-7), `vips_path`/`ffmpeg_path`/`ffprobe_path` (PATH lookup), `[map] tile_url`, `attribution`. Validated in `validate_config` (tools executable, sizes in range); a missing tool fails startup naming the key. Until the decode jobs land (group 7), `validate_config` refuses only a tool path that is set and unusable, and a tool that is neither set nor on `PATH` warns from `start`; group 7 turns that warning into the startup failure.
 
 ### D20. Lifecycle: membership, module purge, household deletion
@@ -623,3 +623,9 @@ Someone with an upload link may add files but not edit the folder. A name was en
 ### SA-10: Live Photos pair by default (D3, task 6.2c)
 
 `live_photos_pairing` defaults to `true`, where "Before activation" kept it `false` until its list was done. The list is done, the sweep pairs a library from before (SA-6) and the setting lets every pair go again (SA-7). A server with no value for the setting starts pairing: its hourly `photos.pair-sweep` pairs the existing library, and a still and its clip are one item in the timeline, counts and albums (a clip is no longer counted as a video of its own). A configuration that says `false` stays off. Two things stay open and are not part of this decision: Photos has no delete of its own for a photo yet, and when it gets one, deleting a still must take its paired clip along, or the clip would show as a video of its own; and the legacy MP4 etag backfill under "Before activation" runs where it is needed, an etag-less video is simply no candidate.
+
+### SA-11: Settings and hook start with what faces need (D13, D18, group 14)
+
+- **`semantic_search` waits for #2667** (task 14.3). Until something embeds photos, a setting that says it is on would be untrue. Unknown keys are refused, so nobody can store it early.
+
+`face_recognition` can be stored before anything looks for faces. No screen shows it until photo-intelligence 19.1 acts on it. Rollback: an older binary ignores the stored value.

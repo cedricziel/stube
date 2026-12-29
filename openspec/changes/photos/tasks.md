@@ -127,7 +127,8 @@ Requires: search-and-activity group 2 ("Activity contracts and WIT"), authorizat
 Requires: core-foundation group 20 ("Settings (`stube-sdk`, `stube-db`, `stube`)").
 
 - [ ] 14.1 Define `PhotoIntelligence`, `IntelligenceInfo`, `Wants`, `DocExtras`, `PhotosStore` (D13), append the implementation's migrations after 0002, merge its contributions, call `preview_ready` from `photos.derive` and `asset_deleted` on deletion, and add the fake implementation to `stube-testkit` (moved from 1.3); prove with `intelligence::tests::preview_ready_called_with_wants`, `not_called_without_impl`, `impl_migrations_follow_photos`, `store_preview_returns_jpeg`, `resubmit_documents_bumps_revision`, `sidecars_changed_enqueues_sidecar_job`.
-- [ ] 14.2 Add the household settings `face_recognition` and `semantic_search` to the `SettingsSchema`; prove with `settings::tests::faces_default_off`, `member_cannot_enable_faces_is_403_problem`, `retried_settings_patch_replays`.
+- [x] 14.2 Add the household setting `face_recognition` to the `SettingsSchema`; prove with `settings::tests::faces_default_off`, `only_the_known_switch_is_accepted`, and in `stube/tests/settings_api.rs` `member_cannot_enable_faces_is_403_problem`, `retried_settings_patch_replays`.
+- [ ] 14.3 For photo descriptions (#2667, not needed for faces): add `info`, `document_extras`, `Wants::embedding`, `PhotosStore::resubmit_documents` and the household setting `semantic_search` (default true); prove with `settings::tests::semantic_search_default_on`, `intelligence::tests::resubmit_documents_bumps_revision`.
 
 ## 15. Person filter
 
