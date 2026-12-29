@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use stube_sdk::{
-    CoreProblem, ModuleCtx, Principal, Problem, RouteSpec,
+    CoreProblem, GlobalId, ModuleCtx, Principal, Problem, RouteSpec,
     authz::ObjectRef,
     collections::Collections,
     db::sqlx,
@@ -74,7 +74,7 @@ impl Place {
         (self.kind != CalendarKind::Shared).then_some(self.id)
     }
 
-    fn object(self) -> ObjectRef {
+    pub(crate) fn object(self) -> ObjectRef {
         match self.kind {
             CalendarKind::Added => ADDED.object(self.id),
             _ => ObjectRef::new("calendar/calendar", self.id),
@@ -82,11 +82,19 @@ impl Place {
     }
 
     pub(crate) fn global(self) -> String {
-        let kind = match self.kind {
+        format!("stube:calendar:{}:{}", self.type_name(), self.id)
+    }
+
+    pub(crate) fn global_id(self) -> Result<GlobalId, Problem> {
+        GlobalId::from_parts("calendar", self.type_name(), self.id)
+            .map_err(|error| Problem::internal(&error))
+    }
+
+    fn type_name(self) -> &'static str {
+        match self.kind {
             CalendarKind::Added => ADDED.name,
             _ => "calendar",
-        };
-        format!("stube:calendar:{kind}:{}", self.id)
+        }
     }
 }
 

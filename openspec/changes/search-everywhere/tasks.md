@@ -39,10 +39,10 @@ About 200 lines. Scope `ui`. Requires: search-everywhere group 3 ("Find a contac
 
 About 490 lines. Scope `server`. Requires: search-everywhere group 3 ("Find a contact"). A member finds an event from the launcher or through an assistant, and sees its day and calendar.
 
-- [ ] 5.1 The migration, the source and the summaries of `calendar/event`; prove with a new `server/crates/stube/tests/calendar_search.rs`: `an_event_is_found_by_title_place_and_note`, `a_repeating_event_shows_its_next_day`, `existing_events_are_found_after_the_upgrade`, `an_import_is_found`, `a_change_from_a_phone_is_found` and `rest_and_mcp_find_the_same_events`. Record the time to index 20,000 events.
-- [ ] 5.2 Nobody else learns of a private event; prove with the cases of 3.2 for events, and with `an_event_moved_to_private_is_gone_at_once`, `when_the_owner_leaves_nobody_finds_it_and_a_return_brings_it_back` and `after_thirty_days_or_with_the_account_nothing_is_left_in_the_search_tables`.
+- [x] 5.1 The migration, the source and the summaries of `calendar/event`; prove with a new `server/crates/stube/tests/calendar_search.rs`: `an_event_is_found_by_title_place_and_note`, `a_repeating_event_shows_its_next_day`, `existing_events_are_found_after_the_upgrade`, `an_import_is_found`, `a_change_from_a_phone_is_found` and `rest_and_mcp_find_the_same_events`. Record the time to index 20,000 events: 33 seconds after an import and 28 seconds in an index run, with a debug build on a shared machine.
+- [x] 5.2 Nobody else learns of a private event; prove with the cases of 3.2 for events, and with `an_event_moved_to_private_is_gone_at_once`, `when_the_owner_leaves_nobody_finds_it_and_a_return_brings_it_back` and `after_thirty_days_or_with_the_account_nothing_is_left_in_the_search_tables`.
 - [ ] 5.3 Saving in a calendar of a type that search does not know still works; prove with `an_event_in_an_unknown_calendar_type_is_saved_and_not_found`. If `several-calendars` has landed, add `calendar/added` as an audience; prove with `an_ended_share_ends_the_match_at_once`, `a_deleted_calendar_is_not_found` and `a_restored_calendar_is_found_by_its_owner_only`. Otherwise add these three to its group that shares calendars.
-- [ ] 5.4 Amend `member-calendars` decisions 2 to 5 and its requirement "Only the owner reads a private calendar". Say in the calendar guide who finds what.
+- [x] 5.4 Amend `member-calendars` decisions 2 to 5 and its requirement "Only the owner reads a private calendar". Say in the calendar guide who finds what.
 
 ## 6. Open an event on the web and in Hub
 

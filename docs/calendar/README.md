@@ -129,6 +129,23 @@ CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/c
 
 <!-- /contributors -->
 
+### Find an event
+
+Search in the web **Launcher** (**Ctrl+K** or **Command+K**) finds events by title, place and
+notes. The line under the title says the next day, or the last one for an event that is over,
+and the calendar: **Tue 5 Jan, 14:00 · Private**. The time is by the clocks of the event's own
+time zone. Look for the event on that day in **Calendar**.
+
+- Everyone in your household except guests finds the events in **Household**.
+- Only you find the ones in **Private**. Household owners and admins do not find them, and nothing tells them that an event was left out.
+- An assistant or app that you allow to read your calendar finds what you find.
+- Nobody finds the events of a calendar that you added yet. Look for them in **Calendar**.
+- The server keeps a copy of the words for search. Whoever runs the server can reach the
+  stored data, also the copy that search uses.
+
+Events from before this version, and those of an imported file, are found after a run in the
+background.
+
 ### Add a calendar
 
 Add a calendar for events that belong together, such as those of a club. Choose **New

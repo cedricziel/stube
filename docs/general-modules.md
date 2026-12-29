@@ -51,8 +51,7 @@ The launcher on the web (**Ctrl+K** or **Command+K**) and **Search household** i
 | Music | Name of a track, album or artist; also the genre and year |
 | Tasks and chores | Title of a list, a task or a chore |
 | Contacts | Name, nickname, company, job title, phone number, email or postal address, and note. See [Find a contact](household-contacts.md) |
-
-Calendar events are not found yet. Look for them in **Calendar**.
+| Events | Title, place and notes, see [Find an event](calendar/README.md#find-an-event). Hub does not list them yet and says that some results can't be opened |
 
 You find only what you can open yourself.
 

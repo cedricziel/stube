@@ -85,6 +85,8 @@ A contact is named by its book and a file name, and search needs a UUID. `m_cont
 
 The migrations change the schema only. Going back means restoring the backup made before the upgrade with the previous image, as for every migration.
 
+An import can bring 20,000 events at once, and telling search about each takes longer than a person waits. So their transaction marks the events (`events.unsearched`) and enqueues one job, which tells search about them in steps and takes the marks away. A save of a single event tells search in its own transaction.
+
 The sources start with version 2, so the core indexes what households already have. The documents of Files, Photos, Music and Tasks do not change, and none of their versions is raised.
 
 ### D5. What a result says
@@ -97,9 +99,11 @@ The sources start with version 2, so the core indexes what households already ha
 
 The words of an event are its title, place and note. The words of a contact are name, nickname, company, numbers, mail and postal addresses, and note. A number is also found by all of its digits or the first ones, however it is written. Contacts itself also finds digits from the middle. A photo in a card is not indexed. Text is cut at the limit that applies to every document.
 
+The day of an event is by the clocks of its own time zone, because the server does not know the reader's. A time in UTC says so. The year is there when it is not this one. An event without a title is called "Untitled", as in the month.
+
 The snippet is the matching sentence, as for files. A result of a private calendar or book says **Private** in words, so that a person who shares a screen can tell.
 
-Only the summary of a result reads the calendar's rules for repeating events. It uses the reader and its limits that the month view uses. When the limit is reached, the line shows the first day.
+Only the summary of a result reads the calendar's rules for repeating events. It uses the reader and its limits that the month view uses. When the limit is reached, the line shows the first day. One page of results shares the time that a month view has. When it is over, the line says only the calendar.
 
 ### D6. Opening a result
 
