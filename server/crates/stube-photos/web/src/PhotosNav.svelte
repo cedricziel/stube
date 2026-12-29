@@ -87,6 +87,15 @@
     white-space: nowrap;
     cursor: pointer;
   }
+  .section {
+    position: relative;
+  }
+  /* On the tab's corner, so that a count does not widen the tab and break the title line. */
+  .section :global(.new) {
+    position: absolute;
+    inset-block-start: calc(-1 * var(--space-1));
+    inset-inline-end: calc(-1 * var(--space-1));
+  }
   .section:hover {
     color: var(--ink);
   }

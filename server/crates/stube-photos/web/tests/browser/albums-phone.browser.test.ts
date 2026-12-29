@@ -41,7 +41,7 @@ const json = (body: unknown) =>
   new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag: '"x"' } });
 
 /** Opens this route at this width: `tiles` photos in one month and two pages of albums. */
-async function openAt(width: number, route = "/", tiles = 60) {
+async function openAt(width: number, route = "/", tiles = 60, news = 0) {
   await page.viewport(width, 844);
   const element = document.createElement("div");
   document.body.append(element);
@@ -51,7 +51,15 @@ async function openAt(width: number, route = "/", tiles = 60) {
     const url = new URL(path, location.origin);
     // The switch's number reads the shared list beside every visit; these tests are about the own one.
     // The sidebar's reads, in the largest pages, are not the ones counted here.
-    if (url.searchParams.has("limit")) return Promise.resolve(new Response('{"items":[],"next_cursor":null}'));
+    if (url.searchParams.has("limit")) {
+      const items = news && url.searchParams.get("filter") !== "shared" ? [{ ...album(1), new_count: news }] : [];
+      return Promise.resolve(json({ items, next_cursor: null }));
+    }
+    // Upload shows to a member with a home space.
+    if (url.pathname === "/api/files/v1/spaces")
+      return Promise.resolve(json({ items: [{ id: "s1", kind: "home", root: "stube:files:folder:f1" }] }));
+    if (url.pathname === "/api/v1/me/households")
+      return Promise.resolve(json({ items: [{ id: "h1", current: true }] }));
     if (url.searchParams.get("filter") === "shared") return Promise.resolve(json({ items: [], next_cursor: null }));
     requests.push(url.pathname);
     if (url.pathname === "/api/photos/v1/timeline/buckets")
@@ -162,6 +170,31 @@ describe("Photos tabs at phone width", () => {
         .filter((b) => ["Select", "Upload"].includes(b.textContent.trim()))
         .map((b) => Math.round(b.getBoundingClientRect().top));
       expect(new Set(tops).size).toBeLessThanOrEqual(1);
+    });
+  }
+
+  for (const route of ["/", "/albums"]) {
+    it(`a_count_of_new_albums_keeps_one_title_line_at_390px_on_${route === "/" ? "the_timeline" : "albums"}`, async () => {
+      await openAt(390, route, 60, 120);
+      await waitFor(() => {
+        expect(document.querySelector('nav[aria-label="Photos sections"] .new')).not.toBeNull();
+        expect(route === "/" ? options().length : document.body.textContent.indexOf("Album 2")).toBeGreaterThan(0);
+      });
+      const tabs = navEl().getBoundingClientRect();
+      const wanted = route === "/" ? ["Select", "Upload"] : ["New album"];
+      const beside = () =>
+        controls().filter((b) => wanted.includes(b.textContent.trim()));
+      await waitFor(() => {
+        expect(beside().map((b) => b.textContent.trim())).toEqual(wanted);
+      });
+
+      for (const button of beside()) {
+        const box = button.getBoundingClientRect();
+        const offset = Math.abs((box.top + box.bottom) / 2 - (tabs.top + tabs.bottom) / 2);
+        expect(offset).toBeLessThanOrEqual(2);
+        expect(box.left).toBeGreaterThanOrEqual(tabs.right);
+      }
+      expectWhole(390);
     });
   }
 
