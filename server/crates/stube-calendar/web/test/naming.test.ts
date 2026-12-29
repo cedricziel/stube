@@ -2,7 +2,7 @@ import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
 import { page } from "vitest/browser";
 import { afterEach, expect, test } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
-import { club, Fake, own, place } from "./fake.ts";
+import { action, club, Fake, own, place } from "./fake.ts";
 
 afterEach(async () => {
   cleanup();
@@ -73,7 +73,7 @@ test("adds a calendar that only you see", async () => {
 test("renames it and changes its colour", async () => {
   const { fake, view, press, type, change } = await open();
   fake.calendars.push(place(club, "added", "Club", "red"));
-  await press("Refresh");
+  await action(view, "Refresh");
   await change();
   const red = view.getByRole("radio", { name: "Red" });
   expect((red as HTMLInputElement).checked).toBe(true);
@@ -139,7 +139,7 @@ test("sends a lost request again as it was", async () => {
 test("a calendar that is gone says so, and an ended access shows nothing", async () => {
   const { fake, view, press, change } = await open(404, 403);
   fake.calendars.push(place(club, "added", "Club", "red"));
-  await press("Refresh");
+  await action(view, "Refresh");
   await change();
   await press("Save");
   await view.findByText("“Club” is not there any more.");
