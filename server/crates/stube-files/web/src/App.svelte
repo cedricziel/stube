@@ -932,6 +932,7 @@
       return undefined;
     }
   }
+  let AddPaperwork = $state.raw<(typeof import("./AddPaperwork.svelte"))["default"]>();
   let NextcloudPreview = $state.raw<(typeof import("./NextcloudPreview.svelte"))["default"]>();
   const inspecting = $derived(NextcloudPreview !== undefined);
   let requests = $state(false);
@@ -1496,6 +1497,15 @@
       disabled: !canCreate,
       onselect: () => {
         pick(folderPicker);
+      },
+    },
+    {
+      // It has a folder of its own, so it does not depend on the one shown.
+      id: "paperwork",
+      label: "Add paperwork",
+      icon: "file-text",
+      onselect: async () => {
+        AddPaperwork = await lazily("Add paperwork", import("./AddPaperwork.svelte"));
       },
     },
   ]);
@@ -2103,6 +2113,24 @@
     <Bills {ctx} onclose={() => { bills = false; }} />
   </div>
 {/if}
+{#if AddPaperwork}
+  <div
+    role="presentation"
+    ondragover={(event) => { event.preventDefault(); }}
+    ondrop={(event) => { event.preventDefault(); }}
+  >
+    <AddPaperwork
+      {ctx}
+      {readSpaces}
+      {labelOf}
+      showHidden={settings.show_hidden}
+      {uploadSource}
+      onfolder={refreshFolder}
+      onclose={() => { AddPaperwork = undefined; }}
+    />
+  </div>
+{/if}
+
 <style>
   /* The window's width, not the screen's, decides the layout. */
   .files {

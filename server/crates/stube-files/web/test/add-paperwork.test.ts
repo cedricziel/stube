@@ -1,0 +1,323 @@
+import type { ApiAccess } from "@stube/sdk";
+import { fireEvent, waitFor } from "@testing-library/dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { mount } from "../src/index.ts";
+import { uploads } from "../src/upload.ts";
+import { axeViolations } from "./axe.ts";
+import {
+  FAMILY,
+  HOME,
+  SPACES,
+  SPACES_PATH,
+  filesContext,
+  folder,
+  folderId,
+  node,
+  nodePath,
+  pathPath,
+  problem,
+} from "./fixtures.ts";
+import { jpeg, picture } from "./letter-pictures.ts";
+import { type FakeServer, fakeServer } from "./upload-server.ts";
+
+const TODAY = "2026-12-28";
+const PAPERWORK = node(folderId(7), "Paperwork");
+
+const cleanup: (() => unknown)[] = [];
+beforeEach(() => {
+  let made = 0;
+  URL.createObjectURL = () => `blob:${String(++made)}`;
+  URL.revokeObjectURL = () => undefined;
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${TODAY}T12:00:00Z`) });
+});
+afterEach(async () => {
+  for (const off of cleanup.splice(0)) await off();
+  await uploads.idle();
+  uploads.clear();
+  vi.useRealTimers();
+  localStorage.clear();
+  document.body.replaceChildren();
+});
+
+/** Whether the caller may do `permission` on `object`. */
+type May = (permission: string, object: string) => boolean;
+
+function files(
+  api: Record<string, unknown> = {},
+  { may = () => true, server = fakeServer() }: { may?: May; server?: FakeServer } = {},
+) {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const base = filesContext({
+    route: `/folder/${HOME}`,
+    api: { ...SPACES, ...folder(node(HOME, ""), []), ...folder(node(FAMILY, ""), []), ...api },
+  });
+  const access: ApiAccess = {
+    ...base.api,
+    fetch: async (path, init) => {
+      if (path === "/api/v1/authz/check") {
+        const asked = JSON.parse(init?.body as string) as { permission: string; object: string };
+        return Response.json({ allowed: may(asked.permission, asked.object) });
+      }
+      if (/^\/api\/v1\/(shares|share-links)\?/.test(path) && !(`GET ${path}` in api))
+        return Response.json({ items: [], next_cursor: null });
+      return path.startsWith("/api/v1/uploads") ||
+        (init?.method === "POST" && path.startsWith("/api/files/v1/f"))
+        ? server.api.fetch(path, init)
+        : base.api.fetch(path, init);
+    },
+  };
+  const handle = mount(el, { ...base, api: access });
+  cleanup.push(() => handle.unmount());
+  return { server, ctx: base };
+}
+
+const named = (label: string): HTMLElement => {
+  const found = [...document.body.querySelectorAll<HTMLElement>("button, [role=menuitem]")].find(
+    (candidate) => (candidate.getAttribute("aria-label") ?? candidate.textContent).trim() === label,
+  );
+  if (!found) throw new Error(`no ${label}`);
+  return found;
+};
+const click = async (label: string): Promise<void> => {
+  const target = await waitFor(() => {
+    const found = named(label);
+    expect((found as HTMLButtonElement).disabled).not.toBe(true);
+    return found;
+  });
+  fireEvent.click(target);
+};
+/** Opens the space `name` in the folder picker. */
+const enter = async (name: string): Promise<void> => {
+  await click("Up");
+  const space = await waitFor(() => {
+    const found = [...dialog().querySelectorAll("[data-dest]")].find((row) => row.textContent.trim() === name);
+    if (!found) throw new Error(`no ${name}`);
+    return found;
+  });
+  fireEvent.click(space);
+};
+const dialog = (): HTMLElement => {
+  const found = [...document.body.querySelectorAll<HTMLElement>("dialog")].find((candidate) =>
+    candidate.textContent.includes("Add paperwork"),
+  );
+  if (!found) throw new Error("no dialog");
+  return found;
+};
+const says = (text: string): Promise<void> =>
+  waitFor(() => {
+    expect(dialog().textContent.replace(/\s+/g, " ")).toContain(text);
+  });
+const pagesShown = (): (string | null)[] =>
+  [...dialog().querySelectorAll("li img")].map((img) => img.getAttribute("src"));
+
+async function openDialog(): Promise<void> {
+  await click("Upload");
+  await click("Add paperwork");
+  await waitFor(dialog);
+}
+function choose(...chosen: File[]): void {
+  const input = dialog().querySelector<HTMLInputElement>("input[type=file]");
+  if (!input) throw new Error("no input");
+  Object.defineProperty(input, "files", { configurable: true, value: chosen });
+  fireEvent.change(input);
+}
+async function addPages(count: number): Promise<void> {
+  choose(...Array.from({ length: count }, (_, i) => picture(`IMG_${String(i)}.jpg`, jpeg())));
+  await waitFor(() => {
+    expect(pagesShown()).toHaveLength(count);
+  });
+}
+const uploaded = (server: FakeServer): string =>
+  [...server.uploads.values()]
+    .flatMap((upload) => upload.bytes)
+    .map((bytes) => Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""))
+    .join("");
+
+it("the_first_letter_makes_the_folder_in_home", async () => {
+  const { server, ctx } = files();
+  await openDialog();
+  await says("Home / Paperwork");
+  await says("Only you can see what's in here");
+  expect(server.folders).toEqual([]);
+  await addPages(2);
+  expect(await axeViolations(dialog())).toEqual([]);
+  await click("Add letter");
+
+  await waitFor(() => {
+    expect(server.files).toHaveLength(1);
+  });
+  const made = server.folders[0];
+  expect(made).toMatchObject({ parent: HOME, name: "Paperwork" });
+  expect(server.files[0]).toMatchObject({
+    parent: made?.id,
+    name: `Letter ${TODAY}.pdf`,
+    media_type: "application/pdf",
+  });
+  expect(uploaded(server)).toContain("/Count 2");
+  await waitFor(() => {
+    expect(ctx.calls.toast).toContainEqual({
+      message: `Letter ${TODAY}.pdf is in Home / Paperwork.`,
+      opts: { kind: "success" },
+    });
+  });
+});
+
+it("pages_can_be_moved_and_removed", async () => {
+  files();
+  await openDialog();
+  await addPages(3);
+  const [first, second, third] = pagesShown();
+  expect(named("Move page 1 up")).toHaveProperty("disabled", true);
+
+  await click("Move page 3 up");
+  await waitFor(() => {
+    expect(pagesShown()).toEqual([first, third, second]);
+    expect(document.activeElement).toBe(named("Move page 2 up"));
+  });
+  await says("Page 3 is now page 2.");
+  await click("Remove page 1");
+  await waitFor(() => {
+    expect(pagesShown()).toEqual([third, second]);
+    expect(document.activeElement).toBe(named("Remove page 1"));
+  });
+  await click("Remove page 2");
+  await click("Remove page 1");
+  await waitFor(() => {
+    expect(document.activeElement).toBe(named("Choose photos or a PDF"));
+  });
+  expect(named("Add letter")).toHaveProperty("disabled", true);
+});
+
+it("a_folder_without_edit_cannot_be_chosen", async () => {
+  const { server } = files({}, { may: (permission, object) => permission !== "edit" || object !== FAMILY });
+  await openDialog();
+  await addPages(1);
+  await click("Choose another folder");
+  await enter("Family");
+  await says("You don't have permission to add files to Family.");
+  expect(named("Add letter")).toHaveProperty("disabled", true);
+  expect(server.files).toEqual([]);
+});
+
+it("a_folder_that_was_closed_meanwhile_keeps_the_pages", async () => {
+  const { server } = files({}, { may: (permission) => permission !== "edit" });
+  await openDialog();
+  await addPages(1);
+  await click("Add letter");
+  await says("You no longer have permission to add files to Home.");
+  expect(pagesShown()).toHaveLength(1);
+  expect(server.log).toEqual([]);
+});
+
+it("a_shared_folder_says_who_sees_it", async () => {
+  const { server } = files({
+    [SPACES_PATH]: {
+      items: [
+        { id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" },
+        { id: "sp_family", kind: "shared", name: "Family", root: FAMILY, state: "s1", audience: "members" },
+      ],
+    },
+    [nodePath(FAMILY)]: node(FAMILY, ""),
+    [pathPath(FAMILY)]: { items: [] },
+  });
+  await openDialog();
+  await click("Choose another folder");
+  await enter("Family");
+  await says("Household members can see what's in here");
+  await addPages(1);
+  await click("Add letter");
+  await waitFor(() => {
+    expect(server.files[0]?.parent).toBe(FAMILY);
+  });
+
+  // The next letter starts there again, and says it again.
+  await openDialog();
+  await says("Household members can see what's in here");
+  expect(server.folders).toEqual([]);
+});
+
+it("a_folder_made_meanwhile_is_shown_before_the_letter_goes_there", async () => {
+  const server = fakeServer();
+  server.folders.push({ parent: HOME, name: "Paperwork", id: PAPERWORK.id });
+  files({ [nodePath(PAPERWORK.id)]: PAPERWORK }, { server });
+  await openDialog();
+  await addPages(1);
+  await click("Add letter");
+  await says("There is a folder Paperwork already. Check who can see it");
+  expect(server.files).toEqual([]);
+  await click("Add letter");
+  await waitFor(() => {
+    expect(server.files[0]?.parent).toBe(PAPERWORK.id);
+  });
+});
+
+it("a_last_folder_that_is_gone_gives_way_to_paperwork", async () => {
+  localStorage.setItem(
+    `stube.files.paperwork.${JSON.stringify([filesContext().session.accountId, filesContext().session.householdId])}`,
+    folderId(55),
+  );
+  files({
+    [nodePath(folderId(55))]: () => problem(404, "urn:stube:problem:not-found"),
+    [pathPath(folderId(55))]: () => problem(404, "urn:stube:problem:not-found"),
+    ...folder(node(HOME, ""), [PAPERWORK]),
+  });
+  await openDialog();
+  await says("Home / Paperwork");
+});
+
+it("it_says_that_the_photos_stay_and_place_data_goes", async () => {
+  files();
+  await openDialog();
+  await says(
+    "The photos become one PDF without place and camera data. Your photos stay on this device.",
+  );
+});
+
+it("a_picture_that_cannot_be_read_is_named", async () => {
+  files();
+  await openDialog();
+  choose(picture("page 1.heic", new Uint8Array([1])), picture("page 2.jpg", jpeg()));
+  await says("page 1.heic is not a picture this device can show, so it was left out.");
+  expect(pagesShown()).toHaveLength(1);
+});
+
+it("a_pdf_goes_as_it_is", async () => {
+  const { server } = files();
+  await openDialog();
+  choose(new File(["%PDF-1.7 my scan"], "Scan 12.pdf", { type: "application/pdf" }));
+  await says("Scan 12.pdf");
+  await click("Add letter");
+  await waitFor(() => {
+    expect(server.files[0]?.name).toBe("Scan 12.pdf");
+  });
+  expect(uploaded(server)).toBe("%PDF-1.7 my scan");
+});
+
+it("a_retry_after_a_lost_answer_makes_one_file", async () => {
+  const server = fakeServer();
+  const { ctx } = files({}, { server });
+  const keys: (string | null)[] = [];
+  const { api } = server;
+  const send: ApiAccess["fetch"] = (path, init) => api.fetch(path, init);
+  const lost: ApiAccess["fetch"] = async (path, init) => {
+    if (path !== "/api/files/v1/files") return send(path, init);
+    const key = new Headers(init?.headers).get("idempotency-key");
+    keys.push(key);
+    if (keys.length > 1) return Response.json({ id: "x", name: `Letter ${TODAY}.pdf` }, { status: 201 });
+    await send(path, init);
+    throw new TypeError("connection lost");
+  };
+  Object.assign(server, { api: { ...api, fetch: lost } });
+  await openDialog();
+  await addPages(1);
+  await click("Add letter");
+  await click(`Retry Letter ${TODAY}.pdf`);
+  await waitFor(() => {
+    expect(ctx.calls.toast).toHaveLength(1);
+  });
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
+  expect(server.files).toHaveLength(1);
+});
