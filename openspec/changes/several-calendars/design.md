@@ -279,7 +279,8 @@ The guide says: "Household owners and admins can see in the record of permission
 you added a calendar, when, and with whom you share it. They cannot see its name or what
 is in it."
 
-Names are not in logs, the audit, CloudEvents, activity or search. The core's share
+Names are not in logs, the audit, CloudEvents, activity or what search keeps. The result of a
+search reads the name when it is shown, for a person who sees the calendar. The core's share
 events carry IDs and roles only. Calendar still emits none and writes no activity.
 
 ### 9. On the phone

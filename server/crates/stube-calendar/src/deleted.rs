@@ -64,7 +64,10 @@ async fn remove(
 /// `store` has only the deleted calendars of the caller.
 async fn restore(store: &mut Store, calendar: Named<'_>) -> Result<CalendarInfo, Problem> {
     let place = calendar.find(store)?;
-    ADDED.restore(&mut store.tx, place.id()).await?;
+    // Before search lets the calendar in: a save locks its event first too.
+    store.mark_unsearched(place).await?;
+    ADDED.restore(&store.ctx, &mut store.tx, place.id()).await?;
+    store.search_later().await?;
     for row in &mut store.added {
         row.deleted_at = None;
     }

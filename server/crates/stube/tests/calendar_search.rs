@@ -87,6 +87,13 @@ impl Person {
         }
     }
 
+    /// Adds a calendar, or deletes or restores one.
+    fn step(&self, f: &Fixture, method: &str, path: &str, body: &Value) -> Reply {
+        let done = self.rest(f, method, &format!("/calendars{path}"), "", body);
+        assert!(done.status < 300, "{method} {path}: {}", done.text);
+        done
+    }
+
     fn import(&self, f: &Fixture, calendar: &str, file: &str) -> Value {
         let path = format!("{API}/calendars/{}/import?replace=true", last(calendar));
         let headers = [("Content-Type", "text/calendar".to_owned())];
@@ -249,11 +256,19 @@ async fn existing_events_are_found_after_the_upgrade() {
     let [shared, private] = anna.calendars(&f);
     anna.create(&f, &shared, "Harbour");
     anna.create(&f, &private, "Harbour clinic");
-    anna.finds(&f, "harbour", &["Harbour", "Harbour clinic"])
-        .await;
-    // As the version before left them.
+    let added = anna.step(&f, "POST", "", &json!({"name": "Club"})).body;
+    let added = added["id"].as_str().unwrap();
+    anna.create(&f, added, "Harbour club");
+    anna.finds(
+        &f,
+        "harbour",
+        &["Harbour", "Harbour clinic", "Harbour club"],
+    )
+    .await;
+    // As the version before left them, with a calendar that was deleted then.
     f.admin_sql(&[
         "UPDATE m_calendar.events SET revision=0",
+        "UPDATE m_calendar.calendars SET deleted_at=now() WHERE added",
         "DELETE FROM core.search_documents",
         "DELETE FROM core.search_pending",
     ])
@@ -352,8 +367,10 @@ async fn owner_and_admin_find_no_private_event_in_search() {
         .each_ref()
         .map(|page| page["items"].as_array().unwrap().len());
     assert_eq!(sizes, [2, 1, 2, 2, 0, 2]);
+    let added = anna.step(&f, "POST", "", &json!({"name": "Club"})).body;
     for at in 0..30 {
-        anna.create(&f, &private, &format!("Harbour clinic {at}"));
+        let calendar = [&private, added["id"].as_str().unwrap()][at % 2];
+        anna.create(&f, calendar, &format!("Harbour clinic {at}"));
     }
     let indexed = "SELECT count(*) FROM core.search_documents WHERE kind='calendar/event'";
     reaches(&f, indexed, 32).await;
@@ -368,11 +385,26 @@ async fn a_guest_finds_only_their_private_events() {
     let [anna, bert] = two(&f).await;
     let [shared, private] = anna.calendars(&f);
     anna.create(&f, &private, "Harbour clinic");
+    let added = anna.step(&f, "POST", "", &json!({"name": "Club"})).body;
+    anna.create(&f, added["id"].as_str().unwrap(), "Harbour club");
     bert.create(&f, &shared, "Harbour");
-    anna.finds(&f, "harbour", &["Harbour", "Harbour clinic"])
+    anna.finds(
+        &f,
+        "harbour",
+        &["Harbour", "Harbour clinic", "Harbour club"],
+    )
+    .await;
+    let others = bert.step(&f, "POST", "", &json!({"name": "Team"})).body;
+    bert.create(&f, others["id"].as_str().unwrap(), "Harbour team");
+    bert.finds(&f, "harbour", &["Harbour", "Harbour team"])
         .await;
     set_role(&f, anna.account, "guest").await;
     assert_eq!(anna.found(&f, "harbour"), ["Harbour clinic"]);
+    let asked = json!({"query": "harbour", "mode": "lexical"});
+    let tool = f.mcp_call(&anna.callers.1, "core_search", &asked);
+    let items = tool.structured()["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{}", tool.text);
+    assert_eq!(items[0]["title"], "Harbour clinic");
     f.stop().await;
 }
 
@@ -442,27 +474,66 @@ async fn after_thirty_days_or_with_the_account_nothing_is_left_in_the_search_tab
     for who in [&anna, &carl] {
         let [_, private] = who.calendars(&f);
         who.create(&f, &private, "Harbour");
-        who.finds(&f, "harbour", &["Harbour"]).await;
+        let club = who.step(&f, "POST", "", &json!({"name": "Club"})).body;
+        who.create(&f, club["id"].as_str().unwrap(), "Harbour club");
+        who.finds(&f, "harbour", &["Harbour", "Harbour club"]).await;
     }
-    assert_eq!(count(&f, KEPT).await, 2);
+    assert_eq!(count(&f, KEPT).await, 4);
 
     f.leave_home(anna.account).await;
     publish(&f, "membership.removed", anna.account).await;
     let left = "SELECT count(*) FROM m_calendar.calendars WHERE left_at IS NOT NULL";
-    reaches(&f, left, 1).await;
-    assert_eq!(count(&f, KEPT).await, 2);
+    reaches(&f, left, 2).await;
+    assert_eq!(count(&f, KEPT).await, 4);
     f.admin_sql(&[
         "UPDATE m_calendar.calendars SET left_at=now()-interval '31 days' WHERE left_at IS NOT NULL",
         "UPDATE core.job_schedules SET next_run_at=now()
-         WHERE name='calendar.members'",
+         WHERE name IN ('calendar.members','calendar.added')",
     ])
     .await;
-    reaches(&f, KEPT, 1).await;
+    reaches(&f, KEPT, 2).await;
 
     publish(&f, "account.deleted", carl.account).await;
     reaches(&f, KEPT, 0).await;
     reindex(&f).await;
     assert_eq!(count(&f, KEPT).await, 0);
+    assert_eq!(bert.found(&f, "harbour"), NOBODY);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deleted_calendar_is_not_found() {
+    let f = enabled().await;
+    let [anna, _] = two(&f).await;
+    let added = anna.step(&f, "POST", "", &json!({"name": "Club"})).body;
+    let club = added["id"].as_str().unwrap();
+    anna.create(&f, club, "Harbour");
+    anna.finds(&f, "harbour", &["Harbour"]).await;
+    let line = hit(&f, &anna, "harbour")["subtitle"].clone();
+    assert_eq!(line, day("Tue 23 Mar 2027, 10:00 · Club"));
+    anna.step(&f, "DELETE", &format!("/{}", last(club)), &Value::Null);
+    assert_eq!(anna.found(&f, "harbour"), NOBODY);
+    assert_eq!(count(&f, KEPT).await, 0);
+    reindex(&f).await;
+    assert_eq!(count(&f, KEPT).await, 0);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restored_calendar_is_found_by_its_owner_only() {
+    let f = enabled().await;
+    let [anna, bert] = two(&f).await;
+    let added = anna.step(&f, "POST", "", &json!({"name": "Club"})).body;
+    let path = format!("/{}", last(added["id"].as_str().unwrap()));
+    anna.create(&f, added["id"].as_str().unwrap(), "Harbour");
+    anna.finds(&f, "harbour", &["Harbour"]).await;
+    // Twice, because an index run after the first one could hide a revision that stays.
+    for _ in 0..2 {
+        anna.step(&f, "DELETE", &path, &Value::Null);
+        assert_eq!(anna.found(&f, "harbour"), NOBODY);
+        anna.step(&f, "POST", &format!("{path}/restore"), &Value::Null);
+        anna.finds(&f, "harbour", &["Harbour"]).await;
+    }
     assert_eq!(bert.found(&f, "harbour"), NOBODY);
     f.stop().await;
 }

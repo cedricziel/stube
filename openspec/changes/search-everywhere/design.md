@@ -85,7 +85,7 @@ A contact is named by its book and a file name, and search needs a UUID. `m_cont
 
 The migrations change the schema only. Going back means restoring the backup made before the upgrade with the previous image, as for every migration.
 
-An import can bring 20,000 events at once, and telling search about each takes longer than a person waits. So their transaction marks the events (`events.unsearched`) and enqueues one job, which tells search about them in steps and takes the marks away. A save of a single event tells search in its own transaction.
+An import and a restored calendar can bring 20,000 events at once, and telling search about each takes longer than a person waits. So their transaction marks the events (`events.unsearched`) and enqueues one job, which tells search about them in steps and takes the marks away. A save of a single event tells search in its own transaction.
 
 The sources start with version 2, so the core indexes what households already have. The documents of Files, Photos, Music and Tasks do not change, and none of their versions is raised.
 
@@ -127,7 +127,7 @@ The pull requests of groups 2, 3 and 5 change these texts. Until each merges, th
 
 `member-address-books` refers to these decisions with "book" for "calendar". Its sentence "writes no activity, notification or search document" changes in the same way in group 3.
 
-For a calendar that a member adds, the audience is its own type `calendar/added` from [`several-calendars`](https://github.com/cedricziel/stube/tree/spec/several-calendars/openspec/changes/several-calendars), which decides who sees it by name or as the whole household. Whichever lands second adds the type to the source and the tests for a share that ends, a deleted calendar and a restored one. Until then an event in an added calendar is skipped and is not found by anyone, which is the safe side. Saving it works as before.
+For a calendar that a member adds, the audience is its own type `calendar/added` from [`several-calendars`](https://github.com/cedricziel/stube/tree/spec/several-calendars/openspec/changes/several-calendars), which decides who sees it by name or as the whole household. Added calendars landed first, so the source names the type from the start. Sharing them comes later, and whichever lands second adds the test for a share that ends.
 
 ### D8. What stays visible, and to whom
 

@@ -220,8 +220,8 @@ the account.
 
 The authorization audit SHALL show that a person added, shared, deleted, restored or took
 over a calendar, with time, ID, people and role. Names, colours, contents, numbers of events
-and what a person hides SHALL be in no log, audit entry, CloudEvent, activity or search
-document. The guide SHALL say what the audit shows.
+and what a person hides SHALL be in no log, audit entry, CloudEvent or activity. Search SHALL
+keep the words of an event for those who see its calendar, and never the calendar's name. The guide SHALL say what the audit shows.
 
 #### Scenario: An admin reads the audit
 

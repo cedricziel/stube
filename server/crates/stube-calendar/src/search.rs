@@ -28,8 +28,9 @@ use uuid::Uuid;
 const EVENT: &str = "calendar/event";
 const JOB: &str = "calendar.search";
 
-/// `2` from the start, so households that already have events are indexed after the upgrade.
-const DOCUMENT_VERSION: u32 = 2;
+/// `2` from the start, so households that already have events are indexed after the upgrade. `3`
+/// when search learned of the calendars that people add.
+const DOCUMENT_VERSION: u32 = 3;
 
 /// The most events of one step, and how much of them is in memory. One can be 1 MiB.
 const PAGE: i64 = 500;
@@ -115,6 +116,20 @@ impl Store {
         done.map_err(|e| Problem::internal(&e))
     }
 
+    /// Marks every event of a calendar for [`Store::search_later`].
+    pub(crate) async fn mark_unsearched(&mut self, place: Place) -> Result<(), Problem> {
+        sqlx::query(
+            "UPDATE events SET unsearched=true
+             WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(place.column())
+        .execute(self.tx.conn())
+        .await
+        .map_err(database_error)?;
+        Ok(())
+    }
+
     /// Has a job tell search about the marked events, once this transaction is done. For one
     /// calendar they can be 20,000, which takes longer than a person waits for an answer.
     pub(crate) async fn search_later(&mut self) -> Result<(), Problem> {
@@ -130,7 +145,7 @@ pub(crate) fn contribute(out: &mut Contributions, ctx: &Arc<OnceLock<ModuleCtx>>
     out.add(
         SearchSource::new(EVENT, events.clone())
             .version(DOCUMENT_VERSION)
-            .audience(["calendar/calendar"])
+            .audience(["calendar/calendar", "calendar/added"])
             .summaries(Arc::new(Found)),
     );
     out.add(JobKind::new(JOB, events).lease(Duration::from_secs(300)));
