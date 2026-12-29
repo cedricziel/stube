@@ -131,7 +131,8 @@ describe("A new note", () => {
     const { ui, type, area } = await write(server);
     type("Once");
     saveNow(area);
-    await ui.findByText("Not saved: no connection");
+    // The other one is for a low window, which jsdom has no styles for.
+    await ui.findByText("Not saved: no connection", { ignore: ".low" });
     saveNow(area);
     await waitFor(() => {
       expect(keys).toHaveLength(2);

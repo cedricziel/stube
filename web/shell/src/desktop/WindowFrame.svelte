@@ -9,6 +9,7 @@
   import { on } from "svelte/events";
   import type { AdjustMode, WindowEntry, Windows } from "../context/windows.ts";
   import * as wm from "../wm/index.ts";
+  import { lowQuery } from "./low.ts";
   import { pointerDrag } from "./pointer.ts";
   import { movingFocus, remember } from "../keys/regions.ts";
   import AppTile from "../apps/AppTile.svelte";
@@ -55,6 +56,8 @@
   ];
 
   const uid = $props.id();
+  /** The keyboard leaves room for a few lines, so the content gets all of it. */
+  const low = lowQuery();
   const maximised = $derived(state.snapped?.zone === "maximised");
   /** Minimised, or behind the one app compact mode shows. */
   const away = $derived(state.minimised || (compact && !focused));
@@ -180,6 +183,7 @@
   tabindex="-1"
   aria-labelledby="{uid}-title"
   class:compact
+  class:low={low.current}
   hidden={away}
   inert={away}
   style:left="{state.rect.x}px"
@@ -319,13 +323,17 @@
   }
 
   /* Over the inline geometry, which stays as it is for the return to desktop width. */
-  .window.compact {
+  .window:is(.compact, .low) {
     inset: 0 !important;
     width: auto !important;
     height: auto !important;
     border: 0;
     border-radius: 0;
     box-shadow: none;
+  }
+
+  .window.low > .title-bar {
+    display: none;
   }
 
   .window[hidden] {

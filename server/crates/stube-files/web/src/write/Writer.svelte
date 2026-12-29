@@ -104,16 +104,27 @@
         ]
       : [];
 
+  /** The height of the whole menu, and of two entries: with less room than that there is none. */
+  const LIST = 344;
+  const LEAST = 84;
+  const GAP = 4;
+
   /** What was typed so far to ask for a note, a picture or a command. */
   let asked = $state.raw<Asked>();
   /** Where the person closed the list, so that it stays closed there. */
   let closed = -1;
   let at = $state(0);
-  let place = $state.raw<{ x: number; top?: number; bottom?: number }>({
+  let place = $state.raw<{ x: number; room: number; top?: number; bottom?: number }>({
     x: 0,
+    room: Infinity,
   });
+  const roomy = $derived(place.room >= LEAST);
+  /** Pictures are asked for, with room to say that there is none. */
+  const pictures = $derived(
+    findPicture !== undefined && asked?.what === "picture" && roomy,
+  );
   const choices = $derived.by((): readonly Choice[] => {
-    if (!asked) return [];
+    if (!asked || !roomy) return [];
     if (asked.what === "note") return (find?.(asked.words) ?? []).map(named);
     if (asked.what === "picture") return (findPicture?.(asked.words) ?? []).map(named);
     return menuFor(asked.words, find !== undefined).map(({ title, says, command }) => ({
@@ -185,8 +196,10 @@
     called.of(calledBy(label)),
     markdown,
     EditorView.lineWrapping,
-    // The bar above the keyboard covers no line one writes in.
-    EditorView.scrollMargins.of(() => (touch ? { bottom: 64 } : null)),
+    // The bar above the keyboard covers no line one writes in. In a low window there is none.
+    EditorView.scrollMargins.of(() =>
+      touch && !frame?.closest("[data-low]") ? { bottom: 64 } : null,
+    ),
     EditorView.contentAttributes.of({
       "aria-autocomplete": "list",
       spellcheck: "true",
@@ -262,10 +275,31 @@
         view.dispatch({
           effects: EditorView.scrollIntoView(view.state.selection.main.head),
         });
+      if (asked) gaze();
     };
     seen?.addEventListener("resize", keep);
+    // In a low window, a message above the text takes the room of the line one writes in.
+    const room = new ResizeObserver(() => {
+      if (frame?.closest("[data-low]")) keep();
+    });
+    if (touch && frame?.parentElement) room.observe(frame.parentElement);
+    // The list moves with the text, and so does the room it has.
+    const moved = (event?: Event): void => {
+      const list = event?.target instanceof Element && event.target.closest(".layer");
+      if (asked && !list) gaze();
+    };
+    const root = frame?.getRootNode();
+    // Above the line, the list hangs from the end of the page, which grows and shrinks.
+    const grown = new ResizeObserver(() => {
+      moved();
+    });
+    if (frame) grown.observe(frame);
+    root?.addEventListener("scroll", moved, { capture: true, passive: true });
     return () => {
+      root?.removeEventListener("scroll", moved, { capture: true });
       seen?.removeEventListener("resize", keep);
+      room.disconnect();
+      grown.disconnect();
       view?.destroy();
       view = undefined;
     };
@@ -305,6 +339,16 @@
     if (choices.length) {
       el.setAttribute("aria-controls", `${id}-list`);
       el.setAttribute("aria-activedescendant", `${id}-${String(at)}`);
+      // Where the list is shorter than its entries, it follows the chosen one.
+      const chosen = frame?.querySelector<HTMLElement>(`#${CSS.escape(id)}-${String(at)}`);
+      const layer = chosen?.closest(".layer");
+      if (chosen && layer) {
+        // Not `scrollIntoView`, which moves the note as well.
+        const row = chosen.getBoundingClientRect();
+        const box = layer.getBoundingClientRect();
+        if (row.bottom > box.bottom - GAP) layer.scrollTop += row.bottom - box.bottom + 2 * GAP;
+        else if (row.top < box.top + GAP) layer.scrollTop += row.top - box.top - 2 * GAP;
+      }
     } else {
       el.removeAttribute("aria-controls");
       el.removeAttribute("aria-activedescendant");
@@ -326,8 +370,10 @@
     if (!next) closed = -1;
     if (next?.from === closed) asked = undefined;
     else {
-      if (next?.words !== asked?.words || next?.what !== asked?.what) at = 0;
-      asked = next;
+      const other = next?.words !== asked?.words || next?.what !== asked?.what;
+      if (other) at = 0;
+      // The same question again leaves the list where a finger scrolled it.
+      if (other || next?.from !== asked?.from) asked = next;
     }
     focusedNow = view.hasFocus;
     const from = asked?.from ?? link?.from;
@@ -349,17 +395,35 @@
       ? onfollow !== undefined
       : to?.is !== "tag" || ontag !== undefined;
 
-  /** Below the cursor's line, or above it where the window has no room left. */
+  /** What is seen of the text, between what stands above it and the keyboard or the bar. */
+  function sight(): { top: number; bottom: number } {
+    let top = 0;
+    let bottom = window.visualViewport?.height ?? window.innerHeight;
+    for (let el = frame?.parentElement; el; el = el.parentElement)
+      if (getComputedStyle(el).overflowY !== "visible") {
+        const box = el.getBoundingClientRect();
+        top = Math.max(top, box.top);
+        bottom = Math.min(bottom, box.bottom);
+        break;
+      }
+    const bar = touch ? frame?.querySelector<HTMLElement>(".bar") : null;
+    return { top, bottom: bottom - (bar?.offsetHeight ?? 0) };
+  }
+
+  /** Below the cursor's line, or above it where that has more room for a list. */
   function locate(from: number, head: number): void {
     const box = frame?.getBoundingClientRect();
     const near = view?.coordsAtPos(head);
     const first = view?.coordsAtPos(from);
     if (!box || !near || !first) return;
     const x = Math.max(0, Math.min(first.left - box.left, box.width - 280));
+    const seen = sight();
+    const over = near.top - seen.top - GAP;
+    const under = seen.bottom - near.bottom - GAP;
     place =
-      near.top > window.innerHeight * 0.6
-        ? { x, bottom: box.bottom - near.top }
-        : { x, top: near.bottom - box.top };
+      under < LIST && over > under
+        ? { x, room: over, bottom: box.bottom - near.top }
+        : { x, room: under, top: near.bottom - box.top };
   }
 
   /** The place over a selection, or under it at the top of the window. */
@@ -462,7 +526,7 @@
 </script>
 
 <div class="writer" class:source bind:this={frame}>
-  {#if choices.length > 0 || target !== undefined || (findPicture && asked?.what === "picture")}
+  {#if choices.length > 0 || target !== undefined || pictures}
     <div
       class="layer"
       class:list={asked !== undefined}
@@ -471,6 +535,7 @@
       style:bottom={place.bottom === undefined
         ? undefined
         : `${String(place.bottom)}px`}
+      style:max-block-size={asked && `${String(place.room)}px`}
     >
       {#if choices.length}
         <div
@@ -502,7 +567,7 @@
             </div>
           {/each}
         </div>
-      {:else if findPicture && asked?.what === "picture"}
+      {:else if pictures}
         <p class="none">
           No picture with this name in the notebook. Add it in Files.
         </p>
@@ -760,7 +825,10 @@
     box-shadow: var(--shadow-overlay);
   }
   .layer.list {
+    box-sizing: border-box;
     inline-size: 280px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .none {
     margin: 0;
@@ -778,6 +846,9 @@
     justify-content: space-around;
     border-block-start: 1px solid var(--line);
     background: var(--surface);
+  }
+  :global([data-low]) .bar:not(.over) {
+    display: none;
   }
   .bar.over {
     position: absolute;
