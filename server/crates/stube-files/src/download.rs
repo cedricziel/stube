@@ -20,7 +20,7 @@ use stube_sdk::conditional::{ETag, IfMatch, IfNoneMatch, IfNoneMatchFailed};
 use stube_sdk::db::sqlx;
 use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder};
 use stube_sdk::openapi::openapi::{Response as ApiResponse, Schema};
-use stube_sdk::scope::{HouseholdTx, TxScope};
+use stube_sdk::scope::{Actor, HouseholdTx, TxScope};
 use stube_sdk::{
     BlobHash, ByteRange, ByteStream, CoreProblem, FieldError, GlobalId, IdError, ModuleCtx,
     Principal, PrincipalKind, Problem, RouteMeta, RouteSpec,
@@ -348,6 +348,13 @@ pub(crate) async fn bounded_content(
     Ok((media_type, bytes, tag))
 }
 
+/// Whether someone signed in waits for the bytes. A job or an event handler does not read a
+/// mounted disk: a scan announces every file on it, and previews of them all would read the
+/// whole disk (files design D14).
+fn asked_by_a_person(scope: &TxScope) -> bool {
+    matches!(scope.actor(), Actor::Principal(person) if person.kind() != PrincipalKind::Link)
+}
+
 pub(crate) struct FileContent;
 
 impl stube_sdk::ContentSource for FileContent {
@@ -366,6 +373,9 @@ impl stube_sdk::ContentSource for FileContent {
             let mut tx = ctx.begin(scope).await?;
             let node = live_node(&mut tx, id.uuid()).await?;
             tx.rollback().await?;
+            if node.origin == "external" && !asked_by_a_person(scope) {
+                return Err(not_found());
+            }
 
             let file = Readable::of(ctx, scope, id.uuid(), node).await?;
             let media_type = file.node.media_type.clone();

@@ -130,7 +130,7 @@ Reads of external files SHALL open the stored relative path beneath the mount's 
 
 ### Requirement: External files can be read
 
-A caller with `view` on an external file SHALL read its current bytes over REST, WebDAV and MCP, and a module over `ctx.content`, with the ranges and conditional requests of a managed file. The validator SHALL change when the file's size or modification time does. A share link SHALL get 404 `urn:stube:problem:not-found`.
+A caller with `view` on an external file SHALL read its current bytes over REST, WebDAV and MCP, and a module over `ctx.content` for a signed-in person, with the ranges and conditional requests of a managed file. The validator SHALL change when the file's size or modification time does. A share link SHALL get 404 `urn:stube:problem:not-found`.
 
 #### Scenario: Download in parts
 
@@ -156,6 +156,11 @@ A caller with `view` on an external file SHALL read its current bytes over REST,
 
 - **WHEN** a member opens an HTML or SVG file of a mounted folder with `disposition=inline`
 - **THEN** it is an attachment with `nosniff` and the sandbox policy, as an uploaded file is
+
+#### Scenario: Large folder attached
+
+- **WHEN** a folder with 100,000 photos is attached and scanned
+- **THEN** no job reads the content of any of them, and a member can open each one
 
 #### Scenario: Disk that does not answer
 

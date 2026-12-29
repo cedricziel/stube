@@ -573,7 +573,7 @@ async fn a_share_link_does_not_read_a_mounted_file() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn photos_style_job_reads_external_file_via_ctx_content() {
+async fn a_module_reads_a_mounted_file_for_a_person_and_never_in_the_background() {
     let world = World::new().await;
     let song = file_id(world.node("album/song.txt").await);
     let service = stube_blobs::ContentService::new(
@@ -601,11 +601,21 @@ async fn photos_style_job_reads_external_file_via_ctx_content() {
     let changed = reader.read(&scope, &song, some).await.unwrap();
     assert_ne!(changed.meta.etag, read.meta.etag);
 
+    // Whoever opens a changed file asks for a scan, so a refusal must ask for none.
+    let before = world.jobs.of_kind(SCAN).len();
+    let link = world.link(song.uuid()).await;
+    let mut refused = vec![
+        TxScope::for_job(world.household, "photos.derive"),
+        TxScope::from_principal(&link).unwrap(),
+    ];
     for stranger in world.strangers().await {
-        let scope = TxScope::from_principal(&stranger).unwrap();
+        refused.push(TxScope::from_principal(&stranger).unwrap());
+    }
+    for scope in refused {
         let problem = reader.read(&scope, &song, some).await.unwrap_err();
         assert_eq!(problem.type_uri(), NOT_FOUND);
     }
+    assert_eq!(world.scans(before), Vec::<String>::new());
 }
 
 /// A file that gets shorter while it is read must not look like a whole one.
