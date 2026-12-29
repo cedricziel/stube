@@ -18,6 +18,7 @@
     base,
     books,
     denied,
+    isId,
     names,
     photoOf,
     problemOf,
@@ -64,12 +65,16 @@
   let notice = $state("");
   /** The contact that the route names. */
   let selected = $state.raw<Ref>();
+  /** The contact that a link by its ID led to. */
+  let linked = $state.raw<Ref>();
   /** A link from before there were private books names only the contact. */
   const marked = $derived(
-    selected && {
-      book: places?.find(({ kind }) => kind === "shared")?.id,
-      ...selected,
-    },
+    selected && isId(selected.href)
+      ? linked
+      : selected && {
+          book: places?.find(({ kind }) => kind === "shared")?.id,
+          ...selected,
+        },
   );
   /** The form is open on its own route, for a new contact, for this one or for a file. */
   let form = $state.raw<{ card?: Card; route: string }>();
@@ -219,6 +224,7 @@
       ? path.slice(CONTACT.length).split("/")
       : [];
     const name = parts.at(-1);
+    linked = undefined;
     try {
       selected = name
         ? {
@@ -679,6 +685,7 @@
               refused={refuse}
               move={(card: Card) =>
                 actionsOf(card, card).find(({ id }) => id === "move")}
+              opened={({ book, href }: Card) => (linked = { book, href })}
             >
               {#snippet actions(card: Card)}
                 {#each actionsOf(card, card).reverse() as action (action.id)}

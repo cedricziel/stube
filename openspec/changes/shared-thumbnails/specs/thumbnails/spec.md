@@ -4,7 +4,7 @@
 
 ### Requirement: One preview per file and content
 
-The core SHALL keep at most one preview per household, file, content and size, WebP, at most 512 pixels on the longer side, for JPEG, PNG, WebP, GIF (first frame), AVIF and HEIC/HEIF, with the orientation applied and all metadata removed, including place and camera.
+The core SHALL keep at most one preview per household, file, content and size, WebP, at most 512 pixels on the longer side, for JPEG, PNG, WebP, GIF (first frame), AVIF and HEIC/HEIF and of the first page of a PDF, with the orientation applied and all metadata removed, including place and camera.
 
 #### Scenario: Two identical files
 
@@ -20,6 +20,16 @@ The core SHALL keep at most one preview per household, file, content and size, W
 
 - **WHEN** a second household holds the same bytes and nobody there looked at it
 - **THEN** that household has no preview and learns nothing about the first one
+
+#### Scenario: A letter as a PDF
+
+- **WHEN** a member looks at a PDF of several pages
+- **THEN** its preview is the first page, whole, and no other page is drawn
+
+#### Scenario: A PDF that cannot be drawn
+
+- **WHEN** the PDF is broken or needs a password
+- **THEN** there is no preview, and it is tried again under the rules for a broken picture
 
 ### Requirement: A preview tells nothing about other files
 

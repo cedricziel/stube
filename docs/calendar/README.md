@@ -92,7 +92,7 @@ The reader needs UTF-8 with CRLF line ends and `VERSION:2.0`. It refuses:
 The server image includes the web page. If you build the server yourself, run
 `make web` first. When Calendar is on, choose **Calendar**.
 
-![Calendar showing March 2027 with today, March 17, marked, titles on the days that have events, a lock at private ones, a list of the four events of that day beside the month, and a checkbox each for Private and Household above it](month.png)
+![Calendar showing March 2027 with today, March 17, marked, titles on the days that have events with the colour of their calendar at the edge, a lock at private ones, a list of the four events of that day with the name of each calendar beside the month, and a checkbox each for Private, Household and Chess club and New calendar above it](month.png)
 
 The page opens on this month with today marked and chosen. Choose a day to list its
 events with their times and places. Use the arrows beside **Today** to change the month
@@ -100,9 +100,10 @@ and **Today** to come back. On a narrow screen each day shows the number of its 
 and the list is below the month.
 
 You have two calendars. **Household** is the one that you share, and **Private** is only
-yours. A lock marks private events. Clear **Private** or **Household** above the month to
-hide its events for now. Both show again when you save an event or open the page again. A
-guest sees only **Private**, if they were a member before.
+yours. A lock marks private events. You can [add more](#add-a-calendar). The edge of an
+event has the colour of its calendar, and the list of the day names the calendar. Clear a
+calendar above the month to hide its events for now. All show again when you save an event
+or open the page again. A guest sees only **Private**, if they were a member before.
 
 With a keyboard, move between days with the arrow keys, to the start or end of the week
 with Home and End, and to another month with Page Up and Page Down.
@@ -119,13 +120,48 @@ on your device stay separate.
 
 The picture is the real page with synthetic events. To render it again, run `make web`,
 then this from the repository root, and copy `month-wide-light.png` to
-`docs/calendar/month.png` and `event-wide-light.png` to `docs/calendar/event.png`:
+`docs/calendar/month.png`, `event-wide-light.png` to `docs/calendar/event.png` and
+`calendar-wide-light.png` to `docs/calendar/calendar.png`:
 
 ```sh
 CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/calendar-month.test.ts
 ```
 
 <!-- /contributors -->
+
+### Add a calendar
+
+Add a calendar for events that belong together, such as those of a club. Choose **New
+calendar** above the month, give it a name and a colour, and select **Add calendar**.
+
+![The question New calendar with the name Allotment, eight colours of which Green is chosen, a line that says that only you see the calendar and what is in it, and Cancel and Add calendar](calendar.png)
+
+- **Who sees it:** only you. Owners and admins of the household do not see its events.
+  Whoever runs the server can reach the stored data.
+- **What others can tell:** Household owners and admins can see in the record of
+  permissions that you added a calendar and when. They cannot see its name or what is in
+  it.
+- **On your phone:** a connected phone should find the calendar at a later refresh, with its
+  name and colour. [Which calendar to use](#which-calendar-to-use) says what to do if it does
+  not.
+- **How many:** you can add 20. Guests cannot add any.
+
+To change the name or the colour, or to save the calendar as a file, use the button with
+three dots beside it. Its events stay as they are. **Private** and **Household** keep
+their names, because they say who sees them.
+
+### Delete or restore a calendar
+
+Choose the button with three dots beside a calendar that you added, and then **Delete
+calendar**. The question says how many events go with it. After you confirm, the calendar
+and its events are gone everywhere in Stube.
+
+You can bring it back for 30 days: choose **More actions**, then **Deleted calendars**, and
+**Restore** beside its name. All its events are there as before, and only you see it. After
+30 days it is deleted for good. Until then it counts as one of your 20 calendars.
+
+**Private** and **Household** cannot be deleted. An assistant asks you each time before it
+deletes a calendar, also when you allowed it to change things unattended.
 
 ### Bring in another calendar
 
@@ -143,10 +179,10 @@ another one, for example for a flight.
 can have several days. It goes on forever unless **Stops** names a date or a number of
 times. **Place** and **Notes** are optional.
 
-A new event starts in **Private**. Choose **Household** to share it. The line above
-**Save** says who sees it:
+A new event starts in **Private**. Choose **Household** to share it, or a calendar that you
+added. The line above **Save** says who sees it:
 
-- **Private:** only you see the event in Stube. Owners and admins of the household do not.
+- **Private, or a calendar that you added:** only you see the event in Stube. Owners and admins of the household do not.
   Whoever runs the server can reach the stored data.
 - **Household:** everyone in the household except guests can see and change it.
 
@@ -163,7 +199,7 @@ Choose its day and then the event. If it repeats, choose **Only this day** or **
 days**. Change what you want and select **Save**. Everything else stays as the phone or
 another app stored it, including reminders.
 
-![The form of Football practice, a weekly event on Mondays and Wednesdays, with its start, end, repeat, place and notes, a line about its reminder, a line that says it is in Household and who can see it, and Move to Private, Save, Cancel and Delete event](event.png)
+![The form of Football practice, a weekly event on Mondays and Wednesdays, with its start, end, repeat, place and notes, a line about its reminder, a line that says it is in Household and who can see it, and Move to …, Save, Cancel and Delete event](event.png)
 
 - **Days changed one by one:** a new start or repeat for all days replaces them. The page
   says how many there are and asks first. A new title, place, note or end keeps them.
@@ -188,13 +224,14 @@ another app stored it, including reminders.
 
 Invited people are not told about a change.
 
-### Move an event to the other calendar
+### Move an event to another calendar
 
-Open the event, with **All days** if it repeats, and choose **Move to Household** or
-**Move to Private**. Save your other changes first. The question says who will see the
+Open the event, with **All days** if it repeats, and choose **Move to …** and then the
+calendar. With only two calendars, the button names the other one. Save your other changes
+first. The question says who will see the
 event or who no longer does. Confirm to move it with all its days.
 
-After a move to **Private**, the others lose the event at once in Stube, and on their phones
+After a move out of **Household**, the others lose the event at once in Stube, and on their phones
 at the next refresh. What someone exported or wrote down before stays with them. One day of a
 repeating event cannot move alone.
 
@@ -279,6 +316,13 @@ calendar already has an event with this UID. An assistant asks you before every 
 when you allowed it to change things unattended. Moving needs calendar:read and
 calendar:write.
 
+To add a calendar that only you see, send POST with a `name` and, if you like, a `colour`
+to `/api/calendar/v1/calendars`, or call `calendar_create_calendar`. The colours are teal,
+blue, purple, pink, red, orange, green and grey. The answer has the calendar's ID, which
+events, moves and imports take like any other. PATCH `/api/calendar/v1/calendars/{id}` or
+`calendar_update_calendar` gives it another name or colour. Each person can add 20, and
+gets `urn:stube:problem:insufficient-storage` for more. Guests cannot add any.
+
 To add a whole calendar file, send it with POST to `/api/calendar/v1/calendars/{id}/import`.
 `{id}` is the last part of the calendar's ID. Ask with `dry_run=true` first: the answer
 counts the events that are new, already there or different, and lists what is left out with
@@ -332,22 +376,25 @@ Before an assistant saves a new event with `calendar_put_event`, it asks you and
 calendar and who sees it: "Private, seen only by you" or "Household, seen by all but
 guests". Before it replaces, changes or deletes an event, the question says which calendar
 the event is in. `calendar_create_event` only adds an event and does not ask. If you allowed
-the assistant to change things unattended, it asks only before a move or an import.
+the assistant to change things unattended, it asks only before a move, an import or the
+deletion of a calendar.
 
 <!-- /contributors -->
 
 ## What happens when someone leaves
 
 What you add to the household's calendar stays when you leave. Nobody can read your private
-calendar then, not even the owner of the household or you. It is kept for 30 days: if you
-join the same household again in that time, it is yours as before. Connect your phone again,
-because old app passwords do not work any more. After 30 days it is deleted. To take your
+calendar and the calendars that you added then, not even the owner of the household or you.
+They are kept for 30 days: if you join the same household again in that time, they are yours
+as before. Connect your phone again, because old app passwords do not work any more. After 30
+days they are deleted. If you delete your account, they are deleted at once. To take your
 events with you, [save the calendar as a file](../calendar-import.md#save-a-calendar-from-stube)
 before you leave. To take everything that is yours, open **Settings → My data** on the web and
 choose **Export my data**.
 
 A guest keeps the private calendar that they had as a member, and does not see the
-household's calendar.
+household's calendar. The calendars that they added wait until they are a member again. What
+is in them is part of **Export my data** all the same.
 
 ## Connect a phone
 
@@ -400,8 +447,8 @@ first.
    **Connect a phone** and **Set up this device**, or scan the code from **Set up another device**.
 2. Check that the account on the next page is yours, and choose **Continue with DAVx5**.
 3. Choose **Open DAVx5**. The server, username and password are filled in. Finish adding
-   the account there. Then select **Private** and **Household** under CalDAV and under
-   CardDAV.
+   the account there. Then select **Private**, **Household** and the calendars that you
+   added under CalDAV, and **Private** and **Household** under CardDAV.
 4. Close the page. Its button holds a password for the apps you chose.
 
 The button opens only DAVx5, so no other app gets the password. If DAVx5 is not installed,
@@ -435,13 +482,14 @@ downloaded stays until the profile is removed.
      choose **Manual**.
    - **Android:** Android has no CalDAV account of its own. Install an app
      that syncs CalDAV and add the account there.
-4. Enter the server address, username and app password. Select **Private** and
-   **Household**. Leave the personal calendar as the default and decline any prompt to merge
+4. Enter the server address, username and app password. Select **Private**,
+   **Household** and the calendars that you added. Leave the personal calendar as the default and decline any prompt to merge
    or upload existing calendars.
 
 ### Which calendar to use
 
-Your device shows two calendars. Events in **Private** are only for you. Everyone in the
+Your device shows **Private**, **Household** and each calendar that you added. Only you see
+the added ones. Events in **Private** are only for you. Everyone in the
 household except guests sees and changes the events in **Household**. If you are a guest, your
 device shows no **Household**, and **Private** only if you were a member before.
 
@@ -449,7 +497,14 @@ Check which calendar the app uses for new events, because it may choose **Househ
 
 If you connected the device before Stube had private calendars, **Household** keeps working and
 **Private** may appear by itself. If it does not, remove the account from the device and set
-it up again. Events that are saved in Stube come back.
+it up again. Events that are saved in Stube come back. Do the same if a calendar that you
+added does not appear. In DAVx5, open the account, refresh its list of calendars and select
+the new one.
+
+On the device you can add, change and delete events in all of these calendars. You can also
+choose another colour there. Stube takes the nearest of its eight colours and shows it to
+you everywhere; nobody else sees a change. Do the rest in Stube: the server refuses to add,
+rename or delete a calendar from a device.
 
 ### See and disconnect phones
 
@@ -466,7 +521,14 @@ Discovery and collection refresh use CalDAV protocol requests. Their
 `ParityExemption` covers client negotiation only. Event content has the
 REST and MCP counterparts above. `/dav/calendar/household/` is the shared calendar and
 `/dav/calendar/private/` the caller's own, so everyone uses the same address for their
-own calendar. Guests cannot browse the shared one.
+own calendar. Guests cannot browse the shared one. A calendar that someone added is
+`/dav/calendar/<id>/`, where the ID is the last part of its global ID. The address stays when
+the calendar is renamed or restored. An unknown, deleted or foreign one is 404.
+`calendar-color` holds its colour and `current-user-privilege-set` what the app password may
+do there. `PROPPATCH` sets `calendar-color` for the caller only, to the nearest colour of
+Stube without regard to lightness and opacity; an unreadable value is 409. Another property
+is refused with `cannot-modify-protected-property`, and then nothing changes. `MKCALENDAR`
+and `MKCOL` answer 403.
 
 Refresh uses full ETag listings and whole-event calendar-multiget or
 calendar-query with a VCALENDAR filter and optional VEVENT child, which may hold a

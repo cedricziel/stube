@@ -40,7 +40,7 @@ struct Request {
 
 const MAX_PATHS: usize = 200;
 
-fn parse(folder: Folder, body: &[u8]) -> Result<Request, Refused> {
+fn parse(folder: &Folder, body: &[u8]) -> Result<Request, Refused> {
     use Refused::{Filter, Unreadable};
     let mut reader = NsReader::from_reader(body);
     reader.config_mut().expand_empty_elements = true;
@@ -148,7 +148,7 @@ fn parse(folder: Folder, body: &[u8]) -> Result<Request, Refused> {
 /// the budget does not reach, is included: a phone must not lose it.
 async fn in_range(
     store: &mut Store,
-    folder: Folder,
+    folder: &Folder,
     window: &Window,
 ) -> Result<Vec<String>, Status> {
     let scan = store
@@ -179,7 +179,7 @@ async fn in_range(
 
 pub(super) async fn report(
     store: &mut Store,
-    folder: Folder,
+    folder: &Folder,
     body: &[u8],
 ) -> Result<Response, Status> {
     let request = match parse(folder, body) {

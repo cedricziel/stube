@@ -92,7 +92,6 @@ it.skipIf(!file)("invite-someone.md and join-a-household.md: from the invitation
   await save(phone, "recovery-offer.png");
   await phone.getByRole("button", { name: "Show recovery codes" }).click();
   await phone.getByRole("link", { name: "I saved them" }).click();
-  await phone.getByRole("link", { name: "Open Stube" }).click();
   await phone.getByRole("heading", { name: "Continue as Mara" }).waitFor();
   await save(phone, "continue.png");
   await phone.getByRole("button", { name: /^(Continue|Allow)/ }).click();
@@ -121,7 +120,7 @@ it.skipIf(!file)("a person with a German phone joins in German", async () => {
   await phone.getByRole("button", { name: "Passkey erstellen und beitreten" }).click();
   await phone.getByRole("button", { name: "Wiederherstellungscodes zeigen" }).click();
   await phone.getByRole("heading", { name: "Sichere diese Wiederherstellungscodes" }).waitFor();
-  await phone.goto(origin);
+  await phone.getByRole("link", { name: "Ich habe sie gesichert" }).click();
   await phone.getByRole("heading", { name: "Weiter als Jonas" }).waitFor();
   await phone.getByRole("button", { name: "Weiter", exact: true }).click();
   await phone.getByRole("button", { name: "Open launcher" }).waitFor();

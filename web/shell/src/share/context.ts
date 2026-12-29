@@ -14,6 +14,7 @@ import type { Progress } from "../context/progress.ts";
 import type { Toasts } from "../context/toasts.ts";
 import { uuidv7 } from "../context/uuid.ts";
 import type { LinkSession } from "./redeem.ts";
+import { linkSave } from "./save.ts";
 
 export interface LinkHost {
   readonly link: LinkSession;
@@ -101,6 +102,33 @@ export function createLinkContext(
     scopes: scopesOf(link.grant.access_token),
   } as const;
 
+  const api: ModuleContext["api"] = {
+    mediaUrl: (path) => local(path).href,
+    ...(host.streamUrl ? { streamUrl: host.streamUrl } : {}),
+    async fetch(path, init = {}) {
+      local(path);
+      const headers = new Headers(init.headers);
+      headers.set("authorization", `Bearer ${await link.token()}`);
+      const answer = await host.fetch(path, {
+        ...init,
+        headers,
+        credentials: "omit",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+      });
+      if (answer.status === 401) await link.refused();
+      return answer;
+    },
+  };
+  // Only Files has downloads a link's browser can start itself.
+  const save =
+    module.id === "files"
+      ? linkSave(
+          (path) => api.fetch(path, { signal }),
+          () => link.token(),
+        )
+      : undefined;
+
   return {
     contractVersion: CONTRACT_VERSION,
     module,
@@ -108,24 +136,7 @@ export function createLinkContext(
     signal,
     session,
     theme: host.theme,
-    api: {
-      mediaUrl: (path) => local(path).href,
-      ...(host.streamUrl ? { streamUrl: host.streamUrl } : {}),
-      async fetch(path, init = {}) {
-        local(path);
-        const headers = new Headers(init.headers);
-        headers.set("authorization", `Bearer ${await link.token()}`);
-        const answer = await host.fetch(path, {
-          ...init,
-          headers,
-          credentials: "omit",
-          redirect: "error",
-          referrerPolicy: "no-referrer",
-        });
-        if (answer.status === 401) await link.refused();
-        return answer;
-      },
-    },
+    api,
     events: { subscribe: () => none },
     objects: {
       open(target) {
@@ -137,6 +148,13 @@ export function createLinkContext(
         return Promise.resolve();
       },
       resolve: () => Promise.resolve([]),
+      ...(save
+        ? {
+            save: (target: string | ObjectRef) =>
+              save(typeof target === "string" ? target : target.id),
+            folderArchives: true,
+          }
+        : {}),
     },
     dnd: {
       pointerDrag: false,

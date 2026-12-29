@@ -94,7 +94,7 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 #### Scenario: Not enough room on the phone
 
 - **WHEN** the phone has too little free space for the next item, or cannot tell how much it has
-- **THEN** the run stops with "Paused: this phone has too little free space to copy the next item", no item is marked failed or sent, and the next run after space was freed carries on
+- **THEN** the run stops with "Paused: your phone is too full to send the next item", no item is marked failed or sent, and the next run after space was freed carries on
 
 #### Scenario: What an iPhone sends
 

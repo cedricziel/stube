@@ -113,6 +113,9 @@ const MOUNTS = [
   { ...MOUNT, id: `stube:files:mount:${uuid(51)}`, config_id: "scans", folder: SCANS.id, state: "unavailable", problem: "empty", entries: 318, last_scan: null },
 ];
 
+/** The first page of a drawn letter, as the server makes it for a PDF. */
+const firstPage = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 297" width="362" height="512"><rect width="210" height="297" fill="#fff"/><path d="M24 40H104" stroke="#1f5f7a" stroke-width="12"/><path d="M24 66H84M24 78H72" stroke="#8b9db0" stroke-width="5"/><path d="M24 112H186M24 126H186M24 140H178M24 154H186M24 168H128" stroke="#5c6670" stroke-width="5"/><path d="M24 196H186V244H24ZM24 220H186M96 196V244" fill="none" stroke="#1f5f7a" stroke-width="3"/></svg>`;
+
 const page_ = (items: unknown[]) => ({ body: { items, next_cursor: null, state: "s1" } });
 
 /** Whether the household also has a shared space, which only the guide on mounted folders shows. */
@@ -137,7 +140,7 @@ const files: Api = ({ path }) => {
   }
   if (target && kind === "nodes" && !rest) return { body: target };
   if (target && rest === "content") return { type: "text/markdown", body: target === MOVING ? PLAN : TEXT, headers: { etag: '"3"' } };
-  if (target && rest === "thumbnail") return { type: "image/svg+xml", body: landscape(PICTURES.indexOf(target)) };
+  if (target && rest === "thumbnail") return { type: "image/svg+xml", body: target.media_type === "application/pdf" ? firstPage : landscape(PICTURES.indexOf(target)) };
   if (target && rest === "versions")
     return {
       body: {
@@ -280,7 +283,7 @@ describe("the screens the guides show", () => {
   it("files-previews.md: pictures in the grid", async () => {
     const page = await open([TRIP.name], { height: 400 });
     await page.getByRole("radio", { name: /grid/i }).or(page.getByRole("button", { name: /grid/i })).first().click();
-    await page.locator("img").nth(PICTURES.length - 1).waitFor();
+    await page.locator("img").nth(PICTURES.length).waitFor();
     await save(page, "files/previews.png");
   });
 

@@ -97,6 +97,13 @@ pub enum AuthMethods {
     BearerOrWebSession,
     /// `Bearer`, or `Basic` with an app password; protocol routes.
     BearerOrAppPassword,
+    /// A share link's access token in the `access_token` field of an
+    /// `application/x-www-form-urlencoded` body (RFC 6750 §2.2), for a download a
+    /// browser starts by submitting a form. No header or cookie counts, no other
+    /// principal is accepted, and the gateway answers every refusal `204` with no
+    /// body, so the page that submitted stays. Only for `POST` REST routes built
+    /// with [`RouteMeta::link_download`].
+    LinkForm,
 }
 
 /// How errors on a route are rendered.
@@ -265,6 +272,17 @@ impl RouteMeta {
             error_format: ErrorFormat::Raw,
             ..Self::rest(&Method::GET)
         }
+    }
+
+    /// A download that a share link's guest starts with a form post: a streamed
+    /// `POST` that needs the read scope and accepts [`AuthMethods::LinkForm`] only.
+    #[must_use]
+    pub fn link_download() -> Self {
+        Self::rest(&Method::POST)
+            .streaming()
+            .with_scope(ScopeLevel::Read)
+            .with_auth(AuthMethods::LinkForm)
+            .with_body_limit(8 * 1024)
     }
 
     /// Sets the owner scope level.

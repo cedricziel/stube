@@ -194,6 +194,19 @@ it("aborts_a_request_whose_row_left", async () => {
   expect(aborted).toEqual([1]);
 });
 
+it("a_pdf_row_asks_for_its_first_page", async () => {
+  vi.useFakeTimers();
+  const { api, asked, answer } = server();
+  const previews = createPreviews(api);
+  const row = at(rows(previews, [node(fileId(1), "Letter.pdf", { media_type: "application/pdf" })]));
+  scroll(row.el, true);
+  await vi.advanceTimersByTimeAsync(0);
+  await answer(1, 200);
+
+  expect(asked).toEqual([1]);
+  expect(previews.url(row.item)).toBe("blob:1");
+});
+
 it.each([404, 507])("keeps_the_icon_and_does_not_ask_again_after_%i", async (status) => {
   vi.useFakeTimers();
   const { api, asked, answer } = server();

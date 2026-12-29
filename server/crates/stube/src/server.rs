@@ -236,7 +236,7 @@ impl Loaded {
         );
         // Core jobs release blobs here too, such as the module purge's.
         blobs_api.set(services.blobs.clone());
-        crate::thumbnails::start(&thumbnails, &services, sections.get("photos")).await;
+        crate::thumbnails::start(&thumbnails, &services, &sections).await;
 
         let mut handlers = Vec::new();
         for (manifest, module) in order.iter().filter(|(m, _)| context_modules.contains(m.id)) {
@@ -1206,7 +1206,7 @@ pub async fn serve(
         server_folders,
     );
     blobs_api.set(services.blobs.clone());
-    crate::thumbnails::start(&thumbnails, &services, sections.get("photos")).await;
+    crate::thumbnails::start(&thumbnails, &services, &sections).await;
     household_jobs.set(services.db.clone());
     household_jobs.set_update_record(core.server.update_record_file());
     set_household_modules_api(&household_modules, &services);

@@ -4,15 +4,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/automatic_backup.dart';
+import 'device_word.dart';
 
 /// What to do about the phone's background schedule after saving a choice.
 extension ScheduleFailureMessage on ScheduleFailure {
   /// Shown on both Backup and Backup settings.
   String get message => switch (this) {
     ScheduleFailure.schedule =>
-      'Your phone could not schedule automatic backup. Use “Back up now”. '
-          'Photos will try scheduling again next time it starts.',
-    ScheduleFailure.cancel => 'Your phone could not cancel scheduled work. Photos will try again next time it starts.',
+      'Your ${deviceWord()} couldn’t schedule automatic backup. Use “Back up now”. '
+          'Stube Photos will try again next time it starts.',
+    ScheduleFailure.cancel =>
+      'Your ${deviceWord()} couldn’t cancel scheduled work. Stube Photos will try again '
+          'next time it starts.',
   };
 }
 
@@ -117,13 +120,10 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
     final uploads = applied == null || applied.uploadsSettled
         ? null
         : applied.failed
-        ? 'Saved, but the ${widget.phone} could not be reached just now. '
-              'It is applied the next time Photos starts.'
+        ? 'Saved. It takes effect the next time Stube Photos starts.'
         : applied.stillRunning == 1
-        ? 'Still stopping: one upload the ${widget.phone} started has not '
-              'ended yet.'
-        : 'Still stopping: ${applied.stillRunning} uploads the '
-              '${widget.phone} started have not ended yet.';
+        ? 'Still stopping: one item is still being sent.'
+        : 'Still stopping: ${applied.stillRunning} items are still being sent.';
     final note = _notSaved
         ? "Couldn't save this. Try again."
         : failure == null
@@ -140,7 +140,7 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
           subtitle: failure != null
               ? null
               : 'Your ${widget.phone} decides when; it can take hours. '
-                    'Photos need not be open.',
+                    'Stube Photos doesn’t need to be open.',
           value: on ?? false,
           onChanged: on == null || _saving ? null : _change,
         ),

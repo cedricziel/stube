@@ -38,9 +38,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Photos adds a photo you choose to save from your Stube server to your library on this device. It does not read your library for this.</string>
+	<string>Stube Photos adds a photo or video you choose to save from Stube to your library. It does not read your library for this.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Photos reads your photos and videos so it can back up your library to your Stube server. It never changes or deletes them.</string>
+	<string>Stube Photos reads your photos and videos so it can back them up to Stube. It never changes or deletes them.</string>
 	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
 	<true/>
 	<key>UIBackgroundModes</key>

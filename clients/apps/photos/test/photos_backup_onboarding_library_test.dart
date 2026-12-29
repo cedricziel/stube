@@ -747,7 +747,10 @@ void main() {
         await tester.pump();
 
         expect(requester.requests, 1);
-        expect(find.textContaining('items'), findsWidgets);
+        expect(
+          find.textContaining('photos and videos, all time'),
+          findsWidgets,
+        );
         expect(library.enumerations, 1, reason: 'one scan for the form');
         expect(library.opens, 0);
         expect(registered, 0);

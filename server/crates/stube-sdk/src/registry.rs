@@ -156,7 +156,7 @@ pub const RESERVED_IDS: [&str; 14] = [
     "notify",
 ];
 
-fn check_id(id: &'static str) -> Result<(), RegistryError> {
+pub(crate) fn check_id(id: &'static str) -> Result<(), RegistryError> {
     let reason = if !crate::ids::is_valid_segment(id) {
         "it must match `[a-z][a-z0-9-]*` and be at most 32 characters"
     } else if id

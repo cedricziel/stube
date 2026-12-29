@@ -1,14 +1,17 @@
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { Calendar } from "../src/api.ts";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import {
   calendar,
+  club,
   events,
   Fake,
   id,
   newEvent,
   occurrence,
   own,
+  place,
 } from "./fake.ts";
 
 beforeEach(() => {
@@ -62,7 +65,7 @@ test("starts in Private and names the audience", async () => {
 
 test("a guest has only Private and nothing to choose", async () => {
   const fake = new Fake();
-  fake.calendars = [{ id: own, kind: "private" }];
+  fake.calendars = [place(own, "private", "Private", "teal")];
   const { view, form, save } = await openForm(fake);
   expect(view.queryByRole("radiogroup")).toBeNull();
   expect(form.textContent).toContain(ONLY_YOU);
@@ -119,8 +122,12 @@ const moment = (time: string) => ({
 });
 
 /** Opens an event in `from`. Answers each move with the next status; 0 loses it. */
-async function openEvent(from: string, ...answers: number[]) {
-  const fake = new Fake();
+async function openEvent(
+  from: string,
+  ...[first, ...rest]: (number | Fake)[]
+) {
+  const fake = first instanceof Fake ? first : new Fake();
+  const answers = [first, ...rest].filter((one) => typeof one === "number");
   const row = (more: object) =>
     occurrence("Clinic", "2027-03-17T09:00:00", "2027-03-17T10:00:00", more);
   fake.days = [row({ calendar: from })];
@@ -256,4 +263,92 @@ test.each([
   const { view } = await openEvent(from);
   await fireEvent.click(view.getByRole("button", { name: "Delete event" }));
   expect((await view.findByRole("dialog")).textContent).toContain(says);
+});
+
+/** A person with their own calendar "Club" beside the two that everyone has. */
+function withClub(more: Calendar[] = []) {
+  const fake = new Fake();
+  fake.calendars = [
+    place(calendar, "shared", "Household", "blue"),
+    place(club, "added", "Club", "red"),
+    ...more,
+    place(own, "private", "Private", "teal"),
+  ];
+  return fake;
+}
+
+test("names the calendar of each event without colour", async () => {
+  const fake = withClub();
+  const day = (title: string, calendar: string) =>
+    occurrence(title, "2027-03-17T09:00:00", "2027-03-17T10:00:00", {
+      id: `stube:calendar:event:${title}`,
+      calendar,
+    });
+  fake.days = [day("Match", club), day("Clinic", own), day("Choir", calendar)];
+  const view = fake.open();
+  const row = async (name: string) =>
+    (await view.findByRole("button", { name })).closest("li");
+  expect((await row("Match"))?.textContent).toContain("Club");
+  expect((await row("Clinic"))?.textContent).toContain("Private");
+  expect((await row("Choir"))?.textContent).toContain("Household");
+  // Only Private has the lock, in the day and in the month.
+  expect((await row("Clinic"))?.querySelectorAll("svg")).toHaveLength(2);
+  expect((await row("Match"))?.querySelectorAll("svg")).toHaveLength(1);
+  const cell = view.getByRole("button", { name: /17 March 2027/ });
+  expect(cell.closest("td")?.querySelectorAll("svg")).toHaveLength(1);
+  const mark = (await row("Match"))?.querySelector(".calendar");
+  if (!mark) throw new Error("The row does not name its calendar");
+  expect(getComputedStyle(mark).borderInlineStartColor).toBe(
+    "rgb(176, 54, 28)",
+  );
+  expect(await axeViolations(view.container)).toEqual([]);
+
+  await fireEvent.click(view.getByRole("checkbox", { name: "Club" }));
+  expect(view.queryByRole("button", { name: "Match" })).toBeNull();
+  expect(view.getByRole("button", { name: "Clinic" })).toBeTruthy();
+});
+
+test("offers every calendar in the form, the import and the move", async () => {
+  const { fake, view, form, start, save } = await openForm(withClub());
+  const names = () =>
+    view.getAllByRole("radio").map((radio) => radio.parentElement?.innerText);
+  expect(names()).toEqual(["Private", "Household", "Club"]);
+  await fireEvent.click(view.getByRole("radio", { name: "Club" }));
+  expect(form.textContent).toContain(ONLY_YOU);
+  await save();
+  expect(fake.bodies[0]?.["calendar"]).toBe(club);
+
+  await fireEvent.click(view.getByRole("button", { name: "Import" }));
+  await view.findByRole("radiogroup", { name: "Import into" });
+  expect(names()).toEqual(["Private", "Household", "Club"]);
+  await fireEvent.click(view.getByRole("button", { name: "Cancel" }));
+
+  // Many of them open as a list.
+  fake.calendars.push(
+    place(club + "a", "added", "Work", "grey"),
+    place(club + "b", "added", "School", "pink"),
+  );
+  await fireEvent.click(view.getByRole("button", { name: "Refresh" }));
+  await view.findByRole("checkbox", { name: "School" });
+  await start();
+  const chosen = view.getByRole("combobox", { name: "Calendar" });
+  expect(chosen.textContent).toContain("Private");
+  await fireEvent.click(chosen);
+  await fireEvent.click(await view.findByRole("option", { name: "School" }));
+  await save();
+  expect(fake.bodies[1]?.["calendar"]).toBe(club + "b");
+});
+
+test("moves an event to the calendar that was chosen", async () => {
+  const { fake, view } = await openEvent(own, withClub());
+  await fireEvent.click(view.getByRole("button", { name: "Move to …" }));
+  await fireEvent.click(await view.findByRole("menuitem", { name: "Club" }));
+  const dialog = await view.findByRole("dialog");
+  expect(dialog.textContent).toContain("Only you see it there, as now.");
+  expect(dialog.textContent).not.toContain("phone");
+  await fireEvent.click(
+    within(dialog).getByRole("button", { name: "Move to Club" }),
+  );
+  await view.findByRole("grid");
+  expect(fake.bodies).toEqual([{ calendar: club }]);
 });

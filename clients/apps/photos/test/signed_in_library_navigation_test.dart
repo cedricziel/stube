@@ -2328,7 +2328,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
     await tester.pumpAndSettle();
-    expect(find.text('Sign out of Photos?'), findsOneWidget);
+    expect(find.text('Sign out of Stube Photos?'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
     await settle(
       tester,
@@ -2360,7 +2360,7 @@ void main() {
 
       expect(
         find.text(
-          'Anything you shared to Photos that is still being added stops. '
+          'Anything you shared to Stube Photos that is still being added stops. '
           'The originals stay where they are, and files already added stay '
           'in your library.',
         ),
@@ -2529,7 +2529,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Sign out of Photos?'), findsOneWidget);
+      expect(find.text('Sign out of Stube Photos?'), findsOneWidget);
       final staleConfirmation = tester
           .widget<FilledButton>(find.widgetWithText(FilledButton, 'Sign out'))
           .onPressed!;
@@ -2551,7 +2551,7 @@ void main() {
       );
 
       expect(appSessions.signOutCalls, 1);
-      expect(find.text('Sign out of Photos?'), findsNothing);
+      expect(find.text('Sign out of Stube Photos?'), findsNothing);
       expect(find.textContaining('Signed out'), findsOneWidget);
       staleConfirmation();
       await tester.pumpAndSettle();
@@ -2645,7 +2645,7 @@ void main() {
       staleInlineSignOut();
       await tester.pumpAndSettle();
       expect(observer.pushes, pickerRouteCount);
-      expect(find.text('Sign out of Photos?'), findsNothing);
+      expect(find.text('Sign out of Stube Photos?'), findsNothing);
       expect(
         find.byKey(const ValueKey<String>('photos-account-picker')),
         findsOneWidget,
@@ -2671,7 +2671,7 @@ void main() {
       expect(observer.pushes, choicePushesBefore);
       expect(choiceCalls, 0);
       expect(signOutCalls, 0);
-      expect(find.text('Sign out of Photos?'), findsNothing);
+      expect(find.text('Sign out of Stube Photos?'), findsNothing);
       await tester.pumpAndSettle();
       expect(observer.pops, choicePopsBefore + 1);
       expect(observer.removes, choiceRemovesBefore);
@@ -2698,7 +2698,7 @@ void main() {
       expect(observer.removes, signOutRemovesBefore);
       expect(observer.pushes, signOutPushesBefore);
       expect(signOutCalls, 0);
-      expect(find.text('Sign out of Photos?'), findsNothing);
+      expect(find.text('Sign out of Stube Photos?'), findsNothing);
       await tester.pumpAndSettle();
       expect(observer.pops, signOutPopsBefore + 1);
       expect(observer.removes, signOutRemovesBefore);
@@ -2714,7 +2714,7 @@ void main() {
       inlineSignOut();
       await tester.pumpAndSettle();
       expect(observer.pushes, routesBeforeConfirmation + 1);
-      expect(find.text('Sign out of Photos?'), findsOneWidget);
+      expect(find.text('Sign out of Stube Photos?'), findsOneWidget);
       final staleConfirmation = tester
           .widget<FilledButton>(find.widgetWithText(FilledButton, 'Sign out'))
           .onPressed!;
@@ -2731,14 +2731,14 @@ void main() {
       expect(observer.pushes, routesWithConfirmation);
       expect(signOutCalls, 0);
       await tester.pumpAndSettle();
-      expect(find.text('Sign out of Photos?'), findsNothing);
+      expect(find.text('Sign out of Stube Photos?'), findsNothing);
 
       final pendingInlineSignOut = tester
           .widget<TextButton>(find.widgetWithText(TextButton, 'Sign out'))
           .onPressed!;
       pendingInlineSignOut();
       await tester.pumpAndSettle();
-      expect(find.text('Sign out of Photos?'), findsOneWidget);
+      expect(find.text('Sign out of Stube Photos?'), findsOneWidget);
       final pendingConfirmation = tester
           .widget<FilledButton>(find.widgetWithText(FilledButton, 'Sign out'))
           .onPressed!;
@@ -2746,7 +2746,7 @@ void main() {
 
       setHost!(() => showScreen = false);
       await tester.pumpAndSettle();
-      expect(find.text('Sign out of Photos?'), findsNothing);
+      expect(find.text('Sign out of Stube Photos?'), findsNothing);
       expect(
         tester.state<NavigatorState>(find.byType(Navigator)).mounted,
         isTrue,

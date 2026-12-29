@@ -524,6 +524,7 @@ void main() {
       expect(find.text('Files'), findsOneWidget);
       expect(find.text('Notes'), findsOneWidget);
       for (final (label, icon) in [
+        ('report.pdf', 'file-pdf'),
         ('Files', 'folder'),
         ('Notes', 'file-text'),
       ]) {

@@ -52,6 +52,8 @@ The sign-in screen in Evening uses teal for the passkey action. Password and rec
 
 **Status colours start from the Okabe-Ito colour-blind-safe set, darkened for text.** Every status also carries an icon and a word. Colour is never the only signal.
 
+**Eight swatches are for a person's own things.** `swatch-teal` to `swatch-grey` each have an edge and a soft ground. Calendar uses them to tell calendars apart. They have no meaning of their own, so the name always stands beside the colour.
+
 ### Type
 
 **Atkinson Hyperlegible Next for all text, Atkinson Hyperlegible Mono for paths and codes.** Next is variable, weights 200 to 800. The Braille Institute designed the family for low-vision readers, and its letterforms are hard to confuse (I l 1, 0 O). That suits a household with children and older relatives. The SIL Open Font License 1.1 allows self-hosting and bundling in apps. The latin subset is about 34 KB as woff2. Fonts are self-hosted, with no font CDN at runtime. Inter was rejected because it is generic and everywhere. System fonts were rejected because they look different per platform, and Flutter needs a bundled font anyway.

@@ -14,10 +14,12 @@ pub mod folders;
 mod history;
 pub mod items;
 mod jobs;
+mod link_download;
 mod mcp;
 pub mod mounts;
 pub mod names;
 pub mod nodes;
+pub mod notebooks;
 mod notices;
 pub mod page_reader;
 mod path_ids;
@@ -151,6 +153,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "link_uploads",
         sql: include_str!("../migrations/0018_link_uploads.sql"),
     },
+    Migration {
+        version: 19,
+        name: "notebooks",
+        sql: include_str!("../migrations/0019_notebooks.sql"),
+    },
 ];
 
 /// The Files module.
@@ -170,7 +177,7 @@ impl Module for Files {
         // server refuses a declared capability it does not provide, and discovery would
         // advertise WebDAV before it is served (files design D1, amended).
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
-            .contract("^1.20")
+            .contract("^1.30")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
@@ -213,6 +220,9 @@ impl Module for Files {
         for route in archive::routes() {
             contributions.add(path_ids::describe(route));
         }
+        for route in link_download::routes() {
+            contributions.add(path_ids::describe(route));
+        }
         for route in mounts::routes() {
             contributions.add(path_ids::describe(route));
         }
@@ -228,6 +238,7 @@ impl Module for Files {
         }
         add_history(contributions)?;
         add_sync_report(contributions)?;
+        add_notebooks(contributions)?;
         for route in uploads::routes() {
             contributions.add(path_ids::describe(route));
         }
@@ -323,6 +334,9 @@ impl Module for Files {
                 "stop_sync_pairing" => sync_pairings::stop::call(module, ctx, args).await,
                 "sync_pairings" => sync_pairings::call(module, ctx.principal(), args).await,
                 "sync_report" => sync_report::call(module, ctx.principal(), args).await,
+                "list_notebooks" | "create_notebook" | "remove_notebook" | "list_notes" => {
+                    notebooks::call(module, ctx, action, args).await
+                }
                 "versions" | "restore_version" => versions::call(module, ctx, action, args).await,
                 _ => mcp::call(module, ctx, action, args).await,
             }
@@ -371,6 +385,16 @@ fn add_sync_report(contributions: &mut Contributions) -> Result<(), ModuleError>
     contributions.add(sync_pairings::stop::tool().map_err(|error| ModuleError(error.to_string()))?);
     contributions.add(sync_pairings::tool().map_err(|error| ModuleError(error.to_string()))?);
     contributions.add(sync_report::tool().map_err(|error| ModuleError(error.to_string()))?);
+    Ok(())
+}
+
+fn add_notebooks(contributions: &mut Contributions) -> Result<(), ModuleError> {
+    for route in notebooks::routes() {
+        contributions.add(path_ids::describe(route));
+    }
+    for tool in notebooks::tools().map_err(|error| ModuleError(error.to_string()))? {
+        contributions.add(tool);
+    }
     Ok(())
 }
 
@@ -453,7 +477,7 @@ mod tests {
         let manifest = Files::default().manifest();
 
         assert_eq!(manifest.id, "files");
-        assert_eq!(manifest.contract, "^1.20");
+        assert_eq!(manifest.contract, "^1.30");
         assert!(manifest.default_enabled);
         assert_eq!(manifest.protocols, ["webdav"]);
         assert_eq!(
