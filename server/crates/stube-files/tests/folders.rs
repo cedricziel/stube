@@ -3,6 +3,8 @@
 
 pub mod common;
 
+use std::collections::HashMap;
+
 use common::{
     account_of, app, begin, call, context, engine, grant, home, household, linked_file,
     linked_folder, member, migrated,
@@ -657,6 +659,59 @@ async fn a_name_finds_the_one_child_that_has_it() {
     assert_eq!(named("PAPERWORK").await, ["Paperwork"]);
     assert_eq!(named("Paper").await, [""; 0]);
     assert_eq!(named("Letter.pdf").await, [""; 0], "in another folder");
+}
+
+#[tokio::test]
+async fn names_are_listed_as_people_count_across_pages() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let counted = [
+        ".hidden",
+        "2024-9-1",
+        "2024-10-01",
+        "Ärger",
+        "IMG_1",
+        "img_0002",
+        "Scan 2",
+        "scan 10",
+        "Scan 100",
+        "zebra",
+    ];
+    let mut tx = begin(db.db(), h).await;
+    let mut ids = HashMap::new();
+    for name in counted.iter().rev() {
+        ids.insert(*name, linked_file(&mut tx, &alice, space, root, name).await);
+    }
+    tx.commit().await.unwrap();
+
+    for order in [Order::Asc, Order::Desc] {
+        let mut seen = Vec::new();
+        let mut cursor = None;
+        loop {
+            let query = ChildrenQuery {
+                order,
+                ..query(cursor, 3)
+            };
+            let page = folders::children(&ctx, &alice, root, query).await.unwrap();
+            seen.extend(page.items.into_iter().map(|item| item.name));
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        if order == Order::Desc {
+            seen.reverse();
+        }
+        assert_eq!(seen, counted);
+    }
+
+    let app = app(&db, ctx, alice, "alice");
+    let (_, rows) = placed(&app, "alice", root, &[ids["scan 10"]], "").await;
+    let before = format!("stube:files:file:{}", ids["Scan 2"]);
+    assert_eq!(rows, [("scan 10".to_owned(), Some(before))]);
 }
 
 /// The answer of the placed route for `ids` in `folder`: each name with the ID before it, or

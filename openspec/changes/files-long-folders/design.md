@@ -14,7 +14,9 @@ The size sort was not measured at 100,000 rows. With the rights of the rows alre
 
 ## D2. Who sorts
 
-The window sorts a folder of one page by the person's language and by the numbers in names. It cannot do that for rows it does not have, so a longer folder keeps the server's order. The server compares names byte by byte, so `Scan 10` comes before `Scan 2` in a long folder. Task 4.1 removes that difference on the server.
+The window sorts a folder of one page by the person's language and by the numbers in names. It cannot do that for rows it does not have, so a longer folder keeps the server's order. The server orders names with an ICU collation that reads numbers by their value and compares letters as Unicode does (`m_files.natural_names`, locale `und-u-kn`). On a mixed sample of 17 names it gave the same order as the browser. A language that orders letters in its own way, such as Swedish with `ä` after `z`, can still differ between a short and a long folder.
+
+The collation has no index: on 100,000 bare rows a first page took 24 ms instead of 17 ms, far below the rights check. Without an index, a new ICU version in the database image cannot leave a stale one; PostgreSQL then only warns about the changed version. Cursors of the old order are refused, because they would skip or repeat rows.
 
 ## D3. One read at a time
 

@@ -88,7 +88,7 @@ What people can do in Stube is also available through a REST API and to AI assis
 
 To build everything you need stable Rust, Flutter, Python 3.9 or later, the Node.js version in `.nvmrc`, and pnpm.
 
-The server starts only when it finds `vips` and `ffmpeg` (`libvips-tools` and `ffmpeg` on Debian). It also needs PostgreSQL with the pgvector extension, and a database role that is not a superuser. As a PostgreSQL administrator, run this in `psql`:
+The server starts only when it finds `vips` and `ffmpeg` (`libvips-tools` and `ffmpeg` on Debian). It also needs PostgreSQL built with ICU support and with the pgvector extension, and a database role that is not a superuser. The PostgreSQL images that Stube names and the Debian packages have ICU; without it the server stops at a Files migration with "ICU is not supported in this build". As a PostgreSQL administrator, run this in `psql`:
 
 ```sql
 CREATE ROLE stube LOGIN PASSWORD 'stube';
