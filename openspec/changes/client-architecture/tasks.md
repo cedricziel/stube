@@ -351,3 +351,6 @@ Each task replaces hand-written response types and literal-path calls of one app
 - [ ] 43.5 System apps, after 43.4.
 - [ ] 43.6 Describe the Files operations the same way, then move Files.
 - [ ] 43.7 Contacts, Tasks and Calendar.
+- [x] 43.8 Ratchet for the web: a lint rule counts the hand-written API calls, and CI lets the count only go down; prove with rule tests and `scripts/tests/test_api_ratchet.py`.
+- [ ] 43.9 Ratchet for Dart, counting the hand-written API paths in packages and apps the same way.
+- [ ] 43.10 Turn the web rule into a plain ban: when 43.1 to 43.7 are done, `eslint-suppressions.json` is gone.

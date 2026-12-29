@@ -1,0 +1,447 @@
+{
+  "server/crates/stube-calendar/web/src/DeleteCalendar.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-calendar/web/src/Deleted.svelte": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "server/crates/stube-calendar/web/src/EventForm.svelte": {
+    "stube/generated-client": {
+      "count": 3
+    }
+  },
+  "server/crates/stube-calendar/web/src/LeaveCalendar.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-calendar/web/src/Naming.svelte": {
+    "stube/generated-client": {
+      "count": 3
+    }
+  },
+  "server/crates/stube-calendar/web/src/Root.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-calendar/web/src/TakeOver.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-calendar/web/src/api.ts": {
+    "stube/generated-client": {
+      "count": 3
+    }
+  },
+  "server/crates/stube-calendar/web/src/hiding.ts": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "server/crates/stube-calendar/web/src/import.ts": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "server/crates/stube-calendar/web/src/save.ts": {
+    "stube/generated-client": {
+      "count": 3
+    }
+  },
+  "server/crates/stube-contacts/web/src/ContactForm.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-contacts/web/src/Import.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-contacts/web/src/Root.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-contacts/web/src/api.ts": {
+    "stube/generated-client": {
+      "count": 3
+    }
+  },
+  "server/crates/stube-contacts/web/src/save.ts": {
+    "stube/generated-client": {
+      "count": 3
+    }
+  },
+  "server/crates/stube-files/web/src/DraftCopy.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-files/web/src/NoteEditor.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-files/web/src/api.ts": {
+    "stube/generated-client": {
+      "count": 37
+    }
+  },
+  "server/crates/stube-files/web/src/document-text.ts": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-files/web/src/file-bill.ts": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-files/web/src/note-save.ts": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "server/crates/stube-files/web/src/note-tick.ts": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-files/web/src/notes/NotePane.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-files/web/src/notes/api.ts": {
+    "stube/generated-client": {
+      "count": 13
+    }
+  },
+  "server/crates/stube-files/web/src/notes/desk.ts": {
+    "stube/generated-client": {
+      "count": 4
+    }
+  },
+  "server/crates/stube-files/web/src/previews.ts": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-files/web/src/private-copy.ts": {
+    "stube/generated-client": {
+      "count": 3
+    }
+  },
+  "server/crates/stube-files/web/src/search.ts": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "server/crates/stube-music/web/src/Player.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-music/web/src/Root.svelte": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "server/crates/stube-photos/web/src/AlbumReview.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-photos/web/src/PhoneBackups.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-photos/web/src/Viewer.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-photos/web/src/albums.ts": {
+    "stube/generated-client": {
+      "count": 5
+    }
+  },
+  "server/crates/stube-photos/web/src/asset.ts": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "server/crates/stube-photos/web/src/bulk.ts": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-photos/web/src/download.ts": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "server/crates/stube-photos/web/src/leave.ts": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "server/crates/stube-photos/web/src/left-behind.ts": {
+    "stube/generated-client": {
+      "count": 4
+    }
+  },
+  "server/crates/stube-photos/web/src/library-destination.ts": {
+    "stube/generated-client": {
+      "count": 3
+    }
+  },
+  "server/crates/stube-photos/web/src/library-import.ts": {
+    "stube/generated-client": {
+      "count": 3
+    }
+  },
+  "server/crates/stube-photos/web/src/library-stored.ts": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "server/crates/stube-photos/web/src/timeline.ts": {
+    "stube/generated-client": {
+      "count": 6
+    }
+  },
+  "server/crates/stube-photos/web/src/upload-destination.ts": {
+    "stube/generated-client": {
+      "count": 4
+    }
+  },
+  "server/crates/stube-photos/web/src/upload-queue.ts": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "server/crates/stube-tasks/web/src/Root.svelte": {
+    "stube/generated-client": {
+      "count": 22
+    }
+  },
+  "web/packages/ui/src/sharing.ts": {
+    "stube/generated-client": {
+      "count": 12
+    }
+  },
+  "web/packages/upload/src/resumable.ts": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "web/shell/src/boot/boot.ts": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "web/shell/src/context/account.ts": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "web/shell/src/context/api.ts": {
+    "stube/generated-client": {
+      "count": 3
+    }
+  },
+  "web/shell/src/context/notifications.ts": {
+    "stube/generated-client": {
+      "count": 8
+    }
+  },
+  "web/shell/src/context/objects.ts": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "web/shell/src/desktop/persist.ts": {
+    "stube/generated-client": {
+      "count": 4
+    }
+  },
+  "web/shell/src/desktop/updates.ts": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "web/shell/src/launcher/Launcher.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "web/shell/src/launcher/details.ts": {
+    "stube/generated-client": {
+      "count": 4
+    }
+  },
+  "web/shell/src/notice/backup.ts": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "web/shell/src/share/redeem.ts": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "web/shell/src/share/save.ts": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "web/shell/src/upload.ts": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "web/system/src/Export.svelte": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "web/system/src/admin/Apps.svelte": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "web/system/src/admin/Backups.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "web/system/src/admin/HouseholdData.svelte": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "web/system/src/admin/Invitations.svelte": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "web/system/src/admin/JoinRules.svelte": {
+    "stube/generated-client": {
+      "count": 3
+    }
+  },
+  "web/system/src/admin/Members.svelte": {
+    "stube/generated-client": {
+      "count": 4
+    }
+  },
+  "web/system/src/admin/MountHouseholds.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "web/system/src/admin/Overview.svelte": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "web/system/src/admin/Providers.svelte": {
+    "stube/generated-client": {
+      "count": 5
+    }
+  },
+  "web/system/src/admin/RecoveryLinks.svelte": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "web/system/src/admin/Search.svelte": {
+    "stube/generated-client": {
+      "count": 4
+    }
+  },
+  "web/system/src/admin/Storage.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "web/system/src/admin/instance.ts": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "web/system/src/api.ts": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "web/system/src/settings/AppPasswords.svelte": {
+    "stube/generated-client": {
+      "count": 3
+    }
+  },
+  "web/system/src/settings/DeviceSetup.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "web/system/src/settings/Households.svelte": {
+    "stube/generated-client": {
+      "count": 3
+    }
+  },
+  "web/system/src/settings/Language.svelte": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "web/system/src/settings/MyData.svelte": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "web/system/src/settings/Profile.svelte": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "web/system/src/settings/Sessions.svelte": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "web/system/src/settings/Storage.svelte": {
+    "stube/generated-client": {
+      "count": 1
+    }
+  },
+  "web/system/src/settings/Tokens.svelte": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "web/system/src/settings/security/Passkeys.svelte": {
+    "stube/generated-client": {
+      "count": 4
+    }
+  },
+  "web/system/src/settings/security/Password.svelte": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  },
+  "web/system/src/settings/security/RecoveryCodes.svelte": {
+    "stube/generated-client": {
+      "count": 2
+    }
+  }
+}

@@ -96,7 +96,7 @@ def jobs_for(path: str) -> set[str]:
         }:
             jobs.add("api")
         return jobs
-    if path in {".prettierrc.json", ".prettierignore", "eslint.config.js", "vitest.config.ts"}:
+    if path in {".prettierrc.json", ".prettierignore", "eslint.config.js", "eslint-suppressions.json", "vitest.config.ts"}:
         return {"web"}
     if path == "web/packages/sdk/src/contract.ts":
         return WEB | {"dart"}
