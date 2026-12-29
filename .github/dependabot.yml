@@ -14,6 +14,16 @@ updates:
       # Kept by one person and pinned exactly. Read the changes and update it by hand;
       # `cargo deny` still reports advisories.
       - dependency-name: calcard-next
+  - package-ecosystem: bundler
+    directory: "/clients"
+    schedule:
+      interval: daily
+    assignees: [cedricziel]
+  - package-ecosystem: swift
+    directory: "/clients/apps/tv"
+    schedule:
+      interval: daily
+    assignees: [cedricziel]
   - package-ecosystem: pub
     directory: "/clients"
     schedule:

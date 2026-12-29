@@ -14,3 +14,14 @@ The tvOS app SHALL allow remote browsing of authorized Photos albums and Music t
 #### Scenario: Leave the TV
 - **WHEN** the viewer disconnects or backgrounds the app
 - **THEN** playback stops and returning requires a new connection
+
+### Requirement: Internal Apple TV beta
+The signed archive workflow SHALL offer an internal tvOS TestFlight build on Xcode 27.
+
+#### Scenario: Explicit upload
+- **WHEN** a maintainer selects tv, a release version and TestFlight on a manual main run
+- **THEN** Fastlane signs and uploads the tvOS build for internal testing
+
+#### Scenario: Missing opt-in
+- **WHEN** a TV upload is requested on another branch or without TestFlight enabled
+- **THEN** the workflow does not upload a build
