@@ -362,3 +362,49 @@ footer {
     scroll-behavior: auto;
   }
 }
+
+.matrix.prose {
+  max-width: 100%;
+}
+.matrix section {
+  padding: 0;
+}
+.matrix :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  background: var(--surface);
+}
+.matrix td:first-child {
+  max-width: 16ch;
+  font-weight: 600;
+}
+.matrix h2 {
+  margin-top: var(--space-6);
+}
+.matrix th {
+  white-space: nowrap;
+}
+#filters:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+}
+#filters :is(input, select, button) {
+  display: block;
+  max-width: 100%;
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--ink-muted);
+  border-radius: var(--radius-xs);
+  padding: var(--space-2) var(--space-3);
+}
+#filters button {
+  cursor: pointer;
+}
+#filters span {
+  align-self: center;
+  color: var(--ink-muted);
+}
