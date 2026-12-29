@@ -161,6 +161,18 @@ class EnglishHubTexts extends HubTexts {
   @override
   String lastGoodBackup(String when) => 'Last good backup: $when';
   @override
+  String lastUpdateCopied(String when) =>
+      'Last update: $when, with a copy of the database made first.';
+  @override
+  String lastUpdateNoDestination(String when) =>
+      'The last update ($when) ran without a copy of the database, because no backup destination is set up.';
+  @override
+  String lastUpdateNoStep(String when) =>
+      'The last update ($when) ran without the copy step, so no copy of the database was made first. The backup guide describes how to get one.';
+  @override
+  String lastUpdateWithoutCopy(String when, String? reason) =>
+      'Warning: the last update ($when) ran without a copy of the database, because it could not be made: ${reason ?? 'no reason recorded'}.';
+  @override
   String get backupsStopped =>
       'Backups have stopped. Check the schedule and reconnect the original storage.';
   @override
