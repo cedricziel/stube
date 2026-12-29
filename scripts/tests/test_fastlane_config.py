@@ -116,7 +116,7 @@ class FastlaneConfigTest(unittest.TestCase):
 
     def test_build_tool_versions_are_pinned(self):
         self.assertIn('ruby "4.0.10"', GEMFILE.read_text())
-        self.assertIn('gem "fastlane", "2.240.1"', GEMFILE.read_text())
+        self.assertIn('gem "fastlane", "2.243.0"', GEMFILE.read_text())
         self.assertEqual("4.0.10", RUBY_VERSION.read_text().strip())
         self.assertEqual("3.50.1", json.loads(FVMRC.read_text())["flutter"])
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
