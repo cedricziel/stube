@@ -299,7 +299,7 @@ fn open_object() -> Schema {
 
 /// The caller's account.
 fn me() -> Schema {
-    all(&[
+    let members = [
         ("id", text()),
         ("username", text()),
         ("language", language()),
@@ -307,7 +307,15 @@ fn me() -> Schema {
         ("email", nullable_text()),
         ("email_verified", flag()),
         ("instance_admin", flag()),
-    ])
+        ("password_sign_in", flag()),
+    ];
+    // An app keeps reading servers from before `password_sign_in`.
+    let required: Vec<&str> = members
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| *name != "password_sign_in")
+        .collect();
+    object(&inlined(&members), &required)
 }
 
 fn me_change() -> Schema {
