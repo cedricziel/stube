@@ -1762,3 +1762,56 @@ async fn attach(
     .parse()
     .unwrap()
 }
+
+/// Someone moves the attached folder: the move holds the folder and then changes permissions.
+#[tokio::test]
+async fn a_scan_takes_its_folder_before_permissions() {
+    let world = World::new().await;
+    world.write("old.txt", b"stable");
+    world.scan().await;
+    std::fs::rename(world.host("old.txt"), world.host("new.txt")).unwrap();
+    let mut other = common::begin(world.db.db(), world.household).await;
+    sqlx::query(
+        "SELECT FROM m_files.nodes \
+          WHERE id = (SELECT folder_id FROM m_files.mounts WHERE id = $1) FOR UPDATE",
+    )
+    .bind(world.mount)
+    .execute(other.conn())
+    .await
+    .unwrap();
+
+    let scope = world.scope();
+    let scan = stube_files::scan::scan_attachment(&world.ctx, &scope, world.mount, None);
+    let other = async {
+        loop {
+            sqlx::query("SELECT pg_stat_clear_snapshot()")
+                .execute(other.conn())
+                .await
+                .unwrap();
+            let waits: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+                  WHERE datname = current_database() \
+                    AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+            )
+            .fetch_one(other.conn())
+            .await
+            .unwrap();
+            if waits {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        sqlx::query("SELECT FROM core.authz_revisions FOR UPDATE")
+            .execute(other.conn())
+            .await
+            .unwrap();
+        other.commit().await.unwrap();
+    };
+    let met = async { tokio::join!(scan, other).0 };
+    let report = tokio::time::timeout(std::time::Duration::from_secs(30), met)
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(report.moved, 1, "{report:?}");
+}
