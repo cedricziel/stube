@@ -124,7 +124,7 @@ For a calendar that a member adds, the audience is its own type `calendar/added`
 
 - **Other members, household owners and admins:** nothing. They can start a new index run and see that it finished. The answer holds no numbers of documents.
 - **An app or assistant that the member allowed:** what the member may read, within the scopes that they gave.
-- **Whoever runs the server:** everything. The words of private events and contacts are in the database today, and with this change a second time in the search tables. They are also in backups, until those expire. The server needs readable text to search it. The privacy text says today that whoever runs the server can reach the stored data. The guides for calendars and contacts add "also the copy that search uses". The user approved this copy on 29 December 2026.
+- **Whoever runs the server:** everything. The words of private events and contacts are in the database today, and with this change a second time in the search tables. They are also in backups, until those expire. The server needs readable text to search it. The privacy text says today that whoever runs the server can reach the stored data. The guides for calendars and contacts add "also the copy that search uses". Decided for this change on 29 December 2026.
 - **Logs and metrics:** no query, title, snippet or ID of an item. The number of waiting documents is counted for the whole server, as today, and carries no household or module.
 - **On devices:** Hub keeps the last query in memory only, as today, and no results.
 
