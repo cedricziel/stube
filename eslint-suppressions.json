@@ -144,11 +144,6 @@
       "count": 2
     }
   },
-  "server/crates/stube-tasks/web/src/Root.svelte": {
-    "stube/generated-client": {
-      "count": 22
-    }
-  },
   "web/packages/ui/src/sharing.ts": {
     "stube/generated-client": {
       "count": 12
