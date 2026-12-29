@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:photo_manager/photo_manager.dart';
 
 import 'library_identity.dart';
@@ -137,6 +138,7 @@ final class PhotoKitContent implements LibraryContent {
       throw const LibraryIdentityNotCurrent(IdentityCurrency.stale);
     }
     File? file;
+    var failure = const LibraryOriginalUnavailable();
     try {
       // What an export cut off by the end of the app left behind would be served as whole.
       if (!_swept) {
@@ -158,13 +160,54 @@ final class PhotoKitContent implements LibraryContent {
               ))) {
         return file;
       }
-    } on Object {
-      // Whatever failed, the item is retried by a later run.
+      if (file != null) {
+        failure = const LibraryOriginalUnavailable(OriginalWait.edit);
+      }
+    } on Object catch (error) {
+      failure = _why(error);
     }
     if (file != null) await _discard(file);
     // A failed export can leave a partial file behind, under a path the plugin would reuse.
     await kit.clearExports();
-    throw const LibraryOriginalUnavailable();
+    throw failure;
+  }
+
+  // The plugin reports a system error as `Domain (code)`. Only that is kept: its message
+  // names the item.
+  static final _systemError = RegExp(r'^([A-Za-z0-9._]+) \((-?\d+)\)$');
+
+  static LibraryOriginalUnavailable _why(Object error) {
+    if (error is FileSystemException && error.osError?.errorCode == 28) {
+      return const LibraryOriginalUnavailable(OriginalWait.phoneFull);
+    }
+    final match = error is PlatformException
+        ? _systemError.firstMatch(error.code)
+        : null;
+    if (match == null) return const LibraryOriginalUnavailable();
+    final domain = match.group(1)!;
+    final code = int.parse(match.group(2)!);
+    final reason = switch ((domain, code)) {
+      // PHPhotosError: networkAccessRequired, networkError, notEnoughSpace.
+      ('PHPhotosErrorDomain', 3164 || 3169) ||
+      ('NSURLErrorDomain', _) => OriginalWait.offline,
+      ('PHPhotosErrorDomain', 3305) ||
+      ('NSCocoaErrorDomain', 640) ||
+      ('NSPOSIXErrorDomain', 28) ||
+      ('AVFoundationErrorDomain', -11807) => OriginalWait.phoneFull,
+      ('CloudPhotoLibraryErrorDomain', _) => OriginalWait.cloud,
+      _ => OriginalWait.unreadable,
+    };
+    if (reason != OriginalWait.unreadable) {
+      return LibraryOriginalUnavailable(reason);
+    }
+    // Cut so that the row's problem code stays within its 64 characters.
+    final tail = '.$code';
+    final name = domain.toLowerCase();
+    final room = 64 - '${reason.problem}:'.length - tail.length;
+    return LibraryOriginalUnavailable(
+      reason,
+      '${name.length > room ? name.substring(0, room) : name}$tail',
+    );
   }
 
   // Only ever a file in the app's own temporary folder.

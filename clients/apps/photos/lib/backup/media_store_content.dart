@@ -24,8 +24,20 @@ enum OriginalWait {
   /// Android would hand the image out without its location.
   location('location-access'),
 
-  /// The phone, or its cloud, did not hand it out.
+  /// The phone, or its cloud, did not hand it out, and did not say why.
   unreadable('original-unavailable'),
+
+  /// Fetching it needs a network the phone did not have.
+  offline('original-offline'),
+
+  /// The phone had no room to prepare it.
+  phoneFull('original-phone-full'),
+
+  /// iCloud did not deliver it.
+  cloud('original-icloud'),
+
+  /// The phone handed out another file than the edited version.
+  edit('original-edit'),
 
   /// The app did not ask for it: the network rule no longer allows the read.
   notAllowed(null);
@@ -41,10 +53,20 @@ enum OriginalWait {
 /// location metadata). Nothing was read.
 final class LibraryOriginalUnavailable implements Exception {
   /// The fixed-code refusal.
-  const LibraryOriginalUnavailable([this.reason = OriginalWait.unreadable]);
+  const LibraryOriginalUnavailable([
+    this.reason = OriginalWait.unreadable,
+    this.systemError,
+  ]);
 
   /// Why it waits.
   final OriginalWait reason;
+
+  /// The system's error domain and code, as `domain.code`, when the reason is not known.
+  final String? systemError;
+
+  /// The row's problem code: the reason's, followed by [systemError] when there is one.
+  String? get problem =>
+      systemError == null ? reason.problem : '${reason.problem}:$systemError';
 
   @override
   String toString() => 'LibraryOriginalUnavailable';

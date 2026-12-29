@@ -738,6 +738,20 @@ An item whose original the phone does not hand out SHALL be skipped, SHALL be na
 - **WHEN** access is limited, a shared album could not be listed, videos are left out and the item is a video, the item is from before the start day, or a continued backup is not finished yet
 - **THEN** the item keeps waiting
 
+### Requirement: An item that cannot be read says why
+
+An item that waits because its bytes were not handed out SHALL say which of these it was, with the step that helps: no network, a phone without room, iCloud did not deliver, or the edited version was not handed out. Otherwise the app SHALL NOT claim a reason, and SHALL show the system's error domain and code when it has them. It SHALL NOT keep or show the system's message, a file name, an identifier or a path.
+
+#### Scenario: A known reason is said
+
+- **WHEN** an iPhone refuses an item for lack of a network or of room
+- **THEN** its row says so and what to do
+
+#### Scenario: An unknown reason shows the system's code
+
+- **WHEN** the system fails with a code the app has no words for
+- **THEN** the row shows the domain and the code, and nothing of the message
+
 ### Requirement: Backup settings can be changed and backup turned off
 
 The Backup screen SHALL let the person change the album choice, the network rule, the charger rule and whether videos are included on a set-up phone, and the backup settings SHALL let them turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again, which SHALL bring automatic backup back if it was on before. Neither SHALL delete anything on the server or on the phone.

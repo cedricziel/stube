@@ -268,8 +268,12 @@ Future<StagePassOutcome> stageBackup({
     counts = waitingShared(counts);
   }
 
-  Future<void> waitForOriginal(AssetKey key, OriginalWait reason) async {
-    await ledger.noteWaiting(key, reason.problem);
+  Future<void> waitForOriginal(
+    AssetKey key,
+    LibraryOriginalUnavailable waiting,
+  ) async {
+    final reason = waiting.reason;
+    await ledger.noteWaiting(key, waiting.problem);
     counts = counts.copy(
       waitingForOriginal: counts.waitingForOriginal + 1,
       waitingForLocation:
@@ -325,7 +329,7 @@ Future<StagePassOutcome> stageBackup({
           // The platform lists it and says nothing more about it. Named as waiting: skipped
           // without a word it would wait forever while every run ends well.
           if (row.status == 'pending') await ledger.markHashing(key);
-          await waitForOriginal(key, OriginalWait.unreadable);
+          await waitForOriginal(key, const LibraryOriginalUnavailable());
           continue;
         }
         if (row.status == 'hashing' && row.blake3 != null) {
@@ -369,7 +373,7 @@ Future<StagePassOutcome> stageBackup({
             await hold(key);
             continue;
           }
-          await waitForOriginal(key, waiting.reason);
+          await waitForOriginal(key, waiting);
           continue;
         } on LedgerException {
           rethrow;

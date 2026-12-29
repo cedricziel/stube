@@ -44,6 +44,7 @@ final class _Item {
 
 final kitCalls = <String>[];
 var exportFails = false;
+Object? exportError;
 var unrendered = false;
 var exportProgress = 0;
 
@@ -69,6 +70,7 @@ final class _Kit implements PhotoKit {
       await Future<void>.delayed(Duration.zero);
       onProgress?.call();
     }
+    if (exportError != null) throw exportError!;
     if (exportFails) throw PlatformException(code: 'iCloud');
     final item = _item(entity);
     return _export(item.name, item.original);
@@ -80,6 +82,7 @@ final class _Kit implements PhotoKit {
     required bool pairedVideo,
     void Function()? onProgress,
   }) async {
+    if (exportError != null) throw exportError!;
     if (exportFails) throw PlatformException(code: 'iCloud');
     final item = _item(entity);
     if (pairedVideo) {
@@ -122,6 +125,7 @@ void main() {
     library = [];
     kitCalls.clear();
     exportFails = false;
+    exportError = null;
     unrendered = false;
     exportProgress = 0;
     messenger.setMockMethodCallHandler(_plugin, (call) async {
@@ -373,5 +377,75 @@ void main() {
 
     expect(asset.localId, 'a1:external_primary:v1:7');
     expect(await read(asset.localId, 'photo'), 'original');
+  });
+
+  for (final (name, thrown, problem) in <(String, Object, String)>[
+    (
+      'no_network',
+      PlatformException(code: 'PHPhotosErrorDomain (3169)'),
+      'original-offline',
+    ),
+    (
+      'a_lost_connection',
+      PlatformException(code: 'NSURLErrorDomain (-1009)'),
+      'original-offline',
+    ),
+    (
+      'no_space_left',
+      PlatformException(code: 'PHPhotosErrorDomain (3305)'),
+      'original-phone-full',
+    ),
+    (
+      'a_full_disk',
+      const FileSystemException('write', 'x', OSError('full', 28)),
+      'original-phone-full',
+    ),
+    (
+      'an_icloud_failure',
+      PlatformException(code: 'CloudPhotoLibraryErrorDomain (81)'),
+      'original-icloud',
+    ),
+    (
+      'any_other_system_error',
+      PlatformException(code: 'PHPhotosErrorDomain (3302)'),
+      'original-unavailable:phphotoserrordomain.3302',
+    ),
+    (
+      'an_error_without_a_code',
+      PlatformException(code: 'IMG_1.MOV could not be read'),
+      'original-unavailable',
+    ),
+  ]) {
+    test('why_an_item_could_not_be_read_is_kept_for_$name', () async {
+      library = [_Item('A/L0/001', 'IMG_1.HEIC')];
+      exportError = thrown;
+
+      await expectLater(
+        read('A/L0/001', 'photo'),
+        throwsA(
+          isA<LibraryOriginalUnavailable>().having(
+            (e) => e.problem,
+            'problem',
+            problem,
+          ),
+        ),
+      );
+    });
+  }
+
+  test('an_edit_the_phone_does_not_hand_out_says_so', () async {
+    library = [_Item('A/L0/001', 'IMG_1.HEIC')..edit = 'edited'];
+    unrendered = true;
+
+    await expectLater(
+      read('A/L0/001', 'photo'),
+      throwsA(
+        isA<LibraryOriginalUnavailable>().having(
+          (e) => e.problem,
+          'problem',
+          'original-edit',
+        ),
+      ),
+    );
   });
 }
