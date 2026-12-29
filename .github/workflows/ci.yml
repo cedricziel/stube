@@ -258,8 +258,18 @@ jobs:
           cache: true
       - run: ${{ matrix.run }}
 
+  # The generated client of the native Apple apps; the runner image ships Swift 6.
+  swift:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'swift')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make swift-check
+
   # Generated artifacts (api-gateway group 17, client-architecture group 5): the document, the
-  # utoipa fixture, stube_api's sources and the web client's types must match the code.
+  # utoipa fixture, the Dart and Swift sources and the web client's types must match the code.
   api:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'api')
@@ -373,7 +383,7 @@ jobs:
   # Single required check for the main-branch ruleset.
   ci:
     if: always()
-    needs: [changes, rust, release-db, release-restore, postgres-restore, restore-drill, architecture, deny, machete, dart, api, web, specs, semver, image, decoder-tests]
+    needs: [changes, rust, release-db, release-restore, postgres-restore, restore-drill, architecture, deny, machete, dart, swift, api, web, specs, semver, image, decoder-tests]
     runs-on: ubuntu-latest
     steps:
       # always(): cancelling a run skips a step without it, and this check would pass.
