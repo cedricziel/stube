@@ -23,6 +23,8 @@ export default defineConfig(
       "clients/",
       "openspec/",
       "docs/",
+      // Written by `make api-client`.
+      "web/packages/sdk/src/generated/",
     ],
   },
   {

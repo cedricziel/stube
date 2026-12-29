@@ -36,8 +36,8 @@ Requires: core-foundation group 16 ("Household modules: storage and service (`st
 
 Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gateway group 17 ("Client generation, stube_core switch, CI (scopes `sdk`, `ci`)")
 
-- [ ] 5.1 Generate `web/packages/sdk/src/generated/openapi.d.ts` with `openapi-typescript` from `server/openapi.json` in `make api-client`, and diff it in `make api-check`; prove with failing test `generated.test-d.ts::household_modules_path_is_typed` and `make api-check` failing when the generated file is stale.
-- [ ] 5.2 Add `createApiClient<Paths>(api)` on `openapi-fetch` with middleware that sends through `ctx.api.fetch` and throws `ProblemError`; prove with failing tests `client.test.ts::validation_problem_becomes_problem_error_with_pointer`, `client.test.ts::forbidden_throws_without_parsing_data`.
+- [x] 5.1 Generate `web/packages/sdk/src/generated/openapi.d.ts` with `openapi-typescript` from `server/openapi.json` in `make api-client`, and diff it in `make api-check`; prove with failing test `generated.test-d.ts::household_modules_path_is_typed` and `make api-check` failing when the generated file is stale.
+- [x] 5.2 Add `createApiClient<Paths>(api)` that sends through `ctx.api.fetch` and throws `ProblemError`; prove with failing tests `client.test.ts::validation_problem_becomes_problem_error_with_pointer`, `client.test.ts::forbidden_throws_without_parsing_data`.
 
 ## 6. `@stube/vite-plugin`
 
@@ -335,3 +335,17 @@ Requires: client-architecture group 11 ("Desktop state"); client-architecture gr
 - [x] 42.2 Restore desktop geometry after temporary viewport clamps and across wide→narrow→wide changes; prove with failing tests `context.test.ts::desktop_geometry_returns_after_narrow_resize` and `persist.test.ts::viewport_clamp_does_not_replace_tab_geometry`.
 - [x] 42.3 Adapt shared Admin/Settings navigation to the app window width while preserving its navigation landmark, current-page state and keyboard access; prove with failing browser tests `browser/admin-layout.test.ts::navigation_uses_full_window_width_when_narrow` and `browser/admin-layout.test.ts::navigation_stays_keyboard_accessible_when_narrow`.
 - [x] 42.4 Run `make web-check`, `openspec validate`, and the project `verify` skill; record the exact tested commit in the PR.
+
+## 43. Typed client in the web apps
+
+Requires: client-architecture group 5 ("Typed API client")
+
+Each task replaces hand-written response types and literal-path calls of one app with `createApiClient<paths>`, one PR per task. The existing tests of the app stay green unchanged. `ctx.api.fetch` stays for bytes, uploads and `/bff/*`.
+
+- [ ] 43.1 Shell (notifications, objects, households, desktop state, manifest, backup notice, launcher).
+- [ ] 43.2 Music.
+- [ ] 43.3 Photos.
+- [ ] 43.4 Describe the success answers and request bodies that `server/openapi.json` leaves out (identity, storage, desktop state and manifest); prove with a failing test that every operation answers a 2xx in the document.
+- [ ] 43.5 System apps, after 43.4.
+- [ ] 43.6 Describe the Files operations the same way, then move Files.
+- [ ] 43.7 Contacts, Tasks and Calendar.
