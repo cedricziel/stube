@@ -144,16 +144,6 @@
       "count": 2
     }
   },
-  "server/crates/stube-music/web/src/Player.svelte": {
-    "stube/generated-client": {
-      "count": 1
-    }
-  },
-  "server/crates/stube-music/web/src/Root.svelte": {
-    "stube/generated-client": {
-      "count": 2
-    }
-  },
   "server/crates/stube-photos/web/src/AlbumReview.svelte": {
     "stube/generated-client": {
       "count": 1

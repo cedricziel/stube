@@ -7,6 +7,8 @@
     type ModuleContext,
     type Route,
   } from "@stube/sdk";
+  import { createApiClient } from "@stube/sdk/client";
+  import type { components, paths } from "@stube/sdk/openapi";
   import {
     Button,
     IconButton,
@@ -24,23 +26,20 @@
 
   let { ctx }: { ctx: ModuleContext } = $props();
   const views = ["Albums", "Artists", "Tracks"];
-  interface Entry {
-    id: string;
-    name?: string;
-    title?: string;
-    year?: number;
-    file_name?: string;
-    artists?: Entry[];
-    album?: Entry;
-    albums?: Entry[];
-    appears_on?: Entry[];
-    discs?: { number: number; tracks: Entry[] }[];
-    track_count?: number;
-  }
-  interface Page {
-    items: Entry[];
-    next_cursor?: string;
-  }
+  type Schemas = components["schemas"];
+  /** What a row, a page or the menu shows of a track, an album or an artist. */
+  type Entry = { id: string } & Partial<
+    Pick<
+      Schemas["TrackDetail"],
+      "title" | "artists" | "album" | "file_name" | "year"
+    > &
+      Pick<
+        Schemas["ArtistDetail"],
+        "name" | "albums" | "appears_on" | "track_count"
+      > &
+      Pick<Schemas["AlbumDetail"], "discs">
+  >;
+  const client = $derived(createApiClient<paths>(ctx.api));
   let collection = $state("albums");
   let id = $state("");
   let file = $state("");
@@ -53,7 +52,7 @@
   let loading = $state(false);
   let generation = 0;
   let player: PlayerHandle;
-  const albumTracks = $derived(
+  const albumTracks = $derived<Entry[]>(
     detail?.discs?.flatMap((disc) => disc.tracks) ?? [],
   );
 
@@ -79,24 +78,21 @@
   async function playAlbum(album: Entry) {
     const mine = ++choice;
     try {
-      const response = await ctx.api.fetch("/api/music/v1/albums/" + album.id, {
+      const { data } = await client.GET("/api/music/v1/albums/{id}", {
+        params: { path: { id: album.id } },
         signal: ctx.signal,
       });
-      if (mine !== choice) return;
-      if (!response.ok) {
-        ctx.toast(
-          [403, 404].includes(response.status)
-            ? "This album is no longer available to you."
-            : "Couldn’t play this album. Try again.",
-          { kind: "error" },
-        );
-        return;
-      }
-      const { discs } = (await response.json()) as Entry;
-      if (mine === choice) play(discs?.flatMap((disc) => disc.tracks) ?? []);
-    } catch {
-      if (!ctx.signal.aborted && mine === choice)
-        ctx.toast("Couldn’t play this album. Try again.", { kind: "error" });
+      if (mine === choice) play(data.discs.flatMap((disc) => disc.tracks));
+    } catch (error) {
+      if (ctx.signal.aborted || mine !== choice) return;
+      const gone =
+        error instanceof ProblemError && [403, 404].includes(error.status);
+      ctx.toast(
+        gone
+          ? "This album is no longer available to you."
+          : "Couldn’t play this album. Try again.",
+        { kind: "error" },
+      );
     }
   }
 
@@ -149,6 +145,34 @@
     ];
   });
 
+  /** The track, album or artist `id`. */
+  async function one(): Promise<Entry> {
+    const options = { params: { path: { id } }, signal: ctx.signal };
+    if (collection === "tracks")
+      return (await client.GET("/api/music/v1/tracks/{id}", options)).data;
+    if (collection === "artists")
+      return (await client.GET("/api/music/v1/artists/{id}", options)).data;
+    return (await client.GET("/api/music/v1/albums/{id}", options)).data;
+  }
+
+  /** The next page of the list they look at. */
+  async function page(): Promise<{
+    items: Entry[];
+    next_cursor?: string | null;
+  }> {
+    const { signal } = ctx;
+    const from = cursor ? { cursor } : {};
+    if (collection === "tracks") {
+      const search = { ...(file ? { file } : {}), ...(query ? { q: query } : {}) };
+      const params = { query: { ...search, ...from } };
+      return (await client.GET("/api/music/v1/tracks", { params, signal })).data;
+    }
+    const params = { query: from };
+    if (collection === "artists")
+      return (await client.GET("/api/music/v1/artists", { params, signal })).data;
+    return (await client.GET("/api/music/v1/albums", { params, signal })).data;
+  }
+
   async function load(more = false) {
     const current = ++generation;
     problem = undefined;
@@ -162,32 +186,20 @@
       loading = false;
       return;
     }
-    const params = new URLSearchParams({
-      ...(file ? { file } : {}),
-      ...(query ? { q: query } : {}),
-      ...(cursor ? { cursor } : {}),
-    }).toString();
-    const suffix = id ? "/" + id : params ? "?" + params : "";
     try {
-      const response = await ctx.api.fetch(
-        "/api/music/v1/" + collection + suffix,
-        { signal: ctx.signal },
-      );
-      if (!response.ok)
-        throw (
-          (await ProblemError.fromResponse(response)) ??
-          new Error("Missing problem")
-        );
-      const data = (await response.json()) as Page | Entry;
+      if (id) {
+        const found = await one();
+        if (current === generation) detail = found;
+        return;
+      }
+      const { items, next_cursor } = await page();
       if (current !== generation) return;
-      if ("items" in data) {
-        if (file && data.items[0]) {
-          ctx.navigate("/track/" + data.items[0].id, { replace: true });
-          return;
-        }
-        rows = [...rows, ...data.items];
-        cursor = data.next_cursor;
-      } else detail = data;
+      if (file && items[0]) {
+        ctx.navigate("/track/" + items[0].id, { replace: true });
+        return;
+      }
+      rows = [...rows, ...items];
+      cursor = next_cursor ?? undefined;
     } catch (error) {
       if (current !== generation) return;
       rows = [];

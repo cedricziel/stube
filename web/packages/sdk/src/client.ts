@@ -97,7 +97,8 @@ function urlOf(template: string, params: AnyOptions["params"]): string {
       throw new TypeError(
         `"${value}" is no value for {${name}} of ${template}`,
       );
-    return encodeURIComponent(value);
+    // A path may hold a colon as it is, and every global ID has some.
+    return encodeURIComponent(value).replaceAll("%3A", ":");
   });
   const query = new URLSearchParams();
   for (const [name, value] of Object.entries(params?.query ?? {}))
