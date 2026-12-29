@@ -1,0 +1,47 @@
+# Manage one inventory across clients
+
+## Purpose
+
+Tables will offer the same authorized outcomes through REST and MCP and let members complete the workflow in web and Hub.
+
+## ADDED Requirements
+
+### Requirement: Manage one inventory across clients
+
+Tables SHALL offer the same authorized outcomes through REST and MCP and let members complete the workflow in web and Hub.
+
+#### Scenario: Build an inventory
+- **WHEN** a member creates and renames a table, adds text, date, decimal and Boolean columns and renames a populated column
+- **THEN** both clients and both transports show the same private schema and existing values
+
+#### Scenario: Share and maintain rows
+- **WHEN** the owner lists grants, adds an editor who enters a drill in Hub and edits its price on web
+- **THEN** REST and MCP list and retrieve the same row under matching location filters and numeric sort, and deletion removes it from both clients
+
+#### Scenario: Take a copy
+- **WHEN** a reader exports via either client or transport
+- **THEN** the archive contains the same authorized schema and records for an unchanged table
+
+#### Scenario: Conflict
+- **WHEN** a member edits or deletes a stale revision
+- **THEN** both transports report 412 urn:stube:problem:precondition-failed and clients retain unsaved input for review
+
+#### Scenario: Bad input
+- **WHEN** a member submits an invalid date
+- **THEN** both transports report 400 urn:stube:problem:validation without changing the table
+
+#### Scenario: Revoked access
+- **WHEN** an owner revokes a member with an open grid and an unused export link
+- **THEN** discovery omits the table, both clients clear it on resync and direct reads, downloads and retries fail with 403 urn:stube:problem:forbidden
+
+#### Scenario: Wrong household
+- **WHEN** a member supplies an ID belonging to a different household
+- **THEN** both transports return 404 urn:stube:problem:not-found
+
+#### Scenario: Denied access
+- **WHEN** a reader attempts a write, an editor changes grants or schema, or a caller lacks the required scope for any operation
+- **THEN** the operation fails with 403 urn:stube:problem:forbidden and releases no protected data or changes
+
+#### Scenario: Retry each mutation
+- **WHEN** an authorized caller repeats any successful mutation with the same inputs and Idempotency-Key
+- **THEN** the original result is returned without duplicate objects, revision increments or grant changes
