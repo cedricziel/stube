@@ -700,7 +700,7 @@ async fn a_full_storage_refuses_the_whole_rename() {
     let list = n.note(&book, "List.md", "Shoes");
     for number in 0..40 {
         let text = format!("[[List]] {number} {}", "a".repeat(10_000));
-        n.note(&book, &format!("Trip {number:02}.md"), &text);
+        n.upload(&book, &format!("Trip {number:02}.md"), &text);
     }
     let dry = json!({"name": "Shoes", "dry_run": true});
     assert_eq!(counts(&n.rename(&n.user, &list, dry)), (40, 0));
