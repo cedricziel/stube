@@ -29,7 +29,9 @@ use stube_sdk::{GlobalId, IssuedToken, LinkLookup, LinkTokenIssuer, Scopes};
 use time::OffsetDateTime;
 use url::Url;
 
-use super::jwt::{ACCESS_TYP, AccessClaims, TOKEN_LIFETIME, TokenKind, sign, verify_signature};
+use super::jwt::{
+    ACCESS_TYP, AMR_DEVICE, AccessClaims, TOKEN_LIFETIME, TokenKind, sign, verify_signature,
+};
 use super::keys::{KeyAlg, KeyError, SigningKeys};
 use super::pat::{PersonalAccessTokens, ResolvedPersonalToken};
 use crate::clock::Clock;
@@ -496,6 +498,7 @@ impl LinkTokenIssuer for TokenVerifiers {
                 kind: TokenKind::Link,
                 sid: uuid::Uuid::now_v7(),
                 auth_time: None,
+                amr: Vec::new(),
             };
             let token =
                 sign(&key, ACCESS_TYP, &claims).map_err(|error| Problem::internal(&error))?;
@@ -597,9 +600,11 @@ fn principal(checked: Checked) -> Result<Principal, Problem> {
     if let Some(role) = checked.standing.role {
         principal = principal.with_membership_role(role);
     }
-    if let Some(at) = claims
-        .auth_time
-        .and_then(|t| OffsetDateTime::from_unix_timestamp(t).ok())
+    // Step-up needs somebody who authenticated where the token is used.
+    if !claims.amr.iter().any(|a| a == AMR_DEVICE)
+        && let Some(at) = claims
+            .auth_time
+            .and_then(|t| OffsetDateTime::from_unix_timestamp(t).ok())
     {
         principal = principal.with_auth_time(at);
     }
