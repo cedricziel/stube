@@ -64,6 +64,7 @@ Requires: notes-app group 6
 
 - [x] 7.1 Tags; prove with `tags_count_only_visible_notes`, `tags_are_what_each_note_answers` (with the same two), `without_access_tags_are_not_found`, `tags_rest_mcp_parity` and `web/test/notes-tags.test.ts` `a_tag_lists_its_notes`.
 - [x] 7.2 Pictures by name and by relative address; prove with `web/test/note-pictures.test.ts` `a_picture_is_shown_when_in_view`, `hidden_and_missing_look_the_same` and `nothing_is_loaded_from_the_internet`.
+- [x] 7.2a Add pictures by paste, drop and chooser; prove with `web/test/note-add-pictures.test.ts` `the_link_is_saved_only_when_the_picture_is_there`, `no_file_is_written_over`, `a_failed_upload_says_so_there_and_can_be_tried_again`, `a_note_that_was_left_gets_its_picture_too`, `a_change_made_meanwhile_stays_in_a_note_that_was_left`, `a_person_who_may_only_view_has_no_such_action` and `a_photo_from_an_iphone_shows_as_the_server_made_it`, with `web/tests/browser/note-add-pictures.test.ts`, and in the page of Hub with `e2e/notes.test.ts` `a_chosen_picture_comes_into_the_note`.
 - [x] 7.3 The note for today; prove with `web/test/notes-today.test.ts` `today_opens_or_starts_one_note` and `the_local_date_counts`.
 
 ## 8. Rename keeps links (scope `files`)

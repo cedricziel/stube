@@ -100,7 +100,17 @@ Write `#recipe` anywhere in a note. The tags of the notebook are listed below th
 
 ## Show a picture
 
-Put the picture into the notebook with Files, then write its name: `![[Map.png]]`. Add a width, such as `![[Map.png|300]]`, to make it smaller. `![The map](Trips/Map.png)` works too. Notes never loads pictures from the internet.
+Paste a picture or a screenshot into a note, or drag picture files onto it. To choose pictures from your device, select **More** and **Add a picture**, or type `/picture`. On a phone, the picture button is in the bar at the bottom while you write. You can add several at once.
+
+![Two pictures on their way into the note Garden, each with Remove beside it](images/notes/picture.png)
+
+Each picture shows where you added it while it uploads. You can go on writing or leave the note. Notes adds the picture once it is uploaded. Keep the browser tab or Hub open until then. If an upload fails, the note says why at that place. Select **Try again** or **Remove**. Your text stays as it is.
+
+The picture is saved in the folder of the note. A screenshot has no name of its own, so it gets the name of the note and the date, such as Garden 2026-12-29.png. No other file is written over. A note can show JPEG, PNG, GIF, WebP, AVIF and HEIC pictures. **Remove** takes away a picture that is not in the note yet. To delete one that is, remove its line from the note and delete the file in Files.
+
+You need permission to edit the notebook.
+
+To show a picture that is in the notebook already, type `![[` and choose it, or write its name: `![[Map.png]]`. Add a width, such as `![[Map.png|300]]`, to make it smaller. `![The map](Trips/Map.png)` works too. Notes never loads pictures from the internet.
 
 ## Write the note for today
 
@@ -132,6 +142,8 @@ The pictures use synthetic data and the real window. To render them again, run t
 ```sh
 VITE_CAPTURE=../../.shots pnpm exec vitest run --project files-browser notes.test
 ```
+
+The picture `picture.png` is `add-desktop-light-coming.png` of the same command with `note-add-pictures` in place of `notes.test`.
 
 The picture `hub.png` comes from the page Hub loads. Run `make web` first:
 

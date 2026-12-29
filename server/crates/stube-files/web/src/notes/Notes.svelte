@@ -24,6 +24,7 @@
     unchanged,
   } from "./api.ts";
   import { inTime } from "../leave.ts";
+  import { uploads } from "../upload.ts";
   import type { NoteLink } from "../note-marks.ts";
   import Books from "./Books.svelte";
   import { Desk, type Draft } from "./desk.ts";
@@ -39,6 +40,15 @@
   const ROUTES = ["/book/{book}/note/{note}", "/book/{book}"];
   const LOOK_MS = 30_000;
   const desk = new Desk(untrack(() => ctx.api));
+  // The queue goes on once the window closes, as for Files.
+  untrack(() => {
+    uploads.attach({
+      api: ctx.api,
+      progress: (taskId, state) => {
+        ctx.progress(taskId, state);
+      },
+    });
+  });
 
   let route = $state(untrack(() => ctx.route));
   const at = $derived(matchRoute(ROUTES, route.path)?.params ?? {});
@@ -163,7 +173,7 @@
     };
     later();
     const unload = (event: BeforeUnloadEvent): void => {
-      if (desk.waiting) event.preventDefault();
+      if (desk.waiting || desk.adding) event.preventDefault();
     };
     document.addEventListener("visibilitychange", shown);
     window.addEventListener("beforeunload", unload);

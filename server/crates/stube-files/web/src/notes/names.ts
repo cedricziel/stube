@@ -7,6 +7,8 @@ const LONGEST_BYTES = 240;
 /** What a line says, without the signs that format it. */
 const plain = (line: string): string =>
   line
+    // A picture says nothing that names a note.
+    .replace(/!\[\[[^\]|]+\.(?:png|jpe?g|gif|webp|avif|hei[cf])(?:\|[^\]]*)?\]\]/gi, "")
     .replace(
       /^\s*(?:>\s*)*(?:#{1,6}(?=\s|$)|[-*+](?=\s|$)|\d{1,9}[.)](?=\s|$))?\s*(?:\[[ xX]\](?=\s|$))?/,
       "",
