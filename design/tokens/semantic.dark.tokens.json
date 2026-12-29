@@ -375,6 +375,198 @@
       },
       "$description": "Info banners and badges."
     },
+    "swatch-teal": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.4471,
+          0.7765,
+          0.7216
+        ],
+        "hex": "#72c6b8"
+      },
+      "$description": "The teal that a person picks for a calendar: its edge and mark on a surface or on swatch-teal-soft. Its name always stands beside it."
+    },
+    "swatch-teal-soft": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.1137,
+          0.2118,
+          0.1961
+        ],
+        "hex": "#1d3632"
+      },
+      "$description": "Ground of an event in a teal calendar, with ink or ink-muted text."
+    },
+    "swatch-blue": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.5608,
+          0.7059,
+          0.949
+        ],
+        "hex": "#8fb4f2"
+      },
+      "$description": "The blue that a person picks for a calendar: its edge and mark on a surface or on swatch-blue-soft. Its name always stands beside it."
+    },
+    "swatch-blue-soft": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.1137,
+          0.1725,
+          0.2784
+        ],
+        "hex": "#1d2c47"
+      },
+      "$description": "Ground of an event in a blue calendar, with ink or ink-muted text."
+    },
+    "swatch-purple": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.7647,
+          0.6275,
+          0.902
+        ],
+        "hex": "#c3a0e6"
+      },
+      "$description": "The purple that a person picks for a calendar: its edge and mark on a surface or on swatch-purple-soft. Its name always stands beside it."
+    },
+    "swatch-purple-soft": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.2,
+          0.149,
+          0.2902
+        ],
+        "hex": "#33264a"
+      },
+      "$description": "Ground of an event in a purple calendar, with ink or ink-muted text."
+    },
+    "swatch-pink": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.9333,
+          0.6118,
+          0.7608
+        ],
+        "hex": "#ee9cc2"
+      },
+      "$description": "The pink that a person picks for a calendar: its edge and mark on a surface or on swatch-pink-soft. Its name always stands beside it."
+    },
+    "swatch-pink-soft": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.2667,
+          0.1255,
+          0.1843
+        ],
+        "hex": "#44202f"
+      },
+      "$description": "Ground of an event in a pink calendar, with ink or ink-muted text."
+    },
+    "swatch-red": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          1,
+          0.6235,
+          0.502
+        ],
+        "hex": "#ff9f80"
+      },
+      "$description": "The red that a person picks for a calendar: its edge and mark on a surface or on swatch-red-soft. Its name always stands beside it."
+    },
+    "swatch-red-soft": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.2392,
+          0.1137,
+          0.0824
+        ],
+        "hex": "#3d1d15"
+      },
+      "$description": "Ground of an event in a red calendar, with ink or ink-muted text."
+    },
+    "swatch-orange": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.9333,
+          0.6902,
+          0.3608
+        ],
+        "hex": "#eeb05c"
+      },
+      "$description": "The orange that a person picks for a calendar: its edge and mark on a surface or on swatch-orange-soft. Its name always stands beside it."
+    },
+    "swatch-orange-soft": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.2275,
+          0.1608,
+          0.0706
+        ],
+        "hex": "#3a2912"
+      },
+      "$description": "Ground of an event in a orange calendar, with ink or ink-muted text."
+    },
+    "swatch-green": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.6039,
+          0.7961,
+          0.4902
+        ],
+        "hex": "#9acb7d"
+      },
+      "$description": "The green that a person picks for a calendar: its edge and mark on a surface or on swatch-green-soft. Its name always stands beside it."
+    },
+    "swatch-green-soft": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.1373,
+          0.2039,
+          0.102
+        ],
+        "hex": "#23341a"
+      },
+      "$description": "Ground of an event in a green calendar, with ink or ink-muted text."
+    },
+    "swatch-grey": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.7216,
+          0.6784,
+          0.6275
+        ],
+        "hex": "#b8ada0"
+      },
+      "$description": "The grey that a person picks for a calendar: its edge and mark on a surface or on swatch-grey-soft. Its name always stands beside it."
+    },
+    "swatch-grey-soft": {
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.2196,
+          0.1922,
+          0.1686
+        ],
+        "hex": "#38312b"
+      },
+      "$description": "Ground of an event in a grey calendar, with ink or ink-muted text."
+    },
     "scrim": {
       "$value": {
         "colorSpace": "srgb",
