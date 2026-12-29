@@ -147,6 +147,22 @@ fn post_operation_has_idempotency_key_scopes_and_problem_responses() {
     assert_eq!(op["responses"]["422"], Value::Null);
 }
 
+#[test]
+fn a_link_form_route_documents_no_problem_responses() {
+    let doc = document(vec![module("files", || {
+        vec![
+            route(Method::POST, "/files/{id}/link-download", "downloadByForm")
+                .with_meta(RouteMeta::link_download()),
+        ]
+    })]);
+
+    // The gateway turns every refusal into an empty 204, which the route declares itself.
+    let responses = &doc["paths"]["/api/files/v1/files/{id}/link-download"]["post"]["responses"];
+    for status in ["401", "403", "422", "429"] {
+        assert_eq!(responses[status], Value::Null, "{status}");
+    }
+}
+
 /// The description of the `Idempotency-Key` header on the one POST route of `doc`.
 fn key_description(doc: &Value, path: &str) -> String {
     doc["paths"][path]["post"]["parameters"]
