@@ -213,22 +213,22 @@ async fn a_member_without_view_queues_nothing() {
     let world = World::new().await;
     let mut tx = begin(world.db.db(), world.home).await;
     let (space, root) = space(&mut tx).await;
-    let letter = file_with_content(
-        &mut tx,
-        space,
-        root,
-        "Letter.pdf",
-        &[8; 32],
-        Some("application/pdf"),
-        14,
-    )
-    .await;
+    let mut files = Vec::new();
+    for (name, hash, media_type) in [
+        ("Letter.pdf", [8; 32], "application/pdf"),
+        ("Harbour.mov", [9; 32], "video/quicktime"),
+    ] {
+        let file = file_with_content(&mut tx, space, root, name, &hash, Some(media_type), 14);
+        files.push(file.await);
+    }
     tx.commit().await.unwrap();
 
-    for who in [&world.bob, &world.stranger] {
-        let (status, _, body) = world.ask(who, letter, &[]).await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        assert_eq!(problem(&body), "urn:stube:problem:not-found");
+    for file in files {
+        for who in [&world.bob, &world.stranger] {
+            let (status, _, body) = world.ask(who, file, &[]).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert_eq!(problem(&body), "urn:stube:problem:not-found");
+        }
     }
     assert_eq!(world.thumbnails.asked(), []);
 }
@@ -274,7 +274,7 @@ async fn a_link_visitor_queues_nothing() {
 }
 
 #[tokio::test]
-async fn a_video_has_no_preview() {
+async fn a_file_without_a_preview_says_so() {
     let world = World::new().await;
 
     // What the core answers for a type without previews, and a file in a mounted folder.

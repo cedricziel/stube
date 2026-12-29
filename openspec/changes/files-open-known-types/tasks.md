@@ -71,8 +71,8 @@ A member finds the right scan without opening each one.
 
 Requires: files-open-known-types group 8
 
-- [ ] 9.1 The video recipe; prove with `a_video_shows_a_frame`, `a_file_without_a_picture_track_keeps_its_icon`, `a_long_video_is_not_read_to_its_end` and `a_member_without_view_queues_nothing`.
-- [ ] 9.2 Ask for them in the web list; prove with `web/test/previews.test.ts` `a_video_row_asks_for_its_picture`.
+- [x] 9.1 The video recipe; prove with `a_video_shows_a_frame`, `a_file_without_a_picture_track_keeps_its_icon`, `a_long_video_is_not_read_to_its_end` and `a_member_without_view_queues_nothing`.
+- [x] 9.2 Ask for them in the web list; prove with `web/test/previews.test.ts` `a_video_row_asks_for_its_picture`.
 
 ## 10. iPhone photos for guests (scope `files`)
 

@@ -13,7 +13,7 @@ use stube_sdk::{
     BlobError, BlobHash, Blobs, BoxFuture, ByteRange, ByteStream, CORE_ID, Contributions, GlobalId,
     ModuleError, ThumbnailSize, TxScope,
 };
-use tokio::io::AsyncWriteExt as _;
+use tokio::io::{AsyncSeekExt as _, AsyncWriteExt as _};
 use uuid::Uuid;
 
 use crate::decode::{
@@ -28,6 +28,10 @@ pub const QUEUE: &str = "thumbnails";
 const HEADER: usize = 4 << 20;
 /// Where a PDF may begin; some programs write a few bytes before it.
 const PDF_START: usize = 1024;
+/// How much of a long video's beginning and end is read. Its frame lies in the first part;
+/// the list of where everything is can lie in the last.
+const VIDEO_HEAD: u64 = 32 << 20;
+const VIDEO_TAIL: u64 = 16 << 20;
 /// How often a preview is tried before the failure is taken to be the server's.
 const ATTEMPTS: u32 = 3;
 /// The wait between tries, short enough for a screen that is still asking.
@@ -143,6 +147,30 @@ fn is_pdf(head: &[u8]) -> bool {
     head[..head.len().min(PDF_START)]
         .windows(5)
         .any(|window| window == b"%PDF-")
+}
+
+/// The `ffmpeg` format of a video, by its first bytes. A HEIC or AVIF picture has the
+/// container of an MP4 but names a brand of its own.
+fn video_container(head: &[u8]) -> Option<&'static str> {
+    const PICTURES: [&[u8]; 10] = [
+        b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1", b"avif", b"avis",
+    ];
+    if head.starts_with(b"\x1a\x45\xdf\xa3") {
+        return Some("matroska");
+    }
+    match head.get(4..8)? {
+        b"ftyp" if PICTURES.contains(&head.get(8..12)?) => None,
+        // Old QuickTime files begin with one of the others.
+        b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free" | b"skip" => Some("mov"),
+        _ => None,
+    }
+}
+
+/// What is drawn from a file that is no picture itself.
+#[derive(Clone, Copy)]
+enum Drawing {
+    FirstPage,
+    Frame(&'static str),
 }
 
 /// A step that failed, by the code the job records.
@@ -272,7 +300,7 @@ impl Renderer {
     }
 
     /// The preview's bytes and size, or `None` when a picture is over the pixel limit,
-    /// does not say its size and is no PDF, or does not fit the scratch space: nothing is
+    /// does not say its size and is no PDF or video, or does not fit the scratch space: nothing is
     /// decoded without a limit.
     async fn make(
         &self,
@@ -287,9 +315,7 @@ impl Renderer {
             .read(scope, hash, ByteRange::Full)
             .await
             .map_err(|_| "source-unavailable")?;
-        if read.meta.size > self.scratch.usage().quota {
-            return Ok(None);
-        }
+        let length = read.meta.size;
         // Fused: a picture shorter than the header is read again for the rest.
         let mut body: ByteStream = Box::pin(read.body.fuse());
         let mut head = Vec::new();
@@ -304,15 +330,29 @@ impl Renderer {
             u64::from(width).saturating_mul(u64::from(height)) <= self.max_pixels
         });
         // The page of a PDF is drawn at a fixed size, whatever size it claims.
-        let pdf = size.is_none() && is_pdf(&head);
-        if !fits && !pdf {
+        let drawing = match size {
+            Some(_) => None,
+            None if is_pdf(&head) => Some(Drawing::FirstPage),
+            None => video_container(&head).map(Drawing::Frame),
+        };
+        let long = matches!(drawing, Some(Drawing::Frame(_))) && length > VIDEO_HEAD + VIDEO_TAIL;
+        if !fits && drawing.is_none() || !long && length > self.scratch.usage().quota {
             return Ok(None);
         }
-        let mut input = self.copy(work, &head, body).await?;
         let cancelled = cancelled.shared();
-        if pdf {
-            input = self.first_page(&input, Box::pin(cancelled.clone())).await?;
-        }
+        let input = match drawing {
+            Some(drawing) if long => {
+                drop(body);
+                self.draw_long(scope, work, (hash, length), drawing, cancelled.clone())
+                    .await?
+            }
+            Some(drawing) => {
+                let input = self.copy(work, &head, body).await?;
+                self.draw(&input, drawing, Box::pin(cancelled.clone()))
+                    .await?
+            }
+            None => self.copy(work, &head, body).await?,
+        };
         let root = input.parent().ok_or("scratch")?;
         let output = root.join("out");
         tokio::fs::create_dir(&output)
@@ -340,11 +380,54 @@ impl Renderer {
         Ok(Some((bytes, width, height)))
     }
 
-    /// Draws the first page of the PDF `input` and returns the picture's path. It is copied
+    /// Draws from a long video without reading its middle: the program gets a file of the
+    /// same length with a hole in it.
+    async fn draw_long(
+        &self,
+        scope: &TxScope,
+        work: &str,
+        (hash, length): (&BlobHash, u64),
+        drawing: Drawing,
+        cancelled: impl Future<Output = ()> + Send + 'static,
+    ) -> Step<std::path::PathBuf> {
+        let part = async |first, last| {
+            self.store
+                .read(scope, hash, ByteRange::Bounded { first, last })
+                .await
+                .map(|read| read.body)
+                .map_err(|_| "source-unavailable")
+        };
+        let beginning = part(0, VIDEO_HEAD - 1).await?;
+        let input = self.copy(work, &[], beginning).await?;
+        let mut file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .open(&input)
+            .await
+            .map_err(|_| "scratch")?;
+        let drawn = async {
+            let start = length - VIDEO_TAIL;
+            file.seek(std::io::SeekFrom::Start(start))
+                .await
+                .map_err(|_| "scratch")?;
+            let mut end = part(start, length - 1).await?;
+            while let Some(chunk) = end.try_next().await.map_err(|_| "source-unavailable")? {
+                file.write_all(&chunk).await.map_err(|_| "scratch")?;
+            }
+            file.flush().await.map_err(|_| "scratch")?;
+            self.draw(&input, drawing, Box::pin(cancelled)).await
+        }
+        .await;
+        // Removing a file gives back its length, and only the beginning was counted.
+        file.set_len(VIDEO_HEAD).await.map_err(|_| "scratch")?;
+        drawn
+    }
+
+    /// Draws the picture of the PDF or video `input` and returns its path. It is copied
     /// out of the directory the program wrote to, so that no link it left is followed.
-    async fn first_page(
+    async fn draw(
         &self,
         input: &Path,
+        drawing: Drawing,
         cancelled: BoxFuture<'static, ()>,
     ) -> Step<std::path::PathBuf> {
         let root = input.parent().ok_or("scratch")?;
@@ -354,13 +437,17 @@ impl Renderer {
             .map_err(|_| "scratch")?;
         let directory =
             stube_sandbox::output::OutputDirectory::open(&output).map_err(|_| "scratch")?;
-        self.decode
-            .first_page(input, &output, cancelled)
-            .await
-            .map_err(|failure| {
-                tracing::warn!(?failure, "drawing the first page of a PDF failed");
-                "decode-failed"
-            })?;
+        match drawing {
+            Drawing::FirstPage => self.decode.first_page(input, &output, cancelled).await,
+            Drawing::Frame(container) => {
+                let frame = self.decode.frame(input, container, &output, cancelled);
+                frame.await
+            }
+        }
+        .map_err(|failure| {
+            tracing::warn!(?failure, "drawing a PDF or a video failed");
+            "decode-failed"
+        })?;
         let page = directory
             .read_regular_file(PAGE, PAGE_LIMIT)
             .await

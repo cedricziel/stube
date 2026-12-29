@@ -21,8 +21,8 @@ use crate::job::{Payload, RENDER_JOB, ThumbnailsHandle, kind};
 const PER_ACCOUNT: i64 = 200;
 const ON_SERVER: i64 = 1000;
 
-/// The files previews are made of: pictures, and the first page of a PDF.
-const MEDIA_TYPES: [&str; 8] = [
+/// The files previews are made of: pictures, the first page of a PDF, and a frame of a video.
+const MEDIA_TYPES: [&str; 14] = [
     "image/jpeg",
     "image/png",
     "image/webp",
@@ -31,6 +31,12 @@ const MEDIA_TYPES: [&str; 8] = [
     "image/heic",
     "image/heif",
     "application/pdf",
+    "video/mp4",
+    "video/quicktime",
+    "video/x-m4v",
+    "video/3gpp",
+    "video/webm",
+    "video/x-matroska",
 ];
 
 /// The [`Thumbnails`] service as one module sees it.

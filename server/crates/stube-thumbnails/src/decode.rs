@@ -1,9 +1,11 @@
 //! Making a preview with `vips` inside the decoder sandbox (design D5). The first page of a
-//! PDF is drawn by `pdftoppm` before, in a sandbox of its own (files-open-known-types D6).
+//! PDF is drawn by `pdftoppm` before, and a frame of a video by `ffmpeg`, each in a sandbox
+//! of its own (files-open-known-types D6).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use futures_util::FutureExt as _;
 use stube_sandbox::{Failure, Limits, Request};
 use stube_sdk::{BoxFuture, ThumbnailSize};
 
@@ -17,16 +19,20 @@ pub(crate) const fn output_limit(size: ThumbnailSize) -> u64 {
     }
 }
 
-/// The file name of a PDF's first page in the output directory.
+/// The file name of a PDF's first page, or a video's frame, in the output directory.
 pub(crate) const PAGE: &str = "page.png";
-/// The longest side of that page in pixels, twice the small preview's. The large one is
-/// no larger: a PDF is read in a viewer of its own.
+/// The longest side of that picture in pixels, twice the small preview's. The large one is
+/// no larger: a PDF and a video open in a viewer of their own.
 pub(crate) const PAGE_SIDE: u32 = 1024;
-/// The most bytes that page may have: a square of that side that does not compress.
+/// The most bytes that picture may have: a square of that side that does not compress.
 pub(crate) const PAGE_LIMIT: u64 = 4 << 20;
 /// The time and memory drawing the page may take, as for reading a scan.
 const PAGE_TIME: Duration = Duration::from_secs(20);
 const PAGE_MEMORY: u64 = 512 << 20;
+/// The time one try to draw a video's frame may take.
+const FRAME_TIME: Duration = Duration::from_secs(60);
+/// Where the frame is taken, in seconds: many videos start black, but some are shorter.
+const FRAME_AT: [&str; 2] = ["1", "0"];
 
 /// The decoder's paths and limits, as the program that wires the server together reads
 /// them.
@@ -36,6 +42,8 @@ pub struct DecoderSettings {
     pub vips_path: Option<PathBuf>,
     /// `pdftoppm` (poppler); `None` looks it up on `PATH`.
     pub pdftoppm_path: Option<PathBuf>,
+    /// `ffmpeg`; `None` looks it up on `PATH`.
+    pub ffmpeg_path: Option<PathBuf>,
     /// The sandbox launcher; `None` looks for it as every module does.
     pub sandbox_runner_path: Option<PathBuf>,
     /// The longest one decode may run.
@@ -53,6 +61,7 @@ impl Default for DecoderSettings {
         Self {
             vips_path: None,
             pdftoppm_path: None,
+            ffmpeg_path: None,
             sandbox_runner_path: None,
             decode_timeout: Duration::from_secs(120),
             decode_memory: 1 << 30,
@@ -76,6 +85,16 @@ pub(crate) trait Decode: Send + Sync {
     fn first_page<'a>(
         &'a self,
         input: &'a Path,
+        output_dir: &'a Path,
+        cancelled: BoxFuture<'static, ()>,
+    ) -> BoxFuture<'a, Result<(), Failure>>;
+
+    /// Draws one frame of the video `input`, whose `ffmpeg` format is `container`, to
+    /// [`PAGE`] in `output_dir`.
+    fn frame<'a>(
+        &'a self,
+        input: &'a Path,
+        container: &'static str,
         output_dir: &'a Path,
         cancelled: BoxFuture<'static, ()>,
     ) -> BoxFuture<'a, Result<(), Failure>>;
@@ -210,6 +229,95 @@ impl Decode for Vips {
             .map(|_| ())
         })
     }
+
+    fn frame<'a>(
+        &'a self,
+        input: &'a Path,
+        container: &'static str,
+        output_dir: &'a Path,
+        cancelled: BoxFuture<'static, ()>,
+    ) -> BoxFuture<'a, Result<(), Failure>> {
+        Box::pin(async move {
+            let settings = &self.0;
+            let (Some(ffmpeg), Some(runner)) = (
+                executable(settings.ffmpeg_path.as_ref(), "ffmpeg"),
+                stube_sandbox::resolve_runner(settings.sandbox_runner_path.as_deref()),
+            ) else {
+                return Err(Failure::Retry("decoder-unavailable"));
+            };
+            let cancelled = cancelled.shared();
+            let output = output_dir.join(PAGE);
+            let max_pixels = settings.max_pixels.to_string();
+            let source = format!("file:{}", input.display());
+            let target = output.display().to_string();
+            let scale = format!(
+                "scale=w='min({PAGE_SIDE},iw)':h='min({PAGE_SIDE},ih)'\
+                 :force_original_aspect_ratio=decrease"
+            );
+            for at in FRAME_AT {
+                // The named format keeps a playlist, which could name other files, from
+                // being read as one. `V` leaves out the cover of a sound file.
+                let arguments = [
+                    "-nostdin",
+                    "-v",
+                    "error",
+                    "-protocol_whitelist",
+                    "file",
+                    "-max_pixels",
+                    &max_pixels,
+                    "-threads",
+                    "1",
+                    "-f",
+                    container,
+                    "-ss",
+                    at,
+                    "-i",
+                    &source,
+                    "-map",
+                    "0:V:0",
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    &scale,
+                    "-threads",
+                    "1",
+                    "-update",
+                    "1",
+                    "-y",
+                    &target,
+                ]
+                .map(str::to_owned)
+                .to_vec();
+                stube_sandbox::run(
+                    &runner,
+                    Limits {
+                        timeout: FRAME_TIME.min(settings.decode_timeout),
+                        memory_bytes: settings.decode_memory,
+                        output_bytes: PAGE_LIMIT,
+                        allow_weak_sandbox: settings.allow_weak_sandbox,
+                    },
+                    Box::pin(cancelled.clone()),
+                    Request {
+                        executable: &ffmpeg,
+                        stage: "video-poster",
+                        input,
+                        output_dir,
+                        arguments,
+                        thumbhash_image: None,
+                        thumbhash_output: None,
+                        // Its messages can quote the video's title.
+                        quiet: true,
+                    },
+                )
+                .await?;
+                // `ffmpeg` succeeds without a picture when the video ends before `at`.
+                if tokio::fs::symlink_metadata(&output).await.is_ok() {
+                    break;
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
@@ -278,6 +386,78 @@ mod tests {
             let written = std::fs::read(output.join(OUTPUT))?;
             // The first page is 595 by 842 points, the second one lies on its side.
             assert_eq!(stube_image_size::size(&written), Some((362, 512)));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Linux with Landlock, vips, ffmpeg and the sandbox launcher; run with --ignored"]
+    async fn real_frames_become_previews() -> Result<(), Box<dyn std::error::Error>> {
+        // 160 by 90 pixels. The first is turned a quarter and names a place, the third
+        // lasts less than a second, the fourth has only sound, the last is a playlist.
+        type Case = (
+            &'static str,
+            &'static [u8],
+            &'static str,
+            Option<(u32, u32)>,
+        );
+        let cases: [Case; 5] = [
+            (
+                "mp4",
+                include_bytes!("../testdata/clip.mp4"),
+                "mov",
+                Some((90, 160)),
+            ),
+            (
+                "mkv",
+                include_bytes!("../testdata/clip.mkv"),
+                "matroska",
+                Some((160, 90)),
+            ),
+            (
+                "short",
+                include_bytes!("../testdata/blink.mp4"),
+                "mov",
+                Some((160, 90)),
+            ),
+            (
+                "sound",
+                include_bytes!("../testdata/sound.mp4"),
+                "mov",
+                None,
+            ),
+            (
+                "playlist",
+                b"#EXTM3U\n#EXTINF:1,\nfile:///etc/hostname\n",
+                "mov",
+                None,
+            ),
+        ];
+        for (name, source, container, size) in cases {
+            let work = tempfile::tempdir()?;
+            let root = work.path().canonicalize()?;
+            let (input, drawn, output) = (root.join("input"), root.join("drawn"), root.join("out"));
+            std::fs::write(&input, source)?;
+            std::fs::create_dir(&drawn)?;
+            std::fs::create_dir(&output)?;
+            let decoder = Vips(DecoderSettings::default());
+
+            let made = decoder
+                .frame(&input, container, &drawn, Box::pin(std::future::pending()))
+                .await;
+
+            let Some(size) = size else {
+                assert!(matches!(made, Err(Failure::Exited(_))), "{name}: {made:?}");
+                continue;
+            };
+            made.map_err(|failure| format!("{name}: {failure:?}"))?;
+            let never = Box::pin(std::future::pending());
+            decoder
+                .preview(&drawn.join(PAGE), &output, ThumbnailSize::Small, never)
+                .await
+                .map_err(|failure| format!("{name}: {failure:?}"))?;
+            let written = std::fs::read(output.join(OUTPUT))?;
+            assert_eq!(stube_image_size::size(&written), Some(size), "{name}");
         }
         Ok(())
     }

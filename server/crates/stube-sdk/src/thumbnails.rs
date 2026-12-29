@@ -61,7 +61,7 @@ pub enum Thumbnail {
 /// Previews of a module's files.
 pub trait Thumbnails: Send + Sync {
     /// The small preview of the content `hash` of `media_type` that `owner` references: the
-    /// picture made small, or the first page of a PDF.
+    /// picture made small, the first page of a PDF, or a frame of a video.
     ///
     /// # Errors
     ///

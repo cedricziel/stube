@@ -44,7 +44,7 @@ fn wider(image: &[u8]) -> Vec<u8> {
 }
 
 #[derive(Default)]
-struct Writes(AtomicUsize, AtomicBool);
+struct Writes(AtomicUsize, AtomicBool, std::sync::Mutex<Vec<u8>>);
 
 /// What the fake draws of a PDF: a blank page as large as one may be, and one pixel wider.
 const DRAWN: &[u8] = include_bytes!("../../testdata/page.png");
@@ -63,8 +63,8 @@ impl Decode for Writes {
         Box::pin(async move {
             let source = tokio::fs::read(input).await.unwrap_or_default();
             assert!(
-                !source.starts_with(b"%PDF-"),
-                "a PDF reached the picture decoder"
+                !source.starts_with(b"%PDF-") && video_container(&source).is_none(),
+                "a PDF or a video reached the picture decoder"
             );
             if timed_out {
                 return Err(Failure::Retry("decoder-timeout"));
@@ -109,6 +109,25 @@ impl Decode for Writes {
                 DRAWN
             };
             tokio::fs::write(page, drawn)
+                .await
+                .map_err(|_| Failure::Retry("write"))
+        })
+    }
+
+    fn frame<'a>(
+        &'a self,
+        input: &'a Path,
+        _: &'static str,
+        output_dir: &'a Path,
+        _: BoxFuture<'static, ()>,
+    ) -> BoxFuture<'a, Result<(), Failure>> {
+        Box::pin(async move {
+            let source = tokio::fs::read(input).await.unwrap_or_default();
+            if source.ends_with(b"only sound") {
+                return Err(Failure::Exited(1));
+            }
+            *self.2.lock().unwrap() = source;
+            tokio::fs::write(output_dir.join(PAGE), DRAWN)
                 .await
                 .map_err(|_| Failure::Retry("write"))
         })
@@ -460,6 +479,90 @@ async fn a_broken_pdf_keeps_its_icon() {
         assert_eq!(f.ask(&file).await, Thumbnail::Unavailable, "{bytes}");
         assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0, "{bytes}");
     }
+}
+
+#[tokio::test]
+async fn a_video_shows_a_frame() {
+    for bytes in ["\0\0\0\x14ftypisom a film", "\0\0\0\x08wide an old film"] {
+        let f = Fixture::new().await;
+        let file = f.file(bytes).await;
+        f.ask(&file).await;
+
+        f.render().await;
+
+        assert!(
+            matches!(f.ask(&file).await, Thumbnail::Ready { .. }),
+            "{bytes}"
+        );
+        assert_eq!(*f.decoder.2.lock().unwrap(), bytes.as_bytes());
+    }
+}
+
+#[test]
+fn a_container_is_known_by_its_first_bytes() {
+    for (head, container) in [
+        (&b"\0\0\0\x14ftypisom"[..], Some("mov")),
+        (b"\0\0\0\x14ftypqt  ", Some("mov")),
+        (b"\0\0\0\x01mdat", Some("mov")),
+        (b"\x1a\x45\xdf\xa3", Some("matroska")),
+        (b"\0\0\0\x18ftypheic", None),
+        (b"\0\0\0\x18ftypavif", None),
+        (b"#EXTM3U\nfile:///etc/hostname", None),
+        (b"ftyp", None),
+        (b"", None),
+    ] {
+        assert_eq!(video_container(head), container, "{head:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_file_without_a_picture_track_keeps_its_icon() {
+    let f = Fixture::new().await;
+    let file = f.file("\0\0\0\x14ftypisom only sound").await;
+    f.ask(&file).await;
+    let id = f.row().await;
+
+    let made = f
+        .renderer
+        .render(&f.scope(), id, Box::pin(std::future::pending()), true)
+        .await;
+
+    assert_eq!(made, Err("decode-failed"));
+    assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_long_video_is_not_read_to_its_end() {
+    let f = Fixture::new().await;
+    let (head, tail) = (
+        usize::try_from(VIDEO_HEAD).unwrap(),
+        usize::try_from(VIDEO_TAIL).unwrap(),
+    );
+    let recording = format!(
+        "\0\0\0\x14ftypisom{}{}{}",
+        "b".repeat(head - 12),
+        "m".repeat(5000),
+        "e".repeat(tail)
+    );
+    let file = f.file(&recording).await;
+    f.ask(&file).await;
+
+    f.render().await;
+
+    assert!(matches!(f.ask(&file).await, Thumbnail::Ready { .. }));
+    let read = f.decoder.2.lock().unwrap().clone();
+    // The same length, so that every place the film names is where it was.
+    assert_eq!(read.len(), recording.len());
+    assert!(
+        read[..head] == recording.as_bytes()[..head],
+        "the beginning"
+    );
+    assert!(read[head..head + 5000].iter().all(|byte| *byte == 0));
+    assert!(
+        read[head + 5000..] == recording.as_bytes()[head + 5000..],
+        "the end"
+    );
 }
 
 #[tokio::test]

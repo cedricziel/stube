@@ -4,7 +4,7 @@
 
 ### Requirement: One preview per file and content
 
-The core SHALL keep at most one preview per household, file, content and size, WebP, at most 512 pixels on the longer side or, when a module asks for the large one, 2048, for JPEG, PNG, WebP, GIF (first frame), AVIF and HEIC/HEIF and of the first page of a PDF, with the orientation applied and all metadata removed, including place and camera.
+The core SHALL keep at most one preview per household, file, content and size, WebP, at most 512 pixels on the longer side or, when a module asks for the large one, 2048, for JPEG, PNG, WebP, GIF (first frame), AVIF and HEIC/HEIF, of the first page of a PDF and of one frame of an MP4, MOV, M4V, 3GP, WebM or MKV video, with the orientation applied and all metadata removed, including place and camera.
 
 #### Scenario: Two identical files
 
@@ -34,6 +34,16 @@ The core SHALL keep at most one preview per household, file, content and size, W
 #### Scenario: A PDF that cannot be drawn
 
 - **WHEN** the PDF is broken or needs a password
+- **THEN** there is no preview, and it is tried again under the rules for a broken picture
+
+#### Scenario: A recording of an hour
+
+- **WHEN** a member looks at a video of several gigabytes
+- **THEN** its preview is one frame, upright, and the server reads its beginning and its end, not the rest
+
+#### Scenario: A video without a picture track
+
+- **WHEN** a file with a video's type holds only sound, or cannot be read
 - **THEN** there is no preview, and it is tried again under the rules for a broken picture
 
 ### Requirement: A preview tells nothing about other files

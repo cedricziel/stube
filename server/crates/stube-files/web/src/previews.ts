@@ -1,5 +1,5 @@
 /**
- * The small previews of the pictures and PDFs in view (spec `files-previews`, design D3): at most
+ * The small previews of the pictures, PDFs and videos in view (spec `files-previews`, design D3): at most
  * {@link MOST} are waited for, top of the view first, and a row that leaves is forgotten.
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
@@ -18,6 +18,7 @@ const TRIES = 3;
 const TYPES = new Set([
   ...["jpeg", "png", "webp", "gif", "avif", "heic", "heif"].map((type) => `image/${type}`),
   "application/pdf",
+  ...["mp4", "quicktime", "x-m4v", "3gpp", "webm", "x-matroska"].map((type) => `video/${type}`),
 ]);
 
 /** The problems that say no picture can be made. */

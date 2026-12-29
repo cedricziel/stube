@@ -369,9 +369,9 @@ async fn a_failure_of_the_server_is_forgotten_after_its_time() {
 async fn a_type_without_previews_queues_nothing() {
     let f = Fixture::new().await;
     let mine = file();
-    let hash = f.keep("files", &mine, "a film").await;
+    let hash = f.keep("files", &mine, "a song").await;
 
-    let asked = f.ask(f.home, &mine, &hash, "video/mp4").await.unwrap();
+    let asked = f.ask(f.home, &mine, &hash, "audio/mp4").await.unwrap();
 
     assert_eq!(asked, Thumbnail::Unavailable);
     assert_eq!(f.rows().await, 0);

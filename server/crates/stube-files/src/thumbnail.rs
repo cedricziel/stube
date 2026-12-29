@@ -1,4 +1,4 @@
-//! `GET /files/{id}/thumbnail`: the preview of a picture or a PDF on a screen, small for a
+//! `GET /files/{id}/thumbnail`: the preview of a picture, a PDF or a video, small for a
 //! list or a grid (change `shared-thumbnails`, design D7) and with `?size=large` for one
 //! picture (change `files-open-known-types`, design D5).
 //!
