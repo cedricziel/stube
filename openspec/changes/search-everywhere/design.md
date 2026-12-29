@@ -85,6 +85,8 @@ A contact is named by its book and a file name, and search needs a UUID. `m_cont
 
 The migrations change the schema only. Going back means restoring the backup made before the upgrade with the previous image, as for every migration.
 
+An import and a restored calendar can bring 20,000 events at once, and telling search about each takes longer than a person waits. So their transaction marks the events (`events.unsearched`) and enqueues one job, which tells search about them in steps and takes the marks away. A save of a single event tells search in its own transaction.
+
 The sources start with version 2, so the core indexes what households already have. The documents of Files, Photos, Music and Tasks do not change, and none of their versions is raised.
 
 ### D5. What a result says
@@ -97,15 +99,19 @@ The sources start with version 2, so the core indexes what households already ha
 
 The words of an event are its title, place and note. The words of a contact are name, nickname, company, numbers, mail and postal addresses, and note. A number is also found by all of its digits or the first ones, however it is written. Contacts itself also finds digits from the middle. A photo in a card is not indexed. Text is cut at the limit that applies to every document.
 
+The day of an event is by the clocks of its own time zone, because the server does not know the reader's. A time in UTC says so. The year is there when it is not this one. An event without a title is called "Untitled", as in the month.
+
 The snippet is the matching sentence, as for files. A result of a private calendar or book says **Private** in words, so that a person who shares a screen can tell.
 
-Only the summary of a result reads the calendar's rules for repeating events. It uses the reader and its limits that the month view uses. When the limit is reached, the line shows the first day.
+Only the summary of a result reads the calendar's rules for repeating events. It uses the reader and its limits that the month view uses. When the limit is reached, the line shows the first day. One page of results shares the time that a month view has. When it is over, the line says only the calendar.
 
 ### D6. Opening a result
 
-Contacts already has a path for each contact. Calendar gets `/event/<id>?day=<day>`, which opens the month at that day with the event chosen. The ID and the day are in the address bar and never the title. Both paths read the item with the person's access. If it is gone or was never readable, the page says "This event is not in the calendar any more." in both cases.
+Contacts already has a path for each contact. Calendar gets `/event/<id>?day=<day>`, which opens that day with the event chosen, in the view that the person used last (day, week, work week or month). A work week has no weekend, so a link to a Saturday shows the whole week for that visit; the choice stays the work week. Where the hours are shown, Calendar scrolls to the event, and an event behind "+3" is chosen in the list of its day. The ID and the day are in the address bar and never the title. Both paths read the item with the person's access. If it is gone or was never readable, the page says "This event is not in the calendar any more." in both cases.
 
-The deep link of an event is `/calendar/event/<id>`, and of a contact `/contacts/contact/<global ID>`. A contact link holds the new ID and not the file name, which can contain a person's name. `GET /cards/{name}` and `contacts_get_card` accept the global ID in the place of the name and look in every book of the caller, so an assistant can read what it found too. The answer names the book and the file name, which each change asks for.
+The server names the day by the clocks of the event, as it does not know the reader's (D5). Calendar looks at that day and the ones beside it, and opens the day of the reader. An event that the person can read and that is not there any more has moved: "This event is not on that day any more." When working out the day takes too long, the link has no day, and Calendar reads the event for its first one. Choosing another day or month drops the link from the address.
+
+The deep link of an event is `/calendar/event/<id>?day=<day>`, and of a contact `/contacts/contact/<global ID>`. A contact link holds the new ID and not the file name, which can contain a person's name. `GET /cards/{name}` and `contacts_get_card` accept the global ID in the place of the name and look in every book of the caller, so an assistant can read what it found too. The answer names the book and the file name, which each change asks for.
 
 Hub opens both inside its Calendar and Contacts, through the way it opens music results. A result of an app that is turned off in the household does not appear.
 
@@ -123,7 +129,7 @@ The pull requests of groups 2, 3 and 5 change these texts. Until each merges, th
 
 `member-address-books` refers to these decisions with "book" for "calendar". Its sentence "writes no activity, notification or search document" changes in the same way in group 3.
 
-For a calendar that a member adds, the audience is its own type `calendar/added` from [`several-calendars`](https://github.com/cedricziel/stube/tree/spec/several-calendars/openspec/changes/several-calendars), which decides who sees it by name or as the whole household. Whichever lands second adds the type to the source and the tests for a share that ends, a deleted calendar and a restored one. Until then an event in an added calendar is skipped and is not found by anyone, which is the safe side. Saving it works as before.
+For a calendar that a member adds, the audience is its own type `calendar/added` from [`several-calendars`](https://github.com/cedricziel/stube/tree/spec/several-calendars/openspec/changes/several-calendars), which decides who sees it by name or as the whole household. Added calendars landed first, so the source names the type from the start. Sharing them comes later, and whichever lands second adds the test for a share that ends.
 
 ### D8. What stays visible, and to whom
 

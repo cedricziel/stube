@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Icon } from "@stube/ui";
   import { colours, type Calendar } from "./api.ts";
+  import { keyOf } from "./item-actions.ts";
   import { timeWords, type Occurrence } from "./month.ts";
 
   let {
@@ -10,6 +11,8 @@
     zone,
     places,
     hiding,
+    incomplete,
+    chosen,
     open,
   }: {
     day: string;
@@ -20,6 +23,10 @@
     places: Calendar[];
     /** A calendar is not shown. */
     hiding: boolean;
+    /** Events may be missing, so that none is not a fact. */
+    incomplete: boolean;
+    /** The key of the event that a link led to. */
+    chosen: string | undefined;
     /** Opens an event to read, change or delete it. */
     open: (event: Occurrence) => void;
   } = $props();
@@ -32,10 +39,11 @@
     {#each events as event, index (index)}
       {@const title = event.title || "Untitled"}
       {@const place = places.find(({ id }) => id === event.calendar)}
-      <li>
+      <li class:chosen={keyOf(event) === chosen}>
         <button
           type="button"
-          data-event={`${event.id} ${event.recurrence_id ?? ""}`}
+          data-event={keyOf(event)}
+          aria-current={keyOf(event) === chosen ? "true" : undefined}
           onclick={() => {
             open(event);
           }}
@@ -60,7 +68,11 @@
   </ol>
 {:else}
   <p>
-    {hiding ? "No events in the calendars you show" : "No events on this day"}
+    {incomplete
+      ? "Events of this day may be missing"
+      : hiding
+        ? "No events in the calendars you show"
+        : "No events on this day"}
   </p>
 {/if}
 
@@ -114,6 +126,9 @@
     inset-block-start: var(--space-3);
     inset-inline-end: 0;
     color: var(--ink-muted);
+  }
+  .chosen {
+    background: var(--accent-soft);
   }
   li:hover {
     background: var(--surface-hover);

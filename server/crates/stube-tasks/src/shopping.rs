@@ -70,7 +70,7 @@ impl Store {
         checked: bool,
         revision: i64,
     ) -> Result<Item, Problem> {
-        let version = self.task(Kind::Item, id).await?;
+        let version = self.task(Kind::Item, id).await?.revision;
         if version != revision {
             return Err(Problem::core(CoreProblem::Conflict));
         }
@@ -112,7 +112,7 @@ impl Store {
         revision: i64,
     ) -> Result<Item, Problem> {
         let label = valid_label(label)?;
-        if self.task(Kind::Item, id).await? != revision {
+        if self.task(Kind::Item, id).await?.revision != revision {
             return Err(Problem::core(CoreProblem::Conflict));
         }
         let (checked, revision) = sqlx::query_as(

@@ -251,7 +251,11 @@ The desktop window in `clients/apps/desktop/lib/main.dart` uses `StubeActionPage
 Calendar runs the same bundle in the shell and Hub. Keep the module opt-in,
 use the host session, and clear the month on denial, failed refresh or session end.
 The server works out the days: ask `GET /occurrences` for the weeks in view and never
-expand a rule in the browser to show it. `Month.svelte` is a grid with one tab stop whose
+expand a rule in the browser to show it. `Hours.svelte` draws one or more days by the hour, and `layout.ts` says without a page
+where each event lies: lanes, midnight, clock changes, and what goes above the hours. The place is only visual: each day is a
+list in order of time, and the words of an event say all that the picture shows. `view.ts` keeps the last view in the browser,
+for each household and account; the first time it is Week, or Day below 560 pixels. The dates above a week are one tab stop, and
+below 560 pixels its blocks have no text. `Month.svelte` is a grid with one tab stop whose
 button names say the full date, today and the number of events. It stays local until a
 second screen needs a month. Take week start and names from the session's locale.
 `EventForm.svelte` sends fields to the server and never writes iCalendar text; `form.ts` holds its rules without a page. An all-day end
@@ -259,6 +263,7 @@ is the last day in the form and the day after it for the server. While a save is
 A new event starts in the first of `calendars()`, the private one, and `audience` in `api.ts` says beside Save who sees it.
 `Import.svelte` holds the bytes of a chosen file and sends the same ones with `dry_run` and without, so the import is what the preview showed. It shares the form's route and state in `Root.svelte`. An import has no key: a repeat adds nothing twice, so after a lost answer the page offers the same request again. Its file input accepts `.ics` by ending only, because Hub on Android can filter by type only and phones disagree on it. `clients/packages/stube_module/web/e2e/calendar-import.test.ts` walks through it in Hub's page.
 `save.ts` saves a whole calendar: Hub's `ObjectSaver` takes a `calendar/calendar` ID, and a browser downloads from the export route after it asked once. Rare actions of the calendar are in its **More actions** menu, as in Contacts.
+A search result opens `/event/<id>?day=<day>`. The day is by the clocks of the event, so `locate` in `Root.svelte` also looks at the days beside it, then `visit` keeps the view that was used last (the week when a work week leaves the day out, which is not stored) and `mark` marks, scrolls to and focuses the event. Hub builds that path from the checked ID and day with `eventPath`, never from the link itself.
 Moving is a question of its own (`Move.svelte`, on `Confirm.svelte` as `Delete.svelte` is) that says who gains or loses sight. Never move with a save.
 `DeleteCalendar.svelte` says how many events go, and `Deleted.svelte` lists what can come back for 30 days. Both are open while `refresh()` waits.
 The same form changes an event: it sends only the fields that differ from what it loaded, with the `etag` it loaded. Keep every

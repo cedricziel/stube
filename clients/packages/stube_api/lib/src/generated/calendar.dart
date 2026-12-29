@@ -139,6 +139,13 @@ class CalendarApi {
         decode: (json) => CalendarInfo.fromJson(json as Map<String, dynamic>),
       );
 
+  /// takeOverCalendar
+  Future<CalendarInfo> takeOverCalendar({required String id}) =>
+      _client.post<CalendarInfo>(
+        '/api/calendar/v1/calendars/${id}/take-over',
+        decode: (json) => CalendarInfo.fromJson(json as Map<String, dynamic>),
+      );
+
   /// updateCalendar
   Future<CalendarInfo> updateCalendar({
     required String id,

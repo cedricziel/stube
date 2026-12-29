@@ -11,9 +11,7 @@ import {
 } from "@stube/sdk";
 import type { IconName } from "@stube/ui";
 import {
-  type Mount,
   type Share,
-  listMounts,
   listSharedWithMe,
   listTrash,
 } from "./api.ts";
@@ -192,35 +190,8 @@ async function trash(
   };
 }
 
-const MOUNT_STATES: Record<Mount["state"], string> = {
-  scanning: "Scanning",
-  ready: "Ready",
-  unavailable: "Unavailable",
-  removal_held: "Removals held",
-  detaching: "Detaching",
-};
-
-async function mounts(ctx: ModuleContext, signal: AbortSignal): Promise<Listing> {
-  const all = await listMounts(ctx.api, signal);
-  const refs = await resolve(
-    ctx,
-    all.map((m) => m.folder),
-  );
-  return {
-    entries: all.map((m) => ({
-      id: m.id,
-      name: refs.get(m.folder)?.title ?? "Mount",
-      icon: "folder",
-      detail: MOUNT_STATES[m.state],
-      meta: "",
-      opens: { id: m.folder, type: "files/folder" },
-    })),
-    empty: {
-      title: "No mounts attached",
-      description: "Disks the instance admin offers this household appear here once attached.",
-    },
-  };
-}
+/** Mounts is a page of its own (`Mounts.svelte`), which reads what it shows. */
+const MANAGED: Listing = { entries: [], empty: { title: "", description: "" } };
 
 export async function loadPlace(
   ctx: ModuleContext,
@@ -232,7 +203,7 @@ export async function loadPlace(
     target.key === "shared"
       ? await shared(ctx, signal)
       : target.key === "mounts"
-        ? await mounts(ctx, signal)
+        ? MANAGED
         : await trash(ctx, target.space, formats, signal);
   return { kind: "place", key: target.key, title: PLACES[target.key].label, ...listing };
 }

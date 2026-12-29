@@ -23,7 +23,7 @@ function showLauncher(
   const { shell } = shellFixture(fetch, {
     manifest: {
       ...manifestFixture,
-      modules: ["files", "photos", "contacts"].map((id) => ({
+      modules: ["files", "photos", "contacts", "calendar"].map((id) => ({
         ...filesFixture(),
         id,
       })),
@@ -278,6 +278,30 @@ describe("launcher results", () => {
     await expect
       .poll(() => shell.windows.deepLink())
       .toBe("/app" + contact.deep_link);
+  });
+
+  it("an_event_shows_its_day_and_calendar_and_opens", async () => {
+    const id = "0190aa00-0000-7000-8000-000000000006";
+    const event = {
+      id: `stube:calendar:event:${id}`,
+      type: "calendar/event",
+      title: "Dentist",
+      icon: "calendar",
+      snippet: "",
+      subtitle: "Tue 23 Mar 2027, 10:00 · Private",
+      deep_link: `/calendar/event/${id}?day=2027-03-23`,
+    };
+    const { shell } = showLauncher(() =>
+      Promise.resolve(Response.json({ items: [event] })),
+    );
+    typeQuery("dentist");
+    await expect
+      .poll(() => document.querySelector("[role=option]")?.textContent)
+      .toContain("Tue 23 Mar 2027, 10:00 · Private");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => shell.windows.deepLink())
+      .toBe("/app" + event.deep_link);
   });
 
   it("reopening_drops_revoked_results", async () => {

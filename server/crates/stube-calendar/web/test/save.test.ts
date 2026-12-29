@@ -14,7 +14,7 @@ afterEach(async () => {
 async function open(fake = new Fake()) {
   const view = fake.open();
   await waitFor(() => {
-    const button = view.getByRole("button", { name: "Import" });
+    const button = view.getByRole("button", { name: "New event" });
     if ((button as HTMLButtonElement).disabled) throw new Error("Loading");
   });
   const choose = async (name: string) => {

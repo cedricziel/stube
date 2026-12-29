@@ -5529,6 +5529,7 @@ dependencies = [
  "percent-encoding",
  "prometheus-client",
  "pulldown-cmark",
+ "rustix",
  "serde",
  "serde_json",
  "serde_path_to_error",

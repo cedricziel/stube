@@ -46,7 +46,7 @@ test("shopping_phone_shows_confirmed_state", async () => {
     .mockResolvedValueOnce(Response.json(milk))
     .mockResolvedValueOnce(page([{ ...milk, checked: true, revision: 1 }]));
   const view = phone(fetch);
-  expect(view.getByText(/except guests/i)).toBeTruthy();
+  await view.findByText(/except guests/i);
   await fireEvent.click(
     await view.findByRole("button", { name: "Complete Milk" }),
   );
