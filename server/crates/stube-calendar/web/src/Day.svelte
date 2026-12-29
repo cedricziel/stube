@@ -10,6 +10,7 @@
     zone,
     places,
     hiding,
+    incomplete,
     open,
   }: {
     day: string;
@@ -20,6 +21,8 @@
     places: Calendar[];
     /** A calendar is not shown. */
     hiding: boolean;
+    /** Events may be missing, so that none is not a fact. */
+    incomplete: boolean;
     /** Opens an event to read, change or delete it. */
     open: (event: Occurrence) => void;
   } = $props();
@@ -60,7 +63,11 @@
   </ol>
 {:else}
   <p>
-    {hiding ? "No events in the calendars you show" : "No events on this day"}
+    {incomplete
+      ? "Events of this day may be missing"
+      : hiding
+        ? "No events in the calendars you show"
+        : "No events on this day"}
   </p>
 {/if}
 

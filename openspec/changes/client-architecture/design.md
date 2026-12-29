@@ -85,7 +85,7 @@ Referrer-Policy: same-origin
 Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
 ```
 
-`index.html` alone has `frame-src blob:` instead, for Files' PDF preview. The framed blob inherits this policy and shares the app's origin, so only code that types the blob `application/pdf` itself may frame one. The share page and the General app's host page keep `'none'`.
+The share page and the General app's host page have the same rules, and no document frames anything. Files draws PDFs itself (`files-open-known-types` design D8).
 
 The import map is the only inline script; its SHA-256 is computed when `stube-web` starts. `style-src-attr 'unsafe-inline'` admits Svelte `style=` attributes; style elements and inline `<style>` stay blocked because bundles emit CSS files (D18). Modules that need remote resources (map tiles) fetch them through their own server routes, so no third party sees the viewer's address. In development, `[web] dev_origins` (refused unless both `public_url` and `server.listen` are loopback) adds Vite dev-server origins to `script-src` and `connect-src`.
 

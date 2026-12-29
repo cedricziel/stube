@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize } from "node:path";
 
-const ROOT = new URL("../../../../../", import.meta.url).pathname;
+export const ROOT = new URL("../../../../../", import.meta.url).pathname;
 export const SHELL_DIST = join(ROOT, "web/shell/dist");
 export const FILES_DIST = join(ROOT, "server/crates/stube-files/web/dist");
 
@@ -77,7 +77,14 @@ function serveFile(dist: string, rest: string, response: ServerResponse, record:
  * the gateway's CSRF rule to unsafe requests: `Sec-Fetch-Site: same-origin` (or an equal `Origin`)
  * and the session's `X-Stube-CSRF` token.
  */
-export async function startBackend(options: { hostPage: string; api: Api }): Promise<Backend> {
+export async function startBackend(options: {
+  hostPage: string;
+  api: Api;
+  /** The `Content-Security-Policy` of the desktop, which is then served for every `/app` path too. */
+  desktopPolicy?: string;
+  /** A fixed port, for a page a person opens. */
+  port?: number;
+}): Promise<Backend> {
   const requests: Recorded[] = [];
   const server: Server = createServer((request, response) => {
     const chunks: Buffer[] = [];
@@ -99,8 +106,10 @@ export async function startBackend(options: { hostPage: string; api: Api }): Pro
       };
 
       if (pathname === "/__host") return finish(200, options.hostPage, "text/html; charset=utf-8");
-      if (pathname === "/")
-        return finish(200, readFileSync(join(SHELL_DIST, "index.html"), "utf8"), "text/html; charset=utf-8");
+      if (pathname === "/" || (options.desktopPolicy && pathname.startsWith("/app/")))
+        return finish(200, readFileSync(join(SHELL_DIST, "index.html"), "utf8"), "text/html; charset=utf-8", {
+          ...(options.desktopPolicy ? { "content-security-policy": options.desktopPolicy } : {}),
+        });
       if (pathname.startsWith("/assets/") && serveFile(SHELL_DIST, pathname.slice(1), response, (status) => requests.push({ method, path, headers: request.headers, body, status }))) return;
       if (pathname.startsWith("/ui/modules/files/") && serveFile(FILES_DIST, pathname.slice("/ui/modules/files/".length), response, (status) => requests.push({ method, path, headers: request.headers, body, status })))
         return;
@@ -124,7 +133,7 @@ export async function startBackend(options: { hostPage: string; api: Api }): Pro
       finish(404, { type: "urn:stube:problem:not-found", title: "Not found", status: 404 }, "application/problem+json");
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => server.listen(options.port ?? 0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   return {
     origin: `http://127.0.0.1:${String(port)}`,

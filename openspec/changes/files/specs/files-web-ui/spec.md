@@ -266,17 +266,17 @@ Files SHALL show a signed-in member HEIC and HEIF photos as the picture the serv
 
 ### Requirement: PDF preview
 
-A PDF preview SHALL frame a blob that Files typed `application/pdf` itself. Where the browser or the page cannot show it, Files SHALL offer the download instead.
+Files SHALL draw the pages of a PDF itself for a signed-in member, without a frame and without the browser's PDF viewer (`files-known-types`, "Read a PDF in place"). Where it cannot, it SHALL say why and offer the download. A guest SHALL be offered the download.
 
 #### Scenario: A PDF that is not one
 
 - **WHEN** a user opens a file of type `application/pdf` that holds HTML with a script
-- **THEN** no script runs
+- **THEN** no script runs, and Files says that the file is damaged or not a PDF
 
 #### Scenario: A browser without a PDF viewer
 
 - **WHEN** the browser shows no PDFs itself
-- **THEN** Files says to download the file to open it
+- **THEN** Files shows the pages all the same
 
 ### Requirement: Share and link modes
 

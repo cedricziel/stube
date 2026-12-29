@@ -66,6 +66,22 @@ export async function newEvent(view: ReturnType<Fake["open"]>) {
   return view.findByRole("form", { name: "New event" });
 }
 
+/** Chooses Import or Refresh, which are in the menu when the window is narrow. */
+export async function action(
+  view: ReturnType<Fake["open"]>,
+  name: "Import" | "Refresh",
+) {
+  const button = await waitFor(() => {
+    const found =
+      view.queryByRole("button", { name }) ??
+      view.queryByRole("menuitem", { name, hidden: true });
+    if (!found || (found as HTMLButtonElement).disabled || found.ariaDisabled === "true")
+      throw new Error("Still loading");
+    return found;
+  });
+  await fireEvent.click(button);
+}
+
 /** The calendars behind a page. */
 export class Fake {
   days: Occurrence[] = [];
@@ -121,6 +137,10 @@ export class Fake {
     });
   }
 
+  /** The browser keeps the last view for each person. No other test is this one. */
+  private readonly accountId = crypto.randomUUID();
+  /** The view that they used before in this browser. */
+  last: string | undefined = "month";
   /** What the page asks of its host, once opened. */
   ctx = createTestContext();
 
@@ -132,7 +152,9 @@ export class Fake {
   }
 
   open(locale = "en-GB") {
-    const base = createTestContext({ session: { locale, timeZone: zone } });
+    const base = createTestContext({
+      session: { locale, timeZone: zone, accountId: this.accountId },
+    });
     this.ctx = Object.defineProperties(
       {},
       {
@@ -159,6 +181,10 @@ export class Fake {
         },
       },
     ) as typeof base;
+    const { householdId } = this.ctx.session;
+    const key = `stube.calendar.view.${householdId}.${this.accountId}`;
+    if (this.last && !localStorage.getItem(key))
+      localStorage.setItem(key, this.last);
     return render(Root, { ctx: this.ctx });
   }
 }
