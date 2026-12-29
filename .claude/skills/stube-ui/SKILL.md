@@ -89,7 +89,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `IconButton`  | Icon-only actions. `label` is required and becomes the accessible name.                                            |
 | `Icon`        | A decorative icon from the registry (`aria-hidden`); put meaning in the surrounding text.                          |
 | `Switch`      | An on/off setting that applies at once.                                                                            |
-| `Checkbox`    | A choice that is submitted later; supports the indeterminate state.                                                |
+| `Checkbox`    | A choice that is submitted later, or an item of a list that a person ticks off; supports the indeterminate state. `hideLabel` where the words beside it are not plain text. |
 | `RadioGroup`  | One choice among a few visible options; arrow keys move and select.                                                |
 | `TextField`   | Text, date or time input with label, description and error text tied by `aria-describedby`; `pointer` maps problem errors to it; `rows` takes several lines. |
 | `Select`      | One choice among many, as a listbox popup.                                                                         |

@@ -91,7 +91,9 @@ Another person may have written the note, so Files keeps it to text:
 
 ![The note on a phone: Source, Edit note, Share and Download sit in one row under its name](images/files/note-phone.png)
 
-If you may edit the note, **Edit note** opens it to write in. **Save note** saves it in place, and the page then shows the new text. Closing the editor, leaving the note or switching to another app saves your changes too. If a save does not go through, **Resume note** brings your text back, and Files asks before you leave the note without it. If you may share the note, **Share** lets you choose who can view or edit it.
+If you may edit the note, tick or clear its boxes right where you read. Files saves that in the note a moment later and changes nothing else in it. If someone else changed the note meanwhile, their text stays and your tick goes to the same line. If that line is gone, or the save does not go through, the box goes back and Files says why. People who may only view the note see which boxes are ticked.
+
+**Edit note** opens it to write in. **Save note** saves it in place, and the page then shows the new text. Closing the editor, leaving the note or switching to another app saves your changes too. If a save does not go through, **Resume note** brings your text back, and Files asks before you leave the note without it. If you may share the note, **Share** lets you choose who can view or edit it.
 
 ![The question Leave without saving? on a phone: there is not enough storage space, with the buttons Keep editing and Leave without saving](images/files/note-leave.png)
 

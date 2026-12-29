@@ -22,7 +22,9 @@ An empty note leaves nothing behind. If the name is taken, the new note gets a n
 
 To change a note, open it and select **Edit**. Notes saves when you select **Done**, open another note, switch to another tab or close the window. If a save fails, your text stays in the window and Notes tells you. Reloading or closing the browser tab loses text that is not saved yet, so your browser asks first.
 
-If someone else changed the same note meanwhile, both texts are kept. Theirs stays in the note, and yours goes into a new note beside it.
+To tick something off, select its box while you read. You do not need **Edit** for that, and nothing else in the note changes. If the box goes back, Notes tells you why.
+
+If someone else changed the text you are editing meanwhile, both texts are kept. Theirs stays in the note, and yours goes into a new note beside it.
 
 You can write with Markdown: `#` for a heading, `-` for a list, `- [ ]` for a checkbox and `**bold**` for bold text.
 
