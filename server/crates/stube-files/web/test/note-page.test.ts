@@ -1,14 +1,20 @@
+import { pathId } from "../src/api.ts";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PAUSE_MS } from "../src/notes/pace.ts";
 import { axeViolations } from "./axe.ts";
 import { problem } from "./fixtures.ts";
 import { DOCS, NOTE } from "./note-server.ts";
 import { NOTES, edit, open } from "./note-window.ts";
-import { textOf } from "./writing.ts";
+import { saveNow, textOf, write } from "./writing.ts";
 
 const press = (win: ReturnType<typeof open>, name: string): void => {
   fireEvent.click(win.ui.getByRole("button", { name }));
 };
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 /** Until the page asked what the person may do, and drew the answer. */
 const asked = async (win: ReturnType<typeof open>): Promise<void> => {
   await win.ui.findByRole("heading", { name: "Start" });
@@ -18,80 +24,156 @@ const asked = async (win: ReturnType<typeof open>): Promise<void> => {
   await new Promise((resolve) => setTimeout(resolve, 20));
 };
 
-describe("Editing from a note's page", () => {
-  it("edit_starts_from_the_note_and_shows_the_saved_text", async () => {
+const name = (win: ReturnType<typeof open>) => win.el.querySelector(".bar .name")?.textContent;
+
+describe("Writing in a note's page", () => {
+  it("what_is_typed_is_saved_in_the_file", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
     const win = open(["edit"]);
-    await edit(win, "# Finish");
-    expect(await axeViolations(win.ui.getByRole("dialog"))).toEqual([]);
-    press(win, "Save note");
-    await win.ui.findByText("Saved Route.MD.");
-    press(win, "Close");
-    expect(await win.ui.findByRole("heading", { name: "Finish" })).toBeTruthy();
-    expect(win.server.puts.map((put) => put.ifMatch)).toEqual(['"1"']);
+    const editor = await win.ui.findByRole("textbox", { name: "Text of Route" });
+    // Somebody who only looks gets no keyboard and makes no version.
+    expect(editor.contains(document.activeElement)).toBe(false);
+    expect(win.ui.queryByRole("button", { name: "Edit note" })).toBeNull();
+    write(editor, "# Finish");
+    await win.ui.findByText("Saving…");
+    expect(await axeViolations(win.el)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    await win.ui.findByText("Saved");
+    expect(win.file).toMatchObject({ text: "# Finish", version: 2 });
     expect(win.server.creates).toEqual([]);
-    expect(win.ui.getByRole("button", { name: "Edit note" })).toBeTruthy();
+    expect(win.ctx.calls.toast).toEqual([]);
   });
 
-  it("a_viewer_gets_no_edit", async () => {
+  it("a_box_ticked_before_the_page_can_be_written_in_stays", async () => {
+    const win = open(["edit"]);
+    win.file.text = "- [ ] Milk";
+    // Drawn for reading first; the editor is still on its way.
+    const box = await win.ui.findByRole<HTMLInputElement>("checkbox", { name: "Milk" });
+    expect(win.ui.queryByRole("textbox")).toBeNull();
+    fireEvent.click(box);
+    const editor = await win.ui.findByRole("textbox", { name: /^Text of/ });
+    expect(textOf(editor)).toBe("- [x] Milk");
+    expect(win.file).toMatchObject({ text: "- [x] Milk", version: 2 });
+  });
+
+  it("a_viewer_only_reads", async () => {
     const win = open(["view"]);
     await asked(win);
-    expect(win.ui.queryByRole("button", { name: "Edit note" })).toBeNull();
+    expect(win.ui.queryByRole("textbox")).toBeNull();
   });
 
   it("access_that_ended_while_writing_keeps_the_text", async () => {
     const win = open(["edit"]);
-    await edit(win, "# Kept");
+    const editor = await edit(win, "# Kept");
     win.server.state.fail = () => problem(403, "urn:stube:problem:forbidden");
-    press(win, "Save note");
+    saveNow(editor);
     await win.ui.findByText(/You can view this note but not change it/);
     expect(win.file.text).toBe("# Start");
-    expect(textOf(win.ui.getByRole("textbox", { name: /^Text of/ }))).toBe("# Kept");
+    expect(textOf(editor)).toBe("# Kept");
   });
 
   it("a_note_shared_alone_is_saved_in_place", async () => {
     const win = open(["edit"], null);
-    await edit(win, "# Together");
-    press(win, "Save note");
-    // Its folder is unknown before and after, which is no move.
-    expect(await win.ui.findByText("Saved Route.MD.")).toBeTruthy();
+    saveNow(await edit(win, "# Together"));
+    await win.ui.findByText("Saved");
     expect(win.file.text).toBe("# Together");
     expect(win.server.creates).toEqual([]);
+  });
+
+  it("other_lines_of_somebody_else_are_added", async () => {
+    const win = open(["edit"]);
+    win.file.text = "# Start\n\nOne\n\nTwo";
+    const editor = await edit(win, "# Start\n\nOne\n\nTwo and more");
+    Object.assign(win.file, { text: "# Start\n\nFirst\n\nTwo", version: 2 });
+    saveNow(editor);
+    await waitFor(() => {
+      expect(win.file.text).toBe("# Start\n\nFirst\n\nTwo and more");
+    });
+    await waitFor(() => {
+      expect(textOf(editor)).toBe(win.file.text);
+    });
+    expect(win.server.creates).toEqual([]);
+  });
+
+  it("the_same_line_changed_twice_goes_on_in_a_file_of_its_own", async () => {
+    const win = open(["edit"]);
+    const editor = await edit(win, "# Mine");
+    Object.assign(win.file, { text: "# Theirs", version: 2 });
+    saveNow(editor);
+    await waitFor(() => {
+      expect(name(win)).toBe("Route (1).MD");
+    });
+    expect(win.ui.getByRole("textbox", { name: "Text of Route (1)" })).toBe(editor);
+    write(editor, "# Mine again");
+    saveNow(editor);
+    await waitFor(() => {
+      expect([...win.server.files.values()].map(({ text }) => text)).toEqual(["# Theirs", "# Mine again"]);
+    });
+    expect(win.server.creates).toHaveLength(1);
   });
 
   it.each([
     ["hidden", null],
     ["view only", DOCS.id],
-  ])("a_conflict_without_a_folder_keeps_the_draft (%s)", async (_, parent) => {
+  ])("a_conflict_without_a_folder_keeps_the_text (%s)", async (_, parent) => {
     const win = open(["edit"], parent);
-    await edit(win, "# Mine");
+    const editor = await edit(win, "# Mine");
     Object.assign(win.file, { text: "# Theirs", version: 2 });
     win.server.state.fail = (method) =>
       method === "POST" ? problem(403, "urn:stube:problem:forbidden") : undefined;
-    press(win, "Save note");
-    await win.ui.findByText(/nothing was overwritten. Your text is still here/);
-    expect(textOf(win.ui.getByRole("textbox", { name: /^Text of/ }))).toBe("# Mine");
+    saveNow(editor);
+    await win.ui.findByText(/Someone else changed Route meanwhile, and you can't add notes to this folder/);
+    expect(textOf(editor)).toBe("# Mine");
     expect(win.file.text).toBe("# Theirs");
     expect(win.server.creates).toEqual([]);
 
     win.server.state.fail = undefined;
-    press(win, "Save a copy in Notes");
-    await win.ui.findByText(/^Your text is saved as Route \(1\)\.MD in Notes in your Home\./);
-    const copy = [...win.server.files.values()].at(-1);
-    expect(copy).toMatchObject({ parent: NOTES, text: "# Mine" });
-    press(win, "Close");
+    press(win, "Save a copy in my Home");
     // The page shows what the other person wrote.
-    expect(await win.ui.findByRole("heading", { name: "Theirs" })).toBeTruthy();
+    await waitFor(() => {
+      expect(textOf(win.ui.getByRole("textbox", { name: /^Text of/ }))).toBe("# Theirs");
+    });
+    expect([...win.server.files.values()].at(-1)).toMatchObject({ parent: NOTES, text: "# Mine" });
   });
 
-  it("a_copy_that_fails_keeps_the_draft", async () => {
-    const win = open(["edit"], null, {
-      "POST /api/files/v1/folders": problem(507, "urn:stube:problem:insufficient-storage"),
+  it("a_download_has_what_was_typed", async () => {
+    const saved = vi.fn();
+    vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+      void (blob as Blob).text().then(saved);
+      return "blob:one";
     });
-    await edit(win, "# Mine");
-    press(win, "Save a copy in Notes");
-    await win.ui.findByText(/There isn't enough storage space\. Nothing was saved/);
-    expect(textOf(win.ui.getByRole("textbox", { name: /^Text of/ }))).toBe("# Mine");
-    expect(win.server.creates).toEqual([]);
+    const win = open(["edit"]);
+    await edit(win, "# Finish");
+    press(win, "Download");
+    await waitFor(() => {
+      expect(saved).toHaveBeenCalledWith("# Finish");
+    });
+  });
+
+  it("the_save_dialog_of_the_app_comes_after_the_save", async () => {
+    const win = open(["edit"]);
+    const stored: [string, string | undefined][] = [];
+    Object.assign(win.ctx.objects, {
+      save: (id: string) => {
+        stored.push([id, win.server.files.get(pathId(id))?.text]);
+        return Promise.resolve({ saved: false });
+      },
+    });
+    const editor = await edit(win, "# Finish");
+    press(win, "Download");
+    await waitFor(() => {
+      expect(stored).toEqual([[NOTE, "# Finish"]]);
+    });
+
+    // After a conflict it is the person's own file, not the one of the other person.
+    Object.assign(win.file, { text: "# Theirs", version: 9 });
+    write(editor, "# Mine");
+    press(win, "Download");
+    await waitFor(() => {
+      expect(stored).toHaveLength(2);
+    });
+    expect(stored[1]?.[0]).not.toBe(NOTE);
+    expect(stored[1]?.[1]).toBe("# Mine");
   });
 });
 
@@ -119,7 +201,6 @@ describe("Sharing from a note's page", () => {
   it("without_the_right_to_share_there_is_no_button", async () => {
     const win = open(["edit"]);
     await asked(win);
-    await win.ui.findByRole("button", { name: "Edit note" });
     expect(win.ui.queryByRole("button", { name: "Share" })).toBeNull();
   });
 });

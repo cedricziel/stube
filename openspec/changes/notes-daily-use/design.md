@@ -58,7 +58,7 @@ Whoever may change a note can click or tap anywhere in it and write. Headings, b
 
 **One title.** Agreed with pictures on 29 December 2026. The first heading, when the note begins with it, is the title of the page. The header shows the folders and the file name, and the title once it is scrolled away. The file name never changes by itself: when it differs from the title, **More** offers **Name the file "…"**, which is the present rename. A note without a first heading shows its file name above the text. That line is not a part of the text, and pressing it opens the rename. While the cursor is in the note, the room of that line stays when a heading takes its place, so nothing moves under the cursor. In a note whose first line gave the file its name, that line is the title.
 
-**Files** uses the same editor behind **Edit note**, with **Save note**, copies on the device and uploads as before. It knows no other notes, so it offers none after `[[`. Writing directly in the page of a file comes with group 13, because it needs the saving while writing.
+**Files** shows the same page for a Markdown file, under its own line with the name, **Source**, **Share** and **Download**. There is no **Edit note** there. It knows no other notes, so it offers none after `[[` and has no **Rename** of its own. The formatted note shows until the editor is loaded, and stays if the editor cannot be loaded; its boxes can be ticked meanwhile. **Edit note** in the list of files keeps the dialog with **Save note**, copies on the device and uploads, because that one works without a connection.
 
 People who may only read keep the formatted note of D2, where a click follows a link. They do not load the editor.
 
@@ -68,9 +68,9 @@ The rules of D5 stay for a tick. Moving parts of a note by dragging comes later.
 
 Unsaved text is lost today when the Files window closes or a phone stops the app. Group 6 saves a changed note in place when its editor closes, when its page, preview or window goes, and when the app goes to the background. A new note that has text is created in the same way once it can be started in one step. The rules of **Save note** stay: another person's change is never overwritten. An empty new note leaves nothing behind.
 
-In Files it saves when leaving and not while typing. Versions count toward storage.
+The dialog that the list of files opens saves when leaving and not while typing. The page of a Markdown file saves while writing, as Notes does. Versions count toward storage.
 
-**Saving while writing.** Changed on 29 December 2026, by the decision of the user that every save stays a version for ever. Notes also saves five seconds after the last key, and after 30 seconds at the latest while somebody writes without a pause. One save of a note runs at a time, for the version that was read, so the rules of a conflict stay as they are. Text that is back as it was makes no version.
+**Saving while writing.** Changed on 29 December 2026, by the decision of the user that every save stays a version for ever. Notes, and the page of a Markdown file in Files, also save five seconds after the last key, and after 30 seconds at the latest while somebody writes without a pause. One save of a note runs at a time, for the version that was read, so the rules of a conflict stay as they are. Text that is back as it was makes no version.
 
 - The header says **Saving…**, **Saved** or **Not saved: no connection**. A screen reader is told only about a save the person asked for, a failure, and that saving works again.
 - A save without an answer is sent again after 5, 10, 20 and then every 30 seconds, with the next pause in typing, and when the browser is online again. It keeps its `Idempotency-Key`, so a lost answer makes no second file. A refusal is said once and is not repeated by itself.
@@ -118,9 +118,9 @@ Moved to `notes-app` (design D4).
 
 ## D10. Notes shared on their own
 
-A person who may edit a single note, but cannot see its folder, cannot edit it today. Group 2 offers **Edit note** there. When someone else changed the note, no separate file can be put beside it, so Files keeps the draft and offers to save a copy in the person's own **Notes** folder. The same holds when the person sees the folder but may not add files to it.
+A person who may edit a single note, but cannot see its folder, cannot edit it today. The page of the note lets them write there. When someone else changed the same place, no separate file can be put beside it, so Files keeps the text and offers to save a copy in the person's own **Notes** folder. The same holds when the person sees the folder but may not add files to it.
 
-The page asks the core what the person may do, and shows no button when that question fails. The editor there has no list of uploads, so it saves a copy itself and says where it is.
+The page asks the core what the person may do, and only shows the note when that question fails.
 
 ## Data, events and portability
 

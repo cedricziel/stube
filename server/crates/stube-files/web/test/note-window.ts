@@ -5,12 +5,12 @@ import { afterEach, beforeEach, expect, vi } from "vitest";
 import { mount } from "../src/index.ts";
 import { pathId } from "../src/api.ts";
 import { parseNote } from "../src/note-tree.ts";
-import { HOME, SPACES, filesContext, folderId, node, nodePath } from "./fixtures.ts";
+import { HOME, SPACES, filesContext, folder, folderId, node, nodePath } from "./fixtures.ts";
 import { DOCS, NOTE, notes } from "./note-server.ts";
 // Loaded when needed in the page; here before the first test, whose waiting time they would use up.
-import "../src/NoteEditor.svelte";
 import "../src/NoteTools.svelte";
 import "../src/NoteView.svelte";
+import "../src/notes/NotePane.svelte";
 import { write } from "./writing.ts";
 
 export const NOTES = folderId(70);
@@ -75,8 +75,17 @@ export function open(
   return { el, ctx: base, server, file, ui: within(el) };
 }
 
-export async function edit(win: ReturnType<typeof open>, text: string) {
+export const FOLDER = folder(DOCS, [node(NOTE, "Route.MD")], [node(HOME, "")]);
+
+/** Writes in the dialog that the file list opens. */
+export async function editInList(win: ReturnType<typeof open>, text: string) {
+  fireEvent.click(await win.ui.findByText("Route.MD"));
   fireEvent.click(await win.ui.findByRole("button", { name: "Edit note" }));
+  return edit(win, text);
+}
+
+/** Writes in the page of the note. */
+export async function edit(win: Pick<ReturnType<typeof open>, "ui">, text: string) {
   const editor = await win.ui.findByRole("textbox", { name: /^Text of/ });
   write(editor, text);
   return editor;

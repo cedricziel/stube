@@ -332,7 +332,7 @@
 
   /** Shows a text whose notebook is gone, so that the person can keep it elsewhere. */
   function rescue([id, { book, parent }]: [string, Draft]): void {
-    begun = { book, folder: parent };
+    begun = { book, folder: parent ?? "" };
     fresh = id;
   }
 

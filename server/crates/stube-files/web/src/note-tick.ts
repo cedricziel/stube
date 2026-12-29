@@ -90,6 +90,11 @@ export class Ticks {
     return this.#open.size > 0;
   }
 
+  /** The version of the note that is saved. */
+  get base(): Read {
+    return this.#base;
+  }
+
   /** The note with every tick made so far. */
   get text(): string {
     return signed(this.#base.text, this.#open);

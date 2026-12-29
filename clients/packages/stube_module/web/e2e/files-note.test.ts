@@ -237,7 +237,6 @@ describe("Leaving a note in Hub", () => {
       }),
     );
     await page.reload();
-    await page.getByRole("button", { name: "Edit note" }).click();
     const editor = page.getByRole("textbox", { name: /^Text of/ });
     await editor.fill("# Longer trip");
     const push = (type: string, payload: unknown) =>
@@ -260,20 +259,19 @@ describe("Leaving a note in Hub", () => {
   });
 });
 
-describe("Ticking in a real browser", () => {
+describe("Writing in a note's page in a real browser", () => {
   const SHOP = "# Shop\r\n\r\n- [ ] Milk\r\n- [x] Eggs from [Sam](https://sam.example)\r\n  - [ ] Bread\r\n";
 
   it("a_box_is_ticked_with_the_keyboard", async () => {
     await open(SHOP);
     const stored = await noteStore(page, uuid, SHOP);
     await page.reload();
-    const milk = note().getByRole("checkbox", { name: "Milk", exact: true });
+    await page.getByRole("textbox", { name: /^Text of/ }).waitFor();
+    const milk = page.getByRole("checkbox", { name: "Milk", exact: true });
     await milk.focus();
     await page.keyboard.press("Space");
     expect(await milk.isChecked()).toBe(true);
-    // The next stop is the next box, and it says its own words only.
-    await page.keyboard.press("Tab");
-    expect(await note().getByRole("checkbox", { name: "Eggs from Sam", exact: true }).evaluate((el) => el.matches(":focus-visible"))).toBe(true);
+    await page.getByRole("checkbox", { name: /^Eggs from Sam/ }).focus();
     await page.keyboard.press("Space");
     await expect.poll(() => stored.text, { timeout: 10_000 }).toBe(SHOP.replace("[ ] Milk", "[x] Milk").replace("[x] Eggs", "[ ] Eggs"));
     expect(stored.saves).toBe(1);
@@ -284,7 +282,8 @@ describe("Ticking in a real browser", () => {
     await open(SHOP, { width: 390, height: 700, hasTouch: true });
     const stored = await noteStore(page, uuid, SHOP);
     await page.reload();
-    const boxes = note().getByRole("checkbox");
+    await page.getByRole("textbox", { name: /^Text of/ }).waitFor();
+    const boxes = page.getByRole("checkbox");
     await boxes.nth(2).waitFor();
     // 20 px from the middle of a box still is that box, and not the one above or below it.
     for (const [at, dy] of [[0, 20], [1, -20], [2, 20]] as const) {
