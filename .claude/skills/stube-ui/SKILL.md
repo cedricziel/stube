@@ -129,6 +129,26 @@ A test checks that every custom property named in this section, the component ta
 - Motion: `--duration-fast` (hover, toggles), `--duration-base` (menus, popovers), `--duration-slow` (windows), with `--easing-standard`, `--easing-enter` and `--easing-exit`.
 - State: `--focus-ring` for every focus indicator, `--opacity-disabled` for disabled controls.
 
+## Texts and languages
+
+The sign-in pages are in English and German; `interface-language` in `openspec/changes` plans the rest. A page takes its texts from `texts::current()` in `server/crates/stube-identity/src/pages/texts/`, never from the template or the handler. A text missing in one language does not compile. A page is in one language throughout: until all of it is translated, it stays in English and says so in `lang`.
+
+German says "du", in short sentences, and uses these words everywhere:
+
+| English | German |
+| --- | --- |
+| household | Haushalt |
+| owner, admin, member, guest | Haushaltsleitung, Admin, Mitglied, Gast |
+| invitation | Einladung |
+| join | beitreten |
+| account | Konto |
+| username | Benutzername |
+| sign in, sign out | anmelden, abmelden |
+| passkey | Passkey |
+| recovery code | Wiederherstellungscode |
+| authenticator app | Authenticator-App |
+| save (keep safe) | sichern |
+
 ## Accessibility checklist
 
 Check each of these before a component or view is done:
