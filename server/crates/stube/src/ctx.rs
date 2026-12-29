@@ -317,6 +317,8 @@ pub(crate) fn module_ctx(
             services.db.clone(),
             manifest.id,
             Arc::clone(&services.authz),
+            Arc::clone(&services.changes),
+            Arc::new(ModuleEvents::records()),
         )?),
     )
     // Kept only when the manifest declares `blobs`.

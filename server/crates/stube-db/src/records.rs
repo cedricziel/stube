@@ -1,13 +1,17 @@
 //! Household transactions for the Records service, bound at registration.
+mod rows;
 mod schema;
 use crate::{Db, DbError, ModuleTxSource};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use stube_sdk::authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::records::{Collection, Field, Grant, Records, Role, SchemaChange};
+use stube_sdk::records::{Deleted, Row, Value};
 use stube_sdk::{
     AccountId, BoxFuture, CoreProblem, HouseholdTx, IdempotencyCompletion, Principal, Problem,
     StoredResponse, TxScope, TxSource,
 };
+use stube_sdk::{Changes, events::Events};
 use uuid::Uuid;
 
 /// One module's Records provider. Never accepts a namespace from the caller.
@@ -15,6 +19,8 @@ pub struct RecordStore {
     module: &'static str,
     source: ModuleTxSource,
     authz: Arc<dyn Authz>,
+    changes: Arc<dyn Changes>,
+    events: Arc<dyn Events>,
 }
 
 impl std::fmt::Debug for RecordStore {
@@ -30,10 +36,18 @@ impl RecordStore {
     ///
     /// # Errors
     /// Returns an error for an invalid module ID.
-    pub fn new(db: Db, module: &'static str, authz: Arc<dyn Authz>) -> Result<Self, DbError> {
+    pub fn new(
+        db: Db,
+        module: &'static str,
+        authz: Arc<dyn Authz>,
+        changes: Arc<dyn Changes>,
+        events: Arc<dyn Events>,
+    ) -> Result<Self, DbError> {
         Ok(Self {
             module,
             authz,
+            changes,
+            events,
             source: ModuleTxSource::new(db, module)?,
         })
     }
@@ -135,11 +149,11 @@ impl RecordStore {
         .map_err(|e| Problem::internal(&e))
     }
 
-    async fn finish(
+    async fn finish<T: serde::Serialize>(
         mut tx: HouseholdTx,
         completion: Option<&IdempotencyCompletion>,
-        created: Collection,
-    ) -> Result<Collection, Problem> {
+        created: T,
+    ) -> Result<T, Problem> {
         if let Some(ticket) = completion {
             let response = StoredResponse {
                 status: 200,
@@ -171,6 +185,64 @@ fn owner(collection: &Collection) -> Result<(), Problem> {
 }
 
 impl Records for RecordStore {
+    fn insert<'a>(
+        &'a self,
+        actor: &'a Principal,
+        completion: Option<&'a IdempotencyCompletion>,
+        id: Uuid,
+        cells: BTreeMap<Uuid, Value>,
+    ) -> BoxFuture<'a, Result<Row, Problem>> {
+        Box::pin(async move {
+            self.save(
+                actor,
+                completion,
+                id,
+                None,
+                cells.into_iter().map(|(k, v)| (k, Some(v))).collect(),
+            )
+            .await
+        })
+    }
+    fn get<'a>(
+        &'a self,
+        actor: &'a Principal,
+        id: Uuid,
+        row: Uuid,
+    ) -> BoxFuture<'a, Result<Row, Problem>> {
+        Box::pin(async move {
+            let (mut tx, account) = self.begin(actor).await?;
+            // Read schema and cells under the same lock as edits.
+            let table = self.authorized(&mut tx, account, id, true).await?;
+            let found = self.load(&mut tx, &table, row).await?;
+            tx.commit().await?;
+            Ok(found)
+        })
+    }
+    fn patch<'a>(
+        &'a self,
+        actor: &'a Principal,
+        completion: Option<&'a IdempotencyCompletion>,
+        id: Uuid,
+        row: Uuid,
+        revision: i64,
+        cells: BTreeMap<Uuid, Option<Value>>,
+    ) -> BoxFuture<'a, Result<Row, Problem>> {
+        Box::pin(async move {
+            self.save(actor, completion, id, Some((row, revision)), cells)
+                .await
+        })
+    }
+    fn delete<'a>(
+        &'a self,
+        actor: &'a Principal,
+        completion: Option<&'a IdempotencyCompletion>,
+        id: Uuid,
+        row: Uuid,
+        revision: i64,
+    ) -> BoxFuture<'a, Result<Deleted, Problem>> {
+        Box::pin(async move { self.erase(actor, completion, id, row, revision).await })
+    }
+
     fn alter<'a>(
         &'a self,
         actor: &'a Principal,
