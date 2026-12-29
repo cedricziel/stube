@@ -7,6 +7,7 @@ certificate_id("7ZC3Y58BX8")
 app_identifier([
   "dev.stube.photos",
   "dev.stube.general",
+  "dev.stube.general.watchkitapp",
 ])
 readonly(true)
 git_private_key(ENV["MATCH_GIT_PRIVATE_KEY"]) if ENV["MATCH_GIT_PRIVATE_KEY"]

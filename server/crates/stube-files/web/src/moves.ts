@@ -55,11 +55,43 @@ export async function refusedToAdd(
   }
 }
 
-/** Requests at a time for a drop; a drop of thousands must not flood the connection. */
+/** Requests at a time; a drop or a selection of thousands must not flood the connection. */
 const PARALLEL = 4;
 
-/** Runs `act` on every item, `PARALLEL` at a time; answers the failures. A closed `signal` stops early. */
-async function eachInParallel<T>(
+/** How often one item is sent while the server answers that there are too many requests. */
+const TRIES = 20;
+
+/** Three seconds, or until `signal` closes. */
+const pause = (signal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    const end = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", end);
+      resolve();
+    };
+    const timer = setTimeout(end, 3000);
+    signal.addEventListener("abort", end);
+  });
+
+/** Sends again after a pause while the server answers that there are too many requests. */
+async function patiently(send: () => Promise<void>, signal: AbortSignal): Promise<void> {
+  for (let tries = 1; tries < TRIES && !signal.aborted; tries += 1) {
+    try {
+      await send();
+      return;
+    } catch (error) {
+      if (!(error instanceof ProblemError && error.status === 429)) throw error;
+    }
+    await pause(signal);
+  }
+  await send();
+}
+
+/**
+ * Runs `act` on every item, `PARALLEL` at a time; answers the failures. An item refused because of
+ * too many requests is sent again after a pause. A closed `signal` stops early.
+ */
+export async function eachInParallel<T>(
   items: readonly T[],
   act: (item: T) => Promise<void>,
   signal: AbortSignal,
@@ -73,7 +105,7 @@ async function eachInParallel<T>(
       item = items[next++]
     ) {
       try {
-        await act(item);
+        await patiently(() => act(item), signal);
       } catch (error) {
         failures.push({ item, error });
       }

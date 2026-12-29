@@ -31,6 +31,11 @@ export const en = {
     loadingMore: "Loading more…",
     loadingResults: "Loading more results",
   },
+  list: {
+    selected: (count: number) => `${String(count)} selected`,
+    loadingMore: "Loading more",
+    moreFailed: "The rest of the list could not be loaded.",
+  },
   uploads: {
     title: "Uploads",
     all: "All uploads",

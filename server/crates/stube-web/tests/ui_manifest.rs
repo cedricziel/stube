@@ -426,6 +426,7 @@ fn files_with_app() -> Vec<ManifestModule> {
         "0.1.0",
         ClientSurface::new().nav("Files", "files").app(
             AppEntry::new("notebook", "Notebook", "file-text")
+                .named("de", "Notizbuch")
                 .route("/notebook")
                 .route("/notebook/note/{id}"),
         ),
@@ -453,7 +454,7 @@ async fn an_app_is_listed_with_its_owners_bundle() {
     assert_eq!(
         app["surface"],
         serde_json::json!({
-            "nav": {"name": "Notebook", "icon": "file-text"},
+            "nav": {"name": "Notebook", "icon": "file-text", "names": {"de": "Notizbuch"}},
             "routes": ["/notebook", "/notebook/note/{id}"],
             "open_with": [],
             "share_targets": [],

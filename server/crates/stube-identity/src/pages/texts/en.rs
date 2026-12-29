@@ -84,6 +84,10 @@ pub(in crate::pages) const EN: Texts = Texts {
         add_key: "Add this key to your authenticator app, then enter the code it shows.",
         key: "Key",
         open_authenticator: "Open in authenticator app",
+        qr_name: "QR code for your authenticator app",
+        copy_key: "Copy key",
+        key_copied: "Key copied.",
+        key_copy_failed: "Could not copy. Select the key instead.",
         password: "Password (12 to 128 characters)",
         with_password: "Create account with a password",
         joined: (

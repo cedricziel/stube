@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block lang %}{{ t.lang }}{% endblock %}
 {% block title %}{{ join }}{% endblock %}
-{% block head %}{% if passkeys_available && !signed_in %}{% include "webauthn_script.html" %}{% endif %}{% endblock %}
+{% block head %}{% if passkeys_available && !signed_in %}{% include "webauthn_script.html" %}{% endif %}{% if !signed_in %}<script src="/static/codes.js" data-from="#totp-secret" data-copied="{{ t.invite.key_copied }}" data-failed="{{ t.invite.key_copy_failed }}" defer></script>{% endif %}{% endblock %}
 {% block content %}
 <h1>{{ join }}</h1>
 <p class="intro">{{ intro }}</p>
@@ -32,8 +32,13 @@
 <h3 data-passkey-only hidden>{{ t.invite.or_password }}</h3>
 {% endif %}
 <p>{{ t.invite.add_key }}</p>
+<div class="authenticator">
+<div class="qr" role="img" aria-label="{{ t.invite.qr_name }}">{{ totp_qr|safe }}</div>
+<p class="open-app"><a href="{{ totp_uri }}">{{ t.invite.open_authenticator }}</a></p>
 <p>{{ t.invite.key }}: <code id="totp-secret">{{ totp_secret }}</code></p>
-<p><a href="{{ totp_uri }}">{{ t.invite.open_authenticator }}</a></p>
+<button type="button" id="copy-codes" hidden>{{ t.invite.copy_key }}</button>
+<p id="copy-status" role="status"></p>
+</div>
 <input type="hidden" name="enrolment" value="{{ enrolment }}">
 <label for="new-password">{{ t.invite.password }}</label>
 <input id="new-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>

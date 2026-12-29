@@ -74,3 +74,18 @@ Hub SHALL preserve server authorization and concurrency controls for every Watch
 - **WHEN** a reply to add, check, undo or complete is lost
 - **THEN** show the uncertain outcome and allow retry with the identical payload and Idempotency-Key in the same context, producing one effect.
 - **AND** on HTTP 409 `urn:stube:problem:conflict` refresh and require a fresh decision without replaying against a newer revision or due date.
+
+### Requirement: Signed Hub distribution
+
+Hub’s iOS Release archive SHALL embed the Watch companion. Both manual archive and TestFlight lanes SHALL verify the exported companion before accepting the build. Distribution builds SHALL use read-only signing assets.
+
+#### Scenario: Release Hub with the companion
+
+- **WHEN** a signed Hub build is exported
+- **THEN** its IPA contains one signed Watch app for the same team, linked to Hub, with matching marketing and build versions
+- **AND** only the phone app is submitted to TestFlight.
+
+#### Scenario: Incomplete or invalid archive
+
+- **WHEN** the Watch app is missing, incorrectly signed, attached to another parent or versioned differently
+- **THEN** the lane fails before upload without changing profiles or certificates.

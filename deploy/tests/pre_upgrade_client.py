@@ -74,6 +74,11 @@ class Browser:
     def enrol(self, name, token):
         self.form("/setup", username=name, display_name=name.title(), token=token, household="Home")
         page = self.request("/account/security").decode()
+        # A newer server shows the authenticator key only when asked for it.
+        if 'data-form="authenticator"' in page:
+            csrf = field(page.split('data-form="authenticator"')[1], "csrf")
+            page = self.request("/account/security/authenticator", "POST", urlencode({"csrf": csrf}),
+                                {"Content-Type": "application/x-www-form-urlencoded"}).decode()
         fields = {"csrf": field(page.split('data-form="password"')[1], "csrf")}
         secret = re.search('id="totp-secret">([^<]+)', page).group(1)
         password = secrets.token_urlsafe(24)

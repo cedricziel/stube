@@ -49,7 +49,7 @@
     /** Shows a day of the week alone. */
     enter: (day: string) => void;
     /** Opens an event to read, change or delete it. */
-    open: (event: Occurrence) => void;
+    open: (event: Occurrence, day: string) => void;
     /** Shows everything on a day as a list. */
     list: (day: string) => void;
     /** Starts a new event at an hour. None for someone who can change no calendar. */
@@ -237,7 +237,7 @@
     </div>
   </div>
   {#each columns as { day, bars, more, hours }, n (n)}
-    <div class="column">
+    <div class="column" style:--after={days.length - n}>
       {#if days.length > 1}
         <div class="head">
           <button
@@ -274,11 +274,11 @@
                 tabindex={span ? 0 : -1}
                 aria-label={words(event, day, before, after)}
                 onclick={() => {
-                  open(event);
+                  open(event, day);
                 }}
               >
                 {#if span}
-                  <span class="over" style:--span={span}>
+                  <span class="over" class:wide={span > 1} style:--span={span}>
                     {#if place(event)?.kind === "private"}
                       <Icon name="lock" size="sm" />
                     {/if}
@@ -312,6 +312,9 @@
             addAt(event, day);
           }}
         >
+          {#if day === today}
+            <div class="now" aria-hidden="true" style:--top={now}></div>
+          {/if}
           {#each hours.blocks as { event, top, height, lane, lanes, before, after } (keyOf(event))}
             <div
               role="listitem"
@@ -331,7 +334,7 @@
                 aria-current={keyOf(event) === chosen ? "true" : undefined}
                 aria-label={words(event, day, before, after)}
                 onclick={() => {
-                  open(event);
+                  open(event, day);
                 }}
               >
                 {@render face(event, day, height)}
@@ -360,9 +363,6 @@
               </button>
             </div>
           {/each}
-          {#if day === today}
-            <div class="now" aria-hidden="true" style:--top={now}></div>
-          {/if}
         </div>
       </div>
     </div>
@@ -380,6 +380,8 @@
     flex: 1 1 24rem;
     min-height: 24rem;
     overflow: hidden auto;
+    /* The levels of the days count only in here. */
+    isolation: isolate;
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
     font: var(--type-meta);
@@ -401,10 +403,11 @@
   .single {
     --head: 0rem;
   }
+  /* The title of a bar lies over the days that follow, so each day is above the next one. */
   .head,
   .above {
     position: sticky;
-    z-index: 2;
+    z-index: calc(2 + var(--after, 0));
     background: var(--surface);
   }
   .head {
@@ -599,22 +602,36 @@
     justify-content: center;
     padding: 2px 0;
   }
+  /* Behind the events, so that it does not cross out their words. A dot at the edge is above them. */
   .now {
     position: absolute;
-    z-index: 1;
     inset-block-start: calc(var(--hour) * var(--top) / 60);
-    inset-inline: 0;
+    inset-inline: 0 1px;
     border-block-start: 2px solid var(--danger);
     pointer-events: none;
   }
-  /* A column is as wide as a finger here. Its day, opened, says the titles. */
+  .now::before {
+    position: absolute;
+    z-index: 1;
+    inset-block-start: calc(-1px - var(--space-1));
+    inset-inline-start: 0;
+    width: var(--space-2);
+    height: var(--space-2);
+    border-radius: var(--radius-full);
+    background: var(--danger);
+    content: "";
+  }
+  /* A column is as wide as a finger here. The list below the hours says the titles. */
   @container calendar (inline-size < 560px) {
     .hours:not(.single) {
+      flex-basis: 20rem;
+      flex-shrink: 0;
+      min-height: 20rem;
       .clock {
         width: 2.75rem;
       }
       .text,
-      .over {
+      .over:not(.wide) {
         display: none;
       }
     }

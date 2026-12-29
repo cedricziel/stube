@@ -1,0 +1,41 @@
+# Tasks
+
+One group per PR. Write each named failing test first. For every route change run make api-client, update affected clients and run make api-check. Record missing surfaces and evidence in the owning issue.
+
+## 1. Private inventory
+
+Requires: structured-records group 3 ("Typed columns")
+
+- [ ] 1.1 Fail `missing_scope_hides_tool_and_forbids_route`, `hidden_and_missing_table_problem_parity`, `disabled_tables_is_unreachable` and `inventory_create_list_get_rename_parity` before registering the module, scopes, routes and tools with shared authorization and retry handling.
+- [ ] 1.2 Fail `field_add_rename_parity_denial_and_retry` before exposing stable typed fields through both adapters.
+
+## 2. Maintain rows
+
+Requires: structured-records group 5 ("Query inventory")
+
+- [ ] 2.1 Fail `row_crud_parity_denial_retry_and_conflict` before mapping conditional writes and reads to Records.
+- [ ] 2.2 Fail `filtered_pages_match_across_transports` and `foreign_table_is_hidden` before exposing list queries.
+
+## 3. Share inventory
+
+- [ ] 3.1 Fail `member_grants_parity_owner_only_and_retry` and `revocation_blocks_replay` for grants and replay. Compare never-granted and revoked requests with missing IDs on both transports before exposing list, grant and revoke operations.
+
+## 4. Save a copy
+
+Requires: structured-records group 6 ("Portable snapshot")
+
+- [ ] 4.1 Fail `export_archive_parity` and `revoked_resource_link_is_denied` before serving the archive and authorized MCP resource.
+
+## 5. Build a table on web
+
+- [ ] 5.1 Fail `web_inventory_schema_and_rows` before adding discovery, table and column editing, grid and row detail.
+- [ ] 5.2 Fail `web_filter_sort_share_export_and_revoke` and `web_stale_edit_keeps_draft` before completing controls and resync.
+
+## 6. Maintain inventory in Hub
+
+- [ ] 6.1 Fail `hub_inventory_compact_and_wide` before wiring discovery, table and field management, row editing and queries in Hub.
+- [ ] 6.2 Fail `hub_share_export_and_clear_revoked_grid` and `hub_conflict_keeps_input` before completing grants, save and recovery.
+
+## 7. Prove the household workflow
+
+- [ ] 7.1 Fail `web_owner_hub_editor_inventory_round_trip` covering cross-client changes, REST and MCP reads and revoked access. Document the workflow and update stube-module guidance. Run focused server, Flutter and web tests, accessibility and visual review, make check-dart-visuals, make spec-check, make check, verify and applicable required CI checks.

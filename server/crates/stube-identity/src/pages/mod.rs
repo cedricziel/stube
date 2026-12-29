@@ -31,6 +31,7 @@ use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
+use qrcode::QrCode;
 use serde::Deserialize;
 use serde_json::json;
 use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential, Url, Uuid};
@@ -315,6 +316,7 @@ impl Pages {
                 "/account/link/{slug}",
                 get(federation::link).post(federation::confirm_link),
             )
+            .route("/account/security/authenticator", post(authenticator_setup))
             .route("/account/security/password", post(password_set))
             .route("/account/security/recovery-codes", post(recovery_codes))
             .route(
@@ -671,6 +673,16 @@ struct RecoveryPage {
     next: String,
 }
 
+/// The authenticator key a restricted session asked for, and its sealed copy
+/// that comes back with the password form.
+struct KeyOffer {
+    secret: String,
+    uri: String,
+    /// `uri` as a QR code, drawn here so the key goes nowhere else.
+    qr: String,
+    enrolment: String,
+}
+
 struct PasskeyRow {
     id: String,
     name: String,
@@ -697,9 +709,8 @@ struct AccountSecurityPage {
     linked: Vec<federation::LinkedRow>,
     linkable: Vec<federation::ProviderLink>,
     csrf_identity_delete: String,
-    totp_secret: String,
-    totp_uri: String,
-    enrolment: String,
+    authenticator: Option<KeyOffer>,
+    csrf_authenticator: String,
     csrf_logout: String,
     csrf_passkey_register: String,
     csrf_passkey_delete: String,
@@ -869,6 +880,17 @@ async fn font(Path(path): Path<FontPath>) -> Response {
             .into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// `text` as a QR code to put into a page: dark on light with its quiet zone,
+/// whatever the page's colours are.
+fn qr_svg(text: &str) -> Option<String> {
+    let svg = QrCode::new(text)
+        .ok()?
+        .render::<qrcode::render::svg::Color<'_>>()
+        .build();
+    // Inside a page the XML declaration has no place.
+    svg.find("<svg").map(|start| svg[start..].to_owned())
 }
 
 async fn codes_script() -> Response {
@@ -1401,15 +1423,53 @@ async fn account_security(State(pages): State<Pages>, headers: HeaderMap) -> Res
         Ok(session) => session,
         Err(refused) => return refused,
     };
-    security_page(&pages, &session, None, StatusCode::OK).await
+    security_page(&pages, &session, None, Key::Withheld, StatusCode::OK).await
 }
 
-/// Renders `/account/security` for `session`, with a fresh TOTP secret
-/// sealed into the password form.
+#[derive(Deserialize)]
+struct AuthenticatorForm {
+    #[serde(default)]
+    csrf: String,
+}
+
+/// "Set up authenticator app". A key is shown only here and when a password form
+/// is refused.
+async fn authenticator_setup(
+    State(pages): State<Pages>,
+    headers: HeaderMap,
+    Form(form): Form<AuthenticatorForm>,
+) -> Response {
+    let session = match change_session(
+        &pages,
+        &headers,
+        "authenticator",
+        &form.csrf,
+        Change::Enrol,
+        Reply::Page,
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err(refused) => return refused,
+    };
+    security_page(&pages, &session, None, Key::Asked, StatusCode::OK).await
+}
+
+/// Whether the person asked to set up an authenticator app.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Key {
+    Asked,
+    Withheld,
+}
+
+/// Renders `/account/security` for `session`. Only a restricted session that
+/// asked gets an authenticator key; a full session sets its password up in
+/// Settings.
 async fn security_page(
     pages: &Pages,
     session: &Session,
     note: Option<&str>,
+    key: Key,
     status: StatusCode,
 ) -> Response {
     let account = match pages.0.accounts.get(session.account).await {
@@ -1456,11 +1516,25 @@ async fn security_page(
     let Some((linked, linkable)) = federation::linked_section(pages, session.account).await else {
         return unavailable();
     };
-    let Ok(secret) = TotpSecret::generate() else {
-        return unavailable();
-    };
-    let Some(enrolment) = seal_enrolment(pages, session, &secret) else {
-        return unavailable();
+    let authenticator = if session.restricted && key == Key::Asked {
+        let Ok(secret) = TotpSecret::generate() else {
+            return unavailable();
+        };
+        let Some(enrolment) = seal_enrolment(pages, session, &secret) else {
+            return unavailable();
+        };
+        let uri = secret.provisioning_uri(&account.username);
+        let Some(qr) = qr_svg(&uri) else {
+            return unavailable();
+        };
+        Some(KeyOffer {
+            secret: secret.to_base32(),
+            uri,
+            qr,
+            enrolment,
+        })
+    } else {
+        None
     };
     let secret_csrf = |form| csrf::token(session.csrf_secret(), form);
     render(
@@ -1484,9 +1558,8 @@ async fn security_page(
             linked,
             linkable,
             csrf_identity_delete: secret_csrf(federation::UNLINK_FORM),
-            totp_secret: secret.to_base32(),
-            totp_uri: secret.provisioning_uri(&account.username),
-            enrolment,
+            authenticator,
+            csrf_authenticator: secret_csrf("authenticator"),
             csrf_logout: secret_csrf("logout"),
             csrf_passkey_register: secret_csrf("passkey-register"),
             csrf_passkey_delete: secret_csrf("passkey-delete"),
@@ -1637,6 +1710,7 @@ async fn passkey_delete(
                 &pages,
                 &session,
                 Some("This is your only way to sign in. Add another passkey or a password first."),
+                Key::Withheld,
                 StatusCode::CONFLICT,
             )
             .await
@@ -1681,6 +1755,7 @@ async fn password_set(
             &pages,
             &session,
             Some("This form has expired. Scan the new code and try again."),
+            Key::Asked,
             StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await;
@@ -1717,6 +1792,7 @@ async fn password_set(
         &pages,
         &session,
         Some(note),
+        Key::Asked,
         StatusCode::UNPROCESSABLE_ENTITY,
     )
     .await

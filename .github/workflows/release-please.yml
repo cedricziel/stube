@@ -77,6 +77,9 @@ jobs:
       - name: Require Xcode 27
         run: xcodebuild -version | grep -E '^Xcode 27([.]|$)'
 
+      - name: Check the watchOS SDK for Hub
+        run: xcrun --sdk watchos --show-sdk-path
+
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           flutter-version: "3.50.1"
@@ -121,7 +124,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       # Without every review detail below, the lanes send the builds to internal testers only.
-      - name: Build and upload Photos and Hub for iPhone and Mac
+      - name: Build and upload Photos and Hub for iPhone, Watch and Mac
         working-directory: clients
         env:
           BETA_FEEDBACK_EMAIL: ${{ secrets.BETA_FEEDBACK_EMAIL }}

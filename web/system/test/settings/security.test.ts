@@ -48,6 +48,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const setUp = async (user: ReturnType<typeof userEvent.setup>) =>
+  user.click(
+    await screen.findByRole("button", { name: "Set up authenticator app" }),
+  );
+
+/** Everything a page could give the key away with: fields, links and text. */
+const keyInPage = (el: HTMLElement) =>
+  el.innerHTML.includes("otpauth:") ||
+  [...el.querySelectorAll("input")].some((i) =>
+    /^[A-Z2-7]{32}$/.test(i.value.replace(/\s/g, "")),
+  );
+
 const openSecurity = (api: Record<string, unknown> = {}) =>
   openSettings({
     route: "/security",
@@ -186,10 +198,8 @@ describe("Settings: security", () => {
   it("different_repeated_password_is_not_sent", async () => {
     const user = userEvent.setup();
     const { ctx } = openSecurity();
-    await user.type(
-      await screen.findByLabelText("New password"),
-      "one password",
-    );
+    await setUp(user);
+    await user.type(screen.getByLabelText("New password"), "one password");
     await user.type(screen.getByLabelText("Repeat password"), "another one");
     await user.type(
       screen.getByRole("textbox", { name: "Code from the app" }),
@@ -209,6 +219,23 @@ describe("Settings: security", () => {
     expect(screen.queryByRole("button", { name: "Add passkey" })).toBeNull();
   });
 
+  it("authenticator_key_shows_only_after_the_button_and_not_after_leaving", async () => {
+    const user = userEvent.setup();
+    const first = openSecurity();
+    await screen.findByRole("button", { name: "Set up authenticator app" });
+    expect(keyInPage(first.el)).toBe(false);
+    expect(screen.queryByRole("textbox", { name: "Setup key" })).toBeNull();
+
+    await setUp(user);
+    expect(keyInPage(first.el)).toBe(true);
+    expect(document.activeElement).toBe(screen.getByLabelText("New password"));
+
+    await first.handle.unmount();
+    const again = openSecurity();
+    await screen.findByRole("button", { name: "Set up authenticator app" });
+    expect(keyInPage(again.el)).toBe(false);
+  });
+
   it("password_sends_shown_totp_secret_and_code", async () => {
     const user = userEvent.setup();
     const sent: Record<string, string>[] = [];
@@ -223,6 +250,7 @@ describe("Settings: security", () => {
           : json(undefined, 204);
       },
     });
+    await setUp(user);
     const secret = (
       await screen.findByRole<HTMLInputElement>("textbox", {
         name: "Setup key",
@@ -268,7 +296,7 @@ describe("Settings: security", () => {
     expect(sent[1]?.["totp_secret"]).toBe(secret);
     // The saved key is not offered again; a new change starts with a new one.
     expect(screen.queryByRole("textbox", { name: "Setup key" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Change again" }));
+    await setUp(user);
     const next = screen.getByRole<HTMLInputElement>("textbox", {
       name: "Setup key",
     }).value;

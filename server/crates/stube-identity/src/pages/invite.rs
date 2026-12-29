@@ -53,6 +53,7 @@ struct InvitePage {
     display_name: String,
     totp_secret: String,
     totp_uri: String,
+    totp_qr: String,
     enrolment: String,
 }
 
@@ -101,6 +102,7 @@ impl InvitePage {
             display_name: String::new(),
             totp_secret: String::new(),
             totp_uri: String::new(),
+            totp_qr: String::new(),
             enrolment: String::new(),
         }
     }
@@ -119,9 +121,14 @@ impl InvitePage {
         else {
             return false;
         };
+        let uri = secret.provisioning_uri("Stube");
+        let Some(qr) = super::qr_svg(&uri) else {
+            return false;
+        };
         self.enrolment = URL_SAFE_NO_PAD.encode(sealed);
         self.totp_secret = secret.to_base32();
-        self.totp_uri = secret.provisioning_uri("Stube");
+        self.totp_uri = uri;
+        self.totp_qr = qr;
         true
     }
 }

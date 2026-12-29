@@ -2,14 +2,14 @@
 //! which module-qualified routes open it. Only routes the web bundle opens are declared;
 //! `open_with` and `share_targets` are not, so Photos claims no image Files already opens.
 
-use stube_sdk::surface::ClientSurface;
+use stube_sdk::surface::{ClientSurface, NavEntry};
 
 /// The Photos navigation entry and deep-link routes. The asset and album routes take the
 /// global id as `{id}`, as the bundle reads it.
 #[must_use]
 pub fn surface() -> ClientSurface {
     ClientSurface::new()
-        .nav("Photos", "photos")
+        .nav_entry(NavEntry::new("Photos", "photos").named("de", "Fotos"))
         .route("/photos")
         .route("/photos/asset/{id}")
         .route("/photos/albums")

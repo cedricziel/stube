@@ -70,7 +70,7 @@ An event shows its next day and its calendar. Choose it to see it on that day in
 
 ## Find a phone number in Hub
 
-1. On **Home**, tap **Search**. It is also under **Settings → Search household**.
+1. On **Home**, tap **Search**. In an app, tap the magnifier at the top. It is also under **Settings → Search household**.
 2. Enter a name, a company or a word from the note, such as `dentist`, and tap the magnifying glass.
 3. Check the line under the name. It says **Private** when only you can see the contact, and **Household** when the others can see it too.
 4. Tap the contact to open it in Contacts.

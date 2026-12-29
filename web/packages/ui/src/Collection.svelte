@@ -1,6 +1,9 @@
 <script lang="ts" generics="T">
   import { isTypeAheadKey, TypeAhead, typeAheadMatch } from "./focus.ts";
   import { itemMenu, type Point } from "./item-menu.ts";
+  import Button from "./Button.svelte";
+  import Spinner from "./Spinner.svelte";
+  import { uiTexts } from "./texts/index.ts";
   import type { CollectionProps } from "./types.ts";
   import { untrack } from "svelte";
 
@@ -21,6 +24,9 @@
     dragSource,
     row,
     empty,
+    more,
+    onmore,
+    onselectall,
     rowHeight,
     cellWidth,
   }: CollectionProps<T> & {
@@ -30,6 +36,7 @@
     cellWidth?: number | undefined;
   } = $props();
 
+  const texts = uiTexts();
   const id = $props.id();
   /** Rows rendered beyond the viewport on each side. */
   const OVERSCAN = 3;
@@ -76,11 +83,19 @@
   });
   const pageRows = $derived(Math.max(1, Math.floor(height / rowHeight)));
 
-  // A new viewport (after the empty state) opens at the bound position, as far as it reaches.
-  // The read is untracked: following `scrollTop` would move the viewport on every scroll.
+  /** Rows left below the last one drawn when the next items are asked for. */
+  const ahead = $derived(Math.max(Math.ceil(20 / columns), pageRows));
+  // New for every `items`: a page that shows nothing, such as hidden files, must ask again.
+  const end = $derived({ items, near: rows - last < ahead });
   $effect(() => {
-    if (!viewport) return;
-    viewport.scrollTop = untrack(() => scrollTop);
+    if (more === "idle" && end.near) untrack(() => onmore?.());
+  });
+
+  // A new viewport (after the empty state) opens at the bound position, as far as it reaches.
+  // The owner may move it later, such as to the top for another sort; a scroll is already there.
+  $effect(() => {
+    if (!viewport || viewport.scrollTop === scrollTop) return;
+    viewport.scrollTop = scrollTop;
     scrollTop = viewport.scrollTop;
   });
 
@@ -188,7 +203,8 @@
         else moveTo(active);
       }
     } else if (multiple && mod && event.key.toLowerCase() === "a") {
-      select(items.map(key));
+      if (more !== undefined && onselectall) onselectall();
+      else select(items.map(key));
     } else if (textOf && isTypeAheadKey(event)) {
       const match = typeAheadMatch(
         typeAhead.push(event.key),
@@ -234,72 +250,123 @@
   }
 </script>
 
-{#if items.length === 0 && empty}
+{#if items.length === 0 && empty && more === undefined}
   {@render empty()}
 {:else}
-  <div
-    bind:this={viewport}
-    bind:clientHeight={height}
-    bind:clientWidth={width}
-    class="collection"
-    role="listbox"
-    tabindex="0"
-    aria-label={label}
-    aria-multiselectable={multiple || undefined}
-    aria-activedescendant={items.length > 0
-      ? `${id}-${String(active)}`
-      : undefined}
-    onscroll={() => {
-      scrollTop = viewport?.scrollTop ?? 0;
-    }}
-    {onkeydown}
-    use:itemMenu={{ items: "[data-index]", ask: askMenu }}
-    {onclick}
-    ondblclick={(event) => {
-      const item = items[indexAt(event) ?? -1];
-      if (item !== undefined) onactivate?.(item);
-    }}
-  >
-    <div class="canvas" role="presentation" style:height="{rows * rowHeight}px">
-      {#each visible as { item, k, index } (k)}
-        {@const isSelected = chosen.has(k)}
-        <div
-          id="{id}-{index}"
-          class="item"
-          class:active={index === active}
-          role="option"
-          aria-selected={isSelected}
-          aria-setsize={items.length}
-          aria-posinset={index + 1}
-          style:top="{Math.floor(index / columns) * rowHeight}px"
-          style:left="{((index % columns) * 100) / columns}%"
-          style:width="{100 / columns}%"
-          style:height="{rowHeight}px"
-          data-index={index}
-          {@attach (el: HTMLElement) => {
-            const cleanup = dragSource?.(el, item);
-            return typeof cleanup === "function"
-              ? (cleanup as () => void)
-              : undefined;
-          }}
-        >
-          {@render row(item, {
-            selected: isSelected,
-            active: index === active,
-          })}
-        </div>
-      {/each}
+  <div class="frame">
+    <div
+      bind:this={viewport}
+      bind:clientHeight={height}
+      bind:clientWidth={width}
+      class="collection"
+      role="listbox"
+      tabindex="0"
+      aria-label={label}
+      aria-multiselectable={multiple || undefined}
+      aria-activedescendant={items.length > 0
+        ? `${id}-${String(active)}`
+        : undefined}
+      onscroll={() => {
+        scrollTop = viewport?.scrollTop ?? 0;
+      }}
+      {onkeydown}
+      use:itemMenu={{ items: "[data-index]", ask: askMenu }}
+      {onclick}
+      ondblclick={(event) => {
+        const item = items[indexAt(event) ?? -1];
+        if (item !== undefined) onactivate?.(item);
+      }}
+    >
+      <div
+        class="canvas"
+        role="presentation"
+        style:height="{(rows + (more === 'loading' ? 1 : 0)) * rowHeight}px"
+      >
+        {#each visible as { item, k, index } (k)}
+          {@const isSelected = chosen.has(k)}
+          <div
+            id="{id}-{index}"
+            class="item"
+            class:active={index === active}
+            role="option"
+            aria-selected={isSelected}
+            aria-setsize={more === undefined ? items.length : -1}
+            aria-posinset={index + 1}
+            style:top="{Math.floor(index / columns) * rowHeight}px"
+            style:left="{((index % columns) * 100) / columns}%"
+            style:width="{100 / columns}%"
+            style:height="{rowHeight}px"
+            data-index={index}
+            {@attach (el: HTMLElement) => {
+              const cleanup = dragSource?.(el, item);
+              return typeof cleanup === "function"
+                ? (cleanup as () => void)
+                : undefined;
+            }}
+          >
+            {@render row(item, {
+              selected: isSelected,
+              active: index === active,
+            })}
+          </div>
+        {/each}
+        {#if more === "loading"}
+          <div
+            class="rest"
+            aria-hidden="true"
+            style:top="{rows * rowHeight}px"
+            style:height="{rowHeight}px"
+          >
+            <Spinner label={texts.list.loadingMore} />
+          </div>
+        {/if}
+      </div>
     </div>
+    {#if more === "failed"}
+      <div class="failed" role="alert">
+        <span>{texts.list.moreFailed}</span>
+        <Button variant="secondary" size="sm" onclick={() => onmore?.()}>
+          {texts.problem.retry}
+        </Button>
+      </div>
+    {/if}
   </div>
   <div class="announce" role="status">
-    {multiple && count > 0 ? `${String(count)} selected` : ""}
+    {multiple && count > 0 ? texts.list.selected(count) : ""}
   </div>
+  {#if more !== undefined}
+    <div class="announce" role="status">
+      {more === "loading" ? texts.list.loadingMore : ""}
+    </div>
+  {/if}
 {/if}
 
 <style>
+  .frame {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+  .rest {
+    position: absolute;
+    inset-inline: 0;
+    display: grid;
+    place-items: center;
+  }
+  .failed {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border-block-start: 1px solid var(--line);
+    font: var(--type-label);
+  }
   .collection {
     position: relative;
-    height: 100%;
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
     border-radius: var(--radius-sm);
     color: var(--ink);

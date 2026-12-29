@@ -186,3 +186,40 @@ export const mountItem = (fields: Partial<Mount> & Pick<Mount, "folder">): Mount
   last_scan: null,
   ...fields,
 });
+
+/** The rows the server lists in `sort` and `order`, folders first, as its name order puts them. */
+const ordered = (rows: readonly FileNode[], sort: string, order: string): FileNode[] => {
+  const value = (row: FileNode): string | number =>
+    sort === "size" ? (row.size ?? 0) : sort === "modified" ? row.modified_at : row.name.toLowerCase();
+  const sign = order === "asc" ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === "folder" ? -1 : 1;
+    const [x, y] = [value(a), value(b)];
+    return sign * (x < y ? -1 : x > y ? 1 : a.id < b.id ? -1 : 1);
+  });
+};
+
+/** A folder of any length, listed 200 rows a page in every order as the server does. */
+export function longFolder(
+  self: FileNode,
+  rows: () => readonly FileNode[],
+  ancestors: readonly FileNode[] = [],
+): Record<string, unknown> {
+  const api: Record<string, unknown> = { ...folder(self, [], ancestors) };
+  const base = childrenPath(self.id).split("?")[0] ?? "";
+  for (const sort of ["name", "modified", "size"])
+    for (const order of ["asc", "desc"])
+      for (let from = 0; from === 0 || from < rows().length; from += 200) {
+        const cursor = from === 0 ? "" : `&cursor=c${String(from)}`;
+        api[`${base}?sort=${sort}&order=${order}&limit=200${cursor}`] = () => {
+          const all = ordered(rows(), sort, order);
+          const to = from + 200;
+          return Response.json({
+            items: all.slice(from, to),
+            next_cursor: to < all.length ? `c${String(to)}` : null,
+            state: "s1",
+          });
+        };
+      }
+  return api;
+}
