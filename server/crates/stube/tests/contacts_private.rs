@@ -811,6 +811,9 @@ async fn same_address_shows_each_member_their_own() {
     let tag = made.headers["etag"].as_str();
     role(&f, owner.account, "owner").await;
     role(&f, admin.account, "admin").await;
+    // A guest keeps a private address book but gets no new one. Without this, it depends on
+    // when the search job ran whether this guest has one.
+    guest.books(&f);
     set_role(&f, guest.account, "guest").await;
 
     let unknown = format!("{PRIVATE}unknown.vcf");
