@@ -30,11 +30,30 @@ export interface paths {
         };
         get: operations["listCalendars"];
         put?: never;
-        post?: never;
+        /** @description Adds a calendar that only the caller sees. Each person can add 20 */
+        post: operations["createCalendar"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/calendar/v1/calendars/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Deletes a calendar that the caller added, with its events. The caller can restore it for 30 days */
+        delete: operations["deleteCalendar"];
+        options?: never;
+        head?: never;
+        /** @description Gives a calendar that the caller added another name or colour */
+        patch: operations["updateCalendar"];
         trace?: never;
     };
     "/api/calendar/v1/calendars/{id}/export": {
@@ -65,6 +84,40 @@ export interface paths {
         put?: never;
         /** @description Imports every event of a calendar file in one step, or nothing. A repeated request adds nothing twice, because an event that is already there is known by its UID and its text. The route therefore ignores an Idempotency-Key */
         post: operations["importCalendar"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calendar/v1/calendars/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Brings back a calendar that the caller deleted in the last 30 days, with its events, IDs and revisions */
+        post: operations["restoreCalendar"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calendar/v1/calendars/{id}/take-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Makes the caller the owner of a calendar whose owner is gone. Who can change it can do that, and who can only see it when nobody can change it. Nobody gets or loses access */
+        post: operations["takeOverCalendar"];
         delete?: never;
         options?: never;
         head?: never;
@@ -213,6 +266,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Reads a contact by its href in a book, or by its global ID from a search, which needs no book. The answer names the href and the book, which every change of the contact asks for */
         get: operations["getContact"];
         put?: never;
         post?: never;
@@ -310,6 +364,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/files/v1/files/{id}/link-download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description For a share link's guest page: a form post whose answer the browser saves. */
+        post: operations["downloadFileByForm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/files/v1/files/{id}/note-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The notes that link to a note with `[[name]]`, in its notebook, or in its folder when it is in no notebook. Only notes the caller may view are named or counted. A note saved a moment ago may be missing for some seconds. */
+        get: operations["noteLinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/files/v1/files/{id}/note-rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Renames a note and, when the caller may view its whole notebook, puts the new name into the `[[links]]` that lead to it, in every note there the caller may edit. Each of those notes keeps its earlier version. Notes with a link that stay as they are are counted. Otherwise only the note is renamed and `links_checked` is false. `dry_run` only counts. */
+        post: operations["renameNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/files/v1/files/{id}/text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the text of an office document */
+        get: operations["fileText"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/files/v1/files/{id}/thumbnail": {
         parameters: {
             query?: never;
@@ -402,6 +524,23 @@ export interface paths {
         get: operations["listFolderChildren"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/files/v1/folders/{id}/link-download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description For a share link's guest page: a form post whose answer the browser saves. */
+        post: operations["downloadFolderByForm"];
         delete?: never;
         options?: never;
         head?: never;
@@ -632,6 +771,75 @@ export interface paths {
         put?: never;
         /** @description Up to 100 files and folders by ID. A PDF without a text layer carries `scan_text`, as in a folder listing. An ID the caller may not view is in `not_found`, like one that does not exist. */
         post: operations["batchStatNodes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/files/v1/notebooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The folders that open as notebooks in Notes and that the caller may view. Reading never makes one. */
+        get: operations["listNotebooks"];
+        put?: never;
+        /** @description Makes a folder a notebook: a new one in the caller's Home by `name`, or an existing `folder` the caller may edit. With `ensure`, a notebook already in the caller's Home is answered instead. */
+        post: operations["createNotebook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/files/v1/notebooks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Takes the folder out of Notes. The folder and every file in it stay. */
+        delete: operations["removeNotebook"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/files/v1/notebooks/{id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Every note and folder of a notebook as one flat list. Names that start with a dot are left out with everything below them. The `ETag` stands for the whole list, whichever page is asked for, so `If-None-Match` tells whether anything changed. With `tag` only the notes that hold it are listed, and with `show=pictures` the pictures and folders, both without an `ETag`. */
+        get: operations["listNotes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/files/v1/notebooks/{id}/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The `#tags` written in the notes of a notebook, with the number of notes that hold each. `GET /notebooks/{id}/notes?tag=` lists those notes. A note saved a moment ago may be missing for some seconds. */
+        get: operations["listNoteTags"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1492,6 +1700,22 @@ export interface paths {
         };
         get?: never;
         put: operations["setAdminMountHouseholds"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/households": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listHouseholds"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2894,6 +3118,14 @@ export interface components {
             items: components["schemas"]["AdminAccount"][];
             next_cursor?: string | null;
         };
+        AdminHousehold: {
+            id: string;
+            name: string;
+        };
+        AdminHouseholds: {
+            items: components["schemas"]["AdminHousehold"][];
+            next_cursor?: string | null;
+        };
         /** @description A safe instance-admin summary. It includes the owning household, never the payload. */
         AdminJobItem: {
             /**
@@ -3092,6 +3324,20 @@ export interface components {
             /** @description Number of this caller's visible tracks credited to the artist. */
             track_count: number;
         };
+        /** @description The body of the mount listings. */
+        AttachedMounts: {
+            /** @description The items. */
+            items: components["schemas"]["MountItem"][];
+        };
+        /** @description The body of `POST /mounts`. */
+        AttachMount: {
+            /** @description The configuration key of the mount. */
+            config_id: string;
+            /** @description The mount folder's name. */
+            name: string;
+            /** @description The folder the mount folder is created in. */
+            parent: string;
+        };
         /**
          * @description Which roles a household audience covers.
          * @enum {string}
@@ -3133,6 +3379,20 @@ export interface components {
             items: components["schemas"]["AuditItem"][];
             /** @description The cursor of the next page; null on the last page. */
             next_cursor?: string | null;
+        };
+        /** @description A configured mount the household may attach. */
+        AvailableMount: {
+            /** @description Whether the household already attached it. */
+            attached: boolean;
+            /** @description The configuration key, never the host path. */
+            config_id: string;
+            /** @description A label safe to show: the configuration key. */
+            label: string;
+        };
+        /** @description The body of the mount listings. */
+        AvailableMounts: {
+            /** @description The items. */
+            items: components["schemas"]["AvailableMount"][];
         };
         /**
          * @description Why an instance admin should hear about the backups without looking.
@@ -3208,6 +3468,11 @@ export interface components {
             /** @description The upload, as in its `Location`. */
             upload_id: string;
         };
+        /** @description What changes for everyone who sees the calendar. */
+        CalendarChange: {
+            colour?: string | null;
+            name?: string | null;
+        };
         /** @description The calendars that the caller can read. */
         CalendarCollections: {
             items: components["schemas"]["CalendarInfo"][];
@@ -3217,6 +3482,13 @@ export interface components {
          * @enum {string}
          */
         CalendarColour: "teal" | "blue" | "purple" | "pink" | "red" | "orange" | "green" | "grey";
+        /** @description A calendar to add. Only the person who adds it sees it. */
+        CalendarDraft: {
+            /** @description One of the eight colours. The first that the person does not see yet when left out. */
+            colour?: string | null;
+            /** @description 1 to 60 characters. Not Private or Household, which say who sees those calendars. */
+            name: string;
+        };
         /** @description An event as it is stored, and as a form shows it. */
         CalendarEvent: {
             /** @description The revision to send in `If-Match`. */
@@ -3328,6 +3600,10 @@ export interface components {
         };
         /** @description A calendar that the caller can read. */
         CalendarInfo: {
+            /** @description Whether the caller can change its events, with the scopes that they have here. */
+            can_change: boolean;
+            /** @description Only for one without an owner, and only when true: the caller can become its owner. */
+            can_take_over?: boolean | null;
             colour: components["schemas"]["CalendarColour"];
             /**
              * Format: int64
@@ -3338,6 +3614,16 @@ export interface components {
             id: string;
             kind: components["schemas"]["CalendarKind"];
             name: string;
+            /** @description Only for one that a person added: the account whose it is. Missing once that is gone. */
+            owner?: string | null;
+            /**
+             * @description The other accounts that see it. Only when `seen_by` is `people`, and only for a caller
+             *     who can change it, because they publish there.
+             */
+            people?: string[] | null;
+            /** @description Only for a deleted calendar: until when it can be restored (RFC 3339). */
+            restorable_until?: string | null;
+            seen_by: components["schemas"]["CalendarSeenBy"];
         };
         /**
          * @description Who a calendar is for.
@@ -3440,6 +3726,11 @@ export interface components {
             /** @description The event's global ID. */
             id: string;
         };
+        /**
+         * @description Who sees a calendar now.
+         * @enum {string}
+         */
+        CalendarSeenBy: "you" | "household" | "people";
         /**
          * @description A day of the week.
          * @enum {string}
@@ -3940,6 +4231,38 @@ export interface components {
             on_conflict?: components["schemas"]["FilesCopyConflict"];
             parent: string;
         };
+        /** @description One part of a document. */
+        FilesDocumentBlock: {
+            /** @enum {string} */
+            kind: "heading";
+            /** Format: int32 */
+            level: number;
+            text: string;
+        } | {
+            /** @enum {string} */
+            kind: "paragraph";
+            text: string;
+        } | {
+            /** @enum {string} */
+            kind: "item";
+            /** Format: int32 */
+            level: number;
+            text: string;
+        } | {
+            /** @enum {string} */
+            kind: "table";
+            rows: string[][];
+        };
+        /**
+         * @description The text of a document. Pictures, page layout and list numbers are missing. A sheet of a
+         *     workbook is a heading with its name and a table; the title of a slide is a heading.
+         */
+        FilesDocumentText: {
+            /** @description Its parts, in reading order. */
+            blocks: components["schemas"]["FilesDocumentBlock"][];
+            /** @description The document goes on after the last part. */
+            truncated: boolean;
+        };
         FilesNode: {
             available: boolean;
             blake3?: string;
@@ -4204,6 +4527,13 @@ export interface components {
              */
             tracks: number;
         };
+        /** @description A note that links to the one asked for. */
+        LinkedNote: {
+            /** @description The note's global ID. */
+            id: string;
+            /** @description The name of its file. */
+            name: string;
+        };
         /** @description One live link. */
         LinkItem: {
             /** @description When it was created, RFC 3339. */
@@ -4307,6 +4637,87 @@ export interface components {
             /** @description The modules the caller may see, in id order. */
             items: components["schemas"]["ModuleItem"][];
         };
+        /** @description An attachment as household admins see it. */
+        MountItem: {
+            /** @description The configuration key. */
+            config_id: string;
+            /**
+             * Format: int64
+             * @description The files and folders found in it so far.
+             */
+            entries: number;
+            /** @description `stube:files:folder:<uuid>`, the folder that represents the mount. */
+            folder: string;
+            /**
+             * Format: int64
+             * @description Removals a scan holds back until an admin confirms this exact count.
+             */
+            held_removals?: number | null;
+            /** @description `stube:files:mount:<uuid>`. */
+            id: string;
+            last_scan?: components["schemas"]["MountScan"] | null;
+            /** @description When the mount was last scanned fully. */
+            last_scan_at?: string | null;
+            problem?: components["schemas"]["MountProblem"] | null;
+            /** @description Whether the root came back as another disk. */
+            root_changed: boolean;
+            /** @description `scanning`, `ready`, `unavailable`, `removal_held` or `detaching`. */
+            state: string;
+        };
+        /**
+         * @description Why an attachment is `unavailable`, or its last scan incomplete, as far as the server
+         *     can tell; clients say what a person can do about each.
+         * @enum {string}
+         */
+        MountProblem: "not_allowed" | "missing" | "unreadable" | "empty" | "replaced" | "scan_failed";
+        /** @description What one scan did, stored as the attachment's `last_scan`. */
+        MountScan: {
+            /**
+             * Format: int64
+             * @description New rows.
+             */
+            created: number;
+            /**
+             * Format: int64
+             * @description Rows whose entry is gone.
+             */
+            deleted: number;
+            /**
+             * Format: int64
+             * @description Rows whose inode appeared at a new path.
+             */
+            moved: number;
+            /**
+             * Format: int64
+             * @description Entries whose name is not valid UTF-8 skipped.
+             */
+            skipped_invalid_names: number;
+            /**
+             * Format: int64
+             * @description Directories on another filesystem skipped.
+             */
+            skipped_other_filesystems: number;
+            /**
+             * Format: int64
+             * @description FIFOs, sockets and device nodes skipped.
+             */
+            skipped_special: number;
+            /**
+             * Format: int64
+             * @description Symlinks skipped.
+             */
+            skipped_symlinks: number;
+            /**
+             * Format: int64
+             * @description Entries below the tree's depth limit skipped.
+             */
+            skipped_too_deep: number;
+            /**
+             * Format: int64
+             * @description Rows whose content changed.
+             */
+            updated: number;
+        };
         MyHousehold: {
             current: boolean;
             id: string;
@@ -4317,6 +4728,80 @@ export interface components {
         MyHouseholds: {
             items: components["schemas"]["MyHousehold"][];
             next_cursor: string | null;
+        };
+        /** @description The body of `POST /notebooks`: a new one by `name`, or an existing `folder`. */
+        NewNotebook: {
+            /**
+             * @description With `name`: answer a notebook already in the caller's Home, or use the folder of
+             *     that name, before making one.
+             */
+            ensure?: boolean;
+            /** @description The global ID of an existing folder. */
+            folder?: string | null;
+            /** @description The name of a new folder in the caller's Home. */
+            name?: string | null;
+        };
+        /** @description A folder that opens as a notebook. */
+        Notebook: {
+            /** @description The caller may change it. */
+            can_edit: boolean;
+            /** @description The folder's global ID. */
+            id: string;
+            /** @description The folder's name. */
+            name: string;
+            /** @description It is in the caller's own Home. */
+            own: boolean;
+            /** @description Somebody else may open it. */
+            shared: boolean;
+        };
+        /** @description A note, or a folder inside a notebook. */
+        NotebookEntry: {
+            /** @description The global ID. */
+            id: string;
+            /** @description `folder` or `file`. */
+            kind: string;
+            /** @description When it last changed, in RFC 3339. */
+            modified_at: string;
+            /** @description The name. */
+            name: string;
+            /** @description The global ID of the folder it is in. */
+            parent: string;
+        };
+        /** @description One page of a notebook, in no order a person would expect. */
+        NotebookNotes: {
+            /** @description Notes and folders. A folder may come after what is in it. */
+            items: components["schemas"]["NotebookEntry"][];
+            /** @description The cursor of the next page. */
+            next_cursor?: string | null;
+        };
+        /** @description The notebooks a person may open. */
+        Notebooks: {
+            /** @description The caller's own first, then by name. */
+            items: components["schemas"]["Notebook"][];
+        };
+        /** @description The notes that link to a note. */
+        NoteLinks: {
+            /** @description By name. Notes the caller may not view are left out. */
+            linked_from: components["schemas"]["LinkedNote"][];
+            /** @description There are more than fit. */
+            truncated: boolean;
+        };
+        /** @description A tag and how many notes hold it. */
+        NoteTag: {
+            /**
+             * Format: int64
+             * @description How many notes of the notebook hold it, however often each does.
+             */
+            notes: number;
+            /** @description The tag without `#`, as most notes write it. */
+            tag: string;
+        };
+        /** @description The tags of a notebook. */
+        NoteTags: {
+            /** @description The most used first. */
+            items: components["schemas"]["NoteTag"][];
+            /** @description There are more than fit. */
+            truncated: boolean;
         };
         /** @description Who did what a notification tells of. */
         NotificationActor: {
@@ -4944,6 +5429,32 @@ export interface components {
             /** @description `queued`, `running`, `completed` or `failed`. */
             state: string;
         };
+        /** @description What a rename did, or would do. */
+        RenamedNote: {
+            /** @description How many notes have the new name in their links. */
+            changed: number;
+            /** @description The note's global ID. */
+            id: string;
+            /**
+             * @description Whether links to the note were looked for. `false` when the caller may not view the
+             *     whole notebook, or the note is in none; the two are not told apart.
+             */
+            links_checked: boolean;
+            /** @description The new name of its file. */
+            name: string;
+            /**
+             * @description How many notes keep a link to the old name: the caller may not change them, somebody
+             *     saved them meanwhile, or there were too many for one request.
+             */
+            not_changed: number;
+        };
+        /** @description The body of `POST /files/{id}/note-rename`. */
+        RenameNote: {
+            /** @description Only answer how many notes would change. */
+            dry_run?: boolean;
+            /** @description The new name. The ending of the file stays, unless the name has one. */
+            name: string;
+        };
         RenameShoppingItem: {
             /** @description 1 to 200 characters after trimming whitespace. */
             label: string;
@@ -5233,11 +5744,18 @@ export interface components {
             deletable?: boolean;
             /** Format: uuid */
             id: string;
+            /** @description shared: everyone in the household except guests reads and changes the list. private: only the caller does. Treat others as unknown. */
+            kind?: string;
             legacy: string | null;
             /** @description 1 to 80 characters after trimming whitespace. */
             name: string;
             /** Format: int64 */
             revision: number;
+            /**
+             * Format: int64
+             * @description Number of tasks in the list, completed ones too.
+             */
+            tasks?: number;
         };
         TaskListPage: {
             items: components["schemas"]["TaskList"][];
@@ -5383,7 +5901,10 @@ export interface operations {
     };
     listCalendars: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description True for only the calendars that the caller deleted in the last 30 days */
+                deleted?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -5410,6 +5931,195 @@ export interface operations {
             };
             /** @description Missing scope or permission */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createCalendar: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalendarDraft"];
+            };
+        };
+        responses: {
+            /** @description The new calendar */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarInfo"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteCalendar: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The calendar's UUIDv7, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updateCalendar: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The calendar's UUIDv7, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalendarChange"];
+            };
+        };
+        responses: {
+            /** @description The calendar after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarInfo"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5483,7 +6193,7 @@ export interface operations {
             query?: {
                 /** @description Only reports what an import would do */
                 dry_run?: boolean;
-                /** @description Also imports events marked private or confidential into the shared calendar */
+                /** @description Also imports events marked private or confidential into a calendar that other people see */
                 include_private?: boolean;
                 /** @description Replaces events that are already there and say something else */
                 replace?: boolean;
@@ -5509,6 +6219,130 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CalendarImportReport"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    restoreCalendar: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The calendar's UUIDv7, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The calendar, which only its owner sees */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarInfo"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    takeOverCalendar: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The calendar's UUIDv7, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The calendar, which the caller owns now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarInfo"];
                 };
             };
             /** @description Missing or invalid credentials */
@@ -6998,6 +7832,248 @@ export interface operations {
             };
         };
     };
+    downloadFileByForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The file's UUID, not its full ID `stube:files:file:<uuid>` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description The access token of a share link; no header is read. */
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    access_token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The file, as an attachment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Refused. The answer is empty, so the page that posted the form stays. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    noteLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The file's UUID, not its full ID `stube:files:file:<uuid>` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The notes that link to it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteLinks"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such note */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    renameNote: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The file's UUID, not its full ID `stube:files:file:<uuid>` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameNote"];
+            };
+        };
+        responses: {
+            /** @description What was renamed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenamedNote"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller may only view the note */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such note */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The name is taken */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    fileText: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The file's UUID, not its full ID `stube:files:file:<uuid>` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The text of the document */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesDocumentText"];
+                };
+            };
+            /** @description Another document is being read; ask again after `Retry-After` */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not visible, or `urn:stube:problem:files:no-text` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     fileThumbnail: {
         parameters: {
             query?: never;
@@ -7320,6 +8396,41 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+        };
+    };
+    downloadFolderByForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The folder's UUID, not its full ID `stube:files:folder:<uuid>` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description The access token of a share link; no header is read. */
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    access_token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The folder as a ZIP archive, as an attachment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Refused. The answer is empty, so the page that posted the form stays. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -7764,6 +8875,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The household's attachments */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachedMounts"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -7803,8 +8923,21 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachMount"];
+            };
+        };
         responses: {
+            /** @description The new attachment */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MountItem"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -7816,6 +8949,15 @@ export interface operations {
             };
             /** @description Missing scope or permission */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The household attached the mount already, or the name is taken */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7855,6 +8997,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The attachment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MountItem"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -8046,6 +9197,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The mounts this household may attach */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvailableMounts"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -8466,6 +9626,346 @@ export interface operations {
             };
             /** @description Invalid request */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listNotebooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The notebooks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notebooks"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createNotebook: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewNotebook"];
+            };
+        };
+        responses: {
+            /** @description It already was a notebook */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notebook"];
+                };
+            };
+            /** @description The folder is a notebook now */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notebook"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such folder */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The name is taken, or the item is a file */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeNotebook: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The notebook folder's UUID, not its full ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The folder is no notebook */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such folder */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listNotes: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before */
+                cursor?: string;
+                /** @description At most 2000, the default */
+                limit?: number;
+                /** @description `notes`, the default, or `pictures` */
+                show?: string;
+                /** @description Only notes that hold this tag, written without `#` */
+                tag?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The notebook folder's UUID, not its full ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotebookNotes"];
+                };
+            };
+            /** @description Nothing in the list changed */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such notebook */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listNoteTags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The notebook folder's UUID, not its full ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tags */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteTags"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such notebook */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12197,7 +13697,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Shared task lists */
+            /** @description The task lists that the caller can use, the household's first */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13180,6 +14680,53 @@ export interface operations {
             };
             /** @description Invalid request */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listHouseholds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every household by name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminHouseholds"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
