@@ -424,7 +424,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Renames a note and, when the caller may view its whole notebook, puts the new name into the `[[links]]` that lead to it, in every note there the caller may edit. Each of those notes keeps its earlier version. Notes with a link that stay as they are are counted. Otherwise only the note is renamed and `links_checked` is false. `dry_run` only counts. */
+        /** @description Renames a note and, when the caller may view its whole notebook, puts the new name into the `[[links]]` that lead to it, in every note there the caller may edit. Each of those notes keeps its earlier version. Notes with a link that stay as they are are counted. Otherwise, or with `change_links` false, only the note is renamed and `links_checked` is false. When more than 75 notes would change, nothing is renamed and the answer is `files:too-many-links` with their number in `notes`. `dry_run` only counts, and says so in `too_many_links`. */
         post: operations["renameNote"];
         delete?: never;
         options?: never;
@@ -5912,8 +5912,9 @@ export interface components {
             /** @description The note's global ID. */
             id: string;
             /**
-             * @description Whether links to the note were looked for. `false` when the caller may not view the
-             *     whole notebook, or the note is in none; the two are not told apart.
+             * @description Whether links to the note were looked for. `false` when the caller did not want them
+             *     changed or may not view the whole notebook, or the note is in none; the last two are
+             *     not told apart.
              */
             links_checked: boolean;
             /** @description The new name of its file. */
@@ -5923,9 +5924,21 @@ export interface components {
              *     saved them meanwhile, or there were too many for one request.
              */
             not_changed: number;
+            /**
+             * @description Whether more notes link here than one rename can change. Only `dry_run` says so, with
+             *     their number in `not_changed`: the rename itself is refused unless `change_links` is
+             *     `false`.
+             */
+            too_many_links: boolean;
         };
         /** @description The body of `POST /files/{id}/note-rename`. */
         RenameNote: {
+            /**
+             * @description Whether the links to the note get the new name too. With `false` only the note is
+             *     renamed, however many notes link to it.
+             * @default true
+             */
+            change_links?: boolean;
             /** @description Only answer how many notes would change. */
             dry_run?: boolean;
             /** @description The new name. The ending of the file stays, unless the name has one. */
@@ -8672,7 +8685,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The name is taken */
+            /** @description The name is taken, or too many notes link to this one (`files:too-many-links`) */
             409: {
                 headers: {
                     [name: string]: unknown;

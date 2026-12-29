@@ -8115,16 +8115,21 @@ class ReindexRun {
 
 /// The body of `POST /files/{id}/note-rename`.
 class RenameNote {
-  const RenameNote({this.dryRun, required this.name});
+  const RenameNote({this.changeLinks, this.dryRun, required this.name});
 
   factory RenameNote.fromJson(Map<String, dynamic> json) => RenameNote(
+    changeLinks: json['change_links'] == null
+        ? null
+        : json['change_links'] as bool,
     dryRun: json['dry_run'] == null ? null : json['dry_run'] as bool,
     name: json['name'] as String,
   );
 
+  final bool? changeLinks;
   final bool? dryRun;
   final String name;
   Map<String, dynamic> toJson() => {
+    if (changeLinks != null) 'change_links': changeLinks!,
     if (dryRun != null) 'dry_run': dryRun!,
     'name': name,
   };
@@ -8165,6 +8170,7 @@ class RenamedNote {
     required this.linksChecked,
     required this.name,
     required this.notChanged,
+    required this.tooManyLinks,
   });
 
   factory RenamedNote.fromJson(Map<String, dynamic> json) => RenamedNote(
@@ -8173,6 +8179,7 @@ class RenamedNote {
     linksChecked: json['links_checked'] as bool,
     name: json['name'] as String,
     notChanged: json['not_changed'] as int,
+    tooManyLinks: json['too_many_links'] as bool,
   );
 
   final int changed;
@@ -8180,12 +8187,14 @@ class RenamedNote {
   final bool linksChecked;
   final String name;
   final int notChanged;
+  final bool tooManyLinks;
   Map<String, dynamic> toJson() => {
     'changed': changed,
     'id': id,
     'links_checked': linksChecked,
     'name': name,
     'not_changed': notChanged,
+    'too_many_links': tooManyLinks,
   };
 }
 

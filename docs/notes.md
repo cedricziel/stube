@@ -86,9 +86,11 @@ Open the note and select **More** and **Rename**. While you type, Notes says how
 
 ![Renaming Bread: one note links here and will get the new name](images/notes/rename.png)
 
-Some notes can keep the old name: notes you may not change, notes somebody else saves at the same moment, and the rest when more than 500 notes link here. Notes tells you how many before and after you rename. Each changed note keeps its earlier version.
+Some notes can keep the old name: notes you may not change, notes somebody else saves at the same moment, and the rest when they hold more than 16 MB of text together. Notes tells you how many before and after you rename. Each changed note keeps its earlier version.
 
 If you can open only a part of the notebook, only the note gets the new name. Links to it do not change, and Notes tells you so.
+
+Notes can change the links in at most 75 notes at a time. When more link here, it tells you the number and offers **Rename only the note**. Links to the old name then stop working.
 
 A rename in Files, or by another program, changes no links.
 
