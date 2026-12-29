@@ -2,6 +2,7 @@
  * The shell's open windows: the window manager's geometry (`wm`) plus what modules set through
  * their window handles (title, badge, route, close guards). The desktop components render it.
  */
+import { texts } from "../texts/index.ts";
 import type {
   Intent,
   Unsubscribe,
@@ -179,9 +180,7 @@ export class Windows {
       this.#options.newId(),
     );
     if (result.outcome === "limit") {
-      this.#options.toasts.show(
-        `Close a window to open another one; ${String(wm.MAX_WINDOWS)} is the limit.`,
-      );
+      this.#options.toasts.show(texts().window.limit(wm.MAX_WINDOWS));
       return null;
     }
     if (result.outcome === "opened") {

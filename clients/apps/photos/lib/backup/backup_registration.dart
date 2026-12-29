@@ -305,6 +305,11 @@ final class BackupSetup {
   /// empty.
   final Set<String>? sharedAlbums;
 
+  /// The shared albums a run covers: all of them with all photos, else the ticked ones. The
+  /// ticks stay saved with all photos, for when the person goes back to selected albums.
+  Set<String>? get coveredShared =>
+      albums == null ? everySharedAlbum : sharedAlbums;
+
   /// Whether [other] is the same record in every field: state, device, household, policy, start
   /// day, confirmation time and chosen folder (id and name).
   bool matches(BackupSetup other) =>

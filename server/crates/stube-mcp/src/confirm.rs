@@ -33,6 +33,8 @@ use crate::auth::Recheck;
 use crate::catalog::satisfies;
 use crate::consent::UNATTENDED_LABEL;
 
+mod shares;
+
 /// The purpose the confirmation state is sealed for.
 pub const STATE_PURPOSE: &str = "mcp/confirmation-state/v1";
 
@@ -71,6 +73,23 @@ pub trait Names: Send + Sync {
         principal: &'a Principal,
         ids: &'a [GlobalId],
     ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>>;
+
+    /// The member `account` of `principal`'s household. `None` for everyone else, and when
+    /// the lookup fails.
+    fn member<'a>(
+        &'a self,
+        principal: &'a Principal,
+        account: AccountId,
+    ) -> BoxFuture<'a, Option<Member>>;
+}
+
+/// A person whom a question names.
+#[derive(Debug, Clone)]
+pub struct Member {
+    /// The name that they chose.
+    pub name: String,
+    /// Whether they are a guest now.
+    pub guest: bool,
 }
 
 /// Which confirmations were used.
@@ -758,42 +777,41 @@ impl Confirm {
         ))))
     }
 
+    /// The question for a share that `asked` says with IDs and roles only. When someone
+    /// gains access and the object's module says to what, that comes first, and last the
+    /// name of the person, which they chose themselves.
+    async fn shared(&self, request: Request<'_>, principal: &Principal, asked: String) -> String {
+        let Some(gain) = shares::Gain::of(request.name, request.args) else {
+            return asked;
+        };
+        let module = gain.object.module();
+        // Without this the call will be refused, and the question must not tell what is there.
+        if !satisfies(principal.scopes(), &format!("{module}:write")) {
+            return asked;
+        }
+        let Some(Target { dispatch, ctx }) = request.target else {
+            return asked;
+        };
+        let said = dispatch
+            .target(module, request.name, ctx, request.args)
+            .await;
+        let Some(said) = said.and_then(|said| harmless(&said, MAX_TARGET)) else {
+            return asked;
+        };
+        let member = match gain.account {
+            Some(account) => self.names.member(principal, account).await,
+            None => None,
+        };
+        let guest = member.as_ref().is_some_and(|member| member.guest);
+        let name = member.and_then(|member| harmless(&member.name, MAX_NAME));
+        gain.question(&said, guest, name.as_deref())
+    }
+
     /// The question for `request`, with the names that `principal` may see and its app may
     /// read. An object without one, also when the lookup fails, shows as its ID.
     async fn message(&self, request: Request<'_>, principal: &Principal) -> String {
-        if matches!(
-            request.name,
-            crate::core_tools::SHARE_NAME
-                | crate::core_tools::UPDATE_SHARE_NAME
-                | crate::core_tools::UNSHARE_NAME
-        ) {
-            // Only schema-validated IDs and the role enum, never a user-authored title.
-            let field = |key: &str| request.args[key].as_str().unwrap_or_default();
-            if request.name == crate::core_tools::SHARE_NAME {
-                return format!(
-                    "Give {} {} access to {} without an expiry?",
-                    field("subject"),
-                    field("role"),
-                    field("object")
-                );
-            }
-            if request.name == crate::core_tools::UPDATE_SHARE_NAME {
-                return format!(
-                    "Change grant {} for {} on {} from {} to {} and keep its expiry?",
-                    field("id"),
-                    field("subject"),
-                    field("object"),
-                    field("role"),
-                    field("new_role")
-                );
-            }
-            return format!(
-                "Remove the direct {} grant {} for {} on {}? Other grants may still give access.",
-                field("role"),
-                field("id"),
-                field("subject"),
-                field("object")
-            );
+        if let Some(asked) = shares::question(request.name, request.args) {
+            return self.shared(request, principal, asked).await;
         }
         let mut targets = Targets::of(request.args);
         let own = match request.target {

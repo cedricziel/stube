@@ -63,7 +63,7 @@
   .card {
     padding: var(--space-4);
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--line);
   }
   .inline {
     flex-direction: row;

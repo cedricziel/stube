@@ -5,11 +5,11 @@ slug: file-previews
 
 # Pictures and previews in Files
 
-A folder in the web app shows a small preview in place of the icon for your pictures (JPEG, PNG, WebP, GIF, AVIF and HEIC) and the first page of your PDFs, in the list and in the grid. A small icon at the corner of each preview still tells you what kind of file it is.
+A folder in the web app shows a small preview in place of the icon for your pictures (JPEG, PNG, WebP, GIF, AVIF and HEIC), the first page of your PDFs and a picture from your videos, in the list and in the grid. A small icon at the corner of each preview still tells you what kind of file it is.
 
-![The folder Summer trip as a grid: four pictures, one of them from an iPhone, show a small preview with a picture icon at its corner, a PDF shows its first page with a PDF icon, a note keeps its icon](images/files/previews.png)
+![The folder Summer trip as a grid: three pictures, one of them from an iPhone, show a small preview with a picture icon at its corner, a video shows a picture with a video icon, a PDF shows its first page with a PDF icon, a note keeps its icon](images/files/previews.png)
 
-A preview is made when a file first comes into view, so the icon stays for a moment on new files. Some keep their icon: files in mounted folders, pictures and PDFs the server cannot read or that are too large, PDFs with a password, videos and other documents.
+A preview is made when a file first comes into view, so the icon stays for a moment on new files. Some keep their icon: files in mounted folders, pictures, PDFs and videos the server cannot read, pictures and PDFs that are too large, PDFs with a password, and other documents.
 
 Only people who can view a file see its preview. Share links show icons.
 
@@ -21,7 +21,7 @@ Open a file to look at it without saving it first. **Download** saves the origin
 
 | File | What you see |
 | --- | --- |
-| Photos and pictures, also HEIC from an iPhone | The picture. A HEIC photo opens in the size of its preview, up to 512 pixels; the first time it can take a moment. |
+| Photos and pictures, also HEIC from an iPhone | The picture. A HEIC photo opens as a copy of up to 2048 pixels on its longer side, sharp enough to read a sign; the first time it can take a moment. |
 | CSV and TSV files up to 1 MiB | A table. **Source** shows the text as it is stored. |
 | JSON, YAML, code, logs, settings, calendar (ICS) and contact (VCF) files up to 1 MiB | The text as it is stored. Nothing in it runs. |
 | Audio and video | A player. If the browser can't play the format, Files says so and offers the download. |
@@ -91,7 +91,9 @@ Another person may have written the note, so Files keeps it to text:
 
 ![The note on a phone: Source, Edit note, Share and Download sit in one row under its name](images/files/note-phone.png)
 
-If you may edit the note, **Edit note** opens it to write in. **Save note** saves it in place, and the page then shows the new text. Closing the editor, leaving the note or switching to another app saves your changes too. If a save does not go through, **Resume note** brings your text back, and Files asks before you leave the note without it. If you may share the note, **Share** lets you choose who can view or edit it.
+If you may edit the note, tick or clear its boxes right where you read. Files saves that in the note a moment later and changes nothing else in it. If someone else changed the note meanwhile, their text stays and your tick goes to the same line. If that line is gone, or the save does not go through, the box goes back and Files says why. People who may only view the note see which boxes are ticked.
+
+**Edit note** opens it to write in. **Save note** saves it in place, and the page then shows the new text. Closing the editor, leaving the note or switching to another app saves your changes too. If a save does not go through, **Resume note** brings your text back, and Files asks before you leave the note without it. If you may share the note, **Share** lets you choose who can view or edit it.
 
 ![The question Leave without saving? on a phone: there is not enough storage space, with the buttons Keep editing and Leave without saving](images/files/note-leave.png)
 

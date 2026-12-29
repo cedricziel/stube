@@ -3,6 +3,7 @@
  * to tell (`alert`); this only words it and remembers that the person closed it.
  */
 import type { ApiAccess } from "@stube/sdk";
+import { texts } from "../texts/index.ts";
 
 export interface BackupReport {
   readonly backup: { readonly last_success_at: string | null } | null;
@@ -15,44 +16,27 @@ const HOUR = 3_600_000;
 /** How long a closed notice stays away while the problem lasts. */
 const CLOSED_FOR = 24 * HOUR;
 
-const WORDS = {
-  full: {
-    what: "The backup destination is full.",
-    todo: "Free space there or choose another destination.",
-  },
-  failing: {
-    what: "Backups are failing.",
-    todo: "Check the backup service's log.",
-  },
-  stopped: {
-    what: "Backups have stopped.",
-    todo: "Check that the backup service is running.",
-  },
-};
+export type Alert = NonNullable<BackupReport["alert"]>;
+const ALERTS: readonly Alert[] = ["full", "failing", "stopped"];
 
-/** "9 days", or the hours below two days. */
-function span(milliseconds: number): string {
+/** The time since the last good backup: in days, or in hours below two days. */
+function age(milliseconds: number): string {
   const hours = Math.max(1, Math.floor(milliseconds / HOUR));
-  const [value, unit] =
-    hours < 48 ? [hours, "hour"] : [Math.floor(hours / 24), "day"];
-  return new Intl.NumberFormat("en", {
-    style: "unit",
-    unit,
-    unitDisplay: "long",
-  }).format(value);
+  return hours < 48
+    ? texts().backup.lastGood(hours, "hour")
+    : texts().backup.lastGood(Math.floor(hours / 24), "day");
 }
 
 export function noticeText(report: BackupReport, now: number): string | null {
   if (!report.alert) return null;
-  const { what, todo } = WORDS[report.alert];
+  const t = texts().backup;
   const last = report.backup?.last_success_at;
-  const age = last
-    ? `The last good one is ${span(now - Date.parse(last))} old.`
-    : "There is no good backup yet.";
-  return `${what} ${age} ${todo}`;
+  return [
+    t[report.alert],
+    last ? age(now - Date.parse(last)) : t.never,
+    t[`${report.alert}Advice`],
+  ].join(" ");
 }
-
-export type Alert = keyof typeof WORDS;
 
 export interface Notice {
   readonly alert: Alert;
@@ -89,8 +73,7 @@ export function backupNotices(
   };
   const forget = (): void => {
     try {
-      for (const alert of Object.keys(WORDS))
-        storage.removeItem(closedKey(alert));
+      for (const alert of ALERTS) storage.removeItem(closedKey(alert));
     } catch {
       // Nothing was stored then either.
     }

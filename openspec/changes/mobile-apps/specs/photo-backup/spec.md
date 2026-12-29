@@ -518,17 +518,27 @@ A read or write of the backup record that meets another connection's lock SHALL 
 
 ### Requirement: The person chooses all photos or selected albums
 
-Backup setup and the Backup screen SHALL offer "All photos", preselected, and "Selected albums" with any number of the phone's albums, shown with name, cover and count. "All photos" SHALL mean the person's own library; iCloud Shared Albums are picked one by one (see "The person can pick iCloud Shared Albums"). The choice SHALL apply to every run and to every count of what a backup covers or still lacks.
+Backup setup and the Backup screen SHALL offer "All photos", preselected, and "Selected albums" with any number of the phone's albums, shown with name, cover and count. On an iPhone "All photos" SHALL mean the person's own library and every iCloud Shared Album, and SHALL say so; under "Selected albums" the shared ones are picked one by one (see "The person can pick iCloud Shared Albums"). The choice SHALL apply to every run and to every count of what a backup covers or still lacks.
 
 #### Scenario: Which albums are offered
 
 - **WHEN** the person picks "Selected albums"
 - **THEN** an iPhone lists the person's own albums first and then, under "Automatic groups", the system albums of their own library, and Android lists the folders of the phone's media
 
-#### Scenario: iCloud Shared Albums are left out
+#### Scenario: All photos takes every shared album
 
-- **WHEN** the albums are offered on an iPhone that has an iCloud Shared Album, or that cannot tell
-- **THEN** a sentence below the list says "iCloud Shared Albums aren’t backed up. To keep a photo from one, save it to your library first."; Android says nothing
+- **WHEN** "All photos" is selected on an iPhone with iCloud Shared Albums, whether or not one was ticked before
+- **THEN** a run backs up the person's own library and, after it, the items of every shared album, and every count includes them
+
+#### Scenario: A shared album joined later
+
+- **WHEN** "All photos" is selected and a shared album appears on the iPhone after the choice was saved
+- **THEN** the next run backs up its items without a new choice
+
+#### Scenario: What all photos means is said
+
+- **WHEN** the choice is shown on an iPhone
+- **THEN** "All photos" says that it takes the library and every shared album, that iCloud may keep smaller copies of those, and that they can contain other people's photos; Android says nothing
 
 #### Scenario: No album picked
 
@@ -572,17 +582,12 @@ Backup setup and the Backup screen SHALL offer "All photos", preselected, and "S
 
 ### Requirement: The person can pick iCloud Shared Albums
 
-On an iPhone, backup setup and the Backup screen SHALL offer the iCloud Shared Albums the phone shows, under "All photos" and under "Selected albums", none of them ticked until the person ticks it. While none is ticked, the listing, the ledger and every count SHALL be as without them.
+On an iPhone, backup setup and the Backup screen SHALL offer the iCloud Shared Albums the phone shows, under "Selected albums", none of them ticked until the person ticks it. While none is ticked there, the listing, the ledger and every count SHALL be as without them. "All photos" covers them all and offers no ticks.
 
 #### Scenario: Nothing is ticked
 
-- **WHEN** an iPhone has shared albums and the person ticks none
+- **WHEN** "Selected albums" is selected, an iPhone has shared albums and the person ticks none
 - **THEN** a run lists, records and sends exactly the same items as before, and every count is the same
-
-#### Scenario: All photos and a shared album
-
-- **WHEN** "All photos" is selected and one shared album is ticked
-- **THEN** the run backs up the person's own library and, after it, the items of that album
 
 #### Scenario: Only a shared album
 
@@ -592,7 +597,7 @@ On an iPhone, backup setup and the Backup screen SHALL offer the iCloud Shared A
 #### Scenario: Ticks survive switching
 
 - **WHEN** the person ticks a shared album and switches between "All photos" and "Selected albums"
-- **THEN** it stays ticked
+- **THEN** it is ticked again when "Selected albums" is selected
 
 #### Scenario: An own photo is also in a shared album
 
@@ -601,18 +606,18 @@ On an iPhone, backup setup and the Backup screen SHALL offer the iCloud Shared A
 
 #### Scenario: A shared album is removed or left
 
-- **WHEN** a ticked shared album is deleted, left or no longer shared with the person
-- **THEN** it contributes nothing, the settings say it is gone, and nothing on the server or on the phone is deleted
+- **WHEN** a covered shared album is deleted, left or no longer shared with the person
+- **THEN** it contributes nothing, the settings say a ticked one is gone, and nothing on the server or on the phone is deleted
 
 #### Scenario: A phone album in Stube
 
-- **WHEN** "Create my phone albums in Stube" is on and a shared album is ticked
+- **WHEN** "Create my phone albums in Stube" is on and a shared album is covered
 - **THEN** an album of its name is made in Stube with its backed-up items; with the setting off none is made
 
 #### Scenario: Limited access
 
 - **WHEN** the person allowed access to selected photos only
-- **THEN** no shared album is offered, and the screen says that shared albums aren't listed with this access
+- **THEN** no shared album is offered or backed up, and the screen says that shared albums aren't listed with this access
 
 #### Scenario: An older app reads the choice
 
@@ -640,7 +645,7 @@ The albums offered on an iPhone SHALL be grouped as "My albums", "Shared" and "A
 
 ### Requirement: An unticked shared album is left out at once
 
-Taking a shared album out of the choice SHALL stop what waits for it, under "All photos" and "Selected albums", also when the phone cannot list the album. Nothing of it SHALL be sent afterwards. An item also in a still-ticked shared album SHALL stay. What the server already holds SHALL stay.
+Taking a shared album out of the choice under "Selected albums" SHALL stop what waits for it, also when the phone cannot list the album. Nothing of it SHALL be sent afterwards. An item also in a still-ticked shared album SHALL stay. What the server already holds SHALL stay.
 
 #### Scenario: Unticked while it cannot be listed
 

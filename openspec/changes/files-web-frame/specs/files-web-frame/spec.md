@@ -53,7 +53,7 @@ The toolbar SHALL be laid out by the room its own pane has, not the window's. Ev
 
 ### Requirement: The phone layout
 
-A list narrower than 560 px, and so every list in a window below that width, SHALL show the date and size under the name; its header SHALL name the active sort. Below 560 px the toolbar SHALL offer one "+" button for new folders and uploads, and the other actions SHALL be in a "More" menu. Nothing SHALL scroll sideways at 320 px.
+A list narrower than 560 px, and so every list in a window below that width, SHALL show the date and size under the name; its header SHALL name the active sort alone. Below 560 px the toolbar SHALL offer one "+" button for new folders and uploads, and the other actions SHALL be in a "More" menu. Nothing SHALL scroll sideways at 320 px.
 
 #### Scenario: Adding on a phone
 
@@ -101,6 +101,11 @@ A window with a "More" menu SHALL offer sorting by name, date modified and size 
 
 - **WHEN** a person chooses "Sort by size (smallest first)" again
 - **THEN** it reads "Sort by size (largest first)"
+
+#### Scenario: A guest on a phone
+
+- **WHEN** a guest opens a shared folder in a list narrower than 560 px
+- **THEN** the header names the active sort alone, and "More" offers all three
 
 ### Requirement: F6 goes round what is on screen
 

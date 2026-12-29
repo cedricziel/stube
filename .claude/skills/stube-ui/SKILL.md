@@ -59,8 +59,9 @@ export default defineConfig({
 - `pnpm --filter <package> build` writes `dist/`: content-hashed JS and CSS, plus `stube-bundle.json` with the bundle metadata and file list that the Rust embed macro reads.
 - `runtime: "shared"` (the default) leaves `svelte`, its mapped subpaths, `@stube/sdk` and `@stube/ui` to the shell's import map, from `@stube/sdk/shared-specifiers.json`. The build fails if the module resolves a different Svelte version than that list or imports an unmapped `svelte/*` subpath. `runtime: "bundled"` ships its own framework and shares only `@stube/sdk`.
 - Imports of shell sources (`web/shell/`, `@stube/shell`) and of `/assets/` or `/ui/` URLs fail the build.
-- `budget` is the gzip limit in bytes for the entry and its static imports; the default is 60 KB. Load rarely used views with `import()` instead of raising it.
+- `budget` is the gzip limit in bytes for the entry and its static imports; the default is 60 KB. Load rarely used views with `import()` instead of raising it. Component tests fetch such a part before they start, never by waiting longer: Files and Photos do it for every part in `warm-parts.ts`, other modules with a `beforeAll`.
 - `vite dev` proxies `/api`, `/bff` and `/ui` to `STUBE_DEV_SERVER` (or the `devServer` option).
+- Call REST routes with `createApiClient<paths>(ctx.api)` from `@stube/sdk/client` and `paths` from `@stube/sdk/openapi`; name a payload `components["schemas"]["…"]` instead of writing its interface by hand. It throws `ProblemError` for every failure answer. When `data` is `undefined` for a route that answers a body, the route lacks its utoipa annotation: add it on the server and run `make api-client`. Use `ctx.api.fetch` only for bytes, uploads and routes outside the document (`/bff/*`).
 - Unit-test `mount` with `createTestContext` from `@stube/sdk/testing`. A host (shell, share page, webview) checks its context shape with `assertHostConformance` (only `dnd.draggable` and `dnd.dropTarget` may be unsupported; `contractVersion` is a version string) and proves `dnd.offer` with `assertHostBehavior` against a controlled fixture, never a real dialog. A passing shape check does not show a member works.
 
 Native audio and video use `ctx.api.mediaUrl(path)` for the existing same-origin content route. The browser sends the session cookie and Range requests; the route checks access on every read. Keep image previews bounded. Download individual files and managed folder ZIPs with `ctx.objects.save?.(id)` when the host has it (folder ZIPs also require `ctx.objects.folderArchives` from web contract 1.4). The Hub app opens its own save dialog and returns `{ saved }`, false on cancel, with no bytes in the page. A browser without a save host uses `ctx.api.fetch`.
@@ -85,10 +86,10 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | Component     | Use it for                                                                                                         |
 | ------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `Button`      | Actions. Variants `primary`, `secondary`, `quiet`, `danger`; `loading` sets `aria-busy` and blocks clicks.         |
-| `IconButton`  | Icon-only actions. `label` is required and becomes the accessible name.                                            |
+| `IconButton`  | Icon-only actions. `label` is required and becomes the accessible name and the tooltip; `tip` is for a tooltip that says more or less than the label. |
 | `Icon`        | A decorative icon from the registry (`aria-hidden`); put meaning in the surrounding text.                          |
 | `Switch`      | An on/off setting that applies at once.                                                                            |
-| `Checkbox`    | A choice that is submitted later; supports the indeterminate state.                                                |
+| `Checkbox`    | A choice that is submitted later, or an item of a list that a person ticks off; supports the indeterminate state. `hideLabel` where the words beside it are not plain text. |
 | `RadioGroup`  | One choice among a few visible options; arrow keys move and select.                                                |
 | `TextField`   | Text, date or time input with label, description and error text tied by `aria-describedby`; `pointer` maps problem errors to it; `rows` takes several lines. |
 | `Select`      | One choice among many, as a listbox popup.                                                                         |
@@ -97,7 +98,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `Stat`        | One KPI: label, formatted value, optional unit, delta and hint; `card`, `inline` or `compact`.                     |
 | `StatGrid`    | A `2`/`3`/`4`-column grid of `Stat` tiles that wraps on narrow screens.                                            |
 | `Popover`     | Non-modal content anchored to a trigger.                                                                           |
-| `Tooltip`     | A short label shown on hover or focus. Never put interactive content in it.                                        |
+| `Tooltip`     | A short label shown on hover or keyboard focus. Never put interactive content in it, and give an `IconButton` a `tip` instead.                                        |
 | `MenuButton`  | A button that opens a `Menu`.                                                                                      |
 | `Menu`        | A list of commands with arrow keys and type-ahead. Given `at`, a context menu at that point; an item's `hint` names its key. Ask for it with the `itemMenu` action on the element that holds the items: right click, press and hold, menu key and Shift+F10.                                                                 |
 | `Dialog`      | Modal content: traps focus, closes on `Escape`, returns focus to its opener.                                       |
@@ -134,7 +135,9 @@ A test checks that every custom property named in this section, the component ta
 
 The sign-in pages are in English and German; `interface-language` in `openspec/changes` plans the rest. A page takes its texts from `texts::current()` in `server/crates/stube-identity/src/pages/texts/`, never from the template or the handler. A text missing in one language does not compile. A page is in one language throughout: until all of it is translated, it stays in English and says so in `lang`.
 
-German says "du", in short sentences, and uses these words everywhere:
+The web desktop takes its texts from `texts()` in `web/shell/src/texts/`. Read them when they are shown, never while a file loads, because the language is known only after the start. `stube/no-literal-text` finds a text written elsewhere; a package joins it in `web/tools/lint/src/index.ts`.
+
+German says "du", in short sentences. `de_formal.rs` holds only the texts that differ with "Sie", so change both files together; a test there finds a forgotten "du". Both use these words everywhere:
 
 | English | German |
 | --- | --- |
@@ -263,6 +266,7 @@ is the last day in the form and the day after it for the server. While a save is
 A new event starts in the first of `calendars()`, the private one, and `audience` in `api.ts` says beside Save who sees it.
 `Import.svelte` holds the bytes of a chosen file and sends the same ones with `dry_run` and without, so the import is what the preview showed. It shares the form's route and state in `Root.svelte`. An import has no key: a repeat adds nothing twice, so after a lost answer the page offers the same request again. Its file input accepts `.ics` by ending only, because Hub on Android can filter by type only and phones disagree on it. `clients/packages/stube_module/web/e2e/calendar-import.test.ts` walks through it in Hub's page.
 `save.ts` saves a whole calendar: Hub's `ObjectSaver` takes a `calendar/calendar` ID, and a browser downloads from the export route after it asked once. Rare actions of the calendar are in its **More actions** menu, as in Contacts.
+A search result opens `/event/<id>?day=<day>`. The day is by the clocks of the event, so `locate` in `Root.svelte` also looks at the days beside it, then `visit` keeps the view that was used last (the week when a work week leaves the day out, which is not stored) and `mark` marks, scrolls to and focuses the event. Hub builds that path from the checked ID and day with `eventPath`, never from the link itself.
 Moving is a question of its own (`Move.svelte`, on `Confirm.svelte` as `Delete.svelte` is) that says who gains or loses sight. Never move with a save.
 `DeleteCalendar.svelte` says how many events go, and `Deleted.svelte` lists what can come back for 30 days. Both are open while `refresh()` waits.
 The same form changes an event: it sends only the fields that differ from what it loaded, with the `etag` it loaded. Keep every

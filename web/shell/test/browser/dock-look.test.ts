@@ -42,7 +42,7 @@ async function showDock(apple = false) {
 
 const tile = (name: string): HTMLElement => {
   const found = document.querySelector<HTMLElement>(
-    `nav button[title="${name}"] [data-app-tile]`,
+    `nav button[aria-label^="${name}"] [data-app-tile]`,
   );
   if (!found) throw new Error(`no tile for ${name}`);
   return found;

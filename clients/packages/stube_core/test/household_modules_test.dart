@@ -40,4 +40,50 @@ void main() {
 
     expect(found.map((d) => d.id), ['calendar']);
   });
+
+  test('an_app_of_a_module_is_a_destination_of_its_own', () {
+    Map<String, Object?> app(Object? id, String name) => {
+      'id': id,
+      'routes': ['/$id'],
+      ...nav(name, 'file-text'),
+    };
+    final files = {
+      ...nav('Files', 'folder'),
+      'apps': [app('notes', 'Notes')],
+    };
+
+    final on = withApps([item('files', surface: files)]);
+    expect(moduleDestinations(on).map((d) => (d.id, d.name, d.icon)), [
+      ('files', 'Files', 'folder'),
+      ('notes', 'Notes', 'file-text'),
+    ]);
+    expect(on.last.version, '0.1.0');
+
+    // Off with its module, and never in the place of another module.
+    expect(
+      withApps([item('files', enabled: false, surface: files)]),
+      hasLength(1),
+    );
+    final odd = [
+      item('photos', surface: nav('Photos', 'photos')),
+      item(
+        'files',
+        surface: {
+          'apps': [
+            app('photos', 'Fake'),
+            app('../x', 'Bad'),
+            app(7, 'Bad'),
+            'x',
+          ],
+        },
+      ),
+    ];
+    expect(withApps(odd).map((m) => m.id), ['photos', 'files']);
+    expect(
+      withApps([
+        item('files', surface: {'apps': 'x'}),
+      ]),
+      hasLength(1),
+    );
+  });
 }

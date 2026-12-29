@@ -2,6 +2,7 @@ import type { Sections } from "../sections.ts";
 import Appearance from "./Appearance.svelte";
 import Access from "./Access.svelte";
 import Households from "./Households.svelte";
+import Language from "./Language.svelte";
 import MyData from "./MyData.svelte";
 import Profile from "./Profile.svelte";
 import Security from "./security/Security.svelte";
@@ -57,6 +58,13 @@ export const SECTIONS: Sections = [
     group: "Stube",
     icon: "settings",
     view: Appearance,
+  },
+  {
+    path: "/language",
+    label: "Language",
+    group: "Stube",
+    icon: "language",
+    view: Language,
   },
   {
     path: "/data",

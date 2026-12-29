@@ -2,11 +2,13 @@
 
 usage: python3 scripts/live-server.py path/to/stube -- COMMAND [ARG...]
 
-Starts PostgreSQL in a container and the server on a free loopback port, creates
-a synthetic household with one member, and signs them in as Hub and as a browser.
+Starts PostgreSQL in a container, its data in memory, and the server on a free loopback port, creates
+a synthetic household with one member, and signs them in as Hub, as a browser and
+in an assistant.
 COMMAND reads the address, tokens and cookies from the JSON file named by
 STUBE_LIVE. Everything is removed afterwards. The exit status is COMMAND's.
 Set STUBE_LIVE_HOST=localhost for a server that offers passkeys: an address has none.
+Set STUBE_LIVE_MEMBERS=2 for a second member, whose tokens and cookies are in "other".
 """
 import base64
 import contextlib
@@ -30,6 +32,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 HUB = "dev.stube.general.auth:/oauth/callback"
+AGENT = "http://127.0.0.1:33418/callback"
 SCOPES = "openid offline_access core:read core:write files:read files:write"
 
 
@@ -97,8 +100,23 @@ class Browser:
         secret = re.search('id="totp-secret">([^<]+)', page).group(1)
         self.form("/account/security/password", password=secrets.token_urlsafe(24), code=totp(secret),
                   enrolment=field(page, "enrolment"), csrf=field(page.split('data-form="password"')[1], "csrf"))
+        self.sign_in()
+
+    def sign_in(self):
         self.request("/bff/login")
         self.request(self.allow(self.location))
+
+    def join(self, name, url):
+        """Create an account with the invitation at `url`."""
+        page = self.request(url)
+        secret = re.search('id="totp-secret">([^<]+)', page).group(1)
+        self.form(url, username=name, display_name=name.title(), enrolment=field(page, "enrolment"),
+                  password=secrets.token_urlsafe(24), code=totp(secret))
+        self.sign_in()
+
+    def live(self):
+        return {"session": json.loads(self.request("/bff/session")), "cookies": self.cookies,
+                "hub": self.hub_tokens(), "agent": self.agent_tokens()}
 
     def allow(self, url):
         """Accept an authorization request. Returns the callback address."""
@@ -108,17 +126,27 @@ class Browser:
                       household=field(page, "household"), decision="allow")
         return self.location
 
-    def hub_tokens(self):
+    def tokens(self, client, callback, scope, resource):
         verifier = secrets.token_urlsafe(48)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-        callback = self.allow("/oauth/authorize?" + urlencode({
-            "response_type": "code", "client_id": "stube-app", "redirect_uri": HUB, "scope": SCOPES,
+        answer = self.allow("/oauth/authorize?" + urlencode({
+            "response_type": "code", "client_id": client, "redirect_uri": callback, "scope": scope,
             "code_challenge": challenge, "code_challenge_method": "S256", "state": secrets.token_hex(8),
-            "nonce": secrets.token_hex(8), "resource": self.origin + "/api"}))
-        assert callback.startswith(HUB), "sign-in was refused"
-        return json.loads(self.form("/oauth/token", grant_type="authorization_code", client_id="stube-app",
-                                    code=parse_qs(urlsplit(callback).query)["code"][0],
-                                    redirect_uri=HUB, code_verifier=verifier))
+            "nonce": secrets.token_hex(8), "resource": self.origin + resource}))
+        assert answer.startswith(callback), "sign-in was refused"
+        return json.loads(self.form("/oauth/token", grant_type="authorization_code", client_id=client,
+                                    code=parse_qs(urlsplit(answer).query)["code"][0],
+                                    redirect_uri=callback, code_verifier=verifier))
+
+    def hub_tokens(self):
+        return self.tokens("stube-app", HUB, SCOPES, "/api")
+
+    def agent_tokens(self):
+        """An assistant that may not change or delete anything without a question."""
+        client = json.loads(self.request("/oauth/register", json.dumps({
+            "client_name": "Example assistant", "redirect_uris": [AGENT], "token_endpoint_auth_method": "none",
+        }).encode(), {"Content-Type": "application/json"}))
+        return self.tokens(client["client_id"], AGENT, "core:read core:write files:read files:write", "/mcp")
 
 
 @contextlib.contextmanager
@@ -129,7 +157,8 @@ def server(binary):
     with tempfile.TemporaryDirectory(prefix="stube-live-") as work, contextlib.ExitStack() as undo:
         undo.callback(subprocess.run, ["docker", "rm", "-fv", name], stdout=subprocess.DEVNULL)
         subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "-e", "POSTGRES_PASSWORD=postgres",
-                        "-p", f"127.0.0.1:{db_port}:5432", "pgvector/pgvector:pg16"],
+                        "--tmpfs", "/var/lib/postgresql/data", "-p", f"127.0.0.1:{db_port}:5432",
+                        "pgvector/pgvector:pg16", "-c", "fsync=off"],
                        check=True, stdout=subprocess.DEVNULL)
 
         def psql(database, *statements):
@@ -150,6 +179,7 @@ def server(binary):
         env.update(RUST_LOG="warn", STUBE_SERVER__LISTEN=f"127.0.0.1:{port}", STUBE_SERVER__PUBLIC_URL=origin,
                    STUBE_OBSERVABILITY__ADMIN_LISTEN=f"127.0.0.1:{free_port()}",
                    STUBE_SERVER__DATA_DIR=f"{work}/data",
+                   STUBE_MCP__ENABLED="true",
                    STUBE_DATABASE__URL=f"postgres://{name}:{password}@127.0.0.1:{db_port}/{name}")
         log = undo.enter_context(open(f"{work}/server.log", "w+", encoding="utf-8"))
         process = subprocess.Popen([binary], cwd=work, env=env, stdout=log, stderr=log)
@@ -174,8 +204,14 @@ def main():
     with server(os.path.abspath(sys.argv[1])) as (origin, work):
         alex = Browser(origin)
         alex.enrol("alex", (work / "data/setup-token").read_text().strip())
-        live = {"origin": origin, "session": json.loads(alex.request("/bff/session")),
-                "cookies": alex.cookies, "hub": alex.hub_tokens()}
+        live = {"origin": origin, **alex.live()}
+        if os.environ.get("STUBE_LIVE_MEMBERS") == "2":
+            invitation = json.loads(Browser(origin).request("/api/v1/household/invitations", b'{"role": "member"}', {
+                "Authorization": "Bearer " + live["hub"]["access_token"], "Content-Type": "application/json",
+                "Idempotency-Key": '"second-member"'}))
+            robin = Browser(origin)
+            robin.join("robin", invitation["url"])
+            live["other"] = robin.live()
         file = work / "live.json"
         file.touch(0o600)
         file.write_text(json.dumps(live))

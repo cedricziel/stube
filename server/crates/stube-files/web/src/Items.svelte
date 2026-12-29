@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { EmptyState, GridView, Icon, ListView } from "@stube/ui";
+  import { EmptyState, GridView, Icon, ListView, type Point } from "@stube/ui";
   import type { FileNode } from "./api.ts";
   import type { Previews } from "./previews.ts";
   import SharedCell from "./SharedCell.svelte";
@@ -21,9 +21,9 @@
     onkey,
     tapToOpen = false,
     onlongpress,
+    onmenu,
     formats,
     showHidden = false,
-    sortInMenu = false,
     attach,
     emptyHint = "Files you add here appear in this list.",
     sharing,
@@ -54,11 +54,11 @@
     tapToOpen?: boolean;
     /** A press held on a row, which selects it and offers its actions; the tap after it opens nothing. */
     onlongpress?: ((item: FileNode, event: PointerEvent) => void) | undefined;
+    /** Opens the menu of `item`; false when there is nothing to offer. Not for a held finger. */
+    onmenu?: ((item: FileNode, at: Point) => boolean) | undefined;
     formats: Formats;
     /** Whether hidden entries count in what a folder holds. */
     showHidden?: boolean;
-    /** A narrow list has a menu to sort by, so its header shows the active sort alone. */
-    sortInMenu?: boolean;
     /** Runs for each row's element, e.g. to make it draggable; a returned function cleans up. */
     attach?: ((el: HTMLElement, item: FileNode) => unknown) | undefined;
     /** Below "This folder is empty". */
@@ -148,11 +148,14 @@
     | undefined;
   /** A long press already acted, so the tap that follows opens nothing. */
   let held = false;
+  /** A finger or pen is down: a press held there selects, so it asks for no menu. */
+  let resting = false;
 
   function press(event: PointerEvent): void {
     letGo();
     held = false;
-    if (!onlongpress || event.pointerType === "mouse") return;
+    resting = event.pointerType !== "mouse";
+    if (!onlongpress || !resting) return;
     const id =
       event.target instanceof Element
         ? event.target.closest<HTMLElement>("[data-node]")?.dataset["node"]
@@ -174,6 +177,11 @@
   function letGo(): void {
     if (holding) clearTimeout(holding.timer);
     holding = undefined;
+  }
+
+  function lift(): void {
+    resting = false;
+    letGo();
   }
 
   /** A finger that moves is scrolling or dragging, not holding. */
@@ -199,6 +207,8 @@
     onactivate: onopen,
     onpreview,
     onkey,
+    onmenu: (item: FileNode, at: Point) =>
+      !resting && (onmenu?.(item, at) ?? false),
     selection: "multiple" as const,
     dragSource: attach,
     initialActiveKey: came,
@@ -232,13 +242,13 @@
   class:sharing={view === "list" && sharing !== undefined}
   onclick={ontap}
   onpointerdown={press}
-  onpointerup={letGo}
-  onpointercancel={letGo}
+  onpointerup={lift}
+  onpointercancel={lift}
   onpointermove={wander}
 >
   {#if view === "list"}
     {#if items.length > 0}
-      <div class="header" class:in-menu={sortInMenu} role="presentation">
+      <div class="header" role="presentation">
         {#each COLUMNS as [key, name] (key)}
           {#if key === "modified" && sharing}
             <span class="column shared">Shared</span>
@@ -545,8 +555,8 @@
       display: flex;
     }
 
-    /* Where More sorts, the header only names the active sort. */
-    .header.in-menu .column:not([aria-pressed="true"]) {
+    /* With one column left, the header only names the active sort. */
+    .header .column:not([aria-pressed="true"]) {
       display: none;
     }
 

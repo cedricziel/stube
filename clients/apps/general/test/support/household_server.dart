@@ -54,6 +54,13 @@ Map<String, Object?> navModule(
   },
 };
 
+/// Notes as the `apps` of the Files surface names it.
+const notesApp = <String, Object?>{
+  'id': 'notes',
+  'nav': {'name': 'Notes', 'icon': 'file-text'},
+  'routes': ['/notes'],
+};
+
 /// One row of `GET /household/members`.
 Map<String, Object?> rosterMember(
   String id,
@@ -723,6 +730,7 @@ Future<({AccountSessions sessions, AccountSession session})> signInTo(
   AccountSignOutHooks hooks = const AccountSignOutHooks.none(),
   Duration signOutLockTimeout = const Duration(seconds: 5),
   bool revokes = false,
+  List<String> moreScopes = const [],
 }) async {
   await phone.accounts.create(recursive: true);
   await FileServerStorage(File('${phone.root.path}/servers.json'))
@@ -741,12 +749,13 @@ Future<({AccountSessions sessions, AccountSession session})> signInTo(
         accessToken: accessFor(household, account: account),
         refreshToken: refreshToken,
         expiresAt: DateTime.now().add(const Duration(hours: 1)),
-        scopes: const [
+        scopes: [
           'openid',
           'core:read',
           'files:read',
           'music:read',
           'contacts:read',
+          ...moreScopes,
         ],
       ),
       account: SignedInAccount(

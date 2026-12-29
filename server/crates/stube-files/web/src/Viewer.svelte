@@ -8,7 +8,7 @@
     ProblemView,
     Spinner,
   } from "@stube/ui";
-  import { untrack } from "svelte";
+  import { onMount, untrack } from "svelte";
   import {
     type FileNode,
     fileContent,
@@ -19,8 +19,11 @@
   } from "./api.ts";
   import type { Letter } from "./document-text.ts";
   import { Formats, iconOf } from "./format.ts";
-  import type { Leaving, MayLeave } from "./leave.ts";
+  import { type Leaving, type MayLeave, inTime } from "./leave.ts";
   import { isNote, readNote } from "./note-read.ts";
+  import { goToHeading } from "./note-heading.ts";
+  import type { NoteLink } from "./note-marks.ts";
+  import type { Ticks } from "./note-tick.ts";
   import type { NotePart } from "./note-tree.ts";
   import {
     NOT_FROM_LINK,
@@ -52,6 +55,8 @@
     new Formats(ctx.session.locale, ctx.session.timeZone),
   );
 
+  let article: HTMLElement | undefined = $state();
+
   type Shown =
     | { readonly kind: "loading" }
     | {
@@ -69,6 +74,8 @@
         readonly offer?: string | undefined;
         /** A note's parts; null when only its source is shown, unset for another file. */
         readonly note?: readonly NotePart[] | null | undefined;
+        /** The note's checkboxes; unset when its text would not be saved as it is. */
+        readonly ticks?: Ticks | undefined;
         /** The text of an office document, once it is there, or the table in a CSV file. */
         readonly letter?: Letter | null;
         /** A PDF's bytes, which `PdfView.svelte` draws. */
@@ -98,8 +105,40 @@
   /** A note's text as typed instead of formatted. */
   let source = $state(false);
   let tools = $state.raw<Leaving | null>();
+  let mayTick = $state(false);
+  const ticks = $derived(shown.kind === "file" ? shown.ticks : undefined);
   export function mayLeave(): MayLeave {
-    return tools?.mayLeave() ?? true;
+    const may = tools?.mayLeave() ?? true;
+    if (!ticks?.waiting) return may;
+    // A save that takes longer goes on without the page.
+    const slow = new Promise((resolve) => setTimeout(resolve, 1000));
+    return Promise.race([ticks.flush(), slow]).then(() => may);
+  }
+  onMount(() =>
+    ctx.window.onBeforeClose(() =>
+      ticks?.waiting ? inTime(ctx, ticks.flush().then(() => true)) : true,
+    ),
+  );
+  $effect(() => {
+    const leaving = ticks;
+    return () => void leaving?.flush();
+  });
+
+  /** The checkboxes of a note that was read whole, for the version that was read. */
+  async function ticksOf(
+    node: FileNode, etag: string | null, text: string | undefined, note: readonly NotePart[],
+  ): Promise<Ticks | undefined> {
+    if (!etag || text === undefined) return undefined;
+    const { Ticks } = await import("./note-tick.ts");
+    return new Ticks(ctx.api, node.name, { file: node.id, etag, text }, note, {
+      show: (base, other) => {
+        if (shown.kind === "file" && shown.node.id === node.id)
+          shown = { ...shown, body: base.text, ...(other !== undefined && { note: other }) };
+      },
+      say: (words) => {
+        ctx.toast(words, { kind: "error" });
+      },
+    });
   }
   /** Raised to read a note again that was saved from its page. */
   let reads = $state(0);
@@ -182,11 +221,18 @@
       const response = await fileContent(ctx.api, id, true, signal);
       if (preview === "text") {
         const csv = !signed && isCsv(node) ? await import("./document-text.ts") : null;
-        const text = csv ? csv.decoded(await response.arrayBuffer()) : await response.text();
+        const bytes = await response.arrayBuffer();
+        const text = csv ? csv.decoded(bytes) : new TextDecoder().decode(bytes);
         // A guest reads a note as typed.
-        const note = !signed && isNote(node) ? await readNote(text, signal) : undefined;
+        if (!signed && isNote(node)) {
+          const { exact } = await import("./note-tick.ts");
+          const read = exact(bytes);
+          const note = await readNote(read ?? text, signal);
+          const ticks = note ? await ticksOf(node, response.headers.get("etag"), read, note) : undefined;
+          return { kind: "file", node, preview, body: text, note, ticks } as const;
+        }
         const letter = csv?.csvOf(text, node.name) ?? null;
-        return { kind: "file", node, preview, body: text, note, letter } as const;
+        return { kind: "file", node, preview, body: text, letter } as const;
       }
       if (preview === "pdf")
         return { kind: "file", node, preview, body: null, paper: await response.arrayBuffer() } as const;
@@ -240,6 +286,24 @@
    * pass through the page; cancelling it is not an outcome. Otherwise the browser downloads the
    * file, reusing the bytes a preview already holds.
    */
+  /** Opens the note that a link in this one names. */
+  async function follow(from: FileNode, link: NoteLink): Promise<void> {
+    if (!link.name) {
+      goToHeading(article, link.heading);
+      return;
+    }
+    try {
+      const { target } = await import("./note-follow.ts");
+      const found = await target(ctx.api, from, link, ctx.signal);
+      if (id !== from.id) return;
+      if (found) ctx.navigate(`/file/${found}`);
+      // The same words for a note that is missing and for one the person may not see.
+      else ctx.toast(`There is no note called ${link.name} here.`);
+    } catch (error) {
+      if (!ctx.signal.aborted) ctx.toast(toProblem(error).title, { kind: "error" });
+    }
+  }
+
   async function download(
     node: FileNode,
     preview: Preview | null,
@@ -247,6 +311,7 @@
   ): Promise<void> {
     downloading = true;
     try {
+      await ticks?.flush();
       if (ctx.objects.save) {
         const { saved } = await ctx.objects.save(node.id);
         if (saved)
@@ -291,6 +356,19 @@
   {/if}
 {/snippet}
 
+<svelte:document
+  onvisibilitychange={() => {
+    // A phone may stop the app from here on without another word.
+    if (document.visibilityState === "hidden") void ticks?.flush();
+  }}
+/>
+<svelte:window
+  onbeforeunload={(event: BeforeUnloadEvent) => {
+    if (!ticks?.waiting) return;
+    event.preventDefault();
+    void ticks.flush();
+  }}
+/>
 <div class="viewer">
   {#if shown.kind === "loading"}
     <div class="center"><Spinner label="Loading" /></div>
@@ -320,7 +398,7 @@
       {#if !signed && preview === "text" && isNote(node)}
         {#key node.id}
           {#await import("./NoteTools.svelte") then { default: NoteTools }}
-            <NoteTools bind:this={tools} {ctx} {node} {formats} onsaved={() => { reads += 1; }} />
+            <NoteTools bind:this={tools} {ctx} {node} {formats} bind:mayTick before={async () => ticks?.flush()} onsaved={() => { reads += 1; }} />
           {:catch}
             <!-- Reading works without them. -->
           {/await}
@@ -337,7 +415,7 @@
         </Button>
       {/if}
     </header>
-    <div class="body">
+    <div class="body" bind:this={article}>
       {#if mediaFailed && played(preview)}
         <div class="center" role="alert">
           <div>
@@ -359,7 +437,11 @@
         {#await import("./NoteView.svelte")}
           <Spinner />
         {:then { default: NoteView }}
-          <NoteView tree={note} />
+          <NoteView
+            tree={note}
+            onfollow={(link: NoteLink) => void follow(node, link)}
+            ticks={mayTick ? ticks : undefined}
+          />
         {:catch}
           <SourceText text={body ?? ""} />
         {/await}

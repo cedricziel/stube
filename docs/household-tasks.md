@@ -5,11 +5,16 @@ slug: tasks
 
 # Organize household tasks
 
-Open **Tasks** on the web. Everyone in the household except guests can read and edit all lists. Shopping and Chores keep their existing tasks. You can rename either one.
+Open **Tasks** on the web. The sidebar groups your lists by who sees them:
+
+- **Only you**: your list **Private**. Nobody else in the household can find it, not even a household owner. Use it for a present or a doctor’s appointment. Whoever runs the server can reach the stored data.
+- **Shared with the household**: everyone except guests can read and edit these lists.
+
+The line under the name of a list says who sees it. Shopping and Chores keep their existing tasks. You can rename either one.
 
 1. Choose **New list**, type a name such as **Summer trip** and select **Create**.
 2. Enter **Pack sunscreen** in **Task** and press Enter or select **Add**.
-3. In the same list, enter **Water the plants**, select **Repeat weekly**, choose the first due date and a household member, then select **Add**.
+3. In the same list, enter **Water the plants**, select **Repeat weekly**, choose the first due date and a household member, then select **Add**. A weekly task in **Private** is always yours, so it asks for no member.
 4. Switch lists in the sidebar or use the list picker at the top of a narrow window. Select **Edit list** to change the current list’s name.
 
 ![The list Summer trip with two one-time tasks, a weekly task for Grace and a completed one](images/tasks/list.png)
@@ -43,13 +48,19 @@ On the web, right-click a task or a list to open its actions. On a touch screen,
 
 ## Find a task
 
-Household search finds list names, item names and chore names. Select a result to open its list, on the web or in Stube Hub. In Hub, search from **Settings** with **Search household**. Only members who can use Tasks get results, and deleted tasks do not appear.
+Household search finds list names, item names and chore names. Select a result to open its list, on the web or in Stube Hub. In Hub, search from **Settings** with **Search household**. Only members who can use Tasks get results. Deleted tasks and those in **Private** do not appear.
+
+## What happens when someone leaves
+
+Tasks in a shared list stay in the household. Nobody can read the list **Private** of someone who left, and it is kept for 30 days. Whoever joins the same household again in that time finds it as before. After that it is deleted. To take your tasks with you, use **Settings → My data → Export my data** on the web before you leave. The export of a whole household leaves private lists out and says so.
+
+A guest keeps the list **Private** that they had as a member, and sees no shared list.
 
 <!-- contributors -->
 
 ## Browser checks
 
-Run `pnpm exec vitest run --project tasks` with the workspace dependencies and Playwright Chromium installed. The tests cover creating and renaming lists, mixing one-time and weekly tasks, editing, deleting and undoing, deleting a list, and retrying after a lost reply.
+Run `pnpm exec vitest run --project tasks` with the workspace dependencies and Playwright Chromium installed. The tests cover the private list, creating and renaming lists, mixing one-time and weekly tasks, editing, deleting and undoing, deleting a list, and retrying after a lost reply.
 
 The same Chromium command above exercises two simulated sessions. Alex assigned Bins to Sam for 2026-12-29. Sam completed it and both views showed Sam and 2027-01-05 after refresh. A separate denial test cleared the member picker. These are browser fixtures, with no physical device or deployment involved.
 
@@ -61,7 +72,9 @@ Sign in on a server with Tasks enabled. If you signed in before Hub supported Ta
 
 Named lists require a server build with [the Tasks list API (#1921)](https://github.com/cedricziel/stube/pull/1921). On older servers, Hub shows the original shopping items and weekly tasks together. You can still add and complete tasks.
 
-On a server with named lists, choose a list at the top. Existing shopping items and chores stay in their original lists. Each list can hold both simple and weekly tasks.
+On a server with named lists, choose a list at the top. The picker groups your lists into **Only you** and **Shared with the household**, and the line below it says who sees the open list. Existing shopping items and chores stay in their original lists. Each list can hold both simple and weekly tasks.
+
+![The list picker in Hub with Private under Only you and Shopping under Shared with the household](images/tasks/hub-lists.png)
 
 - Tap **New list**, enter up to 80 characters and tap **Create**. Use **Edit list** and **Save** to change the selected list’s name.
 - Enter a task and tap **Add**. Tap **Done** to move it to **Completed** below the open and weekly tasks. Tap **Undo** to return it to its original position.
@@ -70,6 +83,7 @@ On a server with named lists, choose a list at the top. Existing shopping items 
 - To remove a task, tap **…** and then **Delete**. **Undo delete** puts it back where it was.
 - **Clear completed** removes a list’s completed one-time tasks, and **Undo clear** puts them back.
 - To remove a list, tap **Edit list**, then **Delete list**. A list must hold no open or completed tasks first. The original two lists stay.
+- To act on a task or on the open list at once, press and hold it, or right-click it on a Mac. With a keyboard, move to it and press Shift+F10. The menu offers what the buttons do. Your private list has no menu, as its name stays.
 - A server without these corrections shows no **…** buttons, and the button for a list is **Rename**.
 - Use **Retry** after an uncertain change and **Refresh** to see someone else’s work.
 - If Hub cannot refresh, for example without a connection, the last tasks stay on screen with **Could not refresh. These tasks may be out of date.** Tap **Retry** when you are back online. If your access ends, the tasks are removed.
@@ -90,6 +104,13 @@ These pictures use synthetic data. To render them again, run this from the repos
 make web
 GUIDE_SHOTS="$PWD/docs/images" \
   pnpm exec vitest run --project module-host-page-e2e guide-pictures
+```
+
+The picture of Hub shows its real widgets with a simulated server. Run this from `clients/apps/general`:
+
+```sh
+GUIDE_SHOTS="$PWD/../../../docs/images" \
+  flutter test test/tasks_tab_test.dart --plain-name household-tasks.md
 ```
 
 <!-- /contributors -->

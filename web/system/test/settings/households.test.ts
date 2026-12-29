@@ -27,6 +27,7 @@ function fakeAccount() {
   return {
     switchTo: vi.fn<(id: string) => Promise<void>>(() => Promise.resolve()),
     signOut: vi.fn(() => Promise.resolve()),
+    restart: () => Promise.resolve(true),
   };
 }
 
@@ -40,7 +41,7 @@ async function leave(user: ReturnType<typeof userEvent.setup>) {
   const dialog = within(screen.getByRole("dialog"));
   expect(
     dialog.getByText(
-      /Unless you join again, your private calendar, calendars that only you can see and your private contacts are deleted after 30 days\./,
+      /Unless you join again, your private calendar, calendars that only you can see, your private contacts and your private task list are deleted after 30 days\..*Calendars that you share stay for the people who can see them\./s,
     ),
   ).toBeTruthy();
   await user.click(dialog.getByRole("button", { name: "Leave household" }));

@@ -68,7 +68,12 @@
   .panel :global(.sharing li.asking > *) {
     grid-column: 1 / -1;
     grid-row: auto;
+  }
+  .panel :global(.sharing .asking p) {
     margin: 0;
+  }
+  .panel :global(.sharing div.asking) {
+    margin-block-end: var(--space-3);
   }
   .panel :global(.sharing .answers) {
     display: flex;

@@ -3,6 +3,7 @@
  * listed here, a second line and a picture asked of the module that owns the object. This is
  * the one place that knows module routes; other apps' results work as they are.
  */
+import { texts } from "../texts/index.ts";
 import type { ModuleContext } from "@stube/sdk";
 
 export interface Hit {
@@ -84,15 +85,14 @@ const album: Kind = {
     )) as { items: Album[] };
     const found = items.find((item) => item.id === hit.id);
     if (found?.count === undefined) return {};
-    const parts = [
-      `${String(found.count)} ${found.count === 1 ? "item" : "items"}`,
-    ];
+    const t = texts().launcher;
+    const parts = [t.items(found.count)];
     if (found.role !== "owner" && found.owner) {
       const members = (await ask.get("/api/v1/household/members")) as {
         items: { id: string; display_name: string }[];
       };
       const name = members.items.find((m) => m.id === found.owner);
-      if (name) parts.push(`Shared by ${name.display_name}`);
+      if (name) parts.push(t.sharedBy(name.display_name));
     }
     return {
       line: parts.join(" · "),

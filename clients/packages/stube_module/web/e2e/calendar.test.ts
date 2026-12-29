@@ -121,8 +121,8 @@ test.skipIf(
         return {
           body: {
             items: [
-              { id: shared, kind: "shared", name: "Household", colour: "blue", events: 7 },
-              { id: own, kind: "private", name: "Private", colour: "teal", events: 2 },
+              { id: shared, kind: "shared", can_change: true, seen_by: "household", name: "Household", colour: "blue", events: 7 },
+              { id: own, kind: "private", can_change: true, seen_by: "you", name: "Private", colour: "teal", events: 2 },
             ],
           },
         };
@@ -256,10 +256,16 @@ test.skipIf(
     const move = berlin.page.getByRole("dialog");
     await move.getByText("The others will no longer see it.").waitFor();
     await move.getByRole("button", { name: "Move to Private" }).click();
-    await berlin.page.getByText("Private", { exact: true }).nth(1).waitFor();
+    await berlin.page.getByText("Private", { exact: true }).first().waitFor();
     expect(taken).toEqual({ calendar: own });
-    await berlin.page.getByRole("checkbox", { name: "Private" }).click();
+    // Hiding a calendar counts at once, and Back closes the panel before it leaves Calendar.
+    await press("Calendars");
+    const panel = berlin.page.getByRole("dialog", { name: "Calendars" });
+    await panel.getByRole("checkbox", { name: "Private" }).click();
+    await back();
+    await panel.waitFor({ state: "hidden" });
     await berlin.page.getByText("No events in the calendars you show").waitFor();
+    await berlin.page.getByRole("button", { name: "Calendars, 1 hidden" }).waitFor();
     expect(berlin.errors).toEqual([]);
     revoked = true;
     await refresh();

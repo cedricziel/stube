@@ -17,6 +17,7 @@
     ctx,
     places,
     calendar,
+    own = false,
     done,
   }: {
     ctx: ModuleContext;
@@ -24,6 +25,8 @@
     places: Calendar[];
     /** The calendar to rename or recolour. Without it a new one is added. */
     calendar?: Calendar | undefined;
+    /** Only the colour, and only for this person. */
+    own?: boolean;
     /** `problem` ended the access to the calendar, or to all of them. */
     done: (saved?: Calendar, problem?: ProblemError) => void;
   } = $props();
@@ -41,7 +44,13 @@
   let unconfirmed = $state.raw<{ init: RequestInit; started: number }>();
   let form = $state<HTMLFormElement>();
   const locked = $derived(busy || unconfirmed !== undefined);
-  const title = $derived(calendar ? `Change “${calendar.name}”` : "New calendar");
+  const title = $derived(
+    !calendar
+      ? "New calendar"
+      : own
+        ? `Your colour for “${calendar.name}”`
+        : `Change “${calendar.name}”`,
+  );
 
   const prepare = () => ({
     started: Date.now(),
@@ -53,7 +62,7 @@
       },
       // A colour that did not change may be only this person's own.
       body: JSON.stringify(
-        colour === calendar?.colour ? { name } : { name, colour },
+        own ? { colour } : colour === calendar?.colour ? { name } : { name, colour },
       ),
     },
   });
@@ -74,7 +83,9 @@
       const path = "/api/calendar/v1/calendars";
       const answer = await request(
         ctx,
-        calendar ? `${path}/${calendar.id.slice(-36)}` : path,
+        calendar
+          ? `${path}/${calendar.id.slice(-36)}${own ? "/display" : ""}`
+          : path,
         sent.init,
       );
       done((await answer.json()) as Calendar);
@@ -113,9 +124,11 @@
     }
   }
   {title}
-  description={calendar
+  description={own
+    ? "Only you see it in this colour, on all your devices. Nobody else sees a change."
+    : calendar
     ? "Its events stay as they are."
-    : "Only you see this calendar and what is in it."}
+    : "Only you see this calendar and what is in it. You can share it afterwards."}
 >
   <form
     bind:this={form}
@@ -126,14 +139,14 @@
     }}
   >
     <fieldset disabled={locked}>
-      <TextField
+      {#if !own}<TextField
         label="Name"
         bind:value={name}
         maxlength={60}
         autocomplete="off"
         pointer="/name"
         problem={refused}
-      />
+      />{/if}
       <RadioGroup
         legend="Colour"
         variant="chips"

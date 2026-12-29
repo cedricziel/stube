@@ -44,6 +44,8 @@
       result: "moved" | "deleted" | "gone" | "changed",
       opened: Opened,
       denied?: ProblemError,
+      /** Where the event would have moved to. */
+      to?: Calendar,
     ) => Promise<void>;
   } = $props();
 
@@ -102,7 +104,7 @@
         items: calendarActions(place, calendar),
         at,
       };
-    else if (day && places.length) asked = {
+    else if (day && places.some(({ can_change }) => can_change)) asked = {
         ...ofDay(day, hours ? timeAt(item, at) : undefined),
         at,
       };
@@ -153,9 +155,9 @@
     question = undefined;
     if (!opened || result === "cancelled") return;
     if (denied?.status === 404) await done("gone", opened);
-    else if (denied) await done("gone", opened, denied);
+    else if (denied) await done("gone", opened, denied, to);
     else if (result === "changed") await done("changed", opened);
-    else await done(to ? "moved" : "deleted", opened);
+    else await done(to ? "moved" : "deleted", opened, undefined, to);
   }
 </script>
 
@@ -181,7 +183,7 @@
   <Delete
     {ctx}
     opened={question.opened}
-    kind={from?.kind ?? "shared"}
+    {from}
     day={inFull(question.opened.day)}
     bind:busy
     done={answered}

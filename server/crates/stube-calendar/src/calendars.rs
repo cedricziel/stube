@@ -14,9 +14,8 @@ use axum::{
 use http::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use stube_sdk::{
-    CoreProblem, ModuleCtx, Principal, Problem, RouteSpec,
+    CoreProblem, GlobalId, ModuleCtx, Principal, Problem, RouteSpec,
     authz::ObjectRef,
     collections::Collections,
     db::sqlx,
@@ -89,7 +88,7 @@ impl Place {
         (self.kind != CalendarKind::Shared).then_some(self.id)
     }
 
-    fn object(self) -> ObjectRef {
+    pub(crate) fn object(self) -> ObjectRef {
         match self.kind {
             CalendarKind::Added => ADDED.object(self.id),
             _ => ObjectRef::new("calendar/calendar", self.id),
@@ -97,11 +96,19 @@ impl Place {
     }
 
     pub(crate) fn global(self) -> String {
-        let kind = match self.kind {
+        format!("stube:calendar:{}:{}", self.type_name(), self.id)
+    }
+
+    pub(crate) fn global_id(self) -> Result<GlobalId, Problem> {
+        GlobalId::from_parts("calendar", self.type_name(), self.id)
+            .map_err(|error| Problem::internal(&error))
+    }
+
+    fn type_name(self) -> &'static str {
+        match self.kind {
             CalendarKind::Added => ADDED.name,
             _ => "calendar",
-        };
-        format!("stube:calendar:{kind}:{}", self.id)
+        }
     }
 }
 
@@ -200,15 +207,21 @@ pub(crate) struct CalendarInfo {
     pub(crate) id: String,
     kind: CalendarKind,
     name: String,
+    /// The one that the caller chose for themselves, else the calendar's.
     colour: CalendarColour,
+    /// Whether the caller hides it on their screens. Nobody else sees that.
+    hidden: bool,
     /// How many events are in it. A series counts once.
     pub(crate) events: i64,
     /// Whether the caller can change its events, with the scopes that they have here.
     can_change: bool,
-    seen_by: CalendarSeenBy,
+    pub(crate) seen_by: CalendarSeenBy,
     /// Only for one that a person added: the account whose it is. Missing once that is gone.
     #[serde(skip_serializing_if = "Option::is_none")]
     owner: Option<String>,
+    /// Only for one without an owner, and only when true: the caller can become its owner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    can_take_over: Option<bool>,
     /// The other accounts that see it. Only when `seen_by` is `people`, and only for a caller
     /// who can change it, because they publish there.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -312,66 +325,11 @@ impl Store {
         }
     }
 
-    /// The colours of the calendars that the caller may use, as this person sees them.
-    pub(crate) async fn colours(&mut self) -> Result<HashMap<Uuid, CalendarColour>, Problem> {
-        let places: Vec<_> = self.places().collect();
-        let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(
-            "SELECT c.id,coalesce(d.colour,c.colour) FROM calendars c
-                 LEFT JOIN calendar_display d ON d.household_id=c.household_id
-                   AND d.calendar_id=c.id AND d.private_id=$3
-                 WHERE c.household_id=$1 AND c.id=ANY($2)",
-        )
-        .bind(self.tx.household().uuid())
-        .bind(places.iter().map(|place| place.id).collect::<Vec<_>>())
-        .bind(self.private.map(Place::id))
-        .fetch_all(self.tx.conn())
-        .await
-        .map_err(database_error)?;
-        let colours = rows.into_iter().map(|(id, colour)| {
-            let colour = match (colour, self.shared) {
-                (Some(colour), _) => CalendarColour::named(&colour),
-                (None, Some(shared)) if shared.id == id => CalendarColour::Blue,
-                (None, _) => CalendarColour::Teal,
-            };
-            (id, colour)
-        });
-        Ok(colours.collect())
-    }
-
-    /// Gives a calendar another colour for this person only, or its own colour again. The
-    /// choice hangs on their private calendar, which goes when they do.
-    pub(crate) async fn choose_colour(
-        &mut self,
-        place: Place,
-        colour: Option<CalendarColour>,
-    ) -> Result<(), Problem> {
-        let private = self
-            .private
-            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
-        let query = if colour.is_some() {
-            "INSERT INTO calendar_display (household_id,private_id,calendar_id,colour)
-             VALUES ($1,$2,$3,$4)
-             ON CONFLICT (household_id,private_id,calendar_id) DO UPDATE SET colour=$4"
-        } else {
-            "DELETE FROM calendar_display
-             WHERE household_id=$1 AND private_id=$2 AND calendar_id=$3 AND $4::text IS NULL"
-        };
-        sqlx::query(query)
-            .bind(self.tx.household().uuid())
-            .bind(private.id)
-            .bind(place.id)
-            .bind(colour.map(CalendarColour::name))
-            .execute(self.tx.conn())
-            .await
-            .map_err(database_error)?;
-        Ok(())
-    }
-
     /// The first colour that none of the caller's calendars has.
     pub(crate) async fn free_colour(&mut self) -> Result<CalendarColour, Problem> {
-        let used = self.colours().await?;
+        let used = self.displays().await?;
         let mut all = CalendarColour::ALL.into_iter();
-        let free = all.find(|colour| used.values().all(|used| used != colour));
+        let free = all.find(|colour| used.values().all(|used| used.colour != *colour));
         Ok(free.unwrap_or(CalendarColour::Teal))
     }
 
@@ -425,23 +383,31 @@ impl Store {
         .fetch_all(self.tx.conn())
         .await
         .map_err(database_error)?;
-        let colours = self.colours().await?;
+        let displays = self.displays().await?;
         let mut described = Vec::with_capacity(places.len());
         for &place in places {
             let (seen_by, others) = self.seen_by(ctx, place).await?;
+            let display = displays.get(&place.id);
             let named = place.edits && seen_by == CalendarSeenBy::People;
             let count = counts.iter().find(|(id, _)| *id == place.column());
             let until = self.row(place).and_then(Row::kept_until);
             let until = until.map(|until| until.format(&Rfc3339)).transpose();
+            let abandoned = self.row(place).is_some_and(|row| row.owner.is_none());
+            let takes = abandoned && {
+                let refusal = ADDED.take_over_refusal(ctx, &mut self.tx, place.id, self.caller);
+                refusal.await?.is_none()
+            };
             described.push(CalendarInfo {
                 id: place.global(),
                 kind: place.kind,
                 name: self.name(place).to_owned(),
-                colour: *colours.get(&place.id).unwrap_or(&CalendarColour::Grey),
+                colour: display.map_or(CalendarColour::Grey, |display| display.colour),
+                hidden: display.is_some_and(|display| display.hidden),
                 events: count.map_or(0, |(_, count)| *count),
                 can_change: place.edits,
                 seen_by,
                 owner: self.row(place).and_then(|row| row.owner).map(person),
+                can_take_over: takes.then_some(true),
                 people: named.then(|| others.into_iter().map(person).collect()),
                 restorable_until: until.map_err(|error| Problem::internal(&error))?,
             });
@@ -560,7 +526,7 @@ pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "list_calendars",
         "List calendars",
-        "List the calendars that the person can read, with the ID that calendar_create_event needs. The shared calendar belongs to the household: every member except guests reads and changes its events. Nobody else sees the events of the private one. For each, seen_by says who sees it now and can_change whether the person can add, change and delete events there. With deleted it lists what calendar_restore_calendar can bring back.",
+        "List the calendars that the person can read, with the ID that calendar_create_event needs. The shared calendar belongs to the household: every member except guests reads and changes its events. Nobody else sees the events of the private one. For each, seen_by says who sees it now and can_change whether the person can add, change and delete events there. One that a person added and that has no owner any more can be taken over when can_take_over is true. The person hides those with hidden true on their screens, and calendar_set_display changes that. With deleted it lists what calendar_restore_calendar can bring back.",
     )
     .input_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean","description":DELETED}},"additionalProperties":false}))
     .output_schema(crate::api::inline(

@@ -3,7 +3,9 @@
  * `/?open=<global id>` opens the object. Afterwards the URL follows the focused window with
  * `replaceState`, so a reload neither repeats `?open=` nor loses the window.
  */
+import { texts } from "../texts/index.ts";
 import type { ObjectAccess, Unsubscribe } from "@stube/sdk";
+import { isLayerStep, keepLayer, leavingLayer } from "@stube/ui/layers";
 import type { ManifestModule } from "../boot/types.ts";
 import type { Toasts } from "../context/toasts.ts";
 import { ownRoute, type Windows } from "../context/windows.ts";
@@ -32,7 +34,7 @@ export async function openDeepLink(
     } catch (error) {
       // A malformed id or a failing resolve looks the same to the person.
       console.error(error);
-      toasts.show("This item was not found.", { kind: "error" });
+      toasts.show(texts().opening.noItem, { kind: "error" });
     }
     return;
   }
@@ -45,9 +47,9 @@ export async function openDeepLink(
   const moduleId = route.split(/[/?]/)[1] ?? "";
   const module = env.modules.find((m) => m.id === moduleId);
   if (!module) {
-    toasts.show("This app is not available in this household.");
+    toasts.show(texts().opening.notHere);
   } else if (!module.bundle) {
-    toasts.show(`${nameOf(module)} cannot be opened in the browser.`);
+    toasts.show(texts().opening.notInBrowser(nameOf(module)));
   } else {
     // A module the session may not read opens anyway; its first request asks for access.
     // `/files/` is the app's root, `/files`, as the windows store it.
@@ -106,7 +108,8 @@ const isEntry = (state: unknown): state is Entry =>
  * Keeps the URL and `document.title` on the focused window from now on (design D7). In compact
  * mode each change pushes a history entry, and going back returns to the window and route of
  * the entry before. A replacing navigation to the route of that entry is a step back, so a view
- * that closes itself leaves nothing for Back to stop at.
+ * that closes itself leaves nothing for Back to stop at. The steps that close a dialog are not
+ * the shell's to follow (`@stube/ui` owns them); it only keeps their mark and its URL.
  */
 export function syncLocation(
   windows: Windows,
@@ -119,7 +122,7 @@ export function syncLocation(
   let stepping = false;
   /** Adds an entry only in compact mode, for a change that is not a replacing navigation. */
   const sync = (replace = false): void => {
-    if (returning || stepping) return;
+    if (returning || stepping || leavingLayer()) return;
     const link = windows.deepLink();
     const focused = windows.focusedEntry();
     const { pathname, search } = page.location;
@@ -148,12 +151,22 @@ export function syncLocation(
       ) {
         stepping = true;
         page.history.back();
-      } else page.history.replaceState(state, "", link);
+      } else
+        page.history.replaceState(
+          keepLayer(page.history.state, state),
+          "",
+          link,
+        );
     }
     const title = windows.documentTitle();
     if (page.document.title !== title) page.document.title = title;
   };
-  const popped = ({ state }: { state: unknown }): void => {
+  const popped = (event: { state: unknown }): void => {
+    const { state } = event;
+    if (isLayerStep(event)) {
+      sync();
+      return;
+    }
     if (stepping) {
       stepping = false;
       // The windows may have changed since. That is a step of its own.

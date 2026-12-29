@@ -23,7 +23,7 @@ export interface ServicesOptions {
   readonly toasts: Toasts;
   readonly progress: Progress;
   readonly theme: ThemeState;
-  /** `navigator.language` and the resolved IANA time zone. */
+  /** The person's language and the resolved IANA time zone. */
   readonly locale: string;
   readonly timeZone: string;
 }

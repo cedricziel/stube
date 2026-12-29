@@ -357,6 +357,40 @@ class AdminAccounts {
   };
 }
 
+class AdminHousehold {
+  const AdminHousehold({required this.id, required this.name});
+
+  factory AdminHousehold.fromJson(Map<String, dynamic> json) =>
+      AdminHousehold(id: json['id'] as String, name: json['name'] as String);
+
+  final String id;
+  final String name;
+  Map<String, dynamic> toJson() => {'id': id, 'name': name};
+}
+
+class AdminHouseholds {
+  const AdminHouseholds({required this.items, this.nextCursor});
+
+  factory AdminHouseholds.fromJson(Map<String, dynamic> json) =>
+      AdminHouseholds(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => AdminHousehold.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<AdminHousehold> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
 /// A safe instance-admin summary. It includes the owning household, never the payload.
 class AdminJobItem {
   const AdminJobItem({
@@ -1236,6 +1270,40 @@ enum CalendarColour {
   String toJson() => wire;
 }
 
+/// What changes for the caller only. What is left out stays as it is.
+class CalendarDisplay {
+  const CalendarDisplay({this.colour, this.hidden});
+
+  factory CalendarDisplay.fromJson(Map<String, dynamic> json) =>
+      CalendarDisplay(
+        colour: json.containsKey('colour')
+            ? (json['colour'] == null
+                  ? const Patch.clear()
+                  : Patch.set(json['colour'] as String))
+            : null,
+        hidden: json.containsKey('hidden')
+            ? (json['hidden'] == null
+                  ? const Patch.clear()
+                  : Patch.set(json['hidden'] as bool))
+            : null,
+      );
+
+  final Patch<String>? colour;
+  final Patch<bool>? hidden;
+  Map<String, dynamic> toJson() => {
+    if (colour != null)
+      'colour': switch (colour!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+    if (hidden != null)
+      'hidden': switch (hidden!) {
+        PatchSet<bool>(:final value) => value,
+        PatchClear<bool>() => null,
+      },
+  };
+}
+
 /// A calendar to add. Only the person who adds it sees it.
 class CalendarDraft {
   const CalendarDraft({this.colour, required this.name});
@@ -1570,8 +1638,10 @@ class CalendarImportReport {
 class CalendarInfo {
   const CalendarInfo({
     required this.canChange,
+    this.canTakeOver,
     required this.colour,
     required this.events,
+    required this.hidden,
     required this.id,
     required this.kind,
     required this.name,
@@ -1583,8 +1653,12 @@ class CalendarInfo {
 
   factory CalendarInfo.fromJson(Map<String, dynamic> json) => CalendarInfo(
     canChange: json['can_change'] as bool,
+    canTakeOver: json['can_take_over'] == null
+        ? null
+        : json['can_take_over'] as bool,
     colour: CalendarColour.fromJson(json['colour'] as String),
     events: json['events'] as int,
+    hidden: json['hidden'] as bool,
     id: json['id'] as String,
     kind: CalendarKind.fromJson(json['kind'] as String),
     name: json['name'] as String,
@@ -1601,8 +1675,10 @@ class CalendarInfo {
   );
 
   final bool canChange;
+  final bool? canTakeOver;
   final CalendarColour colour;
   final int events;
+  final bool hidden;
   final String id;
   final CalendarKind kind;
   final String name;
@@ -1612,8 +1688,10 @@ class CalendarInfo {
   final CalendarSeenBy seenBy;
   Map<String, dynamic> toJson() => {
     'can_change': canChange,
+    if (canTakeOver != null) 'can_take_over': canTakeOver!,
     'colour': colour.toJson(),
     'events': events,
+    'hidden': hidden,
     'id': id,
     'kind': kind.toJson(),
     'name': name,
@@ -4355,6 +4433,18 @@ class LinkRequest {
   };
 }
 
+/// A note that links to the one asked for.
+class LinkedNote {
+  const LinkedNote({required this.id, required this.name});
+
+  factory LinkedNote.fromJson(Map<String, dynamic> json) =>
+      LinkedNote(id: json['id'] as String, name: json['name'] as String);
+
+  final String id;
+  final String name;
+  Map<String, dynamic> toJson() => {'id': id, 'name': name};
+}
+
 /// One page of live links.
 class LinksPage {
   const LinksPage({required this.items, this.nextCursor});
@@ -4736,6 +4826,56 @@ class NewNotebook {
     if (ensure != null) 'ensure': ensure!,
     if (folder != null) 'folder': folder!,
     if (name != null) 'name': name!,
+  };
+}
+
+/// The notes that link to a note.
+class NoteLinks {
+  const NoteLinks({required this.linkedFrom, required this.truncated});
+
+  factory NoteLinks.fromJson(Map<String, dynamic> json) => NoteLinks(
+    linkedFrom: (json['linked_from'] as List<dynamic>)
+        .map((item) => LinkedNote.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    truncated: json['truncated'] as bool,
+  );
+
+  final List<LinkedNote> linkedFrom;
+  final bool truncated;
+  Map<String, dynamic> toJson() => {
+    'linked_from': linkedFrom.map((item) => item.toJson()).toList(),
+    'truncated': truncated,
+  };
+}
+
+/// A tag and how many notes hold it.
+class NoteTag {
+  const NoteTag({required this.notes, required this.tag});
+
+  factory NoteTag.fromJson(Map<String, dynamic> json) =>
+      NoteTag(notes: json['notes'] as int, tag: json['tag'] as String);
+
+  final int notes;
+  final String tag;
+  Map<String, dynamic> toJson() => {'notes': notes, 'tag': tag};
+}
+
+/// The tags of a notebook.
+class NoteTags {
+  const NoteTags({required this.items, required this.truncated});
+
+  factory NoteTags.fromJson(Map<String, dynamic> json) => NoteTags(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => NoteTag.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    truncated: json['truncated'] as bool,
+  );
+
+  final List<NoteTag> items;
+  final bool truncated;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'truncated': truncated,
   };
 }
 
@@ -6497,6 +6637,23 @@ class ReindexRun {
   Map<String, dynamic> toJson() => {'id': id, 'state': state};
 }
 
+/// The body of `POST /files/{id}/note-rename`.
+class RenameNote {
+  const RenameNote({this.dryRun, required this.name});
+
+  factory RenameNote.fromJson(Map<String, dynamic> json) => RenameNote(
+    dryRun: json['dry_run'] == null ? null : json['dry_run'] as bool,
+    name: json['name'] as String,
+  );
+
+  final bool? dryRun;
+  final String name;
+  Map<String, dynamic> toJson() => {
+    if (dryRun != null) 'dry_run': dryRun!,
+    'name': name,
+  };
+}
+
 class RenameShoppingItem {
   const RenameShoppingItem({required this.label, required this.revision});
 
@@ -6522,6 +6679,38 @@ class RenameTaskList {
   final String name;
   final int revision;
   Map<String, dynamic> toJson() => {'name': name, 'revision': revision};
+}
+
+/// What a rename did, or would do.
+class RenamedNote {
+  const RenamedNote({
+    required this.changed,
+    required this.id,
+    required this.linksChecked,
+    required this.name,
+    required this.notChanged,
+  });
+
+  factory RenamedNote.fromJson(Map<String, dynamic> json) => RenamedNote(
+    changed: json['changed'] as int,
+    id: json['id'] as String,
+    linksChecked: json['links_checked'] as bool,
+    name: json['name'] as String,
+    notChanged: json['not_changed'] as int,
+  );
+
+  final int changed;
+  final String id;
+  final bool linksChecked;
+  final String name;
+  final int notChanged;
+  Map<String, dynamic> toJson() => {
+    'changed': changed,
+    'id': id,
+    'links_checked': linksChecked,
+    'name': name,
+    'not_changed': notChanged,
+  };
 }
 
 /// The answer of an accepted rescan.
@@ -7278,30 +7467,38 @@ class TaskList {
   const TaskList({
     this.deletable,
     required this.id,
+    this.kind,
     required this.legacy,
     required this.name,
     required this.revision,
+    this.tasks,
   });
 
   factory TaskList.fromJson(Map<String, dynamic> json) => TaskList(
     deletable: json['deletable'] == null ? null : json['deletable'] as bool,
     id: json['id'] as String,
+    kind: json['kind'] == null ? null : json['kind'] as String,
     legacy: json['legacy'] == null ? null : json['legacy'] as String,
     name: json['name'] as String,
     revision: json['revision'] as int,
+    tasks: json['tasks'] == null ? null : json['tasks'] as int,
   );
 
   final bool? deletable;
   final String id;
+  final String? kind;
   final String? legacy;
   final String name;
   final int revision;
+  final int? tasks;
   Map<String, dynamic> toJson() => {
     if (deletable != null) 'deletable': deletable!,
     'id': id,
+    if (kind != null) 'kind': kind!,
     'legacy': legacy,
     'name': name,
     'revision': revision,
+    if (tasks != null) 'tasks': tasks!,
   };
 }
 

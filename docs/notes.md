@@ -1,0 +1,120 @@
+---
+description: Write notes, keep them in notebooks and share a notebook.
+slug: notes
+---
+
+# Write and keep notes
+
+Open **Notes** on the web or in [Stube Hub](general-modules.md). The first time, you get a notebook called **Notes** that only you can see. Each note is a Markdown file in Files, so your notes keep their versions, turn up in search and stay readable without Stube.
+
+![A notebook with folders on the left and the note Packing list on the right](images/notes/notebook.png)
+
+On a phone, the list and the note take turns. The arrow at the top brings you back to the list.
+
+<img src="images/notes/hub.png" alt="The note Garden in Hub on a phone, with an arrow back to the list" width="300">
+
+## Write a note
+
+1. Select **+** (**New note**) and start typing. The first line becomes the name, so `# Shopping` makes a note called Shopping.
+2. Select **Done**, or just open another note. Both save.
+
+An empty note leaves nothing behind. If the name is taken, the new note gets a number, such as Shopping (1).
+
+To change a note, open it and select **Edit**. Notes saves when you select **Done**, open another note, switch to another tab or close the window. If a save fails, your text stays in the window and Notes tells you. Reloading or closing the browser tab loses text that is not saved yet, so your browser asks first.
+
+To tick something off, select its box while you read. You do not need **Edit** for that, and nothing else in the note changes. If the box goes back, Notes tells you why.
+
+If someone else changed the text you are editing meanwhile, both texts are kept. Theirs stays in the note, and yours goes into a new note beside it.
+
+You can write with Markdown: `#` for a heading, `-` for a list, `- [ ]` for a checkbox and `**bold**` for bold text.
+
+## Find a note by its name
+
+Press Ctrl+O, or Cmd+O on a Mac, or select the magnifying glass. Type a part of the name or of its folder and press Enter.
+
+![Typing "pack" offers Packing list in Trips and Backpack repair](images/notes/open-note.png)
+
+To search in the text of your notes, use the household search.
+
+## Link one note to another
+
+Type `[[` while you edit. Notes offers the names of this notebook. Choose one with the arrow keys and Enter, and the link is complete.
+
+![Typing "[[br" offers the note Bread in Recipes](images/notes/suggest.png)
+
+| You write | You get |
+| --- | --- |
+| `[[Bread]]` | A link to the note Bread |
+| `[[Bread#Oven]]` | A link to the heading Oven in that note |
+| `[[Bread\|the recipe]]` | The same link, shown as "the recipe" |
+
+Select a link to open its note. If there is no such note yet, the link looks different, and selecting it starts one with that name. In a notebook you can only view, Notes tells you that there is no such note here. It says the same about a note that you are not allowed to open.
+
+If several notes share a name, a link leads to the one in the same folder first. Write the folder too, such as `[[Recipes/Bread]]`, to name another one. The suggestions do that for you.
+
+The links work in Files too, when you open the note there.
+
+**Linked from**, below a note, lists the notes that link to it. It names only notes you can open. A link you just wrote shows there within a few seconds.
+
+![The note Bread with a tag. Below it, Linked from names Packing list in Trips](images/notes/linked.png)
+
+## Rename a note
+
+Open the note and select **Rename**. While you type, Notes says how many notes link here and will get the new name. If the notebook is shared, that includes notes other people wrote.
+
+![Renaming Bread: one note links here and will get the new name](images/notes/rename.png)
+
+Some notes can keep the old name: notes you may not change, notes somebody else saves at the same moment, and the rest when more than 500 notes link here. Notes tells you how many before and after you rename. Each changed note keeps its earlier version.
+
+If you can open only a part of the notebook, only the note gets the new name. Links to it do not change, and Notes tells you so.
+
+A rename in Files, or by another program, changes no links.
+
+## Sort notes with tags
+
+Write `#recipe` anywhere in a note. The tags of the notebook are listed below the folders, each with its number of notes. Select a tag there or in a note to list its notes.
+
+## Show a picture
+
+Put the picture into the notebook with Files, then write its name: `![[Map.png]]`. Add a width, such as `![[Map.png|300]]`, to make it smaller. `![The map](Trips/Map.png)` works too. Notes never loads pictures from the internet.
+
+## Write the note for today
+
+Select the calendar (**Today**). Notes opens today's note in the folder **Daily**, or starts it. It is saved once you write something.
+
+## Keep several notebooks
+
+Select the name of the notebook at the top of the list.
+
+![The notebook menu: two notebooks, New notebook, Use a folder as notebook, Share and Remove](images/notes/menu.png)
+
+- **New notebook** makes a private one in your Home.
+- **Use a folder as notebook** shows a folder you already have. Nothing in the folder changes. Files other than Markdown, and folders whose name starts with a dot, stay where they are and are not listed.
+- **Share this notebook** lets you choose who can view or edit it. A shared notebook appears in their Notes. The line below the name says who can see the notebook.
+- **Remove this notebook** takes it out of Notes. The folder and all its notes stay in Files.
+
+Everyone who can edit the folder of a shared notebook can remove the notebook, for all of you. Anyone who can edit it can also bring it back with **Use a folder as notebook**.
+
+## Work with the same notes elsewhere
+
+A notebook is an ordinary folder. You can open its notes in Files, sync it to your computer or connect with WebDAV and use another editor. A change made there shows in Notes within about half a minute, and at once when you come back to the tab.
+
+A folder that is on an external disk cannot be a notebook, because Stube only reads external disks.
+
+<!-- contributors -->
+
+The pictures use synthetic data and the real window. To render them again, run this from the repository root and copy the files `notes-wide.png`, `notes-open-note.png`, `notes-menu.png`, `notes-suggest.png`, `notes-linked.png` and `notes-rename.png` to `docs/images/notes/`:
+
+```sh
+VITE_CAPTURE=../../.shots pnpm exec vitest run --project files-browser notes.test
+```
+
+The picture `hub.png` comes from the page Hub loads. Run `make web` first:
+
+```sh
+GUIDE_SHOTS="$PWD/docs/images" pnpm exec vitest run clients/packages/stube_module/web/e2e/notes.test.ts
+```
+
+`server/crates/stube-files/web/tests/browser/notes.test.ts` opens the same screens in every run.
+
+<!-- /contributors -->

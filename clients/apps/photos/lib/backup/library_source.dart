@@ -224,6 +224,26 @@ abstract interface class LibraryAlbumSource implements LibraryListingSource {
   Future<Set<String>> assetsInAlbums(Set<String> albumIds);
 }
 
+/// Stands for every iCloud Shared Album the phone has when a backup looks, instead of the ids of
+/// ticked ones: what "All photos" covers (mobile-apps A40). It is never saved.
+const everySharedAlbum = {_everyShared};
+
+const _everyShared = '*';
+
+/// Whether [ids] names the shared album [id], or every one.
+bool namesSharedAlbum(Set<String> ids, String id) =>
+    ids.contains(_everyShared) || ids.contains(id);
+
+/// [ids], with [everySharedAlbum] replaced by the albums [source] has now.
+Future<Set<String>> sharedAlbumIds(
+  LibrarySource source,
+  Set<String> ids,
+) async {
+  if (!ids.contains(_everyShared)) return ids;
+  if (source is! SharedAlbumSource) return const {};
+  return {for (final album in await source.sharedAlbums()) album.id};
+}
+
 /// A source that knows the iCloud Shared Albums (mobile-apps A37). Their items are not part of
 /// [LibrarySource.assets].
 abstract interface class SharedAlbumSource implements LibrarySource {

@@ -1,12 +1,41 @@
 <script lang="ts">
-  import { Icon } from "@stube/ui";
+  import { SvelteSet } from "svelte/reactivity";
+  import { Checkbox, Icon } from "@stube/ui";
+  import type { NoteLink } from "./note-marks.ts";
+  import { itemWords } from "./note-parts.ts";
+  import type { Ticks } from "./note-tick.ts";
   import type { NotePart } from "./note-tree.ts";
 
   /**
    * A note, one fixed element for each part. Nothing from the note becomes an attribute besides
-   * the address of a link, which `note-tree.ts` checked, and nothing here may look like a control.
+   * the address of a link, which `note-tree.ts` checked, and the words and width of a picture. No
+   * picture is loaded from an address in the note.
    */
-  let { tree }: { tree: readonly NotePart[] } = $props();
+  let {
+    tree,
+    onfollow,
+    known,
+    ontag,
+    picture,
+    ticks,
+  }: {
+    tree: readonly NotePart[];
+    /** Opens what a link between notes names; without it, such a link is only its words. */
+    onfollow?: ((link: NoteLink) => void) | undefined;
+    /** Whether a link leads to a note the reader may open. */
+    known?: ((link: NoteLink) => boolean) | undefined;
+    /** Lists the notes with a tag; without it, a tag is only its words. */
+    ontag?: ((tag: string) => void) | undefined;
+    /** Where a picture is that the reader may see: by its name, or by its address from the note. */
+    picture?: ((what: { readonly name: string } | { readonly path: string }) => string | undefined) | undefined;
+    /** Set for a person who may tick the checkboxes; without it they only show what is done. */
+    ticks?: Pick<Ticks, "of" | "set"> | undefined;
+  } = $props();
+
+  const broken = new SvelteSet<string>();
+
+  const words = ({ text, name, heading }: NoteLink): string =>
+    text ?? [name, heading].filter(Boolean).join(" › ");
 
   /** How much of a long run of parts is drawn: the page stays usable while the rest follows. */
   const STEP = 200;
@@ -32,6 +61,21 @@
   }
 </script>
 
+<!-- A hidden, a missing and a broken picture all are only their words. -->
+{#snippet image(src: string | undefined, words: string, width?: string)}
+  {#if src !== undefined && !broken.has(src)}
+    <img
+      {src}
+      alt={words}
+      loading="lazy"
+      {width}
+      onerror={() => {
+        broken.add(src);
+      }}
+    />
+  {:else}{words}{/if}
+{/snippet}
+
 {#snippet show(parts: readonly NotePart[])}
   {#each soFar(parts) as part, at (at)}
     {#if part.is === "text"}{part.text}{:else if part.is === "code"}<code>{part.text}</code
@@ -45,11 +89,44 @@
         rel="noopener noreferrer"
         >{@render show(part.parts)}{#if part.target}<span class="target">{` (${part.target})`}</span
           >{/if}</a
-      >{:else if part.is === "ol"}
+      >{:else if part.is === "picture"}{@render image(picture?.({ path: part.path }), part.words)}{:else if part.is === "note" && part.link.embed}{@const width = /^\d{1,4}$/.exec(part.link.text ?? "")?.[0]}{@render image(
+        picture?.({ name: part.link.name }),
+        width ? part.link.name : words(part.link),
+        width,
+      )}{:else if part.is === "note"}{#if onfollow}{@const missing =
+          known !== undefined && !known(part.link)}<button
+          type="button"
+          role="link"
+          class="note"
+          class:missing
+          title={missing ? "No note with this name yet" : undefined}
+          onclick={() => {
+            onfollow(part.link);
+          }}>{words(part.link)}</button
+        >{:else}{words(part.link)}{/if}{:else if part.is === "tag"}{#if ontag}<button
+          type="button"
+          class="tag"
+          onclick={() => {
+            ontag(part.tag);
+          }}>#{part.tag}</button
+        >{:else}#{part.tag}{/if}{:else if part.is === "ol"}
       <ol start={part.start}>{@render show(part.parts)}</ol>
     {:else if part.is === "li"}
       <li class:task={part.done !== null}>
-        {#if part.done !== null}
+        {#if part.done !== null && part.at !== undefined && ticks}
+          {@const { at, done } = part}
+          <span class="tick">
+            <Checkbox
+              hideLabel
+              label={itemWords(part.parts)}
+              checked={ticks.of(at, done)}
+              onchange={(now: boolean) => {
+                ticks.set(at, now);
+              }}
+            />
+          </span>
+          <div class="ticked">{@render show(part.parts)}</div>
+        {:else if part.done !== null}
           <span class="box" class:done={part.done} role="img" aria-label={part.done ? "Done" : "Not done"}>
             {#if part.done}<Icon name="check" size="sm" />{/if}
           </span>
@@ -140,10 +217,51 @@
   .done {
     color: var(--accent);
   }
+  .tick {
+    display: flex;
+    flex: none;
+    margin-block-start: calc((1lh - var(--space-5)) / 2);
+  }
+  @media (pointer: coarse) {
+    /* Each box keeps the height of a finger to itself. */
+    .ticked > :global(p:first-child) {
+      min-block-size: var(--touch-target);
+      margin-block-end: 0;
+    }
+  }
   a {
     color: var(--accent);
     unicode-bidi: isolate;
   }
+  .note,
+  .tag {
+    display: inline;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    letter-spacing: inherit;
+    text-align: start;
+    text-decoration: underline;
+    white-space: inherit;
+    overflow-wrap: inherit;
+    cursor: pointer;
+  }
+  .tag {
+    text-decoration: none;
+  }
+  img {
+    max-inline-size: 100%;
+    border-radius: var(--radius-sm);
+    vertical-align: bottom;
+  }
+  .missing {
+    color: var(--ink-muted);
+    text-decoration-style: dashed;
+  }
+  .note:focus-visible,
+  .tag:focus-visible,
   a:focus-visible {
     border-radius: var(--radius-xs);
     outline: none;

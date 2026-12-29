@@ -14,7 +14,7 @@ pub mod write;
 
 use time::{PrimitiveDateTime, UtcOffset};
 
-pub use parse::{ParseError, parse};
+pub use parse::{ParseError, embedded, parse};
 pub use write::render;
 
 /// The most bytes of an XMP packet that are read (design D4).

@@ -31,4 +31,16 @@ describe("Checkbox", () => {
     const { container } = render(Checkbox, { label: "Remember me" });
     expect(await axeViolations(container)).toEqual([]);
   });
+
+  it("a_hidden_label_still_names_the_box", async () => {
+    const { container } = render(Checkbox, { label: "Milk", hideLabel: true });
+    const box = screen.getByRole<HTMLInputElement>("checkbox", {
+      name: "Milk",
+    });
+    await userEvent.setup().click(box);
+    // The words stand beside the box already.
+    expect(screen.queryByText("Milk")).toBeNull();
+    expect(box.checked).toBe(true);
+    expect(await axeViolations(container)).toEqual([]);
+  });
 });

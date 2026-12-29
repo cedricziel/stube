@@ -51,6 +51,13 @@ describe("The canonical asset route", () => {
     expect(within(viewer).queryAllByRole("button", { name: "Play Live Photo" })).toHaveLength(count);
   });
 
+  it("asset_route_says_when_the_date_is_only_the_file's", async () => {
+    const undated = { taken_at: "2026-12-29T07:52:02Z", sources: { taken: "file-time" } };
+    open(`/asset/${encodeURIComponent(ASSET)}`, { other: asset(() => details(undated)) });
+
+    expect(await screen.findByRole("dialog", { name: /^Photo, file from .*2026/ })).not.toBeNull();
+  });
+
   it("closing_the_asset_route_returns_to_the_timeline", async () => {
     const app = open(`/asset/${encodeURIComponent(ASSET)}`, { other: asset(() => details()) });
     const dialog = await screen.findByRole("dialog", { name: photoLabel(taken) });

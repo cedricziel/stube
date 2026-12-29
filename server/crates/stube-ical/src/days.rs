@@ -432,7 +432,7 @@ pub(crate) fn has_time(part: &ICalendarComponent) -> bool {
     start(part).is_some_and(|(at, _)| at.has_time())
 }
 
-fn floats(part: &ICalendarComponent) -> bool {
+pub(crate) fn floats(part: &ICalendarComponent) -> bool {
     start(part).is_some_and(|(at, zoned)| !zoned && !at.has_zone())
 }
 

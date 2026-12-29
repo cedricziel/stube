@@ -3,11 +3,12 @@
  * becomes HTML: `NoteView.svelte` has one fixed element for each part, and what has none stays text
  * as typed. Runs in `note.worker.ts`, since a small note can keep a parser busy for minutes.
  */
-import type { Definition, Nodes, Parents, PhrasingContent } from "mdast";
+import type { Definition, ListItem, Nodes, Parents, PhrasingContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
-import { addressOf } from "./address.ts";
+import { type NoteLink, marks } from "./note-marks.ts";
+import { addressOf, decode } from "./address.ts";
 
 /** Parts that only hold other parts, named by their element. */
 export type Holder =
@@ -16,12 +17,18 @@ export type Holder =
 export type NotePart =
   | { readonly is: Holder; readonly parts: readonly NotePart[] }
   | { readonly is: "ol"; readonly start: number; readonly parts: readonly NotePart[] }
-  /** `done` is null for an item without a checkbox. */
-  | { readonly is: "li"; readonly done: boolean | null; readonly parts: readonly NotePart[] }
+  /** `done` is null for an item without a checkbox. `at` is where its sign stands in the source. */
+  | { readonly is: "li"; readonly done: boolean | null; readonly at?: number; readonly parts: readonly NotePart[] }
   /** `plain` when the first row is not known to name the columns. */
   | { readonly is: "table"; readonly plain?: true; readonly rows: readonly (readonly NoteCell[])[] }
   /** `target` is said behind the words unless they are the address themselves. */
   | { readonly is: "a"; readonly href: string; readonly target: string | null; readonly parts: readonly NotePart[] }
+  /** A link to another note, by its name; `NoteView` says what it leads to. */
+  | { readonly is: "note"; readonly link: NoteLink }
+  /** A `#tag`, without the sign. */
+  | { readonly is: "tag"; readonly tag: string }
+  /** A picture beside the note, by its relative address. */
+  | { readonly is: "picture"; readonly path: string; readonly words: string }
   | { readonly is: "text"; readonly text: string }
   | { readonly is: "code"; readonly text: string }
   | { readonly is: "pre"; readonly text: string }
@@ -47,10 +54,12 @@ class TooMuch extends Error {}
 /** The parts of `source`, or null when it is nested too deeply or has too many. */
 export function parseNote(source: string): NotePart[] | null {
   const properties = /^\uFEFF?---\r?\n([\w -]+:[^]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
-  const text = properties ? source.slice(properties[0].length) : source;
+  // The parser leaves a byte order mark out of its places.
+  const from = properties?.[0].length ?? (source.startsWith("\uFEFF") ? 1 : 0);
+  const text = source.slice(from);
   if (TOO_DEEP.test(text) || (text.match(MARKS)?.length ?? 0) > MOST_MARKS) return null;
   try {
-    const parts = convert(text);
+    const parts = convert(text, from);
     return properties ? [{ is: "pre", text: properties[1] ?? "" }, ...parts] : parts;
   } catch (error) {
     // Deep nesting ends the parser's own stack before there is a tree to measure.
@@ -59,7 +68,8 @@ export function parseNote(source: string): NotePart[] | null {
   }
 }
 
-function convert(source: string): NotePart[] {
+/** `from` is how much of the note stands before `source`. */
+function convert(source: string, from: number): NotePart[] {
   const root = fromMarkdown(source, {
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],
@@ -69,6 +79,14 @@ function convert(source: string): NotePart[] {
 
   const typed = (node: Nodes): string =>
     source.slice(node.position?.start.offset, node.position?.end.offset);
+
+  /** The sign between the brackets that begin an item, when it is one that can be changed. */
+  const signOf = (item: ListItem): { at?: number } => {
+    const start = item.position?.start.offset;
+    if (typeof item.checked !== "boolean" || start === undefined) return {};
+    const begin = /^[-+*\d.)>\s]*\[(?=[ \txX]\]\s)/.exec(source.slice(start, item.position?.end.offset));
+    return begin ? { at: from + start + begin[0].length } : {};
+  };
 
   const inside = (node: Parents, depth: number, linked: boolean): NotePart[] => {
     if (depth > MOST_DEEP) throw new TooMuch();
@@ -91,6 +109,8 @@ function convert(source: string): NotePart[] {
   function picture(node: Nodes, url: string | undefined, alt: string | null | undefined, linked: boolean): NotePart[] {
     const said = alt?.trim() ?? "";
     const words = said === "" ? "Picture" : said;
+    const path = url !== undefined && addressOf(url) === "relative" && decode(url.replace(/[?#].*$/, ""));
+    if (path && !linked) return [{ is: "picture", path, words }];
     return link(node, url, [{ is: "text", text: words }], words, linked);
   }
 
@@ -109,7 +129,7 @@ function convert(source: string): NotePart[] {
           ? [{ is: "ol", start: node.start ?? 1, parts: inside(node, depth, linked) }]
           : hold("ul");
       case "listItem":
-        return [{ is: "li", done: node.checked ?? null, parts: inside(node, depth, linked) }];
+        return [{ is: "li", done: node.checked ?? null, ...signOf(node), parts: inside(node, depth, linked) }];
       case "table":
         return [
           {
@@ -122,7 +142,14 @@ function convert(source: string): NotePart[] {
             ),
           },
         ];
-      case "text": return [{ is: "text", text: node.value }];
+      case "text":
+        // A link in a link stays text, as above.
+        if (linked) return [{ is: "text", text: node.value }];
+        return marks(node.value, typed(node), source[(node.position?.start.offset ?? 0) - 1] ?? "").map((piece) => {
+          if (++count > MOST_PARTS) throw new TooMuch();
+          if (typeof piece === "string") return { is: "text", text: piece };
+          return "tag" in piece ? { is: "tag", tag: piece.tag } : { is: "note", link: piece };
+        });
       case "inlineCode": return [{ is: "code", text: node.value }];
       case "code": return [{ is: "pre", text: node.value }];
       case "break": return [{ is: "br" }];

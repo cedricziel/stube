@@ -9,9 +9,11 @@ use serde::{Deserialize, Serialize};
 use stube_sdk::blobs::{BlobHash, ByteRange, ByteStream};
 use stube_sdk::db::sqlx;
 use stube_sdk::events::NewEvent;
-use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload};
+use stube_sdk::jobs::{
+    EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload,
+};
 use stube_sdk::scope::TxScope;
-use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx};
+use stube_sdk::{BoxFuture, Contributions, GlobalId, HouseholdTx, ModuleCtx};
 use uuid::Uuid;
 
 use crate::extract::effective_sidecar;
@@ -19,6 +21,8 @@ use crate::extract::effective_sidecar;
 mod sandbox;
 
 pub(crate) const DERIVE_KIND: &str = "photos.derive";
+/// The same work for a photo that failed before, after the household's new uploads.
+pub(crate) const DERIVE_AGAIN_KIND: &str = "photos.derive.again";
 const OUTPUT_LIMIT: u64 = 64 * 1024 * 1024;
 const MAX_SOURCE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const VIDEO_POSTER_SCALE: &str = "scale=w='min(3840,iw)':h='min(3840,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
@@ -41,12 +45,46 @@ impl JobPayload for DerivePayload {
 }
 
 pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
-    contributions.add(
-        JobKind::new(DERIVE_KIND, Arc::new(DeriveJob(context)))
+    let kind = |name, context| {
+        JobKind::new(name, Arc::new(DeriveJob(context)))
             .queue("photos")
             .lease(Duration::from_secs(600))
-            .max_attempts(5),
-    );
+            .max_attempts(5)
+    };
+    contributions.add(kind(DERIVE_KIND, Arc::clone(&context)));
+    contributions.add(kind(DERIVE_AGAIN_KIND, context).priority(-1));
+}
+
+/// Queues the derivation of a photo whose metadata is stored, with the sidecar that is
+/// effective now, so the job may mark the photo as failed again.
+pub(crate) async fn enqueue_derive_again(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    asset: Uuid,
+    content_version: i64,
+) -> Result<(), ErrorCode> {
+    let code = |code| ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED);
+    let sidecar: Option<(Uuid, i64)> = sqlx::query_as(effective_sidecar!())
+        .bind(tx.household())
+        .bind(asset)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|_| code("photos-storage"))?;
+    let payload = serde_json::to_string(&DerivePayload {
+        asset,
+        content_version,
+        sidecar_file_id: sidecar.map(|(file, _)| file),
+        sidecar_content_version: sidecar.map(|(_, version)| version),
+    })
+    .map_err(|_| code("derive-payload"))?;
+    let request = EnqueueRequest::new(DERIVE_AGAIN_KIND, payload)
+        .dedup_key(format!("derive:{asset}:{content_version}"));
+    ctx.jobs()
+        .map_err(|_| code("jobs-unavailable"))?
+        .enqueue(tx, request)
+        .await
+        .map(|_| ())
+        .map_err(|_| code("derive-enqueue"))
 }
 
 #[derive(Debug)]
@@ -493,7 +531,7 @@ async fn derive(
 /// pairing, because a ready asset is a Live Photo candidate.
 async fn publish_ready(
     ctx: &ModuleCtx,
-    tx: &mut stube_sdk::HouseholdTx,
+    tx: &mut HouseholdTx,
     owner: GlobalId,
     asset: Uuid,
     revision: i64,
@@ -984,13 +1022,15 @@ async fn render_format(
     } else {
         None
     };
+    // Fitted into the target, a picture can come out one pixel narrower than it.
+    let (width, height) = stube_image_size::size(&bytes).unwrap_or(dimensions);
     Ok(Some((
         Output {
             variant,
             format: format_name,
             mime,
-            width: dimensions.0,
-            height: dimensions.1,
+            width,
+            height,
             bytes: Bytes::from(bytes),
         },
         thumbhash,
@@ -1641,6 +1681,45 @@ mod db_tests {
             vec![(asset, 1)],
             "stale fail guard must re-enqueue extract at the original content_version"
         );
+    }
+
+    #[tokio::test]
+    async fn a_heic_that_fails_again_after_the_recovery_rests() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "fail-again").await;
+        let asset = insert_pending_asset(db, home, "IMG_6.HEIC").await;
+        // The sidecar's identity has to be in the job, or the photo would be extracted again.
+        insert_sidecar(db, home, asset, "IMG_6.HEIC.xmp", Uuid::nil()).await;
+        let mut tx = crate::test_support::begin(db, home).await;
+        let file: Uuid = sqlx::query_scalar(
+            "UPDATE m_photos.assets SET media_type = 'image/heic', state = 'failed', \
+             error_code = 'decode-failed' WHERE household_id = $1 AND id = $2 RETURNING file_id",
+        )
+        .bind(home)
+        .bind(asset)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let (ctx, recorder) = fail_ctx(db);
+        let context = Arc::new(std::sync::OnceLock::new());
+        context.set(ctx.clone()).unwrap();
+        let recovery = crate::ingest::heic_decode_recovery_subscriber(context).handler;
+        let file = stube_sdk::GlobalId::from_parts("files", "file", file).unwrap();
+        let event = crate::ingest::tests::identify_snapshot(home, &file, "IMG_6.HEIC");
+
+        crate::ingest::tests::deliver(db, recovery.as_ref(), &event).await;
+        assert_eq!(asset_state(db, home, asset).await, "pending");
+        let payload: DerivePayload =
+            serde_json::from_str(&recorder.0.lock().unwrap()[0].payload).unwrap();
+        let scope = TxScope::for_job(home, super::DERIVE_AGAIN_KIND);
+        super::fail_asset(&ctx, &scope, payload, "decode-failed")
+            .await
+            .unwrap();
+
+        assert_eq!(asset_state(db, home, asset).await, "failed");
+        assert_eq!(recorder.0.lock().unwrap().len(), 1, "no further job");
     }
 
     /// The fail-path stale identity guard re-enqueues extraction without touching derivative

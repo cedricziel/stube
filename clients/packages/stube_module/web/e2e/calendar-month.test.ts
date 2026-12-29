@@ -114,8 +114,8 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
           return {
             body: {
               items: [
-                { id: CLUB.replace(/3$/, "4"), kind: "added", name: "Choir", colour: "purple", events: 38, restorable_until: "2027-04-12T09:00:00Z" },
-                { id: CLUB.replace(/3$/, "5"), kind: "added", name: "House move", colour: "orange", events: 1, restorable_until: "2027-03-24T09:00:00Z" },
+                { id: CLUB.replace(/3$/, "4"), kind: "added", owner: "stube:core:account:0190c1c2-0000-7000-8000-000000000001", can_change: true, seen_by: "you", name: "Choir", colour: "purple", events: 38, restorable_until: "2027-04-12T09:00:00Z" },
+                { id: CLUB.replace(/3$/, "5"), kind: "added", owner: "stube:core:account:0190c1c2-0000-7000-8000-000000000001", can_change: true, seen_by: "you", name: "House move", colour: "orange", events: 1, restorable_until: "2027-03-24T09:00:00Z" },
               ],
             },
           };
@@ -123,9 +123,9 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
           return {
             body: {
               items: [
-                { id: HOUSEHOLD, kind: "shared", name: "Household", colour: "blue", events: 7 },
-                { id: PRIVATE, kind: "private", name: "Private", colour: "teal", events: 2 },
-                { id: CLUB, kind: "added", name: "Chess club", colour: "red", events: 3 },
+                { id: HOUSEHOLD, kind: "shared", hidden: false, can_change: true, seen_by: "household", name: "Household", colour: "blue", events: 7 },
+                { id: PRIVATE, kind: "private", hidden: false, can_change: true, seen_by: "you", name: "Private", colour: "teal", events: 2 },
+                { id: CLUB, kind: "added", hidden: false, owner: "stube:core:account:0190c1c2-0000-7000-8000-000000000001", can_change: true, seen_by: "you", name: "Chess club", colour: "red", events: 3 },
               ],
             },
           };
@@ -155,8 +155,27 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       await page.getByText("Month", { exact: true }).click();
       await page.getByRole("button", { name: /March 17, 2027, today, 4 events/ }).waitFor();
       await shoot("month");
-      await page.getByRole("button", { name: "More actions" }).click();
-      await page.getByRole("menuitem", { name: "Save Household as a file" }).waitFor();
+      // At the side of a wide window, and a panel in a narrow one.
+      const list = async () => {
+        if (!wide) await page.getByRole("button", { name: "Calendars", exact: true }).click();
+      };
+      await list();
+      if (!wide) {
+        // An icon is there once its outline has a size.
+        await page.waitForFunction(() => {
+          const find = (root: ParentNode): Element | null => {
+            for (const node of root.querySelectorAll("*")) {
+              const found = node.matches('[aria-label="More for Household"] use') ? node : node.shadowRoot && find(node.shadowRoot);
+              if (found) return found;
+            }
+            return null;
+          };
+          return ((find(document) as SVGGraphicsElement | null)?.getBBox().width ?? 0) > 0;
+        });
+        await shoot("calendars");
+      }
+      await page.getByRole("button", { name: "More for Household" }).click();
+      await page.getByRole("menuitem", { name: "Save as a file" }).waitFor();
       await shoot("actions");
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "New calendar" }).click();
@@ -164,6 +183,7 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       await page.getByText("Green", { exact: true }).click();
       await shoot("calendar");
       await page.getByRole("button", { name: "Cancel" }).click();
+      await list();
       await page.getByRole("button", { name: "More for Chess club" }).click();
       await page.getByRole("menuitem", { name: "Delete calendar" }).click();
       await page.getByRole("dialog").waitFor();

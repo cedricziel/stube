@@ -38,6 +38,7 @@ pub mod scope;
 pub mod scratch;
 pub mod sealer;
 pub mod search;
+pub mod server_folders;
 pub mod settings;
 pub mod snapshot;
 pub mod surface;
@@ -131,12 +132,13 @@ pub use search::{
     FacetValues, IndexDocument, QueryEmbedder, Search, SearchError, SearchHit, SearchMode,
     SearchPage, SearchQuery, SearchSource, SearchSummaries,
 };
+pub use server_folders::ServerFolders;
 pub use settings::{
     CompiledInstanceSettings, CompiledSettings, EffectiveSettings, InstanceSettings,
     InstanceSettingsSchema, InstanceSettingsSchemaValidator, Settings, SettingsSchema,
     SettingsSchemaError,
 };
 pub use snapshot::{BackfillDecl, SnapshotPage, SnapshotRecord, SnapshotSource};
-pub use thumbnails::{Thumbnail, Thumbnails};
+pub use thumbnails::{Thumbnail, ThumbnailSize, Thumbnails};
 pub use web_contract::WEB_CONTRACT_VERSION;
 pub use well_known::WellKnownClaim;

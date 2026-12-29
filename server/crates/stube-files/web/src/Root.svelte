@@ -44,7 +44,16 @@
   const from = $derived(route.query.get("from"));
 </script>
 
-{#if link?.startsWith("stube:files:file:") && !file}
+{#if ctx.module.id === "notes"}
+  <!-- Notes is a second app of this bundle (notes-app D1). -->
+  {#await import("./notes/Notes.svelte")}
+    <Spinner />
+  {:then { default: Notes }}
+    <Notes {ctx} />
+  {:catch error}
+    <ProblemView problem={toProblem(error)} />
+  {/await}
+{:else if link?.startsWith("stube:files:file:") && !file}
   <Viewer {ctx} id={link} />
 {:else if file}
   <Viewer

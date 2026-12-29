@@ -88,7 +88,6 @@
 {#if compact}
   <IconButton
     {label}
-    title={label}
     icon="download"
     aria-busy={busy || undefined}
     onclick={() => void start()}

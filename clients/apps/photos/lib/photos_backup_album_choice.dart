@@ -63,8 +63,8 @@ enum BackupAlbumSegment {
   final String label;
 }
 
-/// "All photos" or "Selected albums", with the albums to pick from (mobile-apps A36). iCloud
-/// Shared Albums are offered under both, never ticked for the person (A37).
+/// "All photos" or "Selected albums", with the albums to pick from (mobile-apps A36). All
+/// photos takes in every iCloud Shared Album (A40); selected albums only the ticked ones (A37).
 ///
 /// It holds only what it read of the phone: the choice is the caller's.
 class PhotosBackupAlbumChoice extends StatefulWidget {
@@ -110,6 +110,11 @@ class PhotosBackupAlbumChoice extends StatefulWidget {
   State<PhotosBackupAlbumChoice> createState() =>
       _PhotosBackupAlbumChoiceState();
 }
+
+const _sharedNotListed = StubeMessageBlock.info(
+  message:
+      'Shared albums aren’t listed while Stube can only see selected photos.',
+);
 
 class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
   late Future<List<LibraryAlbum>> _list;
@@ -174,6 +179,13 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
                 value: false,
                 enabled: changed != null,
                 title: const Text('All photos'),
+                subtitle: widget.albums.shared == null
+                    ? null
+                    : const Text(
+                        'Your library and every shared album. iCloud may keep '
+                        'smaller copies of shared albums, and they can contain '
+                        'other people’s photos.',
+                      ),
               ),
               RadioListTile<bool>(
                 key: const ValueKey('photos-backup-albums-selected'),
@@ -264,6 +276,12 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
     }
 
     final shared = sharedRead.data;
+    if (picked == null) {
+      if (sharedDone && shared == null && !sharedRead.hasError) {
+        return inset(_sharedNotListed);
+      }
+      return const SizedBox.shrink();
+    }
     if (sharedDone && widget.albums.shared != null) {
       // Ticks of albums that cannot be listed stay in sight, to be taken out.
       if (sharedRead.hasError || shared == null) {
@@ -282,15 +300,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
           ),
         );
       } else if (shared == null) {
-        notes.add(
-          inset(
-            const StubeMessageBlock.info(
-              message:
-                  'Shared albums aren’t listed while Stube can only see '
-                  'selected photos.',
-            ),
-          ),
-        );
+        notes.add(inset(_sharedNotListed));
       } else {
         final ticked = widget.sharedPicked;
         final rows = [
@@ -321,7 +331,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          if (picked != null && notes.isEmpty)
+          if (notes.isEmpty)
             inset(
               StubeMessageBlock.info(
                 message:
@@ -338,7 +348,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
         if (groups.containsKey(kind)) kind,
     ];
     final kind = kinds.contains(_segment) ? _segment : kinds.first;
-    final count = (picked?.length ?? 0) + widget.sharedPicked.length;
+    final count = picked.length + widget.sharedPicked.length;
     final stacked = MediaQuery.textScalerOf(context).scale(1) > 1.3;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

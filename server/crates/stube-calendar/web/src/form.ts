@@ -61,15 +61,20 @@ export interface Draft {
 
 /** A new event of one hour. */
 export function emptyDraft(day: string, zone: string, start = "09:00"): Draft {
-  const end = new Date(Date.parse(`${day}T${start}:00Z`) + 3_600_000).toISOString();
+  const from = shown(Date.parse(`${day}T${start}:00Z`), zone);
+  const [startDay, startTime] = from;
+  const [endDay, endTime] = shown(
+    Date.parse(`${startDay}T${startTime}Z`) + 3_600_000,
+    zone,
+  );
   return {
     title: "",
     allDay: false,
-    startDay: day,
-    startTime: start,
-    lastStart: [day, start],
-    endDay: end.slice(0, 10),
-    endTime: end.slice(11, 16),
+    startDay,
+    startTime,
+    lastStart: from,
+    endDay,
+    endTime,
     zone,
     endZone: zone,
     repeat: "never",
@@ -291,6 +296,8 @@ export function inWords(
   before: Draft,
   after: Draft,
   locale: string,
+  /** For a rule that the form cannot show. */
+  custom = "As before",
 ): [string, string][] {
   const changes = changesOf(before, after);
   const date = (day: string) =>
@@ -301,7 +308,7 @@ export function inWords(
   const repeat = (repeat: Repeat | null | undefined) => {
     if (!repeat) return "Does not repeat";
     const { frequency, interval, weekdays: days, until, count } = repeat;
-    if (frequency === "custom") return "As before";
+    if (frequency === "custom") return custom;
     return [
       interval === 1
         ? `Every ${units[frequency].slice(0, -1)}`
@@ -352,14 +359,27 @@ function clocks(at: number, timeZone: string) {
   return Date.parse(text.replace(" ", "T") + "Z");
 }
 
+/** When the clocks of a zone show a time, which is given as if it were in UTC. */
+function instant(time: number, timeZone: string) {
+  let at = time;
+  // Twice, for a time next to a change of the clocks.
+  for (let n = 0; n < 2; n++) at += time - clocks(at, timeZone);
+  return at;
+}
+
+/** A day and a time. One that the clocks skip in spring is as much later as they skip. */
+function shown(time: number, timeZone: string): [string, string] {
+  const skipped = Math.abs(clocks(instant(time, timeZone), timeZone) - time);
+  const there = new Date(time + skipped).toISOString();
+  return [there.slice(0, 10), there.slice(11, 16)];
+}
+
 /** The day that a draft starts on by the clocks of this device. */
 export function dayAt(draft: Draft, device: string) {
   const start = Date.parse(`${draft.startDay}T${draft.startTime}Z`);
   if (draft.allDay || !draft.zone || Number.isNaN(start)) return draft.startDay;
   try {
-    let at = start;
-    // Twice, for a start next to a change of the clocks.
-    for (let n = 0; n < 2; n++) at += start - clocks(at, draft.zone);
+    const at = instant(start, draft.zone);
     return new Date(clocks(at, device)).toISOString().slice(0, 10);
   } catch {
     // Another app may have named a zone that only it or the file knows.

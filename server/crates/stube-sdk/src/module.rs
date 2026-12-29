@@ -10,7 +10,7 @@ use crate::problem::Problem;
 /// The module contract version this core implements. Additive changes bump the minor
 /// version, removals and signature changes the major (R49). 1.0.0 is the contract as of
 /// the first release; changes before that release do not bump it.
-pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 30, 0);
+pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 34, 0);
 
 /// A core service a module may use. Declared in the [`Manifest`]; using an undeclared
 /// capability fails, and declaring one the server does not provide aborts startup.
@@ -293,6 +293,11 @@ pub trait Module: Send + Sync {
     /// person must not miss, such as which part changes. A global ID in the argument `id`
     /// is taken for the same object and stands beside the text. Global IDs elsewhere in
     /// `args` never replace it.
+    ///
+    /// The host also asks the module of a shared object, with the action `core_share` or
+    /// `core_update_share` and the arguments of that tool, what someone can see or change
+    /// after the call: "All 212 events can be seen". The answer opens the question, without
+    /// quotes, so put no text in it that a person wrote. `None` asks with IDs and roles only.
     fn call_target<'a>(
         &'a self,
         _ctx: &'a dyn crate::mcp::ToolCallCtx,

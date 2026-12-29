@@ -2,6 +2,7 @@ import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount } from "../src/index.ts";
 import { type FileNode, pathId } from "../src/api.ts";
+import { createPreviews } from "../src/previews.ts";
 import {
   SPACES,
   fileId,
@@ -20,7 +21,8 @@ const FILM = node(fileId(72), "birthday.avi", { media_type: "video/x-msvideo" })
 const content = (id: string): string =>
   `GET /api/files/v1/files/${pathId(id)}/content`;
 const inline = (id: string): string => `${content(id)}?disposition=inline`;
-const PICTURE = `GET /api/files/v1/files/${pathId(PHOTO.id)}/thumbnail?v=3`;
+const SMALL = `GET /api/files/v1/files/${pathId(PHOTO.id)}/thumbnail?v=3`;
+const PICTURE = `${SMALL}&size=large`;
 const DOWNLOAD = "Download it to open it.";
 
 const cleanup: (() => unknown)[] = [];
@@ -86,6 +88,42 @@ describe("iPhone photos", () => {
     fireEvent.click(await found(el, "button.download"));
     await waitFor(() => {
       expect(original).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("the_viewer_asks_for_the_large_picture_and_the_list_does_not", async () => {
+    const { el, ctx } = open(PHOTO, { [PICTURE]: picture, [SMALL]: picture });
+    await found(el, "img");
+    expect(ctx.calls.api).toContain(PICTURE);
+    expect(ctx.calls.api).not.toContain(SMALL);
+
+    const asked: string[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        private readonly report: (entries: unknown[]) => void;
+        constructor(report: (entries: unknown[]) => void) {
+          this.report = report;
+        }
+        observe(target: Element): void {
+          this.report([{ target, isIntersecting: true }]);
+        }
+        unobserve = vi.fn();
+        disconnect = vi.fn();
+      },
+    );
+    cleanup.push(() => vi.unstubAllGlobals());
+    const list = createPreviews({
+      ...ctx.api,
+      fetch: (path) => {
+        asked.push(`GET ${path}`);
+        return Promise.resolve(picture());
+      },
+    });
+    const leave = list.watch(PHOTO)(document.createElement("div"));
+    cleanup.push(() => leave?.());
+    await vi.waitFor(() => {
+      expect(asked).toEqual([SMALL]);
     });
   });
 

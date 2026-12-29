@@ -13,6 +13,9 @@
   import { movingFocus, remember } from "../keys/regions.ts";
   import AppTile from "../apps/AppTile.svelte";
   import { iconOf } from "../dock/dock.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let {
     windows,
@@ -130,7 +133,7 @@
   const controls: readonly Action[] = $derived([
     {
       id: "minimise",
-      label: "Minimise",
+      label: t.window.minimise,
       icon: "minimize",
       onselect: () => {
         windows.minimise(state.id);
@@ -138,7 +141,7 @@
     },
     {
       id: "maximise",
-      label: maximised ? "Restore" : "Maximise",
+      label: maximised ? t.window.restore : t.window.maximise,
       icon: maximised ? "restore" : "maximize",
       onselect: () => {
         windows.toggleMaximise(state.id);
@@ -146,24 +149,24 @@
     },
     {
       id: "close",
-      label: "Close",
+      label: t.common.close,
       icon: "close",
       danger: true,
       onselect: close,
     },
   ]);
   const hint = $derived(
-    `${adjusting === "resize" ? "Resize" : "Move"} with the arrow keys, Shift for 1 px. Enter to finish, Escape to cancel.`,
+    adjusting === "resize" ? t.window.resizeHint : t.window.moveHint,
   );
   const adjust = (mode: AdjustMode) => () => {
     windows.startAdjust(state.id, mode);
   };
   const menuItems: readonly MenuItem[] = $derived([
-    { id: "move", label: "Move", onselect: adjust("move") },
-    { id: "resize", label: "Resize", onselect: adjust("resize") },
+    { id: "move", label: t.window.move, onselect: adjust("move") },
+    { id: "resize", label: t.window.resize, onselect: adjust("resize") },
     ...controls.slice(0, 2),
-    { id: "snap-left", label: "Snap left", onselect: snapTo("left") },
-    { id: "snap-right", label: "Snap right", onselect: snapTo("right") },
+    { id: "snap-left", label: t.window.snapLeft, onselect: snapTo("left") },
+    { id: "snap-right", label: t.window.snapRight, onselect: snapTo("right") },
     ...controls.slice(2),
   ]);
 </script>
@@ -219,7 +222,7 @@
       {@render tile()}
     {:else}
       <MenuButton
-        label="Window menu"
+        label={t.window.menu}
         icon="menu"
         face={tile}
         size="sm"

@@ -1,9 +1,13 @@
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/svelte";
 import { page } from "vitest/browser";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
+import type { Calendar } from "../src/api.ts";
 import { action, club, Fake, occurrence, own, place } from "./fake.ts";
 
+beforeEach(async () => {
+  await page.viewport(1100, 800);
+});
 afterEach(async () => {
   cleanup();
   await page.viewport(360, 740);
@@ -13,9 +17,13 @@ const PATH = `/api/calendar/v1/calendars/${club.slice(-36)}`;
 const today = new Date().toISOString().slice(0, 10);
 
 /** Answers each change in turn: a status, or 0 for a lost connection. */
-async function open(events: number, ...answers: number[]) {
+async function open(
+  events: number | Partial<Calendar>,
+  ...answers: number[]
+) {
   const fake = new Fake();
-  const calendar = { ...place(club, "added", "Club", "red"), events };
+  const more = typeof events === "number" ? { events } : events;
+  const calendar = place(club, "added", "Club", "red", more);
   fake.calendars.push(calendar);
   const days = [
     occurrence("Chess", `${today}T10:00:00`, `${today}T11:00:00`, {
@@ -53,6 +61,13 @@ async function open(events: number, ...answers: number[]) {
   const list = () => pick("More actions", "Deleted calendars");
   return { fake, view, press, ask, list };
 }
+
+test("says that the others lose a shared calendar and do not get it back", async () => {
+  const { ask } = await open({ events: 3, seen_by: "people" });
+  expect((await ask()).textContent).toContain(
+    "This deletes the calendar with its 3 events. The others no longer see it. You can restore it for 30 days under More actions, Deleted calendars. Then only you see it.",
+  );
+});
 
 test("says how many events go and that they can come back", async () => {
   const { fake, view, press, ask } = await open(1212, 0, 204);
@@ -124,7 +139,9 @@ test("says that nothing is deleted, or that it is too late", async () => {
 
 test("a guest has no deleted calendars, and nobody deletes the two", async () => {
   const { fake, view, press } = await open(0);
-  expect(view.queryByRole("button", { name: "More for Private" })).toBeNull();
+  await press("More for Private");
+  await view.findByRole("menuitem", { name: "Change colour for you" });
+  expect(view.queryByRole("menuitem", { name: "Delete calendar" })).toBeNull();
   fake.calendars = [place(own, "private", "Private", "teal")];
   await action(view, "Refresh");
   await waitFor(() => {
@@ -138,8 +155,8 @@ test("a guest has no deleted calendars, and nobody deletes the two", async () =>
 });
 
 test("the list fits a phone in both themes", async () => {
-  await page.viewport(360, 740);
   const { fake, view, list } = await open(0);
+  await page.viewport(360, 740);
   fake.deleted = [place(club, "added", "Very".repeat(14), "red")];
   const dialog = await list();
   await within(dialog).findByRole("button", { name: /^Restore/ });

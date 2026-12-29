@@ -26,6 +26,8 @@ export interface Account {
    */
   switchTo(id: string): Promise<void>;
   signOut(): Promise<void>;
+  /** Loads the page again; false when an open window refuses to close. */
+  restart(): Promise<boolean>;
 }
 
 export interface AccountEnv {
@@ -91,6 +93,11 @@ export function createAccount({
       clearWindowLayouts(windowStorage);
       // Boot finds no session at `/` and sends the browser to sign in.
       assign("/");
+    },
+    async restart() {
+      if (!(await mayLeave())) return false;
+      reload();
+      return true;
     },
   };
 }

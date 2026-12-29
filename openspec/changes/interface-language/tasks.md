@@ -23,16 +23,17 @@ Two pull requests: the account and its API, then the web. A person chooses "du",
 English in Settings, and the desktop follows.
 
 - [x] 2.1 Start with `language_parity`, `unknown_language_is_refused`, `stale_language_change_is_refused`, `retried_language_change_applies_once` and `a_service_account_sets_no_language`. Add the column, `GET` and `PATCH /me`, `/me/session` with `core_whoami`, `core_set_language` and the data export. Run `make api-client`.
-- [ ] 2.2 Start with `account_choice_beats_the_browser` for **Continue as**, which knows the account. Add the texts with "Sie".
-- [ ] 2.3 Start with "follows the browser without a choice", "uses the account's choice" and "keeps the page when a window refuses to close". Give the shell its language and pass it on as `session.locale`.
-- [ ] 2.4 Start with "offers four languages and saves the choice". Add **Settings → Language** with the shared `RadioGroup`, and the sentence about apps that are still in English.
+- [x] 2.2 Start with `account_choice_beats_the_browser` for **Continue as**, which knows the account. Add the texts with "Sie".
+- [x] 2.3 Start with "follows the browser without a choice", "uses the account's choice" and "keeps the page when a window refuses to close". Give the shell its language and pass it on as `session.locale`.
+- [x] 2.4 Start with "offers four languages and saves the choice". Add **Settings → Language** with the shared `RadioGroup`, and the sentence that most of Stube is still in English.
 
 ## 3. Shell and Settings in German
 
-Several pull requests: the shell with the shared texts of `@stube/ui`, then Settings, then
-Admin. A person finds their way around the desktop in German.
+Several pull requests: the texts of the shell in one catalogue, those of `@stube/ui` in
+another, then both in German, then Settings, then Admin. German starts only when the whole
+desktop has it. A person finds their way around the desktop in German.
 
-- [ ] 3.1 Start with a failing case for `no-literal-text` in `web/tools/lint`. Add the rule and turn it on for each package as it is translated.
+- [x] 3.1 Start with a failing case for `no-literal-text` in `web/tools/lint`. Add the rule and turn it on for each package as its texts move into a catalogue. The desktop is the first.
 - [ ] 3.2 Start with "opens the launcher in German" and "names the state of the connection in German". Translate the shell and `@stube/ui`, and load German on demand.
 - [ ] 3.3 Start with `translated_name_is_published` and "shows the translated name of a module". Add the names to `NavEntry` and its Dart and TypeScript types, and German names to each module. Update the `stube-module` skill.
 - [ ] 3.4 Start with "shows a known and an unknown problem in German". Translate Settings, Search and Admin.

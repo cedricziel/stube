@@ -16,7 +16,9 @@ use stube_sdk::authz::{
 use stube_sdk::principal::Scopes;
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::scratch::{ScratchError, ScratchFile, ScratchUsage};
-use stube_sdk::{AccountId, HouseholdId, Jti, Principal, PrincipalKind, Thumbnail, Thumbnails};
+use stube_sdk::{
+    AccountId, HouseholdId, Jti, Principal, PrincipalKind, Thumbnail, ThumbnailSize, Thumbnails,
+};
 use stube_testkit::fakes::TempScratch;
 
 use stube_sdk::{BlobError, ContentGrant};
@@ -33,8 +35,16 @@ VP8 \x06\0\0\0small!EXIF\x06\0\0\0where!";
 const PREVIEW: &[u8] = b"RIFF\x24\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0\x01\0\0\0\0\0\
 VP8 \x06\0\0\0small!";
 
+/// `image` one pixel wider, as the fake decoder writes a large preview.
+fn wider(image: &[u8]) -> Vec<u8> {
+    let mut image = image.to_vec();
+    // The low byte of the width less one, after three headers and the flags.
+    image[24] += 1;
+    image
+}
+
 #[derive(Default)]
-struct Writes(AtomicUsize, AtomicBool);
+struct Writes(AtomicUsize, AtomicBool, std::sync::Mutex<Vec<u8>>);
 
 /// What the fake draws of a PDF: a blank page as large as one may be, and one pixel wider.
 const DRAWN: &[u8] = include_bytes!("../../testdata/page.png");
@@ -45,6 +55,7 @@ impl Decode for Writes {
         &'a self,
         input: &'a Path,
         output_dir: &'a Path,
+        size: ThumbnailSize,
         _: BoxFuture<'static, ()>,
     ) -> BoxFuture<'a, Result<(), Failure>> {
         self.0.fetch_add(1, Ordering::SeqCst);
@@ -52,13 +63,23 @@ impl Decode for Writes {
         Box::pin(async move {
             let source = tokio::fs::read(input).await.unwrap_or_default();
             assert!(
-                !source.starts_with(b"%PDF-"),
-                "a PDF reached the picture decoder"
+                !source.starts_with(b"%PDF-") && video_container(&source).is_none(),
+                "a PDF or a video reached the picture decoder"
             );
             if timed_out {
                 return Err(Failure::Retry("decoder-timeout"));
             }
-            tokio::fs::write(output_dir.join(OUTPUT), WRITTEN)
+            let written = if source.ends_with(b"too wide") {
+                let mut image = WRITTEN.to_vec();
+                // One pixel more than was asked for: the header holds the width less one.
+                image[24..26].copy_from_slice(&size.pixels().to_le_bytes());
+                image
+            } else if size == ThumbnailSize::Large && !source.ends_with(b"tiny") {
+                wider(WRITTEN)
+            } else {
+                WRITTEN.to_vec()
+            };
+            tokio::fs::write(output_dir.join(OUTPUT), written)
                 .await
                 .map_err(|_| Failure::Retry("write"))
         })
@@ -88,6 +109,25 @@ impl Decode for Writes {
                 DRAWN
             };
             tokio::fs::write(page, drawn)
+                .await
+                .map_err(|_| Failure::Retry("write"))
+        })
+    }
+
+    fn frame<'a>(
+        &'a self,
+        input: &'a Path,
+        _: &'static str,
+        output_dir: &'a Path,
+        _: BoxFuture<'static, ()>,
+    ) -> BoxFuture<'a, Result<(), Failure>> {
+        Box::pin(async move {
+            let source = tokio::fs::read(input).await.unwrap_or_default();
+            if source.ends_with(b"only sound") {
+                return Err(Failure::Exited(1));
+            }
+            *self.2.lock().unwrap() = source;
+            tokio::fs::write(output_dir.join(PAGE), DRAWN)
                 .await
                 .map_err(|_| Failure::Retry("write"))
         })
@@ -439,6 +479,90 @@ async fn a_broken_pdf_keeps_its_icon() {
         assert_eq!(f.ask(&file).await, Thumbnail::Unavailable, "{bytes}");
         assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0, "{bytes}");
     }
+}
+
+#[tokio::test]
+async fn a_video_shows_a_frame() {
+    for bytes in ["\0\0\0\x14ftypisom a film", "\0\0\0\x08wide an old film"] {
+        let f = Fixture::new().await;
+        let file = f.file(bytes).await;
+        f.ask(&file).await;
+
+        f.render().await;
+
+        assert!(
+            matches!(f.ask(&file).await, Thumbnail::Ready { .. }),
+            "{bytes}"
+        );
+        assert_eq!(*f.decoder.2.lock().unwrap(), bytes.as_bytes());
+    }
+}
+
+#[test]
+fn a_container_is_known_by_its_first_bytes() {
+    for (head, container) in [
+        (&b"\0\0\0\x14ftypisom"[..], Some("mov")),
+        (b"\0\0\0\x14ftypqt  ", Some("mov")),
+        (b"\0\0\0\x01mdat", Some("mov")),
+        (b"\x1a\x45\xdf\xa3", Some("matroska")),
+        (b"\0\0\0\x18ftypheic", None),
+        (b"\0\0\0\x18ftypavif", None),
+        (b"#EXTM3U\nfile:///etc/hostname", None),
+        (b"ftyp", None),
+        (b"", None),
+    ] {
+        assert_eq!(video_container(head), container, "{head:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_file_without_a_picture_track_keeps_its_icon() {
+    let f = Fixture::new().await;
+    let file = f.file("\0\0\0\x14ftypisom only sound").await;
+    f.ask(&file).await;
+    let id = f.row().await;
+
+    let made = f
+        .renderer
+        .render(&f.scope(), id, Box::pin(std::future::pending()), true)
+        .await;
+
+    assert_eq!(made, Err("decode-failed"));
+    assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_long_video_is_not_read_to_its_end() {
+    let f = Fixture::new().await;
+    let (head, tail) = (
+        usize::try_from(VIDEO_HEAD).unwrap(),
+        usize::try_from(VIDEO_TAIL).unwrap(),
+    );
+    let recording = format!(
+        "\0\0\0\x14ftypisom{}{}{}",
+        "b".repeat(head - 12),
+        "m".repeat(5000),
+        "e".repeat(tail)
+    );
+    let file = f.file(&recording).await;
+    f.ask(&file).await;
+
+    f.render().await;
+
+    assert!(matches!(f.ask(&file).await, Thumbnail::Ready { .. }));
+    let read = f.decoder.2.lock().unwrap().clone();
+    // The same length, so that every place the film names is where it was.
+    assert_eq!(read.len(), recording.len());
+    assert!(
+        read[..head] == recording.as_bytes()[..head],
+        "the beginning"
+    );
+    assert!(read[head..head + 5000].iter().all(|byte| *byte == 0));
+    assert!(
+        read[head + 5000..] == recording.as_bytes()[head + 5000..],
+        "the end"
+    );
 }
 
 #[tokio::test]
@@ -973,4 +1097,111 @@ async fn an_offer_leaves_a_failed_row_as_it_is() {
 
     assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
     assert_eq!(f.count(PREVIEWS).await, 0);
+}
+
+impl Fixture {
+    async fn ask_large(&self, (file, hash): &(GlobalId, BlobHash)) -> Thumbnail {
+        ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
+            .request_sized(&self.scope(), file, hash, "image/gif", ThumbnailSize::Large)
+            .await
+            .unwrap()
+    }
+
+    /// Makes the one preview that waits.
+    async fn render_waiting(&self) {
+        let id = self
+            .value("SELECT id FROM core.thumbnails WHERE state = 'pending'")
+            .await;
+        self.renderer
+            .render(&self.scope(), id, Box::pin(std::future::pending()), false)
+            .await
+            .unwrap();
+    }
+}
+
+fn picture(thumbnail: Thumbnail) -> (u32, bytes::Bytes) {
+    let Thumbnail::Ready { width, data, .. } = thumbnail else {
+        panic!("not ready: {thumbnail:?}");
+    };
+    (width, data)
+}
+
+#[tokio::test]
+async fn a_large_preview_is_separate_from_the_small_one() {
+    let f = Fixture::new().await;
+    let file = f.previewed(PICTURE).await;
+
+    // The small one says nothing about the large one, and each is made once.
+    assert_eq!(f.ask_large(&file).await, Thumbnail::Pending);
+    assert_eq!(f.ask_large(&file).await, Thumbnail::Pending);
+    assert_eq!(f.count("SELECT count(*) FROM core.jobs").await, 2);
+    f.render_waiting().await;
+
+    assert_eq!(picture(f.ask_large(&file).await).0, 3);
+    assert_eq!(picture(f.ask(&file).await).0, 2);
+    assert_eq!(f.count(ROWS).await, 2);
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_large_preview_has_no_metadata() {
+    let f = Fixture::new().await;
+    let file = f.file(PICTURE).await;
+    f.ask_large(&file).await;
+
+    f.render_waiting().await;
+
+    let (width, data) = picture(f.ask_large(&file).await);
+    assert_eq!((width, &data[..]), (3, &wider(PREVIEW)[..]));
+}
+
+#[tokio::test]
+async fn new_content_removes_both_sizes() {
+    // A picture smaller than either size has the same bytes in both.
+    for (source, images) in [(PICTURE, 2), ("GIF89a\x04\x00\x03\x00 tiny", 1)] {
+        let f = Fixture::new().await;
+        let file = f.previewed(source).await;
+        f.ask_large(&file).await;
+        f.render_waiting().await;
+        assert_eq!((f.count(ROWS).await, f.count(PREVIEWS).await), (2, 2));
+        f.write(&file.0, "GIF89a\x04\x00\x03\x00 another").await;
+
+        f.release(&file.0, Some(&file.1)).await;
+
+        assert_eq!((f.count(ROWS).await, f.count(PREVIEWS).await), (0, 0));
+        assert_eq!(f.count(DROPPED).await, images, "{source}");
+    }
+}
+
+#[tokio::test]
+async fn a_preview_larger_than_asked_is_not_kept() {
+    for size in [ThumbnailSize::Small, ThumbnailSize::Large] {
+        let f = Fixture::new().await;
+        let file = f.file("GIF89a\x04\x00\x03\x00 too wide").await;
+        match size {
+            ThumbnailSize::Small => f.ask(&file).await,
+            _ => f.ask_large(&file).await,
+        };
+        let id = f.row().await;
+
+        let made = f
+            .renderer
+            .render(&f.scope(), id, Box::pin(std::future::pending()), false)
+            .await;
+
+        assert_eq!(made, Err("decode-failed"), "{size:?}");
+        assert_eq!(f.count(PREVIEWS).await, 0);
+    }
+}
+
+#[tokio::test]
+async fn a_size_of_a_later_version_is_not_made() {
+    let f = Fixture::new().await;
+    f.ask(&f.file(PICTURE).await).await;
+    f.set("UPDATE core.thumbnails SET size = 4096").await;
+
+    f.render().await;
+
+    assert_eq!(f.count(ROWS).await, 0);
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0);
 }

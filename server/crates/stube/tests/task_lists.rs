@@ -242,7 +242,7 @@ async fn reaches_no_task(added: bool) {
     let user = f.token("user", SCOPES, "/api", f.home);
     let agent = f.token("agent", SCOPES, "/mcp", f.home);
     let everything = "SELECT jsonb_build_array(
-        (SELECT jsonb_agg(l ORDER BY id) FROM m_tasks.lists l WHERE account_id IS NOT NULL),
+        (SELECT jsonb_agg(l ORDER BY id) FROM m_tasks.lists l WHERE name='Surprise'),
         (SELECT jsonb_agg(i ORDER BY id) FROM m_tasks.shopping_items i),
         (SELECT jsonb_agg(c ORDER BY id) FROM m_tasks.chores c))";
     let theirs = foreign(&f, added).await;

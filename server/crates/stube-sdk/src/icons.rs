@@ -30,6 +30,7 @@ pub const NAMES: &[&str] = &[
     "household",
     "info",
     "key",
+    "language",
     "link",
     "list",
     "lock",

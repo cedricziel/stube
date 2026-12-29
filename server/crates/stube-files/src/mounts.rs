@@ -654,7 +654,7 @@ pub(crate) async fn revive(
     let Ok(root) = read_root(&spec.path).await else {
         return Ok(None);
     };
-    if stored.is_some_and(|stored| stored != root.identity) {
+    if stored.is_some_and(|stored| !crate::file_id::matches(stored, root.identity)) {
         return Ok(None);
     }
     let known: bool = sqlx::query_scalar(
@@ -1337,7 +1337,7 @@ async fn mount_item(spec: Option<&crate::config::MountConfig>, row: MountRow) ->
             Ok(root) => {
                 root_changed = root_dev
                     .zip(root_ino)
-                    .is_some_and(|stored| stored != root.identity);
+                    .is_some_and(|stored| !crate::file_id::matches(stored, root.identity));
                 // An unmounted disk leaves an empty directory with another identity:
                 // "empty" is what a person can act on.
                 if root.empty && entries > 0 {

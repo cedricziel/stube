@@ -6,7 +6,7 @@
   let {
     ctx,
     opened,
-    kind,
+    from,
     day,
     busy = $bindable(),
     done,
@@ -14,7 +14,8 @@
     ctx: ModuleContext;
     /** The event, or the day of it, to delete. */
     opened: Opened;
-    kind: Calendar["kind"];
+    /** The calendar that the event is in. */
+    from: Calendar | undefined;
     /** That day in words. */
     day: string;
     busy: boolean;
@@ -22,9 +23,11 @@
   } = $props();
   const one = $derived(opened.repeats && opened.recurrence !== null);
   const where = $derived(
-    kind !== "shared"
+    from?.seen_by === "you"
       ? "here and on your phone"
-      : "for everyone in the household and on their phones",
+      : from?.seen_by === "people"
+        ? "for everyone who sees this calendar and on their phones"
+        : "for everyone in the household and on their phones",
   );
 </script>
 

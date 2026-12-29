@@ -306,7 +306,7 @@ async fn someone_who_joins_later_gets_a_calendar_before_they_open_it() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn private_write_leaves_no_event_activity_or_search_document() {
+async fn private_write_leaves_only_a_search_document() {
     const TRACES: &str = "SELECT (SELECT count(*) FROM core.events)
         + (SELECT count(*) FROM core.activities) + (SELECT count(*) FROM core.notifications)
         + (SELECT count(*) FROM core.search_documents) + (SELECT count(*) FROM core.change_log)";
@@ -315,6 +315,7 @@ async fn private_write_leaves_no_event_activity_or_search_document() {
     let [_, private] = anna.calendars(&f);
     let before = count(&f, TRACES).await;
     let (id, tag) = anna.create(&f, &private, SECRET);
+    reaches(&f, TRACES, before + 1).await;
     let path = format!("/events/{id}");
     let changed = anna.rest(&f, "PATCH", &path, &tag, &json!({"title": "Clinic, moved"}));
     assert_eq!(changed.status, 200, "{}", changed.text);
@@ -469,7 +470,7 @@ async fn guest_keeps_their_private_calendar_only() {
     let listed = anna.rest(&f, "GET", "/calendars", "", &Value::Null);
     let only = json!({"items": [{"id": private, "kind": "private", "name": "Private",
                                  "colour": "teal", "events": 1, "can_change": true,
-                                 "seen_by": "you"}]});
+                                 "seen_by": "you", "hidden": false}]});
     assert_eq!(listed.body, only);
     assert_eq!(
         anna.tool(&f, "list_calendars", &json!({})).structured(),

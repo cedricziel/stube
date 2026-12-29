@@ -1,0 +1,109 @@
+import { join } from "node:path";
+import { chromium, type Browser, type Page } from "playwright";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type Api, type Backend, startBackend } from "./backend.ts";
+import { filesHostPage, openFilesHost, type Posted } from "./files-host.ts";
+import { noteStore } from "./note-store.ts";
+
+/**
+ * Notes with the real bundle in the page Hub loads it in, on a phone. Set `GUIDE_SHOTS` to the
+ * `docs/images` folder to save the picture of the guide too.
+ */
+const shots = process.env["GUIDE_SHOTS"];
+const TEXT = `Sow after the last frost.
+
+- [x] Order beans
+- [ ] Build the frame
+
+Ask **Sam** for the long ladder.
+`;
+const uuid = (n: number): string => `0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`;
+const BOOK = `stube:files:folder:${uuid(1)}`;
+const NOTE = `stube:files:file:${uuid(2)}`;
+const LIST = "/api/files/v1/notebooks";
+const api: Api = ({ path }) => {
+  const { pathname } = new URL(path, "http://stube.test");
+  if (pathname === LIST) return { body: { items: [{ id: BOOK, name: "Notes", own: true, shared: false, can_edit: true }] } };
+  if (pathname === `${LIST}/${uuid(1)}/notes`) {
+    const items = [{ id: NOTE, name: "Garden.md", parent: BOOK, kind: "file", modified_at: "2026-12-01T10:00:00Z" }];
+    return { headers: { etag: '"1"' }, body: { items, next_cursor: null } };
+  }
+  if (pathname === `/api/files/v1/files/${uuid(2)}/content`)
+    return { type: "text/markdown", headers: { etag: '"v1"' }, body: TEXT };
+  if (pathname === "/api/v1/authz/check") return { body: { allowed: true } };
+  return pathname.startsWith("/api/") ? { body: { items: [], next_cursor: null, state: "s1" } } : undefined;
+};
+
+let browser: Browser;
+let backend: Backend;
+let page: Page;
+let posted: Posted[];
+let errors: string[];
+
+beforeAll(async () => {
+  backend = await startBackend({ hostPage: filesHostPage({ app: "notes" }), api });
+  browser = await chromium.launch();
+  ({ page, posted, errors } = await openFilesHost(browser, backend, { width: 390, height: 760, hasTouch: true }));
+});
+afterAll(async () => {
+  await browser?.close();
+  await backend?.close();
+});
+
+/** Where the app is: the steps the page asked for, which Back takes away one by one. */
+const steps = (): string[] => {
+  const all = ["/"];
+  for (const { method, args } of posted) {
+    if (method !== "navigate") continue;
+    if (args["replace"] === true) all.pop();
+    all.push(args["path"] as string);
+  }
+  return all;
+};
+const go = (path: string) => page.evaluate((to) => (window as any).__stubeBridgePush("route", { path: to }), path);
+
+describe("Notes in Hub", () => {
+  it("back_goes_from_the_note_to_the_list", async () => {
+    const row = page.getByRole("treeitem", { name: "Garden" });
+    await row.tap();
+    await page.getByText(/last frost/).waitFor();
+    expect(await row.isVisible()).toBe(false);
+    if (shots) await page.screenshot({ path: join(shots, "notes/hub.png") });
+
+    const [before, at] = steps().slice(-2);
+    expect(at).toContain(uuid(2));
+    await go(before!);
+    await row.waitFor();
+    expect(await page.getByText(/last frost/).isVisible()).toBe(false);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    expect(errors).toEqual([]);
+  });
+
+  it("a_tick_is_saved_in_the_note", async () => {
+    const stored = await noteStore(page, uuid(2), TEXT);
+    await page.getByRole("treeitem", { name: "Garden" }).tap();
+    const frame = page.getByRole("checkbox", { name: "Build the frame" });
+    await frame.tap();
+    expect(await frame.isChecked()).toBe(true);
+    if (shots) await page.screenshot({ path: join(shots, "notes/ticked.png") });
+    // Leaving does not lose it.
+    await go(steps().findLast((path) => !path.includes(uuid(2)))!);
+    await page.getByRole("treeitem", { name: "Garden" }).waitFor();
+    await expect.poll(() => stored.text).toBe(TEXT.replace("[ ] Build", "[x] Build"));
+    expect(stored.saves).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
+  it("the_keyboard_leaves_the_text_in_view", async () => {
+    await page.getByRole("treeitem", { name: "Garden" }).tap();
+    await page.getByRole("button", { name: "Edit" }).tap();
+    // A keyboard on a phone takes the lower part of the page away.
+    await page.setViewportSize({ width: 390, height: 420 });
+    const text = page.getByRole("textbox", { name: "Text of Garden" });
+    await text.waitFor();
+    const box = (await text.boundingBox())!;
+    expect(box.height).toBeGreaterThan(120);
+    expect(box.y + box.height).toBeLessThanOrEqual(420);
+    expect(await page.getByRole("button", { name: "Done" }).isVisible()).toBe(true);
+  });
+});

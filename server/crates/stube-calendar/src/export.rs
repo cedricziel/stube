@@ -1,6 +1,7 @@
-//! Every event as the `.ics` file that was saved: the shared ones for a household, and for a
-//! person those in their private calendar and in the ones that they added.
-use crate::{ADDED, COLLECTIONS, Calendar, database_error};
+//! Every event as the `.ics` file that was saved. A household gets those of its shared
+//! calendar and of the added ones that everyone sees, and a person those in their private
+//! calendar and in the ones that they added.
+use crate::{ADDED, COLLECTIONS, Calendar, added::Row, database_error};
 use futures_util::TryStreamExt as _;
 use serde_json::json;
 use stube_sdk::{
@@ -36,31 +37,52 @@ async fn write_events(
     Ok(())
 }
 
-/// The calendars that this person added, each with its name and colour. A guest cannot open
-/// them and gets those that nobody else sees. Each is asked for when it is read, because an
-/// export can wait.
+/// A calendar that somebody added, with its name and colour.
 async fn write_added(
+    tx: &mut HouseholdTx,
+    row: &Row,
+    out: &mut dyn ExportSink,
+) -> Result<(), Problem> {
+    let folder = format!("calendar/added/{}", row.id);
+    let colour: String =
+        sqlx::query_scalar("SELECT colour FROM calendars WHERE household_id=$1 AND id=$2")
+            .bind(tx.household().uuid())
+            .bind(row.id)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(database_error)?;
+    let about = json!({"name": row.name, "colour": colour}).to_string();
+    let path = format!("{folder}/calendar.json");
+    out.file(&path).await?.write_all(about.as_bytes())?;
+    write_events(tx, &folder, Some(row.id), out).await
+}
+
+/// The calendars that this person added. A guest cannot open them and gets those that nobody
+/// else sees. Each is asked for when it is read, because an export can wait.
+async fn write_own(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     account: AccountId,
     out: &mut dyn ExportSink,
 ) -> Result<(), Problem> {
     for row in ADDED.owned_by(ctx, tx, account).await? {
-        if !ADDED.may_export(ctx, tx, account, row.id).await? {
-            continue;
+        if ADDED.may_export(ctx, tx, account, row.id).await? {
+            write_added(tx, &row, out).await?;
         }
-        let folder = format!("calendar/added/{}", row.id);
-        let colour: String =
-            sqlx::query_scalar("SELECT colour FROM calendars WHERE household_id=$1 AND id=$2")
-                .bind(tx.household().uuid())
-                .bind(row.id)
-                .fetch_one(tx.conn())
-                .await
-                .map_err(database_error)?;
-        let about = json!({"name": row.name, "colour": colour}).to_string();
-        let path = format!("{folder}/calendar.json");
-        out.file(&path).await?.write_all(about.as_bytes())?;
-        write_events(tx, &folder, Some(row.id), out).await?;
+    }
+    Ok(())
+}
+
+/// The added calendars that everyone in the household sees, each asked for when it is read.
+async fn write_shared(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    out: &mut dyn ExportSink,
+) -> Result<(), Problem> {
+    for row in ADDED.all(tx).await? {
+        if ADDED.seen_by_household(ctx, tx, row.id).await? {
+            write_added(tx, &row, out).await?;
+        }
     }
     Ok(())
 }
@@ -82,6 +104,7 @@ impl Exporter for Calendar {
             match target {
                 ExportTarget::Household => {
                     write_events(&mut tx, "calendar", None, out).await?;
+                    write_shared(ctx, &mut tx, out).await?;
                     let mut note = out.file("calendar/private.txt").await?;
                     note.write_all(NOTE.as_bytes())?;
                 }
@@ -90,7 +113,7 @@ impl Exporter for Calendar {
                     if own.is_some() {
                         write_events(&mut tx, "calendar/private", own, out).await?;
                     }
-                    write_added(ctx, &mut tx, account, out).await?;
+                    write_own(ctx, &mut tx, account, out).await?;
                 }
                 _ => return Ok(()),
             }

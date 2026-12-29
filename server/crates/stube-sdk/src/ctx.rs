@@ -33,6 +33,7 @@ use crate::sealer::Sealer;
 #[cfg(any(test, feature = "core-mint"))]
 use crate::search::ModuleSearch;
 use crate::search::Search;
+use crate::server_folders::ServerFolders;
 use crate::settings::{EffectiveSettings, InstanceSettings, Settings};
 use crate::thumbnails::Thumbnails;
 
@@ -239,6 +240,8 @@ struct Inner {
     settings: Option<Arc<dyn Settings>>,
     /// Set by the host for modules that keep instance settings.
     instance_settings: Option<Arc<dyn InstanceSettings>>,
+    /// Set by the host for modules that offer folders of the server's disks.
+    server_folders: Option<Arc<dyn ServerFolders>>,
     /// Set by the host for modules that declare `blobs`.
     content: Option<Arc<dyn Content>>,
     /// Kept only when the module declares `db`; see [`ModuleCtxBuilder::changes`].
@@ -332,6 +335,19 @@ impl ModuleCtx {
         } else {
             tracing::error!("the host provided no instance-settings service");
             Err(Problem::core(CoreProblem::Internal))
+        }
+    }
+
+    /// Whether the opened `folder` overlaps a folder the server keeps its own data in; see
+    /// [`ServerFolders::overlap`]. `true` when it cannot be told, also when the host
+    /// provided no such service.
+    #[must_use]
+    pub fn overlaps_server_folders(&self, folder: &std::fs::File) -> bool {
+        if let Some(folders) = &self.0.server_folders {
+            folders.overlap(folder)
+        } else {
+            tracing::error!("the host provided no server-folders service");
+            true
         }
     }
 
@@ -654,6 +670,7 @@ impl ModuleCtxBuilder {
                 cursors: None,
                 settings: None,
                 instance_settings: None,
+                server_folders: None,
                 content: None,
                 changes: None,
             },
@@ -708,6 +725,14 @@ impl ModuleCtxBuilder {
     #[must_use]
     pub fn instance_settings(mut self, settings: Arc<dyn InstanceSettings>) -> Self {
         self.inner.instance_settings = Some(settings);
+        self
+    }
+
+    /// Registers the check for the server's own folders; the host gives every module one.
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn server_folders(mut self, folders: Arc<dyn ServerFolders>) -> Self {
+        self.inner.server_folders = Some(folders);
         self
     }
 
@@ -972,6 +997,30 @@ mod tests {
         .unwrap();
 
         assert!(ContextOnlyModule.worker_context_ready(context).is_ok());
+    }
+
+    #[test]
+    fn a_folder_overlaps_while_nobody_can_tell() {
+        struct Nothing;
+        impl ServerFolders for Nothing {
+            fn overlap(&self, _: &std::fs::File) -> bool {
+                false
+            }
+        }
+        let builder = || {
+            ModuleCtxBuilder::new(
+                &ContextOnlyModule.manifest(),
+                serde_json::Value::Null,
+                metrics("notes"),
+            )
+            .sealer(test_sealer())
+            .household_modules(test_household_modules())
+            .cursors(test_cursors())
+        };
+        let folder = std::fs::File::open(".").unwrap();
+        assert!(builder().build().unwrap().overlaps_server_folders(&folder));
+        let told = builder().server_folders(Arc::new(Nothing)).build().unwrap();
+        assert!(!told.overlaps_server_folders(&folder));
     }
 
     #[test]

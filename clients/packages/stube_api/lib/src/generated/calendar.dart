@@ -62,6 +62,7 @@ class CalendarApi {
     required String to,
     required String timeZone,
     String? calendar,
+    bool? shown,
     String? cursor,
     int? limit,
   }) => _client.get<CalendarOccurrences>(
@@ -71,6 +72,7 @@ class CalendarApi {
       'to': to.toString(),
       'time_zone': timeZone.toString(),
       'calendar': calendar?.toString(),
+      'shown': shown?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
     },
@@ -84,6 +86,7 @@ class CalendarApi {
     required String to,
     required String timeZone,
     String? calendar,
+    bool? shown,
     String? cursor,
     int? limit,
   }) => _client.pages(
@@ -93,6 +96,7 @@ class CalendarApi {
       'to': to.toString(),
       'time_zone': timeZone.toString(),
       'calendar': calendar?.toString(),
+      'shown': shown?.toString(),
       'cursor': cursor?.toString(),
       'limit': limit?.toString(),
     },
@@ -136,6 +140,23 @@ class CalendarApi {
   Future<CalendarInfo> restoreCalendar({required String id}) =>
       _client.post<CalendarInfo>(
         '/api/calendar/v1/calendars/${id}/restore',
+        decode: (json) => CalendarInfo.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// setCalendarDisplay
+  Future<CalendarInfo> setCalendarDisplay({
+    required String id,
+    required CalendarDisplay body,
+  }) => _client.patch<CalendarInfo>(
+    '/api/calendar/v1/calendars/${id}/display',
+    body: body.toJson(),
+    decode: (json) => CalendarInfo.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// takeOverCalendar
+  Future<CalendarInfo> takeOverCalendar({required String id}) =>
+      _client.post<CalendarInfo>(
+        '/api/calendar/v1/calendars/${id}/take-over',
         decode: (json) => CalendarInfo.fromJson(json as Map<String, dynamic>),
       );
 

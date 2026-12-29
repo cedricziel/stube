@@ -9,6 +9,7 @@ import type { Session } from "../boot/types.ts";
 import { type Account, createAccount } from "./account.ts";
 import { createApi } from "./api.ts";
 import { createModuleContext, type ModuleServices } from "./context.ts";
+import { localeFor } from "./locale.ts";
 import { createObjects } from "./objects.ts";
 import {
   createReauth,
@@ -26,7 +27,7 @@ import {
   withAppearance,
 } from "../desktop/appearance.ts";
 import { openDeepLink } from "../desktop/deeplink.ts";
-import { SYSTEM_MODULES } from "../system.ts";
+import { systemModules } from "../system.ts";
 import {
   type DesktopState,
   type WindowLayoutStorage,
@@ -55,6 +56,7 @@ export interface ShellEnv {
   readonly newId: () => string;
   readonly newKey: () => string;
   readonly area: { readonly width: number; readonly height: number };
+  /** The device's. */
   readonly locale: string;
   readonly timeZone: string;
   /** Watched for `visibilitychange`, to save the desktop when the page is hidden. */
@@ -67,6 +69,8 @@ export interface ShellAppearance extends AppearanceAccess {
 }
 
 export interface Shell {
+  /** The person's language and formats, as windows get them. */
+  readonly locale: string;
   readonly api: ModuleContext["api"];
   readonly objects: ModuleContext["objects"];
   readonly windows: Windows;
@@ -112,9 +116,11 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   });
   const modules = () => booted.manifest.modules;
   /** What windows can show: modules and system apps. */
-  const openable = () => [...booted.manifest.modules, ...SYSTEM_MODULES];
+  const openable = () => [...booted.manifest.modules, ...systemModules()];
 
   let session = booted.session;
+  // Fixed until the page loads again, so that all windows agree.
+  const locale = localeFor(session.language, env.locale);
   let persistence: Persistence | null = null;
   let desktop: DesktopState | null = null;
   /** A deep link being opened, so a sign-in redirect on the way returns to it. */
@@ -200,7 +206,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     toasts,
     progress,
     theme: env.theme.state,
-    locale: env.locale,
+    locale,
     timeZone: env.timeZone,
   });
 
@@ -232,6 +238,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   });
 
   return {
+    locale,
     api,
     objects,
     windows,

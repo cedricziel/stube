@@ -50,6 +50,19 @@ Files notices most changes by itself. To look at once, select **Scan again**.
 
 Select **Detach…** and confirm. The folder disappears from Files for everyone, and shares and links to its files stop working. The files on the disk stay as they are, and you can attach the folder again.
 
+## Offer a folder to a household
+
+Only the server admin can do this. The folder must be named in the server's settings file first.
+
+1. Open **Admin**, then **Storage**.
+2. Under **Folders on the server's disks**, select **Show folders** and confirm that it is you.
+3. Next to the folder, select **Choose households**.
+4. Tick the households, or **Every household**, and select **Save**.
+
+![Choosing the households that may use a folder](images/admin/mount-households.png)
+
+The owners and admins of those households now find the folder under **Mounts**. A household you take away can no longer use the folder after a few minutes. The files on the disk stay.
+
 <!-- contributors -->
 ## Update the pictures
 
@@ -57,5 +70,6 @@ From the repository root, after `make web`:
 
 ```sh
 GUIDE_SHOTS="$PWD/docs/images" pnpm exec vitest run --project module-host-page-e2e guide-pictures -t files-mounts
+VITE_GUIDE_SHOTS="$PWD/docs/images/admin" pnpm exec vitest run --project system-browser guide-pictures -t files-mounts
 ```
 <!-- /contributors -->

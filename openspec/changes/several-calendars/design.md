@@ -134,13 +134,19 @@ colour. No row means shown, in the calendar's colour. So a calendar that is newl
 appears at once. It is on the server, so the choice is the same on every device. Nobody
 else can read it, and it changes no access.
 
+A choice ends with the access, so a calendar that somebody gets again appears as new. A
+deletion does that at once. After the end of a share, or when a member leaves or becomes a
+guest, it follows the event, and a daily job finds the shares that expired. What a person
+chose for their own calendars waits with those.
+
 Hiding is for the screens. The phone app has its own switches, so it still gets hidden
 calendars. The answers of an assistant contain them too, unless it asks with `shown`.
 The screens ask `GET /occurrences?shown=true`, so events that nobody looks at do not use
 up the work that one answer may cost.
 
 What a person has just saved or moved is never hidden from them: that one calendar is
-shown again. Today all are.
+shown again. A link or a search result shows its calendar on that page only, and the kept
+choice stays. A choice that cannot be saved is put back, and the page says so.
 
 The last view is kept in the browser, because a phone and a wide window need different
 ones. The key names household and account. It holds one word and no content. When it is
@@ -189,12 +195,17 @@ roles. For a calendar the server adds what the screen says, in this order:
    later see them. When the number cannot be read, it says "all its events". A smaller
    role or the end of a share needs none of this, and its question stays as for Files.
 2. Who gains it. For the household that is the fixed sentence "everyone in the household
-   except guests". For a person it is the ID, which the server has checked, then the name
-   that belongs to it, in quotes and with the words "a name that this person chose".
+   except guests". For a person it is the ID, then "a person who chose the name" and the
+   name of the member with that ID, in quotes. Without such a member only the ID stands
+   there, and the call is refused after a yes.
 
 Everything that a person wrote stands after the fixed text, so an app that cuts a question
 still shows the consequences. The name is cleaned and cut as other names in questions are.
 The title of the calendar is not in the question.
+
+Calendar writes the consequences, because only it can count. The core asks the module of
+the object, through the hook that names what a call changes, and only when the app has that
+module's write scope. A module that does not answer leaves the question as it is.
 
 A display name can read like an instruction. It is therefore shown as somebody's words and
 never as part of the question.
@@ -223,7 +234,8 @@ for the household lock, so no two of these wait for each other.
 | Owner leaves or returns | household lock (trigger of the core on memberships) | – |
 | Daily job, and the events about members | household lock, calendar row | who belongs to the household, and who sees the calendar |
 | Import, not the preview | household lock, then the lock for new events of the calendar | who sees the calendar, before it takes events marked private |
-| Take over | household lock, calendar row | that it has no owner, and the caller's role |
+| Take over | the caller's lock for adding, household lock, calendar row | that it has no owner, who can change it, the caller's role at that moment, and the limit of 20 |
+| Add | the caller's lock for adding, household lock | the limit of 20 |
 
 REST looks up the object and checks `share` before it has the lock. So a share can be written
 just after a deletion. It grants nothing while the calendar is deleted, and restoring takes
@@ -271,7 +283,11 @@ others can view is left out as a whole, see decision 10.
 
 A calendar without an owner can be taken over: "Take over this calendar" makes the
 caller its owner. Anyone who can change it can do that. When nobody can change it,
-anyone who can see it can. It changes no audience. The tool asks each time. Without this
+anyone who can see it can. It changes no audience: only a share that names the new owner
+ends, because an owner in the list of people could be shut out by themselves. It counts
+for the limit of 20 of the new owner. The list says `can_take_over` for who can do it now,
+because someone who only sees a calendar cannot know whether anybody can change it. The
+tool asks each time. Without this
 such a calendar could never be renamed, shared or deleted. Household owners get no right
 of their own here, because it would show them the names of calendars they cannot see.
 
@@ -307,7 +323,8 @@ The guide says: "Household owners and admins can see in the record of permission
 you added a calendar, when, and with whom you share it. They cannot see its name or what
 is in it."
 
-Names are not in logs, the audit, CloudEvents, activity or search. The core's share
+Names are not in logs, the audit, CloudEvents, activity or what search keeps. The result of a
+search reads the name when it is shown, for a person who sees the calendar. The core's share
 events carry IDs and roles only. Calendar still emits none and writes no activity.
 
 ### 9. On the phone
@@ -384,8 +401,14 @@ person's name. Its menu has what this person may do: colour, rename, share, save
 file, delete. At the right are the title, Today, previous and next, and the choice
 between Day, Work week, Week and Month.
 
+The width that counts is that of the window, and what is inside the right column goes by the
+width of that column. So the month has the list of the day beside it only where both fit.
+A guest with one calendar has nothing to choose: there is no column, and **New event** is
+beside the title.
+
 Below 860 pixels the list is a `Dialog` behind a **Calendars** button that says how many
-are hidden. Below 560 pixels the first view is Day, else Week. Week at that width scrolls
+are hidden. Back closes it before it leaves Calendar. An action that asks or says something
+closes it first, so that there is one dialog at a time. Below 560 pixels the first view is Day, else Week. Week at that width scrolls
 no page sideways: it shows the days as columns without titles on the blocks, and choosing
 a day opens it. Month stays as it is.
 
@@ -416,10 +439,18 @@ Day, Work week and Week are one component with one or more columns.
   first event of the days when that is earlier. A line marks the present time.
 
 **An empty hour.** A click or a tap on an empty place in the grid opens the form with that
-day and the full hour that was hit, one hour long, in Private. 23:00 ends at midnight. In the night when an hour is missing, that hour opens the next one,
-because the time does not exist. There is no dragging and no keyboard stop for each hour.
-With the keyboard **New event** starts on the chosen day, as it does today. The empty places
-have no role and no name, so a screen reader does not meet 24 silent targets for each day.
+day and the full hour that was hit, one hour long, in Private. 23:00 ends at midnight. In the
+night when an hour is missing, that hour opens the next one, because the time does not exist.
+The hour before it then ends an hour later by the clock, which is one hour long. A click that
+only closes a menu opens nothing, and neither does one while the events are not loaded.
+There is no dragging and no keyboard stop for each hour. With the keyboard **New event**
+starts on the chosen day, as it does today. The empty places have no role and no name, so a
+screen reader does not meet 24 silent targets for each day.
+
+**After a save.** The hours open where they always do. An event that was saved, or moved in
+its form, is then brought into view as one that a link leads to, without animation, or else
+the "+n" that counts it. The focus stays where it goes today. A move in a menu leaves the hours
+where they are, and a restored calendar has no one event to show.
 
 **Keyboard and screen reader.** The column heads are one tab stop. Left and Right move by
 a day and Page Up and Page Down by the length of the view, as arrow keys do in the month.
@@ -469,14 +500,17 @@ CREATE TABLE calendar_display (
 
 For an added calendar, `account_id` null means without an owner. `calendar_display` has
 forced row-level security. Its rows go with the person's private calendar: when the account
-is deleted, or 30 days after the membership ended. No existing row is rewritten: `calendar_id IS NULL`
+is deleted, or 30 days after the membership ended. A row for a calendar of somebody else, or
+for Household, goes when that person cannot see it any more. No existing row is rewritten: `calendar_id IS NULL`
 stays Household.
 
 **Rollback.** Restore the pre-upgrade backup and start the previous binary, as in
 `member-calendars`. The previous binary refuses the newer schema. It would not find added
 calendars, so export what was added since the backup first.
 
-**Events.** Emits none. Consumes the membership and account events it already does.
+**Events.** Emits none. Consumes the membership and account events it already does, and
+`share.updated`, `share.deleted` and `share.left` to forget what a person chose for a
+calendar that they lost.
 
 **On disk.** Exports hold RFC 5545 files and one `calendar.json` for each added calendar.
 
@@ -490,8 +524,8 @@ each calendar, as today.
 | `urn:stube:problem:validation` | 400 | Bad name or colour, or a default calendar where an added one is needed |
 | `urn:stube:problem:forbidden` | 403 | Missing scope, a guest who adds a calendar, a change where the caller can only see, or by someone who is not the owner |
 | `urn:stube:problem:not-found` | 404 | Unknown, foreign or deleted calendar, or one whose sharing ended |
-| `urn:stube:problem:conflict` | 409 | Take-over of a calendar that has an owner |
-| `urn:stube:problem:insufficient-storage` | 507 | 20 added calendars, or 20,000 events |
+| `urn:stube:problem:conflict` | 409 | Take-over of a calendar that has an owner, also one who left less than 30 days ago |
+| `urn:stube:problem:insufficient-storage` | 507 | 20 added calendars, also when taking one over, or 20,000 events |
 
 A default calendar that the caller can see answers 400 to renaming, deletion, take-over
 and sharing. The core already refuses a share role that a type does not declare.
@@ -514,6 +548,8 @@ and sharing. The core already refuses a share role that a type does not declare.
 
 Found while building this change:
 
+- Decision 7: `can_take_over` in the list, and what taking over does with the share and the
+  limit of the new owner.
 - Data: only an added calendar can have `deleted_at`, and the table says so.
 - Decision 5: the resolver for `calendar/added` is in group 1, because a question of the
   core and the save in Hub need it. `seen_by` and whether the caller can change a calendar
@@ -529,6 +565,14 @@ Found while building this change:
   became orange.
 - Decision 4 and Data: a choice hangs on the person's private calendar and not on the
   account, so it goes with it and the daily job has nothing to do.
+- Decision 4, group 5: a choice also ends with the access. Without that, a calendar that is
+  shared a second time could stay hidden from someone who does not remember why. The event
+  comes a moment after the end of the share. Who gets the calendar back within that moment
+  keeps the choice.
+- Decision 4, group 5: `shown` counts for a calendar that the request names too, so the
+  answer for a hidden one is empty.
+- Tasks: the list at the top keeps what is hidden already in group 5, before the column of
+  group 6 is there.
 - Decision 12: the button for what is not drawn takes the last lane. Beside three full lanes
   of a week it had no width.
 - Tasks: groups 7 and 12, the views, come before groups 5 and 6. They need nothing of them,
@@ -556,6 +600,9 @@ Found while building this change:
 - Decision 5: the order of the locks, the guest in the panel, and that nobody leaves a
   calendar of the whole household. Restoring takes shares away too, because the core checks
   a share before it has the lock.
+- Decision 6: a deletion and a restore remove the shares of every member, guest and the
+  household by name, because the core does not list a share that gives a guest nothing. The
+  audit then shows the ends of real shares and nothing about a calendar without any.
 - Decision 10: the export asks for each calendar when it reads it.
 - Decision 5: `can_change` follows the scopes of the token too, so nobody is offered what
   the server refuses. A token that may not read finds only the calendars that its person can
@@ -566,16 +613,63 @@ Found while building this change:
 - Tasks: groups 8 to 11 are built in another order, see there. The type gets its share roles
   last, so that no state of `main` has sharing without what makes it safe.
 
+- Decision 5: the end of a share with the household says only that it ended. What is left
+  differs between its members.
+- Decision 5: the tools take the household only with the audience `members`, as REST does. The
+  server refuses a subject that the object cannot have before it asks anyone. The schema of
+  the tool cannot say so without a condition that some apps do not accept.
+
+- Decision 5: an event that a person can only see opens as text, not as a form with disabled
+  fields, which a keyboard and a screen reader would skip. It names the owner to ask.
+- Decision 5: when a change is refused and the list of calendars says that only this calendar
+  is out of reach, the page stays, keeps what was typed and names the calendar. Any other
+  refusal clears the page, as before.
+- Decision 5: the menu of a calendar that the whole household has offers **Hide (you cannot
+  leave a household calendar)**. Who has a share by name gets **Leave calendar** instead,
+  which ends that share with the core's route. The question says when they still see the
+  calendar through the household.
+
 Group 8 amends the sharing spec of the unarchived change `authorization` where it says
 that the sharing tools serve Files only, in the pull request that changes them.
+
+- Decision 11: **Change colour for you** is in the menu of Private, Household and every
+  calendar of someone else. The owner of an added one changes its colour for everyone. There
+  is no way back to "the calendar's own colour" on the page, only in the API: a person picks
+  that colour instead.
+- Decision 11: **Save as a file** for Private and Household moved from **More actions** into
+  their own menus. A guest, who has no list, still finds it in **More actions**.
+- Tasks: groups 6 and 13 are built together.
+
+## Measured
+
+2026-12-29, a release build and its database on one machine with 6 cores, synthetic events, one
+person with 12 added calendars and 20,000 events in all:
+
+| What | Time |
+| --- | --- |
+| One answer for a week, 5 % of the events repeat weekly without an end | 27 to 33 ms |
+| The whole week as the page loads it, 672 events in 4 answers | 0.12 s |
+| One answer for a week when all 20,000 repeat weekly without an end | 0.37 to 0.39 s, complete |
+| The list of the 14 calendars | 14 to 20 ms |
+| An import of 20,000 events, 5 MB | 0.35 to 0.45 s |
+| A new share by another person during that import | 0.02 to 0.31 s, at most until the import ends |
+| The week or the list during that import | 20 to 50 ms |
+
+- **Access:** the list reads the access 6 times for each added calendar after a change of
+  access, and 4 times otherwise. 22 calendars take 16 to 22 ms.
+- **Search after an import:** a job tells search about 1,000 to 1,400 events a second, so about
+  20 seconds for 20,000. Until it is done, saving one event takes 0.1 to 0.5 s instead of
+  about 10 ms. With five such imports in a row most saves took 0.3 to 1.8 s.
+- **Many answers:** each answer reads the week again. All 20,000 days of the last case would
+  be 100 answers of 0.4 s. No real week has that many events.
 
 ## Risks / Trade-offs
 
 - **A person shares the wrong calendar.** Only the owner can, one share at a time, after
   a question with the number of events. Private cannot be shared at all.
 - **Many calendars in one range.** A person can see up to 20 for each member of the
-  household. The limits of one answer hold, and hidden ones are not read. Group 15
-  measures a week over 12 calendars with 20,000 events in all.
+  household. The limits of one answer hold, and hidden ones are not read. See
+  "Measured" for 12 calendars with 20,000 events in all.
 - **Phones find a new calendar late**, some only when the account is added again. The
   guide already says so.
 - **A phone may nag when a change of name is refused.** Group 15 tries it. If one does,

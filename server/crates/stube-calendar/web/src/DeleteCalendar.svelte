@@ -13,6 +13,8 @@
     done: (result: Outcome, denied?: ProblemError) => Promise<void>;
   } = $props();
   let busy = $state(false);
+  /** Who else has it now. A share does not come back with the calendar. */
+  const shared = $derived(calendar.seen_by !== "you");
   const what = $derived(
     calendar.events
       ? `This deletes the calendar with its ${count(calendar, ctx.session.locale)}.`
@@ -23,7 +25,10 @@
 <Confirm
   {ctx}
   title={`Delete “${calendar.name}”?`}
-  description={`${what} You can restore it for 30 days under More actions, Deleted calendars.`}
+  description={what +
+    (shared ? " The others no longer see it." : "") +
+    " You can restore it for 30 days under More actions, Deleted calendars." +
+    (shared ? " Then only you see it." : "")}
   action="Delete calendar"
   danger
   path={`/api/calendar/v1/calendars/${calendar.id.slice(-36)}`}

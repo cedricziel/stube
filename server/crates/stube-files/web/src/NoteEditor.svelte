@@ -7,7 +7,7 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from "svelte";
   import type { Note, Snapshot } from "./device-draft.ts";
-  import type { MayLeave } from "./leave.ts";
+  import { inTime, type MayLeave } from "./leave.ts";
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { toProblem, type FileNode } from "./api.ts";
   import {
@@ -243,21 +243,7 @@
     ctx.window.onBeforeClose(() => {
       const may = mayLeave();
       if (may === true) return true;
-      // Hub goes on by itself after five seconds without an answer.
-      let late = false;
-      const wait = new Promise<boolean>((resolve) =>
-        setTimeout(() => {
-          late = true;
-          resolve(false);
-        }, 4000),
-      );
-      return Promise.race([
-        may.then((yes) => {
-          if (yes && late) ctx.window.close();
-          return yes;
-        }),
-        wait,
-      ]);
+      return inTime(ctx, may);
     }),
   );
 

@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button, Dialog } from "@stube/ui";
-  import { request, type Outcome } from "./api.ts";
+  import { idIn, request, type Outcome } from "./api.ts";
 
   let {
     ctx,
@@ -16,6 +16,7 @@
     body,
     unknown,
     conflict,
+    full,
     busy = $bindable(),
     done,
   }: {
@@ -34,10 +35,15 @@
     unknown: string;
     /** What a 409 means. */
     conflict?: string;
+    /** What a 507 means. */
+    full?: string;
     /** The request was sent and is not answered yet. */
     busy: boolean;
-    /** `denied` carries the problem of an event or a calendar that is not there any more. */
-    done: (result: Outcome, denied?: ProblemError) => Promise<void>;
+    /**
+     * `denied` carries the problem of an event or a calendar that is not there any more, and
+     * `id` what a moved event is called now.
+     */
+    done: (result: Outcome, denied?: ProblemError, id?: string) => Promise<void>;
   } = $props();
   let failed = $state<string>();
   // One key for every attempt, so that a retry after a lost answer does it once.
@@ -55,14 +61,15 @@
     busy = true;
     failed = undefined;
     try {
-      await request(ctx, path, init);
-      void done("done");
+      const answer = await request(ctx, path, init);
+      void done("done", undefined, await idIn(answer));
     } catch (error) {
       const problem = error instanceof ProblemError ? error : undefined;
       const status = problem?.status ?? 0;
       if (status === 412) void done("changed");
       else if ([401, 403, 404].includes(status)) void done("denied", problem);
       else if (status === 409 && conflict) failed = conflict;
+      else if (status === 507 && full) failed = full;
       else
         failed =
           (status === 400 ? problem?.errors[0]?.detail : undefined) ?? unknown;

@@ -7,7 +7,7 @@ use axum::{
 };
 use futures_util::TryStreamExt as _;
 use http::Method;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
 use stube_ical::{Budget, Occurrence, Window};
@@ -180,8 +180,31 @@ pub(crate) struct Selection {
     time_zone: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     calendar: Option<String>,
+    /// Without the calendars that the caller hides.
+    #[serde(
+        default,
+        deserialize_with = "flag",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    shown: bool,
     #[serde(flatten)]
     page: PageRequest,
+}
+
+/// True or false, which a query with flattened fields hands over as text.
+fn flag<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Flag(bool),
+        Text(String),
+    }
+    match Raw::deserialize(from)? {
+        Raw::Flag(flag) => Ok(flag),
+        Raw::Text(text) => text
+            .parse()
+            .map_err(|_| serde::de::Error::custom("shown is true or false")),
+    }
 }
 
 /// The place of a day between the others.
@@ -236,10 +259,14 @@ async fn occurrences(
     let window = Window::days(&query.from, &query.to, &query.time_zone).ok_or_else(|| {
         invalid(&"from and to are dates, at most 400 days apart, and time_zone is an IANA name")
     })?;
-    let places: Vec<_> = match &query.calendar {
+    let mut places: Vec<_> = match &query.calendar {
         Some(calendar) => vec![store.named(calendar)?],
         None => store.places().collect(),
     };
+    if query.shown {
+        let displays = store.displays().await?;
+        places.retain(|place| !displays.get(&place.id()).is_some_and(|d| d.hidden));
+    }
     let names: Vec<_> = places
         .iter()
         .map(|place| (place.column(), place.global()))
@@ -356,6 +383,11 @@ pub(super) fn route() -> RouteSpec {
             "The global ID of one calendar. All that the caller can read when left out",
         ),
         (
+            "shown",
+            Required::False,
+            "True to leave out the calendars that the caller hides",
+        ),
+        (
             "cursor",
             Required::False,
             "The next_cursor of the page before",
@@ -368,10 +400,13 @@ pub(super) fn route() -> RouteSpec {
     ] {
         let mut parameter = crate::api::parameter(name, ParameterIn::Query, required);
         parameter.description = Some(description.into());
-        if name == "limit" {
-            let number = ObjectBuilder::new().schema_type(Type::Integer).build();
-            parameter.schema = Some(Schema::Object(number).into());
-        }
+        let type_ = match name {
+            "limit" => Type::Integer,
+            "shown" => Type::Boolean,
+            _ => Type::String,
+        };
+        let schema = ObjectBuilder::new().schema_type(type_).build();
+        parameter.schema = Some(Schema::Object(schema).into());
         operation = operation.parameter(parameter);
     }
     RouteSpec::new(1, Method::GET, PATH, get(list), operation.build()).with_components(schemas)
@@ -388,6 +423,7 @@ pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "to":{"type":"string","description":"The day after the last one, at most 400 days later"},
         "time_zone":{"type":"string","description":"The person's IANA time zone, as in Europe/Berlin"},
         "calendar":{"type":"string","description":"The ID of one calendar from calendar_list_calendars. All when left out"},
+        "shown":{"type":"boolean","description":"True to leave out the calendars that the person hides on their screens. Their events are listed when left out"},
         "cursor":{"type":"string"},
         "limit":{"type":"integer","minimum":1,"maximum":200}},
         "required":["from","to","time_zone"],"additionalProperties":false}))

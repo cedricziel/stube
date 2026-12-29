@@ -1,5 +1,5 @@
 // Picking iCloud Shared Albums (mobile-apps 46.3, A37): a segment of their own, never ticked for
-// the person, offered under "All photos" too, and the count of ticked albums stays in sight.
+// the person, covered as a whole by "All photos" (A40), and the count of ticked albums stays in sight.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/library_source.dart';
@@ -16,7 +16,7 @@ const _line =
     'photos.';
 
 final class _Choice extends StatefulWidget {
-  const _Choice(this.albums, {this.picked, this.shared = const {}});
+  const _Choice(this.albums, {this.picked, this.shared = const {}, super.key});
 
   final BackupSetupAlbums albums;
   final Set<String>? picked;
@@ -81,21 +81,28 @@ void main() {
     matching: find.text(label),
   );
 
-  testWidgets('shared_albums_are_unticked_under_all_photos', (tester) async {
-    final state = await pump(tester, _Choice(albums()));
+  testWidgets('all_photos_says_it_takes_every_shared_album', (tester) async {
+    await pump(tester, _Choice(albums()));
 
-    expect(find.text('Shared albums'), findsOneWidget);
-    expect(find.text(_line), findsOneWidget);
-    expect(ticked(tester, 'trip'), isFalse);
+    expect(
+      find.textContaining('Your library and every shared album.'),
+      findsOneWidget,
+    );
+    expect(album('trip'), findsNothing);
     expect(album('camera'), findsNothing);
-    expect(find.byType(SegmentedButton<BackupAlbumSegment>), findsNothing);
-    expect(state.shared, isEmpty);
+
+    await pump(tester, _Choice(albums(hasShared: false), key: UniqueKey()));
+    expect(find.textContaining('shared album'), findsNothing);
   });
 
   testWidgets('an_album_says_what_could_not_be_read', (tester) async {
     await pump(
       tester,
-      _Choice(albums(unread: {'trip': 1}), shared: const {'trip'}),
+      _Choice(
+        albums(own: const [], unread: {'trip': 1}),
+        picked: const {},
+        shared: const {'trip'},
+      ),
     );
 
     expect(
@@ -105,16 +112,20 @@ void main() {
   });
 
   testWidgets('ticks_survive_switching_the_choice', (tester) async {
-    final state = await pump(tester, _Choice(albums()));
-    await tester.tap(album('trip'));
-    await tester.pumpAndSettle();
+    final state = await pump(
+      tester,
+      _Choice(albums(), picked: const {}, shared: const {'trip'}),
+    );
 
-    await tester.tap(find.text('Selected albums'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('All photos'));
     await tester.pumpAndSettle();
-
     expect(state.picked, isNull);
+    expect(album('trip'), findsNothing);
+    await tester.tap(find.text('Selected albums'));
+    await tester.pumpAndSettle();
+    await tester.tap(segment('Shared'));
+    await tester.pumpAndSettle();
+
     expect(state.shared, {'trip'});
     expect(ticked(tester, 'trip'), isTrue);
   });
@@ -188,7 +199,11 @@ void main() {
   ) async {
     final state = await pump(
       tester,
-      _Choice(albums(shared: const []), shared: const {'gone'}),
+      _Choice(
+        albums(own: const [], shared: const []),
+        picked: const {},
+        shared: const {'gone'},
+      ),
     );
     expect(find.text('A shared album no longer on this phone'), findsOneWidget);
 

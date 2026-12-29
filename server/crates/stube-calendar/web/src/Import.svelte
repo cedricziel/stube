@@ -2,11 +2,10 @@
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button, Checkbox, ProgressBar, RadioGroup } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
-  import { FORM, signedOut, type Calendar } from "./api.ts";
+  import { alsoFor, audience, FORM, signedOut, type Calendar } from "./api.ts";
   import Choose from "./Choose.svelte";
   import type { Result } from "./form.ts";
   import {
-    audience,
     leftOut,
     MAX_BYTES,
     send,
@@ -20,10 +19,11 @@
     done,
   }: {
     ctx: ModuleContext;
-    /** The calendars of this person, their own first. */
+    /** The calendars that this person can change, their own first. */
     places: Calendar[];
     /** `denied` carries the problem that ended the access. */
-    done: (result: Result, denied?: ProblemError) => void;
+    /** `calendar` is the ID of the one that the events are in. */
+    done: (result: Result, denied?: ProblemError, calendar?: string) => void;
   } = $props();
 
   let chosen = $state(untrack(() => places[0]?.id ?? ""));
@@ -45,7 +45,6 @@
   let running: AbortController | undefined;
 
   const place = $derived(places.find(({ id }) => id === chosen));
-  const kind = $derived(place?.kind ?? "private");
   const locked = $derived(storing || unconfirmed);
   const numbers = $derived(new Intl.NumberFormat(ctx.session.locale));
   const events = (count: number) =>
@@ -80,7 +79,8 @@
   });
 
   const close = () => {
-    done(result || unconfirmed ? "imported" : "closed");
+    if (result || unconfirmed) done("imported", undefined, chosen);
+    else done("closed");
   };
 
   async function choose(picked: File) {
@@ -257,7 +257,7 @@
         }
       />
     {/if}
-    <p class="about">{audience[kind]}</p>
+    <p class="about">{audience(place, "these events")}</p>
     <div class="file">
       <!-- By its ending only: phones and servers disagree on the type of such a file. -->
       <input
@@ -320,14 +320,14 @@
               label: "Replace them with the file",
               description:
                 "Changes made in Stube since then are lost" +
-                (kind === "shared" ? ", for everyone in the household." : "."),
+                `${alsoFor(place)}.`,
               disabled: locked,
             },
           ]}
           bind:value={different}
         />
       {/if}
-      {#if kind === "shared" && preview.private}
+      {#if place?.seen_by !== "you" && preview.private}
         <Checkbox
           label={`Also import ${events(preview.private)} marked private`}
           description="They are not private any more then."

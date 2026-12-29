@@ -1,0 +1,206 @@
+/**
+ * Ticks the checkboxes of an open note (notes-daily-use design D5). A tick changes one character,
+ * is saved over the version that was read, and never makes a separate file.
+ */
+import type { ApiAccess } from "@stube/sdk";
+import { SvelteMap } from "svelte/reactivity";
+import { readNote as parse } from "./note-read.ts";
+import { type Base, type Report, readNote, save } from "./note-save.ts";
+import type { NotePart } from "./note-tree.ts";
+
+/** Ticks made within this time of each other are one version of the note. */
+const TOGETHER_MS = 2000;
+/** How often a note that others keep changing is read again for one save. */
+const TRIES = 4;
+
+/** The version a note's page shows, with its text. */
+export type Read = Base & { readonly text: string };
+/** What each checkbox should be, by the place of its sign in the text. */
+type Signs = ReadonlyMap<number, boolean>;
+
+const isDone = (text: string, at: number): boolean => /x/i.test(text[at] ?? "");
+
+/** `text` with these signs; one that says the same already stays as typed. */
+export function signed(text: string, signs: Signs): string {
+  let next = text;
+  for (const [at, done] of signs)
+    if (isDone(next, at) !== done)
+      next = next.slice(0, at) + (done ? "x" : " ") + next.slice(at + 1);
+  return next;
+}
+
+/** The places of the signs that can be changed. */
+export function spots(parts: readonly NotePart[], into = new Set<number>()): Set<number> {
+  for (const part of parts) {
+    if (part.is === "li" && part.at !== undefined) into.add(part.at);
+    if ("parts" in part) spots(part.parts, into);
+  }
+  return into;
+}
+
+/** The line around `at`, whatever its sign says. */
+function lineOf(text: string, at: number): string {
+  const end = text.indexOf("\n", at);
+  const start = text.lastIndexOf("\n", at) + 1;
+  return `${text.slice(start, at)} ${text.slice(at + 1, end < 0 ? undefined : end)}`.replace(/\r$/, "");
+}
+
+/** The place of each line that holds a checkbox; null when there are several alike. */
+function linesOf(text: string, places: ReadonlySet<number>): Map<string, number | null> {
+  const lines = new Map<string, number | null>();
+  for (const at of places) {
+    const line = lineOf(text, at);
+    lines.set(line, lines.has(line) ? null : at);
+  }
+  return lines;
+}
+
+/** Decodes a note, or undefined when its bytes would not come back the same. */
+export function exact(bytes: BufferSource): string | undefined {
+  try {
+    // A byte order mark stays in the text, so a save keeps it.
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
+interface Page {
+  /** The note's text is this version now. `parts` is set when other text has to be shown. */
+  show: (base: Read, parts?: readonly NotePart[] | null) => void;
+  /** Tells the person why a tick went back. */
+  say: (words: string) => void;
+}
+
+export class Ticks {
+  readonly #api: ApiAccess;
+  readonly #name: string;
+  readonly #page: Page;
+  #base: Read;
+  #places: ReadonlySet<number>;
+  /** What the page shows where it may differ from the parts it was drawn from. */
+  readonly #shown = new SvelteMap<number, boolean>();
+  /** Ticks the server has not confirmed. */
+  readonly #open = new SvelteMap<number, boolean>();
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #running = Promise.resolve();
+
+  constructor(api: ApiAccess, name: string, base: Read, parts: readonly NotePart[], page: Page) {
+    this.#api = api;
+    this.#name = name;
+    this.#base = base;
+    this.#places = spots(parts);
+    this.#page = page;
+  }
+
+  /** Whether a tick is not confirmed yet. */
+  get waiting(): boolean {
+    return this.#open.size > 0;
+  }
+
+  /** What the checkbox at `at` shows; `done` is what it was drawn with. */
+  of(at: number, done: boolean): boolean {
+    return this.#shown.get(at) ?? done;
+  }
+
+  set(at: number, done: boolean): void {
+    this.#shown.set(at, done);
+    this.#open.set(at, done);
+    clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => void this.flush(), TOGETHER_MS);
+  }
+
+  /** Saves what is ticked now. Resolves once that is saved or went back. */
+  flush(): Promise<void> {
+    clearTimeout(this.#timer);
+    return (this.#running = this.#running.then(() => this.#save()));
+  }
+
+  async #save(): Promise<void> {
+    for (let tries = 0; tries < TRIES; tries++) {
+      const sent = new Map(this.#open);
+      const text = signed(this.#base.text, sent);
+      if (text === this.#base.text) {
+        this.#settle(sent);
+        return;
+      }
+      const report = await this.#send(text);
+      if (report.written?.base) {
+        this.#base = { ...report.written.base, text };
+        this.#settle(sent);
+        this.#page.show(this.#base);
+        return;
+      }
+      // Someone else changed the note, or its new version is not known: go on from what it is now.
+      const why = report.written || report.alone ? await this.#renew() : report.why;
+      if (why !== undefined) {
+        this.#takeBack(sent, why);
+        return;
+      }
+    }
+    this.#takeBack(this.#open, `${this.#name} keeps changing.`);
+  }
+
+  async #send(text: string): Promise<Report> {
+    // Without a folder a conflict is only reported, and no file is put beside the note.
+    const request = { base: this.#base, parent: null, name: this.#name, text };
+    const report = await save(this.#api, request);
+    // The answer may be lost and the change made. The second try has the same key.
+    return report.unsure ? save(this.#api, request) : report;
+  }
+
+  /** Shows the note as it is now with the ticks whose line is still there; or says why not. */
+  async #renew(): Promise<string | undefined> {
+    const signal = new AbortController().signal;
+    let text: string | undefined;
+    let etag: string | null | undefined;
+    try {
+      const found = await readNote(this.#api, this.#base.file, signal);
+      text = found ? exact(found.bytes) : undefined;
+      etag = found?.etag;
+    } catch {
+      return `${this.#name} changed meanwhile and could not be read again.`;
+    }
+    if (text === undefined || !etag) return `${this.#name} changed meanwhile and can't be shown as a note any more.`;
+    const parts = await parse(text, signal);
+    const places = spots(parts ?? []);
+    const before = linesOf(this.#base.text, this.#places);
+    const now = linesOf(text, places);
+    const kept = new Map<number, boolean>();
+    let gone = 0;
+    for (const [at, done] of this.#open) {
+      const line = lineOf(this.#base.text, at);
+      const next = before.get(line) === at ? now.get(line) : undefined;
+      if (next === undefined || next === null) gone += 1;
+      else kept.set(next, done);
+    }
+    this.#base = { file: this.#base.file, etag, text };
+    this.#places = places;
+    for (const signs of [this.#shown, this.#open]) {
+      signs.clear();
+      for (const [at, done] of kept) signs.set(at, done);
+    }
+    this.#page.show(this.#base, parts);
+    if (gone)
+      this.#page.say(`${this.#name} was changed meanwhile, so ${not(gone)} This is the note as it is now.`);
+    return undefined;
+  }
+
+  /** These are in the file. A checkbox that was changed again since is not. */
+  #settle(sent: Signs): void {
+    for (const [at, done] of sent) if (this.#open.get(at) === done) this.#open.delete(at);
+  }
+
+  #takeBack(sent: Signs, why: string): void {
+    const count = sent.size;
+    for (const [at, done] of [...sent])
+      if (this.#open.get(at) === done) {
+        this.#open.delete(at);
+        this.#shown.set(at, isDone(this.#base.text, at));
+      }
+    this.#page.say(`${why} ${count === 1 ? "Your tick was" : "Your ticks were"} not saved.`);
+  }
+}
+
+const not = (count: number): string =>
+  count === 1 ? "one tick was not saved." : `${String(count)} ticks were not saved.`;

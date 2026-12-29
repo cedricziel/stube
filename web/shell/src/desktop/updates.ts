@@ -4,6 +4,7 @@
  * reconnects (group 22 calls `check`). A new build shows a notice with a Reload action and never
  * reloads by itself; windows of a module that left the manifest are marked turned off.
  */
+import { texts } from "../texts/index.ts";
 import type { Unsubscribe } from "@stube/sdk";
 import type { Manifest } from "../boot/types.ts";
 import type { Toasts } from "../context/toasts.ts";
@@ -78,8 +79,8 @@ export class ManifestWatch {
       const showing = toasts.list.some((t) => t.id === this.#notice);
       if (latest.build !== this.#announced && !showing) {
         this.#announced = latest.build;
-        this.#notice = toasts.show("Stube was updated.", {
-          action: { label: "Reload", run: reload },
+        this.#notice = toasts.show(texts().desktop.updated, {
+          action: { label: texts().desktop.reload, run: reload },
         });
       }
     } catch (error) {

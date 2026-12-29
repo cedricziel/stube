@@ -5,10 +5,20 @@
   import { SvelteMap } from "svelte/reactivity";
   import type { Shell } from "../context/shell.ts";
   import { expectOk } from "../context/http.ts";
-  import { Dialog, Icon, IconButton, RadioGroup, Spinner } from "@stube/ui";
+  import {
+    Button,
+    Dialog,
+    Icon,
+    IconButton,
+    RadioGroup,
+    Spinner,
+  } from "@stube/ui";
   import AppTile from "../apps/AppTile.svelte";
   import { type LauncherApp, filterApps } from "./apps.ts";
   import { type Hit, Details, isNote, shapeOf, splitPath } from "./details.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let {
     open = $bindable(false),
@@ -19,7 +29,7 @@
   }: {
     open?: boolean;
     apps: readonly LauncherApp[];
-    shell: Pick<Shell, "api" | "objects" | "windows">;
+    shell: Pick<Shell, "api" | "locale" | "objects" | "windows">;
     /** Opens or focuses the chosen app. */
     onopen: (app: LauncherApp) => void;
     /** A full page with touch-sized rows, in compact mode. */
@@ -59,7 +69,7 @@
   const filters = $derived(
     ["all", ...answered].map((value) => ({
       value,
-      label: value === "all" ? "All" : appName(value),
+      label: value === "all" ? t.launcher.all : appName(value),
     })),
   );
 
@@ -82,12 +92,15 @@
     return [
       ...(only === "all" ? matches : []).map((app) => ({
         key: app.id,
-        group: "Apps",
+        group: t.common.apps,
         item: app,
       })),
       ...albums
         .filter((hit) => shown(appOf(hit)))
-        .map((hit) => ({ ...hitOption(hit, "Albums"), app: appOf(hit) })),
+        .map((hit) => ({
+          ...hitOption(hit, t.launcher.albums),
+          app: appOf(hit),
+        })),
       ...answered.filter(shown).flatMap((id) => {
         const found = results.filter((hit) => appOf(hit) === id);
         if (!found.length) return [];
@@ -113,8 +126,7 @@
   const optionId = (index: number) => `${id}-option-${String(index)}`;
   const selected = $derived(options[active]);
 
-  const fresh = () =>
-    new Details(shell.api, navigator.languages, new SvelteMap());
+  const fresh = () => new Details(shell.api, shell.locale, new SvelteMap());
   let details = $state.raw(fresh());
   /** The pictures that did not load; their rows show the app's icon instead. */
   let broken = $state<readonly string[]>([]);
@@ -192,9 +204,7 @@
     } catch (error) {
       if (!signal.aborted)
         failure =
-          error instanceof ProblemError
-            ? error.title
-            : "Search is unavailable.";
+          error instanceof ProblemError ? error.title : t.launcher.unavailable;
     } finally {
       if (!signal.aborted) pending = false;
     }
@@ -301,7 +311,7 @@
   bind:open
   {fullscreen}
   variant="panel"
-  title="Launcher"
+  title={t.common.launcher}
   onclose={() => {
     query = "";
     active = 0;
@@ -333,13 +343,13 @@
       class="query"
       type="search"
       role="combobox"
-      aria-label="Search apps and household content"
+      aria-label={t.launcher.field}
       aria-expanded={options.length > 0}
       aria-controls="{id}-apps"
       aria-autocomplete="list"
       aria-activedescendant={selected && optionId(active)}
       autocomplete="off"
-      placeholder="Search apps and household content"
+      placeholder={fullscreen ? t.common.search : t.launcher.field}
       bind:this={field}
       bind:value={query}
       oninput={() => {
@@ -349,7 +359,7 @@
     />
     {#if query}
       <IconButton
-        label="Clear search"
+        label={t.launcher.clear}
         icon="close"
         size={fullscreen ? "lg" : "sm"}
         onclick={() => {
@@ -359,13 +369,19 @@
         }}
       />
     {/if}
-    {#if !fullscreen}<kbd>Esc</kbd>{/if}
+    {#if fullscreen}
+      <Button variant="quiet" onclick={() => (open = false)}>
+        {t.common.close}
+      </Button>
+    {:else}
+      <kbd>Esc</kbd>
+    {/if}
   </div>
   {#if answered.length}
     <div class="filters">
       <RadioGroup
         variant="chips"
-        legend="Show results from"
+        legend={t.launcher.showFrom}
         options={filters}
         bind:value={only}
         onchange={() => {
@@ -378,7 +394,7 @@
     id="{id}-apps"
     class:touch={fullscreen}
     role="listbox"
-    aria-label="Apps and results"
+    aria-label={t.launcher.list}
   >
     {#each options as option, i (option.key)}
       {@const item = option.item}
@@ -409,12 +425,10 @@
       >
         {#if "more" in item}
           <span class="all">
-            {more === "failed"
-              ? "Try loading more results again"
-              : "More results"}
+            {more === "failed" ? t.launcher.moreAgain : t.launcher.more}
           </span>
         {:else if "showAll" in item}
-          <span class="all">Show all in {item.showAll.name}</span>
+          <span class="all">{t.launcher.showAll(item.showAll.name)}</span>
         {:else if "deep_link" in item}
           {@const detail = detailOf(item)}
           {@const found = item.snippet.replaceAll(/<\/?b>/g, "")}
@@ -441,13 +455,15 @@
           <span class="hit">
             <span class:visually-hidden={shape === "tile"}>
               {item.title}
-              {#if isNote(item)}<span class="snippet">Note</span>{/if}
+              {#if isNote(item)}<span class="snippet">
+                  {t.launcher.note}
+                </span>{/if}
             </span>
             {#if shape === "tile"}
               <span class="snippet">{detail.line ?? ""}</span>
             {:else if shape === "card"}
               <span class="snippet">
-                {detail.line ?? (item.type === ALBUM ? "Album" : "")}
+                {detail.line ?? (item.type === ALBUM ? t.launcher.album : "")}
               </span>
             {:else if detail.line}
               {@const [above, last] = splitPath(detail.line)}
@@ -473,24 +489,24 @@
   </ul>
   <div role="status">
     {#if pending}
-      <Spinner size="sm" label="Searching" />
+      <Spinner size="sm" label={t.launcher.searching} />
     {:else if more === "loading"}
-      <p class="empty">Loading more results…</p>
+      <p class="empty">{t.launcher.loadingMore}</p>
     {:else if more === "failed"}
-      <p class="empty">More results couldn't be loaded.</p>
+      <p class="empty">{t.launcher.moreFailed}</p>
     {:else if failure}
       <p class="empty">{failure}</p>
     {:else if !options.length}
-      <p class="empty">No apps or results match “{query.trim()}”.</p>
+      <p class="empty">{t.launcher.noMatch(query.trim())}</p>
     {:else if ended}
-      <p class="empty">All results shown.</p>
+      <p class="empty">{t.launcher.end}</p>
     {/if}
   </div>
   {#if !fullscreen}
     <p class="keys">
-      <span><kbd>↑</kbd> <kbd>↓</kbd> to move</span>
-      <span><kbd>Enter</kbd> to open</span>
-      <span><kbd>Esc</kbd> to close</span>
+      <span><kbd>↑</kbd> <kbd>↓</kbd> {t.launcher.toMove}</span>
+      <span><kbd>Enter</kbd> {t.launcher.toOpen}</span>
+      <span><kbd>Esc</kbd> {t.launcher.toClose}</span>
     </p>
   {/if}
 </Dialog>

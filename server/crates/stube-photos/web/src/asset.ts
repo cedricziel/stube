@@ -7,7 +7,10 @@ export interface AssetDetails {
   readonly kind: "photo" | "video";
   readonly file_name: string;
   readonly taken_local: string;
+  readonly taken_at?: string;
   readonly tz_offset_min: number | null;
+  /** Where values come from; absent from a server that does not say. */
+  readonly sources?: { readonly taken: string };
   readonly camera: {
     readonly make: string | null;
     readonly model: string | null;
@@ -54,9 +57,16 @@ export async function fetchAsset(
 const join = (separator: string, ...parts: readonly (string | null | undefined)[]): string =>
   parts.filter((part): part is string => !!part).join(separator);
 
+/** The instant of the file when it stands in for an unknown capture date. */
+export const fileDate = (details: AssetDetails): string | undefined =>
+  details.sources?.taken === "file-time" ? details.taken_at : undefined;
+
 /** The capture time in the viewer's locale, with the capture offset or that it is unknown. */
-export function takenLabel(details: AssetDetails): string {
-  const date = takenText(details.taken_local, "medium");
+export function takenLabel(details: AssetDetails, locale?: string): string {
+  const file = fileDate(details);
+  if (file !== undefined)
+    return `${takenText(file, "medium", locale)} (no capture date; this is when the file was added or last changed)`;
+  const date = takenText(details.taken_local, "medium", locale);
   const minutes = details.tz_offset_min;
   if (minutes === null) return `${date} (time zone unknown)`;
   const hours = String(Math.floor(Math.abs(minutes) / 60)).padStart(2, "0");
@@ -65,7 +75,7 @@ export function takenLabel(details: AssetDetails): string {
 }
 
 /** The rows of the panel, in order; a row appears only when the response had its data. */
-export function detailRows(details: AssetDetails): readonly (readonly [string, string])[] {
+export function detailRows(details: AssetDetails, locale?: string): readonly (readonly [string, string])[] {
   const { camera, place, location } = details;
   const exposure = camera.exposure_s;
   const settings = [
@@ -80,7 +90,7 @@ export function detailRows(details: AssetDetails): readonly (readonly [string, s
       : null;
   const seconds = details.duration_ms === null ? null : `${String(Math.round(details.duration_ms / 1000))} s`;
   const rows: readonly (readonly [string, string | null | undefined])[] = [
-    ["Date", takenLabel(details)],
+    ["Date", takenLabel(details, locale)],
     ["Camera", join(" ", camera.make, camera.model)],
     ["Lens", camera.lens],
     ["Settings", join(", ", ...settings)],

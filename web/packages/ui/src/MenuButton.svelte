@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import Button from "./Button.svelte";
+  import Icon from "./Icon.svelte";
   import IconButton from "./IconButton.svelte";
   import Menu from "./Menu.svelte";
   import type { ControlSize, IconName, MenuItem } from "./types.ts";
@@ -12,6 +13,7 @@
     size = "md",
     icon,
     face,
+    caret = false,
   }: {
     label: string;
     items: readonly MenuItem[];
@@ -21,6 +23,8 @@
     icon?: IconName | undefined;
     /** Drawn in place of the icon of an icon-only button. */
     face?: Snippet | undefined;
+    /** Marks a button that carries a name, not a command, as one that opens a menu. */
+    caret?: boolean;
   } = $props();
 
   const id = $props.id();
@@ -50,7 +54,9 @@
   {#if icon}
     <IconButton {...attributes} {label} {icon} {face} />
   {:else}
-    <Button {...attributes} {variant}>{label}</Button>
+    <Button {...attributes} {variant}>
+      {label}{#if caret}<Icon name="chevron-down" size="sm" />{/if}
+    </Button>
   {/if}
 {/snippet}
 {@render trigger()}

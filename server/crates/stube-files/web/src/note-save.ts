@@ -75,7 +75,13 @@ export interface Report {
     readonly name: string;
     /** The folder of a separate file, unset when the note itself was written. */
     readonly parent?: string;
+    /** The ID of that separate file. */
+    readonly copy?: string;
   };
+  /** Why nothing was written, without what became of the text. */
+  readonly why?: string;
+  /** No answer came, so the change may have been made. */
+  readonly unsure?: true;
   /** Someone else changed the note, and the person can add no file beside it. */
   readonly alone?: true;
 }
@@ -96,22 +102,26 @@ export async function save(api: ApiAccess, request: Request): Promise<Report> {
     return report;
   } catch (error) {
     if (!transient(error)) unanswered.delete(attempt);
-    return { message: refusal(error) };
+    return refusal(error);
   }
 }
 
-/** Saves a draft as a new file in `parent`, or in the folder Notes in the person's Home. */
+/**
+ * Saves a draft as a new file in `parent`, or in the folder Notes in the person's Home. `within`
+ * is the path of a folder in there, made with the file where it is missing.
+ */
 export async function saveCopy(
   api: ApiAccess,
-  { parent, name, text }: Omit<Request, "base">,
+  { parent, name, text, within }: Omit<Request, "base"> & { readonly within?: string | undefined },
 ): Promise<Report> {
-  const attempt = `${parent ?? ""} ${name} ${text}`;
+  const attempt = `${parent ?? ""} ${within ?? ""} ${name} ${text}`;
   const keys = unanswered.get(attempt) ?? { key: newKey(), copyKey: newKey() };
   unanswered.set(attempt, keys);
   // As in `save`.
   const signal = new AbortController().signal;
   try {
-    const folder = parent ?? (await notesFolder(api, signal));
+    let folder = parent ?? (await notesFolder(api, signal));
+    for (const part of within?.split("/") ?? []) folder = await ensureFolder(api, folder, part, signal);
     const blob = await uploadText(api, text, signal);
     const written = await beside(api, { parent: folder, name, text }, blob, keys.copyKey, signal);
     unanswered.delete(attempt);
@@ -125,7 +135,7 @@ export async function saveCopy(
     if (!transient(error)) unanswered.delete(attempt);
     return refused(error)
       ? { message: "You can't add files to this folder. Your text is still here.", alone: true }
-      : { message: refusal(error) };
+      : refusal(error);
   }
 }
 
@@ -162,7 +172,7 @@ async function beside(
   );
   // The copy exists now; failing to read its version only means the next save is a copy too.
   const base = await holding(api, copy.id, text, signal).catch(() => undefined);
-  return { base, name: copy.name, parent };
+  return { base, name: copy.name, parent, copy: copy.id };
 }
 
 async function write(
@@ -221,9 +231,13 @@ async function write(
   }
 }
 
-function refusal(error: unknown): string {
+function refusal(error: unknown): Report {
   if (!(error instanceof ProblemError) || transient(error))
-    return "Stube didn't confirm the save. Your text is still here. Choose Save note to try again.";
+    return {
+      message: "Stube didn't confirm the save. Your text is still here. Choose Save note to try again.",
+      why: "Stube didn't confirm it.",
+      unsure: true,
+    };
   const why =
     error.status === 404
       ? "You can no longer open this note."
@@ -232,5 +246,5 @@ function refusal(error: unknown): string {
         : error.type === INSUFFICIENT_STORAGE
           ? "There isn't enough storage space."
           : `${error.title}.`;
-  return `${why} Nothing was saved. Your text is still here.`;
+  return { message: `${why} Nothing was saved. Your text is still here.`, why };
 }

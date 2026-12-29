@@ -30,9 +30,15 @@ export function eventActions(
   const both = row.repeats && !row.too_often && row.recurrence_id !== null;
   /** What the event itself is here, when there is no such choice. */
   const whole = row.too_often;
-  const others = places.filter(({ id }) => id !== row.calendar);
+  const others = places.filter(
+    ({ id, can_change }) => can_change && id !== row.calendar,
+  );
+  const changes = places.some(
+    ({ id, can_change }) => can_change && id === row.calendar,
+  );
   // A day without its series cannot move alone.
   const moves =
+    changes &&
     (row.repeats || row.recurrence_id === null) && others.length <= NEAR;
   const item = (
     id: string,
@@ -71,7 +77,9 @@ export function eventActions(
           ),
         )
       : []),
-    ...(both
+    ...(!changes
+      ? []
+      : both
       ? [
           item(
             "delete",
@@ -104,17 +112,33 @@ export function eventActions(
 }
 
 export interface CalendarSteps {
+  readonly share: (calendar: Calendar) => void;
+  readonly hide: (calendar: Calendar) => void;
+  readonly leave: (calendar: Calendar) => void;
+  readonly takeOver: (calendar: Calendar) => void;
   readonly rename: (calendar: Calendar) => void;
+  /** Another colour for this person alone. */
+  readonly recolour: (calendar: Calendar) => void;
   readonly save: (calendar: Calendar) => void;
   readonly remove: (calendar: Calendar) => void;
   /** A file is being saved now. */
   readonly saving: boolean;
 }
 
-/** What a person can do with a calendar. Only one that they added is theirs to change. */
+/** What a person can do with a calendar. Only its owner shares, renames and deletes it. */
 export function calendarActions(
   calendar: Calendar,
-  { rename, save, remove, saving }: CalendarSteps,
+  {
+    share,
+    hide,
+    leave,
+    takeOver,
+    rename,
+    recolour,
+    save,
+    remove,
+    saving,
+  }: CalendarSteps,
 ): MenuItem[] {
   const file: MenuItem = {
     id: "save",
@@ -124,8 +148,66 @@ export function calendarActions(
       save(calendar);
     },
   };
-  if (calendar.kind !== "added") return [file];
+  // A server that does not say what is hidden keeps no colour for one person either.
+  const colour: MenuItem[] =
+    calendar.hidden === undefined
+      ? []
+      : [
+          {
+            id: "colour",
+            label: "Change colour for you",
+            onselect: () => {
+              recolour(calendar);
+            },
+          },
+        ];
+  if (calendar.kind !== "added") return [...colour, file];
+  if (!calendar.mine)
+    return [
+      ...colour,
+      file,
+      ...(calendar.can_take_over
+        ? [
+            {
+              id: "take-over",
+              label: "Take over calendar",
+              onselect: () => {
+                takeOver(calendar);
+              },
+            },
+          ]
+        : []),
+      ...(calendar.share !== undefined
+        ? [
+            {
+              id: "leave",
+              label: "Leave calendar",
+              danger: true,
+              onselect: () => {
+                leave(calendar);
+              },
+            },
+          ]
+        : calendar.seen_by === "household"
+        ? [
+            {
+              id: "hide",
+              label: "Hide (you cannot leave a household calendar)",
+              onselect: () => {
+                hide(calendar);
+              },
+            },
+          ]
+        : []),
+    ];
   return [
+    {
+      id: "share",
+      label: "Share calendar",
+      onselect: () => {
+        share(calendar);
+      },
+    },
     {
       id: "change",
       label: "Rename or change colour",

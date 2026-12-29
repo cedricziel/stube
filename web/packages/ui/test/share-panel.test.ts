@@ -2,9 +2,15 @@ import type { ObjectRef } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
 import { cleanup, render, screen, waitFor } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { SharePanel } from "../src/index.ts";
 import { axeViolations } from "./axe.ts";
+
+// The panel fetches its body when first drawn. On a busy machine that takes longer than a test
+// waits for an element.
+beforeAll(async () => {
+  await import("../src/SharePanelBody.svelte");
+}, 60_000);
 
 const OBJECT = "stube:files:file:0190aa00-0000-7000-8000-000000000051";
 const GRACE = "stube:core:account:0190aa00-0000-7000-8000-000000000009";
@@ -118,6 +124,34 @@ describe("SharePanel", () => {
     await user.click(remove());
     await user.click(screen.getByRole("button", { name: "Stop sharing" }));
     expect(deleted()).toEqual([`DELETE /api/v1/shares/${share.id}`]);
+  });
+
+  it("access_that_already_ended_leaves_the_list_without_an_error", async () => {
+    const user = userEvent.setup();
+    let ended = false;
+    const ctx = panel({
+      [`GET /api/v1/shares?object=${object}&limit=200`]: () =>
+        Response.json({ items: ended ? [] : [share], next_cursor: null }),
+      [`DELETE /api/v1/shares/${share.id}`]: () =>
+        Response.json(
+          {
+            type: "urn:stube:problem:not-found",
+            title: "Not Found",
+            status: 404,
+          },
+          { status: 404 },
+        ),
+    });
+    await screen.findByText("Can edit");
+    // Grace left meanwhile.
+    ended = true;
+
+    await user.click(screen.getByRole("button", { name: "Remove access" }));
+
+    await waitFor(() => {
+      expect(screen.queryByText("Can edit")).toBeNull();
+    });
+    expect(ctx.calls.toast).toEqual([]);
   });
 
   it("revokes_a_view_link_by_its_full_id", async () => {
@@ -989,6 +1023,147 @@ describe("SharePanel", () => {
       await waitFor(() => {
         expect(server.items[0]?.["role"]).toBe("viewer");
       });
+    });
+  });
+
+  describe("where the owner wants a question before someone gains access", () => {
+    interface Gained {
+      who: string;
+      household: boolean;
+      guest: boolean;
+      role: string;
+      raised: boolean;
+    }
+    const confirmShare = (gained: Gained) =>
+      `${gained.who} ${gained.raised ? "raised" : "new"} ${gained.role}${
+        gained.household ? " household" : ""
+      }${gained.guest ? " guest" : ""}?`;
+    const button = (name: string) => screen.getByRole("button", { name });
+    const members = (role: string) => ({
+      "GET /api/v1/household/members?limit=200": {
+        items: [{ id: GRACE, display_name: "Grace", role }],
+        next_cursor: null,
+      },
+    });
+
+    it("asks_before_it_shares", async () => {
+      const user = userEvent.setup();
+      const sent: unknown[] = [];
+      panel(
+        {
+          ...listing([]),
+          "POST /api/v1/shares": async (request: Request) => {
+            sent.push(await request.json());
+            return Response.json(share, { status: 201 });
+          },
+        },
+        { ...ALBUM, confirmShare },
+      );
+      await screen.findByRole("combobox", { name: "Share with" });
+
+      await user.click(button("Share"));
+      expect(screen.getByText("Grace new viewer?")).toBeTruthy();
+      expect(document.activeElement).toBe(button("Cancel"));
+      // The choice is closed, so a yes gives what the question says.
+      expect(screen.queryByRole("combobox")).toBeNull();
+      expect(await axeViolations(document.body)).toEqual([]);
+
+      await user.keyboard("{Escape}");
+      expect(screen.queryByText("Grace new viewer?")).toBeNull();
+      expect(document.activeElement).toBe(button("Share"));
+
+      await pick(user, "Everyone in the household");
+      await user.click(screen.getByRole("combobox", { name: "Access" }));
+      await user.click(
+        screen.getByRole("option", { name: "Can view and add" }),
+      );
+      await user.click(button("Share"));
+      const question = "Everyone in the household new contributor household?";
+      expect(screen.getByRole("group", { name: question })).toBeTruthy();
+      await user.click(button("Cancel"));
+      expect(sent).toEqual([]);
+
+      await user.click(button("Share"));
+      await user.click(button("Share"));
+      await waitFor(() => {
+        expect(sent).toEqual([
+          {
+            object: OBJECT,
+            subject: HOUSEHOLD,
+            role: "contributor",
+            audience: "members",
+          },
+        ]);
+      });
+      expect(screen.queryByText(question)).toBeNull();
+    });
+
+    it("asks_before_it_raises_a_role", async () => {
+      const user = userEvent.setup();
+      const server = shares({ ...share, role: "viewer" });
+      panel(server.api, { ...ALBUM, confirmShare });
+      const access = () =>
+        screen.getByRole("combobox", { name: "Access for Grace" });
+
+      await choose(user, "Grace", "Can view and add");
+      expect(screen.getByText("Grace raised contributor?")).toBeTruthy();
+      expect(document.activeElement).toBe(button("Cancel"));
+      expect(await axeViolations(document.body)).toEqual([]);
+      await user.click(button("Cancel"));
+      expect(document.activeElement).toBe(access());
+      expect(access().textContent).toContain("Can view");
+      expect(access().textContent).not.toContain("add");
+      expect(server.sent).toEqual([]);
+
+      await choose(user, "Grace", "Can view and add");
+      await user.click(button("Give access"));
+      await waitFor(() => {
+        expect(server.sent).toHaveLength(1);
+      });
+      expect(document.activeElement).toBe(access());
+
+      // Less access needs no question.
+      await choose(user, "Grace", "Can view");
+      await waitFor(() => {
+        expect(server.sent.map((sent) => sent["role"])).toEqual([
+          "contributor",
+          "viewer",
+        ]);
+      });
+      expect(screen.queryByRole("group")).toBeNull();
+    });
+
+    it("says_that_a_person_with_a_share_is_a_guest_now", async () => {
+      const user = userEvent.setup();
+      const server = shares({ ...share, role: "viewer" });
+      panel({ ...server.api, ...members("guest") }, { ...ALBUM, confirmShare });
+      await choose(user, "Grace", "Can view and add");
+      expect(screen.getByText("Grace raised contributor guest?")).toBeTruthy();
+    });
+
+    it("shows_a_guest_who_has_a_share_and_a_way_to_end_it", async () => {
+      panel(
+        { ...listing([{ ...share, role: "viewer" }]), ...members("guest") },
+        ALBUM,
+      );
+      expect(await screen.findByText("Guest, can’t see this now")).toBeTruthy();
+      expect(button("Remove access")).toBeTruthy();
+      expect(await axeViolations(document.body)).toEqual([]);
+    });
+
+    it("has_one_question_open_at_a_time", async () => {
+      const user = userEvent.setup();
+      panel(shares({ ...share, role: "viewer" }).api, {
+        ...ALBUM,
+        confirmShare,
+        confirmRemove: (who: string) => `Stop sharing with ${who}?`,
+      });
+      await screen.findByRole("combobox", { name: "Access for Grace" });
+      await user.click(button("Share"));
+      expect(screen.getByText("Heidi new viewer?")).toBeTruthy();
+      await user.click(button("Remove access"));
+      expect(screen.getByText("Stop sharing with Grace?")).toBeTruthy();
+      expect(screen.queryByText("Heidi new viewer?")).toBeNull();
     });
   });
 
