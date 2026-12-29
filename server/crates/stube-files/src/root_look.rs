@@ -54,10 +54,7 @@ fn identity_of(metadata: &std::fs::Metadata) -> (i64, i64) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
-        (
-            i64::try_from(metadata.dev()).unwrap_or(i64::MAX),
-            i64::try_from(metadata.ino()).unwrap_or(i64::MAX),
-        )
+        (metadata.dev().cast_signed(), metadata.ino().cast_signed())
     }
     #[cfg(not(unix))]
     {

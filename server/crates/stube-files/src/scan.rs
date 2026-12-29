@@ -1470,7 +1470,7 @@ impl Entry {
             name,
             kind,
             size,
-            dev: i64::try_from(device_of(metadata)).unwrap_or(i64::MAX),
+            dev: device_of(metadata).cast_signed(),
             ino: inode(metadata),
             mtime_ns: modified_ns(metadata),
         }
@@ -2365,7 +2365,7 @@ fn inode(metadata: &std::fs::Metadata) -> i64 {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
-        i64::try_from(metadata.ino()).unwrap_or(i64::MAX)
+        metadata.ino().cast_signed()
     }
     #[cfg(not(unix))]
     {
@@ -2374,7 +2374,7 @@ fn inode(metadata: &std::fs::Metadata) -> i64 {
     }
 }
 
-fn modified_ns(metadata: &std::fs::Metadata) -> i64 {
+pub(crate) fn modified_ns(metadata: &std::fs::Metadata) -> i64 {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;

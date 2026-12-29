@@ -10,6 +10,7 @@ pub mod copy;
 pub mod dav;
 pub mod download;
 pub mod events;
+pub mod external;
 pub mod folders;
 mod history;
 pub mod items;
