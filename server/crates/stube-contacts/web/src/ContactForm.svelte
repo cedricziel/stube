@@ -399,38 +399,38 @@
   />
 {/snippet}
 {#snippet picture()}
-      <section class="photo" aria-label="Photo">
-        <Avatar name={card?.contact.name ?? ""} {photo} large />
-        <div class="choice">
-          <input
-            bind:this={picker}
-            type="file"
-            accept="image/*"
-            aria-label="Photo file"
-            hidden
-            onchange={choose}
-          />
-          <Button
-            disabled={locked}
-            loading={scaling}
-            onclick={() => picker?.click()}
-          >
-            {photo ? "Change photo" : "Choose photo"}
-          </Button>
-          {#if photo}
-            <Button
-              variant="quiet"
-              disabled={locked || scaling}
-              onclick={removePhoto}
-            >
-              Remove photo
-            </Button>
-          {/if}
-          {#if problems["photo"]}
-            <p class="failed" role="alert">{problems["photo"]}</p>
-          {/if}
-        </div>
-      </section>
+  <section class="photo" aria-label="Photo">
+    <Avatar name={card?.contact.name ?? ""} {photo} large />
+    <div class="choice">
+      <input
+        bind:this={picker}
+        type="file"
+        accept="image/*"
+        aria-label="Photo file"
+        hidden
+        onchange={choose}
+      />
+      <Button
+        disabled={locked}
+        loading={scaling}
+        onclick={() => picker?.click()}
+      >
+        {photo ? "Change photo" : "Choose photo"}
+      </Button>
+      {#if photo}
+        <Button
+          variant="quiet"
+          disabled={locked || scaling}
+          onclick={removePhoto}
+        >
+          Remove photo
+        </Button>
+      {/if}
+      {#if problems["photo"]}
+        <p class="failed" role="alert">{problems["photo"]}</p>
+      {/if}
+    </div>
+  </section>
 {/snippet}
 {#snippet entered(words: [string, string][])}
   {#if words.length}
