@@ -2,7 +2,7 @@
   import { ProblemError } from "@stube/sdk";
   import { ICON_NAMES } from "@stube/tokens/icons";
   import { tick, untrack } from "svelte";
-  import { SvelteMap } from "svelte/reactivity";
+  import { MediaQuery, SvelteMap } from "svelte/reactivity";
   import type { Shell } from "../context/shell.ts";
   import { createApiClient } from "@stube/sdk/client";
   import type { components, paths } from "@stube/sdk/openapi";
@@ -36,6 +36,9 @@
     /** A full page with touch-sized rows, in compact mode. */
     fullscreen?: boolean;
   } = $props();
+
+  /** Wide enough for a panel, but without a key to close it: a phone held sideways, a tablet. */
+  const finger = new MediaQuery("(pointer: coarse)");
 
   const ALBUM = "photos/album";
   /** Results and albums asked for at first, and how many "More results" adds to each. */
@@ -372,7 +375,7 @@
         }}
       />
     {/if}
-    {#if fullscreen}
+    {#if fullscreen || finger.current}
       <Button variant="quiet" onclick={() => (open = false)}>
         {t.common.close}
       </Button>
@@ -575,6 +578,13 @@
     color: var(--ink-muted);
     font: var(--type-meta);
     letter-spacing: var(--type-meta-tracking);
+  }
+
+  /* On a phone held sideways they would lie over the field, with the keyboard below it. */
+  @media (pointer: coarse) and (max-height: 400px) {
+    .keys {
+      display: none;
+    }
   }
 
   .section {

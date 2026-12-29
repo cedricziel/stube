@@ -424,7 +424,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Renames a note and, when the caller may view its whole notebook, puts the new name into the `[[links]]` that lead to it, in every note there the caller may edit. Each of those notes keeps its earlier version. Notes with a link that stay as they are are counted. Otherwise only the note is renamed and `links_checked` is false. `dry_run` only counts. */
+        /** @description Renames a note and, when the caller may view its whole notebook, puts the new name into the `[[links]]` that lead to it, in every note there the caller may edit. Each of those notes keeps its earlier version. Notes with a link that stay as they are are counted. Otherwise, or with `change_links` false, only the note is renamed and `links_checked` is false. When more than 75 notes would change, nothing is renamed and the answer is `files:too-many-links` with their number in `notes`. `dry_run` only counts, and says so in `too_many_links`. */
         post: operations["renameNote"];
         delete?: never;
         options?: never;
@@ -4410,6 +4410,8 @@ export interface components {
             name: string;
             public_url?: string | null;
             search?: {
+                /** @description The languages a household can choose for its search. */
+                languages?: string[];
                 /** @description The `<module>/<type>` kinds registered by instance-enabled modules as search sources; the same for every caller, so per-household enablement stays on the household modules route. Absent means unsupported. */
                 source_types?: string[];
             } & {
@@ -4534,6 +4536,7 @@ export interface components {
             modified_by?: string;
             name: string;
             origin: string;
+            paperwork?: components["schemas"]["Paperwork"];
             parent?: string;
             /** Format: int64 */
             size?: number;
@@ -4548,6 +4551,10 @@ export interface components {
         FilesNodesExist: {
             exists: string[];
             gone: string[];
+        };
+        FilesNodesFound: {
+            items: components["schemas"]["FilesNode"][];
+            not_found: string[];
         };
         FilesPatchNode: {
             name?: string;
@@ -4972,6 +4979,11 @@ export interface components {
         };
         /** @description One item of `GET /household/modules` (design D14). */
         ModuleItem: {
+            /**
+             * @description The object types whose content it may read from other modules, such as `files/file`;
+             *     absent when it reads none.
+             */
+            content_reads?: string[];
             /** @description Whether the module is on for the caller's household. */
             enabled: boolean;
             /** @description The module id. */
@@ -5952,8 +5964,9 @@ export interface components {
             /** @description The note's global ID. */
             id: string;
             /**
-             * @description Whether links to the note were looked for. `false` when the caller may not view the
-             *     whole notebook, or the note is in none; the two are not told apart.
+             * @description Whether links to the note were looked for. `false` when the caller did not want them
+             *     changed or may not view the whole notebook, or the note is in none; the last two are
+             *     not told apart.
              */
             links_checked: boolean;
             /** @description The new name of its file. */
@@ -5963,9 +5976,21 @@ export interface components {
              *     saved them meanwhile, or there were too many for one request.
              */
             not_changed: number;
+            /**
+             * @description Whether more notes link here than one rename can change. Only `dry_run` says so, with
+             *     their number in `not_changed`: the rename itself is refused unless `change_links` is
+             *     `false`.
+             */
+            too_many_links: boolean;
         };
         /** @description The body of `POST /files/{id}/note-rename`. */
         RenameNote: {
+            /**
+             * @description Whether the links to the note get the new name too. With `false` only the note is
+             *     renamed, however many notes link to it.
+             * @default true
+             */
+            change_links?: boolean;
             /** @description Only answer how many notes would change. */
             dry_run?: boolean;
             /** @description The new name. The ending of the file stays, unless the name has one. */
@@ -8712,7 +8737,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The name is taken */
+            /** @description The name is taken, or too many notes link to this one (`files:too-many-links`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10629,8 +10654,21 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FilesNodeIds"];
+            };
+        };
         responses: {
+            /** @description The visible ones, and the IDs of the others */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilesNodesFound"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {

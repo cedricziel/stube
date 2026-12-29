@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, TextField } from "@stube/ui";
-  import { asProblem, call, formMessage } from "../api.ts";
+  import { apiClient, asProblem, formMessage } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { Me } from "./api.ts";
   import { texts } from "../texts/index.ts";
@@ -10,7 +10,7 @@
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
-  let etag: string | null = null;
+  let etag = "";
   let saved: Me | null = null;
   let username = $state("");
   let displayName = $state("");
@@ -27,14 +27,14 @@
     if (!keepEdits || displayName === saved?.display_name)
       displayName = me.display_name;
     saved = me;
-    etag = tag;
+    etag = tag ?? "";
   }
 
   async function load(): Promise<Me> {
-    const reply = await call<Me>(ctx.api, "GET", "/me", {
+    const reply = await apiClient(ctx.api).GET("/api/v1/me", {
       signal: ctx.signal,
     });
-    show(reply.data, reply.etag, saved !== null);
+    show(reply.data, reply.response.headers.get("ETag"), saved !== null);
     return reply.data;
   }
 
@@ -48,12 +48,12 @@
     saving = true;
     problem = null;
     try {
-      const reply = await call<Me>(ctx.api, "PATCH", "/me", {
+      const reply = await apiClient(ctx.api).PATCH("/api/v1/me", {
+        params: { header: { "If-Match": etag } },
         body: patch,
-        headers: etag ? { "If-Match": etag } : {},
         signal: ctx.signal,
       });
-      show(reply.data, reply.etag);
+      show(reply.data, reply.response.headers.get("ETag"));
       ctx.toast(t.profile.saved);
     } catch (error) {
       problem = asProblem(error);

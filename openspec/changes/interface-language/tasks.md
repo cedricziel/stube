@@ -48,10 +48,12 @@ desktop has it. A person finds their way around the desktop in German.
 
 ## 4. Connect the apps in German
 
-Two pull requests. A person connects Hub or Photos, signs in and allows photo access in
+One pull request for each task. A person connects Hub or Photos, signs in and allows photo access in
 German.
 
-- [ ] 4.1 Start with `follows the phone's language`, `uses the account's choice after sign-in` and `starts offline in the chosen language`. Add the catalogue and the locale to `stube_ui`, Hub and Photos, and translate connecting, signing in and the account menu. Add the names of `NavEntry` to its Dart type and show them.
+- [x] 4.1a Start with `follows the phone's language`. Add the catalogue and the locale to `stube_ui` and Hub, and translate Hub's pages before signing in: the welcome, finding the server, an invitation and signing in.
+- [ ] 4.1b Start with `follows the phone's language` in Photos. Translate the same pages there.
+- [ ] 4.1c Start with `uses the account's choice after sign-in` and `starts offline in the chosen language`. Translate the account menu. Add the names of `NavEntry` to its Dart type and show them.
 - [ ] 4.2 Start with `offers four languages and saves the choice` in both apps. Add **Language** to the account menu, and pass the choice to the web pages in Hub.
 - [ ] 4.3 Start with `explains photo access in German`. Translate the setup of the backup, the texts for permissions on iPhone and Android, and Android's backup notification.
 

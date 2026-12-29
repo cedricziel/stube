@@ -77,7 +77,12 @@ The search document of the file gets the supplier, the date as `2026-11-03` and 
 
 ### D5. The place **Paperwork**
 
-`/files/paperwork` in the side list, beside **Notes**. It uses the search that exists, with the facet and no words, and reads the values of a page with `POST /nodes/stat`. That way there is no second place that decides what a person may see. The order is the last change first. A year filter and the search words narrow it. Sorting by amount or date would need a list of its own, and waits until somebody misses it.
+`/files/paperwork` in the side list of Files, after **Shared with me**, and under **More** on a phone. Notes is an app of its own and has no place there. The page asks the search that exists, with the facet, and reads the values of each page with `POST /nodes/stat`, whose request and answer the API document now describes. That way there is no second place that decides what a person may see.
+
+- **What the file says counts.** Search learns of a change from a background job. A file that left paperwork, or got another date, is left out as soon as its own values say so. A letter that this page wrote values for stands on top until search has it. The page shows no counts, because they could be behind.
+- **Filter.** The year and the words are in the address. The years are those that the search reports for this person. A letter without a date is only under "All years".
+- **Order.** The last change comes first. A chosen year is read up to 500 letters before it shows, and stands in the order of the dates on the letters, the newest first. The columns sort only when every letter of the filter is there, because sorting a part would mislead. Amounts of different currencies stay apart.
+- **Words.** The search then puts the best match first and answers at most 200. The page says that the list holds only those.
 
 **Download list** writes a CSV of everything the filter shows: name, folder, supplier, date, amount, currency and link. A cell that a spreadsheet would run as a formula is written as text. The page makes it, so it holds what this person may see.
 

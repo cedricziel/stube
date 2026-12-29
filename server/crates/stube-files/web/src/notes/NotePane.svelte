@@ -127,6 +127,8 @@
   let own = $state(false);
   let saving = $state(false);
   let failure = $state("");
+  /** What was refused may go through later, so it is tried again like a save without an answer. */
+  let later = false;
   /** The person can add no file beside this note, so their text can only go to their Home. */
   let alone = $state(false);
   let said = $state("");
@@ -428,8 +430,9 @@
 
   const pace = new Pace(() => void autosave());
   async function autosave(): Promise<void> {
-    // The save that runs starts the pace again. After a refusal the person decides.
-    if (gone || lost || !changed || saving || failure) return;
+    // The save that runs starts the pace again. After a refusal the person decides,
+    // unless it had nothing to do with them.
+    if (gone || lost || !changed || saving || (failure && !later)) return;
     // The first line names the file, so the first save waits until it is written.
     if (fresh && !named && !offline && area?.onFirstLine()) return;
     await keep(true);
@@ -439,12 +442,14 @@
   async function keep(quiet = false): Promise<boolean> {
     if (!changed) return true;
     pace.saving();
-    loud = !quiet || offline;
+    loud = !quiet || offline || failure !== "";
     const sent = text;
     const from = entry;
     const away = lost;
     saving = true;
-    failure = said = "";
+    said = "";
+    // Tried again by itself, what was said about it stands until there is an answer.
+    if (!quiet) failure = "";
     const draft = {
       book: origin.book,
       parent: from?.parent ?? origin.folder,
@@ -460,14 +465,17 @@
     const report = await desk.save(id, { ...draft, base });
     saving = false;
     offline = report.unsure === true;
+    later = report.later === true;
     const { written } = report;
     alone = report.alone === true;
     if (offline && !gone) {
       loud = true;
       pace.again();
+      failure = "";
       return false;
     }
-    pace.answered();
+    if (later && !gone) pace.again();
+    else pace.answered();
     if (!written) {
       failure = alone
         ? from
@@ -485,6 +493,7 @@
         );
       return false;
     }
+    failure = "";
     const other: Entry | undefined = written.copy
       ? {
           id: written.copy,
@@ -709,6 +718,10 @@
       {/if}
     </div>
   {/if}
+  {#if offline && changed}
+    <!-- For a low window, where the line that says it has given up its room. -->
+    <p class="low" role="status">{status}</p>
+  {/if}
   {#if fresh && !lost}<p class="who">{who}</p>{/if}
   <!-- Focusable where nothing in it is, so the keyboard can scroll a long note. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -860,6 +873,17 @@
     gap: var(--space-2);
     min-block-size: var(--control-lg);
     padding: var(--space-2) var(--space-4);
+  }
+  .pane:global([data-low]) > header,
+  .pane:not(:global([data-low])) > .low {
+    display: none;
+  }
+  .low {
+    margin: 0;
+    padding-inline: var(--space-4);
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    text-align: end;
   }
   .path,
   .heading {

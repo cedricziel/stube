@@ -36,6 +36,8 @@ export function notesServer() {
     kept: new Set<string>(),
     /** Whether the person may open the whole notebook. */
     whole: true,
+    /** The most notes whose links one rename changes. */
+    most: 75,
     /** The notes that hold a tag. */
     tags: new Map<string, string[]>(),
     /** Answers instead of the route. */
@@ -133,6 +135,20 @@ export function notesServer() {
         const items = all.filter((one) => one.parent === id);
         return Response.json({ items, next_cursor: null, state: "1" });
       }
+      const file = `stube:files:file:${node[1] ?? ""}`;
+      const found = files.get(file);
+      if (found)
+        return Response.json({
+          id: file,
+          kind: "file",
+          name: found.name,
+          parent: found.parent,
+          size: found.text.length,
+          media_type: "text/markdown",
+          available: true,
+          origin: "managed",
+          version: found.version,
+        });
       return Response.json(
         all.find((one) => one.id === id) ?? { id, kind: "folder", name: "" },
       );
@@ -190,9 +206,14 @@ export function notesServer() {
       const body = JSON.parse(init.body as string) as {
         name: string;
         dry_run?: boolean;
+        change_links?: boolean;
       };
       const name = `${body.name}.md`;
-      const from = server.whole ? (server.linked.get(id) ?? []) : [];
+      const from =
+        server.whole && body.change_links !== false
+          ? (server.linked.get(id) ?? [])
+          : [];
+      const many = from.length > server.most;
       const taken = [...files].some(
         ([one, { name: other, parent }]) =>
           one !== id && other === name && parent === file.parent,
@@ -204,6 +225,12 @@ export function notesServer() {
             "urn:stube:problem:conflict",
             "The name is taken",
           );
+        if (many)
+          return problem(
+            409,
+            "urn:stube:problem:files:too-many-links",
+            "Too many notes link to this note",
+          );
         const [before, after] = [file.name.slice(0, -3), body.name];
         file.name = name;
         file.version += 1;
@@ -214,13 +241,23 @@ export function notesServer() {
           if (one !== id) other.version += 1;
         }
       }
+      if (many)
+        return Response.json({
+          id,
+          name,
+          changed: 0,
+          not_changed: from.length,
+          links_checked: true,
+          too_many_links: true,
+        });
       const kept = from.filter((one) => server.kept.has(one)).length;
       return Response.json({
         id,
         name,
         changed: from.length - kept,
         not_changed: kept,
-        links_checked: server.whole,
+        links_checked: server.whole && body.change_links !== false,
+        too_many_links: false,
       });
     }
     const content = /^\/api\/files\/v1\/files\/([\w-]+)\/content$/.exec(
@@ -317,11 +354,15 @@ export function filled(): NotesServer {
 }
 
 /** Mounts Notes and follows its own navigation, as a window does. */
-export function openNotes(server: NotesServer, path = "/") {
+export function openNotes(
+  server: NotesServer,
+  path = "/",
+  module: "notes" | "files" = "notes",
+) {
   const el = document.createElement("div");
   document.body.append(el);
   const base = createTestContext({
-    module: { id: "notes", version: "0.1.0" },
+    module: { id: module, version: "0.1.0" },
     route: path,
   });
   const listeners = new Set<(route: ModuleContext["route"]) => void>();

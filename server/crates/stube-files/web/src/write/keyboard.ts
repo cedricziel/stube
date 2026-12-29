@@ -2,7 +2,11 @@
  * Ends a scroll area where the keyboard begins, while somebody writes in it. Safari lays its
  * keyboard over the page and moves the whole window instead, which hides the line one writes in. An
  * app's web view gets smaller, and nothing is left to do. The area is the last thing in its parent.
+ *
+ * On a phone held sideways the keyboard leaves room for a few lines. The parent is marked with
+ * `data-low` then, so that what stands above and below the text can give up its room.
  */
+const LOW = 260;
 export function aboveKeyboard(area: HTMLElement): (() => void) | undefined {
   const seen = window.visualViewport;
   const room = area.parentElement;
@@ -13,6 +17,7 @@ export function aboveKeyboard(area: HTMLElement): (() => void) | undefined {
     if (seen.scale > 1.01) return;
     // A field elsewhere, such as in a dialog, is brought into view by moving the window.
     const here = area.matches(":focus-within");
+    room.toggleAttribute("data-low", here && seen.height < LOW);
     // Not the area's own end: a margin larger than the room pushes that out of place.
     const end = room.getBoundingClientRect().bottom;
     const next = here ? Math.max(0, Math.round(end - seen.height)) : 0;
@@ -32,6 +37,7 @@ export function aboveKeyboard(area: HTMLElement): (() => void) | undefined {
   return () => {
     over.abort();
     laid.disconnect();
+    room.removeAttribute("data-low");
     area.style.marginBlockEnd = "";
   };
 }

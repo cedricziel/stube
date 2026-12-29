@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { onDestroy, untrack } from "svelte";
-  import { newKey } from "../api.ts";
+  import { newKey, toProblem } from "../api.ts";
   import NameDialog from "../NameDialog.svelte";
   import { type Entry, type Renamed, renameNote } from "./api.ts";
   import { titleOf } from "./tree.ts";
@@ -30,7 +30,9 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   let asked = 0;
   /** One key for each name, so a second press after a lost answer renames once. */
-  let sent = { name: "", key: "" };
+  let sent = { name: "", alone: false, key: "" };
+  /** Too many notes link here, so only the note itself can be renamed. */
+  const alone = $derived(would?.too_many_links ?? false);
 
   $effect(() => {
     if (open) {
@@ -39,7 +41,7 @@
     }
     stop();
     would = undefined;
-    sent = { name: "", key: "" };
+    sent = { name: "", alone: false, key: "" };
   });
   onDestroy(stop);
 
@@ -57,7 +59,9 @@
 
   const description = $derived.by(() => {
     if (!would) return undefined;
-    const { changed, not_changed, links_checked } = would;
+    const { changed, not_changed, links_checked, too_many_links } = would;
+    if (too_many_links)
+      return `${notes(not_changed)} link here, too many to change. Links to the old name in ${notes(not_changed)} will stop working.`;
     if (!links_checked) return `Links to this note will not change, ${PART}`;
     const said: string[] = [];
     if (changed)
@@ -98,14 +102,30 @@
   async function rename(name: string): Promise<void> {
     if (name === title) return;
     stop();
-    if (sent.name !== name) sent = { name, key: newKey() };
+    const only = alone;
+    const old = would?.not_changed ?? 0;
+    if (sent.name !== name || sent.alone !== only)
+      sent = { name, alone: only, key: newKey() };
     const done = await renameNote(
       ctx.api,
       note.id,
-      { name },
+      only ? { name, change_links: false } : { name },
       sent.key,
       ctx.signal,
-    );
+    ).catch((failure: unknown) => {
+      // Sent before the count was there: the next press renames only the note.
+      const problem = toProblem(failure);
+      if (problem.type === "urn:stube:problem:files:too-many-links")
+        count(name);
+      throw failure;
+    });
+    if (only) {
+      ctx.toast(
+        `Renamed to ${titleOf(done.name)}. Links to the old name in ${notes(old)} no longer work.`,
+      );
+      onrenamed();
+      return;
+    }
     const { changed, not_changed, links_checked } = done;
     const said = [`Renamed to ${titleOf(done.name)}.`];
     if (changed)
@@ -122,7 +142,7 @@
 <NameDialog
   bind:open
   title="Rename note"
-  action="Rename"
+  action={alone ? "Rename only the note" : "Rename"}
   initial={suggest ?? title}
   {description}
   oninput={count}

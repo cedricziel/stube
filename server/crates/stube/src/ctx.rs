@@ -316,6 +316,7 @@ pub(crate) fn module_ctx(
         Arc::new(stube_db::records::RecordStore::new(
             services.db.clone(),
             manifest.id,
+            Arc::clone(&services.authz),
         )?),
     )
     // Kept only when the manifest declares `blobs`.

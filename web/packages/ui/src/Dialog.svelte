@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { tick } from "svelte";
   import { tabbable, trapTab } from "./focus.ts";
   import { layerHook } from "./layer-hook.ts";
 
@@ -70,6 +71,44 @@
     }
   });
 
+  /** A phone held sideways shows less than this above its keyboard. */
+  const LOW = 260;
+  let low = $state(false);
+
+  /**
+   * Safari lays the keyboard of a phone over the page, and may move the part that is seen. The
+   * dialog keeps to that part, so its buttons stay in view while somebody types.
+   */
+  $effect(() => {
+    const seen = window.visualViewport;
+    if (!open || !dialog || !seen) return;
+    const { style } = dialog;
+    const fit = (): void => {
+      // Somebody who zooms in moves the window on purpose.
+      if (seen.scale > 1.01) return;
+      const all = document.documentElement.clientHeight;
+      const covered = Math.max(0, Math.round(all - seen.height));
+      const above = Math.min(covered, Math.max(0, Math.round(seen.offsetTop)));
+      style.setProperty("--above", `${String(above)}px`);
+      style.setProperty("--below", `${String(covered - above)}px`);
+      low = covered > 0 && seen.height < LOW;
+    };
+    // The dialog got smaller around the field that somebody is about to fill in.
+    const resized = (): void => {
+      fit();
+      const field = dialog?.querySelector(":focus");
+      if (low)
+        void tick().then(() => field?.scrollIntoView({ block: "nearest" }));
+    };
+    const over = new AbortController();
+    seen.addEventListener("resize", resized, over);
+    seen.addEventListener("scroll", fit, over);
+    fit();
+    return () => {
+      over.abort();
+    };
+  });
+
   // Removing an open dialog fires no `close` event.
   $effect(() => () => {
     if (opener) closed();
@@ -89,6 +128,7 @@
   bind:this={dialog}
   class="dialog"
   class:fullscreen
+  class:low
   class:fill={fullscreen && fill}
   class:bottom={placement === "bottom"}
   class:panel={variant === "panel"}
@@ -127,8 +167,11 @@
 <style>
   .dialog {
     box-sizing: border-box;
+    /* The part of the window that is seen: a keyboard may cover the rest. */
+    --seen: calc(100% - var(--above, 0px) - var(--below, 0px));
+    inset-block: var(--above, 0px) var(--below, 0px);
     width: min(32rem, calc(100vw - var(--space-8)));
-    max-height: calc(100vh - var(--space-8));
+    max-height: calc(var(--seen) - var(--space-8));
     padding: var(--space-6);
     border: 1px solid var(--edge);
     border-radius: var(--radius-lg);
@@ -141,7 +184,7 @@
   .dialog.fullscreen {
     width: 100%;
     max-width: none;
-    height: 100%;
+    height: var(--seen);
     max-height: none;
     margin: 0;
     border: 0;
@@ -162,16 +205,22 @@
   /* Along the bottom edge, square where it meets the edge and at most 44rem wide. */
   .dialog.bottom {
     width: min(44rem, 100vw);
-    max-height: min(80vh, 40rem);
+    max-height: min(80vh, 40rem, var(--seen));
     margin: auto auto 0;
     border-bottom-right-radius: 0;
     border-bottom-left-radius: 0;
   }
   .dialog.panel {
     width: min(46rem, calc(100vw - var(--space-8)));
-    max-height: calc(100vh - var(--space-16) * 2);
+    max-height: calc(var(--seen) - var(--space-16) * 2);
     margin-block: var(--space-16) auto;
     padding: 0;
+  }
+  /* Every line counts here, so the dialog fills what is seen and scrolls. */
+  .dialog.low {
+    max-height: var(--seen);
+    margin-block: auto;
+    padding-block: var(--space-1);
   }
   .dialog.panel.fullscreen {
     width: 100%;

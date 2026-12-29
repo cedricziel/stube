@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../layout/stube_action_page.dart';
+import '../texts/stube_texts.dart';
 import '../theme/tokens.dart';
 
 /// What a first launch shows: which app this is, and the ways in.
@@ -38,6 +39,7 @@ class WelcomePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
+    final says = StubeTexts.of(context);
     return StubeActionPage(
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -59,7 +61,7 @@ class WelcomePage extends StatelessWidget {
       actions: <Widget>[
         FilledButton(
           onPressed: onConnect,
-          child: const Text('Connect to your Stube'),
+          child: Text(says.connectToYours, textAlign: TextAlign.center),
         ),
         if (onInvitation case final invited?)
           OutlinedButton(
@@ -69,12 +71,12 @@ class WelcomePage extends StatelessWidget {
               tapTargetSize: MaterialTapTargetSize.padded,
             ),
             onPressed: invited,
-            child: const Text('I have an invitation link'),
+            child: Text(says.haveInvitation, textAlign: TextAlign.center),
           ),
         if (onGuestUpload case final open?)
           TextButton(
             onPressed: open,
-            child: const Text('Send a file as a guest'),
+            child: Text(says.sendAsGuest, textAlign: TextAlign.center),
           ),
       ],
     );

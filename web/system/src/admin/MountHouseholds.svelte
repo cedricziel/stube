@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Checkbox, Dialog } from "@stube/ui";
-  import { call, explain, listAll } from "../api.ts";
+  import { apiClient, explain } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { AdminHousehold, AdminMount } from "./api.ts";
   import { adminTexts } from "../texts/admin/index.ts";
@@ -29,8 +29,12 @@
 
   async function load(): Promise<void> {
     const [folders, homes] = await Promise.all([
-      listAll<AdminMount>(ctx.api, "/admin/files/mounts", ctx.signal),
-      listAll<AdminHousehold>(ctx.api, "/admin/households", ctx.signal),
+      apiClient(ctx.api)
+        .GET("/api/v1/admin/files/mounts", { signal: ctx.signal })
+        .then(({ data }) => data.items),
+      apiClient(ctx.api)
+        .GET("/api/v1/admin/households", { signal: ctx.signal })
+        .then(({ data }) => data.items),
     ]);
     mounts = folders;
     const { compare } = new Intl.Collator(locale);
@@ -62,12 +66,11 @@
     busy = true;
     refusal = null;
     try {
-      const { data } = await call<AdminMount>(
-        ctx.api,
-        "PUT",
-        `/admin/files/mounts/${encodeURIComponent(mount.id)}/households`,
+      const { data } = await apiClient(ctx.api).PUT(
+        "/api/v1/admin/files/mounts/{id}/households",
         {
-          body: { households: everyone ? [EVERYONE] : chosen },
+          params: { path: { id: mount.id } },
+          body: { households: everyone ? [EVERYONE] : [...chosen] },
           signal: ctx.signal,
         },
       );

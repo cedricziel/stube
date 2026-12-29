@@ -144,6 +144,8 @@ The web desktop takes its texts from `texts()` in `web/shell/src/texts/`. Read t
 
 The components of `@stube/ui` bring their own texts, from `uiTexts()`. A translated window calls `provideUiTexts(await loadUiTexts(session.locale))` in its root component; without it they stay in English. It also sets `lang` on its root element, because the desktop marks every app as English. Settings and Admin do both through `mountTranslated` in `web/system/src/mount.ts`. The texts of Settings are in `web/system/src/texts/`, those of Admin in its `admin/` folder; both use `catalogue`. There, `call` also puts the server's problems into German.
 
+In Flutter, a shared screen takes its texts from `StubeTexts.of(context)` in `clients/packages/stube_ui/lib/src/texts/`, and an app keeps its own beside it, such as `HubTexts`. Each language is a class, and "Sie" extends "du". The app puts a `StubeLanguageScope` above its pages; without one, the texts are English. Wrap a page that is translated completely in `StubeTranslated`, which also puts Flutter's own texts, such as the back button, into the language. So far these are Hub's pages before signing in.
+
 German says "du", in short sentences. `de_formal.rs` holds only the texts that differ with "Sie", so change both files together; a test there finds a forgotten "du". Both use these words everywhere:
 
 | English | German |
