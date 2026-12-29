@@ -335,12 +335,15 @@ describe("Reading a PDF", () => {
     await page.evaluate(() => {
       Reflect.deleteProperty(window, "OffscreenCanvas");
     });
-    for (const name of ["a large shape in a tile", "a large shape in a letter"]) {
+    for (const name of ["a large shape in a tile", "a large shape in a letter", "a line in each of several tiles"]) {
       await open(`Inside, ${name}`);
       await sees(REFUSED);
       await page.keyboard.press("Escape");
       await preview().waitFor({ state: "detached" });
     }
+    await open("Inside, a page of drawn letters");
+    await drawn(1).waitFor();
+    expect(await ink(1)).toBeGreaterThan(0.01);
   });
 
   it.each(HOSTS)("a_refused_page_says_so_in_the_part_in_view: %s", async (host) => {

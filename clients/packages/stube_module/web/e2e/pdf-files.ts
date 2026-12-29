@@ -171,8 +171,8 @@ export const BUSY: Readonly<Record<string, () => Buffer>> = {
 };
 
 const steps = (count: number): string => "0 0 m 9 9 l S\n".repeat(count);
-const zigzag = (count: number): string =>
-  `0 0 m\n${Array.from({ length: count }, (_, n) => `${String(n % 595)} ${String((n * 7) % 842)} l\n`).join("")}f*\n`;
+const zigzag = (count: number, end = "f*"): string =>
+  `0 0 m\n${Array.from({ length: count }, (_, n) => `${String(n % 595)} ${String((n * 7) % 842)} l\n`).join("")}${end}\n`;
 const stream = (dict: string, content: string): Buffer => {
   const data = deflateSync(content);
   return Buffer.concat([
@@ -228,10 +228,14 @@ export const INNER_REFUSED: Readonly<Record<string, () => Buffer>> = {
   "a large shape in a letter": () => lettered(zigzag(190_000)),
   "a letter again and again": () => lettered(steps(50_000), 60),
   "a tile in a tile": () => tiled("/Pattern cs /Next scn\n" + "0 0 595 842 re f\n".repeat(40), steps(50_000)),
+  // Each alone is within the limit.
+  "a long line in each of several tiles": () => tiled(...Array.from({ length: 5 }, () => zigzag(180_000, "S"))),
   "many small tiles": () => tiled(...Array.from({ length: 30 }, () => steps(5_000))),
 };
 export const INNER_DRAWN: Readonly<Record<string, () => Buffer>> = {
   "an ordinary tile": () => tiled("0 0.4 0.4 rg 100 100 300 300 re f\n"),
   "an ordinary letter": () => lettered("100 100 700 700 re f\n"),
+  // Too much for a window that draws itself.
+  "a line in each of several tiles": () => tiled(...Array.from({ length: 10 }, () => zigzag(30_000, "S"))),
   "a page of drawn letters": () => lettered(round, 5_000),
 };

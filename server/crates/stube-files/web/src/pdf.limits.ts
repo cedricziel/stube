@@ -8,12 +8,14 @@
  * Numbers in the lines and shapes drawn in one go. A worker told to end finishes that first: 600,000
  * take it some seconds. The window, which draws where no worker can, stands still meanwhile.
  */
-export const MOST_DRAWING = { worker: 600_000, window: 100_000 };
+const MOST_DRAWING = { worker: 600_000, window: 100_000 };
 /**
  * Numbers in one filled shape or clip, three for each straight piece. With twice as many WebKit
  * takes 15 seconds to fill a shape and leaves the paper empty without an error. Lines are fine.
  */
 const MOST_FILLED = 150_000;
+/** PDF.js lets the window work, or the worker end, only after this many steps of the page itself. */
+const BATCH = 11;
 /** Steps of one page. A step takes about 350 bytes, and a tab of a phone has little more than 1 GB. */
 export const MOST_STEPS = 1_000_000;
 /**
@@ -27,7 +29,7 @@ const REFUSED = 0;
 type Ops = Readonly<Record<"constructPath" | "stroke" | "closeStroke", number>>;
 
 /** The numbers in the path of a step; throws for a shape too large to fill. */
-export function numbersIn(ops: Ops, step: number | undefined, args: unknown): number {
+function numbersIn(ops: Ops, step: number | undefined, args: unknown): number {
   if (step !== ops.constructPath) return 0;
   const [paint, [path]] = args as [number, [ArrayLike<number> | null]];
   const numbers = path?.length ?? 0;
@@ -55,25 +57,40 @@ export function endsHere(task: object, list: List): boolean {
   return true;
 }
 
-interface Drawn {
-  steps: number;
-  numbers: number;
+/** What was drawn of a page. A step costs the numbers in its own path and in the lists it runs. */
+class Drawn {
+  innerSteps = 0;
+  /** The costs of the last steps, and their sum. */
+  readonly #costs = Array<number>(BATCH).fill(0);
+  #at = 0;
+  #numbers = 0;
+
+  nextStep(): void {
+    this.#at = (this.#at + 1) % BATCH;
+    this.#numbers -= this.#costs[this.#at] ?? 0;
+    this.#costs[this.#at] = 0;
+  }
+
+  add(numbers: number): void {
+    this.#costs[this.#at] = (this.#costs[this.#at] ?? 0) + numbers;
+    this.#numbers += numbers;
+    if (this.#numbers > MOST_DRAWING[typeof document === "undefined" ? "worker" : "window"])
+      throw new Error("Too much to draw");
+  }
 }
 const pages = new WeakMap<object, Drawn>();
 /** The page being drawn: its inner lists run to their end within one of its own steps. */
-let page: Drawn = { steps: 0, numbers: 0 };
+let page = new Drawn();
 
-/** Before each step that `graphics` draws; throws when the inner steps of the page become too much. */
+/** Before each step that `graphics` draws; throws when the page asks for too much. */
 export function countStep(graphics: object, isInner: boolean, ops: Ops, step: number | undefined, args: unknown): true {
-  if (!isInner) {
-    page = pages.get(graphics) ?? { steps: 0, numbers: 0 };
-    page.numbers = 0;
+  if (isInner) {
+    if (++page.innerSteps > MOST_STEPS) throw new Error("Too many steps");
+  } else {
+    page = pages.get(graphics) ?? new Drawn();
     pages.set(graphics, page);
-    return true;
+    page.nextStep();
   }
-  page.steps++;
-  page.numbers += numbersIn(ops, step, args);
-  if (page.steps > MOST_STEPS) throw new Error("Too many steps");
-  if (page.numbers > MOST_DRAWING[typeof document === "undefined" ? "worker" : "window"]) throw new Error("Too much to draw");
+  page.add(numbersIn(ops, step, args));
   return true;
 }
