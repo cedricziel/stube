@@ -3,7 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../stube_icon.dart';
 import '../theme/tokens.dart';
 
-/// A settings row with a switch: the value applies as soon as it is flipped.
+/// A settings row with a switch: the value applies as soon as it is flipped. At large text the
+/// switch goes under the words, so they keep the row's width.
 class StubeSwitchTile extends StatelessWidget {
   /// Creates the row.
   const StubeSwitchTile({
@@ -36,22 +37,40 @@ class StubeSwitchTile extends StatelessWidget {
     final tokens = Theme.of(context).extension<StubeTokens>();
     final scheme = Theme.of(context).colorScheme;
     final style = Theme.of(context).textTheme;
+    final words = subtitle == null
+        ? null
+        : Text(
+            subtitle!,
+            style: style.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+          );
+    final padding = flush
+        ? EdgeInsets.zero
+        : EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0);
+    if (MediaQuery.textScalerOf(context).scale(1) >= 1.5) {
+      final change = onChanged;
+      return MergeSemantics(
+        child: ListTile(
+          title: Text(title),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              ?words,
+              Switch(value: value, onChanged: change),
+            ],
+          ),
+          enabled: change != null,
+          onTap: change == null ? null : () => change(!value),
+          contentPadding: padding,
+        ),
+      );
+    }
     return MergeSemantics(
       child: SwitchListTile(
         title: Text(title),
-        subtitle: subtitle == null
-            ? null
-            : Text(
-                subtitle!,
-                style: style.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
+        subtitle: words,
         value: value,
         onChanged: onChanged,
-        contentPadding: flush
-            ? EdgeInsets.zero
-            : EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
+        contentPadding: padding,
       ),
     );
   }

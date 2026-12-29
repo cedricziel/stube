@@ -11,14 +11,20 @@ import '../theme/tokens.dart';
 /// all when something else already carries it.
 class StubeMessageBlock extends StatelessWidget {
   /// A message that tells the person something.
-  const StubeMessageBlock.info({required this.message, super.key})
-    : icon = 'info',
-      isError = false;
+  const StubeMessageBlock.info({
+    required this.message,
+    this.plain = false,
+    super.key,
+  }) : icon = 'info',
+       isError = false;
 
   /// A message that says something went wrong.
-  const StubeMessageBlock.error({required this.message, super.key})
-    : icon = 'error',
-      isError = true;
+  const StubeMessageBlock.error({
+    required this.message,
+    this.plain = false,
+    super.key,
+  }) : icon = 'error',
+       isError = true;
 
   /// The words.
   final String message;
@@ -28,6 +34,9 @@ class StubeMessageBlock extends StatelessWidget {
 
   /// Whether the message says something went wrong.
   final bool isError;
+
+  /// Whether the words are in the normal body weight, for more than a sentence or two.
+  final bool plain;
 
   @override
   Widget build(BuildContext context) {
@@ -44,7 +53,9 @@ class StubeMessageBlock extends StatelessWidget {
         Expanded(
           child: Text(
             message,
-            style: theme.textTheme.bodyMedium?.copyWith(color: color),
+            style:
+                (plain ? theme.textTheme.bodyLarge : theme.textTheme.bodyMedium)
+                    ?.copyWith(color: color),
           ),
         ),
       ],

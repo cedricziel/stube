@@ -742,6 +742,16 @@ An item whose original the phone does not hand out SHALL be skipped, SHALL be na
 
 The Backup screen SHALL let the person change the album choice, the network rule, the charger rule and whether videos are included on a set-up phone, and the backup settings SHALL let them turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again, which SHALL bring automatic backup back if it was on before. Neither SHALL delete anything on the server or on the phone.
 
+#### Scenario: The phone albums switch applies at once
+
+- **WHEN** the person turns "Create my phone albums in Stube" on where it would fill a shared album, and then cancels the question
+- **THEN** nothing is saved and the switch stays off; without a shared album it is saved at once, and a choice that cannot be saved puts the switch back and says so
+
+#### Scenario: Turning backup off asks
+
+- **WHEN** the person chooses "Turn off backup"
+- **THEN** the app asks first, and Cancel leaves backup on
+
 #### Scenario: A changed rule applies to what is next
 
 - **WHEN** the person changes "Wi-Fi only" to allow mobile data
@@ -836,7 +846,7 @@ While backup on this phone adds photos to a Stube album, the screens that show w
 
 #### Scenario: The choice changes
 
-- **WHEN** the person changes the albums on the Backup screen, or saves the backup settings or turns backup on there
+- **WHEN** the person changes the albums on the Backup screen, or changes the backup settings or turns backup on there
 - **THEN** the app asks again who sees the albums backup fills
 
 #### Scenario: Another album

@@ -108,9 +108,10 @@ Future<Set<String>> albumsFilledWith(
   required LibrarySource source,
   required Set<String>? chosen,
   required Set<String> shared,
+  bool? on,
 }) async {
   final record = PhoneAlbumRecord.of(durable);
-  if (!await record.enabled(selected: chosen != null)) return const {};
+  if (!(on ?? await record.enabled(selected: chosen != null))) return const {};
   final made = await record.made();
   final filled = chosen ?? await _ordinaryAlbums(source);
   final ticked = chosen == null ? await _everyShared(source) : shared;
