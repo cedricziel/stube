@@ -357,6 +357,40 @@ class AdminAccounts {
   };
 }
 
+class AdminHousehold {
+  const AdminHousehold({required this.id, required this.name});
+
+  factory AdminHousehold.fromJson(Map<String, dynamic> json) =>
+      AdminHousehold(id: json['id'] as String, name: json['name'] as String);
+
+  final String id;
+  final String name;
+  Map<String, dynamic> toJson() => {'id': id, 'name': name};
+}
+
+class AdminHouseholds {
+  const AdminHouseholds({required this.items, this.nextCursor});
+
+  factory AdminHouseholds.fromJson(Map<String, dynamic> json) =>
+      AdminHouseholds(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => AdminHousehold.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<AdminHousehold> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
 /// A safe instance-admin summary. It includes the owning household, never the payload.
 class AdminJobItem {
   const AdminJobItem({
