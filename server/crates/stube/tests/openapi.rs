@@ -131,3 +131,41 @@ fn every_path_id_states_its_form() {
     }
     assert!(unclear.is_empty(), "{unclear:#?}");
 }
+
+/// Core operations whose success answer the document still leaves out (client-architecture
+/// tasks 43.4 and 43.5). Describe an operation and take it off; never add one.
+const UNDESCRIBED: [&str; 11] = [
+    "DELETE /api/v1/admin/households/{household_id}/quota",
+    "DELETE /api/v1/storage/quotas/accounts/{account_id}",
+    "GET /api/v1/blobs/{blake3}",
+    "GET /api/v1/storage/quotas",
+    "GET /api/v1/storage/usage",
+    "GET /api/v1/ui/desktop",
+    "GET /api/v1/ui/manifest",
+    "HEAD /api/v1/blobs/{blake3}",
+    "PUT /api/v1/admin/households/{household_id}/quota",
+    "PUT /api/v1/storage/quotas/accounts/{account_id}",
+    "PUT /api/v1/ui/desktop",
+];
+
+/// A generated client types an operation without a success answer as one that returns
+/// nothing, so its caller cannot read what the server sent.
+#[test]
+fn every_core_operation_describes_its_success() {
+    let modules: Vec<Box<dyn stube_sdk::Module>> = Vec::new();
+    let document: serde_json::Value =
+        serde_json::from_str(&stube::server::openapi_document(modules, "0.0.0").unwrap()).unwrap();
+    let mut missing = Vec::new();
+    for (path, item) in document["paths"].as_object().unwrap() {
+        for (method, operation) in item.as_object().unwrap() {
+            let described = operation["responses"]
+                .as_object()
+                .is_some_and(|all| all.keys().any(|status| status.starts_with('2')));
+            if !described {
+                missing.push(format!("{} {path}", method.to_uppercase()));
+            }
+        }
+    }
+    missing.sort();
+    assert_eq!(missing, UNDESCRIBED);
+}

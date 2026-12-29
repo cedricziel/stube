@@ -64,6 +64,7 @@ stube-mcp.workspace = true
 # The integration tests use the `testing` helpers; enable them always.
 stube-identity = { path = ".", features = ["testing"] }
 stube-sdk = { workspace = true, features = ["core-mint"] }
+stube-testkit.workspace = true
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tower = { workspace = true, features = ["util"] }

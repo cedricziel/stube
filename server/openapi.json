@@ -1,6 +1,22 @@
 {
   "components": {
     "schemas": {
+      "AcceptedInvitation": {
+        "additionalProperties": false,
+        "properties": {
+          "household_id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "household_id",
+          "role"
+        ],
+        "type": "object"
+      },
       "ActivityActor": {
         "description": "One `ActivityStreams` actor.",
         "properties": {
@@ -301,6 +317,22 @@
         },
         "required": [
           "label"
+        ],
+        "type": "object"
+      },
+      "AddedPasskey": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -743,6 +775,88 @@
           "id",
           "title",
           "artists"
+        ],
+        "type": "object"
+      },
+      "AppPassword": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "household_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "prefix",
+          "name",
+          "household_id",
+          "scopes",
+          "created_at",
+          "last_used_at"
+        ],
+        "type": "object"
+      },
+      "AppPasswordRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "AppPasswords": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppPassword"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
         ],
         "type": "object"
       },
@@ -2960,6 +3074,52 @@
         ],
         "type": "object"
       },
+      "CreatedAppPassword": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "household_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "prefix",
+          "name",
+          "household_id",
+          "scopes",
+          "created_at",
+          "last_used_at",
+          "password"
+        ],
+        "type": "object"
+      },
       "CreatedDeviceSetup": {
         "additionalProperties": false,
         "properties": {
@@ -2977,6 +3137,42 @@
           "url",
           "qr_svg",
           "expires_at"
+        ],
+        "type": "object"
+      },
+      "CreatedInvitation": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "max_uses": {
+            "type": "integer"
+          },
+          "role": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "uses": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "expires_at",
+          "max_uses",
+          "uses",
+          "created_at",
+          "url"
         ],
         "type": "object"
       },
@@ -3020,6 +3216,45 @@
           "role",
           "expires_at",
           "has_password"
+        ],
+        "type": "object"
+      },
+      "CreatedPersonalAccessToken": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "household_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "token",
+          "prefix",
+          "name",
+          "household_id",
+          "scopes",
+          "expires_at"
         ],
         "type": "object"
       },
@@ -3824,6 +4059,26 @@
         ],
         "type": "object"
       },
+      "Household": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "HouseholdList": {
         "description": "The body of `PUT /admin/files/mounts/{id}/households`.",
         "properties": {
@@ -3893,6 +4148,30 @@
         "required": [
           "items",
           "next_cursor"
+        ],
+        "type": "object"
+      },
+      "HouseholdName": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "HouseholdRoleChange": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "role"
         ],
         "type": "object"
       },
@@ -4045,6 +4324,90 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "Invitation": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "max_uses": {
+            "type": "integer"
+          },
+          "role": {
+            "type": "string"
+          },
+          "uses": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "expires_at",
+          "max_uses",
+          "uses",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "InvitationAcceptance": {
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "type": "object"
+      },
+      "InvitationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_in_days": {
+            "type": "integer"
+          },
+          "max_uses": {
+            "type": "integer"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "type": "object"
+      },
+      "Invitations": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Invitation"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
         ],
         "type": "object"
       },
@@ -4401,6 +4764,56 @@
         ],
         "type": "object"
       },
+      "LinkedIdentities": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LinkedIdentity"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "LinkedIdentity": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "iss": {
+            "type": "string"
+          },
+          "linked_at": {
+            "type": "string"
+          },
+          "provider_name": {
+            "type": "string"
+          },
+          "sub": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "provider_name",
+          "iss",
+          "sub",
+          "email",
+          "linked_at"
+        ],
+        "type": "object"
+      },
       "LinkedNote": {
         "description": "A note that links to the one asked for.",
         "properties": {
@@ -4524,6 +4937,68 @@
           "updated",
           "unread_count"
         ],
+        "type": "object"
+      },
+      "Me": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email_verified": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "instance_admin": {
+            "type": "boolean"
+          },
+          "language": {
+            "description": "A language tag, such as `de`; `null` for each device's own",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "language",
+          "display_name",
+          "email",
+          "email_verified",
+          "instance_admin"
+        ],
+        "type": "object"
+      },
+      "MeChange": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "language": {
+            "description": "A language tag, such as `de`; `null` for each device's own",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "username": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "MemberSignOutRequest": {
@@ -4768,6 +5243,79 @@
         ],
         "type": "object"
       },
+      "MyExport": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "consent_grants": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "exported_at": {
+            "type": "string"
+          },
+          "federated_identities": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "memberships": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "passkeys": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "personal_access_tokens": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "sessions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "token_grants": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "exported_at",
+          "account",
+          "memberships",
+          "consent_grants",
+          "sessions",
+          "token_grants",
+          "personal_access_tokens",
+          "passkeys",
+          "federated_identities"
+        ],
+        "type": "object"
+      },
       "MyHousehold": {
         "additionalProperties": false,
         "properties": {
@@ -4807,6 +5355,192 @@
           "items": {
             "items": {
               "$ref": "#/components/schemas/MyHousehold"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "MyPasskey": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "possibly_cloned": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "possibly_cloned",
+          "created_at",
+          "last_used_at"
+        ],
+        "type": "object"
+      },
+      "MyPasskeys": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MyPasskey"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "MySession": {
+        "additionalProperties": false,
+        "properties": {
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "household_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "language": {
+            "description": "A language tag, such as `de`; `null` for each device's own",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "account_id",
+          "household_id",
+          "role",
+          "client_id",
+          "scopes",
+          "kind",
+          "language"
+        ],
+        "type": "object"
+      },
+      "MySignIn": {
+        "additionalProperties": false,
+        "properties": {
+          "client": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "current": {
+            "type": "boolean"
+          },
+          "household": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "household_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "client",
+          "client_id",
+          "household",
+          "household_id",
+          "created_at",
+          "last_used_at",
+          "ip",
+          "current"
+        ],
+        "type": "object"
+      },
+      "MySignIns": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MySignIn"
             },
             "type": "array"
           },
@@ -5179,6 +5913,149 @@
           "icon",
           "updated_at",
           "deep_link"
+        ],
+        "type": "object"
+      },
+      "PasskeyRegistration": {
+        "additionalProperties": false,
+        "properties": {
+          "ceremony": {
+            "type": "string"
+          },
+          "options": {
+            "additionalProperties": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "ceremony",
+          "options"
+        ],
+        "type": "object"
+      },
+      "PasskeyRegistrationFinish": {
+        "additionalProperties": false,
+        "properties": {
+          "ceremony": {
+            "type": "string"
+          },
+          "credential": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ceremony",
+          "name",
+          "credential"
+        ],
+        "type": "object"
+      },
+      "PasswordChange": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "type": "string"
+          },
+          "totp_code": {
+            "type": "string"
+          },
+          "totp_secret": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "password",
+          "totp_secret",
+          "totp_code"
+        ],
+        "type": "object"
+      },
+      "PersonalAccessToken": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "household_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "prefix",
+          "name",
+          "household_id",
+          "scopes",
+          "expires_at",
+          "last_used_at"
+        ],
+        "type": "object"
+      },
+      "PersonalAccessTokenRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_in_days": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "PersonalAccessTokens": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PersonalAccessToken"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
         ],
         "type": "object"
       },
@@ -6601,6 +7478,21 @@
         },
         "required": [
           "unused"
+        ],
+        "type": "object"
+      },
+      "RecoveryCodes": {
+        "additionalProperties": false,
+        "properties": {
+          "codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "codes"
         ],
         "type": "object"
       },
@@ -21983,6 +22875,9 @@
           }
         ],
         "responses": {
+          "204": {
+            "description": "The household is gone"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -22038,6 +22933,24 @@
       "get": {
         "operationId": "getHousehold",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Household"
+                }
+              }
+            },
+            "description": "The caller's household",
+            "headers": {
+              "ETag": {
+                "description": "The version to send as `If-Match` with a change",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -22084,6 +22997,15 @@
         "operationId": "updateHousehold",
         "parameters": [
           {
+            "description": "The household's `ETag` as the caller last read it; `*` is refused",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -22093,7 +23015,35 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HouseholdName"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Household"
+                }
+              }
+            },
+            "description": "The renamed household",
+            "headers": {
+              "ETag": {
+                "description": "The version to send as `If-Match` with a change",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -22265,6 +23215,16 @@
       "get": {
         "operationId": "listInvitations",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitations"
+                }
+              }
+            },
+            "description": "The pending invitations, without links"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -22320,7 +23280,27 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvitationRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedInvitation"
+                }
+              }
+            },
+            "description": "The invitation and its link, sent only this once"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -22398,6 +23378,9 @@
           }
         ],
         "responses": {
+          "204": {
+            "description": "The link no longer works"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -22755,6 +23738,9 @@
           }
         ],
         "responses": {
+          "204": {
+            "description": "The member has left"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -22829,7 +23815,27 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HouseholdRoleChange"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HouseholdMember"
+                }
+              }
+            },
+            "description": "The changed member"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -23524,7 +24530,35 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HouseholdName"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Household"
+                }
+              }
+            },
+            "description": "The new household",
+            "headers": {
+              "ETag": {
+                "description": "The version to send as `If-Match` with a change",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -23590,7 +24624,27 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvitationAcceptance"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptedInvitation"
+                }
+              }
+            },
+            "description": "The joined household"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -24100,6 +25154,9 @@
           }
         ],
         "responses": {
+          "204": {
+            "description": "The account is gone"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -24155,6 +25212,24 @@
       "get": {
         "operationId": "getMe",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "The caller's account",
+            "headers": {
+              "ETag": {
+                "description": "The version to send as `If-Match` with a change",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -24199,6 +25274,15 @@
         "operationId": "updateMe",
         "parameters": [
           {
+            "description": "The account's `ETag` as the caller last read it",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -24208,7 +25292,35 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeChange"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "The changed account",
+            "headers": {
+              "ETag": {
+                "description": "The version to send as `If-Match` with a change",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -24266,6 +25378,16 @@
       "get": {
         "operationId": "listAppPasswords",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppPasswords"
+                }
+              }
+            },
+            "description": "The caller's app passwords, without values"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -24321,7 +25443,27 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedAppPassword"
+                }
+              }
+            },
+            "description": "The password, sent only this once"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -24399,6 +25541,9 @@
           }
         ],
         "responses": {
+          "204": {
+            "description": "The app password no longer works"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -24533,6 +25678,16 @@
       "get": {
         "operationId": "exportMe",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyExport"
+                }
+              }
+            },
+            "description": "What Stube holds about the account"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -24580,6 +25735,16 @@
       "get": {
         "operationId": "listMyFederatedIdentities",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedIdentities"
+                }
+              }
+            },
+            "description": "The sign-ins with other providers"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -24647,6 +25812,9 @@
           }
         ],
         "responses": {
+          "204": {
+            "description": "The provider is no longer linked"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -24759,6 +25927,16 @@
       "get": {
         "operationId": "listMyPasskeys",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyPasskeys"
+                }
+              }
+            },
+            "description": "The caller's passkeys"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -24817,6 +25995,16 @@
           }
         ],
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyRegistration"
+                }
+              }
+            },
+            "description": "What the browser needs to make a passkey"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -24884,7 +26072,27 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyRegistrationFinish"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddedPasskey"
+                }
+              }
+            },
+            "description": "The added passkey"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -24962,6 +26170,9 @@
           }
         ],
         "responses": {
+          "204": {
+            "description": "The passkey is gone"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -25029,7 +26240,20 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChange"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "204": {
+            "description": "The password is set"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -25153,6 +26377,16 @@
           }
         ],
         "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            },
+            "description": "The new codes, sent only this once"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -25210,6 +26444,16 @@
       "get": {
         "operationId": "getMySession",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MySession"
+                }
+              }
+            },
+            "description": "What the caller's token stands for"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -25255,6 +26499,16 @@
       "get": {
         "operationId": "listMySessions",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MySignIns"
+                }
+              }
+            },
+            "description": "The caller's sign-ins"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -25322,6 +26576,9 @@
           }
         ],
         "responses": {
+          "204": {
+            "description": "The sign-in has ended"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -25460,6 +26717,16 @@
       "get": {
         "operationId": "listPersonalAccessTokens",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalAccessTokens"
+                }
+              }
+            },
+            "description": "The caller's tokens, without values"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -25515,7 +26782,27 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonalAccessTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedPersonalAccessToken"
+                }
+              }
+            },
+            "description": "The token, sent only this once"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -25593,6 +26880,9 @@
           }
         ],
         "responses": {
+          "204": {
+            "description": "The token no longer works"
+          },
           "401": {
             "content": {
               "application/problem+json": {

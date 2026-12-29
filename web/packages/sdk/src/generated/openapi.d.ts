@@ -3026,6 +3026,10 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AcceptedInvitation: {
+            household_id: string;
+            role: string;
+        };
         /** @description One `ActivityStreams` actor. */
         ActivityActor: {
             /** @description Global actor ID. */
@@ -3117,6 +3121,10 @@ export interface components {
             /** Format: uuid */
             list_id?: string;
             title: string;
+        };
+        AddedPasskey: {
+            id: string;
+            name: string;
         };
         AddShoppingItem: {
             label: string;
@@ -3286,6 +3294,23 @@ export interface components {
              * @description Track number when known.
              */
             track_number?: number | null;
+        };
+        AppPassword: {
+            created_at: string;
+            household_id: string;
+            id: string;
+            last_used_at: string | null;
+            name: string;
+            prefix: string;
+            scopes: string[];
+        };
+        AppPasswordRequest: {
+            name: string;
+            scopes?: string[];
+        };
+        AppPasswords: {
+            items: components["schemas"]["AppPassword"][];
+            next_cursor: string | null;
         };
         /** @description An album associated with a caller-visible artist. */
         ArtistAlbum: {
@@ -4119,10 +4144,29 @@ export interface components {
              */
             revision: string;
         };
+        CreatedAppPassword: {
+            created_at: string;
+            household_id: string;
+            id: string;
+            last_used_at: string | null;
+            name: string;
+            password: string;
+            prefix: string;
+            scopes: string[];
+        };
         CreatedDeviceSetup: {
             expires_at: string;
             qr_svg: string;
             url: string;
+        };
+        CreatedInvitation: {
+            created_at: string;
+            expires_at: string;
+            id: string;
+            max_uses: number;
+            role: string;
+            url: string;
+            uses: number;
         };
         /** @description A link as its creation returns it: the only time the token appears. */
         CreatedLink: {
@@ -4140,6 +4184,15 @@ export interface components {
             token: string;
             /** @description `<public_url>/s/#<token>`; the token is in the fragment. */
             url: string;
+        };
+        CreatedPersonalAccessToken: {
+            expires_at: string;
+            household_id: string;
+            id: string;
+            name: string;
+            prefix: string;
+            scopes: string[];
+            token: string;
         };
         CreatedRecoveryLink: {
             expires_at: string;
@@ -4394,6 +4447,11 @@ export interface components {
             /** @description Number of this caller's visible tracks with this genre. */
             track_count: number;
         };
+        Household: {
+            created_at: string;
+            id: string;
+            name: string;
+        };
         /** @description The body of `PUT /admin/files/mounts/{id}/households`. */
         HouseholdList: {
             /** @description Household UUIDs, `["*"]` for everyone, or `[]` for the configured list alone. */
@@ -4410,6 +4468,12 @@ export interface components {
         HouseholdMembers: {
             items: components["schemas"]["HouseholdMember"][];
             next_cursor: string | null;
+        };
+        HouseholdName: {
+            name: string;
+        };
+        HouseholdRoleChange: {
+            role: string;
         };
         IdentityProvider: {
             allow_account_creation: boolean;
@@ -4445,6 +4509,26 @@ export interface components {
         };
         IdentityProviders: {
             items: components["schemas"]["IdentityProvider"][];
+        };
+        Invitation: {
+            created_at: string;
+            expires_at: string;
+            id: string;
+            max_uses: number;
+            role: string;
+            uses: number;
+        };
+        InvitationAcceptance: {
+            token: string;
+        };
+        InvitationRequest: {
+            expires_in_days?: number;
+            max_uses?: number;
+            role: string;
+        };
+        Invitations: {
+            items: components["schemas"]["Invitation"][];
+            next_cursor: string | null;
         };
         /** @description A safe job summary. The payload is intentionally absent. */
         JobItem: {
@@ -4555,6 +4639,17 @@ export interface components {
              */
             tracks: number;
         };
+        LinkedIdentities: {
+            items: components["schemas"]["LinkedIdentity"][];
+        };
+        LinkedIdentity: {
+            email: string | null;
+            id: string;
+            iss: string;
+            linked_at: string;
+            provider_name: string;
+            sub: string;
+        };
         /** @description A note that links to the one asked for. */
         LinkedNote: {
             /** @description The note's global ID. */
@@ -4627,6 +4722,22 @@ export interface components {
             before?: string | null;
             /** @description These, at most 100. One the caller cannot see is skipped. */
             ids?: string[] | null;
+        };
+        Me: {
+            display_name: string;
+            email: string | null;
+            email_verified: boolean;
+            id: string;
+            instance_admin: boolean;
+            /** @description A language tag, such as `de`; `null` for each device's own */
+            language: string | null;
+            username: string;
+        };
+        MeChange: {
+            display_name?: string;
+            /** @description A language tag, such as `de`; `null` for each device's own */
+            language?: string | null;
+            username?: string;
         };
         MemberSignOutRequest: {
             revoke_app_credentials?: boolean;
@@ -4746,6 +4857,33 @@ export interface components {
              */
             updated: number;
         };
+        MyExport: {
+            account: {
+                [key: string]: unknown;
+            };
+            consent_grants: {
+                [key: string]: unknown;
+            }[];
+            exported_at: string;
+            federated_identities: {
+                [key: string]: unknown;
+            }[];
+            memberships: {
+                [key: string]: unknown;
+            }[];
+            passkeys: {
+                [key: string]: unknown;
+            }[];
+            personal_access_tokens: {
+                [key: string]: unknown;
+            }[];
+            sessions: {
+                [key: string]: unknown;
+            }[];
+            token_grants: {
+                [key: string]: unknown;
+            }[];
+        };
         MyHousehold: {
             current: boolean;
             id: string;
@@ -4755,6 +4893,42 @@ export interface components {
         };
         MyHouseholds: {
             items: components["schemas"]["MyHousehold"][];
+            next_cursor: string | null;
+        };
+        MyPasskey: {
+            created_at: string;
+            id: string;
+            last_used_at: string | null;
+            name: string;
+            possibly_cloned: boolean;
+        };
+        MyPasskeys: {
+            items: components["schemas"]["MyPasskey"][];
+        };
+        MySession: {
+            account_id: string | null;
+            client_id: string | null;
+            household_id: string | null;
+            kind: string;
+            /** @description A language tag, such as `de`; `null` for each device's own */
+            language: string | null;
+            role: string | null;
+            scopes: string[];
+        };
+        MySignIn: {
+            client: string;
+            client_id: string | null;
+            created_at: string;
+            current: boolean;
+            household: string | null;
+            household_id: string | null;
+            id: string;
+            ip: string | null;
+            last_used_at: string | null;
+            type: string;
+        };
+        MySignIns: {
+            items: components["schemas"]["MySignIn"][];
             next_cursor: string | null;
         };
         /** @description The body of `POST /notebooks`: a new one by `name`, or an existing `folder`. */
@@ -4889,6 +5063,42 @@ export interface components {
             updated_at: string;
             /** @description The absolute web URL, when one exists. */
             web_url?: string | null;
+        };
+        PasskeyRegistration: {
+            ceremony: string;
+            options: {
+                [key: string]: unknown;
+            };
+        };
+        PasskeyRegistrationFinish: {
+            ceremony: string;
+            credential: {
+                [key: string]: unknown;
+            };
+            name: string;
+        };
+        PasswordChange: {
+            password: string;
+            totp_code: string;
+            totp_secret: string;
+        };
+        PersonalAccessToken: {
+            expires_at: string;
+            household_id: string;
+            id: string;
+            last_used_at: string | null;
+            name: string;
+            prefix: string;
+            scopes: string[];
+        };
+        PersonalAccessTokenRequest: {
+            expires_in_days?: number;
+            name: string;
+            scopes?: string[];
+        };
+        PersonalAccessTokens: {
+            items: components["schemas"]["PersonalAccessToken"][];
+            next_cursor: string | null;
         };
         /** @description Photos to add to an album, by global id. */
         PhotosAddAssets: {
@@ -5408,6 +5618,9 @@ export interface components {
         RecoveryAudit: {
             items: components["schemas"]["RecoveryEntry"][];
             next_cursor: string | null;
+        };
+        RecoveryCodes: {
+            codes: string[];
         };
         RecoveryCodeStatus: {
             unused: boolean;
@@ -15868,6 +16081,17 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The caller's household */
+            200: {
+                headers: {
+                    /** @description The version to send as `If-Match` with a change */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Household"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -15909,6 +16133,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The household is gone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -15950,15 +16181,32 @@ export interface operations {
     updateHousehold: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
                 /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
                 "Idempotency-Key"?: string;
+                /** @description The household's `ETag` as the caller last read it; `*` is refused */
+                "If-Match": string;
             };
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HouseholdName"];
+            };
+        };
         responses: {
+            /** @description The renamed household */
+            200: {
+                headers: {
+                    /** @description The version to send as `If-Match` with a change */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Household"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -16100,6 +16348,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The pending invitations, without links */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invitations"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -16139,8 +16396,21 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationRequest"];
+            };
+        };
         responses: {
+            /** @description The invitation and its link, sent only this once */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedInvitation"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -16194,6 +16464,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The link no longer works */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -16464,6 +16741,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The member has left */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -16515,8 +16799,21 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HouseholdRoleChange"];
+            };
+        };
         responses: {
+            /** @description The changed member */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HouseholdMember"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -17025,8 +17322,23 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HouseholdName"];
+            };
+        };
         responses: {
+            /** @description The new household */
+            201: {
+                headers: {
+                    /** @description The version to send as `If-Match` with a change */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Household"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -17075,8 +17387,21 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationAcceptance"];
+            };
+        };
         responses: {
+            /** @description The joined household */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptedInvitation"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -17437,6 +17762,17 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The caller's account */
+            200: {
+                headers: {
+                    /** @description The version to send as `If-Match` with a change */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -17478,6 +17814,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The account is gone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -17519,15 +17862,32 @@ export interface operations {
     updateMe: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
                 /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
                 "Idempotency-Key"?: string;
+                /** @description The account's `ETag` as the caller last read it */
+                "If-Match": string;
             };
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MeChange"];
+            };
+        };
         responses: {
+            /** @description The changed account */
+            200: {
+                headers: {
+                    /** @description The version to send as `If-Match` with a change */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -17575,6 +17935,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The caller's app passwords, without values */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppPasswords"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -17614,8 +17983,21 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppPasswordRequest"];
+            };
+        };
         responses: {
+            /** @description The password, sent only this once */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedAppPassword"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -17669,6 +18051,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The app password no longer works */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -17776,6 +18165,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description What Stube holds about the account */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyExport"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -17814,6 +18212,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The sign-ins with other providers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkedIdentities"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -17858,6 +18265,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The provider is no longer linked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -17952,6 +18366,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The caller's passkeys */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyPasskeys"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -17996,6 +18419,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The passkey is gone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -18046,6 +18476,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description What the browser needs to make a passkey */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyRegistration"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -18094,8 +18533,21 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyRegistrationFinish"];
+            };
+        };
         responses: {
+            /** @description The added passkey */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddedPasskey"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -18144,8 +18596,19 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChange"];
+            };
+        };
         responses: {
+            /** @description The password is set */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -18243,6 +18706,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The new codes, sent only this once */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodes"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -18290,6 +18762,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description What the caller's token stands for */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MySession"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -18328,6 +18809,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The caller's sign-ins */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MySignIns"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -18372,6 +18862,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The sign-in has ended */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -18480,6 +18977,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The caller's tokens, without values */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalAccessTokens"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -18519,8 +19025,21 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonalAccessTokenRequest"];
+            };
+        };
         responses: {
+            /** @description The token, sent only this once */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedPersonalAccessToken"];
+                };
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
@@ -18574,6 +19093,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description The token no longer works */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Missing or invalid credentials */
             401: {
                 headers: {
