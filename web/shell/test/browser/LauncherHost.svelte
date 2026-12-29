@@ -2,7 +2,12 @@
   import type { ComponentProps } from "svelte";
   import Launcher from "../../src/launcher/Launcher.svelte";
 
-  let { shell, apps, onopen }: ComponentProps<typeof Launcher> = $props();
+  let {
+    shell,
+    apps,
+    onopen,
+    fullscreen = false,
+  }: ComponentProps<typeof Launcher> = $props();
   let open = $state(true);
 </script>
 
@@ -13,4 +18,4 @@
 >
   Open launcher
 </button>
-<Launcher bind:open {shell} {apps} {onopen} />
+<Launcher bind:open {shell} {apps} {onopen} {fullscreen} />

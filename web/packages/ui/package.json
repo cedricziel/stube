@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Shared Svelte components for the web shell and module UIs (design D20).",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./layers": "./src/layers.ts"
   },
   "dependencies": {
     "@stube/sdk": "workspace:*",
