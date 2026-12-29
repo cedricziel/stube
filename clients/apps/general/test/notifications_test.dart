@@ -300,7 +300,7 @@ void main() {
     await open(tester);
     await openList(tester, 'Notifications, 1 unread');
     await tester.pageBack();
-    await settle(tester);
+    await tester.pumpAndSettle();
     notices
       ..items = []
       ..unread = 0;

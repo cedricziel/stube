@@ -6,7 +6,7 @@
 </script>
 
 <script lang="ts">
-  import type { AccessKept } from "./sharing.ts";
+  import type { AccessGained, AccessKept } from "./sharing.ts";
   import { type ModuleContext, ProblemError } from "@stube/sdk";
   import { tick, untrack } from "svelte";
   import Button from "./Button.svelte";
@@ -39,6 +39,7 @@
     onchange,
     heading = true,
     confirmRemove,
+    confirmShare,
   }: {
     ctx: ModuleContext;
     object: string;
@@ -72,28 +73,45 @@
      * at once.
      */
     confirmRemove?: ((who: string, kept: AccessKept) => string) | undefined;
+    /**
+     * The question asked before someone gets access or a stronger role, naming what they gain.
+     * Without one it is given at once. A weaker role is never asked about.
+     */
+    confirmShare?: ((gained: AccessGained) => string) | undefined;
   } = $props();
 
-  /** The share whose removal is being asked about. */
-  let asking = $state<string | null>(null);
+  type Asked =
+    | { readonly about: "remove"; readonly id: string }
+    | { readonly about: "raise"; readonly id: string; readonly role: string }
+    | {
+        readonly about: "share";
+        readonly subject: string;
+        readonly role: string;
+      };
+  /** The one question that is open. What a yes does is kept here, whatever is chosen since. */
+  let asking = $state.raw<Asked | null>(null);
   let list: HTMLElement | undefined = $state();
+  let picker: HTMLElement | undefined = $state();
 
-  async function cancelRemove(id: string): Promise<void> {
+  /** Closes the question and goes back to the control that opened it. */
+  async function answered(asked: Asked): Promise<void> {
     asking = null;
     await tick();
-    list
-      ?.querySelector<HTMLElement>(
-        `[data-share="${id}"] button[aria-label="Remove access"]`,
-      )
-      ?.focus();
+    const control =
+      asked.about === "share"
+        ? picker?.querySelector<HTMLElement>(":scope > button")
+        : list?.querySelector<HTMLElement>(
+            `[data-share="${asked.id}"] ${asked.about === "raise" ? '[role="combobox"]' : 'button[aria-label="Remove access"]'}`,
+          );
+    control?.focus();
   }
 
   /** Escape closes the question alone, not a dialog around the panel. */
-  const escapeBacksOut = (id: string) => (event: KeyboardEvent) => {
+  const escapeBacksOut = (asked: Asked) => (event: KeyboardEvent) => {
     if (event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();
-    void cancelRemove(id);
+    void answered(asked);
   };
 
   const focus = (node: HTMLElement) => {
@@ -317,14 +335,14 @@
     onchange?.();
   }
 
-  async function shareWith(subject: string): Promise<void> {
+  async function shareWith(subject: string, given: string): Promise<void> {
     sharing = true;
     try {
       await grant(
         ctx.api,
         object,
         subject,
-        role,
+        given,
         untilClosed,
         subject === householdId ? "members" : undefined,
       );
@@ -440,6 +458,19 @@
     };
   }
 
+  /** Whether the person is a guest, as far as the list of members says. */
+  const isGuest = (subject: string | undefined): boolean =>
+    household !== "failed" &&
+    household.find((m) => m.id === subject)?.role === "guest";
+
+  /** Takes a role chosen on a share's row, and asks first when it is a stronger one. */
+  function choose(share: Share, next: string): void {
+    const from = wanted.get(share.id) ?? share.role;
+    if (confirmShare && roleIds.indexOf(next) > roleIds.indexOf(from))
+      asking = { about: "raise", id: share.id, role: next };
+    else void changeRole(share, next);
+  }
+
   /** The words for a role the household share gives this person beyond their own, if it does. */
   function householdGives(share: Share): string | undefined {
     if (!everyone || typeof access !== "object" || !access) return undefined;
@@ -460,14 +491,17 @@
     removing = new Set([...removing, id]);
     try {
       await unshare(ctx.api, kind, id, untilClosed);
-      if (created?.id === id) created = null;
     } catch (error) {
-      failed(error, "Access could not be removed");
-      if (leave.signal.aborted) onchange?.();
-      return;
+      // Gone already, as when the person left it themselves: the list says the rest.
+      if (!(error instanceof ProblemError && error.status === 404)) {
+        failed(error, "Access could not be removed");
+        if (leave.signal.aborted) onchange?.();
+        return;
+      }
     } finally {
       removing = new Set([...removing].filter((r) => r !== id));
     }
+    if (created?.id === id) created = null;
     await reload(kind);
     onchange?.();
   }
@@ -512,6 +546,27 @@
   }
 </script>
 
+{#snippet question(asked: Asked, text: string, yes: string, run: () => void)}
+  <div role="group" aria-label={text}>
+    <p>{text}</p>
+    <div class="answers" {@attach focus}>
+      <Button
+        onkeydown={escapeBacksOut(asked)}
+        onclick={() => void answered(asked)}
+      >
+        Cancel
+      </Button>
+      <Button
+        variant={asked.about === "remove" ? "danger" : "primary"}
+        onkeydown={escapeBacksOut(asked)}
+        onclick={run}
+      >
+        {yes}
+      </Button>
+    </div>
+  </div>
+{/snippet}
+
 <section class="sharing" aria-label="Sharing">
   {#if heading}<h3>Sharing</h3>{/if}
   {#if access === null}
@@ -535,27 +590,39 @@
             {#each access.shares as share (share.id)}
               {@const who = subjectOf(share, access.names)}
               {@const more = householdGives(share)}
-              {#if asking === share.id && confirmRemove}
+              {@const asked =
+                asking && asking.about !== "share" && asking.id === share.id
+                  ? asking
+                  : null}
+              {#if asked?.about === "remove" && confirmRemove}
                 <li class="asking">
-                  <p>{confirmRemove(who, keptAfter(share))}</p>
-                  <div class="answers" {@attach focus}>
-                    <Button
-                      onkeydown={escapeBacksOut(share.id)}
-                      onclick={() => void cancelRemove(share.id)}
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      variant="danger"
-                      onkeydown={escapeBacksOut(share.id)}
-                      onclick={() => {
-                        asking = null;
-                        void remove("shares", share.id);
-                      }}
-                    >
-                      Stop sharing
-                    </Button>
-                  </div>
+                  {@render question(
+                    asked,
+                    confirmRemove(who, keptAfter(share)),
+                    "Stop sharing",
+                    () => {
+                      asking = null;
+                      void remove("shares", share.id);
+                    },
+                  )}
+                </li>
+              {:else if asked?.about === "raise" && confirmShare}
+                <li class="asking">
+                  {@render question(
+                    asked,
+                    confirmShare({
+                      who,
+                      household: share.subject === householdId,
+                      guest: isGuest(share.subject),
+                      role: asked.role,
+                      raised: true,
+                    }),
+                    "Give access",
+                    () => {
+                      void changeRole(share, asked.role);
+                      void answered(asked);
+                    },
+                  )}
                 </li>
               {:else}
                 {@const editable = canChange(share)}
@@ -569,11 +636,16 @@
                       disabled={removing.has(share.id)}
                       bind:value={
                         () => wanted.get(share.id) ?? share.role,
-                        (next) => void changeRole(share, next)
+                        (next) => {
+                          choose(share, next);
+                        }
                       }
                     />
                   {:else}
                     <span class="meta">{roles[share.role] ?? share.role}</span>
+                  {/if}
+                  {#if everyone && isGuest(share.subject)}
+                    <span class="meta">Guest, can’t see this now</span>
                   {/if}
                   {#if more}
                     <span class="meta">{more} through “{EVERYONE}”</span>
@@ -584,7 +656,8 @@
                     size="sm"
                     disabled={removing.has(share.id) || wanted.has(share.id)}
                     onclick={() => {
-                      if (confirmRemove) asking = share.id;
+                      if (confirmRemove)
+                        asking = { about: "remove", id: share.id };
                       else void remove("shares", share.id);
                     }}
                   />
@@ -626,8 +699,30 @@
         {/if}
         {#if members === "failed"}
           <p class="note">Household members could not be loaded.</p>
+        {:else if asking?.about === "share" && confirmShare}
+          {@const asked = asking}
+          <div class="asking">
+            {@render question(
+              asked,
+              confirmShare({
+                who:
+                  asked.subject === householdId
+                    ? EVERYONE
+                    : (accounts.get(asked.subject) ?? "Someone"),
+                household: asked.subject === householdId,
+                guest: isGuest(asked.subject),
+                role: asked.role,
+                raised: false,
+              }),
+              "Share",
+              () => {
+                void shareWith(asked.subject, asked.role);
+                void answered(asked);
+              },
+            )}
+          </div>
         {:else if choices.length > 0}
-          <div class="create">
+          <div class="create" bind:this={picker}>
             <Select
               label={everyone ? "Share with" : "Person"}
               options={choices}
@@ -643,7 +738,10 @@
               loading={sharing}
               disabled={person === undefined}
               onclick={() => {
-                if (person) void shareWith(person);
+                if (!person) return;
+                if (confirmShare)
+                  asking = { about: "share", subject: person, role };
+                else void shareWith(person, role);
               }}
             >
               Share

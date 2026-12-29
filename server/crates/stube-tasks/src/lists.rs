@@ -5,8 +5,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use stube_sdk::{
     BoxFuture, CoreProblem, FieldError, GlobalId, HouseholdTx, ModuleCtx, ObjectResolver,
-    ObjectSummary, Page, PageRequest, Principal, Problem, TxScope, authz::AuthzTypeDef, db::sqlx,
-    query_fingerprint, time::OffsetDateTime,
+    ObjectSummary, Page, PageRequest, Principal, Problem, TxScope,
+    authz::AuthzTypeDef,
+    db::sqlx::{self, AssertSqlSafe},
+    query_fingerprint,
+    time::OffsetDateTime,
 };
 use uuid::Uuid;
 
@@ -76,22 +79,35 @@ pub(super) struct List {
     name: String,
     revision: i64,
     legacy: Option<String>,
-    /// False for the original lists, which apps without named lists still use.
+    /// False for the original lists, which apps without named lists still use, and for Private.
     deletable: bool,
+    /// Who sees it.
+    kind: &'static str,
+    /// How many tasks are in it, completed ones too.
+    tasks: i64,
 }
 
-type Row = (Uuid, String, i64, Option<String>);
+type Row = (Uuid, String, i64, Option<String>, bool, i64);
 impl From<Row> for List {
-    fn from((id, name, revision, legacy): Row) -> Self {
+    fn from((id, name, revision, legacy, private, tasks): Row) -> Self {
         Self {
             id,
             name,
             revision,
-            deletable: legacy.is_none(),
+            deletable: legacy.is_none() && !private,
             legacy,
+            kind: if private { "private" } else { "shared" },
+            tasks,
         }
     }
 }
+
+/// The columns of [`Row`]. Only an item in the original Shopping list names no list.
+const ROW: &str = "id,name,revision,legacy,account_id IS NOT NULL,
+    (SELECT count(*) FROM shopping_items AS t WHERE t.deleted_at IS NULL
+       AND (t.list_id=lists.id OR (t.list_id IS NULL AND lists.legacy='shopping')))
+    + (SELECT count(*) FROM chores AS t WHERE t.deleted_at IS NULL
+       AND (t.list_id=lists.id OR (t.list_id IS NULL AND lists.legacy='chores')))";
 
 pub(super) async fn page(
     ctx: &ModuleCtx,
@@ -99,14 +115,15 @@ pub(super) async fn page(
     request: &PageRequest,
 ) -> Result<Page<List>, Problem> {
     const OP: &str = "tasks_list_lists";
-    let mut tx = Store::open(ctx, p).await?.into_transaction();
+    let mut store = Store::open(ctx, p).await?;
     let fp = query_fingerprint(request)?;
-    let after = match &request.cursor {
-        None => Uuid::nil(),
+    let after: (bool, Uuid) = match &request.cursor {
+        None => (false, Uuid::nil()),
         Some(cursor) => serde_json::from_value(ctx.cursors().open(p, OP, fp, cursor)?)
             .map_err(|e| Problem::internal(&e))?,
     };
-    if request.cursor.is_none() {
+    let tx = &mut store.tx;
+    if request.cursor.is_none() && store.household {
         let created: Vec<Uuid> = sqlx::query_scalar(
             "INSERT INTO lists(household_id,id,name,legacy)
             VALUES ($1,$2,'Shopping','shopping'),($1,$3,'Chores','chores')
@@ -119,24 +136,30 @@ pub(super) async fn page(
         .await
         .map_err(|e| Problem::internal(&e))?;
         for id in created {
-            search::sync(ctx, &mut tx, Indexed::List, id).await?;
+            search::sync(ctx, tx, Indexed::List, id).await?;
         }
     }
     let limit = request.limit();
-    let mut rows: Vec<Row> = sqlx::query_as(
-        "SELECT id,name,revision,legacy FROM household_lists
-         WHERE id>$1 AND deleted_at IS NULL ORDER BY id LIMIT $2",
-    )
-    .bind(after)
+    // The household's first: an app that knows no other kind opens the first one.
+    let mut rows: Vec<Row> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT {ROW} FROM lists
+         WHERE (account_id IS NOT NULL,id)>($1,$2) AND deleted_at IS NULL
+           AND ((account_id IS NULL AND NOT added AND $4) OR id=$5)
+         ORDER BY account_id IS NOT NULL,id LIMIT $3",
+    )))
+    .bind(after.0)
+    .bind(after.1)
     .bind(i64::from(limit) + 1)
+    .bind(store.household)
+    .bind(store.private)
     .fetch_all(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
-    tx.commit().await?;
+    store.into_transaction().commit().await?;
     let next_cursor = if rows.len() > limit as usize {
         rows.pop();
         rows.last()
-            .map(|r| ctx.cursors().seal(p, OP, fp, &json!(r.0)))
+            .map(|r| ctx.cursors().seal(p, OP, fp, &json!((r.4, r.0))))
             .transpose()?
     } else {
         None
@@ -161,6 +184,11 @@ pub(super) async fn save(
     }
     if let Some((id, _)) = existing {
         store.known(id)?;
+        if store.is_private(id) {
+            return Err(refused("default-list", "An original list stays"));
+        }
+    } else {
+        store.household()?;
     }
     let tx = &mut store.tx;
     let row: Row = if let Some((id, revision)) = existing {
@@ -175,19 +203,18 @@ pub(super) async fn save(
         if current != revision {
             return Err(Problem::core(CoreProblem::Conflict));
         }
-        sqlx::query_as(
+        sqlx::query_as(AssertSqlSafe(format!(
             "UPDATE lists SET name=$2, revision=core.next_version(revision)
-             WHERE id=$1 RETURNING id,name,revision,legacy",
-        )
+             WHERE id=$1 RETURNING {ROW}",
+        )))
         .bind(id)
         .bind(name)
         .fetch_one(tx.conn())
         .await
     } else {
-        sqlx::query_as(
-            "INSERT INTO lists(household_id,id,name) VALUES($1,$2,$3)
-             RETURNING id,name,revision,legacy",
-        )
+        sqlx::query_as(AssertSqlSafe(format!(
+            "INSERT INTO lists(household_id,id,name) VALUES($1,$2,$3) RETURNING {ROW}",
+        )))
         .bind(tx.household())
         .bind(Uuid::now_v7())
         .bind(name)
@@ -206,6 +233,9 @@ pub(super) struct Deleted {
 /// Deletes an empty named list for the revision the member saw.
 pub(super) async fn delete(store: &mut Store, id: Uuid, revision: i64) -> Result<Deleted, Problem> {
     store.known(id)?;
+    if store.is_private(id) {
+        return Err(refused("default-list", "An original list stays"));
+    }
     let tx = &mut store.tx;
     let failed = |e: sqlx::Error| Problem::internal(&e);
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('tasks/lists/' || $1::text, 0))")

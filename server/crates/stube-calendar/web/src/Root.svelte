@@ -7,6 +7,8 @@
     Dialog,
     IconButton,
     itemMenu,
+    listMembers,
+    sharesWithMe,
     MenuButton,
     ProblemView,
     RadioGroup,
@@ -18,21 +20,34 @@
     calendars,
     colours,
     FORM,
+    linked,
+    lost,
+    ofOther,
+    ownerless,
+    path as eventPath,
     read,
     request,
     signedOut,
+    withPeople,
     type Calendar,
+    type Link,
     type Opened,
     type Outcome,
   } from "./api.ts";
   import Day from "./Day.svelte";
   import DeleteCalendar from "./DeleteCalendar.svelte";
   import Deleted from "./Deleted.svelte";
+  import Details from "./Details.svelte";
   import EventForm from "./EventForm.svelte";
   import Hours from "./Hours.svelte";
   import Import from "./Import.svelte";
   import type { Result } from "./form.ts";
-  import { calendarActions, ITEMS, type CalendarSteps } from "./item-actions.ts";
+  import {
+    calendarActions,
+    ITEMS,
+    keyOf,
+    type CalendarSteps,
+  } from "./item-actions.ts";
   import ItemMenus from "./ItemMenus.svelte";
   import Month from "./Month.svelte";
   import {
@@ -40,6 +55,7 @@
     addMonths,
     byDay,
     dateFormat,
+    lastDay,
     rangeFormat,
     today as todayIn,
     week,
@@ -49,8 +65,11 @@
     weekStart,
     type Occurrence,
   } from "./month.ts";
+  import LeaveCalendar from "./LeaveCalendar.svelte";
   import Naming from "./Naming.svelte";
   import { save } from "./save.ts";
+  import ShareCalendar from "./ShareCalendar.svelte";
+  import TakeOver from "./TakeOver.svelte";
   import { lastView, keepView, VIEWS, type View } from "./view.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -85,7 +104,13 @@
   );
 
   /** The calendars that this person can use. */
-  let places = $state.raw<Calendar[]>();
+  let listed = $state.raw<Calendar[]>();
+  /** The people of the household, once a calendar is about more than this person. */
+  let names = $state.raw<ReadonlyMap<string, string>>(new Map());
+  /** The shares that name this person, by calendar. */
+  let shares = $state.raw<ReadonlyMap<string, string>>(new Map());
+  const places = $derived(listed?.map((one) => withPeople(one, names, shares)));
+  const writable = $derived(places?.some(({ can_change }) => can_change));
   /** A guest has no part in the household, and adds no calendar. */
   const member = $derived(places?.some(({ kind }) => kind === "shared"));
   /** The IDs of those that they do not want to see now. */
@@ -109,6 +134,12 @@
     start?: string | undefined;
     importing?: boolean;
   }>();
+  /** The calendar of the open event, when they can only see it. */
+  const readOnly = $derived(
+    places?.find(
+      ({ id, can_change }) => !can_change && id === form?.opened?.calendar,
+    ),
+  );
   /** Asked again after a wait, in which it may have opened. */
   const isOpen = () => form !== undefined;
   /** A repeating event that was chosen: one day of it, or all? */
@@ -119,6 +150,12 @@
   let naming = $state.raw<{ calendar?: Calendar }>();
   /** The calendar that they are asked about before it is deleted. */
   let deleting = $state.raw<Calendar>();
+  /** The calendar that they are asked about before they leave it. */
+  let quitting = $state.raw<Calendar>();
+  /** The calendar without an owner that this person is asked about. */
+  let taking = $state.raw<Calendar>();
+  /** The calendar whose people are open. */
+  let sharing = $state.raw<Calendar>();
   /** The list of deleted calendars is open. */
   let restoring = $state(false);
   let opening = $state(false);
@@ -128,13 +165,19 @@
   let home = "/";
   let root = $state<HTMLElement>();
   let notice = $state<string>();
+  /** An event that a link names, until its day is known. */
+  let link = $state.raw<Link>();
+  /** The key of the event that the link led to. */
+  let chosen = $state<string>();
   let generation = 0;
 
   /** Everything that a person without access must not see any more. */
   function clear() {
     generation++;
     if (form) void leaveForm();
-    places = undefined;
+    listed = undefined;
+    names = new Map();
+    shares = new Map();
     hidden = [];
     found = undefined;
     loaded = undefined;
@@ -144,9 +187,14 @@
     listing = undefined;
     naming = undefined;
     deleting = undefined;
+    sharing = undefined;
+    quitting = undefined;
+    taking = undefined;
     restoring = false;
     opening = false;
     notice = undefined;
+    link = undefined;
+    chosen = undefined;
   }
 
   async function load(from: string, to: string) {
@@ -180,10 +228,111 @@
     };
   }
 
+  /**
+   * The day in this time zone on which a linked event is. The link has the day by the clocks of
+   * the event, which can be one day off.
+   */
+  async function locate({ id, day }: Link) {
+    if (day) {
+      const near = await load(addDays(day, -1), addDays(day, 2));
+      const rows = near.found.items.filter((item) => item.id === id);
+      const on = (row: Occurrence) => {
+        const first = row.start.slice(0, 10);
+        const last = lastDay(row);
+        return day < first ? first : day > last ? last : day;
+      };
+      const row = rows.find((row) => on(row) === day) ?? rows[0];
+      if (row) return { row, day: on(row) };
+    }
+    try {
+      const answer = await request(ctx, eventPath({ id }));
+      const { event } = (await answer.json()) as Pick<Opened, "event">;
+      const start = event?.start.date ?? event?.start.date_time?.slice(0, 10);
+      if (!day && start) return await locate({ id, day: start });
+      return { day, notice: "This event is not on that day any more." };
+    } catch (error) {
+      if (!(error instanceof ProblemError && error.status === 404)) throw error;
+      return { day, notice: "This event is not in the calendar any more." };
+    }
+  }
+
+  /**
+   * The day of a link, in the view that they used last. A work week leaves out the weekend, so
+   * a link there shows the whole week. It is not kept, as they did not choose it.
+   */
+  function visit(day: string) {
+    const last = lastView(ctx.session) ?? view;
+    const left = last === "work" && weekend(locale).includes(weekday(day));
+    view = left ? "week" : last;
+    selected = day;
+  }
+
+  /** Marks the event of a link and brings it into view. */
+  async function mark(row: Occurrence, day: string) {
+    chosen = keyOf(row);
+    hidden = hidden.filter((calendar) => calendar !== row.calendar);
+    await tick();
+    const shown = () =>
+      root?.querySelector<HTMLElement>('[data-event][aria-current="true"]');
+    if (!shown()) {
+      // It is one of those behind "+3".
+      listing = day;
+      await tick();
+    }
+    const target = shown();
+    // In the hours the middle, or the start of an event that is longer than what fits.
+    const hours = target?.closest("[data-hours]") && target.closest(".hours");
+    if (target && hours) {
+      const long = target.offsetHeight > hours.clientHeight / 2;
+      target.scrollIntoView({ block: long ? "start" : "center" });
+    }
+    target?.focus({ preventScroll: Boolean(hours) });
+  }
+
+  /** The link stands for the day no longer, so the address does not say it. */
+  function unlink() {
+    link = undefined;
+    chosen = undefined;
+    if (linked(ctx.route)) ctx.navigate("/", { replace: true });
+  }
+
+  /** Without names the page says that there are other people, and how many. */
+  async function learnNames() {
+    const { accountId } = ctx.session;
+    const ids = (listed ?? []).flatMap(({ owner, people = [] }) =>
+      owner ? [owner, ...people] : people,
+    );
+    if (ids.every((id) => id === accountId || names.has(id))) return;
+    try {
+      const all = await listMembers(ctx.api, ctx.signal);
+      if (isListed())
+        names = new Map(all.map(({ id, display_name }) => [id, display_name]));
+    } catch {
+      // The next refresh asks again.
+    }
+  }
+
+  /** Asked again after a wait, in which the page may have been cleared. */
+  const isListed = () => listed !== undefined;
+  /** Until the answer, leaving a calendar is not offered. */
+  async function learnShares() {
+    if (!listed?.some(({ kind, mine }) => kind === "added" && !mine)) return;
+    try {
+      const all = await sharesWithMe(ctx.api, ctx.signal);
+      // Not after the page was cleared.
+      if (!isListed()) return;
+      const mine = all.filter(({ subject }) => subject === ctx.session.accountId);
+      shares = new Map(mine.map(({ id, object }) => [object.id, id]));
+    } catch {
+      // The next refresh asks again.
+    }
+  }
+
   /** Loads the days in view. What was loaded before stays until the answer. */
   async function refresh() {
     // What a person has typed is not thrown away by a refresh.
-    if (form || naming || deleting || restoring || ctx.signal.aborted) return;
+    const asking = naming ?? deleting ?? sharing ?? quitting ?? taking ?? restoring;
+    if (form || asking || ctx.signal.aborted) return;
     const now = deviceZone();
     if (now !== zone) {
       zone = now;
@@ -191,21 +340,31 @@
     }
     today = todayIn(zone);
     const current = ++generation;
-    const wanted = range;
-    const from = days[0] ?? selected;
-    if (wanted !== loaded) found = undefined;
     problem = undefined;
     notice = undefined;
+    const followed = link;
     try {
+      const target = followed && (await locate(followed));
+      if (current !== generation) return;
+      if (target) visit(target.day ?? selected);
+      const wanted = range;
+      const from = days[0] ?? selected;
+      if (wanted !== loaded) found = undefined;
       const [mine, answer] = await Promise.all([
         calendars(ctx),
         load(from, addDays(days.at(-1) ?? from, 1)),
       ]);
       if (current !== generation) return;
-      places = mine;
+      listed = mine;
+      void learnNames();
+      void learnShares();
       found = answer.found;
       loaded = wanted;
       incomplete = answer.missing;
+      if (!target) return;
+      link = undefined;
+      notice = target.notice;
+      if (target.row) await mark(target.row, target.day);
     } catch (error) {
       if (current !== generation) return;
       const status = error instanceof ProblemError ? error.status : 0;
@@ -215,6 +374,8 @@
         return;
       }
       clear();
+      // Refresh tries the link again.
+      link = followed;
       problem =
         error instanceof ProblemError
           ? error
@@ -264,6 +425,31 @@
     }
   }
 
+  async function left(result: Outcome, denied?: ProblemError) {
+    quitting = undefined;
+    if (denied) {
+      clear();
+      refuse(denied);
+    } else if (result === "done") {
+      await refresh();
+      if (!problem) ctx.toast("You left the calendar");
+    }
+  }
+
+  async function taken(result: Outcome, denied?: ProblemError) {
+    const { name = "" } = taking ?? {};
+    taking = undefined;
+    // Also when it was not done: whoever was faster shows in the list.
+    await refresh();
+    if (problem) return;
+    if (result === "done") ctx.toast("The calendar is yours now");
+    else if (denied)
+      notice =
+        denied.status === 404
+          ? `“${name}” is not there any more.`
+          : `You cannot take over “${name}” now.`;
+  }
+
   async function restored(calendar?: Calendar, denied?: ProblemError) {
     restoring = false;
     if (denied) {
@@ -279,6 +465,10 @@
   let saving = $state(false);
   const steps: CalendarSteps = $derived({
     saving,
+    share: (calendar: Calendar) => (sharing = calendar),
+    hide: ({ id }: Calendar) => (hidden = [...hidden, id]),
+    leave: (calendar: Calendar) => (quitting = calendar),
+    takeOver: (calendar: Calendar) => (taking = calendar),
     rename: (calendar: Calendar) => (naming = { calendar }),
     save: (calendar: Calendar) => void saveFile(calendar),
     remove: (calendar: Calendar) => (deleting = calendar),
@@ -292,6 +482,7 @@
   function choose(day: string) {
     const before = range;
     selected = day;
+    unlink();
     if (range !== before) void refresh();
   }
 
@@ -310,6 +501,7 @@
 
   /** Shows a day of a week alone. Its button is gone then. */
   async function enter(day: string) {
+    if (day !== selected) unlink();
     selected = day;
     show("day");
     await tick();
@@ -361,9 +553,9 @@
   }
 
   let menus = $state<{ ask: (item: Element, at: Point) => boolean }>();
-  let listed = $state<{ ask: (item: Element, at: Point) => boolean }>();
+  let inList = $state<{ ask: (item: Element, at: Point) => boolean }>();
   const askMenu = (item: Element, at: Point) => menus?.ask(item, at) ?? false;
-  const askListed = (item: Element, at: Point) => listed?.ask(item, at) ?? false;
+  const askListed = (item: Element, at: Point) => inList?.ask(item, at) ?? false;
   const menuProps = $derived({
     ctx,
     places: places ?? [],
@@ -382,8 +574,17 @@
     result: "moved" | "deleted" | "gone" | "changed",
     opened: Opened,
     denied?: ProblemError,
+    to?: Calendar,
   ) {
     if (denied) {
+      const from = places?.find(({ id }) => id === opened.calendar);
+      const one = await lost(ctx, from, to);
+      if (one) {
+        await refresh();
+        if (!problem)
+          notice = `You cannot change events in ${one.name} any more, so nothing was done.`;
+        return;
+      }
       clear();
       refuse(denied);
       return;
@@ -491,9 +692,23 @@
     if (!lastView(ctx.session) && (root?.offsetWidth ?? 0) < 560) view = "day";
     // A form that was open before a reload is empty now.
     if (ctx.route.path === FORM) ctx.navigate("/", { replace: true });
-    const offRoute = ctx.onRouteChange(({ path }) => {
+    link = linked(ctx.route);
+    let address = ctx.route.path + "?" + ctx.route.query.toString();
+    const offRoute = ctx.onRouteChange((route) => {
+      const { path, query } = route;
       // Forward leads to a form that is closed.
       if (path === FORM && !form) void leaveForm();
+      const next = path === FORM ? address : path + "?" + query.toString();
+      // Back from the form of an event leads to the link, which was followed already.
+      if (next === address) return;
+      address = next;
+      chosen = undefined;
+      link = linked(route);
+      if (!link) return;
+      listing = undefined;
+      // The form asks before it lets go of what was typed. Then this is behind it.
+      if (form) home = next;
+      void refresh();
     });
     void refresh();
     return () => {
@@ -518,6 +733,7 @@
     {incomplete}
     places={places ?? []}
     hiding={hidden.length > 0}
+    {chosen}
     events={events?.get(day) ?? []}
     open={pick}
   />
@@ -526,7 +742,7 @@
   <span data-new>
     <Button
       variant="primary"
-      disabled={!places}
+      disabled={!writable}
       onclick={() => {
         openForm({});
       }}
@@ -547,7 +763,7 @@
               {
                 id: "import",
                 label: "Import",
-                disabled: !places,
+                disabled: !writable,
                 onselect: () => {
                   openForm({ importing: true });
                 },
@@ -590,9 +806,17 @@
   {#if form?.importing}
     <Import
       {ctx}
-      places={places ?? []}
+      places={(places ?? []).filter(({ can_change }) => can_change)}
       done={(result: Result, denied?: ProblemError) =>
         void closed(result, denied)}
+    />
+  {:else if form?.opened && readOnly}
+    <Details
+      {ctx}
+      opened={form.opened}
+      place={readOnly}
+      {zone}
+      done={() => void closed("closed")}
     />
   {:else if form}
     <EventForm
@@ -648,7 +872,7 @@
             <span data-import>
               <Button
                 variant="quiet"
-                disabled={!places}
+                disabled={!writable}
                 onclick={() => {
                   openForm({ importing: true });
                 }}
@@ -692,6 +916,13 @@
                     }
                   }
                 />
+                {#if ofOther(place)}
+                  <span>
+                    {place.whose ? `from ${place.whose}` : "shared with you"}
+                  </span>
+                {:else if ownerless(place)}
+                  <span>its owner has left</span>
+                {/if}
                 {#if place.kind === "added"}
                   <MenuButton
                     label={`More for ${place.name}`}
@@ -733,6 +964,7 @@
             {events}
             {incomplete}
             places={places ?? []}
+            {chosen}
             {choose}
             enter={(day: string) => void enter(day)}
             open={pick}
@@ -778,6 +1010,28 @@
   {#if deleting}
     <DeleteCalendar {ctx} calendar={deleting} done={deleted} />
   {/if}
+  {#if quitting?.share}
+    <LeaveCalendar
+      {ctx}
+      calendar={quitting}
+      share={quitting.share}
+      done={left}
+    />
+  {/if}
+  {#if taking}
+    <TakeOver {ctx} calendar={taking} done={taken} />
+  {/if}
+  {#if sharing}
+    <ShareCalendar
+      {ctx}
+      calendar={sharing}
+      done={() => {
+        sharing = undefined;
+        void refresh();
+      }}
+      onchange={() => void refresh()}
+    />
+  {/if}
   {#if restoring}
     <Deleted
       {ctx}
@@ -800,7 +1054,7 @@
         {@render rows(day)}
       </div>
       <!-- Under a dialog that is open, nothing else can be used: it has its own. -->
-      <ItemMenus bind:this={listed} {...menuProps} />
+      <ItemMenus bind:this={inList} {...menuProps} />
       {#snippet actions()}
         <Button onclick={() => (listing = undefined)}>Close</Button>
       {/snippet}

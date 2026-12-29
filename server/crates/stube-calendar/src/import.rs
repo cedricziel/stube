@@ -296,6 +296,7 @@ async fn import(
                 .write(place, &file, plan.different, false, slot)
                 .await?;
         }
+        store.search_later().await?;
     }
     Ok((store, report))
 }
@@ -469,12 +470,13 @@ impl Store {
                 columns.last.push(last);
             }
             let statement = if new {
-                "INSERT INTO events(household_id,id,href,uid,etag,payload,indexed,first_start,last_end,calendar_id)
-                 SELECT $1,id,id || '.ics',uid,tag,payload,true,to_timestamp(first),to_timestamp(last),$2
+                "INSERT INTO events(household_id,id,href,uid,etag,payload,indexed,first_start,last_end,calendar_id,revision,unsearched)
+                 SELECT $1,id,id || '.ics',uid,tag,payload,true,to_timestamp(first),to_timestamp(last),$2,core.next_version(0),true
                  FROM unnest($3::uuid[],$4::uuid[],$5::uuid[],$6::text[],$7::text[],$8::float8[],$9::float8[])
                    AS f(id,before,tag,uid,payload,first,last)"
             } else {
                 "UPDATE events e SET etag=f.tag,payload=f.payload,indexed=true,
+                        revision=core.next_version(e.revision),unsearched=true,
                         first_start=to_timestamp(f.first),last_end=to_timestamp(f.last)
                  FROM unnest($3::uuid[],$4::uuid[],$5::uuid[],$6::text[],$7::text[],$8::float8[],$9::float8[])
                    AS f(id,before,tag,uid,payload,first,last)

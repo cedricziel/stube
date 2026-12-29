@@ -52,8 +52,8 @@ Events.
 ## Impact
 
 The code belongs to the clients, not the core: `@stube/ui`, the web screens of Photos,
-Contacts, Tasks, Music, Files and Calendar (the same screens run in Hub), `stube_ui` and
-the Photos app. No migration.
+Contacts, Tasks, Music, Files and Calendar (the same screens run in Hub, except Tasks, which
+Hub draws itself), `stube_ui`, the Photos app and Hub. No migration.
 
 ## Non-goals
 

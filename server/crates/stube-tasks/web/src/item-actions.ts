@@ -12,6 +12,7 @@ export interface List {
   id: string;
   name: string;
   deletable?: boolean;
+  kind?: string;
 }
 
 /** What completing this task is called, on its row and in its menu. */

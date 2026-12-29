@@ -172,6 +172,8 @@ For one shared collection and a private one for each member, use `stube_sdk::col
 (module contract 1.27), as Calendar does. Never copy it: it decides who reads private data. Give
 it your module, object type and table with `Collections::new`, and register its `authz_type` and
 `contribute`. Its documentation names the columns that the table needs and the capabilities.
+A module whose household part is many objects, as the lists of Tasks are, adds `private_only()`
+(module contract 1.32) and gives a view of its private rows as the table.
 A collection decides who reads its items, and items get
 no tuples. `Collections::open` returns the ones the caller may use, and makes what is missing
 for every member at once: one for the caller alone would tell the readers of the audit who
@@ -192,7 +194,8 @@ of the shared collection under its ID. Summaries are required: open the collecti
 caller's access and read the item again, since the core checks no single item. Raise the
 revision when an item changes its collection. Call `Search::remove_audience` in the
 transaction that deletes a collection, also when it can come back, and after
-`restore_audience` index its items again.
+`restore_audience` index its items again. When one request can write thousands of items, mark
+them and tell search from a job, as Calendar does after an import (`Store::search_later`).
 GET /events and `calendar_list_events` list the shared calendar. Return global IDs only. Use the UUID segment for
 the module's REST event path and the complete ID for MCP. `Store::delete` serves
 REST, `calendar_delete_event` and CalDAV `DELETE`, always with the current revision. `Store::scan` serves

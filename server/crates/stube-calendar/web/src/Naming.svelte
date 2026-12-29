@@ -115,7 +115,7 @@
   {title}
   description={calendar
     ? "Its events stay as they are."
-    : "Only you see this calendar and what is in it."}
+    : "Only you see this calendar and what is in it. You can share it afterwards."}
 >
   <form
     bind:this={form}

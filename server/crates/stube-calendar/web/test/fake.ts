@@ -17,7 +17,17 @@ export const place = (
   kind: Calendar["kind"],
   name: string,
   colour: Swatch,
-): Calendar => ({ id, kind, name, colour, events: 0 });
+  more: Partial<Calendar> = {},
+): Calendar => ({
+  id,
+  kind,
+  name,
+  colour,
+  events: 0,
+  can_change: true,
+  seen_by: kind === "shared" ? "household" : "you",
+  ...more,
+});
 export const events = "/api/calendar/v1/events";
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -101,6 +111,11 @@ export class Fake {
   holdReads: Promise<void> | undefined;
   readonly asked: URLSearchParams[] = [];
   readonly sent: { path: string; init: RequestInit }[] = [];
+  /** Who is in the household, with their names. */
+  members: { id: string; display_name: string; role: string }[] = [];
+  /** Answers the core about shares. */
+  core: (path: string, init?: RequestInit) => Response | undefined = () =>
+    undefined;
   /** Answers an event itself, and every change. `undefined` answers 404. */
   event: (path: string, init?: RequestInit) => Response | undefined = () =>
     undefined;
@@ -118,8 +133,17 @@ export class Fake {
     const url = new URL(path, "https://stube.example");
     if (url.pathname === "/api/calendar/v1/calendars" && !init?.method)
       return Response.json({
-        items: url.searchParams.has("deleted") ? this.deleted : this.calendars,
+        items: (url.searchParams.has("deleted")
+          ? this.deleted
+          : this.calendars
+        ).map((one) =>
+          one.kind === "added" ? { owner: this.accountId, ...one } : one,
+        ),
       });
+    if (url.pathname === "/api/v1/household/members")
+      return Response.json({ items: this.members, next_cursor: null });
+    if (url.pathname.startsWith("/api/v1/"))
+      return this.core(path, init) ?? Fake.problem(404, "Not found");
     if (url.pathname !== "/api/calendar/v1/occurrences")
       return this.event(path, init) ?? Fake.problem(404, "Not found");
     this.asked.push(url.searchParams);
@@ -138,7 +162,7 @@ export class Fake {
   }
 
   /** The browser keeps the last view for each person. No other test is this one. */
-  private readonly accountId = crypto.randomUUID();
+  readonly accountId = `stube:core:account:${crypto.randomUUID()}`;
   /** The view that they used before in this browser. */
   last: string | undefined = "month";
   /** What the page asks of its host, once opened. */
@@ -151,9 +175,10 @@ export class Fake {
     );
   }
 
-  open(locale = "en-GB") {
+  open(locale = "en-GB", route = "/") {
     const base = createTestContext({
       session: { locale, timeZone: zone, accountId: this.accountId },
+      route,
     });
     this.ctx = Object.defineProperties(
       {},

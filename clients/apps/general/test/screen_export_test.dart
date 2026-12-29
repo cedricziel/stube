@@ -52,8 +52,8 @@ void main() {
     final upload = screen == 'upload-progress';
     final search = screen == 'search';
     final hosted = upload || search || screen == 'modules';
-    // Three results need no whole phone.
-    final size = search ? const Size(393, 400) : _size;
+    // Four results need no whole phone.
+    final size = search ? const Size(393, 472) : _size;
     // The upload capture runs the real Files host over a fake web view, so the tray shows the
     // rows the page's own `ctx.progress` messages put there.
     final platform = HostWebViewPlatform();
@@ -64,6 +64,7 @@ void main() {
       navModule('photos', 'Photos', icon: 'photos'),
       navModule('music', 'Music', icon: 'music'),
       if (search) navModule('contacts', 'Contacts', icon: 'user'),
+      if (search) navModule('calendar', 'Calendar', icon: 'calendar'),
     ];
     final signedIn = hosted
         ? await real(tester, () => signInTo(phone, household.client))
@@ -172,6 +173,7 @@ void main() {
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pumpAndSettle();
       expect(find.text('Contacts · Dental Practice · Household'), findsOne);
+      expect(find.textContaining('Calendar · Tue 23 Mar 2027'), findsOne);
     }
     expect(find.byType(StubeLoading), findsNothing);
     if (upload) expect(find.byType(StubeProgressTray), findsOneWidget);
@@ -235,6 +237,11 @@ http.Client _finding(http.Client server) => MockClient((request) async {
             'stube:contacts:card:${uuid}2',
             'Kim Sample',
             '+1 202 555 0177 · Private',
+          ),
+          hit(
+            'stube:calendar:event:${uuid}4',
+            'Dentist',
+            'Tue 23 Mar 2027, 10:00 · Private',
           ),
           hit('stube:files:file:${uuid}3', 'Dentist bill 2026.pdf'),
         ],

@@ -218,7 +218,7 @@ async fn editor_cannot_share_or_rename() {
     all_refused(&manages(&f, &ben, &club), FORBIDDEN);
     let share = json!({"object": club, "role": "viewer", "subject": account(&cleo)});
     let shared = f.rest(&ben.callers.0, "POST", "/api/v1/shares", Some(share));
-    assert!((400..500).contains(&shared.status), "{}", shared.text);
+    assert_eq!((shared.status, shared.problem()), (403, FORBIDDEN));
     assert_eq!(listed(&f, &cleo, &club), None);
     let info = listed(&f, &anna, &club).unwrap();
     assert_eq!(info["name"], "Club");
@@ -440,6 +440,156 @@ async fn assistant_says_who_sees_a_shared_calendar() {
     let asked = words(&ben);
     let said = "To Added calendar, seen by all but guests (Seen only by you): ";
     assert!(asked.contains(said), "{asked}");
+    f.stop().await;
+}
+
+const SHARES: &str = "SELECT count(*) FROM core.authz_tuples
+    WHERE object_type='calendar/added' AND relation<>'owner'";
+
+/// A change through REST, with the same key each time.
+fn retried(f: &Fixture, who: &Person, method: &str, path: &str, tag: &str, body: &Value) -> Reply {
+    let headers = [
+        ("Content-Type", "application/json".to_owned()),
+        ("Idempotency-Key", format!("\"{method}\"")),
+        ("If-Match", tag.to_owned()),
+    ];
+    let (path, body) = (format!("{API}{path}"), body.to_string());
+    f.rest_with_headers(&who.callers.0, method, &path, &headers, Some(&body))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ended_share_refuses_a_stored_answer() {
+    let f = enabled().await;
+    let (anna, ben) = (member(&f).await, member(&f).await);
+    let club = add(&f, &anna, "Club");
+    let_in(&f, &club, "editor", Some(&ben)).await;
+    let (one, first) = anna.create(&f, &club, "Practice");
+    let rename = json!({"title": "Match"});
+    let path = format!("/events/{one}");
+    let renamed = retried(&f, &ben, "PATCH", &path, &first, &rename);
+    assert_eq!(renamed.status, 200, "{}", renamed.text);
+    let (two, second) = anna.create(&f, &club, "Second");
+    let id = json!({"id": format!("stube:calendar:event:{two}"), "if_match": second,
+                    "title": "Third", "idempotency_key": "third"});
+    let told = ben.asks(&f, "update_event", &id);
+    assert!(told.text.contains("Third"), "{}", told.text);
+    let (own, tag) = ben.create(&f, &private(&f, &ben), "Mine");
+    let to = json!({"calendar": club});
+    let path_own = format!("/events/{own}/move");
+    let moved = retried(&f, &ben, "POST", &path_own, &tag, &to);
+    assert_eq!(moved.status, 200, "{}", moved.text);
+
+    shut_out(&f, &club, &ben).await;
+    let again = retried(&f, &ben, "PATCH", &path, &first, &rename);
+    assert_eq!((again.status, again.problem()), (404, NOT_FOUND));
+    let again = retried(&f, &ben, "POST", &path_own, &tag, &to);
+    assert_eq!((again.status, again.problem()), (404, NOT_FOUND));
+    let again = ben.asks(&f, "update_event", &id);
+    assert!(again.text.contains(NOT_FOUND) && !again.text.contains("Third"));
+    f.stop().await;
+}
+
+/// One after the other, the answers for a calendar whose share ended and for one that never
+/// was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ended_share_answers_like_an_unknown_calendar() {
+    let f = enabled().await;
+    let (anna, ben) = (member(&f).await, member(&f).await);
+    let club = add(&f, &anna, "Club");
+    let (id, tag) = anna.create(&f, &club, "Practice");
+    let_in(&f, &club, "editor", Some(&ben)).await;
+    assert_eq!(ben.text(&f, &id).status, 200);
+    shut_out(&f, &club, &ben).await;
+
+    assert_eq!(listed(&f, &ben, &club), None);
+    let nowhere = Uuid::now_v7().to_string();
+    let ask = |calendar: &str, event: &str| {
+        let global = format!("stube:calendar:added:{calendar}");
+        let event_id = format!("stube:calendar:event:{event}");
+        let input = json!({"id": event_id, "if_match": tag, "title": "Mine"});
+        let copy = format!("/calendars/{calendar}/export");
+        let mut answers = vec![
+            ben.text(&f, event),
+            ben.rest(
+                &f,
+                "PATCH",
+                &format!("/events/{event}"),
+                &tag,
+                &json!({"title": "Mine"}),
+            ),
+            ben.rest(&f, "POST", "/events", "", &body(&global)),
+            ben.rest(&f, "GET", &copy, "", &Value::Null),
+            ben.tool(&f, "get_event", &json!({"id": event_id})),
+            ben.tool(&f, "update_event", &input),
+            ben.tool(&f, "create_event", &body(&global)),
+        ];
+        let folder = format!("/dav/calendar/{calendar}/");
+        for (method, path) in [
+            ("PROPFIND", folder.clone()),
+            ("REPORT", folder.clone()),
+            ("GET", format!("{folder}{event}.ics")),
+        ] {
+            answers.push(ben.phone.send(method, &path, &[("Depth", "0")], ""));
+        }
+        let shapes = answers.iter().map(|answer| {
+            let (status, text, names) = shape(answer, calendar);
+            (status, text.replace(event, "EVENT"), names)
+        });
+        shapes.collect::<Vec<_>>()
+    };
+    let ended = ask(last(&club), &id);
+    for (n, (ended, never)) in ended.iter().zip(ask(&nowhere, &nowhere)).enumerate() {
+        assert_eq!(ended, &never, "{n}");
+        assert!(
+            ended.0 == 404 || ended.1.contains(NOT_FOUND),
+            "{n} {ended:?}"
+        );
+    }
+    f.stop().await;
+}
+
+fn body(calendar: &str) -> Value {
+    event(calendar, "Mine")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleted_calendar_loses_its_shares() {
+    let f = enabled().await;
+    let (anna, ben, guest) = (member(&f).await, member(&f).await, member(&f).await);
+    let club = add(&f, &anna, "Club");
+    let other = add(&f, &anna, "Other");
+    let (id, tag) = anna.create(&f, &club, "Practice");
+    for who in [Some(&ben), Some(&guest), None] {
+        let_in(&f, &club, "editor", who).await;
+        let_in(&f, &club, "viewer", who).await;
+    }
+    let_in(&f, &other, "viewer", Some(&ben)).await;
+    // Someone who is a guest now cannot see it, and is named all the same.
+    demote(&f, guest.account).await;
+
+    let path = format!("/calendars/{}", last(&club));
+    assert_eq!(ben.rest(&f, "DELETE", &path, "", &Value::Null).status, 403);
+    assert_eq!(people::count(&f, SHARES).await, 7);
+    let input = json!({"calendar": club, "idempotency_key": Uuid::now_v7()});
+    let asked = question(&f, &anna, "delete_calendar", &input);
+    let words = "With its 1 event, restorable for 30 days, then only for you: \
+                 Added calendar, seen by all but guests (Club)";
+    assert!(asked.contains(words), "{asked}");
+    assert_eq!(anna.rest(&f, "DELETE", &path, "", &Value::Null).status, 204);
+    assert_eq!(people::count(&f, SHARES).await, 1);
+    assert_eq!(ben.text(&f, &id).status, 404);
+    let restore = format!("{path}/restore");
+    assert_eq!(ben.rest(&f, "POST", &restore, "", &Value::Null).status, 404);
+    // Somebody was let in while it was deleted.
+    let_in(&f, &club, "editor", Some(&ben)).await;
+    assert_eq!(ben.text(&f, &id).status, 404);
+
+    let back = anna.rest(&f, "POST", &restore, "", &Value::Null);
+    assert_eq!(back.body["seen_by"], "you", "{}", back.text);
+    assert_eq!(people::count(&f, SHARES).await, 1);
+    assert_eq!(listed(&f, &ben, &club), None);
+    assert_eq!(ben.text(&f, &id).status, 404);
+    assert_eq!(anna.text(&f, &id).body["etag"], tag);
     f.stop().await;
 }
 

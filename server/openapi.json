@@ -1609,6 +1609,13 @@
             "description": "Whether the caller can change its events, with the scopes that they have here.",
             "type": "boolean"
           },
+          "can_take_over": {
+            "description": "Only for one without an owner, and only when true: the caller can become its owner.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "colour": {
             "$ref": "#/components/schemas/CalendarColour"
           },
@@ -7442,6 +7449,10 @@
             "format": "uuid",
             "type": "string"
           },
+          "kind": {
+            "description": "shared: everyone in the household except guests reads and changes the list. private: only the caller does. Treat others as unknown.",
+            "type": "string"
+          },
           "legacy": {
             "type": [
               "string",
@@ -7453,6 +7464,11 @@
             "type": "string"
           },
           "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tasks": {
+            "description": "Number of tasks in the list, completed ones too.",
             "format": "int64",
             "type": "integer"
           }
@@ -8342,6 +8358,95 @@
               }
             },
             "description": "The calendar, which only its owner sees"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:write",
+              "calendar:read"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
+    "/api/calendar/v1/calendars/{id}/take-over": {
+      "post": {
+        "description": "Makes the caller the owner of a calendar whose owner is gone. Who can change it can do that, and who can only see it when nobody can change it. Nobody gets or loses access",
+        "operationId": "takeOverCalendar",
+        "parameters": [
+          {
+            "description": "The calendar's UUIDv7, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarInfo"
+                }
+              }
+            },
+            "description": "The calendar, which the caller owns now"
           },
           "401": {
             "content": {
@@ -18433,7 +18538,7 @@
                 }
               }
             },
-            "description": "Shared task lists"
+            "description": "The task lists that the caller can use, the household's first"
           },
           "401": {
             "content": {

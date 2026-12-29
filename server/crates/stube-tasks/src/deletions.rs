@@ -67,7 +67,7 @@ pub(super) async fn delete(
              revision=core.next_version(revision), updated_at=now() WHERE id=$1"
         }
     };
-    let current = store.task(kind, id).await?;
+    let current = store.task(kind, id).await?.revision;
     if current != revision {
         return Err(Problem::core(CoreProblem::Conflict));
     }

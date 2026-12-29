@@ -37,7 +37,12 @@ type Answer = number | Partial<Report> | Response;
 /** Opens the page for an import. Answers its requests in turn, and 0 loses the connection. */
 async function open(...answers: Answer[]) {
   const fake = new Fake();
-  fake.calendars.push(place(club, "added", "Club", "red"));
+  fake.calendars.push(
+    place(club, "added", "Club", "red", {
+      seen_by: "people",
+      people: ["stube:core:account:b"],
+    }),
+  );
   fake.event = (path, init) => {
     const url = new URL(path, "https://stube.example");
     expect(init?.method).toBe("POST");
@@ -120,7 +125,10 @@ test("shows counts and reasons before importing", async () => {
   });
 });
 
-test("the shared calendar takes private events only when asked", async () => {
+test.each([
+  { name: "Household", who: /Everyone in your household except guests can see/ },
+  { name: "Club", who: "You and 1 other person can see these events." },
+])("$name takes private events only when asked", async ({ name, who }) => {
   const left = [{ reason: "private" as const, count: 2, parts: [] }];
   const { view, press, pick, asked } = await open(
     {},
@@ -130,18 +138,16 @@ test("the shared calendar takes private events only when asked", async () => {
   );
   await pick();
   await view.findByText("4,997 new events");
-  await fireEvent.click(view.getByRole("radio", { name: "Household" }));
+  await fireEvent.click(view.getByRole("radio", { name }));
   await view.findByText("4,995 new events");
-  expect(
-    view.getByText(/Everyone in your household except guests can see/),
-  ).toBeTruthy();
+  expect(view.getByText(who)).toBeTruthy();
   expect(view.getByText("2 events marked private")).toBeTruthy();
   await fireEvent.click(
     view.getByRole("checkbox", { name: "Also import 2 events marked private" }),
   );
   await view.findByText("4,997 new events");
   await press("Import 4,997 events");
-  await view.findByText("4,997 events added to Household");
+  await view.findByText(`4,997 events added to ${name}`);
   expect((await asked()).map(({ to, choices }) => [to, choices])).toEqual([
     ["private", "dry_run"],
     ["shared", "dry_run"],
@@ -278,7 +284,7 @@ test.each([360, 1100])("the import fits %s pixels", async (width) => {
 test("sends a file to a calendar that the person added", async () => {
   const { fake, view, pick } = await open({});
   await fireEvent.click(view.getByRole("radio", { name: "Club" }));
-  expect(view.getByText(/Only you see these events in Stube/)).toBeTruthy();
+  expect(view.getByText(/You and 1 other person can see these events/)).toBeTruthy();
   await pick();
   await view.findByText("4,997 new events");
   expect(fake.sent[0]?.path).toContain(`/calendars/${club.slice(-36)}/import?`);

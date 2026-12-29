@@ -2,6 +2,7 @@
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import {
     path,
+    people,
     type Calendar,
     type Opened,
     type Outcome,
@@ -26,16 +27,29 @@
     done: (result: Outcome, denied?: ProblemError) => Promise<void>;
   } = $props();
   const name = $derived(to.name);
+  const refresh = "Copies on their phones go away at the next refresh.";
+  /** What the people lose who have the event now. */
+  const loss = $derived.by(() => {
+    if (!from || from.seen_by === "you") return "";
+    if (to.seen_by === "people")
+      return ` People who see it only in ${from.name} no longer see it. ${refresh}`;
+    // Whoever sees a shared calendar is in the household. Everyone can change the default one.
+    return to.kind === "added"
+      ? ` People who can change it in ${from.name} may only see it there.`
+      : "";
+  });
 </script>
 
 <Confirm
   {ctx}
   title={`Move “${opened.title}” to ${name}?`}
   description={(opened.repeats ? "This moves all its days. " : "") +
-    (to.kind === "shared"
-      ? "Everyone in your household except guests will see and can change this."
-      : from?.kind === "shared"
-        ? "The others will no longer see it. Copies on their phones go away at the next refresh."
+    (to.seen_by === "household"
+      ? `Everyone in your household except guests will see ${to.kind === "added" ? "" : "and can change "}this.${loss}`
+      : to.seen_by === "people"
+        ? `${people(to)} will see this.${loss}`
+      : from?.seen_by !== "you"
+        ? `The others will no longer see it. ${refresh}`
         : "Only you see it there, as now.")}
   action={`Move to ${name}`}
   path={path(opened) + "/move"}

@@ -225,9 +225,10 @@ const tasks: Api = ({ path }) => {
   const { pathname } = new URL(path, "http://stube.test");
   if (pathname.endsWith("/lists"))
     return page_([
-      { id: "shopping", name: "Shopping", legacy: "shopping", revision: 1 },
-      { id: "chores", name: "Chores", legacy: "chores", revision: 1 },
-      { id: "trip", name: "Summer trip", legacy: null, revision: 1, deletable: true },
+      { id: "shopping", name: "Shopping", legacy: "shopping", revision: 1, kind: "shared" },
+      { id: "chores", name: "Chores", legacy: "chores", revision: 1, kind: "shared" },
+      { id: "trip", name: "Summer trip", legacy: null, revision: 1, deletable: true, kind: "shared" },
+      { id: "own", name: "Private", legacy: null, revision: 0, deletable: false, kind: "private" },
     ]);
   if (pathname.endsWith("/members")) return page_(people);
   if (pathname.endsWith("/shopping"))

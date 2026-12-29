@@ -197,7 +197,8 @@ the account.
 - **WHEN** 30 days have passed or A's account is deleted
 - **THEN** "Club" is gone, "Children" stays, and a member who can change it can take it over once with `POST /calendars/{id}/take-over` or `calendar_take_over_calendar`
 - **AND** someone who can only see it gets 403 `urn:stube:problem:forbidden` while anyone can change it
-- **AND** a second take-over answers 409 `urn:stube:problem:conflict`
+- **AND** the list has `can_take_over` for who can do that now, and for nobody else
+- **AND** a second take-over answers 409 `urn:stube:problem:conflict`, as does one while A can still return
 - **AND** when A joins again after that, A has no right that the others do not have
 - **AND** when nobody can see such a calendar any more, it is deleted 30 days later, unless somebody can see it again before that
 
@@ -221,8 +222,8 @@ the account.
 
 The authorization audit SHALL show that a person added, shared, deleted, restored or took
 over a calendar, with time, ID, people and role. Names, colours, contents, numbers of events
-and what a person hides SHALL be in no log, audit entry, CloudEvent, activity or search
-document. The guide SHALL say what the audit shows.
+and what a person hides SHALL be in no log, audit entry, CloudEvent or activity. Search SHALL
+keep the words of an event for those who see its calendar, and never the calendar's name. The guide SHALL say what the audit shows.
 
 #### Scenario: An admin reads the audit
 

@@ -291,6 +291,8 @@ export function inWords(
   before: Draft,
   after: Draft,
   locale: string,
+  /** For a rule that the form cannot show. */
+  custom = "As before",
 ): [string, string][] {
   const changes = changesOf(before, after);
   const date = (day: string) =>
@@ -301,7 +303,7 @@ export function inWords(
   const repeat = (repeat: Repeat | null | undefined) => {
     if (!repeat) return "Does not repeat";
     const { frequency, interval, weekdays: days, until, count } = repeat;
-    if (frequency === "custom") return "As before";
+    if (frequency === "custom") return custom;
     return [
       interval === 1
         ? `Every ${units[frequency].slice(0, -1)}`

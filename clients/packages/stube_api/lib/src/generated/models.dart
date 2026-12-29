@@ -1570,6 +1570,7 @@ class CalendarImportReport {
 class CalendarInfo {
   const CalendarInfo({
     required this.canChange,
+    this.canTakeOver,
     required this.colour,
     required this.events,
     required this.id,
@@ -1583,6 +1584,9 @@ class CalendarInfo {
 
   factory CalendarInfo.fromJson(Map<String, dynamic> json) => CalendarInfo(
     canChange: json['can_change'] as bool,
+    canTakeOver: json['can_take_over'] == null
+        ? null
+        : json['can_take_over'] as bool,
     colour: CalendarColour.fromJson(json['colour'] as String),
     events: json['events'] as int,
     id: json['id'] as String,
@@ -1601,6 +1605,7 @@ class CalendarInfo {
   );
 
   final bool canChange;
+  final bool? canTakeOver;
   final CalendarColour colour;
   final int events;
   final String id;
@@ -1612,6 +1617,7 @@ class CalendarInfo {
   final CalendarSeenBy seenBy;
   Map<String, dynamic> toJson() => {
     'can_change': canChange,
+    if (canTakeOver != null) 'can_take_over': canTakeOver!,
     'colour': colour.toJson(),
     'events': events,
     'id': id,
@@ -7278,30 +7284,38 @@ class TaskList {
   const TaskList({
     this.deletable,
     required this.id,
+    this.kind,
     required this.legacy,
     required this.name,
     required this.revision,
+    this.tasks,
   });
 
   factory TaskList.fromJson(Map<String, dynamic> json) => TaskList(
     deletable: json['deletable'] == null ? null : json['deletable'] as bool,
     id: json['id'] as String,
+    kind: json['kind'] == null ? null : json['kind'] as String,
     legacy: json['legacy'] == null ? null : json['legacy'] as String,
     name: json['name'] as String,
     revision: json['revision'] as int,
+    tasks: json['tasks'] == null ? null : json['tasks'] as int,
   );
 
   final bool? deletable;
   final String id;
+  final String? kind;
   final String? legacy;
   final String name;
   final int revision;
+  final int? tasks;
   Map<String, dynamic> toJson() => {
     if (deletable != null) 'deletable': deletable!,
     'id': id,
+    if (kind != null) 'kind': kind!,
     'legacy': legacy,
     'name': name,
     'revision': revision,
+    if (tasks != null) 'tasks': tasks!,
   };
 }
 
