@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_stage.dart';
+import 'package:photos/backup/backup_status_reader.dart';
 import 'package:photos/backup/continued_folder.dart';
 import 'package:photos/backup/foreground_backup.dart';
 import 'package:photos/backup/library_source.dart';
@@ -54,6 +55,7 @@ final kitCalls = <String>[];
 var exportFails = false;
 Object? exportError;
 var noFile = false;
+final exportCalls = <String>[];
 var unrendered = false;
 var exportProgress = 0;
 
@@ -75,6 +77,7 @@ final class _Kit implements PhotoKit {
     AssetEntity entity, {
     void Function()? onProgress,
   }) async {
+    exportCalls.add('original');
     for (var i = 0; i < exportProgress; i++) {
       await Future<void>.delayed(Duration.zero);
       onProgress?.call();
@@ -92,6 +95,7 @@ final class _Kit implements PhotoKit {
     required bool pairedVideo,
     void Function()? onProgress,
   }) async {
+    exportCalls.add('current');
     if (exportError != null) throw exportError!;
     if (exportFails) throw PlatformException(code: 'iCloud');
     final item = _item(entity);
@@ -147,6 +151,7 @@ void main() {
     exportFails = false;
     exportError = null;
     noFile = false;
+    exportCalls.clear();
     unrendered = false;
     exportProgress = 0;
     messenger.setMockMethodCallHandler(_plugin, (call) async {
@@ -434,6 +439,47 @@ void main() {
       expect(names, ['IMG_1.HEIC']);
       expect(sent, ['original']);
       expect((await row()).originalOnly, isTrue);
+    });
+
+    test('it_is_never_exported_to_be_rejected', () async {
+      await pass();
+      await linked();
+      expect(exportCalls, ['original']);
+      exportCalls.clear();
+
+      await pass();
+
+      expect(exportCalls, isEmpty);
+    });
+
+    test('one_that_left_the_library_is_no_longer_listed', () async {
+      await pass();
+      await linked();
+      Future<int> listedWithoutEdit() async => (await ledger.readStatus(
+        'dev-1',
+        listLimit: 5,
+        includeVideos: true,
+      )).withoutEdit;
+      Future<void> wholePass() => stageBackup(
+        source: source(),
+        ledger: ledger,
+        deviceId: 'dev-1',
+        directory: staging,
+        freeBytes: () async => 1 << 40,
+        covers: (_) => true,
+        onStaged: (staged) async => staged.staged.discard(),
+      );
+      await wholePass();
+      expect(await listedWithoutEdit(), 1);
+
+      library = [];
+      await wholePass();
+      expect(await listedWithoutEdit(), 0);
+
+      // Back again, as when its album is ticked again.
+      library = [item];
+      await wholePass();
+      expect(await listedWithoutEdit(), 1);
     });
 
     test('a_render_that_was_not_fetched_sends_nothing', () async {

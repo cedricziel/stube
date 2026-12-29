@@ -756,6 +756,16 @@ An item that waits because its bytes were not handed out SHALL say which of thes
 
 When an edited photo or video of the library has no edited version to copy, and nothing else failed, the app SHALL back up its original and SHALL say on the Backup screen that it is backed up without the edit. It SHALL NOT count the edit as backed up, SHALL try the edit again on later runs without sending the original again, and SHALL send it like a later edit once it can be read. An edit that exists but was not delivered SHALL wait instead.
 
+#### Scenario: Nothing is fetched only to be rejected
+
+- **WHEN** a later run meets an item that still has no rendered version
+- **THEN** nothing of it is exported
+
+#### Scenario: The item leaves the backup
+
+- **WHEN** a whole run no longer finds the item, deleted or not in the chosen albums
+- **THEN** it is no longer listed, and is listed again if a later run finds it
+
 #### Scenario: No rendered version
 
 - **WHEN** an edited video has no rendered version

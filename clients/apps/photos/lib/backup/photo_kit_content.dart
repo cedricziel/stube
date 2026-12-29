@@ -155,35 +155,35 @@ final class PhotoKitContent implements LibraryContent {
         _swept = true;
       }
       final edited = !unedited && await kit.isEdited(entity);
-      file = paired || edited
-          ? await kit.currentFile(
-              entity,
-              pairedVideo: paired,
-              onProgress: onProgress,
-            )
-          : await kit.originalFile(entity, onProgress: onProgress);
-      // The untouched resource is taken only when its name says which it is.
+      // The name costs no download. Asked first: an edit with no rendition would otherwise
+      // fetch the original on every run, only to reject it.
       final expected = unedited
           ? await kit.originalName(entity)
           : edited
           ? await kit.currentName(entity, pairedVideo: paired)
           : null;
-      if (file != null &&
-          (expected == null ||
-              expected.isNotEmpty && file.path.endsWith('_$expected'))) {
-        return file;
-      }
-      // PhotoKit names the adjustment data, or nothing, as the current resource when it
-      // holds no rendition. A rendition's name means there is one that did not arrive.
       if (edited && namesNoRendition(expected!)) {
         failure = const LibraryOriginalUnavailable.noRender();
-      } else if (file != null) {
-        failure = const LibraryOriginalUnavailable(OriginalWait.edit);
       } else {
-        failure = const LibraryOriginalUnavailable(
-          OriginalWait.unreadable,
-          'no-file',
-        );
+        file = paired || edited
+            ? await kit.currentFile(
+                entity,
+                pairedVideo: paired,
+                onProgress: onProgress,
+              )
+            : await kit.originalFile(entity, onProgress: onProgress);
+        // The untouched resource is taken only when its name says which it is.
+        if (file != null &&
+            (expected == null ||
+                expected.isNotEmpty && file.path.endsWith('_$expected'))) {
+          return file;
+        }
+        failure = file != null
+            ? const LibraryOriginalUnavailable(OriginalWait.edit)
+            : const LibraryOriginalUnavailable(
+                OriginalWait.unreadable,
+                'no-file',
+              );
       }
     } on Object catch (error) {
       failure = _why(error);

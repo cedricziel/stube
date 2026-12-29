@@ -549,6 +549,11 @@ Future<StagePassOutcome> stageBackup({
     passed();
     if (scan case ScanCompleted(access: LibraryAccess.full)
         when continued == null && covers != null) {
+      await ledger.noteListedWithoutEdit(
+        deviceId,
+        listed: (row) =>
+            listed.contains((localId: row.localId, resource: row.resource)),
+      );
       await ledger.dropUnlisted(
         deviceId,
         gone: (row) =>

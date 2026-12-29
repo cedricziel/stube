@@ -132,7 +132,9 @@ extension BackupLedgerStatus on BackupLedger {
                   (a) =>
                       a.deviceId.equals(deviceId) &
                       a.status.equals('done') &
-                      a.originalOnly.equals(true),
+                      a.originalOnly.equals(true) &
+                      // Set while the item is deleted or no longer chosen.
+                      a.lastProblem.isNull(),
                 )
                 ..orderBy([(a) => OrderingTerm.desc(a.takenAt)]))
               .get();

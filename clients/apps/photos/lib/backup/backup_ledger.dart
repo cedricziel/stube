@@ -674,6 +674,38 @@ final class BackupLedger {
     );
   });
 
+  /// The problem of a `done` row without its edit whose item the last whole pass did not
+  /// list: deleted, or no longer chosen. It is not named while it is away.
+  static const String editOutOfBackup = 'edit-out-of-backup';
+
+  /// Sets or lifts [editOutOfBackup] on every `done` row without its edit, by what a whole
+  /// pass [listed].
+  Future<void> noteListedWithoutEdit(
+    String deviceId, {
+    required bool Function(AssetRow row) listed,
+  }) => _tx(() async {
+    final rows =
+        await (_db.select(_db.assets)..where(
+              (a) =>
+                  a.deviceId.equals(deviceId) &
+                  a.status.equals('done') &
+                  a.originalOnly.equals(true),
+            ))
+            .get();
+    for (final row in rows) {
+      final problem = listed(row) ? null : editOutOfBackup;
+      if (row.lastProblem == problem) continue;
+      await _update(
+        AssetKey(
+          deviceId: deviceId,
+          localId: row.localId,
+          resource: row.resource,
+        ),
+        AssetsCompanion(lastProblem: Value(problem)),
+      );
+    }
+  });
+
   /// The edit of an item backed up without it can be read now: the `done` row goes back to
   /// `hashing` with its Files link, to be hashed and sent like any later edit.
   Future<void> reopenForEdit(AssetKey key) => _tx(() async {

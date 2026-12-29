@@ -212,7 +212,7 @@ class _Body extends StatelessWidget {
     final shown = rows.take(photosBackupListLimit).toList();
     return <Widget>[
       _SectionHeader(title: title),
-      if (note != null) Text(note, style: style.bodyMedium),
+      if (note != null) Text(note, style: style.bodyLarge),
       SizedBox(height: tokens.space2),
       Card.filled(
         color: Theme.of(context).colorScheme.surfaceContainerLowest,
@@ -1103,7 +1103,7 @@ class _SectionHeader extends StatelessWidget {
       padding: EdgeInsets.only(top: tokens.space4),
       child: Semantics(
         header: true,
-        child: Text(title, style: Theme.of(context).textTheme.titleSmall),
+        child: Text(title, style: Theme.of(context).textTheme.titleMedium),
       ),
     );
   }
