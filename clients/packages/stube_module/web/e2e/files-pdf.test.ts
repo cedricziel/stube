@@ -72,6 +72,20 @@ const drawn = (number: number) => sheet(number).locator("canvas");
 const preview = () => page.locator("section.preview");
 const pages = () => page.getByRole("region", { name: "Pages", exact: true });
 
+const REFUSED = "This page could not be shown.";
+/** Waits for a message and checks that a person sees all of it without scrolling. */
+async function sees(text: string, { on = 1, timeout = 15_000 } = {}): Promise<void> {
+  const refused = text === REFUSED;
+  const message = refused ? sheet(on).getByText(text) : preview().getByText(text);
+  await message.waitFor({ timeout });
+  const within = async () => {
+    const box = (await message.boundingBox())!;
+    const view = (await (refused ? pages() : preview()).boundingBox())!;
+    return box.x >= view.x && box.y >= view.y && box.x + box.width <= view.x + view.width && box.y + box.height <= view.y + view.height;
+  };
+  await expect.poll(within, { message: `"${text}" is in view` }).toBe(true);
+}
+
 /** The part of a page that is not white. */
 const ink = (number: number): Promise<number> =>
   drawn(number).evaluate((canvas: HTMLCanvasElement) => {
@@ -267,7 +281,7 @@ describe("Reading a PDF", () => {
     await start("Hub");
     await watch();
     await open(`Busy, ${name}`);
-    const ended = page.getByText("takes too long to show").or(page.getByText("This page could not be shown.")).or(drawn(1));
+    const ended = page.getByText("takes too long to show").or(page.getByText(REFUSED)).or(drawn(1));
     await ended.first().waitFor({ timeout: 40_000 });
     const stood = await longest();
     console.info(`${name}: the window stood still for ${String(Math.round(stood))} ms`);
@@ -283,9 +297,29 @@ describe("Reading a PDF", () => {
     async (name) => {
       await start("Hub");
       await open(`Busy, ${name}`);
-      await page.getByText("This page could not be shown.").waitFor();
+      await sees(REFUSED);
     },
   );
+
+  it.each(HOSTS)("a_refused_page_says_so_in_the_part_in_view: %s", async (host) => {
+    await start(host, { width: 1280, height: 800 });
+    await open("Busy, three pages of such shapes");
+    await sees(REFUSED);
+    const scroll = (to: number) => pages().evaluate((view, part) => (view.scrollTop = part * view.querySelector("section")!.clientHeight), to);
+    // The lower half of the page, and then the end of one page with the start of the next.
+    await scroll(0.5);
+    await sees(REFUSED);
+    await scroll(0.75);
+    await sees(REFUSED);
+    const [first, second] = [(await sheet(1).getByText(REFUSED).boundingBox())!, (await sheet(2).getByText(REFUSED).boundingBox())!];
+    expect(first.y + first.height).toBeLessThan(second.y);
+    await scroll(0);
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await sees(REFUSED);
+    await pages().evaluate((view) => (view.scrollLeft = view.scrollWidth));
+    await sees(REFUSED);
+  });
 
   it("a_line_of_the_size_of_a_refused_shape_is_drawn", async () => {
     await start("Hub");
@@ -305,7 +339,7 @@ describe("Reading a PDF", () => {
     expect(page.workers()).toHaveLength(1);
     await page.keyboard.press("Escape");
     await open("Busy, one shape of many pieces");
-    await page.getByText("This page could not be shown.").first().waitFor();
+    await sees(REFUSED);
     await page.keyboard.press("Escape");
     await expect.poll(() => page.workers().length).toBe(0);
   });
@@ -322,7 +356,7 @@ describe("Reading a PDF", () => {
     await open("Busy, drawing without end");
     await pages().waitFor();
     await page.evaluate(() => Reflect.set(window, "hurry", true));
-    await page.getByText("This PDF takes too long to show.").waitFor();
+    await sees("This PDF takes too long to show.");
     await page.keyboard.press(key);
     await preview().waitFor({ state: "detached" });
   });
@@ -335,7 +369,7 @@ describe("Reading a PDF", () => {
       Reflect.set(window, "setInterval", (tick: () => void, ms: number) => (ms === 1000 ? 0 : wait(tick, ms)));
     });
     await open("Busy, drawing without end");
-    await page.getByText("This page could not be shown.").waitFor({ timeout: 60_000 });
+    await sees(REFUSED, { timeout: 60_000 });
   }, 90_000);
 
   it("turns_back_over_a_page_shorter_than_the_view", async () => {

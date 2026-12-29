@@ -151,14 +151,15 @@ export const PROTECTED = pdf([{ content: line(720, 26, "Secret") }], {
 export const BROKEN = Buffer.from("%PDF-1.7\nthis is not a document\n%%EOF");
 export const PAGE_AS_PDF = Buffer.from('<!doctype html><script>globalThis.pwned = 1</script><img src="https://evil.example/x">');
 
-const pieces = (count: number, end: string): Buffer =>
-  pdf([{ content: `0 0 m\n${Array.from({ length: count }, (_, n) => `${String(n % 595)} ${String((n * 7) % 842)} l\n`).join("")}${end}` }]);
+const pieces = (count: number, end: string, pages = 1): Buffer =>
+  pdf(Array.from({ length: pages }, () => ({ content: `0 0 m\n${Array.from({ length: count }, (_, n) => `${String(n % 595)} ${String((n * 7) % 842)} l\n`).join("")}${end}` })));
 
 /** Small files that ask for very much work. */
 export const BUSY: Readonly<Record<string, () => Buffer>> = {
   "drawing without end": () => pdf([{ content: "0 0 m 9 9 l S\n".repeat(9_000_000) }]),
   "one line of many pieces": () => pieces(1_500_000, "S"),
   "one shape of many pieces": () => pieces(190_000, "f*"),
+  "three pages of such shapes": () => pieces(190_000, "f*", 3),
   "a line as long as that shape": () => pieces(190_000, "S"),
   "a clip as large as that shape": () => pieces(190_000, "W n\n0 0 595 842 re f"),
   "many shapes of many pieces": () => {

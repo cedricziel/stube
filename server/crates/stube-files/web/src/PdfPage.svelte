@@ -136,9 +136,9 @@
     </Popover>
   {/each}
   {#if phase === "waiting"}
-    <div class="center"><Spinner label="Loading page {number}" /></div>
+    <div class="over"><div class="says"><Spinner label="Loading page {number}" /></div></div>
   {:else if phase === "failed"}
-    <p class="center">This page could not be shown.</p>
+    <div class="over"><p class="says">This page could not be shown.</p></div>
   {/if}
 </section>
 
@@ -159,14 +159,20 @@
     inline-size: 100%;
     block-size: 100%;
   }
-  .center {
+  .over {
     position: absolute;
     inset: 0;
-    display: grid;
-    place-items: center;
-    margin: 0;
-    color: black;
+    padding: var(--space-4);
     pointer-events: none;
+  }
+  /* A page is often taller, and zoomed in wider, than the view: this stays in the part in view. */
+  .says {
+    position: sticky;
+    inset-block-start: 40%;
+    inset-inline: var(--space-4);
+    inline-size: fit-content;
+    margin: 0 auto;
+    color: black;
   }
   .link {
     position: absolute;
