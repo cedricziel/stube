@@ -1,6 +1,7 @@
 import "../../../../../web/packages/tokens/dist/tokens.css";
 import { createTestContext } from "@stube/sdk/testing";
 import { fireEvent, render, waitFor } from "@testing-library/svelte";
+import type { Calendar } from "../src/api.ts";
 import type { Occurrence } from "../src/month.ts";
 import Root from "../src/Root.svelte";
 
@@ -8,6 +9,14 @@ export const id = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10";
 export const calendar = "stube:calendar:calendar:" + id;
 export const own =
   "stube:calendar:calendar:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b11";
+export const club =
+  "stube:calendar:added:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b12";
+export const place = (
+  id: string,
+  kind: Calendar["kind"],
+  name: string,
+  colour: string,
+): Calendar => ({ id, kind, name, colour, events: 0 });
 export const events = "/api/calendar/v1/events";
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -61,8 +70,8 @@ export class Fake {
   days: Occurrence[] = [];
   incomplete = false;
   calendars = [
-    { id: calendar, kind: "shared" },
-    { id: own, kind: "private" },
+    place(calendar, "shared", "Household", "blue"),
+    place(own, "private", "Private", "teal"),
   ];
   /** A status for every request, once set. */
   denied = 0;

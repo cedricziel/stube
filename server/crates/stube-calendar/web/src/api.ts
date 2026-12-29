@@ -9,22 +9,35 @@ export const FORM = "/form";
 /** A calendar that this person can use. */
 export interface Calendar {
   id: string;
-  kind: "shared" | "private";
+  /** `added`: this person added it, and nobody else sees it. */
+  kind: "shared" | "private" | "added";
+  name: string;
+  colour: string;
+  /** How many events are in it. */
+  events: number;
 }
-export const names = { private: "Private", shared: "Household" };
+const alone =
+  "Only you see this event in Stube. Whoever runs the server can reach the stored data.";
 /** Who sees an event there. */
 export const audience = {
-  private:
-    "Only you see this event in Stube. Whoever runs the server can reach the stored data.",
+  private: alone,
+  added: alone,
   shared:
     "Everyone in your household except guests can see and change this event.",
 };
 
-/** Their own calendar comes first: a new event starts there. */
+/** The custom properties with the colour of a calendar. Grey for one that is not known. */
+export const colours = (place: Calendar | undefined) => {
+  const name = `--swatch-${place?.colour ?? "grey"}`;
+  return `--edge: var(${name}); --ground: var(${name}-soft)`;
+};
+
+const order = { private: 0, shared: 1, added: 2 };
+/** Their own calendar comes first: a new event starts there. The added ones come last. */
 export async function calendars(ctx: ModuleContext): Promise<Calendar[]> {
   const answer = await request(ctx, "/api/calendar/v1/calendars");
   const { items } = (await answer.json()) as { items: Calendar[] };
-  return items.sort((a, b) => a.kind.localeCompare(b.kind));
+  return items.sort((a, b) => order[a.kind] - order[b.kind]);
 }
 
 export async function request(

@@ -13,8 +13,8 @@ const dist = join(root, "server/crates/stube-calendar/web/dist");
 const manifest = join(dist, "stube-bundle.json");
 const id = (n: number) => `0190aa00-0000-7000-8000-00000000000${String(n)}`;
 const calendars = [
-  { id: "stube:calendar:calendar:" + id(1), kind: "shared" },
-  { id: "stube:calendar:calendar:" + id(2), kind: "private" },
+  { id: "stube:calendar:calendar:" + id(1), kind: "shared", name: "Household", colour: "blue", events: 7 },
+  { id: "stube:calendar:calendar:" + id(2), kind: "private", name: "Private", colour: "teal", events: 2 },
 ];
 
 /** A synthetic export. The server's own tests read such a file. */

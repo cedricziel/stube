@@ -1,13 +1,12 @@
 import type { ModuleContext } from "@stube/sdk";
-import { names, request, type Calendar } from "./api.ts";
+import { request, type Calendar } from "./api.ts";
 
 /**
  * Saves a whole calendar as one .ics file. Hub gets the ID and shows its own dialog. A browser
  * streams the file to disk itself and would show a refusal only as a failed download, so ask
  * first and drop the answer at its headers.
  */
-export async function save(ctx: ModuleContext, { id, kind }: Calendar) {
-  const name = names[kind];
+export async function save(ctx: ModuleContext, { id, kind, name }: Calendar) {
   try {
     if (ctx.objects.save) {
       const { saved } = await ctx.objects.save(id);
@@ -20,7 +19,7 @@ export async function save(ctx: ModuleContext, { id, kind }: Calendar) {
     if (ctx.signal.aborted) return;
     const link = document.createElement("a");
     link.href = ctx.api.mediaUrl(path);
-    link.download = `${name} calendar.ics`;
+    link.download = name + (kind === "added" ? "" : " calendar") + ".ics";
     link.rel = "noopener";
     link.click();
   } catch (error) {

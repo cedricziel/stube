@@ -14,7 +14,6 @@
     asked,
     calendars,
     FORM,
-    names,
     read,
     request,
     signedOut,
@@ -52,19 +51,13 @@
 
   /** The calendars that this person can use. */
   let places = $state.raw<Calendar[]>();
-  /** The kinds that they do not want to see now. */
-  let hidden = $state.raw<Calendar["kind"][]>([]);
-  const ownCalendar = $derived(
-    places?.find(({ kind }) => kind === "private")?.id,
-  );
+  /** The IDs of those that they do not want to see now. */
+  let hidden = $state.raw<string[]>([]);
   /** What the server found, and the days in view. */
   let found = $state.raw<{ items: Occurrence[]; from: string; to: string }>();
   const events = $derived.by(() => {
     if (!found) return undefined;
-    const not = places?.filter(({ kind }) => hidden.includes(kind)) ?? [];
-    const shown = found.items.filter(
-      (item) => !not.some(({ id }) => id === item.calendar),
-    );
+    const shown = found.items.filter((item) => !hidden.includes(item.calendar));
     return byDay(shown, found.from, found.to);
   });
   /** The first day in view that `events` is about. */
@@ -402,8 +395,8 @@
                 onselect: connectPhone,
               },
               ...(places ?? []).map((place) => ({
-                id: place.kind,
-                label: `Save ${names[place.kind]} as a file`,
+                id: place.id,
+                label: `Save ${place.name} as a file`,
                 disabled: saving,
                 onselect: () => void saveFile(place),
               })),
@@ -429,15 +422,15 @@
       <div class="about">
         {#if places && places.length > 1}
           <div class="shown" role="group" aria-label="Calendars to show">
-            {#each places as { id, kind } (id)}
+            {#each places as { id, name } (id)}
               <Checkbox
-                label={names[kind]}
+                label={name}
                 bind:checked={
-                  () => !hidden.includes(kind),
+                  () => !hidden.includes(id),
                   (show) => {
                     hidden = show
-                      ? hidden.filter((other) => other !== kind)
-                      : [...hidden, kind];
+                      ? hidden.filter((other) => other !== id)
+                      : [...hidden, id];
                   }
                 }
               />
@@ -460,7 +453,7 @@
           {firstDay}
           {locale}
           {events}
-          {ownCalendar}
+          places={places ?? []}
           {choose}
           label={name}
         />
@@ -474,7 +467,7 @@
               day={selected}
               {locale}
               {zone}
-              {ownCalendar}
+              places={places ?? []}
               hiding={hidden.length > 0}
               events={events.get(selected) ?? []}
               open={(event: Occurrence) => {

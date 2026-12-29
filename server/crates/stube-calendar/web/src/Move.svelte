@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import {
-    names,
     path,
     type Calendar,
     type Opened,
@@ -12,18 +11,21 @@
   let {
     ctx,
     opened,
+    from,
     to,
     busy = $bindable(),
     done,
   }: {
     ctx: ModuleContext;
     opened: Opened;
+    /** The calendar that the event is in. */
+    from: Calendar | undefined;
     /** The calendar that the event goes to. */
     to: Calendar;
     busy: boolean;
     done: (result: Outcome, denied?: ProblemError) => Promise<void>;
   } = $props();
-  const name = $derived(names[to.kind]);
+  const name = $derived(to.name);
 </script>
 
 <Confirm
@@ -32,7 +34,10 @@
   description={(opened.repeats ? "This moves all its days. " : "") +
     (to.kind === "shared"
       ? "Everyone in your household except guests will see and can change this."
-      : "The others will no longer see it. Copies on their phones go away at the next refresh.")}
+      : from?.kind === "shared"
+        ? "The others will no longer see it. Copies on their phones go away at the next refresh."
+        : "Only you see it there, as now.") +
+    (to.kind === "added" ? " Your phone does not show this calendar yet." : "")}
   action={`Move to ${name}`}
   path={path(opened) + "/move"}
   method="POST"
