@@ -387,8 +387,8 @@ describe("the screens the guides show", () => {
     await option(page, MOVING.name).click();
     await page.keyboard.press("Space");
     await page.getByRole("button", { name: "Edit note" }).click();
-    await page.getByRole("textbox", { name: "Markdown" }).press("Control+End");
-    await page.keyboard.type("- [ ] Return the keys\n");
+    await page.getByRole("textbox", { name: /^Text of/ }).press("Control+End");
+    await page.keyboard.type("- [ ] Return the keys");
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await page.getByRole("button", { name: "Close preview" }).click();
     await page.getByRole("button", { name: "Leave without saving" }).waitFor();
@@ -455,7 +455,7 @@ describe("the screens the guides show", () => {
     const page = await open([TRIP.name]);
     await option(page, NOTE.name).click();
     await toolbar(page, "Edit note");
-    await page.getByRole("textbox", { name: "Markdown" }).waitFor();
+    await page.getByRole("textbox", { name: /^Text of/ }).waitFor();
     await save(page, "files/note.png");
   });
 

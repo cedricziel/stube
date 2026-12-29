@@ -143,6 +143,26 @@ Notes SHALL show a note to a person who may change it as one page to write in, w
 - **WHEN** a note holds a link with the words `https://bank.example` that leads to `evil.example`
 - **THEN** `evil.example` stands behind the words, and Ctrl or Cmd with a click opens nothing before **Open evil.example** was shown
 
+#### Scenario: Write in a table
+
+- **WHEN** a member types into an empty cell of a table and presses Tab
+- **THEN** the cursor is in the next cell, the columns stay under each other, and only that cell differs in the file
+
+#### Scenario: Insert with a word
+
+- **WHEN** a member types `/table` on an empty line and presses Enter
+- **THEN** a table stands there with the cursor in its first cell, and one undo takes it away
+
+#### Scenario: Two names
+
+- **WHEN** a note called `Weekend` begins with the heading `Weekend at the lake`
+- **THEN** the heading is the title of the page, the header shows `Weekend` with its folders, and the file keeps its name until the member chooses **Name the file "Weekend at the lake"**
+
+#### Scenario: No heading
+
+- **WHEN** a member opens, copies or saves a note that does not begin with a heading
+- **THEN** its file name stands above the text as the title, and is not in what is copied or saved
+
 #### Scenario: Only the Markdown
 
 - **WHEN** a member chooses **Show Markdown**

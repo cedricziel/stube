@@ -4,15 +4,38 @@
     deleteMarkupBackward,
     insertNewlineContinueMarkup,
   } from "@codemirror/lang-markdown";
-  import { Compartment, Prec } from "@codemirror/state";
+  import {
+    Compartment,
+    EditorState,
+    Prec,
+    type StateCommand,
+  } from "@codemirror/state";
   import { EditorView, keymap, placeholder as hint } from "@codemirror/view";
-  import { Icon } from "@stube/ui";
+  import { Icon, IconButton } from "@stube/ui";
   import { onMount, untrack } from "svelte";
   import type { NoteLink } from "../note-marks.ts";
   import type { Offer } from "../notes/tree.ts";
   import { placeOf, sourceOf, stateOf } from "./bytes.ts";
   import { markdown } from "./grammar.ts";
-  import { again, headingAt, linkAt, live, type Target } from "./live.ts";
+  import { block, cell, edge, indent, link, toggle } from "./commands.ts";
+  import { once } from "./late.ts";
+  import {
+    again,
+    headingAt,
+    linkAt,
+    live,
+    type Page,
+    pressing,
+    type Target,
+  } from "./live.ts";
+  import { type Asked, askedAt, menuFor } from "./menu.ts";
+
+  interface Choice {
+    readonly key: string;
+    readonly title: string;
+    readonly where?: string | undefined;
+    readonly take: () => void;
+  }
 
   /**
    * A note as one page to write in: its signs show only where the cursor is. The text stays the
@@ -23,13 +46,17 @@
     label,
     placeholder,
     source = false,
+    titled = false,
     focused = false,
+    readonly = false,
     find,
-    known,
+    findPicture,
+    picture = () => undefined,
+    known = () => true,
     notes,
     onfollow,
     ontag,
-    ontick,
+    ontick = () => false,
     oninput,
   }: {
     text: string;
@@ -37,42 +64,83 @@
     placeholder?: string | undefined;
     /** Shows the Markdown of the whole note. */
     source?: boolean;
+    /** The first line is the title of the page. */
+    titled?: boolean;
     /** Starts with the cursor at the end of the text. */
     focused?: boolean;
-    /** Notes for what was typed after `[[`. */
-    find: (words: string) => readonly Offer[];
-    known: (link: NoteLink) => boolean;
-    /** What `known` looks into: another object when that changed. */
+    /** Shows the text, which nobody can change for now. */
+    readonly?: boolean;
+    /** Notes for what was typed after `[[`. Unset where no other notes are known. */
+    find?: (words: string) => readonly Offer[];
+    /** The same for pictures, after `![[`. */
+    findPicture?: (words: string) => readonly Offer[];
+    /** Where a picture is that the person may see: by its name, or by its address from the note. */
+    picture?: Page["picture"];
+    known?: (link: NoteLink) => boolean;
+    /** What `known` and `picture` look into: another object when that changed. */
     notes?: object | undefined;
-    onfollow: (link: NoteLink) => void;
-    ontag: (tag: string) => void;
+    onfollow?: (link: NoteLink) => void;
+    ontag?: (tag: string) => void;
     /** A checkbox was ticked, whose sign stands at `at` in the text. True when it is saved there. */
-    ontick: (at: number, done: boolean) => boolean;
-    oninput: () => void;
+    ontick?: (at: number, done: boolean) => boolean;
+    oninput?: () => void;
   } = $props();
 
   const id = $props.id();
   let frame: HTMLElement | undefined = $state();
   let view: EditorView | undefined;
   const look = new Compartment();
+  const lock = new Compartment();
+  const called = new Compartment();
+  const calledBy = (name: string) =>
+    EditorView.contentAttributes.of({ "aria-label": name });
+  /** Still a place to be in, as a text field is that cannot be changed for now. */
+  const locked = (now: boolean) =>
+    now
+      ? [
+          EditorState.readOnly.of(true),
+          EditorState.changeFilter.of(() => false),
+          EditorView.contentAttributes.of({ "aria-readonly": "true" }),
+        ]
+      : [];
 
-  /** What stands between `[[` and the cursor; undefined outside a link. */
-  let words = $state<string>();
-  let start = 0;
-  /** Where the person closed the list, so that it stays closed for this link. */
+  /** What was typed so far to ask for a note, a picture or a command. */
+  let asked = $state.raw<Asked>();
+  /** Where the person closed the list, so that it stays closed there. */
   let closed = -1;
   let at = $state(0);
   let place = $state.raw<{ x: number; top?: number; bottom?: number }>({
     x: 0,
   });
-  const offers = $derived(words === undefined ? [] : find(words));
+  const choices = $derived.by((): readonly Choice[] => {
+    if (!asked) return [];
+    if (asked.what === "note") return (find?.(asked.words) ?? []).map(named);
+    if (asked.what === "picture") return (findPicture?.(asked.words) ?? []).map(named);
+    return menuFor(asked.words, find !== undefined).map(({ title, says, command }) => ({
+      key: title,
+      title,
+      where: says,
+      take: () => {
+        run(command);
+      },
+    }));
+  });
+  /** Where the bar for a selection stands. */
+  let over = $state.raw<{ x: number; y: number }>();
+  let focusedNow = $state(false);
+  const touch = window.matchMedia("(pointer: coarse)").matches;
+  const size = touch ? "lg" : "md";
   /** The link the cursor is in. */
   let target = $state.raw<Target>();
   /** The cursor is where it is because of typing, not because the person put it there. */
   let typing = false;
 
-  const page = {
+  const page: Page = {
+    get titled() {
+      return titled;
+    },
     known: (link: NoteLink) => known(link),
+    picture: (what: Parameters<Page["picture"]>[0]) => picture(what),
     tick: (from: number, done: boolean) => {
       if (!view) return;
       kept = ontick(placeOf(view.state, from), done);
@@ -102,11 +170,15 @@
 
   const extensions = () => [
     history(),
+    once(),
     look.of(source ? [] : live(page)),
+    lock.of(locked(readonly)),
+    called.of(calledBy(label)),
     markdown,
     EditorView.lineWrapping,
+    // The bar above the keyboard covers no line one writes in.
+    EditorView.scrollMargins.of(() => (touch ? { bottom: 64 } : null)),
     EditorView.contentAttributes.of({
-      "aria-label": label,
       "aria-autocomplete": "list",
       spellcheck: "true",
       autocorrect: "on",
@@ -115,8 +187,16 @@
     hint(placeholder ?? ""),
     Prec.high(keymap.of([{ any: (_, event) => choose(event) }])),
     keymap.of([
+      { key: "Enter", run: cell("below") },
       { key: "Enter", run: insertNewlineContinueMarkup },
+      { key: "Tab", run: cell("next"), shift: cell("before") },
+      { key: "Tab", run: indent("in"), shift: indent("out") },
+      { key: "Backspace", run: edge("before") },
       { key: "Backspace", run: deleteMarkupBackward },
+      { key: "Delete", run: edge("after") },
+      { key: "Mod-b", run: toggle("StrongEmphasis") },
+      { key: "Mod-i", run: toggle("Emphasis") },
+      { key: "Mod-k", run: link },
       ...historyKeymap,
       ...standardKeymap,
     ]),
@@ -126,7 +206,7 @@
           return false;
         const found = view.posAtCoords(event);
         const link = found === null ? undefined : linkAt(view.state, found);
-        if (!link) return false;
+        if (!link || !leads(link.target)) return false;
         // Words that name another address do not lead away before the real one was shown.
         const { target: to } = link;
         if (
@@ -143,17 +223,17 @@
     EditorView.updateListener.of((update) => {
       if (update.docChanged) {
         text = sourceOf(update.state);
-        if (!kept) oninput();
+        if (!kept) oninput?.();
       }
       if (update.docChanged) typing = true;
       else if (update.selectionSet) typing = false;
-      if (update.docChanged || update.selectionSet || update.focusChanged)
-        update.view.requestMeasure({
-          key: "note-place",
-          read: () => {
-            gaze();
-          },
-        });
+      if (
+        update.docChanged ||
+        update.selectionSet ||
+        update.focusChanged ||
+        pressing(update.state) !== pressing(update.startState)
+      )
+        gaze();
     }),
   ];
 
@@ -166,7 +246,17 @@
       view.dispatch({ selection: { anchor: view.state.doc.length } });
       view.focus();
     }
+    // The keyboard takes its room after the focus came, and turning the phone changes it.
+    const seen = touch ? window.visualViewport : null;
+    const keep = (): void => {
+      if (view?.hasFocus)
+        view.dispatch({
+          effects: EditorView.scrollIntoView(view.state.selection.main.head),
+        });
+    };
+    seen?.addEventListener("resize", keep);
     return () => {
+      seen?.removeEventListener("resize", keep);
       view?.destroy();
       view = undefined;
     };
@@ -184,13 +274,19 @@
     view?.dispatch({ effects: look.reconfigure(next) });
   });
   $effect(() => {
-    if (notes) view?.dispatch({ effects: again.of(null) });
+    view?.dispatch({ effects: called.reconfigure(calledBy(label)) });
+  });
+  $effect(() => {
+    view?.dispatch({ effects: lock.reconfigure(locked(readonly)) });
+  });
+  $effect(() => {
+    view?.dispatch({ effects: again.of({ notes, titled }) });
   });
   // The list belongs to the text, so the text says what is chosen, as a search field does.
   $effect(() => {
     const el = view?.contentDOM;
     if (!el) return;
-    if (offers.length) {
+    if (choices.length) {
       el.setAttribute("aria-controls", `${id}-list`);
       el.setAttribute("aria-activedescendant", `${id}-${String(at)}`);
     } else {
@@ -199,36 +295,43 @@
     }
   });
 
-  /** Finds what the cursor is in: the beginning of a link, or a whole one. */
+  /** Finds what the cursor is in: the beginning of a link or of a command, or a whole link. */
   function gaze(): void {
-    if (!view || !frame) return;
-    const { main } = view.state.selection;
-    const line = view.state.doc.lineAt(main.head);
-    const link =
-      main.empty && view.hasFocus && !source
-        ? linkAt(view.state, main.head)
-        : undefined;
-    const typed =
+    if (!view) return;
+    const { state } = view;
+    const { main } = state.selection;
+    const idle = main.empty && view.hasFocus && !source;
+    const link = idle ? linkAt(state, main.head) : undefined;
+    const next =
       main.empty && view.hasFocus && (typing || !link)
-        ? /(?<!\\)\[\[([^[\]|#]*)$/.exec(
-            line.text.slice(0, main.head - line.from),
-          )?.[1]
+        ? askedAt(state, typing && !source)
         : undefined;
-    target = typed === undefined ? link?.target : undefined;
-    if (typed === undefined) {
-      words = undefined;
-      closed = -1;
-    } else {
-      const from = main.head - typed.length;
-      if (from !== closed) {
-        if (typed !== words) at = 0;
-        words = typed;
-        start = from;
-      }
+    target = next || !leads(link?.target) ? undefined : link?.target;
+    if (!next) closed = -1;
+    if (next?.from === closed) asked = undefined;
+    else {
+      if (next?.words !== asked?.words || next?.what !== asked?.what) at = 0;
+      asked = next;
     }
-    const from = words === undefined ? link?.from : start;
-    if (from !== undefined) locate(from, main.head);
+    focusedNow = view.hasFocus;
+    const from = asked?.from ?? link?.from;
+    view.requestMeasure({
+      key: "note-place",
+      read: (now) => {
+        const { main } = now.state.selection;
+        if (from !== undefined) locate(from, main.head);
+        const chosen =
+          !main.empty && now.hasFocus && !pressing(now.state) && !source;
+        over = chosen && !touch ? above(main.from, main.to) : undefined;
+      },
+    });
   }
+
+  /** Whether there is a way to go there from here. */
+  const leads = (to: Target | undefined): boolean =>
+    to?.is === "note"
+      ? onfollow !== undefined
+      : to?.is !== "tag" || ontag !== undefined;
 
   /** Below the cursor's line, or above it where the window has no room left. */
   function locate(from: number, head: number): void {
@@ -243,47 +346,96 @@
         : { x, top: near.bottom - box.top };
   }
 
-  function take(found: Offer | undefined): void {
-    if (!view || !found) return;
+  /** The place over a selection, or under it at the top of the window. */
+  function above(from: number, to: number): { x: number; y: number } {
+    const box = frame?.getBoundingClientRect();
+    const first = view?.coordsAtPos(from, 1);
+    const last = view?.coordsAtPos(to, -1);
+    if (!box || !first || !last) return { x: 0, y: 0 };
+    const x = Math.max(0, Math.min(first.left - box.left, box.width - 160));
+    return first.top < 120
+      ? { x, y: last.bottom - box.top + 4 }
+      : { x, y: first.top - box.top - 48 };
+  }
+
+  /** Puts `text` in place of what was asked with. */
+  function complete(text: string): void {
+    if (!view || !asked) return;
     const { head } = view.state.selection.main;
-    const ends = view.state.sliceDoc(head, head + 2) === "]]";
-    view.focus();
     view.dispatch({
-      changes: {
-        from: start,
-        to: head,
-        insert: `${found.name}${ends ? "" : "]]"}`,
-      },
-      selection: { anchor: start + found.name.length + 2 },
+      changes: { from: asked.from, to: head, insert: text },
+      selection: { anchor: asked.from + text.length },
       userEvent: "input.complete",
     });
-    words = undefined;
+  }
+
+  const named = (offer: Offer): Choice => ({
+    key: offer.entry.id,
+    title: offer.title,
+    where: offer.where,
+    take: () => {
+      const head = view?.state.selection.main.head ?? 0;
+      const ends = view?.state.sliceDoc(head, head + 2) === "]]";
+      complete(`${offer.name}${ends ? "" : "]]"}`);
+      if (ends)
+        view?.dispatch({
+          selection: { anchor: view.state.selection.main.head + 2 },
+        });
+    },
+  });
+
+  /** Takes the typed command away and does it, as one step to undo. */
+  function run(command: StateCommand): void {
+    if (!view || !asked) return;
+    const without = view.state.update({
+      changes: { from: asked.from - 1, to: view.state.selection.main.head },
+    });
+    command({
+      state: without.state,
+      dispatch: ({ changes, selection }) =>
+        view?.dispatch({
+          changes: without.changes.compose(changes),
+          ...(selection && { selection }),
+          userEvent: "input.menu",
+          scrollIntoView: true,
+        }),
+    });
+  }
+
+  function take(choice: Choice | undefined): void {
+    if (!view || !choice) return;
+    view.focus();
+    choice.take();
   }
 
   function choose(event: KeyboardEvent): boolean {
     if (
-      !offers.length ||
+      !choices.length ||
       event.isComposing ||
       event.ctrlKey ||
       event.metaKey ||
       event.altKey
     )
       return false;
-    if (event.key === "ArrowDown") at = (at + 1) % offers.length;
+    if (event.key === "ArrowDown") at = (at + 1) % choices.length;
     else if (event.key === "ArrowUp")
-      at = (at + offers.length - 1) % offers.length;
+      at = (at + choices.length - 1) % choices.length;
     else if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey)
-      take(offers[at]);
+      take(choices[at]);
     else if (event.key === "Escape") {
-      closed = start;
-      words = undefined;
+      closed = asked?.from ?? -1;
+      asked = undefined;
     } else return false;
     return true;
   }
 
+  const does = (command: StateCommand) => () => {
+    if (view) command(view);
+  };
+
   function follow(to: Target): void {
-    if (to.is === "note") onfollow(to.link);
-    else if (to.is === "tag") ontag(to.tag);
+    if (to.is === "note") onfollow?.(to.link);
+    else if (to.is === "tag") ontag?.(to.tag);
     else
       Object.assign(document.createElement("a"), {
         href: to.href,
@@ -294,44 +446,56 @@
 </script>
 
 <div class="writer" class:source bind:this={frame}>
-  {#if offers.length || target}
+  {#if choices.length > 0 || target !== undefined || (findPicture && asked?.what === "picture")}
     <div
       class="layer"
-      class:list={offers.length > 0}
+      class:list={asked !== undefined}
       style:left="{place.x}px"
       style:top={place.top === undefined ? undefined : `${String(place.top)}px`}
       style:bottom={place.bottom === undefined
         ? undefined
         : `${String(place.bottom)}px`}
     >
-      {#if offers.length}
-        <div id="{id}-list" role="listbox" aria-label="Notes to link to">
-          {#each offers as offer, index (offer.entry.id)}
+      {#if choices.length}
+        <div
+          id="{id}-list"
+          role="listbox"
+          aria-label={asked?.what === "note"
+            ? "Notes to link to"
+            : asked?.what === "picture"
+              ? "Pictures in this notebook"
+              : "What to insert"}
+        >
+          {#each choices as choice, index (choice.key)}
             <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
             <div
               id="{id}-{index}"
               class="offer"
               role="option"
               aria-selected={index === at}
-              onpointerdown={(event) => {
+              onmousedown={(event) => {
                 // The note keeps the focus, and a phone its keyboard.
                 event.preventDefault();
               }}
               onclick={() => {
-                take(offer);
+                take(choice);
               }}
             >
-              <span class="name">{offer.title}</span>
-              {#if offer.where}<span class="where">{offer.where}</span>{/if}
+              <span class="name">{choice.title}</span>
+              {#if choice.where}<span class="where">{choice.where}</span>{/if}
             </div>
           {/each}
         </div>
+      {:else if findPicture && asked?.what === "picture"}
+        <p class="none">
+          No picture with this name in the notebook. Add it in Files.
+        </p>
       {:else if target}
         {@const to = target}
         <button
           type="button"
           class="open"
-          onpointerdown={(event) => {
+          onmousedown={(event) => {
             event.preventDefault();
           }}
           onclick={() => {
@@ -348,6 +512,57 @@
       {/if}
     </div>
   {/if}
+  {#if over !== undefined || (touch && focusedNow && !source)}
+    <div
+      class="bar"
+      class:over={over !== undefined}
+      role="toolbar"
+      aria-label="Format"
+      tabindex="-1"
+      style:left={over && `${String(over.x)}px`}
+      style:top={over && `${String(over.y)}px`}
+      onmousedown={(event) => {
+        event.preventDefault();
+      }}
+    >
+      {#if !over}
+        <IconButton {size} label="Heading" icon="file-text" onclick={does(block("heading"))}>
+          {#snippet face()}<span class="letter">H</span>{/snippet}
+        </IconButton>
+        <IconButton {size} label="List" icon="list" onclick={does(block("list"))} />
+        <IconButton
+          {size}
+          label="Checkbox"
+          icon="check"
+          onclick={does(block("checkbox"))}
+        />
+      {/if}
+      <IconButton
+        {size}
+        label="Bold"
+        icon="file-text"
+        tip="Bold (Ctrl or Cmd + B)"
+        onclick={does(toggle("StrongEmphasis"))}
+      >
+        {#snippet face()}<span class="letter">B</span>{/snippet}
+      </IconButton>
+      <IconButton
+        {size}
+        label="Italic" icon="file-text"
+        tip="Italic (Ctrl or Cmd + I)"
+        onclick={does(toggle("Emphasis"))}
+      >
+        {#snippet face()}<span class="letter slant">I</span>{/snippet}
+      </IconButton>
+      <IconButton
+        {size}
+        label="Link"
+        tip="Link (Ctrl or Cmd + K)"
+        icon="link"
+        onclick={does(link)}
+      />
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -360,6 +575,7 @@
     /* Whatever a note holds is drawn inside its own box. */
     isolation: isolate;
     display: grid;
+    grid-template-rows: 1fr auto;
   }
   .writer :global(.cm-editor) {
     outline: none;
@@ -383,6 +599,13 @@
   }
   .writer :global(.cm-editor .cm-placeholder) {
     color: var(--ink-muted);
+  }
+  .writer :global(.cm-line.title) {
+    font: var(--type-display);
+    letter-spacing: var(--type-display-tracking);
+  }
+  .writer :global(.cm-line.title .cm-placeholder) {
+    font-weight: 400;
   }
   .writer :global(.cm-line.h2) {
     font: var(--type-title);
@@ -437,6 +660,43 @@
     background: linear-gradient(var(--line), var(--line)) center / 100% 1px
       no-repeat;
   }
+  .writer :global(.cm-line.quote) {
+    padding-inline-start: var(--space-3);
+    border-inline-start: 2px solid var(--line-strong);
+    color: var(--ink-muted);
+  }
+  /* The rows of a table stand beside each other, so the browser makes one table of them. */
+  .writer :global(.cm-line.row) {
+    display: table-row;
+  }
+  .writer :global(.cell) {
+    display: table-cell;
+    min-inline-size: var(--space-8);
+    padding: var(--space-1) var(--space-3) var(--space-1) 0;
+    border-block-end: 1px solid var(--line);
+    vertical-align: top;
+  }
+  .writer :global(.row.head .cell) {
+    font-weight: 600;
+  }
+  .writer :global(.cell.center) {
+    text-align: center;
+  }
+  .writer :global(.cell.right) {
+    text-align: end;
+  }
+  .writer :global(.cm-line.ruler) {
+    display: table-row;
+  }
+  .writer :global(.cm-line.ruler.gone) {
+    font-size: 0;
+    line-height: 0;
+  }
+  .writer :global(.picture img) {
+    max-inline-size: 100%;
+    border-radius: var(--radius-sm);
+    vertical-align: bottom;
+  }
   .writer :global(.cm-line.item) {
     padding-inline-start: calc(var(--deep) * var(--space-6));
     text-indent: calc(-1 * var(--space-6));
@@ -465,6 +725,12 @@
     /* Each box keeps the height of a finger to itself. */
     .writer :global(.cm-line.task) {
       min-block-size: var(--touch-target);
+      padding-inline-start: calc(var(--deep) * var(--space-6) + var(--space-2));
+      text-indent: calc(-1 * var(--space-8));
+    }
+    /* No part of an item's words lies in the box's own room. */
+    .writer :global(.tick) {
+      min-inline-size: var(--space-8);
     }
   }
   .layer {
@@ -479,6 +745,37 @@
   }
   .layer.list {
     inline-size: 280px;
+  }
+  .none {
+    margin: 0;
+    padding: var(--space-2);
+    color: var(--ink-muted);
+    font: var(--type-meta);
+  }
+  .bar {
+    position: sticky;
+    /* The editor puts itself behind everything else in the box. */
+    order: 1;
+    inset-block-end: 0;
+    z-index: 1;
+    display: flex;
+    justify-content: space-around;
+    border-block-start: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .bar.over {
+    position: absolute;
+    inset-block-end: auto;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-overlay);
+  }
+  .letter {
+    font: var(--type-heading);
+  }
+  .slant {
+    font-style: italic;
   }
   .offer,
   .open {

@@ -43,7 +43,7 @@ Each save is a version of the note. Ticks within two seconds are saved together,
 
 Changed on 29 December 2026. The user asked for a note that is one calm page, with the Markdown and the finished text blended. Before, a note was read formatted and edited as source text.
 
-Whoever may change a note can click or tap anywhere in it and write. Headings, bold, lists, checkboxes, links and code look finished while they write. The signs show only where the cursor or the selection is: in that part of a line, or in the whole line for a heading. There is no Edit, no Read and no Save. **Show Markdown** shows the source of the whole note.
+Whoever may change a note can click or tap anywhere in it and write. Headings, bold, lists, checkboxes, links and code look finished while they write. The signs show only where the cursor or the selection is: in that part of a line, or in the whole line for a heading. In Notes there is no Edit, no Read and no Save. **Show Markdown** shows the source of the whole note.
 
 **The text stays the only truth.** The editor is CodeMirror 6 with decorations. It holds the Markdown itself and only draws it differently, so text nobody touched keeps every byte. An editor with a document model of its own stays rejected: it rewrites the whole file in its own style, which hides the real change from other household members and from other apps that use the same files.
 
@@ -52,6 +52,13 @@ Whoever may change a note can click or tap anywhere in it and write. Headings, b
 - While writing, a link shows its address beside the cursor and when the mouse rests on it, not behind its words. When the words name another address than the real one, the real one stands behind them. A click puts the cursor into a link. **Open** beside it, or Ctrl or Cmd with a click, follows it. A link whose words name another address follows only after **Open** has shown the real one.
 - The parser runs in the page, in short steps. A paragraph with more than 1,000 signs is shown as typed, because the parser would hold the page up for it. Measured on 29 December 2026 with 26 hostile notes of up to 1 MB, the longest step takes about 0.4 seconds.
 - A key press in a note of 200 KB is drawn in the next frame.
+- A table stays a table while someone writes in it. Its signs never show; Tab goes to the next cell and Enter to the row below, and both add a row at the end. A picture of the notebook shows its source above it while the cursor is in it. A picture from the internet is a link.
+- `/` at the beginning of a word offers a heading, a list, a checkbox, a table, a quote, code, a picture, a link to a note and the date of today. A bar for bold, italic and links stands over a selection. On a touch screen the bar stays at the bottom of the page while someone writes.
+- On a touch screen each checkbox line is as high as a finger, so the areas of two boxes never overlap. No words lie in the area of a box.
+
+**One title.** Agreed with pictures on 29 December 2026. The first heading, when the note begins with it, is the title of the page. The header shows the folders and the file name, and the title once it is scrolled away. The file name never changes by itself: when it differs from the title, **More** offers **Name the file "…"**, which is the present rename. A note without a first heading shows its file name above the text. That line is not a part of the text, and pressing it opens the rename. While the cursor is in the note, the room of that line stays when a heading takes its place, so nothing moves under the cursor. In a note whose first line gave the file its name, that line is the title.
+
+**Files** uses the same editor behind **Edit note**, with **Save note**, copies on the device and uploads as before. It knows no other notes, so it offers none after `[[`. Writing directly in the page of a file comes with group 13, because it needs the saving while writing.
 
 People who may only read keep the formatted note of D2, where a click follows a link. They do not load the editor.
 

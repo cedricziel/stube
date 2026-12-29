@@ -79,7 +79,11 @@
       {description}
       oninput={() => oninput?.(name)}
       onfocus={(event: FocusEvent & { currentTarget: HTMLInputElement }) => {
-        event.currentTarget.select();
+        const field = event.currentTarget;
+        // Safari puts the cursor into the field after this event, so the name is selected then.
+        queueMicrotask(() => {
+          field.select();
+        });
       }}
     />
   </form>

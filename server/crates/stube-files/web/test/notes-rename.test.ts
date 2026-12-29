@@ -2,7 +2,7 @@ import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Notebook } from "../src/notes/api.ts";
 import { axeViolations } from "./axe.ts";
-import { fileId } from "./fixtures.ts";
+import { fileId, problem } from "./fixtures.ts";
 import {
   type NotesServer,
   filled,
@@ -10,6 +10,7 @@ import {
   openNotes,
 } from "./notes-server.ts";
 import { parseInPage } from "./parse-in-page.ts";
+import { saveNow, textOf, write } from "./writing.ts";
 
 const PACKING = fileId(10);
 const GARDEN = fileId(11);
@@ -115,5 +116,97 @@ describe("Renaming a note", () => {
     cleanup.push(() => app.unmount());
     await app.ui.findByText("Beans in May");
     expect(app.ui.queryByRole("button", { name: "Rename" })).toBeNull();
+  });
+
+  it("the_title_is_offered_as_the_name", async () => {
+    const server = filled();
+    Object.assign(server.files.get(GARDEN) ?? {}, {
+      text: "# Backpack: repair?\n\nBeans",
+    });
+    const app = openNotes(server, notePath(GARDEN));
+    cleanup.push(() => app.unmount());
+    const { ui } = app;
+    const offer = "Name the file “Backpack repair”";
+    fireEvent.click(await ui.findByRole("button", { name: "More" }));
+    fireEvent.click(await ui.findByRole("menuitem", { name: offer, hidden: true }));
+    const field = await ui.findByRole("textbox", { name: "Name" });
+    expect(field).toHaveProperty("value", "Backpack repair");
+    fireEvent.submit(field.closest("form") as HTMLElement);
+    expect(await ui.findByText("The name is taken")).toBeTruthy();
+    fireEvent.input(field, { target: { value: "Vegetables" } });
+    fireEvent.submit(field.closest("form") as HTMLElement);
+    await ui.findByText("Vegetables", { selector: ".file" });
+    expect(server.files.get(GARDEN)).toMatchObject({
+      name: "Vegetables.md",
+      text: "# Backpack: repair?\n\nBeans",
+    });
+  });
+
+  it("what_was_typed_is_saved_before_the_rename", async () => {
+    const server = filled();
+    server.linked.set(GARDEN, [GARDEN]);
+    const app = openNotes(server, notePath(GARDEN));
+    cleanup.push(() => app.unmount());
+    const { ui } = app;
+    const files = server.files.size;
+    const note = await ui.findByRole("textbox", { name: "Text of Garden" });
+    write(note, "# Vegetables\n\nSee [[Garden]].");
+    fireEvent.click(
+      await ui.findByRole("menuitem", {
+        name: "Name the file “Vegetables”",
+        hidden: true,
+      }),
+    );
+    const field = await ui.findByRole("textbox", { name: "Name" });
+    expect(server.files.get(GARDEN)?.text).toContain("See [[Garden]].");
+    fireEvent.submit(field.closest("form") as HTMLElement);
+    await ui.findByText("Vegetables", { selector: ".file" });
+    const text = "# Vegetables\n\nSee [[Vegetables]].";
+    const now = await ui.findByRole("textbox", { name: "Text of Vegetables" });
+    await waitFor(() => {
+      expect(textOf(now)).toBe(text);
+    });
+    write(now, `${text} More`);
+    saveNow(now);
+    await waitFor(() => {
+      expect(server.files.get(GARDEN)?.text).toBe(`${text} More`);
+    });
+    expect(server.files.size).toBe(files);
+  });
+
+  it("a_refused_save_opens_no_rename", async () => {
+    const server = filled();
+    const app = openNotes(server, notePath(GARDEN));
+    cleanup.push(() => app.unmount());
+    const { ui } = app;
+    write(await ui.findByRole("textbox", { name: "Text of Garden" }), "# Food");
+    server.fail = (method) =>
+      method === "GET"
+        ? undefined
+        : problem(507, "urn:stube:problem:insufficient-storage", "Full");
+    fireEvent.click(await ui.findByRole("menuitem", { name: "Rename", hidden: true }));
+    expect(await ui.findByRole("alert")).toBeTruthy();
+    expect(ui.queryByRole("dialog", { name: "Rename note" })).toBeNull();
+  });
+
+  it("a_plain_first_line_is_the_title_for_readers_too", async () => {
+    const server = filled();
+    share(server, { can_edit: false });
+    Object.assign(server.files.get(GARDEN) ?? {}, { text: "Garden\n\nBeans" });
+    const app = openNotes(server, notePath(GARDEN));
+    cleanup.push(() => app.unmount());
+    await app.ui.findByText("Beans");
+    expect(app.ui.getAllByRole("heading", { name: "Garden" })).toHaveLength(1);
+  });
+
+  it("a_reader_is_offered_no_name", async () => {
+    const server = filled();
+    share(server, { can_edit: false });
+    const app = openNotes(server, notePath(GARDEN));
+    cleanup.push(() => app.unmount());
+    const { ui } = app;
+    const title = await ui.findByRole("heading", { name: "Garden", level: 1 });
+    expect(title.querySelector("button")).toBeNull();
+    expect(ui.queryByRole("button", { name: "More" })).toBeNull();
   });
 });

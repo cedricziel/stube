@@ -18,6 +18,7 @@
     ontag,
     picture,
     ticks,
+    titled = false,
   }: {
     tree: readonly NotePart[];
     /** Opens what a link between notes names; without it, such a link is only its words. */
@@ -30,7 +31,11 @@
     picture?: ((what: { readonly name: string } | { readonly path: string }) => string | undefined) | undefined;
     /** Set for a person who may tick the checkboxes; without it they only show what is done. */
     ticks?: Pick<Ticks, "of" | "set"> | undefined;
+    /** The first heading or paragraph is the title of the page. */
+    titled?: boolean;
   } = $props();
+
+  const title = $derived(titled ? tree.find(({ is }) => /^(?:h\d|p)$/.test(is)) : undefined);
 
   const broken = new SvelteSet<string>();
 
@@ -148,7 +153,7 @@
           </tr>
         {/each}
       </tbody></table>
-    {:else}<svelte:element this={part.is}>{@render show(part.parts)}</svelte:element>{/if}
+    {:else}<svelte:element this={part === title ? "h1" : part.is}>{@render show(part.parts)}</svelte:element>{/if}
   {/each}
 {/snippet}
 
@@ -173,6 +178,11 @@
   pre,
   table {
     margin-block: 0 var(--space-3);
+  }
+  article :global(h1) {
+    margin-block: 0 var(--space-3);
+    font: var(--type-display);
+    letter-spacing: var(--type-display-tracking);
   }
   article :global(h2) {
     font: var(--type-title);

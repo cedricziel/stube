@@ -8,9 +8,10 @@ import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate
 import type { SyntaxNode, SyntaxNodeRef } from "@lezer/common";
 import { Checkbox } from "@stube/ui";
 import { mount, unmount } from "svelte";
-import { addressOf } from "../address.ts";
+import { addressOf, decode } from "../address.ts";
 import type { NoteLink } from "../note-marks.ts";
 import { keyOf } from "../notes/tree.ts";
+import { rowOf } from "./table.ts";
 import { inLink, noteLinkOf, propertiesOf } from "./grammar.ts";
 
 interface Span {
@@ -19,10 +20,14 @@ interface Span {
 }
 
 export interface Page {
+  /** The first line is the title of the page. */
+  readonly titled: boolean;
   /** Whether a link leads to a note the reader may open. */
   known: (link: NoteLink) => boolean;
   /** The person ticked the box whose sign stands at `at`. */
   tick: (at: number, done: boolean) => void;
+  /** Where a picture of the notebook is, by its name or by its address from the note. */
+  picture: (what: { readonly name: string } | { readonly path: string }) => string | undefined;
 }
 
 /** Where signs show: the selection while the note has the focus, and not while a press selects. */
@@ -33,6 +38,8 @@ interface Look {
 }
 const focus = StateEffect.define<boolean>();
 const press = StateEffect.define<boolean>();
+/** How long a touch may wait for the caret that the system puts; it took 60 ms on a phone. */
+const CARET_MS = 250;
 const look = StateField.define<Look>({
   create: () => ({ focused: false, pressed: false, at: [] }),
   update(value, { effects, state, docChanged, selection, changes }) {
@@ -55,6 +62,9 @@ const look = StateField.define<Look>({
   },
 });
 
+/** Whether the mouse is down, so that a selection is not made yet. */
+export const pressing = (state: EditorState): boolean => state.field(look, false)?.pressed ?? false;
+
 class Words extends WidgetType {
   readonly #words: string;
   readonly #kind: string;
@@ -70,6 +80,41 @@ class Words extends WidgetType {
     const el = document.createElement("span");
     el.className = this.#kind;
     el.textContent = this.#words;
+    return el;
+  }
+  override ignoreEvent(): boolean {
+    return false;
+  }
+}
+
+class Picture extends WidgetType {
+  readonly #src: string;
+  readonly #words: string;
+  readonly #width: string | undefined;
+  constructor(src: string, words: string, width?: string) {
+    super();
+    this.#src = src;
+    this.#words = words;
+    this.#width = width;
+  }
+  override eq(other: Picture): boolean {
+    return other.#src === this.#src && other.#words === this.#words && other.#width === this.#width;
+  }
+  override toDOM(view: EditorView): HTMLElement {
+    const el = document.createElement("span");
+    el.className = "picture";
+    const img = document.createElement("img");
+    Object.assign(img, { alt: this.#words, loading: "lazy", draggable: false });
+    if (this.#width) img.width = Number(this.#width);
+    img.addEventListener("load", () => {
+      view.requestMeasure();
+    });
+    // A hidden, a missing and a broken picture all are only their words.
+    img.addEventListener("error", () => {
+      el.textContent = this.#words;
+    });
+    img.src = this.#src;
+    el.append(img);
     return el;
   }
   override ignoreEvent(): boolean {
@@ -180,15 +225,16 @@ function targetOf(state: EditorState, node: SyntaxNodeRef): Target | undefined {
     return link && !link.embed ? { is: "note", link } : undefined;
   }
   // The words of a link may hold an address as well. Where it leads stands after them.
-  const close = node.name === "Link" ? node.node.getChildren("LinkMark")[1] : undefined;
+  const labelled = node.name === "Link" || node.name === "Image";
+  const close = labelled ? node.node.getChildren("LinkMark")[1] : undefined;
   const url = node.name === "URL" ? node : node.node.getChildren("URL").find(({ from }) => from >= (close?.to ?? 0));
   if (!url) return undefined;
   const typed = state
     .sliceDoc(url.from, url.to)
     .replace(/^<|>$/g, "")
     .replace(/\\([!-/:-@[-`{-~])/g, "$1");
-  const bare = node.name === "Link" ? typed : typed.replace(/^www\./i, "https://www.");
-  const found = addressOf(node.name !== "Link" && /^[^:/\s]+@/.test(bare) ? `mailto:${bare}` : bare);
+  const bare = labelled ? typed : typed.replace(/^www\./i, "https://www.");
+  const found = addressOf(!labelled && /^[^:/\s]+@/.test(bare) ? `mailto:${bare}` : bare);
   if (typeof found === "string") return undefined;
   const words = close ? wordsIn(state, node.node, close.from) : "";
   return { is: "address", ...found, poses: posesAs(words, found.says) };
@@ -209,7 +255,7 @@ export function posesAs(words: string, real: string): boolean {
   return (seen.match(ADDRESS) ?? []).some((one) => same(one) !== same(real));
 }
 
-const LINKS = new Set(["Link", "Autolink", "URL", "NoteLink", "Tag"]);
+const LINKS = new Set(["Image", "Link", "Autolink", "URL", "NoteLink", "Tag"]);
 
 /** The link at `at`, with its place. */
 export function linkAt(state: EditorState, at: number): (Span & { readonly target: Target }) | undefined {
@@ -219,7 +265,7 @@ export function linkAt(state: EditorState, at: number): (Span & { readonly targe
     from: at,
     to: at,
     enter: (node) => {
-      if (found || /^(?:Image|LinkReference)$/.test(node.name)) return false;
+      if (found || node.name === "LinkReference") return false;
       if (!LINKS.has(node.name)) return undefined;
       const target = targetOf(state, node);
       if (target) found = { from: node.from, to: node.to, target };
@@ -245,6 +291,16 @@ export function headingAt(state: EditorState, wanted: string): number | undefine
 /** The end of the properties at the top. */
 const topOf = (state: EditorState): number => propertiesOf(state.doc.iterLines());
 
+/** The first line with text, which may be the title. */
+function titleOf(state: EditorState, top: number): number | undefined {
+  for (let at = top; at <= state.doc.length; ) {
+    const line = state.doc.lineAt(at);
+    if (line.from >= top && line.text.trim()) return line.from;
+    at = line.to + 1;
+  }
+  return undefined;
+}
+
 function decorate(view: EditorView, page: Page): DecorationSet {
   const { state } = view;
   const { doc } = state;
@@ -263,6 +319,11 @@ function decorate(view: EditorView, page: Page): DecorationSet {
   const line = (at: number, spec: string, attributes?: Record<string, string>): void => {
     out.push(Decoration.line({ class: spec, ...(attributes && { attributes }) }).range(at));
   };
+  /** Its source stands above a picture while the cursor is in it, so that the page does not jump. */
+  const picture = (from: number, to: number, widget: Picture, show: boolean): void => {
+    if (show) out.push(signs.range(from, to), Decoration.widget({ widget, side: 1 }).range(to));
+    else out.push(Decoration.replace({ widget }).range(from, to));
+  };
   /** Each line of `node` that is in view. */
   const lines = (node: Span, view: Span, each: (from: number, to: number) => void): void => {
     for (let at = Math.max(node.from, view.from); at <= Math.min(node.to, view.to);) {
@@ -273,6 +334,9 @@ function decorate(view: EditorView, page: Page): DecorationSet {
   };
 
   const top = topOf(state);
+  const title = page.titled ? titleOf(state, top) : undefined;
+  // The hint in a new note stands where its title goes.
+  if (page.titled && !doc.length) line(0, "title");
   for (const seen of view.visibleRanges) {
     const range = {
       from: doc.lineAt(seen.from).from,
@@ -283,6 +347,8 @@ function decorate(view: EditorView, page: Page): DecorationSet {
     const markers = new Set<number>();
     const tasks = new Set<number>();
     const blocks = new Set<number>();
+    /** How the columns of a table stand, by its place. */
+    const aligned = new Map<number, readonly string[]>();
     let deep = 0;
     if (top)
       lines({ from: 0, to: top }, range, (at) => {
@@ -309,9 +375,9 @@ function decorate(view: EditorView, page: Page): DecorationSet {
             const under = name.startsWith("Setext") && at === last;
             if (under && !show) line(at, "fence");
             else
-              line(at, `h${String(level)}`, {
+              line(at, at === title ? "title" : `h${String(level)}`, {
                 role: "heading",
-                "aria-level": String(level),
+                "aria-level": String(at === title ? 1 : level),
               });
           });
           for (const one of ref.node.getChildren("HeaderMark")) {
@@ -327,6 +393,8 @@ function decorate(view: EditorView, page: Page): DecorationSet {
           }
           return;
         }
+        if (name === "Paragraph" && doc.lineAt(from).from === title)
+          line(title, "title", { role: "heading", "aria-level": "1" });
         switch (name) {
           case "StrongEmphasis":
           case "Emphasis":
@@ -369,7 +437,24 @@ function decorate(view: EditorView, page: Page): DecorationSet {
             else sign(close.from, to, show);
             return;
           }
-          case "Image":
+          case "Image": {
+            const url = ref.node.getChildren("URL").at(-1);
+            const [open, close] = ref.node.getChildren("LinkMark");
+            if (!url || !open || !close) return false;
+            const address = doc.sliceString(url.from, url.to).replace(/^<|>$/g, "");
+            const words = doc.sliceString(open.to, close.from).trim() || "Picture";
+            const near = addressOf(address) === "relative" && decode(address.replace(/[?#].*$/, ""));
+            const show = touched(from, to);
+            const src = near ? page.picture({ path: near }) : undefined;
+            if (src) picture(from, to, new Picture(src, words), show);
+            else if (near || targetOf(state, ref)) {
+              // One from the internet is a link: loading it would tell a stranger when the note is read.
+              if (!near) out.push(linked.range(from, to));
+              if (show) out.push(signs.range(from, to));
+              else out.push(Decoration.replace({ widget: new Words(words, near ? "" : "link") }).range(from, to));
+            }
+            return false;
+          }
           case "LinkReference":
           case "HTMLBlock":
             return false;
@@ -384,6 +469,17 @@ function decorate(view: EditorView, page: Page): DecorationSet {
             return false;
           }
           case "NoteLink": {
+            const embed = noteLinkOf(doc.sliceString(from, to));
+            if (embed?.embed && !inLink(ref.node)) {
+              const width = /^\d{1,4}$/.exec(embed.text ?? "")?.[0];
+              const words = width ? embed.name : (embed.text ?? embed.name);
+              const src = page.picture({ name: embed.name });
+              const show = touched(from, to);
+              if (src) picture(from, to, new Picture(src, words, width), show);
+              else if (show) out.push(signs.range(from, to));
+              else out.push(Decoration.replace({ widget: new Words(words, "") }).range(from, to));
+              return;
+            }
             const target = targetOf(state, ref);
             if (target?.is !== "note" || inLink(ref.node)) return;
             const { link } = target;
@@ -403,6 +499,72 @@ function decorate(view: EditorView, page: Page): DecorationSet {
           case "Tag":
             if (!inLink(ref.node)) out.push(tagged.range(from, to));
             return;
+          case "QuoteMark": {
+            const end = /^[ \t]/.test(doc.sliceString(to, to + 1)) ? to + 1 : to;
+            sign(from, end, before(from, end));
+            return;
+          }
+          case "Blockquote":
+            lines(ref, range, (at) => {
+              line(at, "quote");
+            });
+            return;
+          case "TableHeader":
+          case "TableRow": {
+            const row = rowOf(state, ref.node);
+            line(row.line.from, name === "TableRow" ? "row" : "row head");
+            const ways = aligned.get(ref.node.parent?.from ?? -1);
+            row.cells.forEach((cell, at) => {
+              const way = ways?.[at] ?? "";
+              if (cell.end > cell.start)
+                out.push(
+                  Decoration.mark({ class: `cell ${way}`, attributes: { "data-at": String(at) } }).range(
+                    cell.start,
+                    cell.end,
+                  ),
+                );
+              if (cell.from < cell.to) {
+                hide(cell.start, cell.from);
+                hide(cell.to, cell.end);
+                return;
+              }
+              const inside = cell.start + (doc.sliceString(cell.start, cell.start + 1) === "|" ? 1 : 0);
+              // Without anything to show there is no cell, and the next one would take its column.
+              if (inside === cell.end)
+                out.push(
+                  Decoration.replace({ widget: new Words("\u200b", `cell ${way}`) }).range(cell.start, cell.end),
+                );
+              else {
+                // The blanks stay around the cursor, so that it stands in the cell.
+                hide(cell.start, inside);
+                hide(Math.min(cell.to + 1, cell.end), cell.end);
+              }
+            });
+            const last = row.cells.at(-1)?.end ?? row.line.to;
+            hide(last, row.line.to);
+            return;
+          }
+          case "Table": {
+            const rule = ref.node.getChild("TableDelimiter");
+            if (!rule) return;
+            const typed = doc
+              .sliceString(rule.from, rule.to)
+              .replace(/^\s*\||\|\s*$/g, "")
+              .split("|");
+            aligned.set(
+              from,
+              typed.map((one) => (/^\s*:-+:/.test(one) ? "center" : /:\s*$/.test(one) ? "right" : "")),
+            );
+            return;
+          }
+          case "TableDelimiter": {
+            if (ref.node.parent?.name !== "Table") return;
+            const { from: at, to: end } = doc.lineAt(from);
+            const show = touched(at, end);
+            line(at, show ? "ruler" : "ruler gone");
+            sign(at, end, show);
+            return;
+          }
           case "HorizontalRule":
             if (touched(from, to)) out.push(signs.range(from, to));
             else {
@@ -488,28 +650,49 @@ export function live(page: Page): Extension {
     },
     { decorations: (value) => value.decorations },
   );
+  let touched = false;
+  let over: AbortController | undefined;
   return [
     look,
     Prec.high(plugin),
     EditorView.focusChangeEffect.of((_, focused) => focus.of(focused)),
     EditorView.domEventHandlers({
+      pointerdown(event) {
+        touched = event.pointerType !== "mouse";
+      },
       mousedown(event, view) {
         if (event.button !== 0) return;
+        // The press before this one may still wait. It must not draw in the middle of this one.
+        over?.abort();
+        const mine = new AbortController();
+        over = mine;
         view.dispatch({ effects: press.of(true) });
-        const over = new AbortController();
+        const release = (): void => {
+          mine.abort();
+          view.dispatch({ effects: press.of(false) });
+        };
         for (const end of ["mouseup", "dragend", "blur"])
           window.addEventListener(
             end,
             () => {
-              over.abort();
-              view.dispatch({ effects: press.of(false) });
+              if (!touched) {
+                release();
+                return;
+              }
+              // After a touch the system has put its caret already, and tells the editor later.
+              // Drawing before that would put the old caret back.
+              const late = setTimeout(release, CARET_MS);
+              mine.signal.addEventListener("abort", () => {
+                clearTimeout(late);
+              });
+              view.dom.ownerDocument.addEventListener("selectionchange", release, mine);
             },
-            { signal: over.signal },
+            { signal: mine.signal },
           );
       },
     }),
   ];
 }
 
-/** Draws the links again, since the notes they lead to are known now. */
-export const again = StateEffect.define();
+/** Draws the page again, for the notes that are known now or a title that came or went. */
+export const again = StateEffect.define<object>();

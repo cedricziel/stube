@@ -95,6 +95,14 @@ export class Tree {
     return this.#byId.size === 0;
   }
 
+  /** The folders `id` is in, as `Trips / 2026`; empty at the top. */
+  where(id: string): string {
+    return this.above(id)
+      .map(({ name }) => name)
+      .reverse()
+      .join(" / ");
+  }
+
   /** The folders above `id`, the nearest first, without the notebook itself. */
   above(id: string): readonly Entry[] {
     const found: Entry[] = [];
@@ -271,10 +279,7 @@ export class Tree {
       .sort((a, b) => b.modified_at.localeCompare(a.modified_at))
       .map((entry) => {
         const title = titleOf(entry.name);
-        const where = this.above(entry.id)
-          .map((folder) => folder.name)
-          .reverse()
-          .join(" / ");
+        const where = this.where(entry.id);
         const name = fold(title);
         return { entry, title, where, name, path: `${fold(where)} ${name}` };
       });

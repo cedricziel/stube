@@ -108,7 +108,7 @@ describe("A new note", () => {
     const { ui, type, area, named } = await write();
     type("Garden");
     saveNow(area);
-    expect(await ui.findByRole("heading", { name: "Garden (1)" })).toBeTruthy();
+    expect(await ui.findByText("Garden (1)", { selector: ".file" })).toBeTruthy();
     expect(named("Garden.md")).toMatchObject([{ text: "Beans in May" }]);
   });
 
@@ -279,7 +279,7 @@ describe("A new note", () => {
     });
     fill(next, "Two");
     saveNow(next);
-    await ui.findByRole("heading", { name: "Two" });
+    await ui.findByText("Two", { selector: ".file" });
     expect(named("One.md")).toMatchObject([{ text: "One" }]);
     expect(named("Two.md")).toMatchObject([{ text: "Two" }]);
   });

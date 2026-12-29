@@ -41,10 +41,7 @@ const tags: InlineParser = {
 
 const base: unknown = commonmarkLanguage.parser;
 if (!(base instanceof MarkdownParser)) throw new TypeError("not the Markdown parser");
-const parser = base.configure([
-  GFM,
-  { defineNodes: ["NoteLink", "Tag"], parseInline: [links, tags] },
-]);
+const parser = base.configure([GFM, { defineNodes: ["NoteLink", "Tag"], parseInline: [links, tags] }]);
 const inline = parser.parseInline.bind(parser);
 parser.parseInline = (text, offset) => ((text.match(MARKS)?.length ?? 0) > MOST_MARKS ? [] : inline(text, offset));
 
