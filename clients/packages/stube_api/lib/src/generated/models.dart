@@ -56,6 +56,54 @@ class AcceptedInvitation {
   Map<String, dynamic> toJson() => {'household_id': householdId, 'role': role};
 }
 
+/// One item of `GET /storage/quotas`: a member's quota and usage.
+class AccountQuota {
+  const AccountQuota({
+    required this.accountId,
+    this.limitBytes,
+    required this.reservedBytes,
+    required this.usedBytes,
+  });
+
+  factory AccountQuota.fromJson(Map<String, dynamic> json) => AccountQuota(
+    accountId: json['account_id'] as String,
+    limitBytes: json['limit_bytes'] == null ? null : json['limit_bytes'] as int,
+    reservedBytes: json['reserved_bytes'] as int,
+    usedBytes: json['used_bytes'] as int,
+  );
+
+  final String accountId;
+  final int? limitBytes;
+  final int reservedBytes;
+  final int usedBytes;
+  Map<String, dynamic> toJson() => {
+    'account_id': accountId,
+    if (limitBytes != null) 'limit_bytes': limitBytes!,
+    'reserved_bytes': reservedBytes,
+    'used_bytes': usedBytes,
+  };
+}
+
+class AccountQuotas {
+  const AccountQuotas({required this.items, required this.nextCursor});
+
+  factory AccountQuotas.fromJson(Map<String, dynamic> json) => AccountQuotas(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => AccountQuota.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<AccountQuota> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor,
+  };
+}
+
 /// One `ActivityStreams` actor.
 class ActivityActor {
   const ActivityActor({required this.id, this.name, required this.type_});
@@ -714,6 +762,30 @@ class AlbumTrack {
   };
 }
 
+/// An app a module offers beside its own navigation entry (notes-app design D1). Clients
+/// show it like a module of its own, with the module's web bundle; it is on exactly when
+/// the module is, and reading the module is what it takes to open it.
+class AppEntry {
+  const AppEntry({required this.id, required this.nav, required this.routes});
+
+  factory AppEntry.fromJson(Map<String, dynamic> json) => AppEntry(
+    id: json['id'] as String,
+    nav: NavEntry.fromJson(json['nav'] as Map<String, dynamic>),
+    routes: (json['routes'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+  );
+
+  final String id;
+  final NavEntry nav;
+  final List<String> routes;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'nav': nav.toJson(),
+    'routes': routes.map((item) => item).toList(),
+  };
+}
+
 class AppPassword {
   const AppPassword({
     required this.createdAt,
@@ -1110,6 +1182,85 @@ class AvailableMounts {
   final List<AvailableMount> items;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
+/// Who the UI manifest lists a provider for. Listing grants nothing: the read operation
+/// authorizes every request.
+enum BackgroundActivityAudience {
+  moduleReader('module_reader'),
+  householdManager('household_manager');
+
+  const BackgroundActivityAudience(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static BackgroundActivityAudience fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () =>
+        throw FormatException('Unknown BackgroundActivityAudience: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// What a module advertises so the shell can show its background work.
+///
+/// Unlike other contributions, an invalid or over-budget provider does not abort
+/// startup: the registry leaves it out and reports it in
+/// [`Collected::refused`](crate::contributions::Collected::refused). As WIT it is
+/// `contribution { kind: "background-activity", key: id, payload-json }`.
+class BackgroundActivityProvider {
+  const BackgroundActivityProvider({
+    required this.audience,
+    this.details,
+    required this.icon,
+    required this.id,
+    required this.label,
+    this.phaseLabels,
+    required this.read,
+    required this.tool,
+  });
+
+  factory BackgroundActivityProvider.fromJson(Map<String, dynamic> json) =>
+      BackgroundActivityProvider(
+        audience: BackgroundActivityAudience.fromJson(
+          json['audience'] as String,
+        ),
+        details: json['details'] == null ? null : json['details'] as String,
+        icon: json['icon'] as String,
+        id: json['id'] as String,
+        label: json['label'] as String,
+        phaseLabels: json['phase_labels'] == null
+            ? null
+            : (json['phase_labels'] as Map<String, dynamic>).map(
+                (key, item) => MapEntry(key, item as String),
+              ),
+        read: json['read'] as String,
+        tool: json['tool'] as String,
+      );
+
+  final BackgroundActivityAudience audience;
+  final String? details;
+  final String icon;
+  final String id;
+  final String label;
+  final Map<String, String>? phaseLabels;
+  final String read;
+  final String tool;
+  Map<String, dynamic> toJson() => {
+    'audience': audience.toJson(),
+    if (details != null) 'details': details!,
+    'icon': icon,
+    'id': id,
+    'label': label,
+    if (phaseLabels != null)
+      'phase_labels': phaseLabels!.map((key, item) => MapEntry(key, item)),
+    'read': read,
+    'tool': tool,
   };
 }
 
@@ -2234,6 +2385,50 @@ class ClearCompletedTasks {
 
   final String? listId;
   Map<String, dynamic> toJson() => {if (listId != null) 'list_id': listId!};
+}
+
+/// A module's client surface; one per module.
+class ClientSurface {
+  const ClientSurface({
+    this.apps,
+    this.nav,
+    required this.openWith,
+    required this.routes,
+    required this.shareTargets,
+  });
+
+  factory ClientSurface.fromJson(Map<String, dynamic> json) => ClientSurface(
+    apps: json['apps'] == null
+        ? null
+        : (json['apps'] as List<dynamic>)
+              .map((item) => AppEntry.fromJson(item as Map<String, dynamic>))
+              .toList(),
+    nav: json['nav'] == null
+        ? null
+        : NavEntry.fromJson(json['nav'] as Map<String, dynamic>),
+    openWith: (json['open_with'] as List<dynamic>)
+        .map((item) => MimeRoute.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    routes: (json['routes'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    shareTargets: (json['share_targets'] as List<dynamic>)
+        .map((item) => MimeRoute.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<AppEntry>? apps;
+  final NavEntry? nav;
+  final List<MimeRoute> openWith;
+  final List<String> routes;
+  final List<MimeRoute> shareTargets;
+  Map<String, dynamic> toJson() => {
+    if (apps != null) 'apps': apps!.map((item) => item.toJson()).toList(),
+    if (nav != null) 'nav': nav!.toJson(),
+    'open_with': openWith.map((item) => item.toJson()).toList(),
+    'routes': routes.map((item) => item).toList(),
+    'share_targets': shareTargets.map((item) => item.toJson()).toList(),
+  };
 }
 
 class CompleteChore {
@@ -4221,6 +4416,23 @@ class HouseholdName {
   Map<String, dynamic> toJson() => {'name': name};
 }
 
+/// The body of the household-quota responses.
+class HouseholdQuota {
+  const HouseholdQuota({required this.householdId, required this.limitBytes});
+
+  factory HouseholdQuota.fromJson(Map<String, dynamic> json) => HouseholdQuota(
+    householdId: json['household_id'] as String,
+    limitBytes: json['limit_bytes'] as int,
+  );
+
+  final String householdId;
+  final int limitBytes;
+  Map<String, dynamic> toJson() => {
+    'household_id': householdId,
+    'limit_bytes': limitBytes,
+  };
+}
+
 class HouseholdRoleChange {
   const HouseholdRoleChange({required this.role});
 
@@ -5052,6 +5264,18 @@ class MemberSignOutRequest {
   };
 }
 
+/// A route that handles a MIME type; `type/*` matches every subtype.
+class MimeRoute {
+  const MimeRoute({required this.mime, required this.route});
+
+  factory MimeRoute.fromJson(Map<String, dynamic> json) =>
+      MimeRoute(mime: json['mime'] as String, route: json['route'] as String);
+
+  final String mime;
+  final String route;
+  Map<String, dynamic> toJson() => {'mime': mime, 'route': route};
+}
+
 /// One item of `GET /household/modules` (design D14).
 class ModuleItem {
   const ModuleItem({
@@ -5584,6 +5808,18 @@ class MySignIns {
     'items': items.map((item) => item.toJson()).toList(),
     'next_cursor': nextCursor,
   };
+}
+
+/// A navigation entry.
+class NavEntry {
+  const NavEntry({required this.icon, required this.name});
+
+  factory NavEntry.fromJson(Map<String, dynamic> json) =>
+      NavEntry(icon: json['icon'] as String, name: json['name'] as String);
+
+  final String icon;
+  final String name;
+  Map<String, dynamic> toJson() => {'icon': icon, 'name': name};
 }
 
 /// The body of `POST /notebooks`: a new one by `name`, or an existing `folder`.
@@ -7431,6 +7667,17 @@ class PurgeAccepted {
   Map<String, dynamic> toJson() => {'job': job};
 }
 
+/// The body of a quota `PUT`.
+class QuotaLimit {
+  const QuotaLimit({required this.limitBytes});
+
+  factory QuotaLimit.fromJson(Map<String, dynamic> json) =>
+      QuotaLimit(limitBytes: json['limit_bytes'] as int);
+
+  final int limitBytes;
+  Map<String, dynamic> toJson() => {'limit_bytes': limitBytes};
+}
+
 class RecoveryAudit {
   const RecoveryAudit({required this.items, required this.nextCursor});
 
@@ -8159,6 +8406,59 @@ class SharesPage {
   };
 }
 
+/// What the web shell boots from.
+class ShellManifest {
+  const ShellManifest({
+    required this.build,
+    required this.contract,
+    required this.features,
+    required this.household,
+    this.importMap,
+    required this.modules,
+    required this.runtime,
+    required this.systemApps,
+    this.etag,
+  });
+
+  factory ShellManifest.fromJson(Map<String, dynamic> json) => ShellManifest(
+    build: json['build'] as String,
+    contract: json['contract'] as String,
+    features: UiFeatures.fromJson(json['features'] as Map<String, dynamic>),
+    household: UiHousehold.fromJson(json['household'] as Map<String, dynamic>),
+    importMap: json['import_map'] == null
+        ? null
+        : UiImportMap.fromJson(json['import_map'] as Map<String, dynamic>),
+    modules: (json['modules'] as List<dynamic>)
+        .map((item) => UiModule.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    runtime: UiRuntime.fromJson(json['runtime'] as Map<String, dynamic>),
+    systemApps: (json['system_apps'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    etag: json['etag'] == null ? null : json['etag'] as String,
+  );
+
+  final String build;
+  final String contract;
+  final UiFeatures features;
+  final UiHousehold household;
+  final UiImportMap? importMap;
+  final List<UiModule> modules;
+  final UiRuntime runtime;
+  final List<String> systemApps;
+  final String? etag;
+  Map<String, dynamic> toJson() => {
+    'build': build,
+    'contract': contract,
+    'features': features.toJson(),
+    'household': household.toJson(),
+    if (importMap != null) 'import_map': importMap!.toJson(),
+    'modules': modules.map((item) => item.toJson()).toList(),
+    'runtime': runtime.toJson(),
+    'system_apps': systemApps.map((item) => item).toList(),
+  };
+}
+
 class ShoppingItem {
   const ShoppingItem({
     required this.checked,
@@ -8224,6 +8524,49 @@ class SignOutRequest {
     if (keepCurrent != null) 'keep_current': keepCurrent!,
     if (revokeAppCredentials != null)
       'revoke_app_credentials': revokeAppCredentials!,
+  };
+}
+
+/// One usage level: bytes held and bytes reserved for open uploads.
+class StorageLevel {
+  const StorageLevel({
+    this.limitBytes,
+    required this.reservedBytes,
+    required this.usedBytes,
+  });
+
+  factory StorageLevel.fromJson(Map<String, dynamic> json) => StorageLevel(
+    limitBytes: json['limit_bytes'] == null ? null : json['limit_bytes'] as int,
+    reservedBytes: json['reserved_bytes'] as int,
+    usedBytes: json['used_bytes'] as int,
+  );
+
+  final int? limitBytes;
+  final int reservedBytes;
+  final int usedBytes;
+  Map<String, dynamic> toJson() => {
+    if (limitBytes != null) 'limit_bytes': limitBytes!,
+    'reserved_bytes': reservedBytes,
+    'used_bytes': usedBytes,
+  };
+}
+
+/// The body of `GET /storage/usage`.
+class StorageUsage {
+  const StorageUsage({required this.account, this.household});
+
+  factory StorageUsage.fromJson(Map<String, dynamic> json) => StorageUsage(
+    account: StorageLevel.fromJson(json['account'] as Map<String, dynamic>),
+    household: json['household'] == null
+        ? null
+        : StorageLevel.fromJson(json['household'] as Map<String, dynamic>),
+  );
+
+  final StorageLevel account;
+  final StorageLevel? household;
+  Map<String, dynamic> toJson() => {
+    'account': account.toJson(),
+    if (household != null) 'household': household!.toJson(),
   };
 }
 
@@ -8646,6 +8989,489 @@ class TrackSummary {
     'size': size,
     'title': title,
   };
+}
+
+/// What the shell loads a module's web UI from.
+class UiBundle {
+  const UiBundle({
+    required this.accepts,
+    required this.backgrounds,
+    required this.contract,
+    required this.css,
+    required this.entry,
+    required this.runtime,
+    required this.windows,
+  });
+
+  factory UiBundle.fromJson(Map<String, dynamic> json) => UiBundle(
+    accepts: (json['accepts'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    backgrounds: (json['backgrounds'] as List<dynamic>)
+        .map(
+          (item) => UiBundleBackground.fromJson(item as Map<String, dynamic>),
+        )
+        .toList(),
+    contract: json['contract'] as String,
+    css: (json['css'] as List<dynamic>).map((item) => item as String).toList(),
+    entry: json['entry'] as String,
+    runtime: json['runtime'] as String,
+    windows: UiBundleWindows.fromJson(json['windows'] as Map<String, dynamic>),
+  );
+
+  final List<String> accepts;
+  final List<UiBundleBackground> backgrounds;
+  final String contract;
+  final List<String> css;
+  final String entry;
+  final String runtime;
+  final UiBundleWindows windows;
+  Map<String, dynamic> toJson() => {
+    'accepts': accepts.map((item) => item).toList(),
+    'backgrounds': backgrounds.map((item) => item.toJson()).toList(),
+    'contract': contract,
+    'css': css.map((item) => item).toList(),
+    'entry': entry,
+    'runtime': runtime,
+    'windows': windows.toJson(),
+  };
+}
+
+/// A surface that runs without a window, such as a mini-player.
+class UiBundleBackground {
+  const UiBundleBackground({
+    required this.autostart,
+    required this.id,
+    required this.slot,
+    required this.title,
+  });
+
+  factory UiBundleBackground.fromJson(Map<String, dynamic> json) =>
+      UiBundleBackground(
+        autostart: json['autostart'] as bool,
+        id: json['id'] as String,
+        slot: json['slot'] as String,
+        title: json['title'] as String,
+      );
+
+  final bool autostart;
+  final String id;
+  final String slot;
+  final String title;
+  Map<String, dynamic> toJson() => {
+    'autostart': autostart,
+    'id': id,
+    'slot': slot,
+    'title': title,
+  };
+}
+
+/// How a module's windows open; sizes are width and height in CSS pixels.
+class UiBundleWindows {
+  const UiBundleWindows({this.defaultSize, this.minSize, required this.multi});
+
+  factory UiBundleWindows.fromJson(Map<String, dynamic> json) =>
+      UiBundleWindows(
+        defaultSize: json['default_size'] == null
+            ? null
+            : (json['default_size'] as List<dynamic>)
+                  .map((item) => item as int)
+                  .toList(),
+        minSize: json['min_size'] == null
+            ? null
+            : (json['min_size'] as List<dynamic>)
+                  .map((item) => item as int)
+                  .toList(),
+        multi: json['multi'] as bool,
+      );
+
+  final List<int>? defaultSize;
+  final List<int>? minSize;
+  final bool multi;
+  Map<String, dynamic> toJson() => {
+    if (defaultSize != null)
+      'default_size': defaultSize!.map((item) => item).toList(),
+    if (minSize != null) 'min_size': minSize!.map((item) => item).toList(),
+    'multi': multi,
+  };
+}
+
+class UiDesktop {
+  const UiDesktop({
+    required this.dock,
+    required this.focused,
+    required this.order,
+    required this.preferences,
+    required this.v,
+    required this.windows,
+    this.etag,
+  });
+
+  factory UiDesktop.fromJson(Map<String, dynamic> json) => UiDesktop(
+    dock: UiDesktopDock.fromJson(json['dock'] as Map<String, dynamic>),
+    focused: json['focused'] == null ? null : json['focused'] as String,
+    order: (json['order'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    preferences: UiDesktopPreferences.fromJson(
+      json['preferences'] as Map<String, dynamic>,
+    ),
+    v: json['v'] as int,
+    windows: (json['windows'] as List<dynamic>)
+        .map((item) => UiDesktopWindow.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    etag: json['etag'] == null ? null : json['etag'] as String,
+  );
+
+  final UiDesktopDock dock;
+  final String? focused;
+  final List<String> order;
+  final UiDesktopPreferences preferences;
+  final int v;
+  final List<UiDesktopWindow> windows;
+  final String? etag;
+  Map<String, dynamic> toJson() => {
+    'dock': dock.toJson(),
+    'focused': focused,
+    'order': order.map((item) => item).toList(),
+    'preferences': preferences.toJson(),
+    'v': v,
+    'windows': windows.map((item) => item.toJson()).toList(),
+  };
+}
+
+enum UiDesktopContrast {
+  system('system'),
+  more('more');
+
+  const UiDesktopContrast(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static UiDesktopContrast fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown UiDesktopContrast: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+class UiDesktopDock {
+  const UiDesktopDock({required this.pinned, required this.position});
+
+  factory UiDesktopDock.fromJson(Map<String, dynamic> json) => UiDesktopDock(
+    pinned: (json['pinned'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    position: UiDesktopDockPosition.fromJson(json['position'] as String),
+  );
+
+  final List<String> pinned;
+  final UiDesktopDockPosition position;
+  Map<String, dynamic> toJson() => {
+    'pinned': pinned.map((item) => item).toList(),
+    'position': position.toJson(),
+  };
+}
+
+enum UiDesktopDockPosition {
+  bottom('bottom'),
+  left('left'),
+  right('right');
+
+  const UiDesktopDockPosition(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static UiDesktopDockPosition fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () =>
+        throw FormatException('Unknown UiDesktopDockPosition: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+enum UiDesktopMotion {
+  system('system'),
+  reduced('reduced');
+
+  const UiDesktopMotion(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static UiDesktopMotion fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown UiDesktopMotion: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+class UiDesktopPreferences {
+  const UiDesktopPreferences({
+    required this.contrast,
+    required this.motion,
+    required this.theme,
+  });
+
+  factory UiDesktopPreferences.fromJson(Map<String, dynamic> json) =>
+      UiDesktopPreferences(
+        contrast: UiDesktopContrast.fromJson(json['contrast'] as String),
+        motion: UiDesktopMotion.fromJson(json['motion'] as String),
+        theme: UiDesktopTheme.fromJson(json['theme'] as String),
+      );
+
+  final UiDesktopContrast contrast;
+  final UiDesktopMotion motion;
+  final UiDesktopTheme theme;
+  Map<String, dynamic> toJson() => {
+    'contrast': contrast.toJson(),
+    'motion': motion.toJson(),
+    'theme': theme.toJson(),
+  };
+}
+
+enum UiDesktopSnap {
+  left('left'),
+  right('right'),
+  topLeft('top-left'),
+  topRight('top-right'),
+  bottomLeft('bottom-left'),
+  bottomRight('bottom-right'),
+  maximized('maximized');
+
+  const UiDesktopSnap(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static UiDesktopSnap fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown UiDesktopSnap: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+enum UiDesktopTheme {
+  system('system'),
+  light('light'),
+  dark('dark');
+
+  const UiDesktopTheme(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static UiDesktopTheme fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown UiDesktopTheme: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+class UiDesktopWindow {
+  const UiDesktopWindow({
+    required this.app,
+    required this.h,
+    required this.id,
+    required this.route,
+    required this.snap,
+    required this.state,
+    required this.w,
+    required this.x,
+    required this.y,
+  });
+
+  factory UiDesktopWindow.fromJson(Map<String, dynamic> json) =>
+      UiDesktopWindow(
+        app: json['app'] as String,
+        h: json['h'] as int,
+        id: json['id'] as String,
+        route: json['route'] as String,
+        snap: json['snap'] == null
+            ? null
+            : UiDesktopSnap.fromJson(json['snap'] as String),
+        state: UiDesktopWindowState.fromJson(json['state'] as String),
+        w: json['w'] as int,
+        x: json['x'] as int,
+        y: json['y'] as int,
+      );
+
+  final String app;
+  final int h;
+  final String id;
+  final String route;
+  final UiDesktopSnap? snap;
+  final UiDesktopWindowState state;
+  final int w;
+  final int x;
+  final int y;
+  Map<String, dynamic> toJson() => {
+    'app': app,
+    'h': h,
+    'id': id,
+    'route': route,
+    'snap': snap?.toJson(),
+    'state': state.toJson(),
+    'w': w,
+    'x': x,
+    'y': y,
+  };
+}
+
+enum UiDesktopWindowState {
+  normal('normal'),
+  minimized('minimized');
+
+  const UiDesktopWindowState(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static UiDesktopWindowState fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown UiDesktopWindowState: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// The features the server offers, from discovery (design D6).
+class UiFeatures {
+  const UiFeatures({
+    required this.notifications,
+    required this.semanticSearch,
+    required this.webPush,
+  });
+
+  factory UiFeatures.fromJson(Map<String, dynamic> json) => UiFeatures(
+    notifications: json['notifications'] as bool,
+    semanticSearch: json['semantic_search'] as bool,
+    webPush: json['web_push'] as bool,
+  );
+
+  final bool notifications;
+  final bool semanticSearch;
+  final bool webPush;
+  Map<String, dynamic> toJson() => {
+    'notifications': notifications,
+    'semantic_search': semanticSearch,
+    'web_push': webPush,
+  };
+}
+
+/// The caller's household.
+class UiHousehold {
+  const UiHousehold({required this.id, required this.name});
+
+  factory UiHousehold.fromJson(Map<String, dynamic> json) =>
+      UiHousehold(id: json['id'] as String, name: json['name'] as String);
+
+  final String id;
+  final String name;
+  Map<String, dynamic> toJson() => {'id': id, 'name': name};
+}
+
+/// The import map of the shell's build.
+class UiImportMap {
+  const UiImportMap({required this.imports});
+
+  factory UiImportMap.fromJson(Map<String, dynamic> json) => UiImportMap(
+    imports: (json['imports'] as Map<String, dynamic>).map(
+      (key, item) => MapEntry(key, item as String),
+    ),
+  );
+
+  final Map<String, String> imports;
+  Map<String, dynamic> toJson() => {
+    'imports': imports.map((key, item) => MapEntry(key, item)),
+  };
+}
+
+/// One enabled module.
+class UiModule {
+  const UiModule({
+    this.appOf,
+    required this.authorized,
+    this.backgroundActivity,
+    this.bundle,
+    required this.contentReads,
+    required this.id,
+    this.reason,
+    required this.surface,
+    required this.version,
+  });
+
+  factory UiModule.fromJson(Map<String, dynamic> json) => UiModule(
+    appOf: json['app_of'] == null ? null : json['app_of'] as String,
+    authorized: json['authorized'] as bool,
+    backgroundActivity: json['background_activity'] == null
+        ? null
+        : BackgroundActivityProvider.fromJson(
+            json['background_activity'] as Map<String, dynamic>,
+          ),
+    bundle: json['bundle'] == null
+        ? null
+        : UiBundle.fromJson(json['bundle'] as Map<String, dynamic>),
+    contentReads: (json['content_reads'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    id: json['id'] as String,
+    reason: json['reason'] == null ? null : json['reason'] as String,
+    surface: ClientSurface.fromJson(json['surface'] as Map<String, dynamic>),
+    version: json['version'] as String,
+  );
+
+  final String? appOf;
+  final bool authorized;
+  final BackgroundActivityProvider? backgroundActivity;
+  final UiBundle? bundle;
+  final List<String> contentReads;
+  final String id;
+  final String? reason;
+  final ClientSurface surface;
+  final String version;
+  Map<String, dynamic> toJson() => {
+    if (appOf != null) 'app_of': appOf!,
+    'authorized': authorized,
+    if (backgroundActivity != null)
+      'background_activity': backgroundActivity!.toJson(),
+    if (bundle != null) 'bundle': bundle!.toJson(),
+    'content_reads': contentReads.map((item) => item).toList(),
+    'id': id,
+    if (reason != null) 'reason': reason!,
+    'surface': surface.toJson(),
+    'version': version,
+  };
+}
+
+/// The framework the shell shares with bundles.
+class UiRuntime {
+  const UiRuntime({required this.svelte});
+
+  factory UiRuntime.fromJson(Map<String, dynamic> json) =>
+      UiRuntime(svelte: json['svelte'] as String);
+
+  final String svelte;
+  Map<String, dynamic> toJson() => {'svelte': svelte};
 }
 
 /// Whether the update had a copy made first.

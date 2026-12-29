@@ -11,6 +11,10 @@ publish.workspace = true
 [package.metadata.stube]
 kind = "core"
 
+# `utoipa` is used only by the derive expansion of `stube_sdk::openapi::ToSchema`.
+[package.metadata.cargo-machete]
+ignored = ["utoipa"]
+
 [dependencies]
 stube-db.workspace = true
 stube-gateway.workspace = true
@@ -30,6 +34,7 @@ time = { workspace = true, features = ["formatting"] }
 tokio = { workspace = true, features = ["rt", "sync"] }
 tracing = { workspace = true }
 url = { workspace = true, features = ["serde"] }
+utoipa = { workspace = true, default-features = false, features = ["macros"] }
 uuid = { workspace = true, features = ["v7"] }
 zeroize.workspace = true
 
@@ -39,6 +44,7 @@ sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
 stube-identity = { workspace = true, features = ["testing"] }
 stube-sdk = { workspace = true, features = ["core-mint"] }
+stube-testkit.workspace = true
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 uuid = { workspace = true, features = ["v7"] }

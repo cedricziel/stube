@@ -21,8 +21,13 @@ use stube_db::{Db, ModuleTxSource};
 use stube_identity::accounts::Accounts;
 use stube_sdk::background_activity::{Audience, BackgroundActivityProvider};
 use stube_sdk::contributions::AllContributions;
+use stube_sdk::openapi::openapi::header::Header;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
-use stube_sdk::surface::ClientSurface;
+use stube_sdk::openapi::openapi::response::Response as ApiResponse;
+use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Type};
+use stube_sdk::openapi::openapi::{Components, Content, Ref};
+use stube_sdk::openapi::{PartialSchema as _, ToSchema};
+use stube_sdk::surface::{AppEntry, ClientSurface, MimeRoute, NavEntry};
 use stube_sdk::web::{Runtime, WebBundle};
 use stube_sdk::web_contract::WEB_CONTRACT_VERSION;
 use stube_sdk::{
@@ -67,7 +72,8 @@ impl ManifestHandle {
 }
 
 /// The features the server offers, from discovery (design D6).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, ToSchema)]
+#[schema(as = UiFeatures)]
 #[non_exhaustive]
 pub struct Features {
     /// A `notify` provider is present.
@@ -170,33 +176,25 @@ impl ManifestModule {
     /// under `/ui/modules/<id>/`, or `bundle: null` with the reason. The
     /// background activity provider is listed only to a caller who is in its
     /// audience: an `authorized` one, and for household work a `manager`.
-    fn entry(&self, authorized: bool, manager: bool) -> serde_json::Value {
+    fn entry(&self, authorized: bool, manager: bool) -> Entry {
         let (bundle, reason) = match &self.bundle {
-            Some(bundle) if bundle.meta.built => (bundle_json(self.owner(), bundle), None),
-            Some(_) => (serde_json::Value::Null, Some("not-built")),
-            None => (serde_json::Value::Null, None),
+            Some(bundle) if bundle.meta.built => (Some(bundle_info(self.owner(), bundle)), None),
+            Some(_) => (None, Some("not-built")),
+            None => (None, None),
         };
-        let mut entry = serde_json::json!({
-            "id": self.id,
-            "version": self.version,
-            "authorized": authorized,
-            "surface": self.surface,
-            "bundle": bundle,
-            "content_reads": [],
-        });
-        if let Some(owner) = self.app_of {
-            entry["app_of"] = owner.into();
+        Entry {
+            id: self.id,
+            version: self.version,
+            authorized,
+            surface: self.surface.clone(),
+            bundle,
+            reason,
+            content_reads: &[],
+            app_of: self.app_of,
+            background_activity: self.activity.clone().filter(|provider| {
+                authorized && (provider.audience == Audience::ModuleReader || manager)
+            }),
         }
-        if let Some(reason) = reason {
-            entry["reason"] = reason.into();
-        }
-        if let Some(provider) = &self.activity
-            && authorized
-            && (provider.audience == Audience::ModuleReader || manager)
-        {
-            entry["background_activity"] = serde_json::json!(provider);
-        }
-        entry
     }
 
     /// The dock's sort key: modules with a nav entry first, by its name
@@ -207,33 +205,100 @@ impl ManifestModule {
     }
 }
 
-pub(crate) fn bundle_json(id: &str, bundle: &WebBundle) -> serde_json::Value {
+/// One enabled module.
+#[derive(Serialize, ToSchema)]
+#[schema(as = UiModule)]
+struct Entry {
+    id: &'static str,
+    version: &'static str,
+    /// Whether the session may read the module.
+    authorized: bool,
+    surface: ClientSurface,
+    /// `null` when the module has no web UI, or none was built.
+    bundle: Option<BundleInfo>,
+    /// Why a module that has a web UI lists no bundle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'static str>,
+    #[schema(value_type = Vec<String>)]
+    content_reads: &'static [&'static str],
+    /// The module this app belongs to, when it is not one itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    app_of: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    background_activity: Option<BackgroundActivityProvider>,
+}
+
+/// What the shell loads a module's web UI from.
+#[derive(Serialize, ToSchema)]
+#[schema(as = UiBundle)]
+pub(crate) struct BundleInfo {
+    /// The absolute path of the entry module.
+    entry: String,
+    /// The absolute paths of the stylesheets.
+    css: Vec<String>,
+    /// The web contract range the bundle supports, such as `^1`.
+    #[schema(value_type = String)]
+    contract: &'static str,
+    /// `shared` or `bundled`.
+    #[schema(value_type = String)]
+    runtime: &'static str,
+    windows: BundleWindows,
+    backgrounds: Vec<BundleBackground>,
+    /// The object types a window may accept.
+    #[schema(value_type = Vec<String>)]
+    accepts: &'static [&'static str],
+}
+
+/// How a module's windows open; sizes are width and height in CSS pixels.
+#[derive(Serialize, ToSchema)]
+#[schema(as = UiBundleWindows)]
+struct BundleWindows {
+    multi: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_size: Option<[u32; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    min_size: Option<[u32; 2]>,
+}
+
+/// A surface that runs without a window, such as a mini-player.
+#[derive(Serialize, ToSchema)]
+#[schema(as = UiBundleBackground)]
+struct BundleBackground {
+    id: &'static str,
+    slot: &'static str,
+    title: &'static str,
+    autostart: bool,
+}
+
+/// `bundle` of module `id`, with its paths absolute.
+pub(crate) fn bundle_info(id: &str, bundle: &WebBundle) -> BundleInfo {
     let meta = &bundle.meta;
     let at = |path: &str| format!("/ui/modules/{id}/{path}");
-    let mut windows = serde_json::json!({ "multi": meta.windows.multi });
-    if let Some((w, h)) = meta.windows.default_size {
-        windows["default_size"] = serde_json::json!([w, h]);
-    }
-    if let Some((w, h)) = meta.windows.min_size {
-        windows["min_size"] = serde_json::json!([w, h]);
-    }
-    serde_json::json!({
-        "entry": at(meta.entry),
-        "css": meta.css.iter().map(|css| at(css)).collect::<Vec<_>>(),
-        "contract": meta.contract,
-        "runtime": match meta.runtime {
+    BundleInfo {
+        entry: at(meta.entry),
+        css: meta.css.iter().map(|css| at(css)).collect(),
+        contract: meta.contract,
+        runtime: match meta.runtime {
             Runtime::Shared { .. } => "shared",
             _ => "bundled",
         },
-        "windows": windows,
-        "backgrounds": meta.backgrounds.iter().map(|b| serde_json::json!({
-            "id": b.id,
-            "slot": b.slot,
-            "title": b.title,
-            "autostart": b.autostart,
-        })).collect::<Vec<_>>(),
-        "accepts": meta.accepts,
-    })
+        windows: BundleWindows {
+            multi: meta.windows.multi,
+            default_size: meta.windows.default_size.map(<[u32; 2]>::from),
+            min_size: meta.windows.min_size.map(<[u32; 2]>::from),
+        },
+        backgrounds: meta
+            .backgrounds
+            .iter()
+            .map(|b| BundleBackground {
+                id: b.id,
+                slot: b.slot,
+                title: b.title,
+                autostart: b.autostart,
+            })
+            .collect(),
+        accepts: meta.accepts,
+    }
 }
 
 /// What the manifest and the desktop are served from once the core has
@@ -288,7 +353,8 @@ impl ManifestBuild {
         let mut hash = Sha256::new();
         hash.update(shell.index());
         for module in &modules {
-            hash.update(module.entry(true, true).to_string().as_bytes());
+            let entry = serde_json::json!(module.entry(true, true));
+            hash.update(entry.to_string().as_bytes());
         }
         let build = format!("sha256:{}", &hex(&hash.finalize())[..32]);
         Self {
@@ -314,6 +380,22 @@ pub fn routes(handle: &ManifestHandle) -> Vec<RouteSpec> {
     let op = OperationBuilder::new()
         .operation_id(Some("getUiManifest"))
         .tag("web")
+        .description(Some(
+            "What the web shell boots from. Honours `If-None-Match`.",
+        ))
+        .response(
+            "200",
+            versioned(
+                ApiResponse::builder()
+                    .description("The manifest of the caller's household")
+                    .content(
+                        "application/json",
+                        Content::new(Some(Ref::from_schema_name("ShellManifest"))),
+                    )
+                    .build(),
+            ),
+        )
+        .response("304", ApiResponse::new("The manifest is unchanged"))
         .build();
     vec![
         RouteSpec::new(
@@ -325,8 +407,45 @@ pub fn routes(handle: &ManifestHandle) -> Vec<RouteSpec> {
         )
         // An `instance:admin` token carries no `core:read`; the handler
         // checks the scope so it learns it needs a household.
-        .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::ExtraOnly)),
+        .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::ExtraOnly))
+        .with_components(components()),
     ]
+}
+
+/// The `OpenAPI` components of the manifest.
+fn components() -> Components {
+    let mut components = Components::new();
+    for (name, schema) in [
+        ("ShellManifest", Document::schema()),
+        ("UiRuntime", RuntimeInfo::schema()),
+        ("UiImportMap", ImportMap::schema()),
+        ("UiHousehold", HouseholdInfo::schema()),
+        ("UiModule", Entry::schema()),
+        ("UiBundle", BundleInfo::schema()),
+        ("UiBundleWindows", BundleWindows::schema()),
+        ("UiBundleBackground", BundleBackground::schema()),
+        ("UiFeatures", Features::schema()),
+        ("ClientSurface", ClientSurface::schema()),
+        ("AppEntry", AppEntry::schema()),
+        ("NavEntry", NavEntry::schema()),
+        ("MimeRoute", MimeRoute::schema()),
+        (
+            "BackgroundActivityProvider",
+            BackgroundActivityProvider::schema(),
+        ),
+        ("BackgroundActivityAudience", Audience::schema()),
+    ] {
+        components.schemas.insert(name.to_owned(), schema);
+    }
+    components
+}
+
+/// `response` with the `ETag` of what it carries or stored.
+pub(crate) fn versioned(mut response: ApiResponse) -> ApiResponse {
+    let mut tag = Header::new(ObjectBuilder::new().schema_type(Type::String));
+    tag.description = Some("The version of the document".to_owned());
+    response.headers.insert("ETag".to_owned(), tag.into());
+    response
 }
 
 /// The core part that contributes the manifest route.
@@ -345,25 +464,47 @@ pub fn contribute(
     }
 }
 
-#[derive(Serialize)]
-struct Document<'a> {
-    build: &'a str,
-    contract: &'a str,
+/// What the web shell boots from.
+#[derive(Serialize, ToSchema)]
+#[schema(as = ShellManifest)]
+struct Document {
+    /// Changes with the shell's build and every bundle's metadata.
+    build: String,
+    /// The version of the web contract the shell offers.
+    contract: &'static str,
     runtime: RuntimeInfo,
-    import_map: Option<&'a RawValue>,
+    /// `null` when the server was built without the shell.
+    #[schema(value_type = Option<ImportMap>)]
+    import_map: Option<Box<RawValue>>,
     household: HouseholdInfo,
-    modules: Vec<serde_json::Value>,
+    /// The enabled modules in dock order.
+    modules: Vec<Entry>,
+    /// The system apps the caller may open: `search`, `settings` and `admin`.
     system_apps: Vec<&'static str>,
     features: Features,
 }
 
-#[derive(Serialize)]
+/// The import map of the shell's build.
+#[derive(ToSchema)]
+#[schema(as = UiImportMap)]
+#[expect(dead_code, reason = "the map is served as the build wrote it")]
+struct ImportMap {
+    imports: BTreeMap<String, String>,
+}
+
+/// The framework the shell shares with bundles.
+#[derive(Serialize, ToSchema)]
+#[schema(as = UiRuntime)]
 struct RuntimeInfo {
+    /// The Svelte version.
     svelte: &'static str,
 }
 
-#[derive(Serialize)]
+/// The caller's household.
+#[derive(Serialize, ToSchema)]
+#[schema(as = UiHousehold)]
 struct HouseholdInfo {
+    #[schema(value_type = String)]
     id: HouseholdId,
     name: String,
 }
@@ -401,12 +542,12 @@ async fn manifest(
         system_apps.push("admin");
     }
     let document = Document {
-        build: &shared.build,
+        build: shared.build.clone(),
         contract: WEB_CONTRACT_VERSION,
         runtime: RuntimeInfo {
             svelte: SHELL_SVELTE,
         },
-        import_map: shared.import_map.as_deref(),
+        import_map: shared.import_map.clone(),
         household: HouseholdInfo {
             id: household,
             name,

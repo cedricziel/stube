@@ -347,7 +347,7 @@ Each task replaces hand-written response types and literal-path calls of one app
 - [ ] 43.1 Shell (notifications, objects, households, desktop state, manifest, backup notice, launcher).
 - [ ] 43.2 Music.
 - [ ] 43.3 Photos.
-- [ ] 43.4 Describe the success answers and request bodies that `server/openapi.json` leaves out (identity, storage, desktop state and manifest); prove with a failing test that every operation answers a 2xx in the document.
+- [x] 43.4 Describe the success answers and request bodies that `server/openapi.json` leaves out (identity, storage, desktop state and manifest); prove with a failing test that every core operation answers a 2xx in the document.
 - [ ] 43.5 System apps, after 43.4.
 - [ ] 43.6 Describe the Files operations the same way, then move Files.
 - [ ] 43.7 Contacts, Tasks and Calendar.

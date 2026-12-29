@@ -21,14 +21,17 @@ use http::{HeaderMap, Method, StatusCode};
 use serde::Deserialize;
 use stube_sdk::authz::{AuthzError, ObjectRef};
 use stube_sdk::http::HouseholdPrincipal;
-use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::openapi::openapi::Content;
+use stube_sdk::openapi::openapi::path::{OperationBuilder, ParameterIn};
+use stube_sdk::openapi::openapi::response::Response as ApiResponse;
+use stube_sdk::openapi::openapi::schema::{KnownFormat, ObjectBuilder, SchemaFormat, Type};
 use stube_sdk::{
     BlobError, BlobHash, BlobMeta, ByteRange, CoreProblem, GlobalId, ModuleCtx, Problem, RouteMeta,
     RouteSpec, TxScope,
 };
 use time::OffsetDateTime;
 
-use crate::declare::path_parameter;
+use crate::declare::{path_parameter, problem_response};
 use crate::store::BlobStore;
 
 /// `Stube-Blake3`, the blob a response is for.
@@ -103,6 +106,24 @@ pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
             } else {
                 "headBlob"
             };
+            let mut via = path_parameter(
+                "via",
+                "The global ID of an object that references the blob and that the caller may view",
+            );
+            via.parameter_in = ParameterIn::Query;
+            let bytes = |description: &str| {
+                ApiResponse::builder()
+                    .description(description)
+                    .content(
+                        "application/octet-stream",
+                        Content::new(Some(
+                            ObjectBuilder::new()
+                                .schema_type(Type::String)
+                                .format(Some(SchemaFormat::KnownFormat(KnownFormat::Binary))),
+                        )),
+                    )
+                    .build()
+            };
             let operation = OperationBuilder::new()
                 .operation_id(Some(operation_id))
                 .tag("blobs")
@@ -110,6 +131,22 @@ pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
                     "blake3",
                     "The content's BLAKE3 hash in lowercase hex",
                 ))
+                .description(Some(
+                    "The blob's bytes, which never change. Honours one byte `Range`, \
+                     `If-Range` and `If-None-Match`.",
+                ))
+                .parameter(via)
+                .response("200", bytes("The whole blob"))
+                .response("206", bytes("The requested byte range"))
+                .response("304", ApiResponse::new("The caller holds the blob"))
+                .response(
+                    "404",
+                    problem_response("No such blob, or `via` does not let the caller read it"),
+                )
+                .response(
+                    "416",
+                    problem_response("The range starts after the blob's end"),
+                )
                 .build();
             let meta = RouteMeta::rest(&method)
                 .with_extra_scope("core:read")

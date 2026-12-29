@@ -17,6 +17,61 @@
         ],
         "type": "object"
       },
+      "AccountQuota": {
+        "description": "One item of `GET /storage/quotas`: a member's quota and usage.",
+        "properties": {
+          "account_id": {
+            "description": "The member.",
+            "type": "string"
+          },
+          "limit_bytes": {
+            "description": "The quota in bytes; `null` when unlimited.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reserved_bytes": {
+            "description": "Bytes reserved by the member's open uploads.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "used_bytes": {
+            "description": "The logical bytes the member holds.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "account_id",
+          "used_bytes",
+          "reserved_bytes"
+        ],
+        "type": "object"
+      },
+      "AccountQuotas": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AccountQuota"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Always `null`: one page lists every member",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
       "ActivityActor": {
         "description": "One `ActivityStreams` actor.",
         "properties": {
@@ -778,6 +833,32 @@
         ],
         "type": "object"
       },
+      "AppEntry": {
+        "description": "An app a module offers beside its own navigation entry (notes-app design D1). Clients\nshow it like a module of its own, with the module's web bundle; it is on exactly when\nthe module is, and reading the module is what it takes to open it.",
+        "properties": {
+          "id": {
+            "description": "The app's id, unique among modules and apps; the bundle finds it in `ctx.module.id`.",
+            "type": "string"
+          },
+          "nav": {
+            "$ref": "#/components/schemas/NavEntry",
+            "description": "Its navigation entry."
+          },
+          "routes": {
+            "description": "Its deep-link route patterns, `/<id>` or below it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "nav",
+          "routes"
+        ],
+        "type": "object"
+      },
       "AppPassword": {
         "additionalProperties": false,
         "properties": {
@@ -1198,6 +1279,70 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "BackgroundActivityAudience": {
+        "description": "Who the UI manifest lists a provider for. Listing grants nothing: the read operation\nauthorizes every request.",
+        "enum": [
+          "module_reader",
+          "household_manager"
+        ],
+        "type": "string"
+      },
+      "BackgroundActivityProvider": {
+        "additionalProperties": false,
+        "description": "What a module advertises so the shell can show its background work.\n\nUnlike other contributions, an invalid or over-budget provider does not abort\nstartup: the registry leaves it out and reports it in\n[`Collected::refused`](crate::contributions::Collected::refused). As WIT it is\n`contribution { kind: \"background-activity\", key: id, payload-json }`.",
+        "properties": {
+          "audience": {
+            "$ref": "#/components/schemas/BackgroundActivityAudience",
+            "description": "Who the UI manifest lists the provider for."
+          },
+          "details": {
+            "description": "The module's app route that shows the work.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "icon": {
+            "description": "An icon from [`crate::icons::NAMES`].",
+            "type": "string"
+          },
+          "id": {
+            "description": "`<module>.<slug>`, such as `files.mount-scan`.",
+            "type": "string"
+          },
+          "label": {
+            "description": "What the work is called, as plain text.",
+            "type": "string"
+          },
+          "phase_labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Plain-text labels a snapshot row selects by key.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "read": {
+            "description": "The full path of the module's GET operation that returns a\n[`BackgroundActivitySnapshot`] as `background_activity`. The operation requires\nno parameter and no body.",
+            "type": "string"
+          },
+          "tool": {
+            "description": "The MCP tool mirroring `read`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "icon",
+          "audience",
+          "read",
+          "tool"
         ],
         "type": "object"
       },
@@ -2255,6 +2400,56 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "ClientSurface": {
+        "description": "A module's client surface; one per module.",
+        "properties": {
+          "apps": {
+            "description": "Further apps of the module, each with an icon of its own.",
+            "items": {
+              "$ref": "#/components/schemas/AppEntry"
+            },
+            "type": "array"
+          },
+          "nav": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NavEntry",
+                "description": "The navigation entry, if the module has one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "open_with": {
+            "description": "Routes that open content of a MIME type.",
+            "items": {
+              "$ref": "#/components/schemas/MimeRoute"
+            },
+            "type": "array"
+          },
+          "routes": {
+            "description": "Deep-link route patterns, such as `/calendar/event/{id}`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "share_targets": {
+            "description": "Routes that accept shared content of a MIME type.",
+            "items": {
+              "$ref": "#/components/schemas/MimeRoute"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "routes",
+          "open_with",
+          "share_targets"
+        ],
         "type": "object"
       },
       "CompleteChore": {
@@ -4163,6 +4358,25 @@
         ],
         "type": "object"
       },
+      "HouseholdQuota": {
+        "description": "The body of the household-quota responses.",
+        "properties": {
+          "household_id": {
+            "description": "The household.",
+            "type": "string"
+          },
+          "limit_bytes": {
+            "description": "The quota in bytes.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "household_id",
+          "limit_bytes"
+        ],
+        "type": "object"
+      },
       "HouseholdRoleChange": {
         "additionalProperties": false,
         "properties": {
@@ -5010,6 +5224,24 @@
         },
         "type": "object"
       },
+      "MimeRoute": {
+        "description": "A route that handles a MIME type; `type/*` matches every subtype.",
+        "properties": {
+          "mime": {
+            "description": "The MIME type.",
+            "type": "string"
+          },
+          "route": {
+            "description": "The route pattern.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mime",
+          "route"
+        ],
+        "type": "object"
+      },
       "ModuleItem": {
         "description": "One item of `GET /household/modules` (design D14).",
         "properties": {
@@ -5554,6 +5786,24 @@
         "required": [
           "items",
           "next_cursor"
+        ],
+        "type": "object"
+      },
+      "NavEntry": {
+        "description": "A navigation entry.",
+        "properties": {
+          "icon": {
+            "description": "An icon name from the shared icon set, [`crate::icons::NAMES`]; the\n`ClientSurface` validator refuses any other name at startup.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The label.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "icon"
         ],
         "type": "object"
       },
@@ -7447,6 +7697,22 @@
         ],
         "type": "object"
       },
+      "QuotaLimit": {
+        "additionalProperties": false,
+        "description": "The body of a quota `PUT`.",
+        "properties": {
+          "limit_bytes": {
+            "description": "The quota in bytes, zero or more.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limit_bytes"
+        ],
+        "type": "object"
+      },
       "RecoveryAudit": {
         "additionalProperties": false,
         "properties": {
@@ -8276,6 +8542,63 @@
         ],
         "type": "object"
       },
+      "ShellManifest": {
+        "description": "What the web shell boots from.",
+        "properties": {
+          "build": {
+            "description": "Changes with the shell's build and every bundle's metadata.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "The version of the web contract the shell offers.",
+            "type": "string"
+          },
+          "features": {
+            "$ref": "#/components/schemas/UiFeatures"
+          },
+          "household": {
+            "$ref": "#/components/schemas/UiHousehold"
+          },
+          "import_map": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UiImportMap",
+                "description": "`null` when the server was built without the shell."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "modules": {
+            "description": "The enabled modules in dock order.",
+            "items": {
+              "$ref": "#/components/schemas/UiModule"
+            },
+            "type": "array"
+          },
+          "runtime": {
+            "$ref": "#/components/schemas/UiRuntime"
+          },
+          "system_apps": {
+            "description": "The system apps the caller may open: `search`, `settings` and `admin`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "build",
+          "contract",
+          "runtime",
+          "household",
+          "modules",
+          "system_apps",
+          "features"
+        ],
+        "type": "object"
+      },
       "ShoppingItem": {
         "properties": {
           "checked": {
@@ -8332,6 +8655,58 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "StorageLevel": {
+        "description": "One usage level: bytes held and bytes reserved for open uploads.",
+        "properties": {
+          "limit_bytes": {
+            "description": "The quota in bytes; `null` when unlimited.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reserved_bytes": {
+            "description": "Bytes reserved by open uploads at that level.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "used_bytes": {
+            "description": "The logical bytes the account holds, or the household's physical bytes.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used_bytes",
+          "reserved_bytes"
+        ],
+        "type": "object"
+      },
+      "StorageUsage": {
+        "description": "The body of `GET /storage/usage`.",
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/StorageLevel",
+            "description": "The caller's own usage."
+          },
+          "household": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StorageLevel",
+                "description": "The household's physical usage; `null` without `core/household#manage`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "account"
+        ],
         "type": "object"
       },
       "SummaryDto": {
@@ -8820,6 +9195,437 @@
           "mime",
           "size",
           "artists"
+        ],
+        "type": "object"
+      },
+      "UiBundle": {
+        "description": "What the shell loads a module's web UI from.",
+        "properties": {
+          "accepts": {
+            "description": "The object types a window may accept.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "backgrounds": {
+            "items": {
+              "$ref": "#/components/schemas/UiBundleBackground"
+            },
+            "type": "array"
+          },
+          "contract": {
+            "description": "The web contract range the bundle supports, such as `^1`.",
+            "type": "string"
+          },
+          "css": {
+            "description": "The absolute paths of the stylesheets.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "entry": {
+            "description": "The absolute path of the entry module.",
+            "type": "string"
+          },
+          "runtime": {
+            "description": "`shared` or `bundled`.",
+            "type": "string"
+          },
+          "windows": {
+            "$ref": "#/components/schemas/UiBundleWindows"
+          }
+        },
+        "required": [
+          "entry",
+          "css",
+          "contract",
+          "runtime",
+          "windows",
+          "backgrounds",
+          "accepts"
+        ],
+        "type": "object"
+      },
+      "UiBundleBackground": {
+        "description": "A surface that runs without a window, such as a mini-player.",
+        "properties": {
+          "autostart": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "slot": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slot",
+          "title",
+          "autostart"
+        ],
+        "type": "object"
+      },
+      "UiBundleWindows": {
+        "description": "How a module's windows open; sizes are width and height in CSS pixels.",
+        "properties": {
+          "default_size": {
+            "items": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "min_size": {
+            "items": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "multi": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "multi"
+        ],
+        "type": "object"
+      },
+      "UiDesktop": {
+        "properties": {
+          "dock": {
+            "$ref": "#/components/schemas/UiDesktopDock"
+          },
+          "focused": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/UiDesktopPreferences"
+          },
+          "v": {
+            "maximum": 1,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/UiDesktopWindow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "v",
+          "windows",
+          "order",
+          "focused",
+          "dock",
+          "preferences"
+        ],
+        "type": "object"
+      },
+      "UiDesktopContrast": {
+        "enum": [
+          "system",
+          "more"
+        ],
+        "type": "string"
+      },
+      "UiDesktopDock": {
+        "properties": {
+          "pinned": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "position": {
+            "$ref": "#/components/schemas/UiDesktopDockPosition"
+          }
+        },
+        "required": [
+          "pinned",
+          "position"
+        ],
+        "type": "object"
+      },
+      "UiDesktopDockPosition": {
+        "enum": [
+          "bottom",
+          "left",
+          "right"
+        ],
+        "type": "string"
+      },
+      "UiDesktopMotion": {
+        "enum": [
+          "system",
+          "reduced"
+        ],
+        "type": "string"
+      },
+      "UiDesktopPreferences": {
+        "properties": {
+          "contrast": {
+            "$ref": "#/components/schemas/UiDesktopContrast"
+          },
+          "motion": {
+            "$ref": "#/components/schemas/UiDesktopMotion"
+          },
+          "theme": {
+            "$ref": "#/components/schemas/UiDesktopTheme"
+          }
+        },
+        "required": [
+          "theme",
+          "contrast",
+          "motion"
+        ],
+        "type": "object"
+      },
+      "UiDesktopSnap": {
+        "enum": [
+          "left",
+          "right",
+          "top-left",
+          "top-right",
+          "bottom-left",
+          "bottom-right",
+          "maximized"
+        ],
+        "type": "string"
+      },
+      "UiDesktopTheme": {
+        "enum": [
+          "system",
+          "light",
+          "dark"
+        ],
+        "type": "string"
+      },
+      "UiDesktopWindow": {
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "h": {
+            "maximum": 100000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "route": {
+            "type": "string"
+          },
+          "snap": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UiDesktopSnap"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/UiDesktopWindowState"
+          },
+          "w": {
+            "maximum": 100000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "x": {
+            "maximum": 100000,
+            "minimum": -100000,
+            "type": "integer"
+          },
+          "y": {
+            "maximum": 100000,
+            "minimum": -100000,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "app",
+          "route",
+          "x",
+          "y",
+          "w",
+          "h",
+          "state",
+          "snap"
+        ],
+        "type": "object"
+      },
+      "UiDesktopWindowState": {
+        "enum": [
+          "normal",
+          "minimized"
+        ],
+        "type": "string"
+      },
+      "UiFeatures": {
+        "description": "The features the server offers, from discovery (design D6).",
+        "properties": {
+          "notifications": {
+            "description": "A `notify` provider is present.",
+            "type": "boolean"
+          },
+          "semantic_search": {
+            "description": "`search.semantic_spaces` is not empty.",
+            "type": "boolean"
+          },
+          "web_push": {
+            "description": "The `notify` provider advertises a VAPID key.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "notifications",
+          "web_push",
+          "semantic_search"
+        ],
+        "type": "object"
+      },
+      "UiHousehold": {
+        "description": "The caller's household.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "UiImportMap": {
+        "description": "The import map of the shell's build.",
+        "properties": {
+          "imports": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "imports"
+        ],
+        "type": "object"
+      },
+      "UiModule": {
+        "description": "One enabled module.",
+        "properties": {
+          "app_of": {
+            "description": "The module this app belongs to, when it is not one itself.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "authorized": {
+            "description": "Whether the session may read the module.",
+            "type": "boolean"
+          },
+          "background_activity": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackgroundActivityProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bundle": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UiBundle",
+                "description": "`null` when the module has no web UI, or none was built."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "content_reads": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why a module that has a web UI lists no bundle.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "surface": {
+            "$ref": "#/components/schemas/ClientSurface"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "authorized",
+          "surface",
+          "content_reads"
+        ],
+        "type": "object"
+      },
+      "UiRuntime": {
+        "description": "The framework the shell shares with bundles.",
+        "properties": {
+          "svelte": {
+            "description": "The Svelte version.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "svelte"
         ],
         "type": "object"
       },
@@ -21470,6 +22276,9 @@
           }
         ],
         "responses": {
+          "204": {
+            "description": "The household has the default quota"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -21544,7 +22353,27 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotaLimit"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HouseholdQuota"
+                }
+              }
+            },
+            "description": "The household's new quota"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -22590,6 +23419,7 @@
     },
     "/api/v1/blobs/{blake3}": {
       "get": {
+        "description": "The blob's bytes, which never change. Honours one byte `Range`, `If-Range` and `If-None-Match`.",
         "operationId": "getBlob",
         "parameters": [
           {
@@ -22600,9 +23430,43 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The global ID of an object that references the blob and that the caller may view",
+            "in": "query",
+            "name": "via",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The whole blob"
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The requested byte range"
+          },
+          "304": {
+            "description": "The caller holds the blob"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -22622,6 +23486,26 @@
               }
             },
             "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such blob, or `via` does not let the caller read it"
+          },
+          "416": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The range starts after the blob's end"
           },
           "429": {
             "content": {
@@ -22647,6 +23531,7 @@
         ]
       },
       "head": {
+        "description": "The blob's bytes, which never change. Honours one byte `Range`, `If-Range` and `If-None-Match`.",
         "operationId": "headBlob",
         "parameters": [
           {
@@ -22657,9 +23542,43 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The global ID of an object that references the blob and that the caller may view",
+            "in": "query",
+            "name": "via",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The whole blob"
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The requested byte range"
+          },
+          "304": {
+            "description": "The caller holds the blob"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -22679,6 +23598,26 @@
               }
             },
             "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such blob, or `via` does not let the caller read it"
+          },
+          "416": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The range starts after the blob's end"
           },
           "429": {
             "content": {
@@ -28971,6 +29910,16 @@
       "get": {
         "operationId": "listStorageQuotas",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountQuotas"
+                }
+              }
+            },
+            "description": "Every member's quota and usage"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -29039,6 +29988,9 @@
           }
         ],
         "responses": {
+          "204": {
+            "description": "The member has the default quota"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -29114,7 +30066,27 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotaLimit"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountQuota"
+                }
+              }
+            },
+            "description": "The member's new quota and usage"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -29173,6 +30145,16 @@
       "get": {
         "operationId": "getStorageUsage",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageUsage"
+                }
+              }
+            },
+            "description": "What the caller holds; the household's usage for its managers"
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -29277,6 +30259,24 @@
       "get": {
         "operationId": "getUiDesktop",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiDesktop"
+                }
+              }
+            },
+            "description": "The caller's desktop; the default one, not stored yet, has no `ETag`",
+            "headers": {
+              "ETag": {
+                "description": "The version of the document",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -29321,6 +30321,15 @@
         "operationId": "putUiDesktop",
         "parameters": [
           {
+            "description": "The `ETag` of the desktop to replace; without it any version is replaced",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -29330,7 +30339,28 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UiDesktop"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "204": {
+            "description": "The desktop is stored",
+            "headers": {
+              "ETag": {
+                "description": "The version of the document",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -29384,8 +30414,30 @@
     },
     "/api/v1/ui/manifest": {
       "get": {
+        "description": "What the web shell boots from. Honours `If-None-Match`.",
         "operationId": "getUiManifest",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShellManifest"
+                }
+              }
+            },
+            "description": "The manifest of the caller's household",
+            "headers": {
+              "ETag": {
+                "description": "The version of the document",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The manifest is unchanged"
+          },
           "401": {
             "content": {
               "application/problem+json": {

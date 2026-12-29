@@ -25,6 +25,7 @@ use stube_sdk::{
     AccountId, BoxFuture, Capability, Contributions, CoreProblem, Cursors, HouseholdId, Manifest,
     Module, ModuleError, Principal, Problem, SharedMetrics,
 };
+use stube_testkit::documented::{Documented, Exchange};
 use time::OffsetDateTime;
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -343,8 +344,9 @@ async fn call(
     key: Option<&str>,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
+    let sent = body.clone().unwrap_or_default();
     let mut request = Request::builder()
-        .method(method)
+        .method(method.clone())
         .uri(path)
         .header(http::header::AUTHORIZATION, format!("Bearer {TOKEN}"));
     if let Some(key) = key {
@@ -357,12 +359,21 @@ async fn call(
         .unwrap();
     let response = app.oneshot(request).await.unwrap();
     let status = response.status();
+    let headers = response.headers().clone();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     let value = if bytes.is_empty() {
         Value::Null
     } else {
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
     };
+    Documented::new(&stube_blobs::storage::routes(&BlobsApiHandle::default())).check(Exchange {
+        method: &method,
+        path: path.trim_start_matches("/api/v1"),
+        request: &sent,
+        status,
+        headers: &headers,
+        answer: &value,
+    });
     (status, value)
 }
 

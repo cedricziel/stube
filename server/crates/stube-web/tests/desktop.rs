@@ -24,6 +24,7 @@ use stube_sdk::{
     Manifest, Module, ModuleCtx, ModuleError, ModulesConfig, Principal, PrincipalKind, Problem,
     Registry, Role, TokenVerifier, Validators,
 };
+use stube_testkit::documented::{Documented, Exchange};
 use stube_web::Shell;
 use stube_web::manifest::{Features, ManifestBuild, ManifestHandle, ManifestModule};
 use tower::ServiceExt as _;
@@ -286,8 +287,12 @@ async fn send(
     headers: &[(&str, &str)],
     body: Option<String>,
 ) -> Answer {
+    let sent = body
+        .as_deref()
+        .and_then(|body| serde_json::from_str(body).ok())
+        .unwrap_or_default();
     let mut request = Request::builder()
-        .method(method)
+        .method(method.clone())
         .uri("/api/v1/ui/desktop")
         .header("authorization", format!("Bearer {token}"));
     for (name, value) in headers {
@@ -302,6 +307,14 @@ async fn send(
     let response = fx.api.clone().oneshot(request).await.unwrap();
     let (parts, body) = response.into_parts();
     let body = body.collect().await.unwrap().to_bytes();
+    Documented::new(&stube_web::desktop::routes(&ManifestHandle::default())).check(Exchange {
+        method: &method,
+        path: "/ui/desktop",
+        request: &sent,
+        status: parts.status,
+        headers: &parts.headers,
+        answer: &serde_json::from_slice(&body).unwrap_or_default(),
+    });
     Answer {
         status: parts.status,
         headers: parts.headers,

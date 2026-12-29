@@ -5,13 +5,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
+use utoipa::ToSchema;
 
 use crate::contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, into_result,
 };
 
 /// A module's client surface; one per module.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, ToSchema)]
 #[non_exhaustive]
 pub struct ClientSurface {
     /// The navigation entry, if the module has one.
@@ -31,7 +32,7 @@ pub struct ClientSurface {
 /// An app a module offers beside its own navigation entry (notes-app design D1). Clients
 /// show it like a module of its own, with the module's web bundle; it is on exactly when
 /// the module is, and reading the module is what it takes to open it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[non_exhaustive]
 pub struct AppEntry {
     /// The app's id, unique among modules and apps; the bundle finds it in `ctx.module.id`.
@@ -86,7 +87,7 @@ impl AppEntry {
 }
 
 /// A navigation entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct NavEntry {
     /// The label.
     pub name: &'static str,
@@ -110,7 +111,7 @@ impl NavEntry {
 }
 
 /// A route that handles a MIME type; `type/*` matches every subtype.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct MimeRoute {
     /// The MIME type.
     pub mime: &'static str,
