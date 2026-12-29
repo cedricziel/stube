@@ -51,6 +51,9 @@ pub const SEARCH_PURGE_JOB: &str = "core.search-purge";
 /// The most rows one drain transaction claims.
 const BATCH: i64 = 200;
 
+/// How long a search waits for its text to become a vector.
+const EMBEDDING_BUDGET: Duration = Duration::from_secs(2);
+
 /// The most ranked items one query shows over all its pages, and the depth whose lists
 /// feed the facet counts.
 const RANKED_SHOWN_CAP: usize = 200;
@@ -320,11 +323,20 @@ struct QueryCandidates {
     near: bool,
 }
 
+/// A search text as a vector of one space.
+struct Meaning {
+    space: EmbeddingSpace,
+    vector: Vec<f32>,
+}
+
 struct QueryContext<'a> {
     runtime: &'a QueryRuntime,
     principal: &'a Principal,
     scope: &'a TxScope,
     query: &'a SearchQuery,
+    mode: SearchMode,
+    /// Present in the modes that compare vectors.
+    meaning: Option<&'a Meaning>,
     filters: &'a Filters,
     language: &'a str,
     visible: Option<&'a [(String, Uuid)]>,
@@ -353,6 +365,9 @@ pub struct SearchService {
     pub(crate) household_modules: Arc<dyn HouseholdModules>,
     /// Rows the drain could not apply (`stube_search_index_failures_total`).
     failures: Counter,
+    /// Searches answered with words because the query embedder failed
+    /// (`stube_search_semantic_degraded_total`).
+    degraded: Counter,
     /// The `[search]` section: the tombstone window the purge applies.
     config: SearchConfig,
     /// The authorization engine the settings checks read (D8).
@@ -414,6 +429,13 @@ impl SearchService {
             "Search index rows whose application failed.",
             failures.clone(),
         );
+        let degraded = Counter::default();
+        metrics.register(
+            CORE_ID,
+            "stube_search_semantic_degraded",
+            "Searches answered with words only because the query embedder failed.",
+            degraded.clone(),
+        );
         Self {
             tx_source: ModuleTxSource::core(db.clone()),
             jobs: ModuleJobs::new(CORE_ID, registry.clone()),
@@ -425,6 +447,7 @@ impl SearchService {
             audiences,
             household_modules,
             failures,
+            degraded,
             config: config.clone(),
             authz,
             events: None,
@@ -702,6 +725,9 @@ impl SearchService {
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
         let cursor = crate::cursor::open(runtime.cursors.as_ref(), principal, &query)?;
         let scope = TxScope::from_principal(principal)?;
+        let permissions = self.authorized_source_permissions(principal).await?;
+        // Before the transaction, so that a slow worker holds no database connection.
+        let (mode, meaning) = self.meaning_of(runtime, &query, &permissions).await?;
         let mut tx = self.tx_source.begin(&scope).await?;
         let language = crate::query::household_language(&mut tx)
             .await
@@ -711,7 +737,7 @@ impl SearchService {
             &mut tx,
             self.authz.as_ref(),
             principal,
-            &self.authorized_source_permissions(principal).await?,
+            &permissions,
             &self.audiences,
             &filters.types,
         )
@@ -725,6 +751,8 @@ impl SearchService {
             principal,
             scope: &scope,
             query: &query,
+            mode,
+            meaning: meaning.as_ref(),
             filters: &filters,
             language: &language,
             visible: visible.as_deref(),
@@ -737,23 +765,23 @@ impl SearchService {
             .await
     }
 
-    async fn collect_candidates(
+    /// The mode `query` runs in and, when that compares vectors, its text as a vector. A
+    /// hybrid search falls back to words when no source in its reach has the space, or when
+    /// the embedder fails or takes longer than [`EMBEDDING_BUDGET`].
+    ///
+    /// # Errors
+    ///
+    /// `search:semantic-unavailable` when semantic-only mode has no embedder (400) or its
+    /// embedder failed (503).
+    async fn meaning_of(
         &self,
-        tx: &mut stube_sdk::HouseholdTx,
-        context: &QueryContext<'_>,
-    ) -> Result<QueryCandidates, Problem> {
-        let started = std::time::Instant::now();
-        let principal = context.principal;
-        let runtime = context.runtime;
-        let query = context.query;
-        let visible = context.visible;
-        let visible_ids = visible.map(|objects| {
-            objects
-                .iter()
-                .map(|(_, object_id)| *object_id)
-                .collect::<Vec<_>>()
-        });
-        let ranked = !query.text.trim().is_empty();
+        runtime: &QueryRuntime,
+        query: &SearchQuery,
+        permissions: &BTreeMap<String, String>,
+    ) -> Result<(SearchMode, Option<Meaning>), Problem> {
+        if query.text.trim().is_empty() {
+            return Ok((SearchMode::Lexical, None));
+        }
         let embedder = runtime
             .contributions
             .get::<Box<dyn QueryEmbedder>>()
@@ -764,13 +792,62 @@ impl SearchService {
                     .is_none_or(|space| embedder.space().name == *space)
             })
             .map(|(_, embedder)| embedder.as_ref());
-        let mode = if ranked {
-            self.select_mode(query.mode, embedder.is_some())?
-        } else {
-            SearchMode::Lexical
+        let mode = self.select_mode(query.mode, embedder.is_some())?;
+        let Some(embedder) = embedder.filter(|_| !matches!(mode, SearchMode::Lexical)) else {
+            return Ok((mode, None));
         };
+        let space = embedder.space();
+        let in_reach = self.sources.iter().any(|(kind, spaces)| {
+            permissions.contains_key(kind)
+                && (query.types.is_empty() || query.types.contains(kind))
+                && spaces.iter().any(|declared| declared.name == space.name)
+        });
+        if matches!(mode, SearchMode::Hybrid) && !in_reach {
+            return Ok((SearchMode::Lexical, None));
+        }
+        let failure =
+            match tokio::time::timeout(EMBEDDING_BUDGET, embedder.embed_query(&query.text)).await {
+                Ok(Ok(vector)) => return Ok((mode, Some(Meaning { space, vector }))),
+                Ok(Err(error)) => error.to_string(),
+                Err(_) => "timed out".to_owned(),
+            };
+        tracing::warn!(space = %space.name, %failure, "the search text could not be embedded");
+        if matches!(mode, SearchMode::Semantic) {
+            return Err(Problem::module(
+                "search",
+                "semantic-unavailable",
+                http::StatusCode::SERVICE_UNAVAILABLE,
+                "Semantic search unavailable",
+            )
+            .with_detail("Pictures cannot be searched by content right now. Search by words, or try again later.")
+            .with_header(
+                http::header::RETRY_AFTER,
+                http::HeaderValue::from_static("30"),
+            ));
+        }
+        self.degraded.inc();
+        Ok((SearchMode::Lexical, None))
+    }
+
+    async fn collect_candidates(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        context: &QueryContext<'_>,
+    ) -> Result<QueryCandidates, Problem> {
+        let started = std::time::Instant::now();
+        let principal = context.principal;
+        let query = context.query;
+        let mode = context.mode;
+        let visible = context.visible;
+        let visible_ids = visible.map(|objects| {
+            objects
+                .iter()
+                .map(|(_, object_id)| *object_id)
+                .collect::<Vec<_>>()
+        });
+        let ranked = !query.text.trim().is_empty();
         let (lists, browse, near) = if ranked {
-            let (lists, near) = self.ranked_candidates(tx, context, mode, embedder).await?;
+            let (lists, near) = self.ranked_candidates(tx, context).await?;
             (lists, None, near)
         } else {
             let (lists, continuation) = self.browse_candidates(tx, context).await?;
@@ -931,10 +1008,9 @@ impl SearchService {
         &self,
         tx: &mut stube_sdk::HouseholdTx,
         context: &QueryContext<'_>,
-        mode: SearchMode,
-        embedder: Option<&dyn QueryEmbedder>,
     ) -> Result<(Vec<Vec<Candidate>>, bool), Problem> {
         let query = context.query;
+        let mode = context.mode;
         let filters = context.filters;
         let language = context.language;
         let visible_ids = context.visible.map(|objects| {
@@ -967,23 +1043,11 @@ impl SearchService {
         } else {
             Vec::new()
         };
-        let semantic = if matches!(mode, SearchMode::Semantic | SearchMode::Hybrid) {
-            let embedder = embedder.ok_or_else(|| {
-                Problem::module(
-                    "search",
-                    "semantic-unavailable",
-                    http::StatusCode::BAD_REQUEST,
-                    "Semantic search unavailable",
-                )
-            })?;
-            let vector = embedder
-                .embed_query(&query.text)
-                .await
-                .map_err(|error| Problem::internal(&error))?;
+        let semantic = if let Some(Meaning { space, vector }) = context.meaning {
             self.semantic_candidates(
                 tx,
-                &embedder.space(),
-                &vector,
+                space,
+                vector,
                 filters,
                 visible_ids.as_deref(),
                 candidate_limit,
@@ -1515,7 +1579,8 @@ impl SearchService {
             .into_iter()
             .map(|hit| SearchHit::new(hit.id, hit.snippet, hit.score, hit.summary.updated_at))
             .collect();
-        Ok(SearchPage::new(items, next_cursor, facets, facets_exact))
+        Ok(SearchPage::new(items, next_cursor, facets, facets_exact)
+            .semantic(results.ranked && !matches!(results.mode, SearchMode::Lexical)))
     }
 
     /// Summaries for activity rendering: object resolvers only, so a type that only
@@ -4330,8 +4395,28 @@ mod tests {
         }
     }
 
-    /// An embedder for `clip-vit-b32` that always asks for the vector `[1, 0, 0, 0]`.
-    struct RefillEmbedder;
+    /// What the query embedder of a test answers.
+    #[derive(Debug, Clone, Default)]
+    enum Embeds {
+        /// No embedder is registered.
+        Never,
+        /// The vector `[1, 0, 0, 0]`.
+        #[default]
+        Fixed,
+        /// An error, as from a stopped worker, counting the calls.
+        Fails(Arc<std::sync::atomic::AtomicUsize>),
+        /// Nothing, as a worker that hangs.
+        Hangs,
+    }
+
+    impl From<bool> for Embeds {
+        fn from(embedder: bool) -> Self {
+            if embedder { Self::Fixed } else { Self::Never }
+        }
+    }
+
+    /// An embedder for `clip-vit-b32`.
+    struct RefillEmbedder(Embeds);
 
     impl QueryEmbedder for RefillEmbedder {
         fn space(&self) -> EmbeddingSpace {
@@ -4342,7 +4427,16 @@ mod tests {
             &'a self,
             _text: &'a str,
         ) -> BoxFuture<'a, Result<Vec<f32>, SearchError>> {
-            Box::pin(async { Ok(vec![1.0, 0.0, 0.0, 0.0]) })
+            Box::pin(async {
+                match &self.0 {
+                    Embeds::Fails(calls) => {
+                        calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        Err(SearchError::Storage("ml-unavailable".to_owned()))
+                    }
+                    Embeds::Hangs => std::future::pending().await,
+                    Embeds::Fixed | Embeds::Never => Ok(vec![1.0, 0.0, 0.0, 0.0]),
+                }
+            })
         }
     }
 
@@ -4350,7 +4444,7 @@ mod tests {
     struct RefillNotes {
         missing: Arc<BTreeSet<Uuid>>,
         seen: RefillSeen,
-        embedder: bool,
+        embedder: Embeds,
         memo: bool,
     }
 
@@ -4390,8 +4484,8 @@ mod tests {
                     seen: self.seen.clone(),
                 }));
             }
-            if self.embedder {
-                c.add::<Box<dyn QueryEmbedder>>(Box::new(RefillEmbedder));
+            if !matches!(self.embedder, Embeds::Never) {
+                c.add::<Box<dyn QueryEmbedder>>(Box::new(RefillEmbedder(self.embedder.clone())));
             }
             Ok(())
         }
@@ -4442,7 +4536,7 @@ mod tests {
     fn refill_contributions(
         missing: BTreeSet<Uuid>,
         seen: &RefillSeen,
-        embedder: bool,
+        embedder: Embeds,
         memo: bool,
     ) -> AllContributions {
         let mut registry = Registry::default();
@@ -4471,7 +4565,7 @@ mod tests {
     /// the default configuration, with no response floor, after `tune` changed it.
     async fn refill_fixture(
         missing: BTreeSet<Uuid>,
-        embedder: bool,
+        embedder: impl Into<Embeds>,
         tune: impl FnOnce(&mut SearchConfig),
     ) -> (Fixture, RefillSeen) {
         refill_fixture_of(missing, embedder, false, tune).await
@@ -4480,12 +4574,12 @@ mod tests {
     /// `refill_fixture` that, with `memo`, also registers the `notes/memo` type.
     async fn refill_fixture_of(
         missing: BTreeSet<Uuid>,
-        embedder: bool,
+        embedder: impl Into<Embeds>,
         memo: bool,
         tune: impl FnOnce(&mut SearchConfig),
     ) -> (Fixture, RefillSeen) {
         let seen = RefillSeen::default();
-        let contributions = refill_contributions(missing, &seen, embedder, memo);
+        let contributions = refill_contributions(missing, &seen, embedder.into(), memo);
         let authz = Arc::new(crate::testing::Grants::default());
         let test_db = TestDb::with_max_connections(5).await.unwrap();
         migrate(
@@ -4633,6 +4727,145 @@ mod tests {
 
     fn refill_items(pages: &[RefillPage]) -> Vec<Uuid> {
         pages.iter().flat_map(|(ids, _)| ids.clone()).collect()
+    }
+
+    // A worker that is missing or slow (photo-intelligence D20).
+
+    fn failing() -> (Embeds, Arc<std::sync::atomic::AtomicUsize>) {
+        let calls = Arc::default();
+        (Embeds::Fails(Arc::clone(&calls)), calls)
+    }
+
+    /// Three notes with the word `alpha`, all embedded, of which the caller may view 1 and 2.
+    async fn degraded_fixture(embeds: Embeds, memo: bool) -> Fixture {
+        let (fixture, _) = refill_fixture_of(BTreeSet::new(), embeds, memo, |_| {}).await;
+        refill_seed(&fixture, 3, serde_json::json!({})).await;
+        refill_embed(&fixture, 3, false).await;
+        refill_grant(&fixture, 1..=2, true);
+        refill_grant(&fixture, 3..=3, false);
+        fixture.authz.listing(ListedObjects::all());
+        fixture
+    }
+
+    fn found(page: &SearchPage) -> Vec<Uuid> {
+        page.items.iter().map(|hit| hit.id.uuid()).collect()
+    }
+
+    #[tokio::test]
+    async fn hybrid_degrades_to_lexical_when_embedder_fails() {
+        for mode in [None, Some(SearchMode::Hybrid)] {
+            let fixture = degraded_fixture(failing().0, false).await;
+
+            let page = fixture.search(refill_query(20, mode)).await;
+
+            assert_eq!(found(&page), refill_ids(1..=2), "{mode:?}");
+            assert!(!page.semantic, "{mode:?}");
+            assert_eq!(fixture.service.degraded.get(), 1, "{mode:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_says_whether_vectors_took_part() {
+        for (mode, semantic) in [
+            (None, true),
+            (Some(SearchMode::Hybrid), true),
+            (Some(SearchMode::Semantic), true),
+            (Some(SearchMode::Lexical), false),
+        ] {
+            let fixture = degraded_fixture(Embeds::Fixed, false).await;
+
+            let page = fixture.search(refill_query(20, mode)).await;
+
+            assert_eq!(found(&page), refill_ids(1..=2), "{mode:?}");
+            assert_eq!(page.semantic, semantic, "{mode:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn semantic_mode_is_503_when_embedder_fails() {
+        let fixture = degraded_fixture(failing().0, false).await;
+
+        let refused = fixture
+            .service
+            .query(
+                &fixture.principal,
+                refill_query(20, Some(SearchMode::Semantic)),
+            )
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            refused.type_uri(),
+            "urn:stube:problem:search:semantic-unavailable"
+        );
+        assert_eq!(refused.status(), http::StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            format!("{refused:?}").contains(r#""retry-after": "30""#),
+            "{refused:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn slow_embedder_times_out_after_two_seconds() {
+        let fixture = degraded_fixture(Embeds::Hangs, false).await;
+        let started = std::time::Instant::now();
+
+        let page = tokio::time::timeout(
+            Duration::from_secs(10),
+            fixture.search(refill_query(20, None)),
+        )
+        .await
+        .expect("the search does not wait for the worker for ever");
+
+        assert_eq!(found(&page), refill_ids(1..=2));
+        assert!(started.elapsed() >= Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn degraded_results_still_authorization_filtered() {
+        let fixture = degraded_fixture(failing().0, false).await;
+
+        let page = fixture.search(refill_query(20, None)).await;
+
+        assert!(!found(&page).contains(&object(3)));
+        assert_eq!(page.next_cursor, None);
+    }
+
+    /// The fixture's pool has five connections.
+    #[tokio::test]
+    async fn text_is_embedded_before_the_transaction() {
+        let fixture = degraded_fixture(Embeds::Hangs, false).await;
+        let service = Arc::clone(&fixture.service);
+        let principal = fixture.principal.clone();
+        let searches: Vec<_> = (0..8)
+            .map(|_| {
+                let (service, principal) = (Arc::clone(&service), principal.clone());
+                tokio::spawn(async move { service.query(&principal, refill_query(20, None)).await })
+            })
+            .collect();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        let other = tokio::time::timeout(Duration::from_millis(500), fixture.begin()).await;
+
+        assert!(other.is_ok(), "waiting searches hold no connection");
+        for search in searches {
+            search.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_search_without_a_type_that_has_vectors_asks_no_embedder() {
+        let (embeds, calls) = failing();
+        let fixture = degraded_fixture(embeds, true).await;
+        let mut query = refill_query(20, None);
+        query.types = vec!["notes/memo".to_owned()];
+
+        let page = fixture.search(query).await;
+
+        assert_eq!(found(&page), Vec::<Uuid>::new());
+        assert!(!page.semantic);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(fixture.service.degraded.get(), 0);
     }
 
     // Post-filter pins (task 1.1). Every request lists `ListedObjects::all()`, so the
