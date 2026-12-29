@@ -4330,6 +4330,136 @@
         ],
         "type": "object"
       },
+      "NewNotebook": {
+        "additionalProperties": false,
+        "description": "The body of `POST /notebooks`: a new one by `name`, or an existing `folder`.",
+        "properties": {
+          "ensure": {
+            "description": "With `name`: answer a notebook already in the caller's Home, or use the folder of\nthat name, before making one.",
+            "type": "boolean"
+          },
+          "folder": {
+            "description": "The global ID of an existing folder.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The name of a new folder in the caller's Home.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "Notebook": {
+        "description": "A folder that opens as a notebook.",
+        "properties": {
+          "can_edit": {
+            "description": "The caller may change it.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The folder's global ID.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The folder's name.",
+            "type": "string"
+          },
+          "own": {
+            "description": "It is in the caller's own Home.",
+            "type": "boolean"
+          },
+          "shared": {
+            "description": "Somebody else may open it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "own",
+          "shared",
+          "can_edit"
+        ],
+        "type": "object"
+      },
+      "NotebookEntry": {
+        "description": "A note, or a folder inside a notebook.",
+        "properties": {
+          "id": {
+            "description": "The global ID.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`folder` or `file`.",
+            "type": "string"
+          },
+          "modified_at": {
+            "description": "When it last changed, in RFC 3339.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name.",
+            "type": "string"
+          },
+          "parent": {
+            "description": "The global ID of the folder it is in.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "parent",
+          "kind",
+          "name",
+          "modified_at"
+        ],
+        "type": "object"
+      },
+      "NotebookNotes": {
+        "description": "One page of a notebook, in no order a person would expect.",
+        "properties": {
+          "items": {
+            "description": "Notes and folders. A folder may come after what is in it.",
+            "items": {
+              "$ref": "#/components/schemas/NotebookEntry"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "The cursor of the next page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Notebooks": {
+        "description": "The notebooks a person may open.",
+        "properties": {
+          "items": {
+            "description": "The caller's own first, then by name.",
+            "items": {
+              "$ref": "#/components/schemas/Notebook"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "NotificationActor": {
         "description": "Who did what a notification tells of.",
         "properties": {
@@ -12251,6 +12381,374 @@
               }
             },
             "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:read"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/notebooks": {
+      "get": {
+        "description": "The folders that open as notebooks in Notes and that the caller may view. Reading never makes one.",
+        "operationId": "listNotebooks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notebooks"
+                }
+              }
+            },
+            "description": "The notebooks"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:read"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      },
+      "post": {
+        "description": "Makes a folder a notebook: a new one in the caller's Home by `name`, or an existing `folder` the caller may edit. With `ensure`, a notebook already in the caller's Home is answered instead.",
+        "operationId": "createNotebook",
+        "parameters": [
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewNotebook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notebook"
+                }
+              }
+            },
+            "description": "It already was a notebook"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notebook"
+                }
+              }
+            },
+            "description": "The folder is a notebook now"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such folder"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The name is taken, or the item is a file"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:write"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/notebooks/{id}": {
+      "delete": {
+        "description": "Takes the folder out of Notes. The folder and every file in it stay.",
+        "operationId": "removeNotebook",
+        "parameters": [
+          {
+            "description": "The notebook folder's UUID, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The folder is no notebook"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such folder"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:write"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/notebooks/{id}/notes": {
+      "get": {
+        "description": "Every note and folder of a notebook as one flat list. Names that start with a dot are left out with everything below them. The `ETag` stands for the whole list, whichever page is asked for, so `If-None-Match` tells whether anything changed.",
+        "operationId": "listNotes",
+        "parameters": [
+          {
+            "description": "The notebook folder's UUID, not its full ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the page before",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "At most 2000, the default",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookNotes"
+                }
+              }
+            },
+            "description": "One page"
+          },
+          "304": {
+            "description": "Nothing in the list changed"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No such notebook"
           },
           "429": {
             "content": {
