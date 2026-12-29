@@ -776,6 +776,8 @@ async fn scan_attempt(
         let (entries, counters) = {
             let (ctx, spec, start) = (ctx.clone(), mount_config.clone(), start.clone());
             tokio::task::spawn_blocking(move || {
+                // Names the mount in each line below, which know only the folder in it.
+                let _span = tracing::warn_span!("mount-scan", %mount).entered();
                 // The root that passed the checks above, and no other.
                 let root = Identity::from_stored(found);
                 let disk = ExternalFs::of_mount(&ctx, &spec.path, root, spec.one_filesystem)
