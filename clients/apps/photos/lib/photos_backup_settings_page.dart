@@ -455,10 +455,11 @@ class SharedPhoneAlbumsNotice extends StatelessWidget {
         final albums = read.data ?? const [];
         if (!read.hasError && albums.isEmpty) return const SizedBox.shrink();
         final words = Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: tokens.space4,
-            vertical: divided ? tokens.space3 : 0,
-          ),
+          padding:
+              EdgeInsets.symmetric(horizontal: tokens.space4) +
+              (divided
+                  ? EdgeInsets.symmetric(vertical: tokens.space3)
+                  : EdgeInsets.zero),
           child: read.hasError
               ? const StubeMessageBlock.error(
                   plain: true,
