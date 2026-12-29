@@ -14,8 +14,8 @@ Each group is one PR. Start with the named failing tests. Extend Rust, WIT and t
 
 ## 3. Typed columns
 
-- [ ] 3.1 Fail `rename_keeps_values_and_field_ids`, `editor_cannot_change_schema` and `managed_schema_requires_provisioning` before implementing title and field changes with revisions.
-- [ ] 3.2 Fail `invalid_types_and_lossy_changes_leave_schema_intact` before adding typed validation and gateway-aligned size limits.
+- [x] 3.1 Fail `rename_keeps_values_and_field_ids`, `editor_cannot_change_schema` and `managed_schema_requires_provisioning` before implementing title and field changes with revisions.
+- [x] 3.2 Fail `invalid_types_and_lossy_changes_leave_schema_intact` before adding typed validation and gateway-aligned size limits.
 
 ## 4. Record mutations
 
