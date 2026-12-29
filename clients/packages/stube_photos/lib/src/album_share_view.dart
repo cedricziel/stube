@@ -417,8 +417,8 @@ class _AlbumShareViewState extends State<AlbumShareView> {
                   ),
                 ),
                 child: Text(
-                  'If a phone’s backup fills this album, new photos are added '
-                  'and shared too, with their location.',
+                  'If a phone or tablet’s backup fills this album, new photos and '
+                  'videos are added and shared too, with their location.',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
@@ -426,12 +426,12 @@ class _AlbumShareViewState extends State<AlbumShareView> {
               ),
             if (_backup == _BackupCheck.checking && sharing != null)
               _message(
-                'Checking whether backup adds photos to this album…',
+                'Checking whether backup adds photos and videos to this album…',
                 error: false,
               ),
             if (_backup == _BackupCheck.failed) ...[
               _message(
-                'Could not check whether backup adds photos to this album. '
+                'Could not check whether backup adds photos and videos to this album. '
                 'Check again before sharing with anyone new.',
                 error: true,
               ),
@@ -454,9 +454,9 @@ class _AlbumShareViewState extends State<AlbumShareView> {
                   liveRegion: true,
                   child: const StubeMessageBlock.info(
                     message:
-                        'Backup adds new photos from your phone’s album to this '
-                        'album. Everyone it is shared with sees them, with the '
-                        'location they carry.',
+                        'Backup adds new photos and videos from your phone or tablet’s '
+                        'album to this album. Everyone it is shared with sees them, '
+                        'with the location they carry.',
                   ),
                 ),
               ),

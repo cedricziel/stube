@@ -4402,7 +4402,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           when widget.backupOnboarding != null &&
               !_onboarded.contains(session.record.accountKey) =>
         Scaffold(
-          appBar: AppBar(title: const Text('Back up your photos')),
+          appBar: AppBar(title: const Text('Back up your photos and videos')),
           body: SafeArea(
             child: PhotosBackupOnboarding(
               key: ValueKey<String>(session.record.accountKey),

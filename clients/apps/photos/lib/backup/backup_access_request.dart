@@ -134,12 +134,13 @@ Future<BackupAccess?> askForBackupAccess(
   final proceed = await showDialog<bool>(
     context: context,
     builder: (_) => AlertDialog(
-      title: const Text('Back up your photos'),
+      title: const Text('Back up your photos and videos'),
       content: const Text(
-        'Stube reads your photos and videos to back them up to your server. '
+        'Stube reads your photos and videos to back them up to Stube. '
         'Android will now ask for access to them, then for the location saved '
         'in your photos, so they are backed up exactly as taken. You can '
-        'share only some items instead, and then only those are backed up. '
+        'share only some photos and videos instead, and then only those are '
+        'backed up. '
         'Stube never changes or deletes them.',
       ),
       actions: [

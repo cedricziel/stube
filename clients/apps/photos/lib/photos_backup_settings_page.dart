@@ -6,6 +6,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/automatic_backup.dart';
 import 'backup/backup_policy.dart';
+import 'device_word.dart';
 import 'photos_backup_album_choice.dart';
 import 'photos_backup_automatic_tile.dart';
 
@@ -280,7 +281,7 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
           message: [
             'Saved.',
             if (_outcome == _Outcome.late)
-              'An upload that was already under way may still finish.'
+              'Something already being sent may still finish.'
             else if (failure == null)
               'Nothing was deleted.',
             ?failure?.message,
@@ -298,9 +299,9 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
           children: <Widget>[
             Semantics(
               liveRegion: true,
-              child: const StubeMessageBlock.info(
+              child: StubeMessageBlock.info(
                 message:
-                    'Backup is off. What is on your server and on this phone '
+                    'Backup is off. What is on Stube and on this ${deviceWord()} '
                     'stays.',
               ),
             ),
@@ -331,7 +332,7 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
             children: <Widget>[
               StubeSwitchTile(
                 title: 'Create my phone albums in Stube',
-                subtitle: 'Photos are only added. Nothing in Stube is deleted.',
+                subtitle: 'Photos and videos are only added. Nothing in Stube is deleted.',
                 value: _choices.phoneAlbumsOn,
                 onChanged: busy
                     ? null

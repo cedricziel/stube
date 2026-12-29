@@ -29,7 +29,7 @@ On a return visit, a signed-out notice may appear above **Sign in**, as in this 
 
 ## Switch accounts or sign out
 
-When more than one saved account is available, choose **Switch account** on the signed-in screen and select the account to open. Choose **Sign out** and confirm to end this phone's Photos session. The confirmation explains that this removes the sign-in and cached media from this phone; backup history stays.
+When more than one saved account is available, choose **Switch account** on the signed-in screen and select the account to open. Choose **Sign out** and confirm to sign this phone out. The confirmation says that Stube is asked to end the session, if it can be reached, and that the sign-in and the copies kept for viewing are removed from this phone. Backup history stays.
 
 ## Open your albums
 

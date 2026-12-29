@@ -1,3 +1,5 @@
+import '../device_word.dart';
+
 import 'library_source.dart';
 
 /// What the app may read of the photo library for backup, and what that means for the person
@@ -46,18 +48,19 @@ final class BackupAccess {
       case LibraryAccess.denied:
         return 'Access to photos and videos is off, so they cannot be backed up.';
       case LibraryAccess.restricted:
-        return 'A device policy blocks access to photos and videos, so they '
-            'cannot be backed up.';
+        return 'Restrictions on your ${deviceWord()} block access to photos and '
+            'videos, so they can’t be backed up.';
       case LibraryAccess.full:
       case LibraryAccess.limited:
         final scope = selectedOnly
-            ? 'Allowed to read ${selectedCount == null ? 'only the' : 'only the $selectedCount'} '
-                  'selected items; allow all photos to include everything.'
+            ? 'Allowed to read ${selectedCount == null ? 'only the' : '$selectedCount'} '
+                  'selected photos and videos; allow access to all of them to '
+                  'include everything.'
             : 'Allowed to read all photos and videos.';
         return location
-            ? '$scope Photos can be backed up as taken, with their location.'
-            : '$scope Photos wait until you allow access to their location, '
-                  'so they can be backed up as taken; videos do not wait.';
+            ? '$scope Photos keep their location.'
+            : '$scope Photos wait until you allow access to their location; '
+                  'videos don’t.';
     }
   }
 }

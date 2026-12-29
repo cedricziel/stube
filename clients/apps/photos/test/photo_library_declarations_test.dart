@@ -138,7 +138,7 @@ void main() {
 
     expect(reason, isNotNull);
     expect(reason!.trim(), isNotEmpty);
-    expect(reason, contains('back up'));
+    expect(reason, contains('back them up'));
     expect(reason, contains('never changes'));
   });
 
