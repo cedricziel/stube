@@ -447,7 +447,7 @@
     <AlbumCover
       {api}
       title={album.title}
-      cover={album.cover}
+      cover={album.cover ?? null}
       contents={withNews(
         whole ? contentsLine(listed, ctx.session.locale) : totalsLine(totals, ctx.session.locale),
         totals,

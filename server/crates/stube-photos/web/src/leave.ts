@@ -1,5 +1,6 @@
 import type { ApiAccess } from "@stube/sdk";
 import { ProblemError } from "@stube/sdk";
+import { clientOf } from "./client.ts";
 import { listAlbumAssets } from "./albums.ts";
 import { sharesWithMe, unshare, type ReceivedShare } from "@stube/ui";
 
@@ -36,16 +37,15 @@ export async function reach(api: ApiAccess, album: string, signal: AbortSignal):
 
 /** Leaves the household's share. The route takes the share's global id. */
 async function leaveShare(api: ApiAccess, id: string, signal: AbortSignal): Promise<void> {
-  const response = await api.fetch(`/api/v1/shares/${id}/leave`, {
-    method: "POST",
-    headers: { accept: "application/json" },
-    signal,
-  });
-  if (response.ok || response.status === 404) return;
-  throw (
-    (await ProblemError.fromResponse(response)) ??
-    new ProblemError({ type: "about:blank", title: "Could not leave the album." }, response)
-  );
+  try {
+    await clientOf(api).POST("/api/v1/shares/{id}/leave", {
+      params: { path: { id } },
+      signal,
+      failure: "Could not leave the album.",
+    });
+  } catch (error) {
+    if (!(error instanceof ProblemError) || error.status !== 404) throw error;
+  }
 }
 
 /**

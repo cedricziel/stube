@@ -77,6 +77,7 @@ async function openPhoto(
             file_name: "IMG_1.jpg",
             taken_local: "2026-07-12 10:00:01.0",
             tz_offset_min: 0,
+            sources: { taken: "exif" },
             camera: {},
             width: size[0],
             height: size[1],
