@@ -325,7 +325,11 @@ changed `VEVENT`, a deletion adds an `EXDATE` and removes a changed day. Without
 they act on the series. Changing the start or the repeat of a series that has changed,
 left-out or added days would leave them pointing at nothing. The server refuses with
 `409 urn:stube:problem:calendar:changed-days` and the count, until the request
-says `discard_changed_days: true`. Changing only text or the end keeps them.
+says `discard_changed_days: true`. Changing only text or the end keeps them. Another end of
+the repeat alone keeps every day that the series still has, by its original date, and counts
+only changed days after it. Left-out days keep their `EXDATE`, also after the end, so they do
+not come back when the end moves again. If a series has more than 2,000 days up to its last
+changed one, a new number of times counts all of them as before.
 
 `GET /events/{id}` returns the same fields beside the stored text, for the event or
 for one day, so a form needs no iCalendar reader. `PATCH` does not take `calendar`:
