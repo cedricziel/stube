@@ -30,13 +30,6 @@ const UNTRANSLATED = [
   "web/shell/src/BootFailed.svelte",
   "web/shell/src/GuestPage.svelte",
   "web/shell/src/Submission.svelte",
-  "web/system/src/settings/AppChoices.svelte",
-  "web/system/src/settings/AppPasswords.svelte",
-  "web/system/src/settings/DeviceSetup.svelte",
-  "web/system/src/settings/PhoneSetup.svelte",
-  "web/system/src/settings/Tokens.svelte",
-  "web/system/src/settings/Access.svelte",
-  "web/system/src/settings/phone.ts",
 ];
 const styleFiles = (dirs: string[]) =>
   dirs.flatMap((dir) => [`${dir}/*.svelte`, `${dir}/*.css`]);
