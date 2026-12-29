@@ -16,7 +16,7 @@ module SignedEntitlements
     domain
   end
 
-  def self.problems(entitlements, team_id:, bundle_id:, domain:)
+  def self.identity_problems(entitlements, team_id:, bundle_id:)
     return ["entitlements are not a dictionary"] unless entitlements.is_a?(Hash)
 
     problems = []
@@ -25,6 +25,26 @@ module SignedEntitlements
       problems << "application-identifier must be #{expected_id}"
     end
     problems << "#{TEAM_KEY} must be #{team_id}" unless entitlements[TEAM_KEY] == team_id
+
+    problems
+  end
+
+  def self.watch_problems(info, signed, phone:, team_id:, bundle_id:)
+    problems = identity_problems(signed, team_id: team_id, bundle_id: bundle_id)
+    problems << "Watch bundle ID mismatch" unless info["CFBundleIdentifier"] == bundle_id
+    parent = phone.fetch("CFBundleIdentifier", "")
+    unless !parent.empty? && info["WKCompanionAppBundleIdentifier"] == parent
+      problems << "Watch companion must reference Hub"
+    end
+    %w[CFBundleVersion CFBundleShortVersionString].each do |key|
+      problems << "Watch #{key} must match Hub" if info[key].to_s.empty? || info[key] != phone[key]
+    end
+    problems
+  end
+
+  def self.problems(entitlements, team_id:, bundle_id:, domain:)
+    problems = identity_problems(entitlements, team_id: team_id, bundle_id: bundle_id)
+    return problems unless entitlements.is_a?(Hash)
 
     domains = entitlements[DOMAINS_KEY]
     %w[applinks webcredentials].each do |service|

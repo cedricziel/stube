@@ -470,6 +470,39 @@ class FastlaneConfigTest(unittest.TestCase):
         self.assertNotIn("app:", release.split("fastlane ios testflight", 1)[1].split("\n", 1)[0])
         self.assertNotIn("concurrency", release)
 
+    def test_hub_watch_release_signing(self):
+        ios = ROOT / "clients/apps/general/ios"
+        watch = "dev.stube.general.watchkitapp"
+        project = (ios / "Runner.xcodeproj/project.pbxproj").read_text()
+        self.assertNotIn("EXCLUDED_SOURCE_FILE_NAMES = HubWatch.app", project)
+        self.assertIn(f'"match AppStore {watch}"', project)
+        self.assertIn(watch, MATCHFILE.read_text())
+        self.assertIn(watch, FASTFILE.read_text())
+        for workflow in (SIGNING_WORKFLOW, RELEASE_PLEASE_WORKFLOW):
+            self.assertIn("xcrun --sdk watchos --show-sdk-path", workflow.read_text())
+
+    def test_watch_distribution_identity(self):
+        script = """
+          data = JSON.parse(STDIN.read)
+          puts JSON.generate(SignedEntitlements.watch_problems(
+            data["info"], data["signed"], phone: data["phone"],
+            team_id: "TEAM", bundle_id: "hub.watchkitapp"
+          ))
+        """
+        phone = {"CFBundleIdentifier": "hub", "CFBundleVersion": "23",
+                 "CFBundleShortVersionString": "1.2.3"}
+        info = {**phone, "CFBundleIdentifier": "hub.watchkitapp",
+                "WKCompanionAppBundleIdentifier": "hub"}
+        signed = {"application-identifier": "TEAM.hub.watchkitapp",
+                  "com.apple.developer.team-identifier": "TEAM"}
+        data = {"info": info, "signed": signed, "phone": phone}
+        self.assertEqual([], run_helper(script, json.dumps(data)))
+        for section in ("info", "signed"):
+            for key in data[section]:
+                with self.subTest(key=key):
+                    changed = {**data, section: {**data[section], key: "wrong"}}
+                    self.assertTrue(run_helper(script, json.dumps(changed)))
+
     def test_match_targets_the_existing_team_and_apps(self):
         matchfile = MATCHFILE.read_text()
 

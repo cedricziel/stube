@@ -676,7 +676,6 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
 			buildSettings = {
-				EXCLUDED_SOURCE_FILE_NAMES = HubWatch.app;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
@@ -712,7 +711,10 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = ABC261800000000000000006 /* Watch.xcconfig */;
 			buildSettings = {
-				CODE_SIGNING_ALLOWED = NO;
+				"CODE_SIGN_IDENTITY[sdk=watchos*]" = "Apple Distribution";
+				"CODE_SIGN_STYLE[sdk=watchos*]" = Manual;
+				"DEVELOPMENT_TEAM[sdk=watchos*]" = WPW3QSLZ2F;
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=watchos*]" = "match AppStore dev.stube.general.watchkitapp";
 				SDKROOT = watchos;
 				SUPPORTED_PLATFORMS = "watchos watchsimulator";
 			};

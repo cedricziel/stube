@@ -6,6 +6,8 @@ A shopper pushing a cart wants to see what their partner just added and check it
 
 ## What Changes
 
+- Deliver the companion inside Hub’s signed iPhone release so a household can install it without a separate listing. Keep physical acceptance open until tested.
+
 - Add a native watchOS companion to Hub on iPhone. Start with shared Shopping, then add Tasks for assigned chores and Today for the next event and due work.
 - Keep sign-in and household selection in Hub. Show stale data briefly during an interruption and require connectivity for edits.
 - Prove a partner sees the purchase after refreshing web Tasks and a completed chore advances exactly once across clients.
