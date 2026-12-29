@@ -75,6 +75,29 @@ The Linux app SHALL let a member connect over HTTPS using the existing system br
 - **WHEN** a different Home or server is connected
 - **THEN** the app neither reveals the previous journal nor transfers its contents
 
+### Requirement: Recover from temporary network failures
+
+For network interruptions while syncing with a valid token, the Linux command and window SHALL share one narrow temporary-failure rule. A pass that ends with a transport failure, TLS handshake break, timeout, or HTTP 408, 429 or 5xx SHALL preserve the pairing and pending drafts and retry on the next scheduled check.
+
+#### Scenario: Handshake break or timeout while running
+
+- **WHEN** a check with a valid token ends with a TLS handshake failure or a timeout
+- **THEN** the command and window keep the pairing and pending drafts and check again on the next scheduled pass
+
+#### Scenario: Network returns
+
+- **WHEN** the next scheduled check succeeds after a temporary network failure
+- **THEN** the pending edit is published once with its original snapshot, precondition and Idempotency-Key
+
+### Requirement: Stop on permanent failures and loss of access
+
+The Linux command and window SHALL stop automatic checks without sending when tokens are revoked or missing, the account or household changes, the local folder was replaced, a pending draft is corrupt, certificate verification fails, or Files denies access.
+
+#### Scenario: Permanent failure or loss of access
+
+- **WHEN** tokens are revoked or missing, the account or household changes, the local folder was replaced, a pending draft is corrupt, certificate verification fails, or Files answers HTTP 401 `urn:stube:problem:unauthenticated`, 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
+- **THEN** automatic checks stop and no further transfer occurs
+
 ### Requirement: Retain queued copies when transfers end
 
 The client SHALL stop the current pass on upload denial and preserve queued document bytes outside the pairing before disconnecting.

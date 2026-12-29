@@ -33,6 +33,8 @@ Compare the paired directory's identity on the same descriptor walk used for eac
 
 The Linux window asks separately before enabling the pilot's existing two-way creation mode. Suspend automatic checks during that choice and resume with a fresh listing. A remote action cannot expand the pairing.
 
+The command and window share one narrow temporary-failure rule for network interruptions while syncing with a valid token. Transport failures, TLS handshake breaks, timeouts and HTTP 408, 429 or 5xx retry on the next scheduled check. Access denial, certificate verification failure, account or household change, replaced folder, corrupt draft, and revoked or missing token stop automatic checks. Token refresh behavior and TokenManager stay unchanged; refresh recovery for timed-out, busy or refused answers is deferred to a separate design and is not covered by this rule. A retry reuses only a durable pending snapshot with its existing precondition and Idempotency-Key; writes are never replayed blindly. Abortable idle deadlines for a stalled request and mid-download conflicts remain follow-ups.
+
 ## Mac Hub first pass (#1824)
 
 Hub uses its existing account and household session. Share Home enumeration, filename and size exclusions and BLAKE3 verification with Linux through stube_core. A member must confirm a new folder in sandbox Documents. Store one binding per server, account and household in private sandbox preferences, outside the editable folder. Check the directory identity before use. Publish without replacing a destination. Existing different bytes stay local. Stopping forgets only the binding. Finder is for opening the retained documents. No new entitlements, automatic uploads, browser handoff or background service.
