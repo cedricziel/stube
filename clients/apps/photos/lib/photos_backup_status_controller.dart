@@ -539,13 +539,12 @@ PhotosBackupHold _holdOf(AssetRow row) {
       : PhotosBackupHold.queued;
 }
 
-// The system's own code, for a reason the app has no words for.
+// The code kept after a reason that does not say enough by itself.
 String? _systemErrorLine(AssetRow row) {
-  final prefix = '${OriginalWait.unreadable.problem}:';
   final problem = row.lastProblem;
-  return problem != null && problem.startsWith(prefix)
-      ? 'Error code to send us: ${problem.substring(prefix.length)}'
-      : null;
+  if (problem == null || !problem.startsWith('original-')) return null;
+  final colon = problem.indexOf(':');
+  return colon < 0 ? null : 'Error code: ${problem.substring(colon + 1)}';
 }
 
 /// What a list row calls the item of [parts] (else of [row] alone): its kind and the day it was

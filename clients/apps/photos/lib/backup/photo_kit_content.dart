@@ -162,6 +162,11 @@ final class PhotoKitContent implements LibraryContent {
       }
       if (file != null) {
         failure = const LibraryOriginalUnavailable(OriginalWait.edit);
+      } else {
+        failure = const LibraryOriginalUnavailable(
+          OriginalWait.unreadable,
+          'no-file',
+        );
       }
     } on Object catch (error) {
       failure = _why(error);
@@ -176,6 +181,19 @@ final class PhotoKitContent implements LibraryContent {
   // names the item.
   static final _systemError = RegExp(r'^([A-Za-z0-9._]+) \((-?\d+)\)$');
 
+  // NSURLError: timed out, no host, no connection, connection lost, DNS failed, not
+  // connected, roaming off, data not allowed. Its other codes say nothing about the network.
+  static const _offline = {
+    -1001,
+    -1003,
+    -1004,
+    -1005,
+    -1006,
+    -1009,
+    -1018,
+    -1020,
+  };
+
   static LibraryOriginalUnavailable _why(Object error) {
     if (error is FileSystemException && error.osError?.errorCode == 28) {
       return const LibraryOriginalUnavailable(OriginalWait.phoneFull);
@@ -183,13 +201,16 @@ final class PhotoKitContent implements LibraryContent {
     final match = error is PlatformException
         ? _systemError.firstMatch(error.code)
         : null;
-    if (match == null) return const LibraryOriginalUnavailable();
+    if (match == null) {
+      return const LibraryOriginalUnavailable(OriginalWait.unreadable, 'other');
+    }
     final domain = match.group(1)!;
     final code = int.parse(match.group(2)!);
     final reason = switch ((domain, code)) {
       // PHPhotosError: networkAccessRequired, networkError, notEnoughSpace.
-      ('PHPhotosErrorDomain', 3164 || 3169) ||
-      ('NSURLErrorDomain', _) => OriginalWait.offline,
+      ('PHPhotosErrorDomain', 3164 || 3169) => OriginalWait.offline,
+      ('NSURLErrorDomain', _) when _offline.contains(code) =>
+        OriginalWait.offline,
       ('PHPhotosErrorDomain', 3305) ||
       ('NSCocoaErrorDomain', 640) ||
       ('NSPOSIXErrorDomain', 28) ||
@@ -197,16 +218,15 @@ final class PhotoKitContent implements LibraryContent {
       ('CloudPhotoLibraryErrorDomain', _) => OriginalWait.cloud,
       _ => OriginalWait.unreadable,
     };
-    if (reason != OriginalWait.unreadable) {
+    if (reason != OriginalWait.unreadable && reason != OriginalWait.cloud) {
       return LibraryOriginalUnavailable(reason);
     }
     // Cut so that the row's problem code stays within its 64 characters.
     final tail = '.$code';
-    final name = domain.toLowerCase();
     final room = 64 - '${reason.problem}:'.length - tail.length;
     return LibraryOriginalUnavailable(
       reason,
-      '${name.length > room ? name.substring(0, room) : name}$tail',
+      '${domain.length > room ? domain.substring(0, room) : domain}$tail',
     );
   }
 

@@ -740,7 +740,7 @@ An item whose original the phone does not hand out SHALL be skipped, SHALL be na
 
 ### Requirement: An item that cannot be read says why
 
-An item that waits because its bytes were not handed out SHALL say which of these it was, with the step that helps: no network, a phone without room, iCloud did not deliver, or the edited version was not handed out. Otherwise the app SHALL NOT claim a reason, and SHALL show the system's error domain and code when it has them. It SHALL NOT keep or show the system's message, a file name, an identifier or a path.
+An item that waits because its bytes were not handed out SHALL say which of these it was, with the step that helps: no network, a phone without room, iCloud did not deliver, or the edited version was not handed out. Otherwise the app SHALL NOT claim a reason. It SHALL show the system's error domain and code when it has them, also for iCloud, or a code of its own. It SHALL NOT keep or show the system's message, a file name, an identifier or a path.
 
 #### Scenario: A known reason is said
 

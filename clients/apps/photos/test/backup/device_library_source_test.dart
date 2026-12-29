@@ -45,6 +45,7 @@ final class _Item {
 final kitCalls = <String>[];
 var exportFails = false;
 Object? exportError;
+var noFile = false;
 var unrendered = false;
 var exportProgress = 0;
 
@@ -72,6 +73,7 @@ final class _Kit implements PhotoKit {
     }
     if (exportError != null) throw exportError!;
     if (exportFails) throw PlatformException(code: 'iCloud');
+    if (noFile) return null;
     final item = _item(entity);
     return _export(item.name, item.original);
   }
@@ -126,6 +128,7 @@ void main() {
     kitCalls.clear();
     exportFails = false;
     exportError = null;
+    noFile = false;
     unrendered = false;
     exportProgress = 0;
     messenger.setMockMethodCallHandler(_plugin, (call) async {
@@ -403,17 +406,22 @@ void main() {
     (
       'an_icloud_failure',
       PlatformException(code: 'CloudPhotoLibraryErrorDomain (81)'),
-      'original-icloud',
+      'original-icloud:CloudPhotoLibraryErrorDomain.81',
     ),
     (
       'any_other_system_error',
       PlatformException(code: 'PHPhotosErrorDomain (3302)'),
-      'original-unavailable:phphotoserrordomain.3302',
+      'original-unavailable:PHPhotosErrorDomain.3302',
     ),
     (
       'an_error_without_a_code',
       PlatformException(code: 'IMG_1.MOV could not be read'),
-      'original-unavailable',
+      'original-unavailable:other',
+    ),
+    (
+      'a_url_error_that_says_nothing_of_the_network',
+      PlatformException(code: 'NSURLErrorDomain (-1200)'),
+      'original-unavailable:NSURLErrorDomain.-1200',
     ),
   ]) {
     test('why_an_item_could_not_be_read_is_kept_for_$name', () async {
@@ -432,6 +440,40 @@ void main() {
       );
     });
   }
+
+  for (final code in [-1009, -1001, -1003, -1004, -1005, -1006, -1018, -1020]) {
+    test('url_error_${-code}_is_a_missing_connection', () async {
+      library = [_Item('A/L0/001', 'IMG_1.HEIC')];
+      exportError = PlatformException(code: 'NSURLErrorDomain ($code)');
+
+      await expectLater(
+        read('A/L0/001', 'photo'),
+        throwsA(
+          isA<LibraryOriginalUnavailable>().having(
+            (e) => e.problem,
+            'problem',
+            'original-offline',
+          ),
+        ),
+      );
+    });
+  }
+
+  test('no_file_and_no_error_is_told_apart', () async {
+    library = [_Item('A/L0/001', 'IMG_1.HEIC')];
+    noFile = true;
+
+    await expectLater(
+      read('A/L0/001', 'photo'),
+      throwsA(
+        isA<LibraryOriginalUnavailable>().having(
+          (e) => e.problem,
+          'problem',
+          'original-unavailable:no-file',
+        ),
+      ),
+    );
+  });
 
   test('an_edit_the_phone_does_not_hand_out_says_so', () async {
     library = [_Item('A/L0/001', 'IMG_1.HEIC')..edit = 'edited'];

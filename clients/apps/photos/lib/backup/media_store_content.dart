@@ -61,7 +61,8 @@ final class LibraryOriginalUnavailable implements Exception {
   /// Why it waits.
   final OriginalWait reason;
 
-  /// The system's error domain and code, as `domain.code`, when the reason is not known.
+  /// The system's error domain and code, as `domain.code`, or a short code of the app's own,
+  /// when the reason alone does not say enough.
   final String? systemError;
 
   /// The row's problem code: the reason's, followed by [systemError] when there is one.

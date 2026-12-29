@@ -879,9 +879,9 @@ void main() {
       const problems = {
         'A': 'original-offline',
         'B': 'original-phone-full',
-        'C': 'original-icloud',
+        'C': 'original-icloud:CloudPhotoLibraryErrorDomain.81',
         'D': 'original-edit',
-        'E': 'original-unavailable:phphotoserrordomain.3302',
+        'E': 'original-unavailable:PHPhotosErrorDomain.3302',
       };
       await scan(problems.keys.toList());
       for (final MapEntry(:key, :value) in problems.entries) {
@@ -895,11 +895,14 @@ void main() {
       expect(said, {
         'A|photo': (PhotosBackupHold.originalOffline, null),
         'B|photo': (PhotosBackupHold.originalPhoneFull, null),
-        'C|photo': (PhotosBackupHold.originalCloud, null),
+        'C|photo': (
+          PhotosBackupHold.originalCloud,
+          'Error code: CloudPhotoLibraryErrorDomain.81',
+        ),
         'D|photo': (PhotosBackupHold.originalEdit, null),
         'E|photo': (
           PhotosBackupHold.unreadableOriginal,
-          'Error code to send us: phphotoserrordomain.3302',
+          'Error code: PHPhotosErrorDomain.3302',
         ),
       });
     });

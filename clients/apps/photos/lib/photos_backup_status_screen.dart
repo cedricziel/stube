@@ -224,13 +224,21 @@ class _Body extends StatelessWidget {
               ListTile(
                 key: ValueKey('photos-backup-$key'),
                 leading: ExcludeSemantics(child: Icon(icon, color: color)),
-                title: Text(name),
+                title: Text(name, style: style.titleMedium),
                 subtitle: about == null && small == null
                     ? null
                     : Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                          if (about != null) Text(about),
+                          if (about != null)
+                            Text(
+                              about,
+                              style: style.bodyLarge?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                            ),
                           if (small != null)
                             Text(small, style: style.bodySmall),
                         ],
