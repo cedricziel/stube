@@ -293,7 +293,7 @@ impl Module for Files {
                 "dev.stube.core.module.enabled",
                 "dev.stube.core.module.disabled",
             ],
-            Arc::new(watch::Rearm),
+            Arc::new(watch::Rearm(Arc::clone(&self.context))),
         ));
         contributions.add(
             ClientSurface::new()

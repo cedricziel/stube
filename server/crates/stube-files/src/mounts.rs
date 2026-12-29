@@ -1204,30 +1204,6 @@ fn retry(slug: &'static str) -> JobOutcome {
     }
 }
 
-/// The root's current `(device, inode)` as the attachment's configured mount reports it.
-pub(crate) async fn root_identity_of(
-    ctx: &ModuleCtx,
-    tx: &mut HouseholdTx,
-    mount: Uuid,
-) -> Result<Option<(i64, i64)>, Problem> {
-    let offered = Offered::read(ctx).await?;
-    let config_id: Option<String> = sqlx::query_scalar(
-        "SELECT config_id FROM m_files.mounts \
-         WHERE household_id = core.current_household() AND id = $1",
-    )
-    .bind(mount)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
-    let Some(config_id) = config_id else {
-        return Ok(None);
-    };
-    let Some(spec) = offered.get(&config_id) else {
-        return Ok(None);
-    };
-    Ok(read_root(ctx, spec).await.ok().map(|root| root.identity))
-}
-
 /// The mount folder's `parent` tuple and the mount's `folder` relation.
 async fn write_tuples(
     ctx: &ModuleCtx,

@@ -385,6 +385,8 @@ pub async fn rescan(
     let mount =
         crate::mounts::mount_uuid(id).ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     let scope = TxScope::from_principal(principal)?;
+    // Before the transaction, which would hold a connection while this takes another.
+    let offered = Offered::read(ctx).await?;
     let mut tx = ctx.begin(&scope).await?;
     // (state, held_removals, root_dev, root_ino)
     let row: Option<MountRow> = sqlx::query_as(
@@ -448,16 +450,13 @@ pub async fn rescan(
         "detaching" => return Err(Problem::core(CoreProblem::NotFound)),
         "unavailable" if request.accept_new_root == Some(true) => {
             // A household removed from the allow list cannot accept its way back in.
-            if crate::mounts::allowed_spec(ctx, scope.household(), &config_id)
-                .await?
-                .is_none()
-            {
-                return Err(Problem::core(CoreProblem::NotFound));
-            }
-            let Some((dev, ino)) = crate::mounts::root_identity_of(ctx, &mut tx, mount).await?
-            else {
-                return Err(not_ready());
-            };
+            let spec = offered
+                .allowed(scope.household(), &config_id)
+                .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+            let root = crate::root_look::read_root(ctx, spec)
+                .await
+                .map_err(|_| not_ready())?;
+            let (dev, ino) = root.identity;
             let updated = sqlx::query(
                 "UPDATE m_files.mounts SET state = 'ready', root_dev = $2, root_ino = $3, \
                    root_accepted = true, unavailable_since = NULL, \
@@ -483,12 +482,11 @@ pub async fn rescan(
         }
         "unavailable" => {
             // The root may be back before the recovery check looks again.
-            let spec = crate::mounts::allowed_spec(ctx, scope.household(), &config_id).await?;
-            let Some(spec) = spec else {
+            let Some(spec) = offered.allowed(scope.household(), &config_id) else {
                 return Err(not_ready());
             };
             let stored = root_dev.zip(root_ino);
-            let Some(job) = crate::mounts::revive(ctx, &mut tx, mount, &spec, stored).await? else {
+            let Some(job) = crate::mounts::revive(ctx, &mut tx, mount, spec, stored).await? else {
                 return Err(not_ready());
             };
             tx.commit().await?;
@@ -878,6 +876,7 @@ async fn scan_attempt(
 ///
 /// `internal` when the job service or the database fails.
 pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> {
+    let seen_disarms = crate::watch::disarms(scope.household());
     let offered = Offered::read(ctx).await?;
     let mut tx = ctx.begin(scope).await?;
     let rows: Vec<(Uuid, String, Option<time::OffsetDateTime>)> = sqlx::query_as(
@@ -917,7 +916,7 @@ pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> 
     }
     // Every tick is also the watcher's safety net: an attachment whose watcher could not
     // start (or was never armed on this process) is armed here.
-    crate::watch::arm(ctx, &mut tx, &offered).await?;
+    crate::watch::arm(ctx, &mut tx, &offered, seen_disarms).await?;
     // Watchers only record directories; a module cannot mint the scope a household's job
     // queue needs, so this household-scoped tick turns them into targeted scans (27.1).
     let watched: Vec<(Uuid, String, u64)> = crate::watch::pending(scope.household())

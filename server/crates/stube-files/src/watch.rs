@@ -25,6 +25,7 @@ use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{BoxFuture, HouseholdId, ModuleCtx, Problem};
 use uuid::Uuid;
 
+use crate::jobs::Slot;
 use crate::offered::Offered;
 use crate::root_look::read_root;
 
@@ -86,7 +87,8 @@ fn armed() -> &'static Mutex<Armed> {
 /// mount has `watch = true`. Called by the attach transaction, by the periodic tick and by
 /// the `module.enabled` delivery; arming twice is a no-op. An attachment whose folder the
 /// household may no longer use loses its watcher: a server admin withdraws, removes or
-/// withholds a folder while the server runs.
+/// withholds a folder while the server runs. Nothing is armed once the household disarmed
+/// its watchers after `seen_disarms` ([`disarms`]).
 ///
 /// # Errors
 ///
@@ -95,6 +97,7 @@ pub(crate) async fn arm(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     offered: &Offered,
+    seen_disarms: u64,
 ) -> Result<(), Problem> {
     let rows: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT id, config_id FROM m_files.mounts \
@@ -113,7 +116,13 @@ pub(crate) async fn arm(
         };
         // A watcher follows a link that took the place of an added folder; a look does not.
         if spec.watch && (spec.inside.is_none() || read_root(ctx, spec).await.is_ok()) {
-            arm_one(ctx, household, mount, &config_id, &spec.path);
+            arm_one(
+                ctx,
+                (household, mount),
+                &config_id,
+                &spec.path,
+                seen_disarms,
+            );
         }
     }
     Ok(())
@@ -126,21 +135,41 @@ pub(crate) async fn arm(
 ///
 /// `internal` when the transaction cannot be opened or the attachments cannot be read.
 pub async fn arm_household(ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Problem> {
+    arm_since(ctx, scope, disarms(scope.household())).await
+}
+
+async fn arm_since(ctx: &ModuleCtx, scope: &TxScope, seen_disarms: u64) -> Result<(), Problem> {
     let offered = Offered::read(ctx).await?;
     let mut tx = ctx.begin(scope).await?;
-    arm(ctx, &mut tx, &offered).await
+    arm(ctx, &mut tx, &offered, seen_disarms).await
+}
+
+/// How many times `household` disarmed its watchers. Taken before the attachments are read,
+/// so that a module turned off meanwhile stays unwatched.
+pub(crate) fn disarms(household: HouseholdId) -> u64 {
+    let guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
+    guard.disarms.get(&household).copied().unwrap_or(0)
 }
 
 /// Starts the watcher of `mount` unless it is armed, recovering one that degraded.
-fn arm_one(ctx: &ModuleCtx, household: HouseholdId, mount: Uuid, config_id: &str, root: &Path) {
-    let key = (household, mount);
+fn arm_one(
+    ctx: &ModuleCtx,
+    key: (HouseholdId, Uuid),
+    config_id: &str,
+    root: &Path,
+    seen_disarms: u64,
+) {
+    let (household, mount) = key;
     let global = mount_global(mount);
     let seen = {
         let guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
         if guard.watchers.contains_key(&key) {
             return;
         }
-        Seen::now(&guard, key)
+        Seen {
+            disarms: seen_disarms,
+            ..Seen::now(&guard, key)
+        }
     };
     let (tx, rx) = std::sync::mpsc::channel();
     // The thread reports that its loop started; a degradation seen before this point means
@@ -322,7 +351,7 @@ pub fn mount_global(mount: Uuid) -> String {
 /// The `module.enabled`/`module.disabled` subscriber: arms this household's watchers, or
 /// stops them when the household turns Files off (D14).
 #[derive(Debug)]
-pub struct Rearm;
+pub(crate) struct Rearm(pub(crate) Slot);
 
 impl EventHandler for Rearm {
     fn handle<'a>(
@@ -331,7 +360,7 @@ impl EventHandler for Rearm {
         ev: &'a EventEnvelope,
     ) -> BoxFuture<'a, Result<(), ErrorCode>> {
         Box::pin(async move {
-            let Some(ctx) = crate::jobs::module_context() else {
+            let Some(ctx) = self.0.get().cloned() else {
                 return Err(ErrorCode::new("not-ready").unwrap_or(ErrorCode::PANICKED));
             };
             let Some(household_tx) = tx.household_tx() else {
@@ -347,11 +376,17 @@ impl EventHandler for Rearm {
                 disarm(household);
                 return Ok(());
             }
-            let armed = async { arm(ctx, household_tx, &Offered::read(ctx).await?).await };
-            armed.await.map_err(|error: Problem| {
-                tracing::warn!(problem = %error.type_uri(), "arming the mount watchers failed");
-                ErrorCode::new("watch-arm-failed").unwrap_or(ErrorCode::PANICKED)
-            })
+            // Beside the delivery, which holds a connection: arming takes others, and
+            // deliveries that wait for them can use up the pool. The periodic tick arms what
+            // fails here.
+            let scope = TxScope::for_event(household, ev.id.to_string());
+            let seen_disarms = disarms(household);
+            tokio::spawn(async move {
+                if let Err(error) = arm_since(&ctx, &scope, seen_disarms).await {
+                    tracing::warn!(problem = %error.type_uri(), "arming the mount watchers failed");
+                }
+            });
+            Ok(())
         })
     }
 }

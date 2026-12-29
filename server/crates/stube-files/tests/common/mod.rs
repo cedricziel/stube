@@ -619,6 +619,8 @@ pub struct MemoryInstanceSettings {
     value: std::sync::Mutex<serde_json::Value>,
     /// The newest restore of the database.
     pub restore: std::sync::Mutex<Option<String>>,
+    /// Where a read takes a connection from for a moment, as the server's settings do.
+    pool: Option<Db>,
     /// What changes left in the audit log.
     pub audit: std::sync::Mutex<Vec<stube_sdk::InstanceAuditEntry>>,
 }
@@ -633,7 +635,19 @@ impl Default for MemoryInstanceSettings {
             .unwrap(),
             value: std::sync::Mutex::new(serde_json::Value::Null),
             restore: std::sync::Mutex::default(),
+            pool: None,
             audit: std::sync::Mutex::default(),
+        }
+    }
+}
+
+impl MemoryInstanceSettings {
+    /// Settings that take a connection of `db` for each read.
+    #[must_use]
+    pub fn reading_from(db: &Db) -> Self {
+        Self {
+            pool: Some(db.clone()),
+            ..Self::default()
         }
     }
 }
@@ -656,6 +670,10 @@ impl Default for FixedSettings {
 impl stube_sdk::InstanceSettings for MemoryInstanceSettings {
     fn get(&self) -> BoxFuture<'_, Result<serde_json::Value, Problem>> {
         Box::pin(async move {
+            if let Some(db) = &self.pool {
+                let taken = db.instance_tx().await;
+                drop(taken.map_err(|error| Problem::internal(&error))?);
+            }
             let stored = self.value.lock().unwrap().clone();
             Ok(self
                 .compiled
@@ -1358,6 +1376,12 @@ impl HouseholdModules for NoModules {
 /// Every contribution of the core and Files, validated as at startup.
 #[must_use]
 pub fn contributions() -> stube_sdk::AllContributions {
+    contributions_of(stube_files::Files::default())
+}
+
+/// [`contributions`] with those of `files`.
+#[must_use]
+pub fn contributions_of(files: stube_files::Files) -> stube_sdk::AllContributions {
     let mut registry = stube_sdk::Registry::default();
     registry.provide(Capability::Db);
     registry.provide(Capability::Authz);
@@ -1370,9 +1394,7 @@ pub fn contributions() -> stube_sdk::AllContributions {
     registry.provide(Capability::Thumbnails);
     registry.provide(Capability::Notify);
     registry.register_core(Box::new(Core)).unwrap();
-    registry
-        .register(Box::new(stube_files::Files::default()))
-        .unwrap();
+    registry.register(Box::new(files)).unwrap();
     let order = registry
         .resolve(&stube_sdk::ModulesConfig::default())
         .unwrap();
