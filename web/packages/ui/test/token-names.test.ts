@@ -1,40 +1,39 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
 
-const ui = resolve(import.meta.dirname, "../src");
-const tokens = resolve(import.meta.dirname, "../../tokens/dist");
-const read = (folder: string, end: string): string =>
-  readdirSync(folder)
-    .filter((name) => name.endsWith(end))
-    .map((name) => readFileSync(resolve(folder, name), "utf8"))
+const root = resolve(import.meta.dirname, "../../../..");
+const read = (...patterns: string[]): string =>
+  globSync(patterns, { cwd: root })
+    .map((path) => readFileSync(resolve(root, path), "utf8"))
     .join("\n");
 const names = (text: string, pattern: RegExp): Set<string> =>
   new Set(Array.from(text.matchAll(pattern), (match) => match[1] ?? ""));
 
-const unknown = (component: string, known: Set<string>): string[] => {
-  const own = names(component, /style:(--[\w-]+)=/g);
-  const used = names(component, /var\((--[\w-]+)\s*[,)]/g);
-  return [...used].filter((name) => !known.has(name) && !own.has(name));
-};
+const tokens = names(read("web/packages/tokens/dist/*.css"), /(--[\w-]+)\s*:/g);
+/** Every folder with components: the shared ones, the shell, the system screens and each module. */
+const folders = globSync(
+  ["web/packages/*/src", "web/*/src", "server/crates/*/web/src"],
+  { cwd: root },
+).filter(
+  (folder) => globSync(`${folder}/**/*.svelte`, { cwd: root }).length > 0,
+);
 
-it("every_token_a_component_uses_exists", () => {
-  const known = names(read(tokens, ".css"), /(--[\w-]+)\s*:/g);
-  const components = readdirSync(ui).filter((name) => name.endsWith(".svelte"));
-  expect(components.length).toBeGreaterThan(0);
-  expect(known.size).toBeGreaterThan(0);
-  expect(
-    components.flatMap((name) =>
-      unknown(readFileSync(resolve(ui, name), "utf8"), known).map(
-        (token) => `${name}: ${token}`,
-      ),
-    ),
-  ).toEqual([]);
+it("every_folder_with_components_is_checked", () => {
+  for (const some of ["web/packages/ui", "web/shell", "web/system"])
+    expect(folders).toContain(`${some}/src`);
+  expect(folders).toContain("server/crates/stube-photos/web/src");
 });
 
-it("a_property_counts_only_in_the_component_that_sets_it", () => {
-  const known = new Set(["--ink"]);
-  const uses = "a { color: var(--ink); background: var(--tint); }";
-  expect(unknown(`<a style:--tint={tint}></a> ${uses}`, known)).toEqual([]);
-  expect(unknown(uses, known)).toEqual(["--tint"]);
+it.each(folders)("every_token_a_component_uses_exists in %s", (folder) => {
+  const source = read(
+    ...["svelte", "ts", "css", "html"].map((end) => `${folder}/**/*.${end}`),
+  );
+  // A name that the folder sets itself, in a style or from a script, is no token.
+  const own = names(source, /(?:^|[^\w(-])(--[\w-]+)["'`]?\s*[:=,]/gm);
+  // `var(--swatch-${name})` names no token yet.
+  const used = names(source, /var\((--[\w-]+)\s*[,)]/g);
+  expect(
+    [...used].filter((name) => !tokens.has(name) && !own.has(name)),
+  ).toEqual([]);
 });

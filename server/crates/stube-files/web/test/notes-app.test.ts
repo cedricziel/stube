@@ -1,5 +1,5 @@
 import { fireEvent, waitFor, within } from "@testing-library/dom";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { axeViolations } from "./axe.ts";
 import { fileId, folderId, problem } from "./fixtures.ts";
 import {
@@ -14,11 +14,6 @@ import {
 
 const PACKING = fileId(10);
 const GARDEN = fileId(11);
-// Loaded on demand in the window; here once, so that no test waits for it.
-beforeAll(async () => {
-  await import("../src/notes/Notes.svelte");
-});
-
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();
@@ -59,7 +54,7 @@ describe("Notes", () => {
     expect(first.ui.getByText("Only you can see this notebook")).toBeTruthy();
     const second = open(server);
     await second.ui.findByText(/No notes here yet/);
-    expect(server.log.filter((line) => line.startsWith("POST"))).toEqual([
+    expect(server.log.filter((line) => line.startsWith("POST /api/files/"))).toEqual([
       "POST /api/files/v1/notebooks",
     ]);
     expect(server.books).toHaveLength(1);

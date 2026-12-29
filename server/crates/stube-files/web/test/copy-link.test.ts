@@ -102,7 +102,12 @@ describe("Copy a signed-in link", () => {
         "Link copied.",
       );
     });
-    expect(ctx.calls.api.length).toBe(requests);
+    // The panel still asks what it may offer; copying itself asks for nothing.
+    expect(
+      ctx.calls.api
+        .slice(requests)
+        .filter((call) => call !== "POST /api/v1/authz/check"),
+    ).toEqual([]);
     expect(await axeViolations(el)).toEqual([]);
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(writeText).toHaveBeenCalledWith(
