@@ -5361,6 +5361,60 @@ class HouseholdRoleChange {
   Map<String, dynamic> toJson() => {'role': role};
 }
 
+class HouseholdTable {
+  const HouseholdTable({
+    required this.fields,
+    required this.id,
+    required this.revision,
+    required this.role,
+    required this.title,
+    this.etag,
+  });
+
+  factory HouseholdTable.fromJson(Map<String, dynamic> json) => HouseholdTable(
+    fields: (json['fields'] as List<dynamic>)
+        .map((item) => TableField.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    id: json['id'] as String,
+    revision: json['revision'] as int,
+    role: TableRole.fromJson(json['role'] as String),
+    title: json['title'] as String,
+    etag: json['etag'] == null ? null : json['etag'] as String,
+  );
+
+  final List<TableField> fields;
+  final String id;
+  final int revision;
+  final TableRole role;
+  final String title;
+  final String? etag;
+  Map<String, dynamic> toJson() => {
+    'fields': fields.map((item) => item.toJson()).toList(),
+    'id': id,
+    'revision': revision,
+    'role': role.toJson(),
+    'title': title,
+  };
+}
+
+class HouseholdTablePage {
+  const HouseholdTablePage({required this.items});
+
+  factory HouseholdTablePage.fromJson(Map<String, dynamic> json) =>
+      HouseholdTablePage(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => HouseholdTable.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+
+  final List<HouseholdTable> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
 class IdentityProvider {
   const IdentityProvider({
     required this.allowAccountCreation,
@@ -6890,6 +6944,19 @@ class NewNotebook {
     if (folder != null) 'folder': folder!,
     if (name != null) 'name': name!,
   };
+}
+
+class NewTableField {
+  const NewTableField({required this.kind, required this.name});
+
+  factory NewTableField.fromJson(Map<String, dynamic> json) => NewTableField(
+    kind: TableFieldKind.fromJson(json['kind'] as String),
+    name: json['name'] as String,
+  );
+
+  final TableFieldKind kind;
+  final String name;
+  Map<String, dynamic> toJson() => {'kind': kind.toJson(), 'name': name};
 }
 
 /// The notes that link to a note.
@@ -9851,6 +9918,86 @@ class SyncedLyric {
   final int startMs;
   final String text;
   Map<String, dynamic> toJson() => {'start_ms': startMs, 'text': text};
+}
+
+class TableField {
+  const TableField({required this.id, required this.kind, required this.name});
+
+  factory TableField.fromJson(Map<String, dynamic> json) => TableField(
+    id: json['id'] as String,
+    kind: TableFieldKind.fromJson(json['kind'] as String),
+    name: json['name'] as String,
+  );
+
+  final String id;
+  final TableFieldKind kind;
+  final String name;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'kind': kind.toJson(),
+    'name': name,
+  };
+}
+
+enum TableFieldKind {
+  text('text'),
+  decimal('decimal'),
+  boolean('boolean'),
+  date('date');
+
+  const TableFieldKind(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static TableFieldKind fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown TableFieldKind: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+class TableFieldName {
+  const TableFieldName({required this.name});
+
+  factory TableFieldName.fromJson(Map<String, dynamic> json) =>
+      TableFieldName(name: json['name'] as String);
+
+  final String name;
+  Map<String, dynamic> toJson() => {'name': name};
+}
+
+enum TableRole {
+  owner('owner'),
+  editor('editor'),
+  reader('reader');
+
+  const TableRole(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static TableRole fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown TableRole: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+class TableTitle {
+  const TableTitle({required this.title});
+
+  factory TableTitle.fromJson(Map<String, dynamic> json) =>
+      TableTitle(title: json['title'] as String);
+
+  final String title;
+  Map<String, dynamic> toJson() => {'title': title};
 }
 
 class TaskDeletion {

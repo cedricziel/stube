@@ -1,0 +1,325 @@
+//! Household Tables via the authenticated gateway and MCP host.
+#![cfg(feature = "tables")]
+#![expect(clippy::unwrap_used, reason = "bad test responses fail the test")]
+
+#[path = "common/inprocess.rs"]
+mod inprocess;
+#[path = "common/net.rs"]
+mod net;
+#[path = "parity/mod.rs"]
+mod parity;
+
+use parity::Fixture;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+const ROOT: &str = "/api/tables/v1/tables";
+const SCOPES: &str = "core:read tables:read tables:write";
+
+async fn setup() -> Fixture {
+    Fixture::with_modules(vec![Box::new(stube_tables::Tables::default())]).await
+}
+
+async fn enable(f: &Fixture) {
+    f.own_home().await;
+    let admin = f.token("user", "core:read core:write core:admin", "/api", f.home);
+    let response = f.rest(
+        &admin,
+        "PUT",
+        "/api/v1/household/modules/tables",
+        Some(json!({"enabled":true})),
+    );
+    assert_eq!(response.status, 200, "{}", response.text);
+}
+
+struct Member<'a> {
+    f: &'a Fixture,
+    user: String,
+    agent: String,
+}
+
+impl<'a> Member<'a> {
+    fn new(f: &'a Fixture, account: stube_sdk::AccountId) -> Self {
+        Self {
+            f,
+            user: f.token_for(account, "user", SCOPES, "/api"),
+            agent: f.token_for(account, "agent", SCOPES, "/mcp"),
+        }
+    }
+
+    fn read(&self, path: &str, tool: &str, args: &Value) -> Value {
+        let rest = self.f.rest(&self.user, "GET", path, None);
+        let mcp = self.f.mcp_call(&self.agent, tool, args);
+        assert_eq!(rest.status, 200, "{}", rest.text);
+        assert_eq!(mcp.structured(), &rest.body, "{}", mcp.text);
+        rest.body
+    }
+
+    fn get(&self, id: &str) -> Value {
+        self.read(&format!("{ROOT}/{id}"), "tables_get", &json!({"id":id}))
+    }
+
+    fn write(&self, tool: &str, mut input: Value, via_tool: bool) -> Value {
+        let key = Uuid::now_v7();
+        if via_tool {
+            input["idempotency_key"] = json!(key);
+            let send = || self.f.mcp_call(&self.agent, tool, &input);
+            let reply = send();
+            assert!(reply.structured().is_object(), "{}", reply.text);
+            assert_eq!(send().structured(), reply.structured());
+            return reply.structured().clone();
+        }
+        let params = input.as_object_mut().unwrap();
+        let mut path = ROOT.to_owned();
+        let mut headers = vec![
+            ("Content-Type", "application/json".to_owned()),
+            ("Idempotency-Key", format!("\"{key}\"")),
+        ];
+        if let Some(id) = params.remove("id") {
+            path.push('/');
+            path.push_str(id.as_str().unwrap());
+            let revision = params.remove("revision").unwrap();
+            // A browser may receive a compressed representation of the schema.
+            let coding = if tool == "tables_rename" { "-gzip" } else { "" };
+            headers.push(("If-Match", format!("\"{revision}{coding}\"")));
+        }
+        let method = match tool {
+            "tables_create" => "POST",
+            "tables_add_field" => {
+                path.push_str("/fields");
+                "POST"
+            }
+            "tables_rename_field" => {
+                path.push_str("/fields/");
+                path.push_str(params.remove("field").unwrap().as_str().unwrap());
+                "PATCH"
+            }
+            rename => {
+                assert_eq!(rename, "tables_rename");
+                "PATCH"
+            }
+        };
+        let send = || {
+            self.f.rest_with_headers(
+                &self.user,
+                method,
+                &path,
+                &headers,
+                Some(&input.to_string()),
+            )
+        };
+        let reply = send();
+        assert_eq!(reply.status, 200, "{}", reply.text);
+        let retry = send();
+        assert!(retry.idempotency_replayed(), "{}", retry.text);
+        assert_eq!(retry.body, reply.body);
+        let tag = format!("\"{}\"", reply.body["revision"]);
+        assert_eq!(reply.headers["etag"], tag);
+        assert_eq!(retry.headers["etag"], tag);
+        reply.body
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn disabled_tables_is_unreachable() {
+    let f = setup().await;
+    let member = Member::new(&f, f.account);
+    let visible = || {
+        let tools = f.mcp_list(&member.agent);
+        tools.body["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "tables_list")
+    };
+    assert!(!visible());
+    assert_eq!(f.rest(&member.user, "GET", ROOT, None).status, 404);
+    assert_eq!(
+        f.mcp_call(&member.agent, "tables_list", &json!({})).body["error"]["code"],
+        -32602
+    );
+    enable(&f).await;
+    assert_eq!(f.rest(&member.user, "GET", ROOT, None).status, 200);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn inventory_create_list_get_rename_parity() {
+    for tool in [false, true] {
+        let f = setup().await;
+        enable(&f).await;
+        let owner = Member::new(&f, f.account);
+        let table = owner.write("tables_create", json!({"title":"Inventory"}), tool);
+        let id = table["id"].as_str().unwrap();
+        assert_eq!(table["role"], "owner");
+        assert_eq!(table["title"], "Inventory");
+        assert_eq!(owner.get(id), table);
+        let renamed = owner.write(
+            "tables_rename",
+            json!({"id":id,"revision":table["revision"],"title":"Tools"}),
+            tool,
+        );
+        assert_eq!(renamed["title"], "Tools");
+        assert_eq!(renamed["revision"], table["revision"].as_i64().unwrap() + 1);
+        let stale = json!({"title":"Lost update"});
+        let rest = f.rest_with_headers(
+            &owner.user,
+            "PATCH",
+            &format!("{ROOT}/{id}"),
+            &[
+                ("Content-Type", "application/json".into()),
+                ("If-Match", format!("\"{}\"", table["revision"])),
+            ],
+            Some(&stale.to_string()),
+        );
+        let agent = f.mcp_call(
+            &owner.agent,
+            "tables_rename",
+            &json!({"id":id,"revision":table["revision"],"title":"Lost update"}),
+        );
+        assert_eq!(rest.status, 412);
+        assert_eq!(rest.problem(), "urn:stube:problem:precondition-failed");
+        assert_eq!(agent.tool_problem()["status"], 412);
+        assert_eq!(agent.tool_problem()["type"], rest.problem());
+        assert_eq!(owner.get(id), renamed);
+        assert_eq!(
+            owner.read(ROOT, "tables_list", &json!({}))["items"],
+            json!([renamed])
+        );
+        f.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hidden_and_missing_table_problem_parity() {
+    let f = setup().await;
+    enable(&f).await;
+    let owner = Member::new(&f, f.account);
+    let table = owner.write("tables_create", json!({"title":"Private"}), true);
+    let other = f.new_member().await;
+    f.approve_account(other).await;
+    let member = Member::new(&f, other);
+    assert_eq!(
+        member.read(ROOT, "tables_list", &json!({}))["items"],
+        json!([])
+    );
+    let denied = |id: &str| {
+        let rest = f.rest(&member.user, "GET", &format!("{ROOT}/{id}"), None);
+        let agent = f.mcp_call(&member.agent, "tables_get", &json!({"id":id}));
+        assert_eq!(rest.status, 404);
+        assert_eq!(rest.problem(), "urn:stube:problem:not-found");
+        assert_eq!(agent.tool_problem()["status"], 404);
+        assert_eq!(agent.tool_problem()["type"], rest.problem());
+        (rest.body, agent.tool_problem().clone())
+    };
+    assert_eq!(
+        denied(table["id"].as_str().unwrap()),
+        denied(&Uuid::now_v7().to_string())
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn field_add_rename_parity_denial_and_retry() {
+    for tool in [false, true] {
+        let f = setup().await;
+        enable(&f).await;
+        let owner = Member::new(&f, f.account);
+        let table = owner.write("tables_create", json!({"title":"Inventory"}), false);
+        let id = table["id"].as_str().unwrap();
+        let mut added = table.clone();
+        let mut fields = Vec::new();
+        for (name, kind) in [
+            ("Name", "text"),
+            ("Price", "decimal"),
+            ("Purchased", "date"),
+            ("Insured", "boolean"),
+        ] {
+            let revision = added["revision"].as_i64().unwrap();
+            added = owner.write(
+                "tables_add_field",
+                json!({"id":id,"revision":revision,"name":name,"kind":kind}),
+                tool,
+            );
+            assert_eq!(added["revision"], revision + 1);
+            let field = &added["fields"][fields.len()];
+            let field_id = Uuid::parse_str(field["id"].as_str().unwrap()).unwrap();
+            assert!(!fields.iter().any(|f: &Value| f["id"] == field["id"]));
+            fields.push(json!({"id":field_id,"name":name,"kind":kind}));
+            assert_eq!(added["fields"], json!(fields));
+        }
+        assert_eq!(owner.get(id), added);
+        let price_id = fields[1]["id"].clone();
+        let renamed = owner.write(
+            "tables_rename_field",
+            json!({"id":id,"revision":added["revision"],"field":price_id,"name":"Cost"}),
+            tool,
+        );
+        fields[1]["name"] = json!("Cost");
+        assert_eq!(renamed["fields"], json!(fields));
+        assert_eq!(renamed["revision"], added["revision"].as_i64().unwrap() + 1);
+        let outsider = f.new_member().await;
+        f.approve_account(outsider).await;
+        let other = Member::new(&f, outsider);
+        let denied = f.rest_with_headers(
+            &other.user,
+            "POST",
+            &format!("{ROOT}/{id}/fields"),
+            &[
+                ("Content-Type", "application/json".into()),
+                ("If-Match", format!("\"{}\"", renamed["revision"])),
+            ],
+            Some(r#"{"name":"Secret","kind":"text"}"#),
+        );
+        assert_eq!(denied.status, 404);
+        assert_eq!(denied.problem(), "urn:stube:problem:not-found");
+        let denied_tool = f.mcp_call(
+            &other.agent,
+            "tables_rename_field",
+            &json!({"id":id,"field":price_id,"revision":renamed["revision"],"name":"Secret"}),
+        );
+        assert_eq!(denied_tool.tool_problem()["status"], 404);
+        assert_eq!(denied_tool.tool_problem()["type"], denied.problem());
+        assert_eq!(owner.get(id), renamed);
+        f.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn missing_scope_hides_tool_and_forbids_route() {
+    let f = setup().await;
+    enable(&f).await;
+    let owner = Member::new(&f, f.account);
+    let table = owner.write("tables_create", json!({"title":"Inventory"}), false);
+    let id = table["id"].as_str().unwrap();
+    let user = f.token("user", "core:read tables:read", "/api", f.home);
+    let agent = f.token("agent", "core:read tables:read", "/mcp", f.home);
+    let denied = f.rest_with_headers(
+        &user,
+        "PATCH",
+        &format!("{ROOT}/{id}"),
+        &[
+            ("Content-Type", "application/json".into()),
+            ("If-Match", format!("\"{}\"", table["revision"])),
+        ],
+        Some(r#"{"title":"Changed"}"#),
+    );
+    assert_eq!(denied.status, 403);
+    assert_eq!(denied.problem(), "urn:stube:problem:forbidden");
+    let list = f.mcp_list(&agent);
+    let tools = list.body["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|t| t["name"] == "tables_get"));
+    assert!(!tools.iter().any(|t| t["name"] == "tables_rename"));
+    let call = f.mcp_call(
+        &agent,
+        "tables_rename",
+        &json!({"id":id,"revision":table["revision"],"title":"Changed"}),
+    );
+    assert_eq!(call.status, 403, "{}", call.text);
+    assert_eq!(call.problem(), denied.problem());
+    let challenge = &call.headers["www-authenticate"];
+    assert!(challenge.contains(r#"error="insufficient_scope""#));
+    assert!(challenge.contains(r#"scope="tables:write""#));
+    assert_eq!(owner.get(id), table);
+    f.stop().await;
+}
