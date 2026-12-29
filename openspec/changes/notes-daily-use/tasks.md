@@ -15,9 +15,9 @@ A member reads a recipe or a list as it is meant to look, on the web and in Hub.
 
 Requires: notes-daily-use group 1
 
-- [ ] 2.1 Offer **Edit note** on the note's page to people who may edit; prove with `web/test/note-page.test.ts` `edit_starts_from_the_note_and_shows_the_saved_text` and `a_viewer_gets_no_edit`.
-- [ ] 2.2 Edit a note whose folder is hidden; prove with `a_note_shared_alone_is_saved_in_place` and `a_conflict_without_a_folder_keeps_the_draft`.
-- [ ] 2.3 Offer **Share** with the shared panel; prove with `share_opens_the_sharing_panel_for_the_note` and `without_the_right_to_share_there_is_no_button`.
+- [x] 2.1 Offer **Edit note** on the note's page to people who may edit; prove with `web/test/note-page.test.ts` `edit_starts_from_the_note_and_shows_the_saved_text` and `a_viewer_gets_no_edit`.
+- [x] 2.2 Edit a note whose folder is hidden; prove with `a_note_shared_alone_is_saved_in_place` and `a_conflict_without_a_folder_keeps_the_draft`.
+- [x] 2.3 Offer **Share** with the shared panel; prove with `share_opens_the_sharing_panel_for_the_note` and `without_the_right_to_share_there_is_no_button`.
 
 ## 3. All notes in one place (scope `files`)
 

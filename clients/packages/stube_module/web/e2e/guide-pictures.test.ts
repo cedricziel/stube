@@ -270,6 +270,16 @@ describe("the screens the guides show", () => {
     await save(page, "files/read-note.png");
   });
 
+  it("files-previews.md: editing a note from its page on a phone", async () => {
+    const page = await open([PAPERS.name], PHONE);
+    await option(page, MOVING.name).click();
+    await page.keyboard.press("Space");
+    await page.getByRole("article").getByRole("heading", { name: "Moving house" }).waitFor();
+    await page.getByRole("button", { name: "Share", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Edit note" }).waitFor();
+    await save(page, "files/note-phone.png");
+  });
+
   it("files-search.md: a hit inside a PDF", async () => {
     const page = await open([], { height: 360 });
     await toolbar(page, "Search files");

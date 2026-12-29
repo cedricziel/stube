@@ -42,11 +42,17 @@ Another person may have written the note, so Files keeps it to text:
 - HTML in a note shows as typed, and nothing in it runs.
 - A block of properties at the top shows as plain text.
 
+![The note on a phone: Source, Edit note, Share and Download sit in one row under its name](images/files/note-phone.png)
+
+If you may edit the note, **Edit note** opens it to write in. **Save note** saves it in place, and the page then shows the new text. If you close the editor with unsaved text, **Resume note** brings it back until you leave the note. If you may share the note, **Share** lets you choose who can view or edit it.
+
+You can also edit a note that someone shared with you without its folder. If someone else saved it meanwhile, **Save note** overwrites nothing and your text stays. **Save a copy in Notes** then puts it in the folder **Notes** in your Home, which Files creates if it is missing.
+
 A note that is nested very deeply or has very many parts shows as its source. People who open a share link always see the source.
 
 <!-- contributors -->
 
-The picture uses synthetic data. To render it again, run this from the repository root:
+The pictures use synthetic data. To render them again, run this from the repository root:
 
 ```sh
 make web
