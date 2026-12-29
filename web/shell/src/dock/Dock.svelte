@@ -41,7 +41,7 @@
   } = $props();
 
   const id = $props.id();
-  const shortcut = $derived(apple ? "⌘K" : "Ctrl K");
+  const shortcut = $derived(apple ? "⌘K" : `${t.keys.ctrl} K`);
   const items = $derived(dockItems(modules, pinned, windows));
   const active = $derived(windows.focusedEntry()?.module.id);
   const menuId = (item: DockItem) => `${id}-${item.module.id}-windows`;

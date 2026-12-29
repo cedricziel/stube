@@ -73,12 +73,14 @@
     vertical-align: baseline;
   }
 
-  td:first-child {
-    white-space: nowrap;
+  td:last-child {
+    overflow-wrap: anywhere;
+    hyphens: auto;
   }
 
   kbd {
     display: inline-block;
+    white-space: nowrap;
     padding: 0 var(--space-1);
     border: 1px solid var(--edge);
     border-radius: var(--radius-xs);

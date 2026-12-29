@@ -180,6 +180,8 @@ export const en = {
     overview: "Show keyboard shortcuts",
     escape: "Close the menu or dialog",
   },
+  /** Keys as they are named on the keyboard. */
+  keys: { ctrl: "Ctrl", shift: "Shift", space: "Space" },
   backup: {
     full: "The backup destination is full.",
     fullAdvice: "Free space there or choose another destination.",

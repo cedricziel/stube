@@ -123,7 +123,8 @@
 {#if words && !mounted && failure === null}
   <p role="status">{words.loading}</p>
 {/if}
-<div class="host" bind:this={host} hidden={failure !== null}></div>
+<!-- An app in another language than English says so on its own elements. -->
+<div class="host" lang="en" bind:this={host} hidden={failure !== null}></div>
 {#if failure !== null}
   <div class="failed">
     <EmptyState
