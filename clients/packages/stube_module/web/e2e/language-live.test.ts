@@ -51,5 +51,6 @@ it.skipIf(!file)("the web follows the language chosen in Settings", async () => 
   expect(await session()).toBe("de-x-formal");
   const weekday = new Intl.DateTimeFormat("de", { weekday: "short" }).format();
   await page.locator("time").filter({ hasText: weekday }).first().waitFor();
+  await page.getByText("In dieser Sprache sehen Sie Stube im Web.").waitFor();
   if (shots) await page.screenshot({ path: join(shots, "after.png"), animations: "disabled" });
 });
