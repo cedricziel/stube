@@ -5,7 +5,6 @@ One group per PR in order. Start with the named failing tests. Coordinate SDK, R
 ## 1. Declare the shopping action
 
 Requires: tasks-shopping group 2 ("Add and read groceries in the shared service")
-Requires: structured-records group 7 ("SDK integration")
 
 - [ ] 1.1 Fail `reject_unregistered_action` and `action_contract_round_trips_wit` before adding the capability, validated descriptor and host-bound invocation contract needed for safe Tasks dispatch. Update module and extension skills, fakes and semver checks.
 
@@ -16,6 +15,7 @@ Requires: structured-records group 7 ("SDK integration")
 ## 3. Bind a pantry comparison
 
 Requires: household-tables group 3 ("Share inventory")
+Requires: structured-records group 4 ("Record mutations")
 
 - [ ] 3.1 Fail `comparison_requires_tables_opt_in_and_current_grant` and `renamed_decimal_stays_bound` before exposing bounded host bindings through Records and WIT. Update SDK guidance and Tables registration.
 
