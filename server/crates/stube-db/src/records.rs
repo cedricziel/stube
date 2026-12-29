@@ -1,6 +1,8 @@
 //! Household transactions for the Records service, bound at registration.
 use crate::{Db, DbError, ModuleTxSource};
-use stube_sdk::records::{Collection, Records, Role};
+use std::sync::Arc;
+use stube_sdk::authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::records::{Collection, Grant, Records, Role};
 use stube_sdk::{
     AccountId, BoxFuture, CoreProblem, HouseholdTx, IdempotencyCompletion, Principal, Problem,
     StoredResponse, TxScope, TxSource,
@@ -8,10 +10,18 @@ use stube_sdk::{
 use uuid::Uuid;
 
 /// One module's Records provider. Never accepts a namespace from the caller.
-#[derive(Debug)]
 pub struct RecordStore {
     module: &'static str,
     source: ModuleTxSource,
+    authz: Arc<dyn Authz>,
+}
+
+impl std::fmt::Debug for RecordStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecordStore")
+            .field("module", &self.module)
+            .finish_non_exhaustive()
+    }
 }
 
 impl RecordStore {
@@ -19,9 +29,10 @@ impl RecordStore {
     ///
     /// # Errors
     /// Returns an error for an invalid module ID.
-    pub fn new(db: Db, module: &'static str) -> Result<Self, DbError> {
+    pub fn new(db: Db, module: &'static str, authz: Arc<dyn Authz>) -> Result<Self, DbError> {
         Ok(Self {
             module,
+            authz,
             source: ModuleTxSource::new(db, module)?,
         })
     }
@@ -35,37 +46,200 @@ impl RecordStore {
         Ok((self.source.begin(&scope).await?, account))
     }
 
+    fn object(&self, id: Uuid) -> ObjectRef {
+        ObjectRef::new(format!("{}/collection", self.module), id)
+    }
+
     async fn visible(
         &self,
-        actor: &Principal,
+        tx: &mut HouseholdTx,
+        actor: AccountId,
         id: Option<Uuid>,
     ) -> Result<Vec<Collection>, Problem> {
-        let (mut tx, account) = self.begin(actor).await?;
-        let rows: Vec<(Uuid, String, i64)> = sqlx::query_as(
-            "SELECT id, title, revision FROM core.record_collections
-             WHERE module = $1 AND owner_id = $2 AND ($3::uuid IS NULL OR id = $3)
-             ORDER BY id",
+        // Private collections predating grants have an immutable owner_id but no
+        // tuple. Membership is required even for the creator.
+        let rows: Vec<(Uuid, String, i64, bool, bool)> = sqlx::query_as(
+            "SELECT c.id, c.title, c.revision, c.owner_id = $2, COALESCE(t.relation = 'editor', false)
+             FROM core.record_collections c
+             LEFT JOIN core.authz_tuples t ON t.household_id = c.household_id
+               AND t.object_type = $1 || '/collection' AND t.object_id = c.id
+               AND t.subject_type = 'core/account' AND t.subject_id = $2
+               AND t.subject_relation IS NULL AND (t.expires_at IS NULL OR t.expires_at > now())
+               AND t.relation IN ('reader','editor')
+             JOIN core.memberships m ON m.household_id = c.household_id AND m.account_id = $2
+             WHERE c.module = $1 AND ($3::uuid IS NULL OR c.id = $3)
+               AND (c.owner_id = $2 OR t.subject_id IS NOT NULL)
+             ORDER BY c.id",
         )
         .bind(self.module)
-        .bind(account)
+        .bind(actor)
         .bind(id)
         .fetch_all(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
-        tx.commit().await?;
         Ok(rows
             .into_iter()
-            .map(|(id, title, revision)| Collection {
+            .map(|(id, title, revision, owner, editor)| Collection {
                 id,
                 title,
                 revision,
-                role: Role::Owner,
+                role: if owner {
+                    Role::Owner
+                } else if editor {
+                    Role::Editor
+                } else {
+                    Role::Reader
+                },
             })
             .collect())
     }
+
+    async fn authorized(
+        &self,
+        tx: &mut HouseholdTx,
+        actor: AccountId,
+        id: Uuid,
+        write: bool,
+    ) -> Result<Collection, Problem> {
+        if write {
+            sqlx::query(
+                "SELECT id FROM core.record_collections WHERE module = $1 AND id = $2 FOR UPDATE",
+            )
+            .bind(self.module)
+            .bind(id)
+            .execute(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+        }
+        self.visible(tx, actor, Some(id))
+            .await?
+            .pop()
+            .ok_or_else(|| Problem::core(CoreProblem::NotFound))
+    }
+
+    async fn member(tx: &mut HouseholdTx, account: AccountId) -> Result<bool, Problem> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM core.memberships WHERE account_id = $1 FOR KEY SHARE)",
+        )
+        .bind(account)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))
+    }
+
+    async fn finish(
+        mut tx: HouseholdTx,
+        completion: Option<&IdempotencyCompletion>,
+        created: Collection,
+    ) -> Result<Collection, Problem> {
+        if let Some(ticket) = completion {
+            let response = StoredResponse {
+                status: 200,
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: serde_json::to_vec(&created)
+                    .map_err(|e| Problem::internal(&e))?
+                    .into(),
+            };
+            ticket.complete(tx.conn(), &response).await?;
+        }
+        tx.commit().await?;
+        Ok(created)
+    }
+}
+
+fn tuple(object: ObjectRef, role: &str, account: AccountId) -> TupleKey {
+    TupleKey::new(
+        object,
+        role,
+        SubjectRef::new("core/account", account.uuid()),
+    )
+}
+
+fn owner(collection: &Collection) -> Result<(), Problem> {
+    if collection.role != Role::Owner {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    Ok(())
 }
 
 impl Records for RecordStore {
+    fn grants<'a>(
+        &'a self,
+        actor: &'a Principal,
+        id: Uuid,
+    ) -> BoxFuture<'a, Result<Vec<Grant>, Problem>> {
+        Box::pin(async move {
+            let (mut tx, account) = self.begin(actor).await?;
+            owner(&self.authorized(&mut tx, account, id, false).await?)?;
+            let rows: Vec<(AccountId, bool)> = sqlx::query_as(
+                "SELECT t.subject_id, t.relation = 'editor' FROM core.authz_tuples t
+                 JOIN core.memberships m ON m.household_id = t.household_id AND m.account_id = t.subject_id
+                 WHERE t.object_type = $1 AND t.object_id = $2 AND t.subject_type = 'core/account'
+                   AND t.subject_relation IS NULL AND t.relation IN ('reader','editor')
+                   AND (t.expires_at IS NULL OR t.expires_at > now()) ORDER BY t.subject_id",
+            )
+            .bind(self.object(id).type_name)
+            .bind(id)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+            tx.commit().await?;
+            Ok(rows
+                .into_iter()
+                .map(|(account_id, editor)| Grant {
+                    account_id,
+                    role: if editor { Role::Editor } else { Role::Reader },
+                })
+                .collect())
+        })
+    }
+
+    fn grant<'a>(
+        &'a self,
+        actor: &'a Principal,
+        completion: Option<&'a IdempotencyCompletion>,
+        id: Uuid,
+        revision: i64,
+        account: AccountId,
+        role: Option<Role>,
+    ) -> BoxFuture<'a, Result<Collection, Problem>> {
+        Box::pin(async move {
+            let (mut tx, caller) = self.begin(actor).await?;
+            let mut table = self.authorized(&mut tx, caller, id, true).await?;
+            owner(&table)?;
+            if table.revision != revision {
+                return Err(Problem::core(CoreProblem::PreconditionFailed));
+            }
+            if caller == account
+                || role == Some(Role::Owner)
+                || !Self::member(&mut tx, account).await?
+            {
+                return Err(Problem::core(CoreProblem::Validation));
+            }
+            let mut add = Vec::new();
+            let mut remove = Vec::new();
+            for (name, value) in [("reader", Role::Reader), ("editor", Role::Editor)] {
+                let key = tuple(self.object(id), name, account);
+                if role == Some(value) {
+                    add.push(TupleWrite::permanent(key));
+                } else {
+                    remove.push(key);
+                }
+            }
+            self.authz.write(&mut tx, actor, &add, &remove).await?;
+            table.revision = sqlx::query_scalar(
+                "UPDATE core.record_collections SET revision = revision + 1
+                 WHERE module = $1 AND id = $2 RETURNING revision",
+            )
+            .bind(self.module)
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+            Self::finish(tx, completion, table).await
+        })
+    }
+
     fn create<'a>(
         &'a self,
         actor: &'a Principal,
@@ -74,6 +248,9 @@ impl Records for RecordStore {
     ) -> BoxFuture<'a, Result<Collection, Problem>> {
         Box::pin(async move {
             let (mut tx, owner) = self.begin(actor).await?;
+            if !Self::member(&mut tx, owner).await? {
+                return Err(Problem::core(CoreProblem::Forbidden));
+            }
             let title = title.trim();
             if title.is_empty() || title.len() > 256 || title.contains('\0') {
                 return Err(Problem::core(CoreProblem::Validation));
@@ -96,18 +273,11 @@ impl Records for RecordStore {
             .execute(tx.conn())
             .await
             .map_err(|e| Problem::internal(&e))?;
-            if let Some(ticket) = completion {
-                let response = StoredResponse {
-                    status: 200,
-                    headers: vec![("content-type".into(), "application/json".into())],
-                    body: serde_json::to_vec(&created)
-                        .map_err(|e| Problem::internal(&e))?
-                        .into(),
-                };
-                ticket.complete(tx.conn(), &response).await?;
-            }
-            tx.commit().await?;
-            Ok(created)
+            let key = tuple(self.object(created.id), "owner", owner);
+            self.authz
+                .write(&mut tx, actor, &[TupleWrite::permanent(key)], &[])
+                .await?;
+            Self::finish(tx, completion, created).await
         })
     }
 
@@ -117,14 +287,19 @@ impl Records for RecordStore {
         id: Uuid,
     ) -> BoxFuture<'a, Result<Collection, Problem>> {
         Box::pin(async move {
-            self.visible(actor, Some(id))
-                .await?
-                .pop()
-                .ok_or_else(|| Problem::core(CoreProblem::NotFound))
+            let (mut tx, account) = self.begin(actor).await?;
+            let table = self.authorized(&mut tx, account, id, false).await?;
+            tx.commit().await?;
+            Ok(table)
         })
     }
 
     fn list<'a>(&'a self, actor: &'a Principal) -> BoxFuture<'a, Result<Vec<Collection>, Problem>> {
-        Box::pin(self.visible(actor, None))
+        Box::pin(async move {
+            let (mut tx, account) = self.begin(actor).await?;
+            let tables = self.visible(&mut tx, account, None).await?;
+            tx.commit().await?;
+            Ok(tables)
+        })
     }
 }

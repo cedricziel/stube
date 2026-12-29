@@ -322,6 +322,14 @@ pub fn collect(
         if manifest.id != crate::CORE_ID {
             warnings.extend(undeclared_capabilities(manifest, &contributions));
         }
+        #[cfg(feature = "core-mint")]
+        if manifest
+            .capabilities
+            .iter()
+            .any(|c| c.name() == Capability::Records.name())
+        {
+            contributions.add(crate::records::collection_type());
+        }
         modules.push(contributions);
     }
     let all = AllContributions { modules };
