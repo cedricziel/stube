@@ -3,17 +3,21 @@
 //! server's audit entries after a year. A transaction deletes at most [`BATCH`] rows of
 //! both together, so none holds back the event sequencer's horizon for long.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use stube_db::{Db, InstanceTx};
-use stube_sdk::BoxFuture;
-use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome};
+use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob};
+use stube_sdk::{BoxFuture, Contributions, ModuleError};
 
 /// The job kind.
 pub const KIND: &str = "core.prune";
 
 /// Rows deleted per transaction, of both tables together.
 pub const BATCH: i64 = 1000;
+
+/// Batches of one run. A server that never cleaned up has a long backlog; the next hour
+/// continues it, so one run does not keep a place in the queue for long.
+pub const MAX_BATCHES: u32 = 100;
 
 /// Deletes up to [`BATCH`] expired finished jobs in `tx`; returns how many.
 ///
@@ -27,7 +31,7 @@ pub async fn prune_batch(tx: &mut InstanceTx) -> Result<u64, sqlx::Error> {
            WHERE state IN ('succeeded', 'cancelled', 'dead') \
              AND finished_at < now() - interval '7 days' \
              AND (state <> 'dead' OR finished_at < now() - interval '30 days') \
-           LIMIT $1)",
+           ORDER BY finished_at LIMIT $1)",
     )
     .bind(BATCH)
     .execute(tx.conn())
@@ -36,7 +40,7 @@ pub async fn prune_batch(tx: &mut InstanceTx) -> Result<u64, sqlx::Error> {
 }
 
 /// Prunes batch after batch, each in its own transaction, until a batch comes back
-/// short or `cancelled` resolves; returns the number of batches committed, or `None`
+/// short, [`MAX_BATCHES`] are done or `cancelled` resolves; returns the number of batches committed, or `None`
 /// when it was cancelled first.
 ///
 /// # Errors
@@ -64,24 +68,41 @@ pub async fn prune(
             deleted = batch => deleted?,
         };
         batches += 1;
-        if deleted < BATCH.unsigned_abs() {
+        if deleted < BATCH.unsigned_abs() || batches == MAX_BATCHES {
             return Ok(Some(batches));
         }
     }
 }
 
-/// The `core.prune` job kind, run by the core.
-#[must_use]
-pub fn kind(db: Db) -> JobKind {
-    JobKind::new(KIND, Arc::new(Prune(db)))
+/// Adds the job, run after everything else that waits, and its hourly schedule. It prunes
+/// the database `db` holds once the core started.
+///
+/// # Errors
+///
+/// Never; the signature matches a `CoreModule` part.
+pub fn contribute(
+    db: &Arc<OnceLock<Db>>,
+) -> impl Fn(&mut Contributions) -> Result<(), ModuleError> + Send + Sync + 'static {
+    let db = Arc::clone(db);
+    move |contributions| {
+        contributions.add(JobKind::new(KIND, Arc::new(Prune(Arc::clone(&db)))).priority(-1));
+        contributions.add(RecurringJob::new(KIND, KIND, "37 * * * *"));
+        Ok(())
+    }
 }
 
-struct Prune(Db);
+struct Prune(Arc<OnceLock<Db>>);
 
 impl JobHandler for Prune {
     fn run(&self, ctx: JobCtx, _payload: String) -> BoxFuture<'static, JobOutcome> {
-        let db = self.0.clone();
+        let db = self.0.get().cloned();
         Box::pin(async move {
+            let Some(db) = db else {
+                return JobOutcome::Retry {
+                    after: None,
+                    code: ErrorCode::new("not-ready").unwrap_or(ErrorCode::PANICKED),
+                };
+            };
             match prune(&db, ctx.cancelled()).await {
                 Ok(Some(_)) => JobOutcome::Done,
                 Ok(None) => JobOutcome::Retry {

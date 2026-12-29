@@ -37,6 +37,11 @@ impl InstanceApiHandle {
         let _ = self.db.set(db);
     }
 
+    /// The database, for the core's jobs that need it once it is there.
+    pub(crate) fn db_cell(&self) -> &Arc<OnceLock<stube_db::Db>> {
+        &self.db
+    }
+
     /// Names the file `stube upgrade` leaves about the last update.
     pub fn set_update_record(&self, file: std::path::PathBuf) {
         let _ = self.update_record.set(file);
