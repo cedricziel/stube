@@ -8,6 +8,7 @@
     ProblemView,
     Spinner,
   } from "@stube/ui";
+  import { untrack } from "svelte";
   import {
     type FileNode,
     fileContent,
@@ -88,16 +89,22 @@
   let mediaRetry = $state(0);
   /** A note's text as typed instead of formatted. */
   let source = $state(false);
+  /** Raised to read a note again that was saved from its page. */
+  let reads = $state(0);
 
   // Each file loads afresh; leaving it cancels its requests and frees its object URL.
   $effect(() => {
     const leave = new AbortController();
     const signal = AbortSignal.any([ctx.signal, leave.signal]);
     let url: string | null = null;
-    shown = { kind: "loading" };
-    mediaFailed = null;
-    mediaRetry = 0;
-    source = false;
+    // The editor on the page keeps its draft while the note behind it is read again.
+    const again = reads > 0 && untrack(() => shown.kind === "file" && shown.node.id === id);
+    if (!again) {
+      shown = { kind: "loading" };
+      mediaFailed = null;
+      mediaRetry = 0;
+      source = false;
+    }
     void (async () => {
       const node = await getNode(ctx.api, id, signal);
       if (node.kind === "folder") {
@@ -173,7 +180,8 @@
         if (next && !signal.aborted) shown = next;
       },
       (error: unknown) => {
-        if (!signal.aborted)
+        if (again) console.error(error);
+        else if (!signal.aborted)
           shown = { kind: "failed", problem: toProblem(error) };
       },
     );
@@ -291,7 +299,7 @@
   {:else}
     {@const { node, preview, body, offer, note } = shown}
     {@const url = preview === "text" ? null : body}
-    <header class="bar">
+    <header class="bar" class:many={!signed && preview === "text" && isNote(node)}>
       {@render backButton()}
       <Icon name={iconOf(node)} />
       <span class="name">{node.name}</span>
@@ -305,6 +313,15 @@
         >
           {source ? "Formatted" : "Source"}
         </Button>
+      {/if}
+      {#if !signed && preview === "text" && isNote(node)}
+        {#key node.id}
+          {#await import("./NoteTools.svelte") then { default: NoteTools }}
+            <NoteTools {ctx} {node} {formats} onsaved={() => { reads += 1; }} />
+          {:catch}
+            <!-- Reading works without them. -->
+          {/await}
+        {/key}
       {/if}
       {#if !withheld(node) && !offer}
         <Button
@@ -417,6 +434,7 @@
     block-size: 100%;
     background: var(--surface);
     color: var(--ink);
+    container: viewer / inline-size;
   }
   .bar {
     display: flex;
@@ -435,6 +453,19 @@
   }
   .size {
     color: var(--ink-muted);
+  }
+  @container viewer (inline-size < 560px) {
+    /* The name keeps its line, and the buttons get one of their own. */
+    .many {
+      flex-wrap: wrap;
+      column-gap: var(--space-1);
+    }
+    .many > :global(.button) {
+      padding-inline: var(--space-2);
+    }
+    .many .name {
+      flex-basis: 50%;
+    }
   }
   .body {
     flex: 1;

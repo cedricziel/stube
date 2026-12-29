@@ -49,6 +49,7 @@ export type {
   Share,
   ShareLink,
 } from "./sharing.ts";
+export { itemMenu, type ItemMenuOptions, type Point } from "./item-menu.ts";
 export { presentProblem, type ProblemPresentation } from "./problem.ts";
 export { tooOldToRepeat, unanswered } from "./retry.ts";
 export type {

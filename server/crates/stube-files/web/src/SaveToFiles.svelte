@@ -1,9 +1,5 @@
 <script lang="ts">
-  import {
-    type ModuleContext,
-    ProblemError,
-    fillRoute,
-  } from "@stube/sdk";
+  import { type ModuleContext, type ProblemError, fillRoute } from "@stube/sdk";
   import {
     Button,
     EmptyState,
@@ -16,7 +12,6 @@
     DEFAULT_SETTINGS,
     type FileNode,
     type Space,
-    allowed,
     getNode,
     getSettings,
     listSpaces,
@@ -24,7 +19,7 @@
   } from "./api.ts";
   import FolderPicker from "./FolderPicker.svelte";
   import { Formats } from "./format.ts";
-  import { canReceive } from "./moves.ts";
+  import { cannotAdd, refusedToAdd } from "./moves.ts";
   import {
     type SaveRow,
     type SharedItem,
@@ -145,21 +140,8 @@
   const reason = $derived.by((): string | undefined => {
     if (!destination) return "Choose a folder to save to.";
     if (listingFailed) return `${labelOf(destination)} could not be opened.`;
-    if (!canReceive(destination))
-      return `${labelOf(destination)} is on an external disk, which is read-only here.`;
-    if (canAdd === false)
-      return `You don't have permission to add files to ${labelOf(destination)}.`;
-    return undefined;
+    return cannotAdd(destination, labelOf(destination), canAdd);
   });
-
-  /** What went wrong with the folder when it was checked, in words. */
-  function refusedBecause(error: unknown, label: string): string {
-    if (error instanceof ProblemError && error.status === 404)
-      return `${label} no longer exists.`;
-    if (error instanceof ProblemError && error.status === 403)
-      return `You no longer have access to ${label}.`;
-    return `${label} could not be checked. Try again.`;
-  }
 
   async function save(): Promise<void> {
     if (!destination || reason !== undefined || busy || phase !== "choose")
@@ -168,23 +150,8 @@
     const label = labelOf(target);
     busy = true;
     notice = undefined;
-    let refused: string | undefined;
-    try {
-      // The picker's answers may be old; the server still decides each create.
-      const [fresh, may] = await Promise.all([
-        getNode(ctx.api, target.id, ctx.signal),
-        allowed(ctx.api, "edit", target.id, ctx.signal),
-      ]);
-      if (!canReceive(fresh))
-        refused = `${label} is on an external disk, which is read-only here.`;
-      else if (!may)
-        refused = `You no longer have permission to add files to ${label}.`;
-    } catch (error) {
-      if (ctx.signal.aborted) return;
-      refused = refusedBecause(error, label);
-    } finally {
-      busy = false;
-    }
+    const refused = await refusedToAdd(ctx.api, target, label, ctx.signal);
+    busy = false;
     if (closed || ctx.signal.aborted) return;
     if (refused !== undefined) {
       notice = refused;

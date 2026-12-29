@@ -33,6 +33,7 @@ use uuid::Uuid;
 const LETTER: &[u8] = include_bytes!("../testdata/pdf/scan-letter.pdf");
 const SIDEWAYS: &[u8] = include_bytes!("../testdata/pdf/scan-sideways.pdf");
 const ENGLISH: &[u8] = include_bytes!("../testdata/pdf/scan-english.pdf");
+const PHOTOS: &[u8] = include_bytes!("../testdata/pdf/letter-photos.pdf");
 const TILTED_25: &[u8] = include_bytes!("../testdata/pdf/scan-tilted-25.pdf");
 const TILTED_40: &[u8] = include_bytes!("../testdata/pdf/scan-tilted-40.pdf");
 
@@ -1100,5 +1101,21 @@ async fn real_a_noise_page_is_stopped_or_empty() {
             assert!(text.len() < 2_000, "{text}");
         }
         other => panic!("{other:?}"),
+    }
+}
+
+/// Files makes this PDF from photographs of the letter (`web/src/letter-pdf.ts`).
+#[tokio::test]
+#[ignore = "needs Linux with Landlock, poppler, tesseract and the sandbox launcher"]
+async fn real_photographed_pages_give_their_words() {
+    let printed = printed_words(&words(LETTER).await);
+    for (number, page) in [(1, "straight"), (2, "shaded"), (3, "skewed")] {
+        let (read, _dir) = read_page(&real(), PHOTOS, number).await;
+        let Page::Text(text) = read else {
+            panic!("the {page} page was not read: {read:?}");
+        };
+        let read = printed_words(&String::from_utf8(text).unwrap());
+        let lost: Vec<_> = printed.difference(&read).collect();
+        assert!(lost.is_empty(), "{page}: {lost:?} missing");
     }
 }

@@ -25,10 +25,17 @@
     /** The button's words where "Download" alone would not say of what. */
     label?: string | undefined;
   } = $props();
+
+  let button: { start: () => Promise<void> } | undefined = $state();
+  /** The button is there: a menu may offer the same. */
+  export const ready = (): boolean => button !== undefined;
+  export function start(): void {
+    void button?.start();
+  }
 </script>
 
 <Lazy load={() => import("./DownloadButton.svelte")}>
   {#snippet children({ default: DownloadButton })}
-    <DownloadButton {api} {signal} {target} {locale} {compact} {label} />
+    <DownloadButton bind:this={button} {api} {signal} {target} {locale} {compact} {label} />
   {/snippet}
 </Lazy>

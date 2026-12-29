@@ -1,16 +1,8 @@
 # Design
 
-## D1. Notes is a view in Files, with its own entry
+## D1. Notes has its own app
 
-Notes is a place in Files at `/files/notes`, listed in its sidebar, with its own tile on Hub's Home. It is not a module.
-
-- A note's bytes belong to Files. A module that owns no data has nothing of its own to authorize, export or purge.
-- Modules never call each other and read other modules' content only. A notes module could show notes but could not save them without a second way to write files.
-- Sharing, versions, trash, quota, WebDAV and desktop sync work for notes because they are files.
-
-The appendix of `core-foundation` sketches a Notes module with its own table. That sketch only tested the module contract. This decision replaces it, because it would store notes twice or take them out of Files.
-
-A module has one navigation entry. A second one would extend the SDK for a single user, so the web dock keeps one Files icon, and Hub adds its tile itself.
+Replaced on 29 December 2026 by design D1 of the change `notes-app`: Notes is a second app of the Files module, with notebooks. The reasons against a module with its own store stay valid there. This change keeps what serves a note in both places: reading, editing, sharing, ticking and saving on leaving.
 
 ## D2. Reading safely
 
@@ -29,21 +21,9 @@ The text is parsed into a tree, and each kind of node becomes a fixed element of
 
 The share page keeps its plain text.
 
-## D3. The list uses search
+## D3 and D4. The list and the new note
 
-The search index already holds each note's words, checks `view` on each result and answers without words in order of change. A note's search document gets the extra `media` value `text/markdown` when it is a managed file named `.md` or `.markdown`, the rule that decides which files keep every version. `media=text` still finds it.
-
-The document version of Files rises by one, so the core rebuilds each household's Files documents once, by itself, while search keeps answering. If another change raises it in the meantime, take the next number. The document search thread changes the same file, so whoever lands second rebases.
-
-A new or changed note reaches the list after the index job, usually seconds later. The window that made the change shows it at once. A new list route with its own query was rejected: it would be a second place that decides what a person may see.
-
-Files on mounted disks cannot be read yet and are not in the list. A folder of program code brings its `README.md` files along; they sink down the list because it is ordered by change.
-
-## D4. A new note in one step
-
-**New note** in Notes opens an empty editor with a line that says where the note goes: **Notes** in the person's Home, private, with a button to choose another folder. The folder is created with the first note. In an open folder, **New note** uses that folder, as today.
-
-The name comes from the first line with text: signs of Markdown and characters a file name cannot hold are removed, and it is cut to 80 characters. An empty first line gives `Note 2026-12-28`. A taken name gets a number, as today. The name does not follow later edits, because links and other apps use it.
+Moved to `notes-app` (designs D3 and D7). The list of a notebook replaces the list from search, so the search value `text/markdown` is not added.
 
 ## D5. Ticking a checkbox
 
@@ -75,8 +55,8 @@ This was approved on 28 December 2026. The rest of the change does not depend on
 | --- | --- |
 | Read and edit a note whose window is already open | yes |
 | Keep the text while the window stays open | yes |
-| Save, tick, create, share, list or search | no; Files says so, keeps the text and lets the person try again |
-| Read a note not opened before, or the list | no |
+| Save, tick, create, share or search | no; Files says so, keeps the text and lets the person try again |
+| Read a note not opened before | no |
 | Close Files and come back to the text | only with a locked copy made before (**Keep on device**), one for each folder |
 | Read and edit all notes of a folder | yes, on a computer with desktop sync, or from a downloaded ZIP |
 
@@ -84,17 +64,17 @@ This change adds no storage of readable notes on a device. `files-offline-notes`
 
 ## D9. Pictures and links beside a note
 
-A relative address is looked up in the folder of the note, one name at a time, through the listing routes the person can use already. Up to eight levels are followed, and never above what the person can see. A picture is shown through the viewer's own rules for pictures, up to 50 in one note, and loads when it comes into view. A name that is not found, or not visible, shows its description. The answer is the same for both.
-
-A link to another note opens it in Files. HEIC pictures appear once `files-open-known-types` group 1 is in.
+Moved to `notes-app` (design D4).
 
 ## D10. Notes shared on their own
 
-A person who may edit a single note, but cannot see its folder, cannot edit it today. Group 2 offers **Edit note** there. When someone else changed the note, no separate file can be put beside it, so Files keeps the draft and offers to save a copy in the person's own **Notes** folder.
+A person who may edit a single note, but cannot see its folder, cannot edit it today. Group 2 offers **Edit note** there. When someone else changed the note, no separate file can be put beside it, so Files keeps the draft and offers to save a copy in the person's own **Notes** folder. The same holds when the person sees the folder but may not add files to it.
+
+The page asks the core what the person may do, and shows no button when that question fails. The editor there has no list of uploads, so it saves a copy itself and says where it is.
 
 ## Data, events and portability
 
-No table, migration or event is added. Notes stay `.md` files on every path out: Download, ZIP, WebDAV, desktop sync and the household export. Going back means starting the previous image. Its search does not know the value `text/markdown`, ignores it in the stored documents, and `media=text` works as before.
+No table, migration or event is added. Notes stay `.md` files on every path out: Download, ZIP, WebDAV, desktop sync and the household export. Going back means starting the previous image.
 
 No SDK or contract changes.
 

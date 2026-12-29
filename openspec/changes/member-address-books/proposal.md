@@ -83,7 +83,8 @@ Later steps, each needing its own decision:
 - Showing birthdays in Calendar.
 - Contacts in household search.
 - Editing contact groups. Cards that describe a group are kept and synced.
-- More than one private book for a member, and sharing one with chosen people.
+- More books for a member, and sharing one with chosen people. They come with
+  [`several-lists`](../several-lists/proposal.md).
 - Several versions of vCard on the phone connection, and incremental sync.
 
 Connecting a phone from inside the app is

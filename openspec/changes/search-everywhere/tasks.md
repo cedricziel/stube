@@ -4,11 +4,10 @@ One group is one pull request, at most about 500 changed lines with its tests. S
 
 ## 1. Every result says what it is and opens
 
-About 250 lines. Scope `ui`. A member who finds a note or a playlist in Hub can open it, and sees on both clients that a note is a note.
+About 130 lines. Scope `ui`. A member sees on both clients that a note is a note, and reads in the guide what search finds. Playlists are left out: no route or tool makes one yet, and Music has no page for one. They get one when Music gets playlists (`music` groups 16 and 17).
 
-- [ ] 1.1 Call a `.md` or `.markdown` result **Note** in the launcher and in Hub, and open it in Files; prove with `web/shell/test/browser/launcher.test.ts` `a_note_is_called_a_note_and_opens` and `photos_tab_test.dart` `search_opens_a_note` and `search_note_denied_on_open`.
-- [ ] 1.2 Open a playlist in Hub; prove with `photos_tab_test.dart` `search_opens_music_playlist`, and move `search_says_when_results_cannot_be_opened` to a type that no client knows.
-- [ ] 1.3 Say in the search guide what is found and what is not, with events and contacts named as missing.
+- [x] 1.1 Call a `.md` or `.markdown` result **Note** in the launcher and in Hub, and open it in Files; prove with `web/shell/test/browser/launcher.test.ts` `a_note_is_called_a_note_and_opens` and `photos_tab_test.dart` `search_opens_a_note` and `search_note_denied_on_open`.
+- [x] 1.2 Say in the search guide what is found and what is not, with events and contacts named as missing.
 
 ## 2. The core keeps other people's items out of a search
 

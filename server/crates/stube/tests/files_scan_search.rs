@@ -107,6 +107,33 @@ async fn the_owner_and_a_sharee_find_it_and_a_third_member_does_not() {
     f.stop().await;
 }
 
+/// The steps of **Add paperwork**: a folder in the member's own Home, and the letter in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_photographed_letter_is_found_by_its_word_and_not_by_another_member() {
+    let f = fixture().await;
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let other = member_token(&f, f.new_member().await);
+    let folder = f.rest_with_idempotency(
+        &owner,
+        "POST",
+        "/api/files/v1/folders",
+        Some(json!({"parent": root_of(&f, &owner), "name": "Paperwork"})),
+        "paperwork-folder",
+    );
+    assert_eq!(folder.status, 201, "{}", folder.text);
+    let folder = folder.body["id"].as_str().unwrap();
+    let id = upload_pdf(&f, &owner, folder, "Letter 2026-12-28.pdf");
+    store_scan(&f, f.home, id, SENTENCE).await;
+
+    wait_for_hit(&f, &owner, "Zaunpfosten", id).await;
+
+    assert_eq!(find(&f, &other, "Zaunpfosten"), none());
+    assert_eq!(find(&f, &other, "Letter"), none());
+    let guess = format!("/api/files/v1/nodes/{id}");
+    assert_eq!(f.rest(&other, "GET", &guess, None).status, 404);
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn rest_and_mcp_find_the_same_scan() {
     let f = fixture().await;

@@ -1,5 +1,6 @@
 <script lang="ts" generics="T">
   import { isTypeAheadKey, TypeAhead, typeAheadMatch } from "./focus.ts";
+  import { itemMenu, type Point } from "./item-menu.ts";
   import type { CollectionProps } from "./types.ts";
   import { untrack } from "svelte";
 
@@ -15,6 +16,7 @@
     onselectionchange,
     onactivate,
     onpreview,
+    onmenu,
     onkey,
     dragSource,
     row,
@@ -212,6 +214,15 @@
     return el ? Number(el.getAttribute("data-index")) : undefined;
   };
 
+  function askMenu(element: Element, at: Point): boolean {
+    const index = Number(element.getAttribute("data-index"));
+    const item = items[index];
+    if (item === undefined || !onmenu) return false;
+    viewport?.focus({ preventScroll: true });
+    setActive(index);
+    return onmenu(item, at);
+  }
+
   function onclick(event: MouseEvent): void {
     const index = indexAt(event);
     if (index === undefined) return;
@@ -242,6 +253,7 @@
       scrollTop = viewport?.scrollTop ?? 0;
     }}
     {onkeydown}
+    use:itemMenu={{ items: "[data-index]", ask: askMenu }}
     {onclick}
     ondblclick={(event) => {
       const item = items[indexAt(event) ?? -1];

@@ -45,7 +45,7 @@
     busy = false;
   });
 
-  async function start(): Promise<void> {
+  export async function start(): Promise<void> {
     if (busy) return;
     const mine = ++run;
     busy = true;

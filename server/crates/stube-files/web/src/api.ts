@@ -404,16 +404,22 @@ export async function ensureFolder(
   try {
     return await createFolder(api, parent, name, signal);
   } catch (error) {
-    // A conflict names the existing sibling's global id (spec `files-tree`), a file or a folder.
-    const existing: unknown =
-      error instanceof ProblemError && error.type === NAME_CONFLICT
-        ? error.extensions["existing"]
-        : undefined;
-    // A file of that name blocks the folder.
-    if (typeof existing === "string" && existing.startsWith("stube:files:folder:"))
-      return existing;
+    const existing = existingFolder(error);
+    if (existing) return existing;
     throw error;
   }
+}
+
+/** The folder that already has the name `error` refused; undefined when a file blocks it. */
+export function existingFolder(error: unknown): string | undefined {
+  // A conflict names the existing sibling's global id (spec `files-tree`), a file or a folder.
+  const existing: unknown =
+    error instanceof ProblemError && error.type === NAME_CONFLICT
+      ? error.extensions["existing"]
+      : undefined;
+  return typeof existing === "string" && existing.startsWith("stube:files:folder:")
+    ? existing
+    : undefined;
 }
 
 /** A fresh `Idempotency-Key` value, quoted as the shell and the hosts make theirs. */

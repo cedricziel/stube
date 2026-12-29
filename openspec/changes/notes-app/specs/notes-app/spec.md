@@ -1,0 +1,227 @@
+# Spec Delta: notes-app
+
+## ADDED Requirements
+
+### Requirement: Notes is an app of its own
+
+Notes SHALL have its own icon on the web desktop and in Hub whenever Files is on for the household. Reading and editing Markdown in Files SHALL stay.
+
+#### Scenario: Open Notes
+
+- **WHEN** a member opens Notes on the web or in Hub
+- **THEN** their notebooks, the folders and notes of the open one and the open note are shown, side by side on a wide window and one after the other on a phone
+
+#### Scenario: Files is off
+
+- **WHEN** the household turned Files off
+- **THEN** neither the web nor Hub shows Notes
+
+### Requirement: Notebooks
+
+A member SHALL have any number of notebooks. A notebook SHALL be an ordinary folder in Files, and its people SHALL be the people of that folder. The same notebooks SHALL be answered through REST and MCP for the same person.
+
+#### Scenario: The first visit
+
+- **WHEN** a member without a notebook of their own opens Notes
+- **THEN** the folder `Notes` in their Home is their notebook, and nobody else can view it unless their Home was already shared
+- **AND** opening Notes in two windows at once makes no second folder
+- **AND** the app asks for it with a `POST`, and listing notebooks makes nothing
+
+#### Scenario: An existing folder
+
+- **WHEN** a member who may edit a folder makes it a notebook
+- **THEN** its notes are in Notes at once, and no file in it changed
+
+#### Scenario: Share one of two
+
+- **WHEN** the owner of two notebooks shares one with a chosen member
+- **THEN** that member sees only the shared one, in Notes, in search, through REST and through MCP
+
+#### Scenario: Access ends
+
+- **WHEN** the owner takes the access back
+- **THEN** the notebook leaves the other member's list, and its address answers `404` `urn:stube:problem:not-found`
+
+#### Scenario: Not allowed
+
+- **WHEN** a member who may only view a folder makes it a notebook, or takes it out of Notes
+- **THEN** the answer is `403` `urn:stube:problem:forbidden`, and for a folder they cannot view `404` `urn:stube:problem:not-found`
+
+#### Scenario: A repeated request
+
+- **WHEN** the request to make a notebook is sent again with the same `Idempotency-Key`
+- **THEN** the first answer is given again and there is one folder
+
+#### Scenario: Take a notebook out of Notes
+
+- **WHEN** a member who may edit it removes a notebook
+- **THEN** it leaves Notes, and the folder and every file stay in Files
+
+### Requirement: Find and open notes
+
+Notes SHALL list all folders and Markdown notes of a notebook, SHALL open a note by typing part of its name, and SHALL leave out names that start with a dot with everything below them.
+
+#### Scenario: Open by name
+
+- **WHEN** a member presses Mod+O and types `pack`
+- **THEN** `Packing list` is offered while they type, and Enter opens it
+
+#### Scenario: The list agrees with each item
+
+- **WHEN** a notebook holds a deeper note with a share of its own, a note trashed before the notebook was shared, a note below a trashed folder and a nested notebook
+- **THEN** the list holds exactly the folders and notes that the same person gets when asking for each one alone
+
+#### Scenario: In the trash
+
+- **WHEN** a note, or any folder above it, is in the trash
+- **THEN** no list, count, link, tag, picture or suggestion shows it, and a rename does not change it
+- **AND** a notebook that is itself in the trash or below a trashed folder is not listed
+
+#### Scenario: Settings of another program
+
+- **WHEN** a folder holds `.settings/theme.json` and `.trash/Old.md`
+- **THEN** neither is listed, suggested or indexed, and both stay unchanged in the folder
+
+#### Scenario: Denied
+
+- **WHEN** a member without access asks for the notes of a notebook
+- **THEN** REST and MCP both answer `404` `urn:stube:problem:not-found`
+
+### Requirement: Start a note in one step
+
+**New note** SHALL open an empty note at once in the open notebook, SHALL say who can see it, and SHALL take its name from the first line with text.
+
+#### Scenario: Write down a list
+
+- **WHEN** a member chooses New note, types `# Shopping` and a list, and leaves the note
+- **THEN** `Shopping.md` is in the notebook with that text
+
+#### Scenario: The name is taken
+
+- **WHEN** `Shopping.md` exists there
+- **THEN** both are kept and Notes shows the new name
+- **AND** a retry with the same `Idempotency-Key` makes no third file
+
+#### Scenario: Nothing written
+
+- **WHEN** the member leaves the empty note
+- **THEN** no file is made
+
+#### Scenario: Refused
+
+- **WHEN** the member lost access to the notebook meanwhile
+- **THEN** the create answers `404` `urn:stube:problem:not-found`, no file is made and the text stays in the window
+
+### Requirement: Links between notes
+
+Notes SHALL turn `[[name]]`, `[[name#heading]]` and `[[name|text]]` into links to notes of the same notebook that the reader may view, and SHALL suggest names after `[[`.
+
+#### Scenario: Follow a link
+
+- **WHEN** a member opens `[[Packing list#Shoes]]`
+- **THEN** the note `Packing list` opens at the heading `Shoes`
+
+#### Scenario: No such note
+
+- **WHEN** no note of that name exists, or the reader may not view it
+- **THEN** the words look the same in both cases, and nothing says which it is
+
+#### Scenario: Suggestions
+
+- **WHEN** a member types `[[pa`
+- **THEN** only notes of this notebook are suggested, and Enter puts the chosen name in
+
+#### Scenario: Inside code
+
+- **WHEN** a note holds `[[name]]` inside code
+- **THEN** it stays text and is no link in any answer
+
+### Requirement: Linked from
+
+A note SHALL name the notes that link to it, as far as the reader may view them. REST and MCP SHALL answer the same.
+
+#### Scenario: What links here
+
+- **WHEN** `Trip` holds `[[Packing list]]` and a member opens `Packing list`
+- **THEN** `Trip` is named under Linked from
+
+#### Scenario: A private note links to a shared one
+
+- **WHEN** a note that the reader may not view links to the note they read
+- **THEN** it is not named, and no number or other sign tells that it exists
+
+#### Scenario: Denied
+
+- **WHEN** a member without access asks for the links of a note
+- **THEN** REST and MCP both answer `404` `urn:stube:problem:not-found`
+
+### Requirement: Tags
+
+Notes SHALL list the tags of a notebook with the number of notes that have them, and the notes of a tag, counting only notes the reader may view.
+
+#### Scenario: A tag
+
+- **WHEN** two notes of a notebook hold `#garden`
+- **THEN** the tag is listed with 2, and choosing it lists both
+
+#### Scenario: Denied
+
+- **WHEN** a member without access asks for the tags of a notebook
+- **THEN** REST and MCP both answer `404` `urn:stube:problem:not-found`
+
+### Requirement: Pictures in a note
+
+A note SHALL show a picture it names with `![[name]]` or by a relative address when the reader may view it. Nothing SHALL be loaded from the internet.
+
+#### Scenario: A picture
+
+- **WHEN** a note holds `![[map.png]]` and the picture is in the notebook
+- **THEN** the picture is shown in the note when it comes into view
+
+#### Scenario: Not visible or not there
+
+- **WHEN** the picture does not exist or the reader may not view it
+- **THEN** its name is shown, in the same way for both
+
+### Requirement: A note for today
+
+Notes SHALL open the note for the person's local date with one action, and SHALL make it when something is first written in it.
+
+#### Scenario: Twice on one day
+
+- **WHEN** a member chooses Today, writes a line, and chooses Today again
+- **THEN** the same note opens, and there is one file for the day
+
+#### Scenario: Refused
+
+- **WHEN** the member may only view the notebook
+- **THEN** Today opens an existing note for the day and offers to write none
+
+### Requirement: Renaming keeps links working
+
+Renaming a note in Notes SHALL change the links to it in the notes of the notebook that the person may edit, and nothing else in them, when the person may view the whole notebook. Otherwise it SHALL rename only the file. REST and MCP SHALL do the same.
+
+#### Scenario: Rename
+
+- **WHEN** a member renames `Packing list` to `What to pack` and `Trip` holds `[[Packing list#Shoes|shoes]]`
+- **THEN** `Trip` holds `[[What to pack#Shoes|shoes]]`, every other byte is as it was, and the earlier text is among its versions
+
+#### Scenario: Notes of others
+
+- **WHEN** another member's note in the shared notebook links to it and the person may only view that note
+- **THEN** the note stays unchanged, and the answer says that one note was not changed
+
+#### Scenario: Only single notes
+
+- **WHEN** a person who may edit the note, but may not view the whole notebook, renames it, or the note is in no notebook
+- **THEN** only the file is renamed, no other note changes, and the answer does not say that links to it may exist
+
+#### Scenario: Denied
+
+- **WHEN** a member who may only view the note renames it
+- **THEN** the answer is `403` `urn:stube:problem:forbidden`, and without access `404` `urn:stube:problem:not-found`, and no file changes
+
+#### Scenario: A repeated request
+
+- **WHEN** the rename is sent again with the same `Idempotency-Key`
+- **THEN** the first answer is given again and no further version is made

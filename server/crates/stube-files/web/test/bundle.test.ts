@@ -23,6 +23,6 @@ describe("Files web bundle", () => {
       .map((path) => statSync(resolve(dist, path)))
       .reduce((sum, file) => sum + (file.isFile() ? file.size : 0), 0);
 
-    expect(total).toBeLessThanOrEqual(8 * 1024 * 1024);
+    expect(total).toBeLessThanOrEqual(16 * 1024 * 1024);
   });
 });

@@ -112,10 +112,10 @@ Each result SHALL name its kind, and an event or contact also its calendar or bo
 - **WHEN** a member finds a contact and opens it on the web or in Hub
 - **THEN** Contacts shows that contact
 
-#### Scenario: A note and a playlist
+#### Scenario: A note
 
-- **WHEN** a member finds a note or a playlist in Hub
-- **THEN** the result says **Note** or **Music · Playlist**, and it opens
+- **WHEN** a member finds a note on the web or in Hub
+- **THEN** the result says **Note**, and it opens in Files
 
 #### Scenario: Gone or never readable
 

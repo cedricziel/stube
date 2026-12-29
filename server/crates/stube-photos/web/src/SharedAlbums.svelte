@@ -4,6 +4,7 @@
   import type { ProblemError } from "@stube/sdk";
   import { EmptyState, ProblemView, Spinner } from "@stube/ui";
   import { sharedCaption, type AlbumSummary } from "./albums.ts";
+  import type { AskAlbum } from "./album-actions.ts";
   import AlbumGrid from "./AlbumGrid.svelte";
   import { memberNames } from "./members.ts";
 
@@ -19,6 +20,7 @@
     onretry,
     onopen,
     marker,
+    onmenu,
   }: {
     api: ApiAccess;
     signal: AbortSignal;
@@ -30,6 +32,7 @@
     onopen: (id: string) => void;
     /** What a tile says is new, or null. */
     marker: (album: AlbumSummary) => string | null;
+    onmenu?: AskAlbum | undefined;
   } = $props();
 
   let names: ReadonlyMap<string, string> | null = $state(null);
@@ -56,7 +59,7 @@
     </div>
   {:else}
     {@const known = names}
-    <AlbumGrid {api} {items} {onopen} {marker} caption={(album: AlbumSummary) => sharedCaption(album, known)} />
+    <AlbumGrid {api} {items} {onopen} {marker} {onmenu} caption={(album: AlbumSummary) => sharedCaption(album, known)} />
   {/if}
 </div>
 
