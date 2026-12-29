@@ -1,6 +1,7 @@
 use crate::chores::{self, Chore};
 use crate::deletions::{self, Kind};
 use crate::lists::{self, List, Selection};
+use crate::moves::{self, Move};
 use crate::search::{self, Indexed};
 use crate::shopping::{self, Item};
 use crate::store::{Store, Target};
@@ -100,6 +101,7 @@ pub(super) enum Write {
     Clear(Clear),
     Restore(Uuid),
     DeleteList(Uuid, Revision),
+    Move(Kind, Uuid, Move),
 }
 
 fn parse<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, Problem> {
@@ -128,6 +130,8 @@ impl Write {
             "edit_chore" => Self::EditChore(id, parse(args)?),
             "delete_item" => Self::Delete(Kind::Item, id, parse(args)?),
             "delete_chore" => Self::Delete(Kind::Chore, id, parse(args)?),
+            "move_item" => Self::Move(Kind::Item, id, parse(args)?),
+            "move_chore" => Self::Move(Kind::Chore, id, parse(args)?),
             "undo_delete" => Self::Restore(id),
             "delete_list" => Self::DeleteList(id, parse(args)?),
             _ => return Err(Problem::core(CoreProblem::NotFound)),
@@ -146,6 +150,8 @@ impl Write {
             Self::Check(id, _) | Self::RenameItem(id, _) => Target::Task(Kind::Item, *id),
             Self::Delete(kind, id, _) => Target::Task(*kind, *id),
             Self::Restore(id) => Target::Deletion(*id),
+            // The old ID names nothing any more, and the answer is about the new list.
+            Self::Move(_, _, input) => Target::In(Some(input.list_id)),
         }
     }
 
@@ -226,6 +232,7 @@ impl Write {
                 search::sync(ctx, &mut store.tx, Indexed::List, id).await?;
                 json!(deleted)
             }
+            Self::Move(kind, id, input) => moves::apply(ctx, store, (kind, id), &input).await?,
             Self::Restore(id) => {
                 let restored = store.restore(ctx, id).await?;
                 search::sync_deletion(ctx, &mut store.tx, id).await?;
@@ -316,6 +323,7 @@ pub(super) async fn write(
         | Write::Delete(..)
         | Write::Clear(..)
         | Write::Restore(..)
+        | Write::Move(..)
         | Write::DeleteList(..) => StatusCode::OK,
     };
     let item = input.apply(&ctx, &mut store).await?;
@@ -356,7 +364,7 @@ pub(super) async fn call(
         }
         "create_list" | "rename_list" | "add_item" | "set_checked" | "add_chore"
         | "complete_chore" | "rename_item" | "edit_chore" | "delete_item" | "delete_chore"
-        | "clear_completed" | "undo_delete" | "delete_list" => {
+        | "clear_completed" | "undo_delete" | "delete_list" | "move_item" | "move_chore" => {
             let input = Write::from_tool(action, args)?;
             let mut store = Store::open(ctx, p).await?;
             if let Some(ToolReplay::Stored(value)) = call.replay() {

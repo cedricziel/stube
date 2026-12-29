@@ -179,6 +179,19 @@ class _Opens {
 }
 
 void main() {
+  /// Leaves a page, and Settings too when the page was opened from there.
+  Future<void> backToLibrary(WidgetTester tester) async {
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    if (find
+        .byKey(const ValueKey<String>('photos-settings'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+  }
+
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
   late Phone phone;
@@ -285,6 +298,13 @@ void main() {
       tester.runAsync(() => Future<void>.delayed(d)).then((_) => tester.pump());
 
   Future<void> openBackup(WidgetTester tester) async {
+    // Back from Backup is Settings; leave it for the Library first.
+    if (find
+        .byKey(const ValueKey<String>('photos-settings'))
+        .evaluate()
+        .isNotEmpty) {
+      await backToLibrary(tester);
+    }
     // Right after an account switch the screen is still saving the choice, and the Account button
     // is off until that ends: wait for what a person waits for, not for a guess.
     final account = find.ancestor(
@@ -303,10 +323,10 @@ void main() {
     await settleOrFail(
       tester,
       done: () =>
-          find.widgetWithText(TextButton, 'Backup').evaluate().isNotEmpty,
+          find.widgetWithText(ListTile, 'Photo backup').evaluate().isNotEmpty,
       what: 'the Backup entry of the account menu',
     );
-    await tester.tap(find.widgetWithText(TextButton, 'Backup'));
+    await tester.tap(find.widgetWithText(ListTile, 'Photo backup'));
     // The page reads files, which only a real clock completes; it shows a spinner meanwhile.
     await tester.pump(const Duration(milliseconds: 400));
     // A slow machine takes longer to read the file: wait for the spinner, not for a guess.
@@ -565,8 +585,7 @@ void main() {
       expect(ledgerOf(alex).existsSync(), isFalse);
       expect(phone.files(), before);
 
-      await tester.pageBack();
-      await tester.pumpAndSettle();
+      await backToLibrary(tester);
       expect(find.byType(PhotosBackupPage), findsNothing);
       expect(find.text('Library for Alex'), findsOneWidget);
     },
@@ -618,8 +637,7 @@ void main() {
         backupScopeFor(alex.record.server, alex.record.accountId),
       );
 
-      await tester.pageBack();
-      await tester.pumpAndSettle();
+      await backToLibrary(tester);
 
       expect(find.byType(PhotosBackupPage), findsNothing);
       expect(
@@ -661,13 +679,16 @@ void main() {
     await start(tester, silentNetwork());
     await openBackup(tester);
     await real_(tester, const Duration(milliseconds: 100));
-    await tester.pageBack();
-    await tester.pumpAndSettle();
+    await backToLibrary(tester);
     opens.files.clear();
 
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Bea on $_secondServer'));
+    await tester.tap(
+      find.byKey(
+        const ValueKey<String>('photos-account:Bea on $_secondServer'),
+      ),
+    );
     await settle(
       tester,
       done: () => find.text('Library for Bea').evaluate().isNotEmpty,
@@ -690,8 +711,7 @@ void main() {
       await openBackup(tester);
       expect(find.byType(PhotosBackupPage), findsOneWidget);
 
-      await tester.pageBack();
-      await tester.pumpAndSettle();
+      await backToLibrary(tester);
       opens.gate!.complete();
       await real_(tester, const Duration(milliseconds: 100));
       await tester.pumpAndSettle();
@@ -796,8 +816,7 @@ void main() {
       await start(tester, silentNetwork(), backupBuilder: build);
 
       await openBackup(tester);
-      await tester.pageBack();
-      await tester.pumpAndSettle();
+      await backToLibrary(tester);
       await openBackup(tester);
 
       expect(made, hasLength(1));
@@ -852,12 +871,15 @@ void main() {
         await arrange(tester);
         await start(tester, silentNetwork(), backupBuilder: build);
         await openBackup(tester);
-        await tester.pageBack();
-        await tester.pumpAndSettle();
+        await backToLibrary(tester);
 
         await tester.tap(find.byTooltip('Account'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Bea on $_secondServer'));
+        await tester.tap(
+          find.byKey(
+            const ValueKey<String>('photos-account:Bea on $_secondServer'),
+          ),
+        );
         await settle(
           tester,
           done: () => find.text('Library for Bea').evaluate().isNotEmpty,
@@ -898,8 +920,7 @@ void main() {
       );
       sessionsMade.reappears = signInAgain?.call();
       await openBackup(tester);
-      await tester.pageBack();
-      await tester.pumpAndSettle();
+      await backToLibrary(tester);
       final gate = made.single.closeGate = Completer<void>();
 
       await tester.tap(find.byTooltip('Account'));
@@ -907,10 +928,10 @@ void main() {
       await settleOrFail(
         tester,
         done: () =>
-            find.widgetWithText(TextButton, 'Sign out').evaluate().isNotEmpty,
+            find.widgetWithText(ListTile, 'Sign out').evaluate().isNotEmpty,
         what: 'the Sign out entry of the account menu',
       );
-      await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+      await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
       await tester.pump();
@@ -1093,8 +1114,7 @@ void main() {
       await start(tester, silentNetwork(), production: true);
       await openBackup(tester);
       await real_(tester, const Duration(milliseconds: 100));
-      await tester.pageBack();
-      await tester.pumpAndSettle();
+      await backToLibrary(tester);
       file.deleteSync();
       final before = phone.files();
 
@@ -1166,8 +1186,7 @@ void main() {
         final during = await tester.runAsync(() => held(file));
         expect(find.text('1 item couldn’t be backed up'), findsOneWidget);
 
-        await tester.pageBack();
-        await tester.pumpAndSettle();
+        await backToLibrary(tester);
         final after = await tester.runAsync(() => held(file));
 
         if (during == null) return;
@@ -1199,7 +1218,7 @@ void main() {
 
           await tester.tap(find.byTooltip('Account'));
           await tester.pumpAndSettle();
-          expect(find.widgetWithText(TextButton, 'Backup'), findsOneWidget);
+          expect(find.widgetWithText(ListTile, 'Photo backup'), findsOneWidget);
 
           token.complete(
             answer == 'an error'
@@ -1220,7 +1239,7 @@ void main() {
           await elapse(tester);
           await tester.pumpAndSettle();
 
-          expect(find.widgetWithText(TextButton, 'Backup'), findsOneWidget);
+          expect(find.widgetWithText(ListTile, 'Photo backup'), findsOneWidget);
         },
       );
     }
@@ -1234,13 +1253,16 @@ void main() {
       await start(tester, silentNetwork(), production: true);
       await openBackup(tester);
       await real_(tester, const Duration(milliseconds: 100));
-      await tester.pageBack();
-      await tester.pumpAndSettle();
+      await backToLibrary(tester);
       final before = alexFile.readAsBytesSync();
 
       await tester.tap(find.byTooltip('Account'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Bea on $_secondServer'));
+      await tester.tap(
+        find.byKey(
+          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+        ),
+      );
       await settle(
         tester,
         done: () => find.text('Library for Bea').evaluate().isNotEmpty,

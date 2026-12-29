@@ -17,11 +17,18 @@ abstract class StubeTexts {
 
   /// The texts in the language around [context].
   static StubeTexts of(BuildContext context) =>
-      switch (StubeLanguageScope.of(context)) {
-        StubeLanguage.english => const EnglishTexts(),
-        StubeLanguage.german => const GermanTexts(),
-        StubeLanguage.germanFormal => const FormalGermanTexts(),
-      };
+      _in(StubeLanguageScope.of(context));
+
+  /// The texts for a part that translated and other screens share: in the language of the screen
+  /// around [context].
+  static StubeTexts ofScreen(BuildContext context) =>
+      _in(StubeTranslated.languageOf(context));
+
+  static StubeTexts _in(StubeLanguage language) => switch (language) {
+    StubeLanguage.english => const EnglishTexts(),
+    StubeLanguage.german => const GermanTexts(),
+    StubeLanguage.germanFormal => const FormalGermanTexts(),
+  };
 
   // The welcome.
   String get connectToYours;
@@ -86,4 +93,23 @@ abstract class StubeTexts {
   /// Why a sign-in could not be kept on this phone. Nothing was kept.
   String adoptFailure(AdoptFailure failure);
   String get signOut;
+
+  // The language.
+  String get language;
+
+  /// Each language by its own name, the same in every catalogue; null is the one of the device.
+  String languageName(StubeLanguage? language) => switch (language) {
+    null => deviceLanguage,
+    StubeLanguage.english => 'English',
+    StubeLanguage.german => 'Deutsch (du)',
+    StubeLanguage.germanFormal => 'Deutsch (Sie)',
+  };
+  String get deviceLanguage;
+  String get deviceLanguageAdvice;
+  String get currentLanguage;
+  String get languageNotSaved;
+
+  // The licences.
+  String get licenses;
+  String get licensesMeaning;
 }

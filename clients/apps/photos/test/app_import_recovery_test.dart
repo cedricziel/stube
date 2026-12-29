@@ -238,8 +238,14 @@ void main() {
   final tile = find.text('Remove unfinished imports');
   const intro = 'Remove unfinished imports?';
 
-  // The action lives in the account menu, like Backup and Imports.
+  // The action lives in Settings, like Backup and Shared photos.
   Future<void> openMenu(WidgetTester tester) async {
+    if (find
+        .byKey(const ValueKey<String>('photos-settings'))
+        .evaluate()
+        .isNotEmpty) {
+      return;
+    }
     await tester.tap(find.byTooltip('Account'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -248,7 +254,12 @@ void main() {
   Future<void> shown(WidgetTester tester) async {
     await settleOrFail(
       tester,
-      done: () => find.byTooltip('Account').evaluate().isNotEmpty,
+      done: () =>
+          find.byTooltip('Account').evaluate().isNotEmpty ||
+          find
+              .byKey(const ValueKey<String>('photos-settings'))
+              .evaluate()
+              .isNotEmpty,
       what: 'the account menu button',
     );
     // The offer comes once the account's gate has been settled.
@@ -256,7 +267,9 @@ void main() {
     while (tile.evaluate().isEmpty) {
       await openMenu(tester);
       if (tile.evaluate().isNotEmpty) break;
-      await tester.tap(find.text('Cancel'));
+      if (find.byType(BackButton).evaluate().isNotEmpty) {
+        await tester.tap(find.byType(BackButton));
+      }
       await elapse(tester);
       if (clock.elapsed > const Duration(seconds: 10)) {
         fail('timed out waiting for the recovery action');
@@ -414,7 +427,7 @@ void main() {
         await elapse(tester);
         await openMenu(tester);
         expect(tile, findsNothing, reason: 'another engine owns the account');
-        await tester.tap(find.text('Cancel'));
+        await tester.pageBack();
         await elapse(tester);
 
         await tester.runAsync(() => other.call('release', durableOf(alex)));

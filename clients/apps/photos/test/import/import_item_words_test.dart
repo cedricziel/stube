@@ -183,7 +183,7 @@ void main() {
     test('the_words_do_not_promise_a_decision_screen_that_is_not_there', () {
       for (final reason in ['unconfirmed', 'folder_shared']) {
         final r = read('held', reason: reason);
-        expect(r.detail, isNot(contains('Imports')));
+        expect(r.detail, isNot(contains('Shared photos')));
         expect(r.detail, isNot(contains('Check')));
       }
       expect(

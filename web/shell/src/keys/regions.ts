@@ -3,6 +3,7 @@
  * also the mini-player and an open tray. `F6` moves through them; closing a window moves focus to
  * the next window or the dock.
  */
+import { focusedElement } from "@stube/ui";
 
 /** The element that last had focus inside each window, also inside a module's shadow root. */
 const lastFocus = new WeakMap<Element, Element>();
@@ -28,15 +29,7 @@ function moveFocus(el: HTMLElement): boolean {
   } finally {
     moving = false;
   }
-  return deepActive() === el;
-}
-
-/** The focused element, inside shadow roots too. */
-function deepActive(): Element | null {
-  let active = document.activeElement;
-  while (active?.shadowRoot?.activeElement)
-    active = active.shadowRoot.activeElement;
-  return active;
+  return focusedElement() === el;
 }
 
 const frameOf = (id: string): HTMLElement | null =>

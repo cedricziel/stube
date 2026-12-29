@@ -352,6 +352,8 @@ grep -qi '^content-type: application/problem+json' "$work/h"
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
   "http://127.0.0.1:$port/api/calendar/v1/calendars/0190aa00-0000-7000-8000-000000000001/export" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# An address may make 60 requests without a sign-in in 12 seconds. Start a new budget well before.
+sleep 12
 # Search and its household settings need a signed-in person.
 for path in search search/settings; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/$path" | grep -q '^401$'
@@ -497,11 +499,12 @@ for path in shopping chores; do
     "http://127.0.0.1:$port/api/tasks/v1/$path/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
-# Deleting, clearing and undoing need one too.
+# Deleting, clearing, undoing and moving need one too.
 for call in 'DELETE shopping/0190aa00-0000-7000-8000-000000000001?revision=1' \
   'DELETE chores/0190aa00-0000-7000-8000-000000000001?revision=1' \
   'DELETE lists/0190aa00-0000-7000-8000-000000000001?revision=1' \
-  'POST shopping/clear-completed' 'POST deletions/0190aa00-0000-7000-8000-000000000001/restore'; do
+  'POST shopping/clear-completed' 'POST deletions/0190aa00-0000-7000-8000-000000000001/restore' \
+  'POST shopping/0190aa00-0000-7000-8000-000000000001/move' 'POST chores/0190aa00-0000-7000-8000-000000000001/move'; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X "${call% *}" -H 'content-type: application/json' -d '{}' \
     "http://127.0.0.1:$port/api/tasks/v1/${call#* }" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"

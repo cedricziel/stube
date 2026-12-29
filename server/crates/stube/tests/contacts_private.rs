@@ -811,6 +811,9 @@ async fn same_address_shows_each_member_their_own() {
     let tag = made.headers["etag"].as_str();
     role(&f, owner.account, "owner").await;
     role(&f, admin.account, "admin").await;
+    // A guest keeps a private address book but gets no new one. Without this, it depends on
+    // when the search job ran whether this guest has one.
+    guest.books(&f);
     set_role(&f, guest.account, "guest").await;
 
     let unknown = format!("{PRIVATE}unknown.vcf");
@@ -826,8 +829,12 @@ async fn same_address_shows_each_member_their_own() {
             let body = if method == "PUT" { PHONE_A } else { "" };
             let taken = phone.send(method, &path, &headers, body);
             let free = phone.send(method, &unknown, &headers, body);
-            assert_eq!(shape(&taken, "-"), shape(&free, "-"), "{method}");
-            assert!(matches!(taken.status, 404 | 412), "{method}");
+            let answers = format!(
+                "{method} answered {} {:?} for a taken address and {} {:?} for a free one",
+                taken.status, taken.text, free.status, free.text
+            );
+            assert_eq!(shape(&taken, "-"), shape(&free, "-"), "{answers}");
+            assert!(matches!(taken.status, 404 | 412), "{answers}");
         }
         let listing = phone.send("PROPFIND", PRIVATE, &[("Depth", "1")], "");
         assert!(!listing.text.contains(".vcf"), "{}", listing.text);

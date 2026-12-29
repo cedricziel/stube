@@ -19,4 +19,31 @@ void main() {
     expect(find.byType(LicensePage), findsOneWidget);
     expect(find.text('Stube Photos'), findsOneWidget);
   });
+
+  testWidgets('the row is in the language of its screen', (tester) async {
+    Future<void> show({required bool translated}) => tester.pumpWidget(
+      StubeLanguageScope(
+        language: StubeLanguage.german,
+        child: MaterialApp(
+          key: ValueKey(translated),
+          theme: StubeTheme.light(),
+          home: Builder(
+            builder: (_) {
+              const page = Scaffold(
+                body: StubeLicensesTile(appName: 'Stube Hub'),
+              );
+              return translated ? const StubeTranslated(child: page) : page;
+            },
+          ),
+        ),
+      ),
+    );
+    await show(translated: false);
+    expect(find.text('Licences'), findsOneWidget);
+
+    await show(translated: true);
+    await tester.tap(find.text('Lizenzen'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Zurück'), findsOneWidget);
+  });
 }

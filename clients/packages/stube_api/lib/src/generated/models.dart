@@ -6591,6 +6591,19 @@ class MountScan {
   };
 }
 
+class MoveTask {
+  const MoveTask({required this.listId, required this.revision});
+
+  factory MoveTask.fromJson(Map<String, dynamic> json) => MoveTask(
+    listId: json['list_id'] as String,
+    revision: json['revision'] as int,
+  );
+
+  final String listId;
+  final int revision;
+  Map<String, dynamic> toJson() => {'list_id': listId, 'revision': revision};
+}
+
 class MyExport {
   const MyExport({
     required this.account,

@@ -47,8 +47,6 @@ export {
   uploadOffset,
 } from "@stube/upload";
 
-const BASE = "/api/files/v1";
-
 /**
  * The UUID at the end of a global id (`stube:files:folder:<uuid>`).
  *
@@ -68,30 +66,6 @@ export const toProblem = (error: unknown): ProblemError =>
   error instanceof ProblemError
     ? error
     : clientProblem("Files could not be loaded", "Check your connection and try again.");
-
-async function get<T>(
-  api: ApiAccess,
-  path: string,
-  signal: AbortSignal,
-): Promise<T> {
-  return (await (await send(api, path, { signal })).json()) as T;
-}
-
-async function post(
-  api: ApiAccess,
-  path: string,
-  body: unknown,
-  signal: AbortSignal,
-  method: "POST" | "PATCH" = "POST",
-  headers: Readonly<Record<string, string>> = {},
-): Promise<Response> {
-  return send(api, path, {
-    method,
-    headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify(body),
-    signal,
-  });
-}
 
 export async function listSpaces(
   api: ApiAccess,
@@ -237,74 +211,43 @@ export async function getChanges(
 }
 
 /** An external mount's attachment, as household admins see it (spec `external-mounts`). */
-export interface Mount {
-  /** `stube:files:mount:<uuid>`. */
-  readonly id: string;
-  /** The server's name for the mounted folder; never its path. */
-  readonly config_id: string;
-  /** The folder that represents the mount. */
-  readonly folder: string;
-  readonly state: "scanning" | "ready" | "unavailable" | "removal_held" | "detaching";
-  /** Removals a scan holds back until an admin confirms this exact count. */
-  readonly held_removals: number | null;
-  /** The root came back as another disk; a scan waits for an admin to accept it. */
-  readonly root_changed: boolean;
-  readonly last_scan_at: string | null;
-  /** What keeps the mount from working; null while nothing does. */
-  readonly problem:
-    | "not_allowed"
-    | "server_folder"
-    | "missing"
-    | "unreadable"
-    | "empty"
-    | "replaced"
-    | "scan_failed"
-    | null;
-  /** The files and folders found in it so far. */
-  readonly entries: number;
-  /** Null before the first full scan and while one runs. */
-  readonly last_scan: MountScan | null;
-}
+export type Mount = Readonly<
+  Required<Omit<Schemas["MountItem"], "state" | "last_scan">> & {
+    state: "scanning" | "ready" | "unavailable" | "removal_held" | "detaching";
+    /** Null before the first full scan and while one runs. */
+    last_scan: MountScan | null;
+  }
+>;
 
 /** What a full scan left out. */
-export interface MountScan {
-  readonly skipped_symlinks: number;
-  readonly skipped_special: number;
-  readonly skipped_other_filesystems: number;
-  readonly skipped_invalid_names: number;
-  readonly skipped_too_deep: number;
-}
+export type MountScan = Readonly<
+  Pick<
+    Schemas["MountScan"],
+    | "skipped_symlinks"
+    | "skipped_special"
+    | "skipped_other_filesystems"
+    | "skipped_invalid_names"
+    | "skipped_too_deep"
+  >
+>;
 
 /** A folder of the server that this household may attach. */
-export interface AvailableMount {
-  readonly config_id: string;
-  /** The name a server admin gave it, else `config_id`. */
-  readonly label: string;
-  readonly attached: boolean;
-}
+export type AvailableMount = Readonly<Schemas["AvailableMount"]>;
 
 export async function listMounts(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<readonly Mount[]> {
-  const { items } = await get<{ items: readonly Mount[] }>(
-    api,
-    `${BASE}/mounts`,
-    signal,
-  );
-  return items;
+  const { data } = await clientOf(api).GET("/api/files/v1/mounts", { signal });
+  return data.items as readonly Mount[];
 }
 
 export async function listAvailableMounts(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<readonly AvailableMount[]> {
-  const { items } = await get<{ items: readonly AvailableMount[] }>(
-    api,
-    `${BASE}/mounts/available`,
-    signal,
-  );
-  return items;
+  const { data } = await clientOf(api).GET("/api/files/v1/mounts/available", { signal });
+  return data.items;
 }
 
 /** Shows a folder of the server as the folder `name` in `parent`. */
@@ -314,7 +257,7 @@ export async function attachMount(
   key: string,
   signal: AbortSignal,
 ): Promise<void> {
-  await post(api, `${BASE}/mounts`, body, signal, "POST", { "Idempotency-Key": key });
+  await clientOf(api).POST("/api/files/v1/mounts", { params: { header: keyed(key) }, body, signal });
 }
 
 /** What a scan request may decide: another disk in the folder's place, or held removals. */
@@ -331,7 +274,7 @@ export async function scanMount(
   signal: AbortSignal,
 ): Promise<void> {
   // Mounts are the one Files path that takes the global id; a bare UUID is answered with a 404.
-  await post(api, `${BASE}/mounts/${mount}/scan`, body, signal);
+  await clientOf(api).POST("/api/files/v1/mounts/{id}/scan", { params: { path: { id: mount } }, body, signal });
 }
 
 /** Takes a mount out of Files; the files on the disk stay. */
@@ -340,11 +283,8 @@ export async function detachMount(
   mount: string,
   signal: AbortSignal,
 ): Promise<void> {
-  await send(api, `${BASE}/mounts/${mount}`, {
-    method: "DELETE",
-    headers: { "Idempotency-Key": newKey() },
-    signal,
-  });
+  const params = { path: { id: mount }, header: keyed(newKey()) };
+  await clientOf(api).DELETE("/api/files/v1/mounts/{id}", { params, signal });
 }
 
 /** The node's ancestors, from the highest one the caller can view down to its parent. */

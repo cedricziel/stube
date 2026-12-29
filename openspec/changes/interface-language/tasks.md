@@ -55,10 +55,11 @@ German.
 - [x] 4.1b Start with `follows the phone's language` in Photos. Translate the same pages there, the pages after signing out, and the sign-in a signed-in person renews.
 - [x] 4.1c Start with `uses the account's choice after sign-in` and `starts offline in the chosen language`. The apps read the choice after signing in and at each start, keep it until signing out, and ask in it before signing out.
 - [x] 4.1d Start with `the account menu is in German and switches from there`. Translate the account menu of Photos.
-- [ ] 4.1e Translate the account page of Hub.
-- [ ] 4.1f Add the names of `NavEntry` to its Dart type and show them.
-- [ ] 4.2 Start with `offers four languages and saves the choice` in both apps. Add **Language** to the account menu, and pass the choice to the web pages in Hub.
-- [ ] 4.3 Start with `explains photo access in German`. Translate the setup of the backup, the texts for permissions on iPhone and Android, and Android's backup notification.
+- [x] 4.1e Start with `the account page is in German and Home stays in English`. Translate the account page of Hub, with the backup report.
+- [ ] 4.1f Add the names of `NavEntry` to its Dart type and show them, together with the other names in the navigation of Hub.
+- [x] 4.2a Start with `offers four languages and saves the choice` in both apps. Add **Language** to the account page of Hub and, as a group of its own between Account and About, to the Settings page of Photos.
+- [ ] 4.2b Pass the choice to the web pages in Hub as `session.locale`.
+- [ ] 4.3 Start with `explains photo access in German`. Translate the setup of the backup, the texts for permissions on iPhone and Android, and Android's backup notification. The setup of the backup waits for the redesigned settings of the backup, which share its words.
 
 ## 5. The rest of the apps in German
 

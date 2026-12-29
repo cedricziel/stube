@@ -5,6 +5,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
+import 'package:general/signed_in_page.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -35,7 +36,11 @@ void main() {
 
   tearDown(() => phone.dispose());
 
-  Future<void> open(WidgetTester tester, {double textScale = 1}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    double textScale = 1,
+    StubeLanguage language = StubeLanguage.english,
+  }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -45,7 +50,7 @@ void main() {
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(textScaler: TextScaler.linear(textScale)),
-          child: child!,
+          child: StubeLanguageScope(language: language, child: child!),
         ),
         home: ModuleShell(
           session: session,
@@ -104,6 +109,74 @@ void main() {
     await tester.tap(tile);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('the account page is in German and Home stays in English', (
+    tester,
+  ) async {
+    server.modules[homeId] = [
+      navModule('files', 'Files', icon: 'folder'),
+      navModule('photos', 'Photos', icon: 'photos'),
+    ];
+    await open(tester, language: StubeLanguage.german);
+    await chooseSettings(tester);
+    await settle(
+      tester,
+      done: () => find.text('Haushalt').evaluate().isNotEmpty,
+    );
+    await tester.pumpAndSettle();
+
+    final said = [
+      for (final text in tester.widgetList<Text>(
+        find.descendant(
+          of: find.byType(SignedInPage),
+          matching: find.byType(Text),
+        ),
+      ))
+        text.data,
+    ];
+    printOnFailure(said.join('\n'));
+    expect(
+      said,
+      containsAllInOrder([
+        startsWith('Angemeldet als '),
+        'Haushalt',
+        'Flat',
+        'Mitglieder des Haushalts',
+        'Personen und Rollen',
+        'Apps',
+        '2 eingeschaltet',
+        'Sitzungen und Geräte',
+        'Anmeldungen prüfen oder ein anderes Gerät abmelden',
+        'Lizenzen',
+        'Open-Source-Software und Schriften',
+        'Abmelden',
+      ]),
+    );
+    expect(find.byTooltip('Serveradresse kopieren'), findsOneWidget);
+    expect(find.byTooltip('Serveradresse teilen'), findsOneWidget);
+    expect(find.byTooltip('Haushalte neu laden'), findsOneWidget);
+
+    await tester.tap(find.text('Haushalt'));
+    await tester.pumpAndSettle();
+    expect(find.text('Haushalt wechseln'), findsOneWidget);
+    server.exchangeRefusal = (status: 503, error: 'temporarily_unavailable');
+    await choose(tester, 'Cabin');
+    await settle(
+      tester,
+      done: () => find.text('Erneut versuchen').evaluate().isNotEmpty,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Der Wechsel zu Cabin hat nicht funktioniert. Du bist weiter in Flat.',
+      ),
+      findsOneWidget,
+    );
+
+    tester.widget<StubeScaffold>(find.byType(StubeScaffold)).onSelected(0);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Switch household'), findsOneWidget);
+  });
 
   testWidgets('roster_reload_is_single_flight', (tester) async {
     await openRoster(tester);

@@ -4,7 +4,7 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, EmptyState, ProblemView, Spinner } from "@stube/ui";
+  import { Button, EmptyState, focusedElement, ProblemView, Spinner } from "@stube/ui";
   import {
     albumPath,
     ALBUMS_PATH,
@@ -287,7 +287,8 @@
   async function returnFocus(): Promise<void> {
     if (returnTo === null || status === "loading") return;
     const album = returnTo;
-    returnTo = null;
+    // After a failure the heading takes the focus, and the album still waits for "Try again".
+    if (status !== "error") returnTo = null;
     await tick();
     if (controller.signal.aborted || route.kind !== "list") return;
     // A list that was read late must not pull focus from where the member has gone meanwhile.
@@ -299,6 +300,12 @@
       (album ? section?.querySelector<HTMLElement>(`[data-album-id="${album}"]`) : null) ??
       section?.querySelector<HTMLElement>("[data-albums-heading]")
     )?.focus();
+  }
+
+  /** "Try again" goes with the problem, so the list takes the focus as if the member came back to it. */
+  function retry(): void {
+    returnTo ??= "";
+    void load();
   }
 
   /** A failure without a problem type of its own is an internal one, which offers "Try again". */
@@ -344,7 +351,7 @@
     try {
       const sentAt = stamp();
       const page = await listAlbums(api, nextCursor, controller.signal);
-      const holdsFocus = moreArea?.contains(document.activeElement) ?? false;
+      const holdsFocus = moreArea?.contains(focusedElement()) ?? false;
       // A page can repeat an album that a write moved across the cursor; it is listed once.
       const shown = new Set(items.map((item) => item.id));
       const added = page.items.filter((item) => !shown.has(item.id));
@@ -574,6 +581,7 @@
    * read works, its tile takes focus; if not, the problem stays, and the heading takes it.
    */
   async function recover(album: AlbumSummary): Promise<void> {
+    returnTo = null;
     await load();
     if (recovering?.id === album.id) recovering = null;
     if (controller.signal.aborted) return;
@@ -730,7 +738,7 @@
   {:else if status === "loading"}
     <div class="state"><Spinner label="Loading albums" /></div>
   {:else if status === "error" && problem}
-    <div class="state"><ProblemView {problem} onretry={load} /></div>
+    <div class="state"><ProblemView {problem} onretry={retry} /></div>
   {:else if items.length === 0}
     <div class="state">
       <EmptyState

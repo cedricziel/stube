@@ -1,7 +1,13 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { tick } from "svelte";
-  import { moveFocus, tabbable, trapTab } from "./focus.ts";
+  import {
+    focusedElement,
+    focusMovesNext,
+    moveFocus,
+    tabbable,
+    trapTab,
+  } from "./focus.ts";
   import { layerHook } from "./layer-hook.ts";
   import { zoomedIn } from "./zoom.ts";
 
@@ -57,13 +63,13 @@
     const node = dialog;
     if (!node) return;
     if (open && !node.open) {
-      opener = document.activeElement;
+      opener = focusedElement();
       moveFocus(() => {
         node.showModal();
       });
       release = layerHook.open?.(() => {
         if (locked) return false;
-        dialog?.close();
+        shut();
         return true;
       });
       const all = tabbable(node);
@@ -73,9 +79,14 @@
         (first ?? node).focus();
       });
     } else if (!open && node.open) {
-      node.close();
+      shut();
     }
   });
+
+  /** The browser gives the focus back to the opener meanwhile, where nobody went by themselves. */
+  function shut(): void {
+    moveFocus(() => dialog?.close());
+  }
 
   /**
    * A phone held sideways shows less than this above its keyboard. The dialog has `data-low` then,
@@ -128,8 +139,11 @@
     release?.();
     release = undefined;
     open = false;
-    if (opener instanceof HTMLElement) opener.focus();
+    const back = opener;
     opener = null;
+    moveFocus(() => {
+      if (back instanceof HTMLElement) back.focus();
+    });
     onclose?.();
   }
 </script>
@@ -149,6 +163,8 @@
   onclose={closed}
   oncancel={(event) => {
     if (locked) event.preventDefault();
+    // Unless somebody else stops it, the browser closes the dialog next and moves the focus.
+    else focusMovesNext();
   }}
   onkeydown={(event) => {
     // A browser may let a repeated Escape through `cancel`, but not past its key.

@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'texts/hub_texts.dart';
+
 /// Switches the signed-in account to [target]; the shell owns it because it also rebuilds what
 /// the account sees (mobile-apps task 25.2c).
 typedef SwitchHousehold = Future<HouseholdSwitch> Function(MyHousehold target);
@@ -142,6 +144,8 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
             problem.type == 'urn:stube:problem:forbidden');
   }
 
+  HubTexts get _says => HubTexts.ofScreen(context);
+
   MyHousehold? get _current {
     for (final household in _households ?? const <MyHousehold>[]) {
       if (household.current) return household;
@@ -159,19 +163,20 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
   Future<void> _choose() async {
     final households = _households;
     if (households == null || _switching) return;
+    final says = _says;
     final target = await showStubeChoiceSheet<MyHousehold, MyHousehold>(
       context: context,
-      title: 'Switch household',
+      title: says.switchHousehold,
       choices: households,
       labelOf: (household) => household.name,
-      filterLabel: 'Filter households',
-      clearTooltip: 'Clear household filter',
-      emptyMessage: 'No matching households',
+      filterLabel: says.filterHouseholds,
+      clearTooltip: says.clearHouseholdFilter,
+      emptyMessage: says.noMatchingHouseholds,
       row: (context, household) => ListTile(
         leading: const StubeIcon('household'),
         title: Text(household.name),
         trailing: household.current
-            ? const StubeIcon('check', semanticLabel: 'Current')
+            ? StubeIcon('check', semanticLabel: says.currentHousehold)
             : null,
         selected: household.current,
         onTap: () => Navigator.of(context).pop(household),
@@ -217,8 +222,7 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
     _households = _households?.where((item) => item.id != target.id).toList();
     _switching = false;
     _failedTarget = null;
-    _notice =
-        'You are no longer a member of ${target.name}. It was taken off your list.';
+    _notice = _says.noLongerMember(target.name);
   }
 
   void _failedSwitch(MyHousehold target) {
@@ -231,9 +235,9 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
     _switching = false;
     _failedTarget = target;
     final reason = _signInRequired
-        ? '${target.name} needs you to sign in again before you can open it.'
-        : "Couldn't switch to ${target.name}.";
-    _notice = stay == null ? reason : "$reason You're still in $stay.";
+        ? _says.householdNeedsSignIn(target.name)
+        : _says.householdNotSwitched(target.name);
+    _notice = stay == null ? reason : '$reason ${_says.stillIn(stay)}';
   }
 
   Widget _name(List<MyHousehold>? households) {
@@ -244,7 +248,7 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
     return Align(
       alignment: AlignmentDirectional.centerStart,
       child: Tooltip(
-        message: 'Switch household',
+        message: _says.switchHousehold,
         child: TextButton(
           onPressed: _switching ? null : _choose,
           style: touchTarget(),
@@ -276,14 +280,14 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
         children: <Widget>[
           Semantics(
             liveRegion: true,
-            child: const StubeMessageBlock.error(
-              message: "Couldn't load your households.",
-            ),
+            child: StubeMessageBlock.error(message: _says.householdsNotLoaded),
           ),
           TextButton(
             onPressed: _mustSignInAgain ? widget.onSignInAgain : _refresh,
             style: touchTarget(),
-            child: Text(_mustSignInAgain ? 'Sign in again' : 'Try again'),
+            child: Text(
+              _mustSignInAgain ? _says.signInOnceMore : _says.tryAgain,
+            ),
           ),
         ],
       );
@@ -293,20 +297,20 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
         children: [
           Expanded(
             child: Semantics(
-              hint: choices ? 'Choose another household' : null,
+              hint: choices ? _says.chooseHousehold : null,
               child: StubeValueTile(
-                title: 'Household',
+                title: _says.household,
                 icon: 'household',
                 value: households == null
-                    ? 'Loading…'
-                    : (_current?.name ?? 'Unknown'),
+                    ? _says.householdLoading
+                    : (_current?.name ?? _says.householdUnknown),
                 onTap: choices && !_switching ? _choose : null,
               ),
             ),
           ),
           if (households != null)
             IconButton(
-              tooltip: 'Refresh households',
+              tooltip: _says.refreshHouseholds,
               onPressed: _switching ? null : _refresh,
               icon: const Icon(Icons.refresh),
             ),
@@ -320,8 +324,8 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
         if (_current case final current?
             when !widget.compact && _problem == null && !_switching)
           StubeValueTile(
-            title: 'Household members',
-            value: 'People and roles',
+            title: _says.householdMembers,
+            value: _says.peopleAndRoles,
             onTap: () => widget.openMembers(current),
           ),
         if (notice != null) ...<Widget>[
@@ -338,7 +342,9 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
                   ? widget.onSignInAgain
                   : () => unawaited(_switch(retrying.id)),
               style: touchTarget(),
-              child: Text(_signInRequired ? 'Sign in again' : 'Try again'),
+              child: Text(
+                _signInRequired ? _says.signInOnceMore : _says.tryAgain,
+              ),
             ),
         ],
       ],

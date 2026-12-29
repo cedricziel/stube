@@ -41,7 +41,7 @@ An upload goes out over Wi-Fi, or another network the app's rules allow. On a ne
 
 ## What the progress shows
 
-A share you added shows in the Imports list and in the tray above the navigation. Each file has a status and one sentence:
+A share you added shows in the Shared photos list and in the tray above the navigation. Each file has a status and one sentence:
 
 - **Uploading**, **Adding** and **Waiting** mean the file is on its way and goes on without you. **Waiting** names what it waits for, for example a connection, or a busy server.
 - **Added** means the file is in your library, and in the album if you chose one. **Already in your library** means the same file was there, so nothing was uploaded.

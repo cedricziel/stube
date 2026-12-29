@@ -18,6 +18,17 @@ export function tabbable(root: Element): HTMLElement[] {
   );
 }
 
+/**
+ * The element with the focus, or the body when nothing has it. An app is in a shadow root, and
+ * `document.activeElement` names only the element around that.
+ */
+export function focusedElement(): Element | null {
+  let active = document.activeElement;
+  while (active?.shadowRoot?.activeElement)
+    active = active.shadowRoot.activeElement;
+  return active;
+}
+
 let moved = false;
 
 /** Runs `move`, which puts the focus somewhere that nobody went to, as a dialog that opens does. */
@@ -28,6 +39,12 @@ export function moveFocus(move: () => void): void {
   } finally {
     moved = false;
   }
+}
+
+/** As {@link moveFocus}, for a move the browser makes right after the event that is handled now. */
+export function focusMovesNext(): void {
+  moved = true;
+  setTimeout(() => (moved = false));
 }
 
 /** True inside {@link moveFocus}, so also in the focus events it causes. */
@@ -43,9 +60,7 @@ export function trapTab(root: Element, event: KeyboardEvent): void {
     event.preventDefault();
     return;
   }
-  // An app is in a shadow root, and `document` names only the host of that.
-  const tree = root.getRootNode() as Document | ShadowRoot;
-  const active = tree.activeElement;
+  const active = focusedElement();
   if (event.shiftKey && (active === first || !root.contains(active))) {
     event.preventDefault();
     last.focus();

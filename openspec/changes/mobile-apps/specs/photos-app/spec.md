@@ -6,6 +6,45 @@ Defines the Photos app's onboarding and the photo library experience in the `stu
 
 ## ADDED Requirements
 
+### Requirement: Photos has a Settings page
+
+The avatar SHALL open a full "Settings" page: name and server name, then Backup (Photo backup with its state in one line, Shared photos, Remove unfinished imports), Account (a "Switch to" row per other saved account), About (Licences, Server, Version) and Sign out last on its own. A row or group with nothing to offer SHALL be left out. Back from a page a row opened SHALL return to Settings. Its words SHALL be in the account's language.
+
+#### Scenario: Settings with one account
+
+- **WHEN** a person with one saved account and nothing shared opens Settings
+- **THEN** there is no Account group, no Shared photos row and no Remove unfinished imports row
+
+#### Scenario: Version
+
+- **WHEN** the app can read its own version
+- **THEN** Version shows the app's version and build number and the server's version, and otherwise the row is left out
+
+#### Scenario: The backup line stays current
+
+- **WHEN** a backup run goes on, or ends, while Settings is open
+- **THEN** the Photo backup row says what the Library's pill would say, without reopening the page
+
+#### Scenario: A backup that cannot be told
+
+- **WHEN** how the backup stands is not yet read or unknown
+- **THEN** the Photo backup row says "What is backed up, and when"
+
+#### Scenario: German arrives while Settings is open
+
+- **WHEN** the account's language turns out to be German while Settings is open
+- **THEN** the page's words change to German and the page stays open
+
+#### Scenario: A short page
+
+- **WHEN** the page is shorter than the screen
+- **THEN** it starts under the bar
+
+#### Scenario: Cancel sign-out
+
+- **WHEN** a person chooses Sign out and then Cancel
+- **THEN** they are on Settings and still signed in
+
 ### Requirement: Onboarding sets up sign-in and backup
 
 On first launch the Photos app SHALL guide the person through adding a server, signing in, granting photo library access, confirming the device name, and choosing the backup policy and start date, and SHALL let them skip backup setup and still browse the library.

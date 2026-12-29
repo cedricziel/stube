@@ -354,7 +354,7 @@ After confirmation the batch SHALL be written to a durable per-account queue bef
 
 #### Scenario: Each file has its own line
 
-- **WHEN** the person opens "Show files" on a share in the Imports screen
+- **WHEN** the person opens "Show files" on a share in the Shared photos screen
 - **THEN** every file of the share is listed in the order it was added with its name (or "Photo N of M" when it has none) and one status word with one sentence: waiting, checking, uploading with its percentage, adding, added, left out, too large, cancelled, or "Needs you" with the reason; a file in the library but not in the album says so, and one note says the share continues by itself while the app is open when something waits (`import_item_words_test`, `import_item_list_test`)
 
 #### Scenario: Retry or discard one file
@@ -390,7 +390,7 @@ After confirmation the batch SHALL be written to a durable per-account queue bef
 #### Scenario: A connection lost in the middle of a file is a wait, not a call for the person
 
 - **WHEN** the network is lost while a file uploads
-- **THEN** the engine's reading says it goes on by itself (`goesOnByItself`), the row says "Paused" with "Waiting for a connection.", both in the tray and in Imports, and no reason the engine retries by itself says "Resume to try again" (`an_upload_that_loses_the_network_mid_file_waits_by_itself`, `the_engines_word_decides_not_the_name_of_the_reason`, `import_reasons_test`)
+- **THEN** the engine's reading says it goes on by itself (`goesOnByItself`), the row says "Paused" with "Waiting for a connection.", both in the tray and in Shared photos, and no reason the engine retries by itself says "Resume to try again" (`an_upload_that_loses_the_network_mid_file_waits_by_itself`, `the_engines_word_decides_not_the_name_of_the_reason`, `import_reasons_test`)
 
 #### Scenario: The row goes when nothing is open
 

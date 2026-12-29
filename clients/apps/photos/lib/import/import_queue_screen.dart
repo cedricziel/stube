@@ -180,7 +180,7 @@ class _ImportQueueScreenState extends State<ImportQueueScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Semantics(header: true, child: const Text('Imports')),
+      title: Semantics(header: true, child: const Text('Shared photos')),
     ),
     body: SafeArea(child: _body(context)),
   );
@@ -203,14 +203,14 @@ class _ImportQueueScreenState extends State<ImportQueueScreen> {
     final tokens = Theme.of(context).extension<StubeTokens>();
     final batches = _batches;
     if (batches == null && !_failed) {
-      return const StubeLoading(label: 'Reading your imports');
+      return const StubeLoading(label: 'Reading your shared photos');
     }
     if (batches == null || (_failed && batches.isEmpty)) {
       return Semantics(
         liveRegion: true,
         container: true,
         child: StubeEmptyState(
-          title: "Couldn't read your imports",
+          title: "Couldn't read your shared photos",
           icon: 'warning',
           description: 'What is importing is not known right now.',
           action: _retryButton(),
@@ -244,7 +244,7 @@ class _ImportQueueScreenState extends State<ImportQueueScreen> {
                     children: <Widget>[
                       const StubeMessageBlock.error(
                         message:
-                            "Couldn't update your imports. What you see may "
+                            "Couldn't update your shared photos. What you see may "
                             'be out of date.',
                       ),
                       _retryButton(),

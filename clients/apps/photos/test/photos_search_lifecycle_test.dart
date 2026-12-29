@@ -712,7 +712,11 @@ void main() {
 
         net.bucketHolds[secondOrigin] = Completer<void>();
         await accountSheetUnderSearch(tester);
-        await tester.tap(find.text('Bea on $secondOrigin'));
+        await tester.tap(
+          find.byKey(
+            const ValueKey<String>('photos-account:Bea on $secondOrigin'),
+          ),
+        );
         await settle(tester, done: () => shows('Bea'));
         await elapse(tester);
 

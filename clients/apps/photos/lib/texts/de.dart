@@ -128,9 +128,7 @@ class GermanPhotosTexts extends PhotosTexts {
   @override
   String get accountUnavailable => 'Dieses Konto ist gerade nicht verfügbar.';
   @override
-  String get backup => 'Backup';
-  @override
-  String get imports => 'Importe';
+  String get backup => 'Sicherung';
   @override
   String get removeUnfinishedImports => 'Unfertige Importe entfernen';
   @override
@@ -171,6 +169,85 @@ class GermanPhotosTexts extends PhotosTexts {
   @override
   String get signOutStopsImports =>
       'Was du mit Stube Photos geteilt hast, aber noch nicht fertig hinzugefügt ist, wird abgebrochen. Die Originale bleiben, wo sie sind, und schon hinzugefügte Dateien bleiben in deiner Bibliothek.';
+  @override
+  String get settings => 'Einstellungen';
+
+  @override
+  String get signedIn => 'Angemeldet';
+
+  @override
+  String get photoBackup => 'Fotosicherung';
+
+  @override
+  String get whatIsBackedUp => 'Was gesichert ist und wann';
+
+  @override
+  String get sharedPhotos => 'Geteilte Fotos';
+
+  @override
+  String get sharedPhotosValue => 'Fortschritt und was ausgelassen wurde';
+
+  @override
+  String get unusableCopies =>
+      'Stube Photos hat Kopien, die es nicht verwenden kann';
+
+  @override
+  String get account => 'Konto';
+
+  @override
+  String switchTo(String who) => 'Zu $who wechseln';
+
+  @override
+  String get about => 'Info';
+
+  @override
+  String get server => 'Server';
+
+  @override
+  String get version => 'Version';
+
+  @override
+  String get setUpBackup => 'Sicherung einrichten';
+
+  @override
+  String get backupProblem => 'Problem bei der Sicherung';
+
+  @override
+  String backingUp(int count) =>
+      count > 0 ? '$count werden gesichert' : 'Wird gesichert';
+
+  @override
+  String get backupNeedsYou => 'Sicherung braucht dich';
+
+  @override
+  String backupFailed(int count) => '$count fehlgeschlagen';
+
+  @override
+  String get checkBackup => 'Sicherung prüfen';
+
+  @override
+  String get backupOverdue => 'Sicherung überfällig';
+
+  @override
+  String toBackUp(int count) => '$count noch zu sichern';
+
+  @override
+  String backedUp(String when) => 'Gesichert $when';
+
+  @override
+  String get justNow => 'gerade eben';
+
+  @override
+  String minutesAgo(int minutes) => 'vor $minutes Min.';
+
+  @override
+  String todayAt(String time) => 'heute um $time';
+
+  @override
+  String yesterdayAt(String time) => 'gestern um $time';
+
+  @override
+  String dateAt(String date, String time) => 'am $date um $time';
 }
 
 /// Photos in German with "Sie": only the texts that differ.
@@ -294,4 +371,7 @@ class FormalGermanPhotosTexts extends GermanPhotosTexts {
   @override
   String get signOutStopsImports =>
       'Was Sie mit Stube Photos geteilt haben, aber noch nicht fertig hinzugefügt ist, wird abgebrochen. Die Originale bleiben, wo sie sind, und schon hinzugefügte Dateien bleiben in Ihrer Bibliothek.';
+
+  @override
+  String get backupNeedsYou => 'Sicherung braucht Sie';
 }

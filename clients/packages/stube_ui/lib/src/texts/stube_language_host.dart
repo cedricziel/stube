@@ -32,6 +32,7 @@ class StubeLanguageHostState extends State<StubeLanguageHost>
   StubeLanguage? _chosen;
   AccountLanguage? _account;
   bool _answered = false;
+  int _choices = 0;
 
   static StubeLanguage _deviceLanguage() => StubeLanguage.ofDevice(
     WidgetsBinding.instance.platformDispatcher.locales,
@@ -59,8 +60,24 @@ class StubeLanguageHostState extends State<StubeLanguageHost>
     unawaited(_refresh(account, renew: false));
   }
 
-  Future<void> _refresh(AccountLanguage account, {required bool renew}) async {
+  /// Saves [language] for the account that is signed in and uses it at once; null is the language
+  /// of each device. It throws and changes nothing when the server did not take it.
+  Future<void> choose(StubeLanguage? language) async {
+    final account = _account;
+    if (account == null) throw StateError('nobody is signed in');
     bool isCurrent() => mounted && identical(_account, account);
+    await account.choose(language?.tag, isCurrent: isCurrent);
+    if (!isCurrent()) return;
+    // An answer to an earlier question would bring the old choice back.
+    _choices++;
+    _answered = true;
+    setState(() => _chosen = language);
+  }
+
+  Future<void> _refresh(AccountLanguage account, {required bool renew}) async {
+    final choices = _choices;
+    bool isCurrent() =>
+        mounted && identical(_account, account) && choices == _choices;
     try {
       final chosen = await account.refresh(isCurrent: isCurrent, renew: renew);
       if (!isCurrent()) return;
@@ -91,6 +108,7 @@ class StubeLanguageHostState extends State<StubeLanguageHost>
   Widget build(BuildContext context) => StubeLanguageScope(
     language: _chosen ?? _device,
     device: _device,
+    chosen: _chosen,
     child: widget.child,
   );
 }

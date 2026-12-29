@@ -4,7 +4,7 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess } from "@stube/sdk";
-  import { Button, EmptyState, itemMenu, Menu, ProblemView, Spinner, type Point } from "@stube/ui";
+  import { Button, EmptyState, focusedElement, itemMenu, Menu, ProblemView, Spinner, type Point } from "@stube/ui";
   import { bulkSummary, writeState } from "./bulk.ts";
   import { allowedOf, asksToFavourite, menuLabel, menuOf, type DownloadControl, type ItemAction } from "./item-actions.ts";
   import {
@@ -317,7 +317,7 @@
   async function recover(): Promise<void> {
     if (recovering) return;
     recovering = true;
-    const holdsFocus = moreArea?.contains(document.activeElement) ?? false;
+    const holdsFocus = moreArea?.contains(focusedElement()) ?? false;
     epoch += 1;
     try {
       const outcome = await onstale();
@@ -326,7 +326,7 @@
         onannounce("Showing this album from the start.");
         // This screen is read again, and the button focus is on goes with its pages: the title
         // takes the focus if it is still there. A viewer that is open keeps it, and keeps open.
-        if (holdsFocus && moreArea?.contains(document.activeElement)) ontitle();
+        if (holdsFocus && moreArea?.contains(focusedElement())) ontitle();
       }
       await tick();
       if (controller.signal.aborted) return;
@@ -345,7 +345,7 @@
     try {
       const next = await listAlbumAssets(api, id, cursor, controller.signal);
       if (mine !== epoch) return;
-      const holdsFocus = moreArea?.contains(document.activeElement) ?? false;
+      const holdsFocus = moreArea?.contains(focusedElement()) ?? false;
       // A page can repeat a photo that a write moved across the cursor; it is listed once.
       const shown = new Set(items.map((item) => item.id));
       items = [...items, ...untaken(next.items).filter((item) => !shown.has(item.id))];

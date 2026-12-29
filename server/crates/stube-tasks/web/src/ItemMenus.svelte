@@ -11,6 +11,7 @@
     ready,
     complete,
     edit,
+    move,
     remove,
     open,
     editList,
@@ -26,6 +27,8 @@
     ready: boolean;
     complete: (task: T) => void;
     edit: (task: T) => void;
+    /** Moves a task to the list with this ID. */
+    move: (task: T, to: string) => void;
     remove: (task: T) => void;
     open: (id: string) => void;
     editList: (list: L) => void;
@@ -72,6 +75,16 @@
           edit(task);
         },
       },
+      ...lists
+        .filter((list) => list.id !== current?.id)
+        .map((list) => ({
+          id: "move-" + list.id,
+          label: "Move to " + list.name,
+          disabled,
+          onselect: () => {
+            move(task, list.id);
+          },
+        })),
       {
         id: "delete",
         label: "Delete",

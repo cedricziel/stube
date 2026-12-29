@@ -289,12 +289,24 @@ void main() {
 
   Future<void> accountMenu(WidgetTester tester) async {
     if (find
-        .byKey(const ValueKey<String>('photos-account-picker'))
+        .byKey(const ValueKey<String>('photos-settings'))
         .evaluate()
         .isNotEmpty) {
       return;
     }
     await tester.tap(find.byTooltip('Account'));
+    await tester.pumpAndSettle();
+  }
+
+  /// Leaves Settings, so that the Library under it can be looked at.
+  Future<void> closeSettings(WidgetTester tester) async {
+    if (find
+        .byKey(const ValueKey<String>('photos-settings'))
+        .evaluate()
+        .isEmpty) {
+      return;
+    }
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
   }
 
@@ -312,7 +324,9 @@ void main() {
 
   Future<void> confirmSignOut(WidgetTester tester) async {
     await accountMenu(tester);
-    await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+    await tester.ensureVisible(find.widgetWithText(ListTile, 'Sign out'));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
     await tester.pumpAndSettle();
     expect(find.textContaining('backup history stays'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
@@ -354,6 +368,9 @@ void main() {
   }
 
   String label(String who, [String origin = home]) => '$who on $origin';
+
+  Finder accountRow(String label) =>
+      find.byKey(ValueKey<String>('photos-account:$label'));
   Future<void> checkConfirmedRevocationCleanupFailure(
     WidgetTester tester, {
     required bool failFollowupRead,
@@ -446,7 +463,7 @@ void main() {
     await start(tester, [alex, bea]);
     final before = selectionFile().readAsStringSync();
     await picker(tester);
-    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(selectionFile().readAsStringSync(), before);
@@ -454,11 +471,12 @@ void main() {
     await picker(tester);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
+    await closeSettings(tester);
     expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(selectionFile().readAsStringSync(), before);
 
     await picker(tester);
-    await tester.tap(find.text(label('Bea', _second)));
+    await tester.tap(accountRow(label('Bea', _second)));
     await finishRestore(
       tester,
       done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
@@ -495,13 +513,14 @@ void main() {
     final before = selectionFile().readAsStringSync();
     await picker(tester);
     final unavailable = label('Dana', _second);
-    await tester.tap(find.text(unavailable));
-    expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
-    expect(selectionFile().readAsStringSync(), before);
+    await tester.tap(accountRow(unavailable));
     expect(
-      find.text("This account isn't available right now."),
+      find.textContaining("This account isn't available right now."),
       findsOneWidget,
     );
+    await closeSettings(tester);
+    expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
+    expect(selectionFile().readAsStringSync(), before);
     await tester.pumpWidget(const SizedBox());
     var reads = 0;
     await start(
@@ -513,7 +532,7 @@ void main() {
       },
     );
     await picker(tester);
-    await tester.tap(find.text(label('Bea', _second)));
+    await tester.tap(accountRow(label('Bea', _second)));
     await tester.pumpAndSettle();
     await elapse(tester);
     expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
@@ -548,30 +567,32 @@ void main() {
     await tester.pumpAndSettle();
     await picker(tester);
 
-    final sheet = find.byKey(const ValueKey<String>('photos-account-picker'));
+    final settings = find.byKey(const ValueKey<String>('photos-settings'));
     final said = [
       for (final text in tester.widgetList<Text>(
-        find.descendant(of: sheet, matching: find.byType(Text)),
+        find.descendant(of: settings, matching: find.byType(Text)),
       ))
         text.data,
     ];
-    expect(said, [
-      'Bea auf $_second',
-      'Dana auf $_third',
-      'Dieses Konto ist gerade nicht verfügbar.',
-      'Konto auf $_third',
-      'Dieses Konto ist gerade nicht verfügbar.',
-      'Backup',
-      'Abmelden',
-      'Abbrechen',
-    ]);
+    // Name and address stand apart: no "name auf server" sentence is split up.
     expect(
-      (ModalRoute.of(tester.element(sheet))! as ModalBottomSheetRoute)
-          .barrierLabel,
-      'Gitter',
+      said,
+      containsAllInOrder([
+        'Sicherung',
+        'Fotosicherung',
+        'Konto',
+        'Zu Bea wechseln',
+        'second.example.org',
+        'Zu Dana wechseln',
+        'third.example.org\nDieses Konto ist gerade nicht verfügbar.',
+        'Zu Konto wechseln',
+        'third.example.org\nDieses Konto ist gerade nicht verfügbar.',
+      ]),
     );
+    expect(said, contains('Einstellungen'));
+    expect(find.byTooltip('Zurück'), findsOneWidget);
 
-    await tester.tap(find.text('Bea auf $_second'));
+    await tester.tap(find.text('Zu Bea wechseln'));
     await finishRestore(
       tester,
       done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
@@ -586,7 +607,7 @@ void main() {
     final [alex, bea] = await pair(tester);
     await start(tester, [alex, bea], failWrite: true);
     await picker(tester);
-    await tester.tap(find.text(label('Bea', _second)));
+    await tester.tap(accountRow(label('Bea', _second)));
     await finishRestore(
       tester,
       done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
@@ -607,7 +628,7 @@ void main() {
     await start(tester, [alex, bea], gate: gate, freshStarted: started);
     final before = selectionFile().readAsStringSync();
     await picker(tester);
-    await tester.tap(find.text(label('Bea', _second)));
+    await tester.tap(accountRow(label('Bea', _second)));
     await revalidationStarted(tester, started);
     phone.secrets.values.remove(refreshTokenKey(bea.record.accountKey));
     gate.complete();
@@ -621,7 +642,9 @@ void main() {
     expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(selectionFile().readAsStringSync(), before);
     expect(writes, 0);
-    final current = tester.widget<SignedInScreen>(find.byType(SignedInScreen));
+    final current = tester.widget<SignedInScreen>(
+      find.byType(SignedInScreen, skipOffstage: false),
+    );
     expect(
       current.accountChoices.any(
         (choice) => choice.accountKey == bea.record.accountKey,
@@ -629,7 +652,11 @@ void main() {
       isFalse,
     );
     expect(
-      tester.widget<SignedInScreen>(find.byType(SignedInScreen)).accountChoices,
+      tester
+          .widget<SignedInScreen>(
+            find.byType(SignedInScreen, skipOffstage: false),
+          )
+          .accountChoices,
       isEmpty,
     );
   });
@@ -648,7 +675,7 @@ void main() {
     LockFile? lock;
     try {
       await picker(tester);
-      await tester.tap(find.text(label('Bea', _second)));
+      await tester.tap(accountRow(label('Bea', _second)));
       await revalidationStarted(tester, started);
       lock = await real(
         tester,
@@ -672,12 +699,12 @@ void main() {
     expect(selectionFile().readAsStringSync(), before);
     expect(writes, 0);
     await picker(tester);
-    final beaChoice = find.ancestor(
-      of: find.text(label('Bea', _second)),
+    final beaChoice = find.descendant(
+      of: accountRow(label('Bea', _second)),
       matching: find.byType(ListTile),
     );
     expect(tester.widget<ListTile>(beaChoice).enabled, isFalse);
-    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
   });
 
@@ -689,7 +716,7 @@ void main() {
       final started = Completer<void>();
       await start(tester, [alex, bea], gate: gate, freshStarted: started);
       await picker(tester);
-      await tester.tap(find.text(label('Bea', _second)));
+      await tester.tap(accountRow(label('Bea', _second)));
       await revalidationStarted(tester, started);
 
       final changed = stored()
@@ -705,10 +732,12 @@ void main() {
       );
 
       expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
-      expect(find.text(label('Bea', _second)), findsNothing);
+      expect(accountRow(label('Bea', _second)), findsNothing);
       expect(
         tester
-            .widget<SignedInScreen>(find.byType(SignedInScreen))
+            .widget<SignedInScreen>(
+              find.byType(SignedInScreen, skipOffstage: false),
+            )
             .accountChoices,
         isEmpty,
       );
@@ -723,7 +752,9 @@ void main() {
     final started = Completer<void>();
     await start(tester, [alex, bea], gate: gate, freshStarted: started);
     await tester.pumpAndSettle();
-    final screen = tester.widget<SignedInScreen>(find.byType(SignedInScreen));
+    final screen = tester.widget<SignedInScreen>(
+      find.byType(SignedInScreen, skipOffstage: false),
+    );
     expect(screen.busy, isFalse);
     final select = screen.accountChoices
         .singleWhere((choice) => choice.accountKey == bea.record.accountKey)
@@ -754,7 +785,9 @@ void main() {
     final visible = account('visible', name: 'José');
     await start(tester, [alex, formatted, visible]);
 
-    final screen = tester.widget<SignedInScreen>(find.byType(SignedInScreen));
+    final screen = tester.widget<SignedInScreen>(
+      find.byType(SignedInScreen, skipOffstage: false),
+    );
     final choices = screen.accountChoices;
     final duplicate = choices.singleWhere(
       (choice) => choice.accountKey == formatted.record.accountKey,
@@ -769,20 +802,15 @@ void main() {
     expect(legitimate.onSelected, isNotNull);
 
     await picker(tester);
-    expect(find.text(label('Alex')), findsOneWidget);
-    expect(find.text(label('José')).hitTestable(), findsOneWidget);
+    expect(accountRow(label('Alex')), findsOneWidget);
+    expect(accountRow(label('José')).hitTestable(), findsOneWidget);
     final visibleText =
         '${find.byType(Text).evaluate().map((e) => (e.widget as Text).data ?? '').join('\\n')}\\n${semanticsText(tester)}';
     expect(visibleText, contains('José'));
     for (final invisible in ['\u200E', '\u2066', '\u200B', '\uFEFF']) {
       expect(visibleText, isNot(contains(invisible)));
     }
-    expect(
-      find.text(
-        'This account looks like another saved account and cannot be distinguished.',
-      ),
-      findsOneWidget,
-    );
+    expect(find.textContaining('cannot be distinguished'), findsOneWidget);
   });
 
   testWidgets('canonical_name_equivalents_without_email_stay_ambiguous', (
@@ -793,7 +821,9 @@ void main() {
     await start(tester, [composed, decomposed]);
 
     final choice = tester
-        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .widget<SignedInScreen>(
+          find.byType(SignedInScreen, skipOffstage: false),
+        )
         .accountChoices
         .single;
     expect(choice.label, label('Jose\u0301'));
@@ -817,7 +847,9 @@ void main() {
     await start(tester, [current, other]);
 
     final choice = tester
-        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .widget<SignedInScreen>(
+          find.byType(SignedInScreen, skipOffstage: false),
+        )
         .accountChoices
         .single;
     expect(choice.label, label('Alex'));
@@ -851,7 +883,9 @@ void main() {
     await start(tester, [current, shared, unique]);
 
     final choices = tester
-        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .widget<SignedInScreen>(
+          find.byType(SignedInScreen, skipOffstage: false),
+        )
         .accountChoices;
     final sharedChoice = choices.singleWhere(
       (choice) => choice.accountKey == shared.record.accountKey,
@@ -870,12 +904,7 @@ void main() {
     expect(rendered, contains('alex.unique@example.org'));
     expect(rendered, isNot(contains('jos\u00e9@example.org')));
     expect(rendered, isNot(contains('jose\u0301@example.org')));
-    expect(
-      find.text(
-        'This account looks like another saved account and cannot be distinguished.',
-      ),
-      findsOneWidget,
-    );
+    expect(find.textContaining('cannot be distinguished'), findsOneWidget);
   });
 
   testWidgets('revalidation_uses_the_fresh_current_record_for_name_groups', (
@@ -890,7 +919,7 @@ void main() {
     final before = selectionFile().readAsStringSync();
 
     await picker(tester);
-    await tester.tap(find.text(label('Jos\u00e9')));
+    await tester.tap(accountRow(label('Jos\u00e9')));
     await revalidationStarted(tester, started);
     final freshMaria = withRecord(maria, name: 'Jose\u0301');
     restored.result = RestoreResult(
@@ -917,14 +946,16 @@ void main() {
     expect(writes, 0);
     await picker(tester);
     final choice = tester
-        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .widget<SignedInScreen>(
+          find.byType(SignedInScreen, skipOffstage: false),
+        )
         .accountChoices
         .single;
     expect(choice.accountKey, jose.record.accountKey);
     expect(choice.label, label('Jos\u00e9'));
     expect(choice.onSelected, isNull);
     expect(choice.explanation, contains('cannot be distinguished'));
-    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
   });
 
@@ -948,7 +979,7 @@ void main() {
     final before = selectionFile().readAsStringSync();
 
     await picker(tester);
-    await tester.tap(find.text(label('Alex (alex.target@example.org)')));
+    await tester.tap(accountRow(label('Alex (alex.target@example.org)')));
     await revalidationStarted(tester, started);
     final freshEmail = 'alex.shared@example.org';
     final freshCurrent = withRecord(current, email: freshEmail);
@@ -971,7 +1002,9 @@ void main() {
     expect(selectionFile().readAsStringSync(), before);
     expect(writes, 0);
     await picker(tester);
-    final screen = tester.widget<SignedInScreen>(find.byType(SignedInScreen));
+    final screen = tester.widget<SignedInScreen>(
+      find.byType(SignedInScreen, skipOffstage: false),
+    );
     final choice = screen.accountChoices.single;
     expect(choice.accountKey, target.record.accountKey);
     expect(choice.label, label('Alex'));
@@ -980,7 +1013,7 @@ void main() {
     final rendered =
         '${find.byType(Text).evaluate().map((e) => (e.widget as Text).data ?? '').join('\n')}\n${semanticsText(tester)}';
     expect(rendered, isNot(contains(freshEmail)));
-    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
   });
 
@@ -994,7 +1027,7 @@ void main() {
     final before = selectionFile().readAsStringSync();
 
     await picker(tester);
-    await tester.tap(find.text(label('Bea', _second)));
+    await tester.tap(accountRow(label('Bea', _second)));
     await revalidationStarted(tester, started);
     final casey = withRecord(bea, name: 'Casey');
     restored.result = RestoreResult(sessions: [alex, casey]);
@@ -1019,14 +1052,16 @@ void main() {
     );
     await picker(tester);
     final refreshed = tester
-        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .widget<SignedInScreen>(
+          find.byType(SignedInScreen, skipOffstage: false),
+        )
         .accountChoices
         .single;
     expect(refreshed.accountKey, bea.record.accountKey);
     expect(refreshed.label, label('Casey', _second));
     expect(refreshed.onSelected, isNotNull);
 
-    await tester.tap(find.text(label('Casey', _second)));
+    await tester.tap(accountRow(label('Casey', _second)));
     await finishRestore(
       tester,
       done: () => find.bySemanticsLabel('Account, Casey').evaluate().isNotEmpty,
@@ -1058,7 +1093,9 @@ void main() {
     await start(tester, [literalCurrent, generated, otherGenerated]);
 
     final choices = tester
-        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .widget<SignedInScreen>(
+          find.byType(SignedInScreen, skipOffstage: false),
+        )
         .accountChoices;
     final collided = choices.singleWhere(
       (choice) => choice.accountKey == generated.record.accountKey,
@@ -1073,14 +1110,14 @@ void main() {
     expect(distinct.onSelected, isNotNull);
 
     final literalCurrentSemantics = semanticsText(tester);
-    await picker(tester);
     expect(
       find.bySemanticsLabel('Account, Alex (alex.one@example.org)'),
       findsOneWidget,
     );
-    expect(find.text(label('Alex (alex.one@example.org)')), findsNothing);
-    final generatedTile = find.ancestor(
-      of: find.text(label('Alex')),
+    await picker(tester);
+    expect(accountRow(label('Alex (alex.one@example.org)')), findsNothing);
+    final generatedTile = find.descendant(
+      of: accountRow(label('Alex')),
       matching: find.byType(ListTile),
     );
     expect(tester.widget<ListTile>(generatedTile).enabled, isFalse);
@@ -1089,7 +1126,7 @@ void main() {
       isNot(contains('alex.one@example.org')),
     );
     expect(
-      find.text(label('Alex (alex.two@example.org)')).hitTestable(),
+      accountRow(label('Alex (alex.two@example.org)')).hitTestable(),
       findsOneWidget,
     );
     expect(
@@ -1120,7 +1157,9 @@ void main() {
       await start(tester, [current, generated, otherGenerated, literal]);
 
       final choices = tester
-          .widget<SignedInScreen>(find.byType(SignedInScreen))
+          .widget<SignedInScreen>(
+            find.byType(SignedInScreen, skipOffstage: false),
+          )
           .accountChoices;
       final collided = choices.singleWhere(
         (choice) => choice.accountKey == generated.record.accountKey,
@@ -1140,18 +1179,18 @@ void main() {
       expect(distinct.onSelected, isNotNull);
 
       await picker(tester);
-      final generatedTile = find.ancestor(
-        of: find.text(label('Alex')),
+      final generatedTile = find.descendant(
+        of: accountRow(label('Alex')),
         matching: find.byType(ListTile),
       );
-      final literalTile = find.ancestor(
-        of: find.text(label('Alex (alex.literal@example.org)')),
+      final literalTile = find.descendant(
+        of: accountRow(label('Alex (alex.literal@example.org)')),
         matching: find.byType(ListTile),
       );
       expect(tester.widget<ListTile>(generatedTile).enabled, isFalse);
       expect(tester.widget<ListTile>(literalTile).enabled, isFalse);
       expect(
-        find.text(label('Alex (alex.literal@example.org)')),
+        accountRow(label('Alex (alex.literal@example.org)')),
         findsOneWidget,
       );
       final generatedSemantics = tester
@@ -1188,7 +1227,9 @@ void main() {
     await start(tester, [current, withA, withB, withC, literal]);
 
     final choices = tester
-        .widget<SignedInScreen>(find.byType(SignedInScreen))
+        .widget<SignedInScreen>(
+          find.byType(SignedInScreen, skipOffstage: false),
+        )
         .accountChoices;
     final choiceA = choices.singleWhere(
       (choice) => choice.accountKey == withA.record.accountKey,
@@ -1216,19 +1257,19 @@ void main() {
       (label('Alex'), 'a@example.org'),
       (label('Alex (a@example.org)'), 'b@example.org'),
     ]) {
-      final tile = find.ancestor(
-        of: find.text(labelText),
+      final tile = find.descendant(
+        of: accountRow(labelText),
         matching: find.byType(ListTile),
       );
       expect(tester.widget<ListTile>(tile).enabled, isFalse);
       expect(tester.getSemantics(tile).toStringDeep(), isNot(contains(hidden)));
     }
     expect(
-      find.text(label('Alex (a@example.org) (c@example.org)')).hitTestable(),
+      accountRow(label('Alex (a@example.org) (c@example.org)')).hitTestable(),
       findsOneWidget,
     );
     expect(
-      find.text(label('Alex (a@example.org) (b@example.org)')),
+      accountRow(label('Alex (a@example.org) (b@example.org)')),
       findsOneWidget,
     );
   });
@@ -1290,27 +1331,30 @@ void main() {
     final explanation =
         'This account looks like another saved account and cannot be distinguished.';
     final sheet = find.byType(Scrollable).last;
-    expect(find.text(distinct).hitTestable(), findsOneWidget);
-    final firstRect = tester.getRect(find.text(distinct));
-    expect(firstRect.top, greaterThanOrEqualTo(96));
-    expect(firstRect.bottom, lessThanOrEqualTo(612));
+    await tester.ensureVisible(accountRow(distinct));
+    await tester.pumpAndSettle();
+    expect(accountRow(distinct).hitTestable(), findsOneWidget);
     for (final choice in [distinct, ambiguous, label('Bea', _second)]) {
-      await tester.scrollUntilVisible(find.text(choice), 80, scrollable: sheet);
-      await tester.ensureVisible(find.text(choice));
+      await tester.scrollUntilVisible(
+        accountRow(choice),
+        80,
+        scrollable: sheet,
+      );
+      await tester.ensureVisible(accountRow(choice));
       await tester.pumpAndSettle();
-      expect(find.text(choice), findsOneWidget);
+      expect(accountRow(choice), findsOneWidget);
       if (choice != ambiguous) {
-        expect(find.text(choice).hitTestable(), findsOneWidget);
+        expect(accountRow(choice).hitTestable(), findsOneWidget);
       } else {
-        await tester.ensureVisible(find.text(explanation));
+        await tester.ensureVisible(find.textContaining(explanation));
         await tester.pumpAndSettle();
         expect(semanticsText(tester), contains('cannot be'));
       }
       expect(
         tester
             .getSize(
-              find.ancestor(
-                of: find.text(choice),
+              find.descendant(
+                of: accountRow(choice),
                 matching: find.byType(ListTile),
               ),
             )
@@ -1318,7 +1362,7 @@ void main() {
         greaterThanOrEqualTo(48),
       );
     }
-    final cancel = find.widgetWithText(TextButton, 'Cancel');
+    final cancel = find.byType(BackButton);
     for (var i = 0; i < 5 && cancel.evaluate().isEmpty; i++) {
       await tester.drag(sheet, const Offset(0, -400));
       await tester.pumpAndSettle();
@@ -1330,7 +1374,7 @@ void main() {
     expect(find.text('alex-one@example.org'), findsNothing);
     expect(tester.takeException(), isNull);
     expect(
-      tester.getSize(find.byTooltip('Account')).height,
+      tester.getSize(find.byTooltip('Account', skipOffstage: false)).height,
       greaterThanOrEqualTo(48),
     );
     final allText =
@@ -1358,7 +1402,8 @@ void main() {
       ),
     );
     expect(mainSemantics, contains('Account, Alex'));
-    expect(spoken, contains(home));
+    // The address is said as a person types it, without https.
+    expect(spoken, contains(Uri.parse(home).host));
     expect(spoken, contains('This account looks like another saved account'));
     semantics.dispose();
   });
@@ -1371,15 +1416,20 @@ void main() {
     final secrets = Map<String, String>.of(phone.secrets.values);
 
     await accountMenu(tester);
-    await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+    await tester.ensureVisible(find.widgetWithText(ListTile, 'Sign out'));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
     await tester.pumpAndSettle();
     await accountMenu(tester);
-    await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+    await tester.ensureVisible(find.widgetWithText(ListTile, 'Sign out'));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
+    await closeSettings(tester);
 
     expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
     expect(selectionFile().readAsStringSync(), selection);
@@ -1821,10 +1871,12 @@ void main() {
       final oldSessions = restored;
       expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
       await accountMenu(tester);
-      expect(find.widgetWithText(TextButton, 'Sign out'), findsOneWidget);
+      expect(find.widgetWithText(ListTile, 'Sign out'), findsOneWidget);
 
       await accountMenu(tester);
-      await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+      await tester.ensureVisible(find.widgetWithText(ListTile, 'Sign out'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
       await tester.pumpAndSettle();
       expect(find.textContaining('backup history stays'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
@@ -1910,7 +1962,9 @@ void main() {
       await start(tester, accounts);
 
       await accountMenu(tester);
-      await tester.tap(find.widgetWithText(TextButton, 'Sign out'));
+      await tester.ensureVisible(find.widgetWithText(ListTile, 'Sign out'));
+      await tester.pump();
+      await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
       await tester.pumpAndSettle();
       final backup = find.textContaining('stay in your library.');
       expect(backup, findsOneWidget);
@@ -1975,7 +2029,7 @@ void main() {
       await start(tester, [alex, bea], preserveSelection: true);
       expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
       await picker(tester);
-      expect(find.textContaining('Alex on $home'), findsOneWidget);
+      expect(accountRow(label('Alex')), findsOneWidget);
     },
   );
 
@@ -2162,8 +2216,8 @@ void main() {
       await start(tester, [alex, bea, cora], preserveSelection: true);
       expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
       await picker(tester);
-      expect(find.text(label('Alex')), findsNothing);
-      expect(find.text(label('Cora', _third)), findsOneWidget);
+      expect(accountRow(label('Alex')), findsNothing);
+      expect(accountRow(label('Cora', _third)), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
       final stale = stored()..['account'] = alex.record.accountKey;
@@ -2298,8 +2352,8 @@ void main() {
       expect(stored()['suppressedAccounts'], contains(alex.record.accountKey));
 
       await picker(tester);
-      expect(find.text(label('Alex')), findsNothing);
-      await tester.tap(find.text(label('Cora', _third)));
+      expect(accountRow(label('Alex')), findsNothing);
+      await tester.tap(accountRow(label('Cora', _third)));
       await finishRestore(
         tester,
         done: () =>
@@ -2312,8 +2366,8 @@ void main() {
       await start(tester, [alex, bea, cora], preserveSelection: true);
       expect(find.bySemanticsLabel('Account, Cora'), findsOneWidget);
       await picker(tester);
-      expect(find.text(label('Alex')), findsNothing);
-      expect(find.text(label('Bea', _second)), findsOneWidget);
+      expect(accountRow(label('Alex')), findsNothing);
+      expect(accountRow(label('Bea', _second)), findsOneWidget);
     },
   );
 
@@ -2333,14 +2387,14 @@ void main() {
     await settle(tester, done: () => started.isCompleted);
     expect(restored.signOutCalls, 1);
     expect(
-      find.byKey(const ValueKey<String>('photos-account-picker')),
+      find.byKey(const ValueKey<String>('photos-settings')),
       findsNothing,
       reason: 'the in-flight sign-out dismisses the account menu',
     );
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
     expect(
-      find.byKey(const ValueKey<String>('photos-account-picker')),
+      find.byKey(const ValueKey<String>('photos-settings')),
       findsNothing,
       reason: 'account actions stay blocked while sign-out is in flight',
     );
@@ -2366,10 +2420,12 @@ void main() {
     final [alex, bea] = await pair(tester);
     await start(tester, [alex, bea]);
     await picker(tester);
-    await tester.tap(find.text(label('Bea', _second)));
+    await tester.tap(accountRow(label('Bea', _second)));
     await revalidationStarted(tester, restored.targetStarted);
 
-    final screen = tester.widget<SignedInScreen>(find.byType(SignedInScreen));
+    final screen = tester.widget<SignedInScreen>(
+      find.byType(SignedInScreen, skipOffstage: false),
+    );
     await screen.onAuthenticationFailure!(alex);
     expect(restored.signOutCalls, 0);
 
@@ -2473,7 +2529,7 @@ void main() {
     expect(albumRequests(), hasLength(2));
 
     await picker(tester);
-    await tester.tap(find.text(label('Bea', _second)));
+    await tester.tap(accountRow(label('Bea', _second)));
     await revalidationStarted(tester, restored.targetStarted);
     restored.targetFreshResult = RestoreResult(sessions: [bea]);
     restored.targetResult.complete(restored.targetFreshResult!);
@@ -2491,7 +2547,7 @@ void main() {
     );
 
     await picker(tester);
-    await tester.tap(find.text(label('Alex')));
+    await tester.tap(accountRow(label('Alex')));
     await revalidationStarted(tester, restored.targetStarted);
     restored.targetFreshResult = RestoreResult(sessions: [alex]);
     restored.targetResult.complete(restored.targetFreshResult!);
@@ -2502,14 +2558,16 @@ void main() {
     await albums(tester);
     expect(find.text('Try again later'), findsOneWidget);
     expect(
-      albumRequests(),
-      hasLength(3),
+      albumRequests().where((r) => r.url.host != Uri.parse(_second).host),
+      hasLength(2),
       reason: 'A cannot request before expiry',
     );
+    // Leaving Settings, a page over the Library, reads B's list once more.
+    final before = albumRequests().length;
 
     await tester.pump(const Duration(seconds: 30));
     await settle(tester);
-    expect(albumRequests(), hasLength(4));
+    expect(albumRequests(), hasLength(before + 1));
     expect(
       albumRequests().last.headers['authorization'],
       'Bearer $accessToken',

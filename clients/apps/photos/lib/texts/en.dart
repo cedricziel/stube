@@ -133,8 +133,6 @@ class EnglishPhotosTexts extends PhotosTexts {
   @override
   String get backup => 'Backup';
   @override
-  String get imports => 'Imports';
-  @override
   String get removeUnfinishedImports => 'Remove unfinished imports';
   @override
   String get signInAgainForLibrary => 'Sign in again to view your library';
@@ -176,4 +174,82 @@ class EnglishPhotosTexts extends PhotosTexts {
   @override
   String get signOutStopsImports =>
       'Anything you shared to Stube Photos that is still being added stops. The originals stay where they are, and files already added stay in your library.';
+
+  @override
+  String get settings => 'Settings';
+
+  @override
+  String get signedIn => 'Signed in';
+
+  @override
+  String get photoBackup => 'Photo backup';
+
+  @override
+  String get whatIsBackedUp => 'What is backed up, and when';
+
+  @override
+  String get sharedPhotos => 'Shared photos';
+
+  @override
+  String get sharedPhotosValue => 'Progress and what was left out';
+
+  @override
+  String get unusableCopies => 'Stube Photos is holding copies it cannot use';
+
+  @override
+  String get account => 'Account';
+
+  @override
+  String switchTo(String who) => 'Switch to $who';
+
+  @override
+  String get about => 'About';
+
+  @override
+  String get server => 'Server';
+
+  @override
+  String get version => 'Version';
+
+  @override
+  String get setUpBackup => 'Set up backup';
+
+  @override
+  String get backupProblem => 'Backup problem';
+
+  @override
+  String backingUp(int count) => count > 0 ? 'Backing up $count' : 'Backing up';
+
+  @override
+  String get backupNeedsYou => 'Backup needs you';
+
+  @override
+  String backupFailed(int count) => '$count failed';
+
+  @override
+  String get checkBackup => 'Check backup';
+
+  @override
+  String get backupOverdue => 'Backup overdue';
+
+  @override
+  String toBackUp(int count) => '$count to back up';
+
+  @override
+  String backedUp(String when) => 'Backed up $when';
+
+  @override
+  String get justNow => 'just now';
+
+  @override
+  String minutesAgo(int minutes) => '$minutes min ago';
+
+  @override
+  String todayAt(String time) => 'today at $time';
+
+  @override
+  String yesterdayAt(String time) => 'yesterday at $time';
+
+  @override
+  String dateAt(String date, String time) => '$date at $time';
 }

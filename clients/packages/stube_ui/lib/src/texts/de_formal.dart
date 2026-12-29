@@ -88,4 +88,7 @@ class FormalGermanTexts extends GermanTexts {
     AdoptFailure.abandoned =>
       'Diese Anmeldung endete, bevor sie gespeichert werden konnte.',
   };
+  @override
+  String get languageNotSaved =>
+      'Die Sprache konnte nicht gespeichert werden. Prüfen Sie Ihre Verbindung und versuchen Sie es noch einmal.';
 }

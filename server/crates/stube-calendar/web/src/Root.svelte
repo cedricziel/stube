@@ -20,9 +20,7 @@
     FORM,
     linked,
     lost,
-    path as eventPath,
     read,
-    request,
     signedOut,
     withPeople,
     type Calendar,
@@ -30,7 +28,7 @@
     type Opened,
     type Outcome,
   } from "./api.ts";
-  import { clientOf, type Schemas } from "./client.ts";
+  import { clientOf, local, type Schemas } from "./client.ts";
   import Day from "./Day.svelte";
   import DeleteCalendar from "./DeleteCalendar.svelte";
   import Deleted from "./Deleted.svelte";
@@ -262,8 +260,10 @@
       if (row) return { row, day: on(row) };
     }
     try {
-      const answer = await request(ctx, eventPath({ id }));
-      const { event } = (await answer.json()) as Pick<Opened, "event">;
+      const { data } = await clientOf(ctx).GET("/api/calendar/v1/events/{id}", {
+        params: { path: { id: local(id) } },
+      });
+      const { event } = data;
       const start = event?.start.date ?? event?.start.date_time?.slice(0, 10);
       if (!day && start) return await locate({ id, day: start });
       return { day, notice: "This event is not on that day any more." };

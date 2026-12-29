@@ -73,7 +73,7 @@ void main() {
     );
   }
 
-  final picker = find.byKey(const ValueKey<String>('photos-account-picker'));
+  final picker = find.byKey(const ValueKey<String>('photos-settings'));
   final accountButton = find.ancestor(
     of: find.byTooltip('Account'),
     matching: find.byType(IconButton),
@@ -95,6 +95,9 @@ void main() {
         (
           accountKey: session.record.accountKey,
           label: 'Alex on home',
+          name: 'Alex',
+          email: null,
+          address: 'home',
           explanation: null,
           onSelected: () {},
         ),
@@ -146,7 +149,7 @@ void main() {
     },
   );
 
-  testWidgets('the menu names the imports in German', (tester) async {
+  testWidgets('Settings is in German, its imports too', (tester) async {
     final client = MockClient((_) async => http.Response('{}', 500));
     addTearDown(client.close);
     final session = await session_(tester);
@@ -176,9 +179,9 @@ void main() {
     await tester.tap(accountButton);
     await tester.pumpAndSettle();
 
-    expect(find.widgetWithText(TextButton, 'Importe'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'Geteilte Fotos'), findsOneWidget);
     expect(
-      find.widgetWithText(TextButton, 'Unfertige Importe entfernen'),
+      find.widgetWithText(ListTile, 'Unfertige Importe entfernen'),
       findsOneWidget,
     );
   });

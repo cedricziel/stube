@@ -145,4 +145,19 @@ class EnglishTexts extends StubeTexts {
   };
   @override
   String get signOut => 'Sign out';
+  @override
+  String get licenses => 'Licences';
+  @override
+  String get licensesMeaning => 'Open source software and fonts';
+  @override
+  String get language => 'Language';
+  @override
+  String get deviceLanguage => 'Same as this device';
+  @override
+  String get deviceLanguageAdvice => 'Each device uses its own language.';
+  @override
+  String get currentLanguage => 'Current';
+  @override
+  String get languageNotSaved =>
+      "Couldn't save the language. Check your connection and try again.";
 }
