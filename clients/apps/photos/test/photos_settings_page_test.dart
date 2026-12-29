@@ -97,6 +97,8 @@ void main() {
     expect(row('Photo backup'), findsOne);
     expect(find.text('12 to back up'), findsOne);
     expect(row('Licences'), findsOne);
+    // Like the rows around it, it has no leading icon.
+    expect(tester.widget<ListTile>(row('Licences')).leading, isNull);
     expect(row('Server'), findsOne);
     expect(find.text('Family server\nhome.example.org'), findsOne);
     expect(row('Sign out'), findsOne);

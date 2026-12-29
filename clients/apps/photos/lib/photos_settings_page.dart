@@ -237,7 +237,7 @@ class _PhotosSettingsPageState extends State<PhotosSettingsPage> {
         title: 'About',
         card: true,
         children: <Widget>[
-          const StubeLicensesTile(appName: 'Stube Photos'),
+          const StubeLicensesTile(appName: 'Stube Photos', icon: null),
           StubeValueTile(
             title: 'Server',
             value: [if (server.isNotEmpty) server, address].join('\n'),
