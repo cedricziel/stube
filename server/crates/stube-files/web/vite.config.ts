@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
 import { stube } from "@stube/vite-plugin";
@@ -40,17 +41,25 @@ function entitiesWithoutPage(): Plugin {
 /**
  * PDF.js without what Files never runs: XFA forms, page editing and the global object. It also turns
  * a function written in a PDF into a WebAssembly program where it can; its other reader is taken.
+ * It asks `pdf.limits.ts` about the lists of steps it runs inside a page.
  * A version of PDF.js that reads differently here stops the build.
  */
 function smallerPdf(): Plugin {
+  const limits = JSON.stringify(fileURLToPath(new URL("src/pdf.limits.ts", import.meta.url)));
+  const draws = [
+    "if (!operationsFilter || operationsFilter(i, operatorList)) {",
+    "if (countStep(this, !continueCallback, OPS, fnArray[i], argsArray[i]) && (!operationsFilter || operationsFilter(i, operatorList))) {",
+  ] as const;
   const changes: Record<string, readonly (readonly [string | RegExp, string])[]> = {
-    "pdf.mjs": [[/^globalThis\.pdfjsLib = \{[^}]*\};$/m, ""]],
+    "pdf.mjs": [[/^globalThis\.pdfjsLib = \{[^}]*\};$/m, ""], draws],
+    "pdf.renderer.mjs": [draws],
     "pdf.worker.mjs": [
       ["data ? new XFAFactory(data) : null", "null"],
       ['XFAFactory.getRichTextAsHtml(dict.get("RC"))', "null"],
       ['XFAFactory.getRichTextAsHtml(parentItem.get("RC"))', "null"],
       ["if (factory.useWasm) {", "if (false) {"],
       ["new PDFEditor()", "null"],
+      ["operation.args = null;", "if (endsHere(task, operatorList)) return resolve();\noperation.args = null;"],
     ],
   };
   return {
@@ -62,7 +71,8 @@ function smallerPdf(): Plugin {
         if (code.split(from).length !== 2) this.error(`PDF.js changed: ${String(from)}`);
         code = code.replace(from, to);
       }
-      return { code, map: null };
+      const asks = file === "pdf.worker.mjs" ? "endsHere" : "countStep";
+      return { code: `import { ${asks} } from ${limits};\n${code}`, map: null };
     },
     // The build drops the header of PDF.js, and its decoders, fonts and maps come as data.
     generateBundle(_, bundle) {

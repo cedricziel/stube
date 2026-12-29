@@ -1,5 +1,5 @@
 import { type Api, SESSION } from "./backend.ts";
-import { BROKEN, BUSY, HARMFUL, LETTER, LONG, PAGE_AS_PDF, PROTECTED, SCAN } from "./pdf-files.ts";
+import { BROKEN, BUSY, HARMFUL, INNER_DRAWN, INNER_REFUSED, LETTER, LONG, PAGE_AS_PDF, PROTECTED, SCAN } from "./pdf-files.ts";
 
 const uuid = (n: number): string => `0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const node = (n: number, name: string, size: number | null) => ({
@@ -25,6 +25,7 @@ const FILES: readonly (readonly [string, () => Buffer])[] = [
   ["Protected.pdf", () => PROTECTED],
   ["Broken.pdf", () => BROKEN],
   ["Web page.pdf", () => PAGE_AS_PDF],
+  ...Object.entries({ ...INNER_REFUSED, ...INNER_DRAWN }).map(([name, make]) => [`Inside, ${name}.pdf`, make] as const),
   ...Object.entries(BUSY).map(([name, make]) => [`Busy, ${name}.pdf`, make] as const),
 ];
 const NODES = FILES.map(([name], at) => node(10 + at, name, 4096));
