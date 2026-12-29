@@ -21,6 +21,7 @@ pub mod items;
 mod jobs;
 mod link_download;
 mod mcp;
+mod mount_tools;
 pub mod mounts;
 pub mod names;
 pub mod nodes;
@@ -381,6 +382,9 @@ impl Module for Files {
                 "get_paperwork" | "set_paperwork" | "remove_paperwork" => {
                     paperwork::call(module, ctx, action, args).await
                 }
+                action if mount_tools::ACTIONS.contains(&action) => {
+                    mount_tools::call(module, ctx, action, args).await
+                }
                 "note_links" => note_links::call(module, ctx, &args).await,
                 "rename_note" => note_rename::call(module, ctx, args).await,
                 "list_note_tags" => note_tags::call(module, ctx, &args).await,
@@ -455,6 +459,9 @@ fn add_sync_report(contributions: &mut Contributions) -> Result<(), ModuleError>
     contributions.add(sync_pairings::stop::tool().map_err(|error| ModuleError(error.to_string()))?);
     contributions.add(sync_pairings::tool().map_err(|error| ModuleError(error.to_string()))?);
     contributions.add(sync_report::tool().map_err(|error| ModuleError(error.to_string()))?);
+    for tool in mount_tools::tools().map_err(|error| ModuleError(error.to_string()))? {
+        contributions.add(tool);
+    }
     Ok(())
 }
 

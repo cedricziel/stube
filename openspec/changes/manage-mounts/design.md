@@ -36,7 +36,7 @@ The routes know households by UUID only, and a server admin cannot choose from U
 
 ## D5. MCP (group 3)
 
-Files D25 left mount administration out of MCP. This change amends that for what a household admin does: each tool calls the service function of its REST route, which holds the only check. The server admin's household list stays REST only, with a documented `ParityExemption`, because a tool call cannot carry a step-up.
+Files D25 left mount administration out of MCP. This change amends that for what a household admin does: each tool calls the service function of its REST route, which holds the only check. The server admin's household list stays REST only, with a documented `ParityExemption`, because a tool call cannot carry a step-up. `files_mounts` also answers what can be attached, so attaching needs no fifth tool. `files_mount_scan` only starts a plain scan: confirming held removals or another disk stays on the Mounts page, because a person must look at the disk first.
 
 ## D6. Folders added in the app (group 4)
 

@@ -21,8 +21,8 @@ Requires: manage-mounts group 1 ("A household admin manages mounted folders in F
 
 Requires: manage-mounts group 1 ("A household admin manages mounted folders in Files").
 
-- [ ] 3.1 The tools for list, attach, scan and detach give the REST result and refuse the same people; prove with parity cases through the real server.
-- [ ] 3.2 The server admin's routes carry a documented `ParityExemption`; prove with the parity check at startup.
+- [x] 3.1 The tools for list, attach, scan and detach give the REST result and refuse the same people; prove with `stube` `tests/files_mount_tools.rs` through the real server.
+- [x] 3.2 `src/mount_tools.rs` documents the `ParityExemption` of the server admin's routes and of a scan that confirms something. The type names a tool, so it cannot record a route.
 
 ## 4. A server admin adds and removes folders in the app
 
