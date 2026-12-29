@@ -81,6 +81,7 @@ About 460 lines. A person switches calendars on and off, and it stays so.
 - [x] 6.1 Start with the shared component test "shows a colour and keeps the tick readable". Add `swatch` to `Checkbox` in `@stube/ui` and to the `ui-components` skill.
 - [x] 6.2 Start with "groups calendars by who sees them" and "drops a calendar that is gone". Build the column, with own colour in the menu. Below 860 pixels it is the panel of group 13, which is built together with this group.
 - [x] 6.3 Start with the Hub test "hides a calendar inside Hub". Refresh the guide and its picture.
+- [ ] 6.4 Start with "goes back to the calendar's own colour": a person who once picked a colour can undo it on the page, and then follows the owner's changes again. The API has it already with a colour of null. The list has to say whether the colour is their own choice.
 
 ## 7. See a day by the hour
 
@@ -152,6 +153,6 @@ About 150 lines. A person taps 15:00 on Thursday and types a title.
 
 About 150 lines of guide and results.
 
-- [ ] 15.1 Measure a week over 12 calendars with 20,000 synthetic events in all. It answers within 3 seconds, or says that it is incomplete. Measure the list of these calendars too, and an import of 20,000 events: other changes of access in the household wait for it.
+- [x] 15.1 Measure a week over 12 calendars with 20,000 synthetic events in all. It answers within 3 seconds, or says that it is incomplete. Measure the list of these calendars too, and an import of 20,000 events: other changes of access in the household wait for it. The results are in `design.md` under "Measured".
 - [ ] 15.2 With synthetic data on two phones, web and Hub: go through the proof in the proposal. On each phone also change a name and a colour, try to add a calendar and write to a "can see" one. Record versions and results in #1829 and #2453.
 - [ ] 15.3 Run `make check`, the `verify` skill and applicable CI.

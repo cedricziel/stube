@@ -640,13 +640,36 @@ that the sharing tools serve Files only, in the pull request that changes them.
   their own menus. A guest, who has no list, still finds it in **More actions**.
 - Tasks: groups 6 and 13 are built together.
 
+## Measured
+
+2026-12-29, a release build and its database on one machine with 6 cores, synthetic events, one
+person with 12 added calendars and 20,000 events in all:
+
+| What | Time |
+| --- | --- |
+| One answer for a week, 5 % of the events repeat weekly without an end | 27 to 33 ms |
+| The whole week as the page loads it, 672 events in 4 answers | 0.12 s |
+| One answer for a week when all 20,000 repeat weekly without an end | 0.37 to 0.39 s, complete |
+| The list of the 14 calendars | 14 to 20 ms |
+| An import of 20,000 events, 5 MB | 0.35 to 0.45 s |
+| A new share by another person during that import | 0.02 to 0.31 s, at most until the import ends |
+| The week or the list during that import | 20 to 50 ms |
+
+- **Access:** the list reads the access 6 times for each added calendar after a change of
+  access, and 4 times otherwise. 22 calendars take 16 to 22 ms.
+- **Search after an import:** a job tells search about 1,000 to 1,400 events a second, so about
+  20 seconds for 20,000. Until it is done, saving one event takes 0.1 to 0.5 s instead of
+  about 10 ms. With five such imports in a row most saves took 0.3 to 1.8 s.
+- **Many answers:** each answer reads the week again. All 20,000 days of the last case would
+  be 100 answers of 0.4 s. No real week has that many events.
+
 ## Risks / Trade-offs
 
 - **A person shares the wrong calendar.** Only the owner can, one share at a time, after
   a question with the number of events. Private cannot be shared at all.
 - **Many calendars in one range.** A person can see up to 20 for each member of the
-  household. The limits of one answer hold, and hidden ones are not read. Group 15
-  measures a week over 12 calendars with 20,000 events in all.
+  household. The limits of one answer hold, and hidden ones are not read. See
+  "Measured" for 12 calendars with 20,000 events in all.
 - **Phones find a new calendar late**, some only when the account is added again. The
   guide already says so.
 - **A phone may nag when a change of name is refused.** Group 15 tries it. If one does,
