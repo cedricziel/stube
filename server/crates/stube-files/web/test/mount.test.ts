@@ -101,7 +101,7 @@ describe("Files bundle", () => {
         next_cursor: "c 1",
         state: "s1",
       },
-      [childrenPath(DOCS.id, "&cursor=c%201")]: {
+      [childrenPath(DOCS.id, "&cursor=c+1")]: {
         items: [node(fileId(6), "taxes.pdf")],
         next_cursor: null,
         state: "s1",

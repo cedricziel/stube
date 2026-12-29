@@ -1,6 +1,6 @@
 /** Notebook REST calls (notes-app D2 and D3). */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
-import { newKey, pathId, post } from "../api.ts";
+import { newKey, pathId } from "../api.ts";
 import { clientOf, type Schemas } from "../client.ts";
 
 /** A folder of notes, by its global ID. */
@@ -140,18 +140,8 @@ export async function listTagged(
   return new Set(entries.map((entry) => entry.id));
 }
 
-export interface Renamed {
-  /** The new name of the file. */
-  readonly name: string;
-  /** How many notes have the new name in their links. */
-  readonly changed: number;
-  /** How many notes keep a link to the old name. */
-  readonly not_changed: number;
-  /** Whether links were looked for: only when the person may open the whole notebook. */
-  readonly links_checked: boolean;
-  /** More notes link here than one rename can change. `not_changed` is their number. */
-  readonly too_many_links: boolean;
-}
+/** What a rename did, or would do. `not_changed` counts the notes that keep a link to the old name. */
+export type Renamed = Omit<Schemas["RenamedNote"], "id">;
 
 /** Renames a note and the links to it, or only counts them. */
 export async function renameNote(
@@ -165,9 +155,7 @@ export async function renameNote(
   key: string,
   signal: AbortSignal,
 ): Promise<Renamed> {
-  const path = `/api/files/v1/files/${pathId(note)}/note-rename`;
-  const headers = { "Idempotency-Key": key };
-  return (await (
-    await post(api, path, body, signal, "POST", headers)
-  ).json()) as Renamed;
+  const params = { path: { id: pathId(note) }, header: { "Idempotency-Key": key } };
+  const { data } = await clientOf(api).POST("/api/files/v1/files/{id}/note-rename", { params, body, signal });
+  return data;
 }
