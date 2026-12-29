@@ -915,10 +915,9 @@ async fn a_full_scan_that_failed_is_reported() {
     .unwrap();
     tx.commit().await.unwrap();
 
-    let shown =
-        stube_files::mounts::show(&world.ctx, &world.owner, &World::mount_gid(world.mount))
-            .await
-            .unwrap();
+    let shown = stube_files::mounts::show(&world.ctx, &world.owner, &World::mount_gid(world.mount))
+        .await
+        .unwrap();
 
     assert_eq!(
         shown.problem,

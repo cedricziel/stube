@@ -561,10 +561,6 @@ pub fn recover_schedule() -> RecurringJob {
 ///
 /// `forbidden` when instance settings are unavailable, `validation` never, or `internal`
 /// on a database failure.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the pass reads as one report: revocations, then returning roots"
-)]
 pub async fn recover_attachments(ctx: &ModuleCtx, scope: &TxScope) -> Result<usize, Problem> {
     let household = scope.household();
     let config = config(ctx)?;
