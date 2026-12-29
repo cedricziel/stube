@@ -64,6 +64,7 @@ Files SHALL keep a supplier, a date and an amount with its currency for a file, 
 
 - **WHEN** a person opens the file or its folder through a share link
 - **THEN** no answer holds the values
+- **AND** asking for them is refused with 403 `urn:stube:problem:forbidden`
 
 #### Scenario: Two people correct at once
 
@@ -74,11 +75,22 @@ Files SHALL keep a supplier, a date and an amount with its currency for a file, 
 
 - **WHEN** a request to save the values is repeated with the same `Idempotency-Key`
 - **THEN** the first answer is returned, and the version does not rise again
+- **AND** a person who lost the access since does not get it
 
 #### Scenario: A wrong value
 
-- **WHEN** an amount has no currency, or the date does not exist
-- **THEN** the answer is 400 `urn:stube:problem:validation` and names the field
+- **WHEN** an amount has no currency or is not a whole number of its smallest unit, or the date does not exist
+- **THEN** the answer is 400 `urn:stube:problem:validation`, names the field and does not repeat the value
+
+#### Scenario: Nothing leaves with the change
+
+- **WHEN** a member saves the values
+- **THEN** no log line, event or activity holds them
+
+#### Scenario: A mounted disk
+
+- **WHEN** a member sets or removes the values of a file on a mounted disk
+- **THEN** the answer is 403 `urn:stube:problem:files:read-only`, and nothing is stored
 
 ### Requirement: Paperwork is found by its values and its words
 

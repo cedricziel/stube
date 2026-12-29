@@ -170,6 +170,7 @@ async fn visible_items(
     count_children(tx, &mut items).await?;
     let mut items: Vec<NodeItem> = items.into_iter().map(|(_, item)| item).collect();
     crate::scan_text::describe(tx, principal, &mut items).await?;
+    crate::paperwork::describe(tx, principal, &mut items).await?;
     Ok(items)
 }
 

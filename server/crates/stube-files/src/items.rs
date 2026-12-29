@@ -47,6 +47,10 @@ pub struct NodeItem {
     /// Whether the words on a scan were read; only a listing and `POST /nodes/stat` set it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scan_text: Option<crate::scan_text::Reading>,
+    /// Supplier, date and amount, when a person wrote them; only a listing and
+    /// `POST /nodes/stat` set it, and never for a share link.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paperwork: Option<crate::paperwork::Paperwork>,
 }
 
 /// The live entries of a folder, each number stopping at [`ChildCount::CAP`].
@@ -155,6 +159,7 @@ impl NodeItem {
             available: true,
             child_count: None,
             scan_text: None,
+            paperwork: None,
         })
     }
 
