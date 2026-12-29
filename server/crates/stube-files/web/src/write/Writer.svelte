@@ -18,6 +18,7 @@
   import { placeOf, sourceOf, stateOf } from "./bytes.ts";
   import { markdown } from "./grammar.ts";
   import { block, cell, edge, indent, link, toggle } from "./commands.ts";
+  import { once } from "./late.ts";
   import {
     again,
     headingAt,
@@ -169,6 +170,7 @@
 
   const extensions = () => [
     history(),
+    once(),
     look.of(source ? [] : live(page)),
     lock.of(locked(readonly)),
     called.of(calledBy(label)),
