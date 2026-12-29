@@ -133,6 +133,20 @@ export function notesServer() {
         const items = all.filter((one) => one.parent === id);
         return Response.json({ items, next_cursor: null, state: "1" });
       }
+      const file = `stube:files:file:${node[1] ?? ""}`;
+      const found = files.get(file);
+      if (found)
+        return Response.json({
+          id: file,
+          kind: "file",
+          name: found.name,
+          parent: found.parent,
+          size: found.text.length,
+          media_type: "text/markdown",
+          available: true,
+          origin: "managed",
+          version: found.version,
+        });
       return Response.json(
         all.find((one) => one.id === id) ?? { id, kind: "folder", name: "" },
       );
@@ -317,11 +331,15 @@ export function filled(): NotesServer {
 }
 
 /** Mounts Notes and follows its own navigation, as a window does. */
-export function openNotes(server: NotesServer, path = "/") {
+export function openNotes(
+  server: NotesServer,
+  path = "/",
+  module: "notes" | "files" = "notes",
+) {
   const el = document.createElement("div");
   document.body.append(el);
   const base = createTestContext({
-    module: { id: "notes", version: "0.1.0" },
+    module: { id: module, version: "0.1.0" },
     route: path,
   });
   const listeners = new Set<(route: ModuleContext["route"]) => void>();

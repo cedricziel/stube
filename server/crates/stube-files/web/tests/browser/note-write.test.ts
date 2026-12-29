@@ -3,7 +3,7 @@ import { axeViolations } from "../../test/axe.ts";
 import { page, userEvent } from "vitest/browser";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/fonts.css";
-import { fileId, folderId } from "../../test/fixtures.ts";
+import { fileId, folderId, problem } from "../../test/fixtures.ts";
 import { BOOK, notePath, notesServer, openNotes } from "../../test/notes-server.ts";
 
 const TRIPS = folderId(2);
@@ -73,7 +73,7 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function open(width = 980, height = 760, text = TEXT, canEdit = true, pictured = false) {
+async function open(width = 980, height = 760, text = TEXT, canEdit = true, pictured = false, route = notePath(NOTE)) {
   await page.viewport(width, height);
   const server = notesServer();
   server.books.push({
@@ -99,7 +99,7 @@ async function open(width = 980, height = 760, text = TEXT, canEdit = true, pict
     });
   }
   document.body.style.margin = "0";
-  const app = openNotes(server, notePath(NOTE));
+  const app = openNotes(server, route, route.startsWith("/file/") ? "files" : "notes");
   app.el.style.blockSize = "100vh";
   app.el.style.background = "var(--surface)";
   app.el.style.color = "var(--ink)";
@@ -187,6 +187,23 @@ function touch(el: HTMLElement, words: string): () => void {
   };
 }
 
+/** A touch screen. Safari lays its keyboard over the page: only the visual viewport gets smaller. */
+function phone(width: number, height: number) {
+  const seen = Object.assign(new EventTarget(), { width, height, offsetTop: 0, offsetLeft: 0, scale: 1 });
+  const real = window.visualViewport;
+  const matches = window.matchMedia.bind(window);
+  Object.defineProperty(window, "visualViewport", { value: seen, configurable: true });
+  window.matchMedia = (query) =>
+    query === "(pointer: coarse)"
+      ? Object.assign(new EventTarget(), matches("all"), { matches: true })
+      : matches(query);
+  cleanup.push(() => {
+    Object.defineProperty(window, "visualViewport", { value: real, configurable: true });
+    window.matchMedia = matches;
+  });
+  return seen;
+}
+
 describe("Writing in a note", () => {
   for (const [name, width, height] of [
     ["desktop", 980, 760],
@@ -269,19 +286,7 @@ describe("Writing in a note", () => {
 
   for (const app of [false, true])
     it(`the_line_one_writes_in_stays_above_the_keyboard: ${app ? "app" : "Safari"}`, async () => {
-      // Safari lays its keyboard over the page: only the visual viewport gets smaller.
-      const seen = Object.assign(new EventTarget(), { width: 390, height: 844, offsetTop: 0, offsetLeft: 0, scale: 1 });
-      const real = window.visualViewport;
-      const matches = window.matchMedia.bind(window);
-      Object.defineProperty(window, "visualViewport", { value: seen, configurable: true });
-      window.matchMedia = (query) =>
-        query === "(pointer: coarse)"
-          ? Object.assign(new EventTarget(), matches("all"), { matches: true })
-          : matches(query);
-      cleanup.push(() => {
-        Object.defineProperty(window, "visualViewport", { value: real, configurable: true });
-        window.matchMedia = matches;
-      });
+      const seen = phone(390, 844);
       const { el, ui } = await open(390, 844);
       tap(el, "#trips");
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -319,6 +324,147 @@ describe("Writing in a note", () => {
       seen.dispatchEvent(new Event("resize"));
       await expect.poll(() => bar.getBoundingClientRect().bottom).toBeGreaterThan(800);
     });
+
+  for (const where of ["Notes", "Files"] as const)
+    it(`the_line_one_writes_in_shows_on_a_phone_held_sideways: ${where}`, async () => {
+      const seen = phone(844, 390);
+      const { el, ui, server } = await open(844, 390, TEXT, true, false, where === "Files" ? `/file/${NOTE}` : undefined);
+      const above = (): Element | null =>
+        ui.queryByRole("button", { name: where === "Files" ? "Download" : "More" });
+      expect(above()).toBeTruthy();
+      tap(el, "#trips");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      seen.height = 140;
+      seen.dispatchEvent(new Event("resize"));
+      const line = (): DOMRect | undefined =>
+        document.getSelection()?.focusNode?.parentElement?.closest(".cm-line")?.getBoundingClientRect();
+      for (let n = 1; n <= 6; n++) {
+        await userEvent.keyboard(`{Enter}Line ${String(n)}`);
+        await expect.poll(() => line()?.bottom).toBeLessThanOrEqual(140);
+        expect(line()?.top).toBeGreaterThanOrEqual(0);
+      }
+      await shot(`sideways-${where}`);
+      // Safari on an iPhone leaves no more than this.
+      seen.height = 50;
+      seen.dispatchEvent(new Event("resize"));
+      for (const words of ["{Enter}Line 7", "{Enter}Line 8"]) {
+        await userEvent.keyboard(words);
+        await expect.poll(() => line()?.bottom).toBeLessThanOrEqual(50);
+        expect(line()?.top).toBeGreaterThanOrEqual(0);
+      }
+      seen.height = 140;
+      seen.dispatchEvent(new Event("resize"));
+      expect(above()).toBeNull();
+      expect(ui.queryByRole("toolbar", { name: "Format" })).toBeNull();
+
+      // What was not saved is said all the same: without an answer, and with a refusal.
+      server.fail = (method) => {
+        if (method === "GET") return undefined;
+        throw new TypeError("no connection");
+      };
+      await userEvent.keyboard("!{Control>}s{/Control}");
+      await expect.poll(() => ui.queryByText("Not saved: no connection", { ignore: "header *" })).toBeTruthy();
+      expect(ui.getByText("Not saved: no connection", { ignore: "header *" }).getBoundingClientRect().height).toBeGreaterThan(0);
+      await expect.poll(() => line()?.bottom).toBeLessThanOrEqual(140);
+      server.fail = (method) =>
+        method === "GET" ? undefined : problem(507, "urn:stube:problem:insufficient-storage", "Insufficient storage");
+      await userEvent.keyboard("!{Control>}s{/Control}");
+      await expect.poll(() => ui.queryByRole("alert")?.textContent).toContain("storage space");
+      await expect.poll(() => line()?.bottom).toBeLessThanOrEqual(140);
+      server.fail = undefined;
+      await userEvent.keyboard("{Control>}s{/Control}");
+      await expect.poll(() => ui.queryByRole("alert")).toBeNull();
+      await expect.poll(() => server.files.get(NOTE)?.text).toContain("Line 8!!");
+
+      seen.height = 390;
+      seen.dispatchEvent(new Event("resize"));
+      await expect.poll(above).toBeTruthy();
+      expect(ui.queryByRole("toolbar", { name: "Format" })).toBeTruthy();
+    });
+
+  it("the_menu_opens_above_the_line_when_the_keyboard_is_below_it", async () => {
+    const seen = phone(390, 844);
+    const { el } = await open(390, 844);
+    tap(el, "Walk to the pier");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    seen.height = 500;
+    seen.dispatchEvent(new Event("resize"));
+    await userEvent.keyboard("{Enter}/");
+    const menu = page.getByRole("listbox", { name: "What to insert" });
+    await expect.element(menu).toBeVisible();
+    expect(placeOf(el, "/").bottom).toBeGreaterThan(300);
+    await expect
+      .poll(() => (menu.element().parentElement?.getBoundingClientRect().bottom ?? NaN) - placeOf(el, "/").top)
+      .toBeLessThanOrEqual(1);
+  });
+
+  for (const words of ["Weekend at the lake", "Walk to the pier"])
+    it(`the_menu_fits_between_the_header_and_the_bar: ${words}`, async () => {
+      const seen = phone(390, 660);
+      const { el, ui } = await open(390, 660);
+      tap(el, words);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      seen.height = 330;
+      seen.dispatchEvent(new Event("resize"));
+      await userEvent.keyboard("{Enter}/");
+      const menu = page.getByRole("listbox", { name: "What to insert" });
+      await expect.element(menu).toBeVisible();
+      const layer = menu.element().closest<HTMLElement>(".layer");
+      if (!layer) throw new Error("no list");
+      const inView = (box: DOMRect): void => {
+        expect(box.top).toBeGreaterThanOrEqual(bodyOf(el).getBoundingClientRect().top);
+        expect(box.bottom).toBeLessThanOrEqual(ui.getByRole("toolbar", { name: "Format" }).getBoundingClientRect().top);
+      };
+      const options = menu.getByRole("option").elements();
+      expect(options.length).toBeGreaterThan(5);
+      await vi.waitFor(() => {
+        inView(layer.getBoundingClientRect());
+      });
+      inView((options[0] as Element).getBoundingClientRect());
+      await shot(`menu-phone-${words.slice(0, 4)}`);
+      // A finger scrolls the list, and it stays there.
+      layer.scrollTop = 1000;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      inView((options.at(-1) as Element).getBoundingClientRect());
+      expect(options[0]?.getAttribute("aria-selected")).toBe("true");
+      layer.scrollTop = 0;
+      // The last entry is reached with the keys, and the list follows.
+      await userEvent.keyboard("{ArrowUp}");
+      await expect.poll(() => options.at(-1)?.getAttribute("aria-selected")).toBe("true");
+      const last = (options.at(-1) as Element).getBoundingClientRect();
+      expect(last.bottom).toBeLessThanOrEqual(layer.getBoundingClientRect().bottom);
+      inView(last);
+    });
+
+  it("without_room_for_a_menu_enter_is_a_new_line", async () => {
+    const seen = phone(844, 390);
+    const { el, saved } = await open(844, 390, "Start");
+    tap(el, "Start");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    seen.height = 50;
+    seen.dispatchEvent(new Event("resize"));
+    await userEvent.keyboard("{Enter}/");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(page.getByRole("listbox").elements()).toEqual([]);
+    await userEvent.keyboard("{Enter}End{Control>}s{/Control}");
+    await expect.poll(saved).toBe("Start\n/\nEnd");
+  });
+
+  it("without_room_for_a_menu_no_picture_is_called_missing", async () => {
+    const seen = phone(844, 390);
+    const { el, saved } = await open(844, 390, "Start", true, true);
+    tap(el, "Start");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    seen.height = 50;
+    seen.dispatchEvent(new Event("resize"));
+    await userEvent.keyboard("{Enter}![[[[way");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(el.innerText).toContain("![[way");
+    expect(page.getByRole("listbox").elements()).toEqual([]);
+    expect(el.closest(".writer")?.textContent).not.toContain("No picture");
+    await userEvent.keyboard("{Enter}End{Control>}s{/Control}");
+    await expect.poll(saved).toBe("Start\n![[way\nEnd");
+  });
 
   it("looking_around_saves_nothing", async () => {
     const { el, server, saved, ui } = await open();

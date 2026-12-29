@@ -612,6 +612,9 @@
     padding: var(--space-2) var(--space-3);
     border-block-end: 1px solid var(--line);
   }
+  .viewer:has(:global([data-low])) > .bar {
+    display: none;
+  }
   .name {
     flex: 1;
     min-inline-size: 0;

@@ -709,6 +709,10 @@
       {/if}
     </div>
   {/if}
+  {#if offline && changed}
+    <!-- For a low window, where the line that says it has given up its room. -->
+    <p class="low" role="status">{status}</p>
+  {/if}
   {#if fresh && !lost}<p class="who">{who}</p>{/if}
   <!-- Focusable where nothing in it is, so the keyboard can scroll a long note. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -860,6 +864,17 @@
     gap: var(--space-2);
     min-block-size: var(--control-lg);
     padding: var(--space-2) var(--space-4);
+  }
+  .pane:global([data-low]) > header,
+  .pane:not(:global([data-low])) > .low {
+    display: none;
+  }
+  .low {
+    margin: 0;
+    padding-inline: var(--space-4);
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    text-align: end;
   }
   .path,
   .heading {
