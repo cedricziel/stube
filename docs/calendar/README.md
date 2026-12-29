@@ -248,6 +248,14 @@ another app stored it, including reminders.
 
 Invited people are not told about a change.
 
+### Use the menu of an event, a day or a calendar
+
+Right-click it, press and hold it, or press Shift+F10 or the menu key while it has the focus.
+An event offers **Open**, **Move to** another calendar and **Delete event**; one that repeats says
+whether each is about this day or all days. A day offers **New event here**. In **Day**, **Work
+week** and **Week**, an empty time offers it too, and the event starts at the half hour you point
+at. A calendar in the list offers what the button beside it does.
+
 ### Move an event to another calendar
 
 Open the event, with **All days** if it repeats, and choose **Move to …** and then the
