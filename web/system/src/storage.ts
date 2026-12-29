@@ -1,6 +1,7 @@
 /** What Admin and Settings both read from `GET /api/v1/storage/usage`. */
 import type { SessionInfo } from "@stube/sdk";
 import { bytes } from "./format.ts";
+import { texts } from "./texts/index.ts";
 
 /** One level of the usage: the caller's account or the household. */
 export interface StorageLevel {
@@ -16,17 +17,20 @@ export interface StorageUsage {
 }
 
 /** The household's figures as `StatGrid` tiles. */
-export const householdStats = (session: SessionInfo, level: StorageLevel) => [
-  { label: "Household used", value: bytes(session, level.used_bytes) },
-  {
-    label: "Reserved for uploads",
-    value: bytes(session, level.reserved_bytes),
-  },
-  {
-    label: "Household quota",
-    value:
-      level.limit_bytes === null
-        ? "No limit"
-        : bytes(session, level.limit_bytes),
-  },
-];
+export const householdStats = (session: SessionInfo, level: StorageLevel) => {
+  const t = texts().storage;
+  return [
+    { label: t.householdUsed, value: bytes(session, level.used_bytes) },
+    {
+      label: t.householdReserved,
+      value: bytes(session, level.reserved_bytes),
+    },
+    {
+      label: t.householdQuota,
+      value:
+        level.limit_bytes === null
+          ? t.householdNoLimit
+          : bytes(session, level.limit_bytes),
+    },
+  ];
+};

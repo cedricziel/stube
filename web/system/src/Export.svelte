@@ -22,6 +22,9 @@
     type Reply,
     sectionSignal,
   } from "./api.ts";
+  import { texts } from "./texts/index.ts";
+
+  const t = texts();
 
   let {
     ctx,
@@ -104,14 +107,14 @@
   </Button>
   <p class="type-meta" role="status">
     {#if running(current)}
-      Preparing the export…
+      {t.export.preparing}
     {:else if current?.status === "complete" && current.download}
       <!-- The blob route names no file, so without this the archive saves as its hash. -->
       <a href={current.download} download="stube-export.zip">
-        Download the export
+        {t.export.download}
       </a>
     {:else if current?.status === "failed"}
-      The export failed. Try again later.
+      {t.export.failed}
     {/if}
   </p>
 </div>

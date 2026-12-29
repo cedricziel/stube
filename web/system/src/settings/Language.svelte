@@ -5,6 +5,9 @@
   import Loaded from "../Loaded.svelte";
   import type { Me } from "./api.ts";
   import type { SettingsContext } from "./appearance.ts";
+  import { texts } from "../texts/index.ts";
+
+  const t = texts();
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -12,12 +15,12 @@
   const OPTIONS: { value: Choice; label: string; description?: string }[] = [
     {
       value: "device",
-      label: "Same as this device",
-      description: "Each device uses its own language.",
+      label: t.language.device,
+      description: t.language.deviceAdvice,
     },
-    { value: "en", label: "English" },
-    { value: "de", label: "Deutsch (du)" },
-    { value: "de-x-formal", label: "Deutsch (Sie)" },
+    { value: "en", label: t.language.english },
+    { value: "de", label: t.language.german },
+    { value: "de-x-formal", label: t.language.formalGerman },
   ];
 
   let etag: string | null = null;
@@ -68,8 +71,8 @@
   }
 </script>
 
-<h2 class="type-title">Language</h2>
-<p class="intro type-body">The language Stube uses for you on the web.</p>
+<h2 class="type-title">{t.settings.sections.language}</h2>
+<p class="intro type-body">{t.language.intro}</p>
 <Loaded
   load={async () => {
     const me = await load();
@@ -79,7 +82,7 @@
 >
   <form class="form card" onsubmit={save}>
     <RadioGroup
-      legend="Language"
+      legend={t.settings.sections.language}
       value={choice}
       options={OPTIONS}
       onchange={(value: Choice) => {
@@ -87,14 +90,13 @@
       }}
     />
     <p class="note">
-      The desktop is in German too. Settings, Admin and the apps are still in
-      English, and follow with later updates.
+      {t.language.progress}
     </p>
     {#if problem}
       <p class="error" role="alert">{formMessage(problem, [])}</p>
     {/if}
     <p class="note" role="status">
-      {#if later}Saved. Stube uses it the next time you load the page.{/if}
+      {#if later}{t.language.later}{/if}
     </p>
     <div>
       <Button
@@ -103,7 +105,7 @@
         loading={saving}
         disabled={choice === saved}
       >
-        Save
+        {t.common.save}
       </Button>
     </div>
   </form>
