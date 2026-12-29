@@ -1,0 +1,178 @@
+# Spec Delta
+
+## Purpose
+
+A person keeps private tasks, adds lists of their own, moves tasks between lists, adds many
+items at once and uses all lists on the phone.
+
+## ADDED Requirements
+
+### Requirement: A private list for each member
+
+Each member SHALL have one list **Private** that only they can read and change. It SHALL
+always exist, and nobody SHALL rename, delete or share it.
+
+#### Scenario: Same tasks on both surfaces
+
+- **WHEN** a member adds "Present" to Private through REST and a weekly "Practice" through MCP
+- **THEN** both surfaces return Private with `kind` `private` and the same two tasks
+
+#### Scenario: Nobody else finds it
+
+- **WHEN** the household owner, an admin or another member uses the ID of that list, of a task in it or of a deletion there, through any route, tool, search or `POST /api/v1/objects/resolve`
+- **THEN** each answer is the one for an unknown ID, and nothing changes
+
+#### Scenario: Who does a weekly task
+
+- **WHEN** a member adds a weekly task to Private for someone else
+- **THEN** the answer is 400 `urn:stube:problem:validation`
+
+#### Scenario: Retried task
+
+- **WHEN** the request is repeated with the same `Idempotency-Key`
+- **THEN** the first answer is returned and one task exists
+
+#### Scenario: Someone leaves
+
+- **WHEN** a member leaves the household
+- **THEN** nobody can read their private list, it is theirs again when they return within 30 days, and it is deleted after that or with the account
+
+#### Scenario: Guest
+
+- **WHEN** a member becomes a guest
+- **THEN** they read and change their private list, and every household list answers 404 `urn:stube:problem:not-found`
+
+### Requirement: Task lists of one's own
+
+`POST /api/tasks/v1/lists` and `tasks_create_list` SHALL make a list that only its owner sees
+when `kind` is `added`. A person SHALL have at most 20, deleted ones included. The owner alone
+SHALL rename, delete and restore it.
+
+#### Scenario: Add a list
+
+- **WHEN** a member adds "Move house" through REST and "Garden" through MCP
+- **THEN** both surfaces return the same lists with ID, `kind`, name and number of tasks, and nobody else finds either
+
+#### Scenario: Refused
+
+- **WHEN** the name is empty, "Private" or "household", or hides text, or `kind` is unknown
+- **THEN** the answer is 400 `urn:stube:problem:validation` and names the field
+- **AND** the 21st list answers 507 `urn:stube:problem:insufficient-storage`, and a guest gets 403 `urn:stube:problem:forbidden`
+
+#### Scenario: Delete and restore
+
+- **WHEN** the owner confirms the deletion of a list with tasks, and restores it within 30 days
+- **THEN** in between the list and its tasks are unknown everywhere, and afterwards each task is there with its ID and state
+- **AND** repeating either request with the same `Idempotency-Key` changes nothing else
+
+#### Scenario: Someone else deletes
+
+- **WHEN** another member deletes or restores the list
+- **THEN** the answer is 404 `urn:stube:problem:not-found` and nothing changes
+
+### Requirement: Move a task
+
+A person SHALL move a task to another list that they can change. It SHALL get a new ID, and the
+old one SHALL be unknown afterwards.
+
+#### Scenario: Out of a household list
+
+- **WHEN** a member moves "Present" from Shopping to Private through REST or MCP
+- **THEN** others find it neither in the list, nor by its old ID, nor in search
+- **AND** the screen asked first and said who no longer sees it, and the tool asks each time
+
+#### Scenario: A weekly task of someone else
+
+- **WHEN** a member moves a weekly task to a list that its person cannot use
+- **THEN** the task belongs to the one who moved it, with the same date
+
+#### Scenario: Denied
+
+- **WHEN** the task or the new list is foreign or unknown
+- **THEN** the answer is 404 `urn:stube:problem:not-found` and nothing changes
+
+#### Scenario: Stale or retried
+
+- **WHEN** the revision is old
+- **THEN** the answer is 409 `urn:stube:problem:conflict`
+- **AND** repeating a move with its `Idempotency-Key` returns the first answer, and one task exists
+
+### Requirement: Add many items at once
+
+`POST /api/tasks/v1/shopping/batch` and `tasks_add_items` SHALL add 1 to 100 items to one list,
+all or none, in the given order.
+
+#### Scenario: Paste a shopping list
+
+- **WHEN** a member pastes twelve lines, some with a mark at the start or empty
+- **THEN** the screen says how many items it will add, and adds the text of each line that is not empty
+
+#### Scenario: One line is too long
+
+- **WHEN** one of the items has more than 200 characters, or there are 101
+- **THEN** the answer is 400 `urn:stube:problem:validation`, it names the item, and nothing is added
+
+#### Scenario: Denied and retried
+
+- **WHEN** the list is foreign
+- **THEN** the answer is 404 `urn:stube:problem:not-found`
+- **AND** repeating a request with its `Idempotency-Key` adds nothing twice, on both surfaces
+
+### Requirement: Decide who sees an added list
+
+The owner alone SHALL share an added list with chosen members or the household except guests,
+to see or to change it, after a question that names who gains it and how many tasks. The end of
+a share SHALL take effect with the next request.
+
+#### Scenario: A chosen person
+
+- **WHEN** the owner shares "Move house" with B through the screen, `POST /api/v1/shares` or `core_share`
+- **THEN** B finds it on REST, MCP, web, Hub and the phone, and other members and admins get 404 `urn:stube:problem:not-found`
+
+#### Scenario: Can see only
+
+- **WHEN** B can only see it and adds, ticks, changes, moves or deletes a task
+- **THEN** the answer is 403 `urn:stube:problem:forbidden` and nothing changes
+
+#### Scenario: The share ends, or the owner leaves
+
+- **WHEN** the share ends
+- **THEN** B's next request answers 404 on REST, MCP and CalDAV
+- **AND** when the owner leaves instead, B keeps the list, and someone who can change it can take it over once after 30 days
+
+### Requirement: Task lists on the phone
+
+CalDAV SHALL show every list that the caller can see under `/dav/tasks/` with its name, and its
+tasks as `VTODO`. A change in Stube SHALL keep every line that Stube does not show.
+
+#### Scenario: Tick off in the shop
+
+- **WHEN** a member ticks "Milk" in the phone's app and adds "Bread" with a note
+- **THEN** both are so on REST, MCP, web and in Hub, and renaming "Bread" there keeps the note
+
+#### Scenario: A weekly task
+
+- **WHEN** a phone completes a weekly task
+- **THEN** its date is one week later and the same person does it
+
+#### Scenario: Unknown, foreign, deleted or no longer shared
+
+- **WHEN** a phone uses the address of such a list
+- **THEN** the answer is 404, the same in each case
+- **AND** a removed member or a revoked app password gets 401
+
+#### Scenario: Name or new list from the phone
+
+- **WHEN** a phone changes `displayname` or sends `MKCALENDAR`
+- **THEN** the answer is 403 and nothing changes
+
+### Requirement: Take lists out
+
+An account export SHALL hold the private list and the added lists that the account owns. A
+household export SHALL hold the household's lists, those that the whole household can see, and a
+fixed note that others are left out.
+
+#### Scenario: Both exports
+
+- **WHEN** a member exports the account and the owner exports the household
+- **THEN** "Present" is only in the first, and the second has the same note as a household without private tasks

@@ -37,4 +37,4 @@ Adds `revision` to chores and soft-deletion columns to the three Tasks tables. T
 
 ### Non-goals
 
-Other repeat intervals, reminders, notifications, moving tasks between lists, a screen that lists recently deleted tasks, deleting the two original lists and offline edits.
+Other repeat intervals, reminders, notifications, a screen that lists recently deleted tasks, deleting the two original lists and offline edits. Moving tasks between lists comes with [`several-lists`](../several-lists/proposal.md).
