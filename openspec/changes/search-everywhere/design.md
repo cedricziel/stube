@@ -141,7 +141,7 @@ Core: `core.search_documents` and `core.search_pending` get two columns. Calenda
 ## Work next door
 
 - [`files-open-known-types`](../files-open-known-types/design.md) and `notes-daily-use` change how a file and a note open. A result opens whatever Files shows for it.
-- `notes-daily-use` group 3 adds the `media` value `text/markdown` and raises the document version of Files. This change needs neither: a note is a `files/file` whose name ends in `.md` or `.markdown`.
+- `notes-app` lists notes by notebook and changes no search document. A note is a `files/file` whose name ends in `.md` or `.markdown`.
 - `command-palette` plans actions in the launcher. It uses the same results.
 
 ## Risks
