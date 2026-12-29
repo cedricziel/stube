@@ -13,7 +13,6 @@ import {
   folder,
   folderId,
   node,
-  page as listingPage,
 } from "../../test/fixtures.ts";
 
 const ROOT = node(HOME, "");
@@ -23,6 +22,14 @@ const FILES = Array.from({ length: 450 }, (_, i) =>
 );
 const ALL = [SUB, ...FILES];
 const LAST = "file-449.txt";
+const SECOND = childrenPath(HOME, "&cursor=p2");
+const THIRD = childrenPath(HOME, "&cursor=p3");
+
+const pageOf = (items: typeof ALL, next_cursor: string | null) => ({
+  items,
+  next_cursor,
+  state: "s1",
+});
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -46,9 +53,9 @@ async function open(width: number, height: number) {
       ...SPACES,
       ...folder(SUB, [node(fileId(1), "old.txt")], [ROOT]),
       ...folder(ROOT, []),
-      [childrenPath(HOME)]: listingPage(ALL.slice(0, 200), "p2"),
-      [childrenPath(HOME, "&cursor=p2")]: listingPage(ALL.slice(200, 400), "p3"),
-      [childrenPath(HOME, "&cursor=p3")]: listingPage(ALL.slice(400)),
+      [childrenPath(HOME)]: pageOf(ALL.slice(0, 200), "p2"),
+      [SECOND]: pageOf(ALL.slice(200, 400), "p3"),
+      [THIRD]: pageOf(ALL.slice(400), null),
     },
   });
   const handle = mount(el, ctx);
@@ -59,11 +66,28 @@ async function open(width: number, height: number) {
     return found;
   };
   await waitFor(() => {
-    expect(ctx.calls.api).toContain(childrenPath(HOME, "&cursor=p3"));
     filled(list());
   });
+  // The next page waits for a person who scrolls.
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(listed(ctx)).toEqual([childrenPath(HOME)]);
   return { el, ctx, list };
 }
+
+type Opened = Awaited<ReturnType<typeof open>>;
+
+/** The pages of the folder that were asked for. */
+const listed = (ctx: { calls: { api: string[] } }): string[] =>
+  ctx.calls.api.filter((call) => call.startsWith(childrenPath(HOME)));
+
+/** Waits until `next` is there, below `height`, the list's height before it was asked for. */
+const grows = ({ ctx, list }: Opened, next: string, height: number): Promise<void> =>
+  waitFor(() => {
+    expect(listed(ctx).at(-1)).toBe(next);
+    // More than the one row that says that it is loading.
+    expect(list().scrollHeight).toBeGreaterThan(height * 1.1);
+    filled(list());
+  });
 
 /** The items inside the list's box, not merely in the DOM. */
 function seen(list: HTMLElement): { position: number; box: DOMRect }[] {
@@ -94,7 +118,14 @@ function filled(list: HTMLElement): void {
 
 const names = (list: HTMLElement): string => list.textContent;
 
-async function scrollsThrough(list: () => HTMLElement): Promise<void> {
+async function scrollsThrough(opened: Opened): Promise<void> {
+  const { ctx, list } = opened;
+  for (const next of [SECOND, THIRD]) {
+    expect(listed(ctx)).not.toContain(next);
+    const height = list().scrollHeight;
+    list().scrollTop = height;
+    await grows(opened, next, height);
+  }
   list().scrollTop = list().scrollHeight / 2;
   await waitFor(() => {
     filled(list());
@@ -109,6 +140,7 @@ async function scrollsThrough(list: () => HTMLElement): Promise<void> {
     expect(seen(list()).at(-1)?.position).toBe(ALL.length);
     expect(names(list())).toContain(LAST);
   });
+  expect(listed(ctx)).toEqual([childrenPath(HOME), SECOND, THIRD]);
 }
 
 const SIZES = [
@@ -118,12 +150,12 @@ const SIZES = [
 
 describe("A long folder", () => {
   it.each(SIZES)("draws_every_row_it_is_scrolled_to_in_%s", async (_, width, height) => {
-    const { list } = await open(width, height);
-    await scrollsThrough(list);
+    await scrollsThrough(await open(width, height));
   });
 
   it.each(SIZES)("draws_every_tile_in_the_grid_of_%s", async (_, width, height) => {
-    const { el, list } = await open(width, height);
+    const opened = await open(width, height);
+    const { el, list } = opened;
     // A narrow pane keeps the view switch in More.
     const direct = el.querySelector<HTMLButtonElement>('button[aria-label="Show as grid"]');
     if (direct) direct.click();
@@ -135,17 +167,31 @@ describe("A long folder", () => {
       expect(list().querySelector(".tile")).not.toBeNull();
       filled(list());
     });
-    await scrollsThrough(list);
+    await scrollsThrough(opened);
   });
 
   it("follows_end_page_down_and_home", async () => {
-    const { list } = await open(1000, 600);
+    const opened = await open(1000, 600);
+    const { list } = opened;
+    const selected = () =>
+      Number(list().querySelector("[aria-selected=true]")?.getAttribute("aria-posinset"));
     list().focus();
-    await userEvent.keyboard("{End}");
-    await waitFor(() => {
-      filled(list());
-      expect(seen(list()).at(-1)?.position).toBe(ALL.length);
-    });
+    // End goes as far as the rows are loaded and brings the next ones.
+    for (const [position, next] of [
+      [200, SECOND],
+      [400, THIRD],
+      [ALL.length, undefined],
+    ] as const) {
+      const height = list().scrollHeight;
+      await userEvent.keyboard("{End}");
+      if (next) await grows(opened, next, height);
+      await waitFor(() => {
+        filled(list());
+        expect(selected()).toBe(position);
+        expect(seen(list()).map((item) => item.position)).toContain(position);
+      });
+    }
+    expect(seen(list()).at(-1)?.position).toBe(ALL.length);
     await userEvent.keyboard("{Home}");
     await waitFor(() => {
       filled(list());
@@ -174,12 +220,18 @@ describe("A long folder", () => {
   });
 
   it("keeps_its_place_when_you_come_back_to_it", async () => {
-    const { ctx, list } = await open(1000, 600);
-    list().scrollTop = 9000;
+    const opened = await open(1000, 600);
+    const { ctx, list } = opened;
+    const height = list().scrollHeight;
+    list().scrollTop = height;
+    await grows(opened, SECOND, height);
+    // Among the rows of the second page.
+    list().scrollTop = 15_000;
     await waitFor(() => {
       filled(list());
     });
     const before = seen(list())[0]?.position;
+    expect(before).toBeGreaterThan(300);
 
     ctx.navigate(`/folder/${SUB.id}`);
     await waitFor(() => {
@@ -189,7 +241,7 @@ describe("A long folder", () => {
 
     await waitFor(() => {
       filled(list());
-      expect(list().scrollTop).toBe(9000);
+      expect(list().scrollTop).toBe(15_000);
       expect(seen(list())[0]?.position).toBe(before);
     });
   });

@@ -84,7 +84,7 @@
   const pageRows = $derived(Math.max(1, Math.floor(height / rowHeight)));
 
   /** Rows left below the last one drawn when the next items are asked for. */
-  const ahead = $derived(Math.max(20, 2 * pageRows));
+  const ahead = $derived(Math.max(Math.ceil(20 / columns), pageRows));
   // New for every `items`: a page that shows nothing, such as hidden files, must ask again.
   const end = $derived({ items, near: rows - last < ahead });
   $effect(() => {
