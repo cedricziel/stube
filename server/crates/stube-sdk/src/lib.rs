@@ -139,6 +139,6 @@ pub use settings::{
     SettingsSchemaError,
 };
 pub use snapshot::{BackfillDecl, SnapshotPage, SnapshotRecord, SnapshotSource};
-pub use thumbnails::{Thumbnail, Thumbnails};
+pub use thumbnails::{Thumbnail, ThumbnailSize, Thumbnails};
 pub use web_contract::WEB_CONTRACT_VERSION;
 pub use well_known::WellKnownClaim;

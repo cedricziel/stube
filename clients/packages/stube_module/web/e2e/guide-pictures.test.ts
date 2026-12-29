@@ -45,8 +45,8 @@ const TRIP = node(2, "Summer trip", null, 0, "2026-12-20T09:15:00Z");
 const PAPERS = node(3, "Paperwork", null, 0, "2026-12-18T17:40:00Z");
 const NOTE = node(10, "Directions.md", "text/markdown", 412, "2026-12-20T09:15:00Z");
 const TICKETS = node(11, "Ferry tickets.pdf", "application/pdf", 184_320, "2026-12-12T18:02:00Z");
-const PICTURES = ["Beach.jpg", "Harbour.jpg", "IMG_4012.HEIC", "Sunset.jpg"].map((name, at) =>
-  node(20 + at, name, name.endsWith("HEIC") ? "image/heic" : "image/jpeg", 2_400_000 + at * 310_000, `2026-08-0${String(at + 2)}T14:20:00Z`),
+const PICTURES = ["Beach.jpg", "Harbour.mov", "IMG_4012.HEIC", "Sunset.jpg"].map((name, at) =>
+  node(20 + at, name, name.endsWith("HEIC") ? "image/heic" : name.endsWith("mov") ? "video/quicktime" : "image/jpeg", 2_400_000 + at * 310_000, `2026-08-0${String(at + 2)}T14:20:00Z`),
 );
 const INSURANCE = node(12, "Letter 2026-11.pdf", "application/pdf", 96_256, "2026-11-28T08:30:00Z");
 const MOVING = node(13, "Moving house.md", "text/markdown", 420, "2026-12-18T17:40:00Z");

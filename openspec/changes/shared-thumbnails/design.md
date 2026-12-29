@@ -4,7 +4,7 @@
 
 The service lives in a core crate and owns a table, a job and a blob per preview. A helper crate would give each module its own copy of the table, the queue and the cleanup, which is what task 11.2 forbids.
 
-`core.thumbnails` (forced row-level security, `household_id`): `id`, `source_owner` (the Files file), `source_hash`, `size`, `requested_by` (account), `state` (`pending`, `ready`, `failed`), `thumb_hash`, `width`, `height`, `recipe`, `failure`, `retry_at`, `job_id`, `asked_at`, `created_at`, unique on `(household_id, source_owner, source_hash, size)`. The preview blob is referenced by the owner `stube:core:thumbnail:<id>` with no account, so no person's storage pays for it. It counts in the household's stored bytes as Photos' previews do today. There is one size, 512 pixels on the longer side, which is Photos' `thumb`.
+`core.thumbnails` (forced row-level security, `household_id`): `id`, `source_owner` (the Files file), `source_hash`, `size`, `requested_by` (account), `state` (`pending`, `ready`, `failed`), `thumb_hash`, `width`, `height`, `recipe`, `failure`, `retry_at`, `job_id`, `asked_at`, `created_at`, unique on `(household_id, source_owner, source_hash, size)`. The preview blob is referenced by the owner `stube:core:thumbnail:<id>` with no account, so no person's storage pays for it. It counts in the household's stored bytes as Photos' previews do today. The small size has 512 pixels on the longer side, which is Photos' `thumb`; the large one has 2048 (files-open-known-types D5).
 
 A preview belongs to a file, not to bytes. With one row per content, a member could upload a picture and see from an instant `ready` that somebody already has it in a private home. Keying by space or owner is not enough, because a member who may edit one shared folder in another person's home could test the rest of that home. So the state, the failure and the timing of a preview depend only on its file and on what people who can see that file did. Two identical files are decoded separately. Their previews are the same bytes, which the blob store keeps once; nothing may skip decoding because that blob or another file's row exists.
 
@@ -12,12 +12,12 @@ The service emits and consumes no events.
 
 ## D2. SDK surface
 
-The `thumbnails` capability has two calls, both plain records, so it maps to a WIT interface as `request` and `offer` functions.
+The `thumbnails` capability has three calls, all plain records, so it maps to a WIT interface as `request`, `request-sized` and `offer` functions.
 
 - `request(owner, hash, media type)` answers `ready` with the preview, `pending`, or `unavailable`. `owner` is an object of the calling module that references `hash`; anything else is `not found`, as with `Blobs::read`. The module checks the caller's `view` on the object first.
 - `offer(grant, preview bytes)` records a preview the module already made for one file of another module. The grant is what the host hands out with a content read: it names the household, the reading module, the file and the content, and only the host can make one. An offer reaches only that file, never replaces a preview that exists, and never fails the job that makes it.
 
-Additive: module contract 1.20 (`request`) and 1.21 (`offer`).
+Additive: module contract 1.20 (`request`), 1.21 (`offer`) and 1.34 (`request-sized`, which takes the size; `request` answers the small preview).
 
 ## D3. Made only when looked at
 
@@ -46,7 +46,9 @@ The existing sandbox crate and launcher run `vips thumbnail` with the same optio
 
 A PDF goes through the sandbox twice (files-open-known-types D6). `pdftoppm` draws its first page, at most 1024 pixels on the longer side, as a PNG of at most 4 MiB, with 20 seconds and 512 MiB. The service copies that picture out of the directory the program could write to, without following a link, checks that it is a PNG of at most that size, and gives only the copy to `vips`, which never sees the PDF. A file is taken for a PDF by its first 1024 bytes, not by its name.
 
-The service adds no settings. The program that wires modules together reads Photos' decoder paths and limits (`vips_path`, `sandbox_runner_path`, `decode_timeout`, `decode_memory`, `allow_weak_sandbox`, `max_pixels`) and Files' path of `pdftoppm` (`pdftoppm_path`), and passes them to the service as plain values. When Photos is not built in or a value is missing, the built-in defaults apply, which equal Photos' defaults. The core reads no module section.
+A video goes the same way: `ffmpeg` draws one frame, at one second or, when the video is shorter, at its start, with the same size and byte limits, at most 60 seconds per try and `decode_memory`. It is told the container by the file's first bytes (MP4 and QuickTime, or Matroska and WebM), so that it never reads a playlist, which could name other files. Of a video over 48 MiB the service reads only the first 32 MiB and the last 16 MiB and leaves a hole of the same length between them. The frame is at the beginning, and many recordings keep the list of where everything is at the end. A sound file has no frame; its cover is not used. When the frame or that list lies in the hole, the icon stays.
+
+The service adds no settings. The program that wires modules together reads Photos' decoder paths and limits (`vips_path`, `sandbox_runner_path`, `decode_timeout`, `decode_memory`, `allow_weak_sandbox`, `max_pixels`, `ffmpeg_path`) and Files' path of `pdftoppm` (`pdftoppm_path`), and passes them to the service as plain values. When Photos is not built in or a value is missing, the built-in defaults apply, which equal Photos' defaults. The core reads no module section.
 
 ## D6. Cleanup
 

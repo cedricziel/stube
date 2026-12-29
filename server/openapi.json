@@ -11494,6 +11494,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "`large` for at most 2048 pixels on the longer side; 512 when absent",
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {

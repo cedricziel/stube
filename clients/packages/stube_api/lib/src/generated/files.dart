@@ -96,8 +96,11 @@ class FilesApi {
       );
 
   /// fileThumbnail
-  Future<void> fileThumbnail({required String id}) =>
-      _client.get<void>('/api/files/v1/files/${id}/thumbnail');
+  Future<void> fileThumbnail({required String id, String? size}) =>
+      _client.get<void>(
+        '/api/files/v1/files/${id}/thumbnail',
+        query: {'size': size?.toString()},
+      );
 
   /// getFolderSyncReport
   Future<FolderSyncReport> getFolderSyncReport({required String id}) =>
