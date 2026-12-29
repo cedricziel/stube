@@ -35,6 +35,7 @@ The pictures show the web version with made-up people and files.
 | --- | --- |
 | Web browser | Ready to try: all six apps, settings and administration |
 | iPhone, iPad and Mac | In testing, not in the App Store |
+| [Apple TV](clients/apps/tv/README.md) | Developer build for photo albums, videos and music. Remote testing pending. |
 | Android | Not verified: nobody has checked photo backup on a physical phone |
 | Backup and restore | Ready to try: rehearse a restore before you rely on it |
 
@@ -78,7 +79,7 @@ What people can do in Stube is also available through a REST API and to AI assis
 | Folder | What's in it |
 | --- | --- |
 | `server/crates` | The core, the SDK and one crate per app, with its web interface |
-| `clients` | The Flutter apps and the Dart packages they share |
+| `clients` | Flutter apps, shared Dart packages and the SwiftUI Apple TV app |
 | `web` | The web desktop and its shared components |
 | `website` | getstube.dev, built from `docs` |
 | `openspec` | Specifications and planned changes |

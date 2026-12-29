@@ -585,6 +585,10 @@ STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
   pnpm exec vitest run --project module-host-page-e2e guide-pictures-live
 ```
 
+## Apple TV client
+
+From `clients/apps/tv`, run `swift test` and `xcodegen generate`, then `xcodebuild -scheme StubeTV -destination "generic/platform=tvOS Simulator" CODE_SIGNING_ALLOWED=NO build`. With a disposable household and test token, check remote selection of an album, a still, a video and a track. Check Back, Disconnect and background re-entry. Never enter a household token from a real instance.
+
 ## Keep this current
 
 When a change adds an endpoint, a module, a storage backend or the MCP endpoint, add a check for it here. Every backing service gets a throwaway instance (or a database and role created for this run) on a free port, with a temporary data directory; never point at an existing database. To investigate a failure, run the script with `set -x` and keep `$work/server.log` by removing `rm -rf "$work"` from `cleanup`.
