@@ -1,0 +1,128 @@
+# Builds the photo worker's image (photo-intelligence group 24) and tests it on every platform's
+# native runner. Called by ci.yml (amd64, never pushed) and by edge.yml for main (amd64 and
+# arm64, each pushed by digest after its tests, then merged into one index).
+# No top-level permissions: the caller's grant applies (a called workflow can only lower it).
+name: ml-image
+
+on:
+  workflow_call:
+    inputs:
+      push:
+        description: Push by digest and merge into an index tagged with `tags`.
+        type: boolean
+        default: false
+      platforms:
+        description: JSON array of platforms, each built on a native runner.
+        type: string
+        default: '["linux/amd64"]'
+      tags:
+        description: Whitespace-separated tags for the merged index (required with push).
+        type: string
+        default: ""
+      ref:
+        description: Commit to build; defaults to the triggering commit.
+        type: string
+        default: ""
+
+env:
+  IMAGE: ghcr.io/cedricziel/stube-ml
+  REVISION: ${{ inputs.ref || github.sha }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        platform: ${{ fromJSON(inputs.platforms) }}
+    runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    steps:
+      - if: inputs.push && inputs.tags == ''
+        run: echo "::error::ml-image.yml needs tags when it pushes" && exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.REVISION }}
+      - run: docker run --rm -i -v "$PWD/.hadolint.yaml:/hadolint.yaml:ro" hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d hadolint --config /hadolint.yaml - < server/crates/stube-ml/Dockerfile
+      - id: arch
+        run: echo "name=${PLATFORM#linux/}" >> "$GITHUB_OUTPUT"
+        env:
+          PLATFORM: ${{ matrix.platform }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: server/crates/stube-ml/Dockerfile
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          sbom: false
+          build-args: |
+            VERSION=${{ inputs.push && 'edge' || 'ci' }}
+            REVISION=${{ env.REVISION }}
+          load: true
+          tags: stube-ml:ci
+          cache-from: type=gha,scope=ml-${{ steps.arch.outputs.name }}
+          cache-to: type=gha,mode=max,scope=ml-${{ steps.arch.outputs.name }}
+      - run: deploy/tests/ml_image_test.sh stube-ml:ci
+      # Push the tested build by digest; the same inputs hit the cache, so nothing recompiles.
+      - if: inputs.push
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - if: inputs.push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: server/crates/stube-ml/Dockerfile
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          sbom: false
+          build-args: |
+            VERSION=edge
+            REVISION=${{ env.REVISION }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=ml-${{ steps.arch.outputs.name }}
+      - if: inputs.push
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+      - if: inputs.push
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ml-digest-${{ steps.arch.outputs.name }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    if: inputs.push
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: ml-digest-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Merge the platform digests into one index
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          TAGS: ${{ inputs.tags }}
+        run: |
+          tag_args=()
+          for tag in $TAGS; do tag_args+=(--tag "$IMAGE:$tag"); done
+          sources=()
+          for digest in *; do sources+=("$IMAGE@sha256:$digest"); done
+          docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
+          read -r first _ <<<"$TAGS"
+          docker buildx imagetools inspect "$IMAGE:$first"

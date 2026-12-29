@@ -81,8 +81,8 @@ A server with less than 4 GB of memory should not run the worker; the guide says
 | step | tasks | what it leaves behind |
 | --- | --- | --- |
 | 1 | 25.1, 25.2 | search answers with words when the worker is missing or slow |
-| 2 | 24.1 to 24.6 | worker image, token, limits, server settings in Compose, the guide's step for starting it |
-| 3 | 8.1a, 8.2, 9.1, 9.3 | tables, connection, check of the model version |
+| 2 | 24.1 to 24.3, then 8.2 and 24.4 to 24.6 | worker image; then the Photos settings, token, limits, server settings in Compose, the guide's step for starting it. The settings come first because the server refuses to start with a setting it does not know |
+| 3 | 8.1a, 9.1, 9.3 | tables, connection, check of the model version |
 | 4 | 10.0, 10.1, 10.3, 10.4, 19.3a | new photos are read; deleted with the photo |
 | 5 | 10.2, 10.5, 19.5 | the library is read within the limits; the switch and its deletion |
 | 6 | 25.5 | own matches behind many private ones are found |
@@ -550,11 +550,11 @@ It uses `PhotosStore` for everything else: `preview` (D9, D11 thumbnails), `asse
 
 `server/crates/stube-ml/Dockerfile`, built by distribution's release pipeline from this context with the same version tag as the server image:
 
-- Stages: `build` (Rust image at the `rust-toolchain.toml` version, by digest; `cargo build --release --locked -p stube-ml`; the ONNX Runtime CPU library at a pinned version, verified by hash) and `runtime` (`debian:trixie-slim` by digest, `ca-certificates` for `fetch-models`, the binary and `libonnxruntime.so`, `/licenses/*` with ONNX Runtime's licence and the catalog's model licence texts).
+- Stages: `build` (Rust image at the `rust-toolchain.toml` version, by digest; `cargo build --release --locked -p stube-ml`; ONNX Runtime 1.28.0 for the CPU, which `ort-sys` downloads, checks against the SHA-256 in its own source and links into the binary) and `runtime` (`debian:trixie-slim` by digest, `ca-certificates` for `fetch-models`, the binary, `/licenses/*` with the licence and notices of ONNX Runtime; a model's licence is installed beside the model).
 - `useradd -u 10001`, `USER 10001:10001`; `/models` exists, is owned by that user and is empty; no `.onnx` file anywhere in the image; works with a read-only root filesystem (`fetch-models` writes only under `/models`, `serve` writes nothing).
-- `ENTRYPOINT ["stube-ml"]`, `CMD ["serve"]`; listen `0.0.0.0:8091`; `HEALTHCHECK` runs `stube-ml healthcheck` (no shell, probes `/readyz`, exit 0 or 1 within 3 s).
+- `ENTRYPOINT ["stube-ml"]`, `CMD ["serve"]`; listen `0.0.0.0:8091`; `STOPSIGNAL SIGINT`, because process 1 ignores SIGTERM and would be killed after 10 seconds; `HEALTHCHECK` runs `stube-ml healthcheck` (no shell, probes `/readyz`, exit 0 or 1 within 3 s).
 - CPU only (F4); no CUDA variant in the MVP.
-- Tests in `deploy/tests/ml_image_test.sh`, run in CI on changes under `server/crates/stube-ml*`: non-root with read-only root, no model files, `serve` reaches readiness without egress with `/models` pre-seeded with the tiny test models (`--allow-test-models`).
+- Tests in `deploy/tests/ml_image_test.sh`, run in CI on changes under `server/crates/stube-ml*`: non-root with read-only root, no model files, `fetch-models` downloads the published default model with no other writable place, and `serve` reaches readiness from it without egress. The tiny test models cannot serve here: their catalog entries are placeholders, and the published model proves the runtime too.
 
 ### D20. Search degradation amendment
 
