@@ -4,6 +4,7 @@ use stube_sdk::HouseholdTx;
 use stube_sdk::search::{FacetCount, FacetValues};
 use uuid::Uuid;
 
+use crate::audience::visible_to_caller;
 use crate::query::{self, Filters};
 
 pub(crate) struct FacetDocument {
@@ -15,8 +16,10 @@ pub(crate) struct FacetDocument {
 /// The documents that match the query and the filters, with their facets. As in
 /// `query::LEXICAL_SQL`, the queries come from a subquery that cannot be pulled up
 /// (`OFFSET 0`): built per row they cost ten times as much. `$6` the query, `$7` the
-/// language, `$8` the prefix word and `$9` the query before it.
-const FACET_DOCUMENTS_SQL: &str = "\
+/// language, `$8` the prefix word and `$9` the query before it, `$10`/`$11` the audiences,
+/// `$12` the documents to stay within.
+const FACET_DOCUMENTS_SQL: &str = concat!(
+    "\
   SELECT d.object_id, d.kind, d.facets \
   FROM core.search_documents d, \
     (SELECT core.search_match_query3($7::regconfig, $6, $9, $8) AS matching, \
@@ -24,7 +27,9 @@ const FACET_DOCUMENTS_SQL: &str = "\
             websearch_to_tsquery($7::regconfig, $6) \
             || websearch_to_tsquery('simple', $6) AS legacy \
      OFFSET 0) q \
-  WHERE ($1::uuid[] IS NULL OR d.object_id = ANY($1)) \
+  WHERE ",
+    visible_to_caller!("$1", "$10", "$11"),
+    " AND ($12::uuid[] IS NULL OR d.object_id = ANY($12)) \
     AND (cardinality($2::text[]) = 0 OR d.kind = ANY($2)) \
     AND NOT EXISTS ( \
           SELECT 1 FROM jsonb_each($3::jsonb) AS f(key, values) \
@@ -36,16 +41,21 @@ const FACET_DOCUMENTS_SQL: &str = "\
     AND ($6::text = '' \
          OR (d.fold >= 3 AND d.tsv @@ q.matching) \
          OR (d.fold = 2 AND d.tsv @@ q.matching2) \
-         OR (d.fold < 2 AND d.tsv @@ q.legacy))";
+         OR (d.fold < 2 AND d.tsv @@ q.legacy))"
+);
 
+/// `visible` is the pre-authorized object set, beside which every document of a visible
+/// collection counts too. `within` narrows both, to the hits of a query whose counts are not
+/// exact.
 pub(crate) async fn documents(
     tx: &mut HouseholdTx,
     filters: &Filters,
     visible: Option<&[Uuid]>,
+    within: Option<&[Uuid]>,
     lang: &str,
     query: &str,
 ) -> Result<Vec<FacetDocument>, sqlx::Error> {
-    if visible.is_some_and(<[Uuid]>::is_empty) {
+    if filters.audiences.finds_nothing(visible) || within.is_some_and(<[Uuid]>::is_empty) {
         return Ok(Vec::new());
     }
     let (prefix_word, prefix_rest) = query::prefix_binds(query);
@@ -60,6 +70,9 @@ pub(crate) async fn documents(
         .bind(lang)
         .bind(prefix_word)
         .bind(prefix_rest)
+        .bind(&filters.audiences.sources)
+        .bind(&filters.audiences.visible)
+        .bind(within)
         .fetch_all(tx.conn())
         .await?;
     rows.into_iter()
