@@ -60,6 +60,12 @@ A row says that the file is paperwork. Each value may be empty, so a school lett
 - A renamed, moved, shared, restored or edited file keeps its values. A copy starts without them, because it may become another letter. A permanent deletion removes them.
 - Files on a mounted disk are refused with `403` `urn:stube:problem:files:read-only`, as other changes there.
 
+**The form** is the same in **Add paperwork** and in Details. A letter added there is paperwork from the start, also without values, so that the list in group 3 has it. The letter is kept when its values cannot be saved, and the page says so.
+
+- An amount is read as people write it: `84,20`, `84.20`, `1.234,50`, `84,-`. One point or comma before exactly three digits groups thousands, except in a currency with three digits, and the form shows how it read such an amount. An amount with more digits than its currency is refused. The page builds the whole number from the digits and never calculates with a fraction.
+- The page has the same table of currencies as the server, checked by a test, because browsers differ from ISO 4217 for some. The currency used last on this device is proposed, and the euro before that.
+- When somebody else changed the values meanwhile, the form keeps what was typed, says what is saved now, and replaces it only after another **Save**. A rename in between, or an answer that was lost, needs no decision.
+
 The files themselves are never changed. Values inside a PDF would change the original and its checksum. See "Portability" for how the values leave Stube.
 
 ### D4. Search finds the values

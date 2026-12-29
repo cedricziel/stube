@@ -37,7 +37,7 @@ A scan is a PDF that holds pictures of paper and no text layer. The server rende
 
 - German and English print is read. A page that lies sideways or upside down is turned first, and a crooked one of up to 7 degrees is straightened.
 - Only the first 30 pages of a scan are read. One file gets 5 minutes, and only the first 256 KiB of its text is kept.
-- Only PDFs are read. A photo or a `.jpg` of a letter is found by its name. **Add paperwork** makes a PDF from photos, see [Keep a paper letter](paper-letters.md).
+- Only PDFs are read. A photo or a `.jpg` of a letter is found by its name. **Add paperwork** makes a PDF from photos, see [Keep a paper letter](paper-letters.md). There you can also save the sender, date and amount of any file and find it by them.
 - A PDF with any text layer counts as text, so a scan with a typed cover page is found by the cover page only.
 - Recognition makes mistakes. Small or faint print, stamps over text, handwriting and old German typefaces (Fraktur) are read badly or not at all. If a word is not found, try another one from the page.
 
