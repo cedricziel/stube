@@ -157,4 +157,12 @@ class EnglishPhotosTexts extends PhotosTexts {
   @override
   String openSignedIn(String who, String server, String? email) =>
       'Open $who${email == null ? '' : ' ($email)'} (already signed in on $server)';
+  @override
+  String get signOutQuestion => 'Sign out of Stube Photos?';
+  @override
+  String get signOutMeaning =>
+      'Stube Photos signs this $_device out and asks Stube to end its session, if Stube can be reached. It removes the sign-in and the copies kept for viewing from this $_device. Your backup history stays, so signing in again won’t send the same photos and videos again.';
+  @override
+  String get signOutStopsImports =>
+      'Anything you shared to Stube Photos that is still being added stops. The originals stay where they are, and files already added stay in your library.';
 }

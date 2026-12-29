@@ -715,6 +715,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       // The token carries the household a cold start did not know.
       _publishShareSnapshot();
       if (failure == null) {
+        StubeLanguageHost.maybeOf(context)?.askAgain(session);
         _bindingFailures = 0;
         // The server answers again after a failure: a Library that shows its saved copy or its
         // failure for want of the server looks again; one that shows the server's own answer does
@@ -1293,13 +1294,14 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   @visibleForTesting
   DiscoveryTrigger? get lastDiscoveryTrigger => _discoveryTrigger;
 
-  /// Kept, because an answer can come after this screen is gone.
+  /// What the pages say while nobody is signed in. Kept, because an answer can come after this
+  /// screen is gone.
   PhotosTexts _says = const EnglishPhotosTexts();
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _says = PhotosTexts.of(context);
+    _says = PhotosTexts.signedOutOf(context);
   }
 
   @override
@@ -2027,8 +2029,25 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   bool _isCurrent(int turn) => mounted && turn == _choice;
 
   /// Shows [page] unless the person made a choice after the start whose [turn] this is.
+  /// The screens speak the language the person of [page] chose, or the phone's without one.
+  void _followLanguage(_Page page) {
+    if (page is _Opening) return;
+    StubeLanguageHost.maybeOf(context)?.follow(
+      page is _SignedIn
+          ? AccountLanguage(
+              page.session,
+              directories: _services!.directories,
+              httpClient: widget.httpClient,
+            )
+          : null,
+      // [_awaitBinding] decides when the sign-in is renewed.
+      renew: false,
+    );
+  }
+
   void _show(int turn, _Page page) {
     if (mounted && turn == _choice) {
+      _followLanguage(page);
       setState(() => _page = page);
       // The accounts are known again once a restore ended in one of these.
       if (page is _SignedIn || page is _Connect || page is _SignIn) {
@@ -2720,7 +2739,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _setSaving(true);
     } else {
       _saving = true;
-      setState(() => _page = _signedIn(session));
+      final page = _signedIn(session);
+      _followLanguage(page);
+      setState(() => _page = page);
       _publishShareSnapshot();
       _hideSignInNotice();
     }
@@ -3071,9 +3092,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
               },
               child: Scaffold(
                 appBar: AppBar(
-                  title: Text(title ?? _says.signInAgainForLibrary),
+                  title: Text(
+                    title ??
+                        PhotosTexts.of(dialogContext).signInAgainForLibrary,
+                  ),
                   leading: IconButton(
-                    tooltip: _says.cancelSignIn,
+                    tooltip: PhotosTexts.of(dialogContext).cancelSignIn,
                     onPressed: routeIsCurrent()
                         ? () {
                             routeDismissed = true;
@@ -3597,8 +3621,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             backup: backup,
             onSignIn: () => _reauthenticateLibrary(
               session,
-              title: _says.signInAgainForBackup,
-              mismatch: _says.otherAccountForBackup('${record.name}'),
+              title: PhotosTexts.of(context).signInAgainForBackup,
+              mismatch: PhotosTexts.of(context)
+                  .otherAccountForBackup('${record.name}'),
             ),
             overdueNotice: OverdueBackupNotice(
               key: ObjectKey(session),

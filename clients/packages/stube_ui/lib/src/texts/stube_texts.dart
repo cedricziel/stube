@@ -85,4 +85,5 @@ abstract class StubeTexts {
 
   /// Why a sign-in could not be kept on this phone. Nothing was kept.
   String adoptFailure(AdoptFailure failure);
+  String get signOut;
 }

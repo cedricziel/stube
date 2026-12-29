@@ -7,8 +7,8 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-import 'device_word.dart';
 import 'photos_library_navigation.dart';
+import 'texts/photos_texts.dart';
 
 /// A saved account offered by the signed-in account picker.
 typedef SignedInAccountChoice = ({
@@ -518,45 +518,37 @@ class _SignedInScreenState extends State<SignedInScreen> {
     late final DialogRoute<bool> route;
     route = DialogRoute<bool>(
       context: context,
-      builder: (_) => AlertDialog(
-        scrollable: true,
-        title: const Text('Sign out of Stube Photos?'),
-        content: Builder(
-          builder: (context) {
-            final tokens = Theme.of(context).extension<StubeTokens>();
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Stube Photos signs this ${deviceWord()} out and asks Stube '
-                  'to end its session, if Stube can be reached. It removes the '
-                  'sign-in and the copies kept for viewing from this '
-                  '${deviceWord()}. Your backup history stays, so signing in '
-                  'again won’t send the same photos and videos again.',
-                ),
-                SizedBox(height: tokens?.space3 ?? 0),
-                const Text(
-                  'Anything you shared to Stube Photos that is still being added '
-                  'stops. The originals stay where they are, and files already '
-                  'added stay in your library.',
-                ),
-              ],
-            );
-          },
+      builder: (context) => StubeTranslated(
+        child: AlertDialog(
+          scrollable: true,
+          title: Text(PhotosTexts.of(context).signOutQuestion),
+          content: Builder(
+            builder: (context) {
+              final tokens = Theme.of(context).extension<StubeTokens>();
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(PhotosTexts.of(context).signOutMeaning),
+                  SizedBox(height: tokens?.space3 ?? 0),
+                  Text(PhotosTexts.of(context).signOutStopsImports),
+                ],
+              );
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () =>
+                  _completeSignOutConfirmation(route, navigator, false),
+              child: Text(StubeTexts.of(context).cancel),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  _completeSignOutConfirmation(route, navigator, true),
+              child: Text(StubeTexts.of(context).signOut),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () =>
-                _completeSignOutConfirmation(route, navigator, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                _completeSignOutConfirmation(route, navigator, true),
-            child: const Text('Sign out'),
-          ),
-        ],
       ),
       themes: InheritedTheme.capture(from: context, to: navigator.context),
       settings: const RouteSettings(name: 'photos.sign-out-confirmation'),

@@ -152,6 +152,14 @@ class GermanPhotosTexts extends PhotosTexts {
   @override
   String openSignedIn(String who, String server, String? email) =>
       '$who${email == null ? '' : ' ($email)'} öffnen (schon auf $server angemeldet)';
+  @override
+  String get signOutQuestion => 'Von Stube Photos abmelden?';
+  @override
+  String get signOutMeaning =>
+      'Stube Photos meldet dieses Gerät ab und beendet die Sitzung auf dem Server, wenn er erreichbar ist. Die Anmeldung und die Kopien zum Ansehen werden von diesem Gerät entfernt. Der Verlauf deines Backups bleibt. Wenn du dich wieder anmeldest, werden dieselben Fotos und Videos deshalb nicht noch einmal gesendet.';
+  @override
+  String get signOutStopsImports =>
+      'Was du mit Stube Photos geteilt hast, aber noch nicht fertig hinzugefügt ist, wird abgebrochen. Die Originale bleiben, wo sie sind, und schon hinzugefügte Dateien bleiben in deiner Bibliothek.';
 }
 
 /// Photos in German with "Sie": only the texts that differ.
@@ -269,4 +277,10 @@ class FormalGermanPhotosTexts extends GermanPhotosTexts {
     SignOutRecoveryStatus.pending || SignOutRecoveryStatus.interrupted => 'Die Abmeldung wurde vielleicht nicht fertig. Wählen Sie ein Konto oder melden Sie sich wieder an.',
     SignOutRecoveryStatus.secret => 'Das Konto ist vielleicht noch angemeldet. Wählen Sie es, um sich noch einmal abzumelden, oder wählen Sie ein anderes Konto.',
   };
+  @override
+  String get signOutMeaning =>
+      'Stube Photos meldet dieses Gerät ab und beendet die Sitzung auf dem Server, wenn er erreichbar ist. Die Anmeldung und die Kopien zum Ansehen werden von diesem Gerät entfernt. Der Verlauf Ihres Backups bleibt. Wenn Sie sich wieder anmelden, werden dieselben Fotos und Videos deshalb nicht noch einmal gesendet.';
+  @override
+  String get signOutStopsImports =>
+      'Was Sie mit Stube Photos geteilt haben, aber noch nicht fertig hinzugefügt ist, wird abgebrochen. Die Originale bleiben, wo sie sind, und schon hinzugefügte Dateien bleiben in Ihrer Bibliothek.';
 }

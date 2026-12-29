@@ -31,6 +31,7 @@ export 'package:stube_api/stube_api.dart'
         StubeProblem;
 
 export 'src/account_directory.dart';
+export 'src/account_language.dart';
 export 'src/account_record.dart';
 export 'src/account_session_auth_handler.dart'
     show AccountSessionAuthHandler, sessionRefreshUnavailable;
