@@ -487,7 +487,7 @@ export async function startHost(env) {
     householdId: info.household_id,
     role: info.role,
     displayName: info.display_name,
-    locale: env.locale ?? navigator.language,
+    locale: env.locale ?? config.locale ?? navigator.language,
     timeZone: env.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     scopes: info.scopes,
   };

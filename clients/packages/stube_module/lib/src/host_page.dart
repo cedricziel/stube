@@ -60,6 +60,7 @@ final class HostPageConfig {
     required this.bundleContract,
     this.route = '/',
     this.theme = const HostTheme(),
+    this.locale,
     this.uploadsPending = false,
     this.folderArchives = false,
     this.linkKey,
@@ -86,6 +87,9 @@ final class HostPageConfig {
   /// The theme to start with.
   final HostTheme theme;
 
+  /// The page's `session.locale`, a BCP 47 tag; null leaves it to the webview.
+  final String? locale;
+
   /// Whether completed uploads wait for the page to take over the bridge
   /// (`uploads.take`). Only this marker is in the page; the claims never are.
   final bool uploadsPending;
@@ -111,6 +115,7 @@ final class HostPageConfig {
     },
     'route': route,
     'theme': theme.toJson(),
+    'locale': ?locale,
     if (uploadsPending) 'intent': {'kind': 'share', 'uploads': 'pending'},
   };
 }
