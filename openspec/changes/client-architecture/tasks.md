@@ -351,7 +351,7 @@ Each task replaces hand-written response types and literal-path calls of one app
 - [x] 43.4 Describe the success answers and request bodies that `server/openapi.json` leaves out (identity, storage, desktop state and manifest); prove with a failing test that every core operation answers a 2xx in the document.
 - [x] 43.5 System apps, after 43.4. This also describes the search languages in discovery.
 - [ ] 43.6 Describe the Files operations the same way, then move Files and Photos' uploads and library import.
-- [ ] 43.7 Contacts and Tasks (done), then Calendar, after the changes for its reminders.
+- [ ] 43.7 Contacts, Tasks and Calendar (done), apart from the event form of Calendar, which follows the changes for its reminders.
 - [x] 43.8 Ratchet for the web: a lint rule counts the hand-written API calls, and CI lets the count only go down; prove with rule tests and `scripts/tests/test_api_ratchet.py`.
 - [x] 43.9 Ratchet for Dart: `scripts/check-api-ratchet.py` counts the hand-written API paths of packages and apps on both commits; prove with `scripts/tests/test_api_ratchet.py`.
 - [ ] 43.10 Turn the web rule into a plain ban: when 43.1 to 43.7 are done, `eslint-suppressions.json` is gone.

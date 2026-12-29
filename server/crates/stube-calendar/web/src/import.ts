@@ -1,39 +1,15 @@
 import type { ModuleContext } from "@stube/sdk";
 import { request } from "./api.ts";
+import { local, type Schemas } from "./client.ts";
 
 /** The largest file that the server reads. */
 export const MAX_BYTES = 32 << 20;
 /** The server takes this long at most, and answers before. */
 const WAIT = 210_000;
 
-type Reason =
-  | "private"
-  | "task"
-  | "journal"
-  | "repeated"
-  | "too_large"
-  | "unreadable"
-  | "other";
-
-export interface LeftOut {
-  reason: Reason;
-  count: number;
-  /** The first of them. */
-  parts: { line: number; title: string | null }[];
-}
-
 /** What an import would do, or did. */
-export interface Report {
-  calendar: string;
-  dry_run: boolean;
-  new: number;
-  same: number;
-  different: number;
-  replaced: number;
-  /** Events in the file that are marked private or confidential. */
-  private: number;
-  left_out: LeftOut[];
-}
+export type Report = Schemas["CalendarImportReport"];
+export type LeftOut = Schemas["CalendarImportLeftOut"];
 
 export interface Choices {
   dry_run?: boolean;
@@ -52,10 +28,10 @@ export async function send(
   const query = new URLSearchParams();
   for (const [name, chosen] of Object.entries(choices))
     if (chosen) query.set(name, "true");
-  const path = `/api/calendar/v1/calendars/${calendar.slice(-36)}/import?${query.toString()}`;
   const answer = await request(
     ctx,
-    path,
+    // eslint-disable-next-line stube/generated-client -- the body is a file, not JSON
+    `/api/calendar/v1/calendars/${local(calendar)}/import?${query.toString()}`,
     {
       method: "POST",
       headers: { "Content-Type": "text/calendar" },
@@ -67,7 +43,7 @@ export async function send(
   return (await answer.json()) as Report;
 }
 
-const words: Record<Reason, [one: string, many: string, why: string]> = {
+const words: Record<LeftOut["reason"], [one: string, many: string, why: string]> = {
   private: [
     "event marked private",
     "events marked private",

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { count, type Calendar, type Outcome } from "./api.ts";
+  import { clientOf, local, type Key } from "./client.ts";
   import Confirm from "./Confirm.svelte";
 
   let {
@@ -23,7 +24,6 @@
 </script>
 
 <Confirm
-  {ctx}
   title={`Delete “${calendar.name}”?`}
   description={what +
     (shared ? " The others no longer see it." : "") +
@@ -31,8 +31,10 @@
     (shared ? " Then only you see it." : "")}
   action="Delete calendar"
   danger
-  path={`/api/calendar/v1/calendars/${calendar.id.slice(-36)}`}
-  method="DELETE"
+  ask={(header: Key) =>
+    clientOf(ctx).DELETE("/api/calendar/v1/calendars/{id}", {
+      params: { path: { id: local(calendar.id) }, header },
+    })}
   unknown="The server did not answer, so it is not known whether it was deleted. Try again: it is deleted only once."
   bind:busy
   done={(result: Outcome, denied?: ProblemError) =>

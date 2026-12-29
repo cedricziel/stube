@@ -11,7 +11,8 @@
     type Swatch,
   } from "@stube/ui";
   import { tick, untrack } from "svelte";
-  import { request, signedOut, type Calendar } from "./api.ts";
+  import { signedOut, type Calendar } from "./api.ts";
+  import { clientOf, local, newKey } from "./client.ts";
 
   let {
     ctx,
@@ -63,7 +64,7 @@
   let refused = $state.raw<ProblemError>();
   let failed = $state<string>();
   /** A request that may have arrived. It is only sent again as it was. */
-  let unconfirmed = $state.raw<{ init: RequestInit; started: number }>();
+  let unconfirmed = $state.raw<ReturnType<typeof prepare>>();
   let form = $state<HTMLFormElement>();
   const locked = $derived(busy || unconfirmed !== undefined);
   const title = $derived(
@@ -74,24 +75,21 @@
         : `Change “${calendar.name}”`,
   );
 
-  const prepare = () => ({
-    started: Date.now(),
-    init: {
-      method: calendar ? "PATCH" : "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
-      },
-      // A colour for everyone ends this person's own, so it is sent only when it changed.
-      body: JSON.stringify(
-        own
-          ? { colour: colour === "calendar" ? null : colour }
-          : colour === theirs
-            ? { name }
-            : { name, colour },
-      ),
-    },
-  });
+  function prepare() {
+    const header = newKey();
+    const client = clientOf(ctx);
+    const id = calendar && local(calendar.id);
+    // A colour for everyone ends this person's own, so it is sent only when it changed.
+    const body = colour === theirs || colour === "calendar" ? { name } : { name, colour };
+    const send = async (): Promise<Calendar> => {
+      if (!id) return (await client.POST("/api/calendar/v1/calendars", { params: { header }, body })).data;
+      const params = { path: { id }, header };
+      if (!own) return (await client.PATCH("/api/calendar/v1/calendars/{id}", { params, body })).data;
+      const mine = { colour: colour === "calendar" ? null : colour };
+      return (await client.PATCH("/api/calendar/v1/calendars/{id}/display", { params, body: mine })).data;
+    };
+    return { started: Date.now(), send };
+  }
 
   async function save() {
     if (busy) return;
@@ -106,15 +104,7 @@
     const sent = (unconfirmed ??= prepare());
     busy = true;
     try {
-      const path = "/api/calendar/v1/calendars";
-      const answer = await request(
-        ctx,
-        calendar
-          ? `${path}/${calendar.id.slice(-36)}${own ? "/display" : ""}`
-          : path,
-        sent.init,
-      );
-      done((await answer.json()) as Calendar);
+      done(await sent.send());
     } catch (error) {
       if (ctx.signal.aborted) return;
       const problem = error instanceof ProblemError ? error : undefined;
