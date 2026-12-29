@@ -8,6 +8,7 @@
  */
 import { type ApiAccess, ProblemError, type Route } from "@stube/sdk";
 import { type FileNode, type Space, getPath, toProblem } from "./api.ts";
+import { clientOf, type Schemas } from "./client.ts";
 
 /** The fewest characters a search needs; the launcher starts there too. */
 export const MIN_CHARS = 2;
@@ -18,7 +19,6 @@ const LOCATIONS_AT_ONCE = 4;
 /** Milliseconds a place found is trusted: a move or a rename elsewhere shows after this. */
 const PLACE_TTL = 30_000;
 
-const BASE = "/api/files/v1";
 const SEARCH_ROUTE = "/search";
 const FOLDER_ID = /^stube:files:folder:[0-9a-f-]{36}$/;
 
@@ -103,18 +103,7 @@ const IDLE: SearchState = {
   tryWholeWord: false,
 };
 
-interface Hit {
-  readonly id: string;
-  readonly type: string;
-  readonly title: string;
-  readonly mime: string | null;
-  readonly updated_at: string;
-  readonly snippet: string;
-}
-interface Page {
-  readonly items: readonly Hit[];
-  readonly next_cursor: string | null;
-}
+type Hit = Schemas["FilesSearchItem"];
 
 async function searchFiles(
   api: ApiAccess,
@@ -122,24 +111,10 @@ async function searchFiles(
   folder: string | null,
   cursor: string | null,
   signal: AbortSignal,
-): Promise<Page> {
-  const params = new URLSearchParams({ q: text });
-  if (folder !== null) params.set("folder", folder);
-  if (cursor !== null) params.set("cursor", cursor);
-  const response = await api.fetch(`${BASE}/search?${params.toString()}`, {
-    signal,
-    headers: { accept: "application/json" },
-  });
-  if (!response.ok) {
-    throw (
-      (await ProblemError.fromResponse(response)) ??
-      new ProblemError(
-        { type: "about:blank", title: `The server answered ${String(response.status)}` },
-        response,
-      )
-    );
-  }
-  return (await response.json()) as Page;
+): Promise<Schemas["FilesSearchResponse"]> {
+  const query = { q: text, ...(folder !== null && { folder }), ...(cursor !== null && { cursor }) };
+  const { data } = await clientOf(api).GET("/api/files/v1/search", { params: { query }, signal });
+  return data;
 }
 
 /** The words of a query a name has to hold: no exclusions, no `or`, split like the index. */
@@ -163,7 +138,7 @@ function rowOf(hit: Hit, words: readonly string[], place: Place | undefined): Ro
     id: hit.id,
     kind: hit.type === "files/folder" ? "folder" : "file",
     name: hit.title,
-    mime: hit.mime,
+    mime: hit.mime ?? null,
     modified_at: hit.updated_at,
     text: named ? "" : plain(hit.snippet),
     location: place?.location ?? null,
@@ -289,10 +264,10 @@ export class FileSearch {
         if (run.signal.aborted) return;
         const seen = new Set(this.#state.rows.map((row) => row.id));
         const added = this.#rows(page.items.filter((hit) => !seen.has(hit.id)));
-        this.#cursor = page.next_cursor;
+        this.#cursor = page.next_cursor ?? null;
         this.#set({
           rows: [...this.#state.rows, ...added],
-          more: page.next_cursor !== null,
+          more: this.#cursor !== null,
           loadingMore: false,
         });
         this.#locate(run, added);
@@ -335,12 +310,12 @@ export class FileSearch {
     try {
       const page = await searchFiles(this.#options.api, text, folder, null, run.signal);
       if (run.signal.aborted) return;
-      this.#cursor = page.next_cursor;
+      this.#cursor = page.next_cursor ?? null;
       const rows = this.#rows(page.items);
       this.#set({
         phase: "done",
         rows,
-        more: page.next_cursor !== null,
+        more: this.#cursor !== null,
         tryWholeWord: rows.length === 0 && Array.from(text).length === MIN_CHARS,
       });
       this.#locate(run, rows);
