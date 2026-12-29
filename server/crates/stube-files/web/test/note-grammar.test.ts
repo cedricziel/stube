@@ -55,4 +55,16 @@ describe("Markdown while writing", () => {
     for (const words of other) expect(posesAs(words, "example.org"), words).toBe(true);
     expect(posesAs("kim@example.org", "kim@example.org")).toBe(false);
   });
+
+  it("every_sign_that_looks_like_a_full_stop_counts_as_one", () => {
+    // What confusables.txt of Unicode 18 folds to one full stop, and the ones browsers take for one.
+    const dots = [
+      0x0660, 0x06f0, 0x0701, 0x0702, 0x2024, 0x3002, 0xa4f8, 0xa60e, 0xabec, 0xfe52, 0xff0e, 0xff61, 0x10a50, 0x1d16d, 0x1ecae,
+    ];
+    for (const dot of dots) {
+      const sign = String.fromCodePoint(dot);
+      expect(posesAs(`bank${sign}example`, "example.org"), dot.toString(16)).toBe(true);
+      expect(posesAs(`example${sign}org`, "example.org"), dot.toString(16)).toBe(false);
+    }
+  });
 });
