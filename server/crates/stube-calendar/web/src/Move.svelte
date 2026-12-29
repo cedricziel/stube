@@ -2,6 +2,7 @@
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import {
     path,
+    people,
     type Calendar,
     type Opened,
     type Outcome,
@@ -32,9 +33,11 @@
   {ctx}
   title={`Move “${opened.title}” to ${name}?`}
   description={(opened.repeats ? "This moves all its days. " : "") +
-    (to.kind === "shared"
-      ? "Everyone in your household except guests will see and can change this."
-      : from?.kind === "shared"
+    (to.seen_by === "household"
+      ? `Everyone in your household except guests will see ${to.kind === "added" ? "" : "and can change "}this.`
+      : to.seen_by === "people"
+        ? `${people(to)} will see this.`
+      : from?.seen_by !== "you"
         ? "The others will no longer see it. Copies on their phones go away at the next refresh."
         : "Only you see it there, as now.")}
   action={`Move to ${name}`}

@@ -590,7 +590,7 @@
   {#if form?.importing}
     <Import
       {ctx}
-      places={places ?? []}
+      places={(places ?? []).filter(({ can_change }) => can_change)}
       done={(result: Result, denied?: ProblemError) =>
         void closed(result, denied)}
     />

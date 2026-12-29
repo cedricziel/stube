@@ -17,7 +17,17 @@ export const place = (
   kind: Calendar["kind"],
   name: string,
   colour: Swatch,
-): Calendar => ({ id, kind, name, colour, events: 0 });
+  more: Partial<Calendar> = {},
+): Calendar => ({
+  id,
+  kind,
+  name,
+  colour,
+  events: 0,
+  can_change: true,
+  seen_by: kind === "shared" ? "household" : "you",
+  ...more,
+});
 export const events = "/api/calendar/v1/events";
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 

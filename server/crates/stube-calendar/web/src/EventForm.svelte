@@ -12,6 +12,7 @@
   } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
   import {
+    alsoFor,
     audience,
     base,
     FORM,
@@ -108,14 +109,15 @@
   let out = $state(untrack(() => lost));
   /** Whether what was typed may be thrown away. Waits for the person. */
   let leaving = $state.raw<(discard: boolean) => void>();
+  /** The calendars that an event can go to. */
+  const targets = $derived(places.filter(({ can_change }) => can_change));
   /** Where the event is, or where a new one goes. */
-  let chosen = $state(untrack(() => first?.calendar ?? places[0]?.id ?? ""));
+  let chosen = $state(untrack(() => first?.calendar ?? targets[0]?.id ?? ""));
   const place = $derived(places.find(({ id }) => id === chosen));
-  const kind = $derived(place?.kind ?? "shared");
   /** The calendars that the whole event can move to. */
   const others = $derived(
     opened?.recurrence === null
-      ? places.filter(({ id }) => id !== chosen)
+      ? targets.filter(({ id }) => id !== chosen)
       : [],
   );
   let form = $state<HTMLFormElement>();
@@ -617,17 +619,17 @@
       </p>
     {/if}
     {#if !gone}
-      {#if !opened && places.length > 1}
+      {#if !opened && targets.length > 1}
         <Choose
           label="Calendar"
-          {places}
+          places={targets}
           disabled={locked}
           bind:value={chosen}
         />
       {/if}
       <p class="audience">
         {#if opened}<b>{place?.name}.</b>{/if}
-        {audience[kind]}
+        {audience(place, "this event")}
       </p>
       {#if others[0]}
         {@const only = others.length === 1 ? others[0] : undefined}
@@ -700,7 +702,7 @@
       : `Lose ${String(losing)} changed days?`}
     description={(losing === 1 ? "This day was" : "These days were") +
       " changed, added or deleted one by one. The new start or repeat replaces that" +
-      (kind !== "shared" ? "." : ", for everyone in the household.")}
+      `${alsoFor(place)}.`}
   >
     {#snippet actions()}
       <Button onclick={() => (losing = 0)}>Keep editing</Button>
@@ -751,7 +753,7 @@
   <Delete
     {ctx}
     {opened}
-    kind={kind}
+    from={place}
     day={inFull(opened.day)}
     bind:busy={removing}
     done={(result: Outcome, denied?: ProblemError) =>

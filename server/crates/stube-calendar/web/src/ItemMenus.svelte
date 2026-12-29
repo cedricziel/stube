@@ -181,7 +181,7 @@
   <Delete
     {ctx}
     opened={question.opened}
-    kind={from?.kind ?? "shared"}
+    {from}
     day={inFull(question.opened.day)}
     bind:busy
     done={answered}

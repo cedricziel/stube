@@ -10,27 +10,45 @@ export const FORM = "/form";
 /** A calendar that this person can use. */
 export interface Calendar {
   id: string;
-  /** `added`: this person added it, and nobody else sees it. */
+  /** `added`: a person added it. `seen_by` says who sees it. */
   kind: "shared" | "private" | "added";
   name: string;
   colour: Swatch;
   /** How many events are in it. */
   events: number;
+  /** Whether this person can add, change and delete events there. */
+  can_change: boolean;
+  seen_by: "you" | "household" | "people";
+  /** The other people who see it, when they are chosen ones and this person can change it. */
+  people?: string[];
   /** Only for a deleted one: until when it can come back. */
   restorable_until?: string;
 }
 /** How many events are in it, in words. */
 export const count = ({ events }: Calendar, locale: string) =>
   `${events.toLocaleString(locale)} ${events === 1 ? "event" : "events"}`;
-const alone =
-  "Only you see this event in Stube. Whoever runs the server can reach the stored data.";
-/** Who sees an event there. */
-export const audience = {
-  private: alone,
-  added: alone,
-  shared:
-    "Everyone in your household except guests can see and change this event.",
-};
+/** The people who see a calendar that its owner shares with chosen ones. */
+export const people = ({ people }: Calendar) =>
+  people
+    ? `You and ${people.length === 1 ? "1 other person" : `${String(people.length)} other people`}`
+    : "You and other people";
+/** Who sees `what` there. */
+export function audience(place: Calendar | undefined, what: string) {
+  if (place?.seen_by === "you")
+    return `Only you see ${what} in Stube. Whoever runs the server can reach the stored data.`;
+  if (place?.seen_by === "people") return `${people(place)} can see ${what}.`;
+  // Everyone who sees Household can change it too.
+  const change = place?.kind === "added" ? "" : " and change";
+  return `Everyone in your household except guests can see${change} ${what}.`;
+}
+
+/** For whom else a change there counts. */
+export const alsoFor = (place: Calendar | undefined) =>
+  place?.seen_by === "you"
+    ? ""
+    : place?.seen_by === "people"
+      ? ", for everyone who sees this calendar"
+      : ", for everyone in the household";
 
 /** The custom properties with the colour of a calendar. Grey for one that is not known. */
 export const colours = (place: Calendar | undefined) => {
