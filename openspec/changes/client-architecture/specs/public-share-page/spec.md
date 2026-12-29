@@ -215,6 +215,16 @@ The server SHALL offer a link's file and folder downloads as form posts that tak
 - **WHEN** the guest submits the form of a shared folder
 - **THEN** the answer is a ZIP of what the link may see, as an attachment
 
+#### Scenario: Press Download on the page
+
+- **WHEN** a guest presses Download on a shared file or folder
+- **THEN** the page submits the form, keeps the token in no field afterwards, reads none of the file and says the browser is downloading it, and a second press within five seconds starts nothing
+
+#### Scenario: Ended link or missing file
+
+- **WHEN** the file is gone or the link has ended before the press
+- **THEN** the page says so and submits nothing
+
 #### Scenario: Refused download
 
 - **WHEN** the link has ended, the file is outside the shared folder, the token has expired or the download is over a rate limit

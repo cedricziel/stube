@@ -665,6 +665,7 @@ Alternatives: MediaSource needs fragmented files, which phone recordings are not
 - The token is the `access_token` field of an `application/x-www-form-urlencoded` body of at most 8 KiB (RFC 6750 §2.2), the only field. A request with an `Authorization` header is refused, cookies are not read, and only a share link's principal is accepted. No other route reads a token from a body.
 - The token is then checked and rate limited exactly as a bearer token is, and the download runs the same handler and permission checks as its `GET`.
 - A success is always an attachment with `nosniff`, a sandbox policy and `no-store`. Every refusal, rate limits included, is `204` with no body, so the guest's page stays.
+- The share page offers this as `ctx.objects.save` (with `folderArchives`) to the Files module, so Files has no download code of its own for guests. The page first reads the node with the link token, so that an ended link or a missing file is said on the page, then submits a form that it removes at once. The same object pressed again within five seconds starts nothing. The page cannot know when the download ends.
 - `Sec-Fetch-Site`, when sent, must be `same-origin`, and no answer allows another origin to read it. The share page's CSP already limits `form-action` to `'self'`.
 
 Rejected, measured in Safari (iOS 27.2 Simulator):

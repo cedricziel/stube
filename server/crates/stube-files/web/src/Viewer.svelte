@@ -239,7 +239,13 @@
     try {
       if (ctx.objects.save) {
         const { saved } = await ctx.objects.save(node.id);
-        if (saved) ctx.toast(`Saved ${node.name}.`, { kind: "success" });
+        if (saved)
+          ctx.toast(
+            signed
+              ? "Your browser is downloading this file."
+              : `Saved ${node.name}.`,
+            { kind: "success" },
+          );
       } else if (
         // Only bytes the page already holds; a media element's address is not for saving.
         held?.startsWith("blob:") &&
@@ -249,13 +255,7 @@
       else {
         const response = await fileContent(ctx.api, node.id, false, ctx.signal);
         const blob = await response.blob();
-        // Saved as plain bytes, a link's file renders nothing on this origin if it is opened.
-        saveBlob(
-          signed
-            ? new Blob([blob], { type: "application/octet-stream" })
-            : blob,
-          node.name,
-        );
+        saveBlob(blob, node.name);
       }
     } catch (error) {
       console.error(error);
