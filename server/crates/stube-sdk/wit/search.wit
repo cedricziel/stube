@@ -62,6 +62,10 @@ interface search {                  // host import; needs the `search` capabilit
   use search-types.{index-document, search-error};
   index: func(doc: index-document) -> result<_, search-error>;
   remove: func(id: string, revision: s64) -> result<_, search-error>;
+  // Removes every document of a collection of this module and keeps later ones out until
+  // it is restored. The module then indexes the items again.
+  remove-audience: func(collection: string) -> result<_, search-error>;
+  restore-audience: func(collection: string) -> result<_, search-error>;
 }
 
 interface search-documents {        // guest export: a reindex pages the module's objects

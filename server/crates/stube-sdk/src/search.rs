@@ -556,7 +556,8 @@ pub trait Search: Send + Sync {
     ) -> BoxFuture<'a, Result<(), SearchError>>;
 
     /// Queues the removal of `id` at `revision`; later submissions at or below it stay
-    /// out for the configured tombstone window.
+    /// out for the configured tombstone window. For a source with an audience the document
+    /// is gone when the caller's transaction ends.
     ///
     /// # Errors
     ///
@@ -568,6 +569,38 @@ pub trait Search: Send + Sync {
         revision: i64,
     ) -> BoxFuture<'a, Result<(), SearchError>>;
 
+    /// Removes every document of `collection`, with its vectors and waiting entries, when the
+    /// caller's transaction ends. Documents that name it later are skipped until
+    /// [`Search::restore_audience`]. Call it when a collection is deleted, also when it can
+    /// still come back.
+    ///
+    /// # Errors
+    ///
+    /// As [`Search::index`]; [`SearchError::Storage`] too when the service has no audiences.
+    fn remove_audience<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        collection: &'a GlobalId,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        let _ = (tx, collection);
+        Box::pin(async { Err(no_audiences()) })
+    }
+
+    /// Lets documents of `collection` in again. The caller then indexes its items, at the
+    /// revision they have.
+    ///
+    /// # Errors
+    ///
+    /// As [`Search::remove_audience`].
+    fn restore_audience<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        collection: &'a GlobalId,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        let _ = (tx, collection);
+        Box::pin(async { Err(no_audiences()) })
+    }
+
     /// Runs `q` for `p`, returning only objects the caller may view.
     ///
     /// # Errors
@@ -578,6 +611,10 @@ pub trait Search: Send + Sync {
         p: &'a Principal,
         q: SearchQuery,
     ) -> BoxFuture<'a, Result<SearchPage, Problem>>;
+}
+
+fn no_audiences() -> SearchError {
+    SearchError::Storage("this search service does not support audiences".to_owned())
 }
 
 /// [`Search`] bound to the module that asked for it: it refuses documents and ids of
@@ -624,6 +661,28 @@ impl Search for ModuleSearch {
     ) -> BoxFuture<'a, Result<(), SearchError>> {
         match check_owner(self.module, id) {
             Ok(()) => self.search.remove(tx, id, revision),
+            Err(error) => Box::pin(async { Err(error) }),
+        }
+    }
+
+    fn remove_audience<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        collection: &'a GlobalId,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        match check_owner(self.module, collection) {
+            Ok(()) => self.search.remove_audience(tx, collection),
+            Err(error) => Box::pin(async { Err(error) }),
+        }
+    }
+
+    fn restore_audience<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        collection: &'a GlobalId,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        match check_owner(self.module, collection) {
+            Ok(()) => self.search.restore_audience(tx, collection),
             Err(error) => Box::pin(async { Err(error) }),
         }
     }
@@ -1165,6 +1224,8 @@ mod tests {
         assert!(wit.lines().any(|line| line == package), "not `{package}`");
         assert!(wit.contains("audience: list<string>,"));
         assert!(wit.contains("audience: option<string>,"));
+        assert!(wit.contains("remove-audience: func(collection: string)"));
+        assert!(wit.contains("restore-audience: func(collection: string)"));
     }
 
     #[test]

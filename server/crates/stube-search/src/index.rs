@@ -1735,7 +1735,8 @@ impl SearchService {
         .await
     }
 
-    /// Deletes the household's tombstones older than `[search] tombstone_days`.
+    /// Deletes the household's tombstones older than `[search] tombstone_days`, except those
+    /// of collections, which stay until the collection is restored.
     pub(crate) async fn purge_tombstones(&self, ctx: &JobCtx) -> JobOutcome {
         let Some(household) = ctx.household() else {
             return JobOutcome::Permanent {
@@ -1759,7 +1760,7 @@ impl SearchService {
         };
         let purged = sqlx::query(
             "DELETE FROM core.search_tombstones \
-             WHERE household_id = $1 AND deleted_at < now() - make_interval(days => $2)",
+             WHERE household_id = $1 AND NOT collection AND deleted_at < now() - make_interval(days => $2)",
         )
         .bind(household)
         .bind(i32::try_from(self.config.tombstone_days).unwrap_or(i32::MAX))
@@ -1793,7 +1794,8 @@ impl SearchService {
 
     /// The merge of D3.1: a delete wins at equal or higher revision, a queued delete
     /// only yields to a higher upsert, a refresh replaces an equal upsert, and any other
-    /// upsert must be higher.
+    /// upsert must be higher. For a source with an audience, a removed document and one with
+    /// another audience end with the caller's transaction.
     async fn queue(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
@@ -1811,11 +1813,16 @@ impl SearchService {
         let household = tx.household();
         let audience_kind = audience.map(|id| format!("{}/{}", id.module(), id.type_name()));
         let audience_id = audience.map(GlobalId::uuid);
-        sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))")
-            .bind(format!("core.search-index:{household}"))
-            .execute(tx.conn())
-            .await
-            .map_err(storage)?;
+        // The second one waits for a transaction that removes or restores the collection.
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0)), \
+                    pg_advisory_xact_lock_shared(hashtextextended($2, 0))",
+        )
+        .bind(format!("core.search-index:{household}"))
+        .bind(audience.map(|collection| crate::audience::lock(household, collection)))
+        .execute(tx.conn())
+        .await
+        .map_err(storage)?;
         sqlx::query(
             "INSERT INTO core.search_pending AS p \
                (household_id, object_id, kind, revision, op, refresh, doc, \
@@ -1844,6 +1851,26 @@ impl SearchService {
         .execute(tx.conn())
         .await
         .map_err(storage)?;
+        if self.audiences.contains_key(kind) {
+            // Seconds until the queue runs are too long for a document whose readers change.
+            // This is a statement of its own on purpose: the one before it waited for a drain
+            // that was writing the document, and only a later one sees what the drain wrote.
+            sqlx::query(
+                "DELETE FROM core.search_documents \
+                 WHERE household_id = $1 AND object_id = $2 \
+                   AND ($3 = 'delete' OR (revision <= $4 \
+                        AND (audience_kind, audience_id) IS DISTINCT FROM ($5, $6)))",
+            )
+            .bind(household)
+            .bind(object)
+            .bind(op)
+            .bind(revision)
+            .bind(audience_kind)
+            .bind(audience_id)
+            .execute(tx.conn())
+            .await
+            .map_err(storage)?;
+        }
         // The drain skips rows of modules the household disabled, so they stay queued.
         self.jobs
             .enqueue(
@@ -2210,6 +2237,11 @@ async fn apply_upsert(
     household_lang: &str,
 ) -> Result<(), sqlx::Error> {
     let household = tx.household();
+    if let Some(collection) = row.audience_id
+        && crate::audience::is_removed(tx, collection).await?
+    {
+        return delete_pending(tx, row.object_id).await;
+    }
     let existing: Option<i64> = sqlx::query_scalar(
         "SELECT revision FROM core.search_documents WHERE household_id = $1 AND object_id = $2",
     )
@@ -2313,6 +2345,30 @@ impl Search for SearchService {
         revision: i64,
     ) -> BoxFuture<'a, Result<(), SearchError>> {
         Box::pin(self.submit_remove(tx, id, revision))
+    }
+
+    fn remove_audience<'a>(
+        &'a self,
+        tx: &'a mut stube_sdk::HouseholdTx,
+        collection: &'a GlobalId,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        Box::pin(async move {
+            crate::audience::remove(tx, collection)
+                .await
+                .map_err(storage)
+        })
+    }
+
+    fn restore_audience<'a>(
+        &'a self,
+        tx: &'a mut stube_sdk::HouseholdTx,
+        collection: &'a GlobalId,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        Box::pin(async move {
+            crate::audience::restore(tx, collection)
+                .await
+                .map_err(storage)
+        })
     }
 
     fn query<'a>(
