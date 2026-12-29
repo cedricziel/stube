@@ -156,6 +156,9 @@ fn run_decoder(request: &Request) -> Result<i32, Box<dyn std::error::Error>> {
         .env("LANG", "C.UTF-8")
         .env("TMPDIR", output_dir.as_os_str())
         .env("VIPS_BLOCK_UNTRUSTED", "1")
+        // Each thread's malloc arena reserves 64 MB of the address space that is limited, used
+        // or not. A HEIC picture is decoded on many threads and ran out of it.
+        .env("MALLOC_ARENA_MAX", "2")
         .envs(stage_environment(&request.stage).iter().copied())
         .current_dir(output_dir)
         .stdin(Stdio::null())
