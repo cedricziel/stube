@@ -49,7 +49,7 @@ fn item_type() -> AuthzTypeDef {
 impl Module for Tasks {
     fn manifest(&self) -> Manifest {
         Manifest::new("tasks", env!("CARGO_PKG_VERSION"))
-            .contract("^1.30")
+            .contract("^1.32")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
