@@ -1,0 +1,95 @@
+# Spec Delta
+
+## Purpose
+
+A person sets a reminder for an event in Stube, and the devices that have the calendar ring for
+it.
+
+## ADDED Requirements
+
+### Requirement: Reminders of an event
+
+The system SHALL let whoever can change an event read and set its reminders in the form,
+through REST and through MCP, and SHALL store them in the event as alarms that calendar
+programs understand. Stube itself SHALL NOT send them.
+
+#### Scenario: A reminder from Hub reaches the phone
+
+- **WHEN** a member adds an event with a reminder 10 minutes before in Hub, on the web, through `POST /api/calendar/v1/events` or `calendar_create_event`
+- **THEN** a connected phone gets the event at its next refresh with one alarm 10 minutes before the start
+- **AND** reading the event returns `minutes_before_start` 10 on every surface
+
+#### Scenario: Whole days
+
+- **WHEN** a member adds a whole-day event with a reminder 1 day before at 9:00
+- **THEN** the alarm is 15 hours before midnight of the first day, by the clock of the device
+
+#### Scenario: Values that cannot be stored
+
+- **WHEN** a request names a time outside the limits, two reminders at the same time or a sixth new one
+- **THEN** the answer is 400 `urn:stube:problem:validation` at that entry, and the event stays
+
+#### Scenario: Without the right to change
+
+- **WHEN** a member who can only see the calendar, a guest or a member of another household sets a reminder
+- **THEN** the member gets 403 `urn:stube:problem:forbidden`, the others get what they get for any change of that event, and the event stays
+
+### Requirement: Keep what another app set
+
+The system SHALL show each reminder that rings, and SHALL keep the bytes of every alarm that a
+change does not name.
+
+#### Scenario: A time that is no choice
+
+- **WHEN** a phone set a reminder 25 minutes before and a member opens the event
+- **THEN** the form shows "25 minutes before", and saving a new title leaves the alarm byte for byte the same
+
+#### Scenario: A reminder the form cannot say
+
+- **WHEN** an event has an alarm at a fixed time, after its end or by email
+- **THEN** the form and both APIs show it as set by another app, and it stays until the member removes it
+
+#### Scenario: An alarm that never rings
+
+- **WHEN** an event has only an alarm with `ACTION:NONE`
+- **THEN** no reminder is shown, and the alarm stays in the file
+
+### Requirement: Say who is reminded
+
+The form SHALL say that the reminder rings on devices that have the calendar and not in Stube,
+and SHALL say when other people are reminded too.
+
+#### Scenario: A shared calendar
+
+- **WHEN** a member sets a reminder for an event in Household or in a calendar that others have
+- **THEN** the line below it says that it rings for everyone who has the calendar
+
+#### Scenario: Move to a shared calendar
+
+- **WHEN** a member moves an event with a reminder to a calendar that others have
+- **THEN** the question says that its reminder will ring for them too
+
+#### Scenario: An assistant sets one for others
+
+- **WHEN** an assistant adds a reminder to an event in a calendar that others have
+- **THEN** the question before the change names the reminder and that others are reminded
+
+### Requirement: Reminders of a repeating event
+
+The reminders of a series SHALL be for every day of it, and one day SHALL be able to have its
+own.
+
+#### Scenario: Only this day
+
+- **WHEN** a member changes the reminder of one day of a weekly event
+- **THEN** only that day has the new one, and the alarms of the series keep their bytes
+
+#### Scenario: All days
+
+- **WHEN** a member changes the reminder of a series in which two days were changed one by one
+- **THEN** those two days keep their own reminders, and the form says that there are two
+
+#### Scenario: Whole day switched on
+
+- **WHEN** a member turns an event with a reminder 10 minutes before into a whole-day event
+- **THEN** the form shows that it now rings the day before at 23:50, and saves nothing else without being asked
