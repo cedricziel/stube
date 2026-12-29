@@ -25,6 +25,7 @@ A member SHALL have any number of notebooks. A notebook SHALL be an ordinary fol
 - **WHEN** a member without a notebook of their own opens Notes
 - **THEN** the folder `Notes` in their Home is their notebook, and nobody else can view it unless their Home was already shared
 - **AND** opening Notes in two windows at once makes no second folder
+- **AND** the app asks for it with a `POST`, and listing notebooks makes nothing
 
 #### Scenario: An existing folder
 
@@ -64,6 +65,11 @@ Notes SHALL list all folders and Markdown notes of a notebook, SHALL open a note
 
 - **WHEN** a member presses Mod+O and types `pack`
 - **THEN** `Packing list` is offered while they type, and Enter opens it
+
+#### Scenario: The list agrees with each item
+
+- **WHEN** a notebook holds a deeper note with a share of its own, a note in the trash and a nested notebook
+- **THEN** the list holds exactly the folders and notes that the same person gets when asking for each one alone
 
 #### Scenario: Settings of another program
 
@@ -187,7 +193,7 @@ Notes SHALL open the note for the person's local date with one action, and SHALL
 
 ### Requirement: Renaming keeps links working
 
-Renaming a note in Notes SHALL change the links to it in the notes of the notebook that the person may edit, and nothing else in them. REST and MCP SHALL do the same.
+Renaming a note in Notes SHALL change the links to it in the notes of the notebook that the person may edit, and nothing else in them, when the person may view the whole notebook. Otherwise it SHALL rename only the file. REST and MCP SHALL do the same.
 
 #### Scenario: Rename
 
@@ -199,10 +205,10 @@ Renaming a note in Notes SHALL change the links to it in the notes of the notebo
 - **WHEN** another member's note in the shared notebook links to it and the person may only view that note
 - **THEN** the note stays unchanged, and the answer says that one note was not changed
 
-#### Scenario: Hidden notes
+#### Scenario: Only single notes
 
-- **WHEN** a note that the person may not view links to it
-- **THEN** it stays unchanged, and the answer does not mention it
+- **WHEN** a person who may edit the note, but may not view the whole notebook, renames it, or the note is in no notebook
+- **THEN** only the file is renamed, no other note changes, and the answer does not say that links to it may exist
 
 #### Scenario: Denied
 

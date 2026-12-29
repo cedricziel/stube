@@ -10,7 +10,7 @@ A module has one navigation entry today, so three ways were compared.
 | A Notes module | own switch for the household | it owns no data; modules cannot write each other's content, so saving would need a new write contract in the SDK with its own authorization, conflicts, quota and versions; a rename across notes could not share a transaction with the files |
 | **Files offers a second app** | one owner, one write path, one access check; a small SDK addition | Notes is on whenever Files is on |
 
-`ClientSurface` gains `apps: Vec<AppEntry>`, where `AppEntry` is an id, a name, an icon and the deep-link routes below `/<id>`. A third-party module can use it in the same way.
+`ClientSurface` gains the field `apps: Vec<AppEntry>`, filled with `ClientSurface::app(entry)`. An `AppEntry` is an id, a name, an icon and the deep-link routes below `/<id>`. A third-party module can use it in the same way.
 
 - The UI manifest lists each app as an entry of `modules` with the app's id, the owner's version, `authorized` from the owner's read scope, the owner's bundle and `app_of: "<owner>"`. The shell opens it like any module: dock, launcher, windows, saved desktops and `/app/notes/…` work without a special case.
 - `GET /api/v1/household/modules` publishes `surface.apps`, so Hub learns of it there. A Hub that does not know the field shows Files as before.
@@ -18,7 +18,7 @@ A module has one navigation entry today, so three ways were compared.
 - An app is on exactly when its owner is on. It has no scope, no settings and no data of its own.
 - Startup refuses an app id that another app or module uses or that is reserved, an unknown icon, and a route outside `/<id>`.
 
-Module contract: additive, one minor version. In WIT it is one more list of a plain record in the client-surface record. The web contract does not change.
+Module contract: additive, one minor version. In WIT it is a list of a plain record of strings, like the rest of the client surface. The web contract does not change.
 
 ## D2. A notebook is a marked folder
 
@@ -29,7 +29,7 @@ Module contract: additive, one minor version. In WIT it is one more list of a pl
 - Removing the mark needs `edit` and leaves every file. Moving the folder keeps it, deleting it for good removes the row.
 - A notebook inside a notebook is allowed. A note belongs to the nearest one above it.
 - Folders on mounted disks cannot become notebooks yet, because Files cannot write there.
-- A person without a notebook of their own gets the folder **Notes** in their Home the first time they open Notes. An existing folder of that name is used. The person can see who has access before writing.
+- A person without a notebook of their own gets the folder **Notes** in their Home the first time they open Notes. An existing folder of that name is used. The person can see who has access before writing. The app sends `POST /notebooks` for it with `ensure: true`, which answers the notebook that is already there; `GET /notebooks` never makes anything.
 
 Everyone who may view the folder sees the mark, since it says something about the folder and not about a person.
 
@@ -39,7 +39,7 @@ Rollback: restore the backup made before the update with the previous image. Not
 
 `GET /notebooks/{id}/notes` answers folders and Markdown files as one flat list with `id`, `parent`, `name`, `kind` and `modified_at`, in pages of up to 2,000. The window builds the tree from it, and **Open note** and the suggestions search in it without asking again, so they answer while typing.
 
-- Access is checked once on the notebook, because everything below a folder can be viewed by whoever may view the folder.
+- Access is checked once on the notebook, because everything below a folder can be viewed by whoever may view the folder. A test compares the list, and later the tags and links, with what the same person gets for each item alone, over a notebook with a deeper note that has a share of its own, a note in the trash and a nested notebook.
 - Names that start with a dot are left out, with everything below them. Those are the settings folders of other programs. They are never read, listed or changed.
 - The window follows changes with the existing `/changes` of the space.
 
@@ -76,10 +76,12 @@ The forms, everywhere outside code:
 
 ## D6. What a rename does
 
-Renaming in Notes, or with `files_rename_note`, renames the file and queues one job in the same transaction. The job replaces the old name in the links of the other notes in the notebook. Only the name changes: the heading, the other words and every other byte stay.
+Renaming in Notes, or with `files_rename_note`, renames the file. If the person may view the whole notebook of the note, the same transaction queues one job that replaces the old name in the links of the other notes in that notebook. Only the name changes: the heading, the other words and every other byte stay.
 
-- The job acts for the person who renamed. It changes only notes that this person may edit at that moment, each through the ordinary save with the version that was read, so each change is an earlier version that can be restored and names who made it.
-- **Other people's notes.** In a shared notebook their notes change too when the person may edit them, since a shared notebook is one collection. Notes the person may only view stay as they are, and the answer says how many. Notes the person may not view stay as they are and are not mentioned.
+If the person sees only single notes of the notebook, or the note is in no notebook, only the file is renamed. A link that others read as a nearer note of the same name, hidden from this person, would otherwise be sent to the wrong note. With this rule the job never meets a note that is hidden from the person.
+
+- The job acts for the person who renamed and checks first that they may still view the notebook. It changes only notes that this person may edit at that moment, each through the ordinary save with the version that was read, so each change is an earlier version that can be restored and names who made it.
+- **Other people's notes.** In a shared notebook their notes change too when the person may edit them, since a shared notebook is one collection. Notes the person may only view stay as they are, and the answer says how many. When only the file is renamed, the answer says nothing about links, not even that there may be some.
 - A note that changed meanwhile is read again and tried again. A note that already has the new name is left alone, so a repeated job is harmless.
 - A link that meant another note of the same name is left alone.
 - `dry_run` answers how many notes would change, for the question before a rename that touches notes of others.
