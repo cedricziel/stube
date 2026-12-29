@@ -26,3 +26,7 @@ One PR per group, commit scope `files`. Each task names the test that proves it.
 ## 4. Follow-up
 
 - [x] 4.1 The server sorts names by the numbers in them, so long and short folders agree; prove with `folders.rs` `names_are_listed_as_people_count_across_pages`.
+
+## 5. The trash
+
+- [x] 5.1 The trash loads page by page; prove with `places.test.ts` `shows_its_first_page_and_reads_the_next_near_the_end`, `a_page_that_failed_keeps_the_rows_and_offers_to_try_again`, `a_page_of_hidden_rows_does_not_end_the_list` and `leaving_it_drops_a_page_that_is_on_its_way`.

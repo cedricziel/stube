@@ -382,7 +382,9 @@
     moveOpen = false;
     (at.kind === "folder"
       ? load(at.id, signal)
-      : loadPlace(ctx, at.place, formats, signal)
+      : loadPlace(ctx, at.place, formats, signal, (next) => {
+          view = next;
+        })
     ).then(
       (next) => {
         if (signal.aborted) return;

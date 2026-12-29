@@ -10,11 +10,11 @@ import {
   childrenNamed,
   listChildren,
   listFolders,
-  listTrash,
   moveNode,
   renameNode,
   scanMount,
   trashNode,
+  trashPage,
 } from "../src/api.ts";
 import { HOME, fileId, filesContext, folderId, longFolder, node } from "./fixtures.ts";
 
@@ -105,8 +105,8 @@ describe("REST paths", () => {
         `/api/files/v1/nodes/${UUID}/path`,
       ],
       [
-        "listTrash",
-        (api) => listTrash(api, FOLDER, signal),
+        "trashPage",
+        (api) => trashPage(api, FOLDER, null, signal),
         `/api/files/v1/spaces/${UUID}/trash?limit=200`,
       ],
       [

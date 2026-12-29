@@ -16,6 +16,20 @@ The Files window and the window of a view link SHALL show a folder when its firs
 - **WHEN** the next page cannot be loaded
 - **THEN** the loaded rows stay and the end of the list offers **Try again**
 
+### Requirement: A long trash opens with its first page
+
+The Files window SHALL show a space's trash when its first page has arrived, what was trashed last first, and SHALL request the next page only when the person nears the end of the loaded rows, one at a time. Leaving the trash SHALL drop a page that is on its way. A page whose rows are all hidden SHALL NOT stop loading.
+
+#### Scenario: Open and do nothing
+
+- **WHEN** a member opens a trash with 1,000 files and does not scroll
+- **THEN** the window makes one trash request and shows its rows
+
+#### Scenario: A page of the trash fails
+
+- **WHEN** the next page of the trash cannot be loaded
+- **THEN** the loaded rows stay and the end of the list offers **Try again**
+
 ### Requirement: The server sorts a long folder
 
 The window SHALL ask the server for a new first page when the sort of a folder of more than one page changes, and SHALL show the list from its top. If that fails, the rows and the shown sort SHALL stay as they were.
