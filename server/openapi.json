@@ -5797,8 +5797,18 @@
             "type": "string"
           },
           "name": {
-            "description": "The label.",
+            "description": "The label, in English and in every language without a name of its own.",
             "type": "string"
+          },
+          "names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The label in other languages, by BCP 47 tag such as `de`. A client that uses one of\nthem shows its name.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
           }
         },
         "required": [

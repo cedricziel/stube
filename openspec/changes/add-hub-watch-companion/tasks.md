@@ -15,6 +15,13 @@ Ship one group per PR. Start each task with the named failing test. Record simul
 - [ ] 1b.3 Start with `oldHouseholdReplyIsDiscarded` and `disconnectedListExpires`. Cover sign-out, switch, unpairing, ACL reset, denied reads, private lists, expiry and recovery. Update stube-ui and ui-components for native Watch controls.
 - [ ] 1b.4 Run bridge and Watch tests, check large text and VoiceOver, run verify and pass applicable CI before proceeding.
 
+## 1c. Sign and embed the Watch app with Hub
+
+- [x] 1c.1 Start with `test_hub_watch_release_signing`. Include the Watch product and profile in Release, select both profiles in Fastlane and check the SDK on signing runners.
+- [x] 1c.2 Start with `test_watch_distribution_identity`. Reject missing or mismatched companions in the exported IPA before upload.
+- [x] 1c.3 Verify read-only profile retrieval and a signed archive without uploading. On the MacBook Air, `fastlane ios general` exported the IPA at `7b38fd87f`. Both app signatures, embedded profiles, entitlements and the companion association passed inspection.
+- [ ] 1c.4 Run signing tests, spec-check, verify and applicable CI.
+
 ## 2. Finish shopping on the Watch
 
 - [ ] 2.1 Start with `confirmedMilkAppearsOnce`. Add text and system dictation, cancellation, confirmation and same-key retry after a lost reply. Test denied adds.

@@ -1860,3 +1860,23 @@ async fn household_modules_listing_contains_files_surface() {
             .any(|handler| handler.mime == "*/*" && handler.route == "/files/save")
     );
 }
+
+/// A client in another language shows the module's name in it, for the module and for each
+/// further app.
+#[tokio::test(flavor = "multi_thread")]
+async fn translated_name_is_published() {
+    let (ctx, handle, alice, _db) = files_listing().await;
+
+    let page = stube::household_modules::list(&ctx, &handle, &alice)
+        .await
+        .unwrap();
+    let files = page
+        .items
+        .iter()
+        .find(|item| item.id == "files")
+        .expect("the files module is listed");
+    let surface = serde_json::to_value(files.surface.as_ref().unwrap()).unwrap();
+
+    assert_eq!(surface["nav"]["names"]["de"], "Dateien");
+    assert_eq!(surface["apps"][0]["nav"]["names"]["de"], "Notizen");
+}

@@ -4,7 +4,7 @@
   import { untrack } from "svelte";
   import { type FileNode, type Space, allowed } from "./api.ts";
   import FolderPicker from "./FolderPicker.svelte";
-  import { MoveKeys, moveItems, refusal } from "./moves.ts";
+  import { MoveKeys, eachInParallel, moveItems, refusal } from "./moves.ts";
 
   let {
     open = $bindable(false),
@@ -92,17 +92,16 @@
     sourcesDenied = undefined;
     keys = null;
     const mine = opening;
-    // Only to disable the button early; the server decides when the move is sent.
-    const checked = untrack(() => items);
-    void Promise.all(
-      checked.map(async (item) =>
-        (await allowed(api, "delete", item.id, signal)) ? undefined : item,
-      ),
-    ).then(
-      (denied) => {
-        if (mine === opening) sourcesDenied = denied.find(Boolean);
+    // Only to disable the button early, so the first of a long selection are enough; the server
+    // decides when the move is sent.
+    const checked = untrack(() => items.slice(0, 50));
+    void eachInParallel(
+      checked,
+      async (item) => {
+        if (await allowed(api, "delete", item.id, signal)) return;
+        if (mine === opening) sourcesDenied ??= item;
       },
-      () => undefined,
+      signal,
     );
   });
 

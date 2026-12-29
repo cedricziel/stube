@@ -95,6 +95,10 @@ manifest publish it, and the client picks with the lookup from D2. A module with
 map shows its one name everywhere. It is plain data and maps to a WIT record with a list
 of pairs. The order of the dock stays as the server sends it.
 
+A client picks a translated name only when its own texts are in that language. The desktop
+does so together with its German catalogue, and the apps with theirs. Until then they show
+the English name, so that no screen mixes the two.
+
 The `notes-app` change also extends this type. Whoever merges second adapts.
 
 ### D7. Errors

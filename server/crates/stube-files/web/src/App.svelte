@@ -37,7 +37,6 @@
     getNode,
     getPath,
     getSettings,
-    listChildren,
     listOpeners,
     type Opener,
     listSpaces,
@@ -75,11 +74,13 @@
   } from "./search.ts";
   import { type Leaving, type MayLeave, addressOf, followRoutes } from "./leave.ts";
   import { followSpace } from "./live.ts";
+  import { type Listed, Listing } from "./listing.ts";
   import { MARKER, claim, hold, keepOnly, nameList } from "./clipboard.ts";
   import {
     ACCEPT,
     canReceive,
     dropInto,
+    eachInParallel,
     failureSentence,
     isGone,
     refOf,
@@ -137,18 +138,13 @@
     };
   }
   const admin = untrack(() => isAdmin(ctx.session));
-  /** Lists `parent` again in place when it is the shown folder. */
+  /** Lists the loaded part of `parent` again in place when it is the shown folder. */
   function refreshFolder(parent: string): void {
     fileSearch.forgetPlaces();
     if (view.kind !== "folder" || view.folder.id !== parent) return;
-    void listChildren(ctx.api, parent, ctx.signal)
-      .then(({ items, state }) => {
-        if (view.kind === "folder" && view.folder.id === parent)
-          view = { ...view, items, state };
-      })
-      .catch((error: unknown) => {
-        if (!ctx.signal.aborted) console.error(error);
-      });
+    listing?.refresh().catch((error: unknown) => {
+      if (!isAborted(error)) console.error(error);
+    });
   }
 
   // Uploads go through the window that opened last; they keep going once it closes.
@@ -228,14 +224,11 @@
     });
   });
 
-  interface FolderView {
+  interface FolderView extends Listed {
     readonly kind: "folder";
     readonly folder: FileNode;
     /** From the highest visible ancestor down to the parent. */
     readonly ancestors: readonly FileNode[];
-    readonly items: readonly FileNode[];
-    /** The space's change state the listing reflects. */
-    readonly state: string;
   }
   type View =
     | { readonly kind: "loading" }
@@ -243,13 +236,21 @@
     | FolderView
     | PlaceView;
   let view = $state.raw<View>({ kind: "loading" });
-  let selected = $state<readonly string[]>([]);
+  let selected = $state.raw<readonly string[]>([]);
   let details = $state(false);
   /**
    * Each folder's list scroll, so going back shows it where it was left. The list binds this
    * folder's entry: it opens there and writes the position back as it scrolls.
    */
   const scrolled: Record<string, number> = $state({});
+
+  /** The pages of the shown folder; only `load` replaces it. */
+  let listing: Listing | undefined;
+  /** Pages to load again on the way back to a folder, so that `scrolled` is within them. */
+  const loaded: Record<string, number> = {};
+  const DEEPEST = 5;
+  const isAborted = (error: unknown): boolean =>
+    ctx.signal.aborted || (error as Error).name === "AbortError";
 
   async function load(
     folder: string | null,
@@ -262,14 +263,66 @@
         "No home folder",
         "This account has no home folder in this household.",
       );
-    // The listing's state predates the metadata, so `/changes` reports a rename in between.
-    const { items, state } = await listChildren(ctx.api, id, signal);
+    const pages = new Listing(
+      ctx.api,
+      id,
+      untrack(() => ({ sort, descending })),
+      signal,
+      (listed) => {
+        if (listing !== pages) return;
+        loaded[id] = Math.min(pages.pages, DEEPEST);
+        if (view.kind === "folder" && view.folder.id === id) showRows(listed);
+      },
+    );
+    listing = pages;
+    return readFolder(id, pages, pages.start(loaded[id]), signal);
+  }
+
+  /** Shows the rows of the shown folder's listing; what is no longer listed is not selected. */
+  function showRows(listed: Listed): void {
+    if (view.kind !== "folder") return;
+    view = { ...view, ...listed };
+    if (selected.length === 0) return;
+    const ids = new Set(listed.items.map((item) => item.id));
+    if (selected.some((id) => !ids.has(id)))
+      selected = selected.filter((id) => ids.has(id));
+  }
+
+  /** The folder and its path, read beside the rows that `read` brings into `pages`. */
+  async function readFolder(
+    id: string,
+    pages: Listing,
+    read: Promise<void>,
+    signal: AbortSignal,
+  ): Promise<FolderView> {
     const [self, ancestors] = await Promise.all([
       getNode(ctx.api, id, signal),
       getPath(ctx.api, id, signal),
+      read,
     ]);
-    return { kind: "folder", folder: self, ancestors, items, state };
+    return { kind: "folder", folder: self, ancestors, ...pages.listed };
   }
+
+  // Another order starts again from the first page, unless the rows here are all there are.
+  $effect(() => {
+    const order = { sort, descending };
+    const pages = untrack(() => listing);
+    if (!pages) return;
+    pages.reorder(order).then(
+      (again) => {
+        if (!again || listing !== pages || view.kind !== "folder") return;
+        showRows(pages.listed);
+        scrolled[view.folder.id] = 0;
+        loaded[view.folder.id] = 1;
+      },
+      (error: unknown) => {
+        if (isAborted(error) || listing !== pages) return;
+        console.error(error);
+        ({ sort, descending } = pages.order);
+        ctx.toast("The folder could not be sorted.", { kind: "error" });
+      },
+    );
+  });
 
   /** A space's root folder has no name of its own; it takes the space's. */
   function labelOf(node: FileNode): string {
@@ -313,8 +366,12 @@
         );
         // A hit shown in its folder is the selected one.
         if (next.kind === "folder" && shownHit !== null) {
-          if (next.items.some((item) => item.id === shownHit)) selected = [shownHit];
+          const hit = shownHit;
           shownHit = null;
+          // The rows show meanwhile; a hit further down is selected once it is loaded.
+          void listing?.seek(hit).then((there) => {
+            if (there && !signal.aborted && selected.length === 0) selected = [hit];
+          });
         }
         if (hadFocus) void tick().then(movedFocus);
       },
@@ -506,18 +563,13 @@
     else if (parent) go(parent.id);
   }
 
-  const shown = $derived(
-    view.kind === "folder"
-      ? sortNodes(
-          settings.show_hidden
-            ? view.items
-            : view.items.filter((item) => !item.name.startsWith(".")),
-          sort,
-          descending,
-          formats.collator,
-        )
-      : [],
-  );
+  const shown = $derived.by(() => {
+    if (view.kind !== "folder") return [];
+    const seen = settings.show_hidden
+      ? view.items
+      : view.items.filter((item) => !item.name.startsWith("."));
+    return view.whole ? sortNodes(seen, sort, descending, formats.collator) : seen;
+  });
   const trail = $derived(
     view.kind === "folder" ? [...view.ancestors, view.folder] : [],
   );
@@ -635,6 +687,27 @@
       });
   }
 
+  /** The shown folder again, with as many pages of rows as were loaded. */
+  function reread(id: string, signal: AbortSignal): Promise<FolderView> {
+    if (!listing) return load(id, signal);
+    return readFolder(id, listing, listing.refresh(), signal);
+  }
+
+  /** Set while every row is loaded so that all of them can be selected. */
+  let gathering = $state.raw<AbortController | null>(null);
+
+  /** Selects the whole folder, also the rows not loaded yet; nothing is selected until then. */
+  async function selectAll(): Promise<void> {
+    if (!listing || gathering) return;
+    const run = new AbortController();
+    gathering = run;
+    const pages = listing;
+    selected = [];
+    const all = await pages.all(run.signal);
+    gathering = null;
+    if (all && listing === pages) selected = shown.map((item) => item.id);
+  }
+
   const shownFolder = $derived(view.kind === "folder" ? view.folder.id : null);
 
   // The shown folder follows its space's changes and lists again, in place, when they touch it.
@@ -661,7 +734,7 @@
       async () => {
         let next: FolderView;
         try {
-          next = await load(id, signal);
+          next = await reread(id, signal);
         } catch (error) {
           // Keep the follower mounted for transient failures so it can retry.
           const problem = toProblem(error);
@@ -883,7 +956,11 @@
   });
 
   const summary = $derived.by(() => {
-    const count = `${String(shown.length)} ${shown.length === 1 ? "item" : "items"}`;
+    if (gathering && view.kind === "folder")
+      return `Loading all items, ${String(view.items.length)} so far`;
+    if (leaving.size > 1) return `Moving ${String(leaving.size)} items to the trash`;
+    const plus = view.kind === "folder" && view.more ? "+" : "";
+    const count = `${String(shown.length)}${plus} ${shown.length === 1 && !plus ? "item" : "items"}`;
     return selected.length > 0 ? `${count} · ${String(selected.length)} selected` : count;
   });
 
@@ -990,7 +1067,7 @@
       ctx.toast(`${name} was created. Hidden items are not shown here.`);
     let next: FolderView;
     try {
-      next = await load(parent, ctx.signal);
+      next = await reread(parent, ctx.signal);
     } catch (error) {
       // The folder exists; the live follow lists it once the connection is back.
       console.error(error);
@@ -999,7 +1076,7 @@
     }
     if (view.kind !== "folder" || view.folder.id !== parent) return;
     view = next;
-    selected = [id];
+    selected = next.items.some((item) => item.id === id) ? [id] : [];
   }
 
   /** The item the Rename dialog is for, kept while it closes. */
@@ -1014,29 +1091,34 @@
     fileSearch.forgetPlaces();
     if (name.startsWith(".") && !settings.show_hidden)
       ctx.toast(`${name} is hidden now. Hidden items are not shown here.`);
-    if (view.kind !== "folder") return;
-    view = {
-      ...view,
-      items: view.items.map((node) =>
-        node.id === item.id ? { ...node, name } : node,
-      ),
-    };
+    listing?.edit((items) =>
+      items.map((node) => (node.id === item.id ? { ...node, name } : node)),
+    );
   }
+
+  /** On their way to the trash; a long selection takes a while and is sent only once. */
+  let leaving = $state.raw<ReadonlySet<string>>(new Set());
 
   /** Moves `items` to the trash and drops them from the list; failures stay and are reported. */
   async function trash(items: readonly FileNode[]): Promise<void> {
-    const managed = items.filter((item) => item.origin === "managed");
+    const managed = items.filter(
+      (item) => item.origin === "managed" && !leaving.has(item.id),
+    );
     if (managed.length === 0) return;
-    const results = await Promise.allSettled(
-      managed.map((item) => trashNode(ctx.api, item.id, ctx.signal)),
+    const sent = new Set(managed.map((item) => item.id));
+    leaving = new Set([...leaving, ...sent]);
+    const failures = await eachInParallel(
+      managed,
+      (item) => trashNode(ctx.api, item.id, ctx.signal),
+      ctx.signal,
     );
-    const gone = new Set(
-      managed.filter((_, i) => results[i]?.status === "fulfilled").map((item) => item.id),
-    );
+    leaving = new Set([...leaving].filter((id) => !sent.has(id)));
+    if (ctx.signal.aborted) return;
+    const lost = new Set(failures.map(({ item }) => item.id));
+    const gone = new Set([...sent].filter((id) => !lost.has(id)));
     const failed = managed.length - gone.size;
     if (gone.size > 0) fileSearch.forgetPlaces();
-    if (view.kind === "folder")
-      view = { ...view, items: view.items.filter((node) => !gone.has(node.id)) };
+    listing?.edit((items) => items.filter((node) => !gone.has(node.id)));
     selected = selected.filter((id) => !gone.has(id));
     if (gone.size > 0)
       ctx.toast(
@@ -1056,18 +1138,17 @@
   let moveOpen = $state(false);
   let filesEl: HTMLElement | undefined = $state();
 
+  /** The listed items with these `ids`, in the listing's order. */
+  function among(ids: readonly string[]): FileNode[] {
+    if (view.kind !== "folder" || ids.length === 0) return [];
+    const wanted = new Set(ids);
+    return view.items.filter((item) => wanted.has(item.id));
+  }
+
   /** The selected items, as the server lists them. */
-  const chosenItems = $derived(
-    view.kind === "folder"
-      ? view.items.filter((item) => selected.includes(item.id))
-      : [],
-  );
+  const chosenItems = $derived(among(selected));
   /** The moving items that are still in the shown folder. */
-  const moveSources = $derived(
-    view.kind === "folder"
-      ? view.items.filter((item) => moving.includes(item.id))
-      : [],
-  );
+  const moveSources = $derived(among(moving));
 
   function startMove(items: readonly FileNode[]): void {
     if (items.length === 0) return;
@@ -1089,8 +1170,7 @@
   function moved(ids: readonly string[], destination: FileNode): void {
     const gone = new Set(ids);
     const first = moveSources.find((item) => gone.has(item.id));
-    if (view.kind === "folder")
-      view = { ...view, items: view.items.filter((node) => !gone.has(node.id)) };
+    listing?.edit((items) => items.filter((node) => !gone.has(node.id)));
     selected = selected.filter((id) => !gone.has(id));
     moving = moving.filter((id) => !gone.has(id));
     ctx.toast(
@@ -1474,11 +1554,7 @@
 
   /** The items a menu was asked for, and where. */
   let asked = $state.raw<{ ids: readonly string[]; at: Point } | null>(null);
-  const askedItems = $derived(
-    asked && view.kind === "folder"
-      ? view.items.filter((item) => asked?.ids.includes(item.id))
-      : [],
-  );
+  const askedItems = $derived(among(asked?.ids ?? []));
 
   /** The menu of a selected item is about the whole selection; another item's leaves it alone. */
   function askMenu(item: FileNode, at: Point): boolean {
@@ -1921,12 +1997,20 @@
           onmenu={askMenu}
           {formats}
           showHidden={settings.show_hidden}
+          more={view.more}
+          onmore={() => void listing?.more()}
+          onselectall={() => void selectAll()}
         />
       {/if}
     </div>
-    <div class="status">
+    <div class="status" class:gathering={gathering !== null}>
       {#if view.kind === "folder" && searching === null}
         <p data-summary>{summary}</p>
+        {#if gathering}
+          <Button variant="quiet" size="sm" onclick={() => gathering?.abort()}>
+            Cancel
+          </Button>
+        {/if}
         {#if menus && moveAction}
           <Button variant="quiet" size="sm" onclick={moveAction.onselect}>
             {moveAction.label}
@@ -2235,6 +2319,11 @@
     flex-wrap: wrap;
     align-items: flex-start;
     justify-content: space-between;
+  }
+
+  /* Cancel stands beside the count it stops. */
+  .status.gathering {
+    justify-content: flex-start;
   }
 
   .actions {

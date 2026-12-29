@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { EmptyState, GridView, Icon, ListView, type Point } from "@stube/ui";
   import type { FileNode } from "./api.ts";
+  import type { More } from "./listing.ts";
   import type { Previews } from "./previews.ts";
   import SharedCell from "./SharedCell.svelte";
   import type { RowSharing } from "./shared-column.ts";
@@ -31,6 +32,9 @@
     previews,
     note,
     came,
+    more,
+    onmore,
+    onselectall,
   }: {
     /** Already filtered and sorted. */
     items: readonly FileNode[];
@@ -78,6 +82,10 @@
      * of view lost, on that entry if it has it.
      */
     came?: string | undefined;
+    /** Set while the folder has rows that are not loaded yet. */
+    more?: More | undefined;
+    onmore?: (() => void) | undefined;
+    onselectall?: (() => void) | undefined;
   } = $props();
 
   let host: HTMLDivElement | undefined = $state();
@@ -212,6 +220,9 @@
     selection: "multiple" as const,
     dragSource: attach,
     initialActiveKey: came,
+    more,
+    onmore,
+    onselectall,
   });
 </script>
 

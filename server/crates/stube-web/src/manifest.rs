@@ -127,7 +127,7 @@ impl ManifestModule {
             .apps
             .iter()
             .map(|app| {
-                let mut surface = ClientSurface::new().nav(app.nav.name, app.nav.icon);
+                let mut surface = ClientSurface::new().nav_entry(app.nav.clone());
                 surface.routes.clone_from(&app.routes);
                 let bundle = self.bundle.map(|mut bundle| {
                     bundle.meta = bundle.meta.backgrounds(&[]).accepts(&[]);

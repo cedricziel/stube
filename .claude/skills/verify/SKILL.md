@@ -599,6 +599,10 @@ STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
   pnpm exec vitest run --project module-host-page-e2e guide-pictures-live
 ```
 
+## Hub Watch distribution
+
+Run `python3 scripts/tests/test_fastlane_config.py` with Ruby on PATH. From `clients` on a signing Mac with the watchOS SDK, use `bundle exec fastlane ios general` to export a signed Hub IPA without uploading. The lane verifies the embedded Watch app, companion ID, team and versions. In GitHub Actions use **Apple signed archives** on main with **general** selected and **TestFlight** off. Keep the paired-device shopping test separate from archive verification.
+
 ## Apple TV client
 
 For signing changes, run `python3 scripts/tests/test_fastlane_config.py`. With Xcode 27, XcodeGen and signing access, run `bundle exec fastlane ios tv_archive version:1.0.0 build_number:1` from `clients`. Inspect the exported IPA for the tvOS platform, version, signed identifier and Top Shelf images. Only the separate tv_beta lane uploads.

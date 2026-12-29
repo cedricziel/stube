@@ -31,7 +31,7 @@ pub struct Contacts(Arc<OnceLock<ModuleCtx>>);
 impl Module for Contacts {
     fn manifest(&self) -> Manifest {
         Manifest::new("contacts", env!("CARGO_PKG_VERSION"))
-            .contract("^1.28")
+            .contract("^1.35")
             .protocols(&["carddav"])
             .capabilities(&[
                 Capability::Db,
@@ -91,7 +91,9 @@ impl Module for Contacts {
         contributions.add(stube_web_embed::bundle!("web/dist"));
         contributions.add(
             stube_sdk::surface::ClientSurface::new()
-                .nav("Contacts", "user")
+                .nav_entry(
+                    stube_sdk::surface::NavEntry::new("Contacts", "user").named("de", "Kontakte"),
+                )
                 .route("/contacts/cards")
                 .route("/contacts/contact/{id}"),
         );

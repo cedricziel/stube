@@ -258,6 +258,11 @@ An administrator can let a locked-out person back in without a terminal on the s
 - [x] 39.4 A sign-out cannot deadlock with a retry, a clock set back never lengthens an access token, and a retry decides after it waited; prove with `tests/sign_out.rs::a_sign_out_waits_for_a_refresh_retry` and `tests/refresh_retry.rs` (`a_clock_set_back_a_little_only_delays_a_refresh`, `a_clock_set_back_a_little_only_delays_a_retry`, `a_clock_set_back_far_needs_a_new_sign_in`, `a_retry_that_waits_past_60_seconds_revokes`)
 - [x] 39.5 The retry reaches MCP clients through the assembled server; prove with `stube`'s `tests/mcp_oauth.rs::discovered_public_client_with_offline_access_refreshes_and_lists_tools`
 
+## 41. The authenticator key only on request
+
+- [x] 41.1 `/account/security` and Settings → Security hold no authenticator key until "Set up authenticator app"; a full session gets none from the page and a link to Settings; prove with failing tests `tests/pages.rs::the_authenticator_key_shows_only_after_the_button`, `tests/pages.rs::a_full_session_never_gets_the_authenticator_key` and `security.test.ts::authenticator_key_shows_only_after_the_button_and_not_after_leaving`
+- [x] 41.2 The key on `/account/security` and on an invitation also as a QR code with a copy button; prove with failing tests `tests/pages.rs::the_authenticator_key_shows_only_after_the_button` and `tests/invite_page.rs::the_invitation_draws_its_key_as_a_code_to_scan`
+
 ## 31. Final verification
 
 - [ ] 31.1 Run `make check` and the project `verify` skill; both pass with no warnings

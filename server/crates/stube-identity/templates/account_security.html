@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Account security{% endblock %}
-{% block head %}{% if passkeys_available %}<script src="/static/webauthn.js" defer></script>{% endif %}{% endblock %}
+{% block head %}{% if passkeys_available %}<script src="/static/webauthn.js" defer></script>{% endif %}{% if authenticator.is_some() %}<script src="/static/codes.js" data-from="#totp-secret" data-copied="Key copied." data-failed="Could not copy. Select the key instead." defer></script>{% endif %}{% endblock %}
 {% block content %}
 <h1>Account security</h1>
 <p class="intro">Manage how you sign in.</p>
@@ -38,18 +38,29 @@
 
 <section aria-labelledby="password-heading">
 <h2 id="password-heading">{% if has_password %}Change password{% else %}Password and authenticator{% endif %}</h2>
-<p>A password always comes with an authenticator app. Add this key to your authenticator app, then enter the code it shows.</p>
-<p>Key: <code id="totp-secret">{{ totp_secret }}</code></p>
-<p><a href="{{ totp_uri }}">Open in authenticator app</a></p>
+<p>A password always comes with an authenticator app.</p>
+{% if !restricted %}<a class="button" href="/app/system:settings/security">{% if has_password %}Change password{% else %}Set up a password{% endif %} in Settings</a>
+{% elif let Some(key) = authenticator %}<p>Add this key to your authenticator app, then enter the code it shows.</p>
+<div class="authenticator">
+<div class="qr" role="img" aria-label="QR code for your authenticator app">{{ key.qr|safe }}</div>
+<p class="open-app"><a href="{{ key.uri }}">Open in authenticator app</a></p>
+<p>Key: <code id="totp-secret">{{ key.secret }}</code></p>
+<button type="button" id="copy-codes" hidden>Copy key</button>
+<p id="copy-status" role="status"></p>
+</div>
 <form method="post" action="/account/security/password">
 <input type="hidden" data-form="password" name="csrf" value="{{ csrf_password }}">
-<input type="hidden" name="enrolment" value="{{ enrolment }}">
+<input type="hidden" name="enrolment" value="{{ key.enrolment }}">
 <label for="new-password">New password (12 to 128 characters)</label>
 <input id="new-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
 <label for="totp-code">Authenticator code</label>
 <input id="totp-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-<button type="submit"{% if restricted %} class="primary"{% endif %}>Save password</button>
+<button type="submit" class="primary">Save password</button>
 </form>
+{% else %}<form method="post" action="/account/security/authenticator">
+<input type="hidden" data-form="authenticator" name="csrf" value="{{ csrf_authenticator }}">
+<button type="submit">Set up authenticator app</button>
+</form>{% endif %}
 </section>
 
 {% if !linked.is_empty() || !linkable.is_empty() %}

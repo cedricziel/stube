@@ -556,7 +556,7 @@ async fn link_outcome(
             return unavailable();
         }
     };
-    security_page(pages, session, Some(note), status).await
+    security_page(pages, session, Some(note), super::Key::Withheld, status).await
 }
 
 /// The page for a sign-in that did not work: not found for no such provider,
