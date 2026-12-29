@@ -39,9 +39,25 @@ In **Settings**, tap **Share server address** beside the address under your name
 
 On the sign-in screen, tap **Use a different address** and then **Saved servers**. If you have three or more saved servers, type part of the address in **Filter servers** to narrow the list. Choose an address to fill the field. You can edit it before tapping **Connect**. To use the address in another app, tap the copy icon beside it. Hub keeps whatever you typed in the field. Neither action contacts the server.
 
+## What search finds
+
+The launcher on the web (**Ctrl+K** or **Command+K**) and **Search household** in Hub ask the same search. Each result says which app it belongs to and opens there.
+
+| Kind | Found by |
+| --- | --- |
+| Files and folders | Name. For text files and PDFs also the words inside, see [Find a PDF by the words inside it](files-search.md) |
+| Notes | Name and text. A note is a file that ends in `.md` or `.markdown` |
+| Photos and albums | Name, description, month, place and camera of a photo; title and description of an album |
+| Music | Name of a track, album or artist; also the genre and year |
+| Tasks and chores | Title of a list, a task or a chore |
+
+Calendar events and contacts are not found yet. Look for them in **Calendar** and **Contacts**.
+
+You find only what you can open yourself.
+
 ## Find a trip in Files and Photos
 
-In Hub, go to **Settings → Search household**. Enter a trip name and tap the magnifying glass. Choose a file to read it in Files, a photo or album to see it in Photos, or a track, album or artist to open it in Music. If some results can't be opened in Hub, such as playlists, Hub says so. Return to **Settings → Search household** to check the same search again. Hub keeps the submitted words until you edit them, switch households or leave the session. Tap **Next results** for another page.
+In Hub, go to **Settings → Search household**. Enter a trip name and tap the magnifying glass. Choose a file to read it in Files, a photo or album to see it in Photos, or a track, album or artist to open it in Music. If some results can't be opened in Hub, Hub says so. Return to **Settings → Search household** to check the same search again. Hub keeps the submitted words until you edit them, switch households or leave the session. Tap **Next results** for another page.
 
 To check sharing on a phone, use a test account with access to a shared itinerary and photo that match the same word. Open both, then have the owner withdraw each share in turn. Search again after each change. Only the remaining shared item should appear, then neither. If the connection fails, use **Retry**.
 
