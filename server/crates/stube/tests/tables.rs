@@ -225,24 +225,37 @@ async fn field_add_rename_parity_denial_and_retry() {
         let owner = Member::new(&f, f.account);
         let table = owner.write("tables_create", json!({"title":"Inventory"}), false);
         let id = table["id"].as_str().unwrap();
-        let added = owner.write(
-            "tables_add_field",
-            json!({"id":id,"revision":table["revision"],"name":"Price","kind":"decimal"}),
-            tool,
-        );
-        let field = &added["fields"][0];
-        assert_eq!(field["name"], "Price");
-        assert_eq!(field["kind"], "decimal");
-        assert!(field["id"].is_string());
+        let mut added = table.clone();
+        let mut fields = Vec::new();
+        for (name, kind) in [
+            ("Name", "text"),
+            ("Price", "decimal"),
+            ("Purchased", "date"),
+            ("Insured", "boolean"),
+        ] {
+            let revision = added["revision"].as_i64().unwrap();
+            added = owner.write(
+                "tables_add_field",
+                json!({"id":id,"revision":revision,"name":name,"kind":kind}),
+                tool,
+            );
+            assert_eq!(added["revision"], revision + 1);
+            let field = &added["fields"][fields.len()];
+            let field_id = Uuid::parse_str(field["id"].as_str().unwrap()).unwrap();
+            assert!(!fields.iter().any(|f: &Value| f["id"] == field["id"]));
+            fields.push(json!({"id":field_id,"name":name,"kind":kind}));
+            assert_eq!(added["fields"], json!(fields));
+        }
         assert_eq!(owner.get(id), added);
+        let price_id = fields[1]["id"].clone();
         let renamed = owner.write(
             "tables_rename_field",
-            json!({"id":id,"revision":added["revision"],"field":field["id"],"name":"Cost"}),
+            json!({"id":id,"revision":added["revision"],"field":price_id,"name":"Cost"}),
             tool,
         );
-        assert_eq!(renamed["fields"][0]["id"], field["id"]);
-        assert_eq!(renamed["fields"][0]["name"], "Cost");
-        assert_eq!(renamed["fields"].as_array().unwrap().len(), 1);
+        fields[1]["name"] = json!("Cost");
+        assert_eq!(renamed["fields"], json!(fields));
+        assert_eq!(renamed["revision"], added["revision"].as_i64().unwrap() + 1);
         let outsider = f.new_member().await;
         f.approve_account(outsider).await;
         let other = Member::new(&f, outsider);
@@ -261,7 +274,7 @@ async fn field_add_rename_parity_denial_and_retry() {
         let denied_tool = f.mcp_call(
             &other.agent,
             "tables_rename_field",
-            &json!({"id":id,"field":field["id"],"revision":renamed["revision"],"name":"Secret"}),
+            &json!({"id":id,"field":price_id,"revision":renamed["revision"],"name":"Secret"}),
         );
         assert_eq!(denied_tool.tool_problem()["status"], 404);
         assert_eq!(denied_tool.tool_problem()["type"], denied.problem());
