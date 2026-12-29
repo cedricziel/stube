@@ -52,7 +52,19 @@ The links work in Files too, when you open the note there.
 
 **Linked from**, below a note, lists the notes that link to it. It names only notes you can open. A link you just wrote shows there within a few seconds.
 
-![The note Bread. Below it, Linked from names Packing list in Trips](images/notes/linked.png)
+![The note Bread with a tag. Below it, Linked from names Packing list in Trips](images/notes/linked.png)
+
+## Sort notes with tags
+
+Write `#recipe` anywhere in a note. The tags of the notebook are listed below the folders, each with its number of notes. Select a tag there or in a note to list its notes.
+
+## Show a picture
+
+Put the picture into the notebook with Files, then write its name: `![[Map.png]]`. Add a width, such as `![[Map.png|300]]`, to make it smaller. `![The map](Trips/Map.png)` works too. Notes never loads pictures from the internet.
+
+## Write the note for today
+
+Select the calendar (**Today**). Notes opens today's note in the folder **Daily**, or starts it. It is saved once you write something.
 
 ## Keep several notebooks
 

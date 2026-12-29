@@ -62,9 +62,9 @@ Two pull requests: 6.1, then 6.2 with 6.3.
 
 Requires: notes-app group 6
 
-- [ ] 7.1 Tags; prove with `tags_count_only_visible_notes`, `tags_are_what_each_note_answers` (with the same two), `without_access_tags_are_not_found`, `tags_rest_mcp_parity` and `web/test/notes-tags.test.ts` `a_tag_lists_its_notes`.
-- [ ] 7.2 Pictures by name and by relative address; prove with `web/test/note-pictures.test.ts` `a_picture_is_shown_when_in_view`, `hidden_and_missing_look_the_same` and `nothing_is_loaded_from_the_internet`.
-- [ ] 7.3 The note for today; prove with `web/test/notes-today.test.ts` `today_opens_or_starts_one_note` and `the_local_date_counts`.
+- [x] 7.1 Tags; prove with `tags_count_only_visible_notes`, `tags_are_what_each_note_answers` (with the same two), `without_access_tags_are_not_found`, `tags_rest_mcp_parity` and `web/test/notes-tags.test.ts` `a_tag_lists_its_notes`.
+- [x] 7.2 Pictures by name and by relative address; prove with `web/test/note-pictures.test.ts` `a_picture_is_shown_when_in_view`, `hidden_and_missing_look_the_same` and `nothing_is_loaded_from_the_internet`.
+- [x] 7.3 The note for today; prove with `web/test/notes-today.test.ts` `today_opens_or_starts_one_note` and `the_local_date_counts`.
 
 ## 8. Rename keeps links (scope `files`)
 

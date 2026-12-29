@@ -132,6 +132,29 @@ export class Tree {
       )[0]?.entry;
   }
 
+  /** What the relative address `path` in a note of the folder `from` leads to. */
+  at(path: string, from: string): Entry | undefined {
+    let place = from;
+    let found: Entry | undefined;
+    for (const part of path.split("/")) {
+      if (part === "" || part === ".") continue;
+      if (part === "..") {
+        const above = this.#byId.get(place)?.parent;
+        if (above === undefined) return undefined;
+        place = above;
+        found = undefined;
+        continue;
+      }
+      const name = keyOfFolder(part);
+      found = this.#children
+        .get(place)
+        ?.find((entry) => keyOfFolder(entry.name) === name);
+      if (!found) return undefined;
+      place = found.id;
+    }
+    return found?.kind === "file" ? found : undefined;
+  }
+
   #keys(): Map<string, Keyed[]> {
     const keys = new Map<string, Keyed[]>();
     for (const entry of this.#byId.values()) {
@@ -199,6 +222,20 @@ export class Tree {
       if (offers.length === most) break;
     }
     return offers;
+  }
+
+  /** The notes in `ids` as one list without folders, by name. */
+  only(ids: ReadonlySet<string>): readonly Row[] {
+    const notes = [...this.#byId.values()]
+      .filter((entry) => entry.kind === "file" && ids.has(entry.id))
+      .sort((a, b) => ORDER.compare(a.name, b.name));
+    return notes.map((entry, at) => ({
+      entry,
+      title: titleOf(entry.name),
+      level: 1,
+      place: at + 1,
+      siblings: notes.length,
+    }));
   }
 
   /** The rows a person sees while the folders in `open` are open. */

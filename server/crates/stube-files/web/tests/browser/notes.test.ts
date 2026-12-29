@@ -45,7 +45,7 @@ async function open(width: number, height: number, path = "/") {
   };
   add(10, "Packing list.md", TRIPS, PACKING_TEXT);
   add(11, "Lake house.md", TRIPS, "Key is with the neighbour.");
-  add(12, "Bread.md", HOUSE, "500 g flour, 350 g water, 10 g salt.");
+  add(12, "Bread.md", HOUSE, "500 g flour, 350 g water, 10 g salt.\n\nBake at 230 °C. #baking");
   add(13, "Books to read.md", BOOK, "- A novel");
   add(14, "Garden.md", BOOK, "Beans in May");
   add(15, "Backpack repair.md", BOOK, "New strap");
@@ -63,9 +63,10 @@ const shot = async (name: string): Promise<void> => {
   if (typeof out === "string") await page.screenshot({ path: `${out}/notes-${name}.png` });
 };
 
-/** The packing list links to Bread. */
+/** Bread has a tag and a link from the packing list. */
 function linked(server: ReturnType<typeof notesServer>): void {
   server.linked.set(BREAD, [PACKING]);
+  server.tags.set("baking", [BREAD]);
 }
 
 /** Nothing reaches past the window. */
@@ -166,12 +167,13 @@ describe("Notes in a browser", () => {
     expect(server.files.get(PACKING)?.text).toContain("Bake [[Bread]]");
   });
 
-  it("a_note_shows_what_links_to_it", async () => {
+  it("a_note_shows_its_tag_and_what_links_to_it", async () => {
     const { el, server } = await open(980, 640);
     linked(server);
     await userEvent.click(page.getByRole("treeitem", { name: "Recipes" }));
     await userEvent.click(page.getByRole("treeitem", { name: "Bread" }));
     await expect.element(page.getByRole("heading", { name: "Linked from" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "#baking, 1 note" })).toBeVisible();
     fits(el);
     await shot("linked");
     await userEvent.click(page.getByRole("link", { name: "Packing list" }));

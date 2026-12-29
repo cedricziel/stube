@@ -21,6 +21,7 @@ pub mod nodes;
 pub mod note_index;
 pub mod note_links;
 pub mod note_marks;
+pub mod note_tags;
 pub mod notebooks;
 mod notices;
 pub mod page_reader;
@@ -342,6 +343,7 @@ impl Module for Files {
                     notebooks::call(module, ctx, action, args).await
                 }
                 "note_links" => note_links::call(module, ctx, &args).await,
+                "list_note_tags" => note_tags::call(module, ctx, &args).await,
                 "versions" | "restore_version" => versions::call(module, ctx, action, args).await,
                 _ => mcp::call(module, ctx, action, args).await,
             }
@@ -408,6 +410,8 @@ fn add_notebooks(
     note_index::contribute(contributions, context);
     contributions.add(path_ids::describe(note_links::spec()));
     contributions.add(note_links::tool().map_err(|error| ModuleError(error.to_string()))?);
+    contributions.add(path_ids::describe(note_tags::spec()));
+    contributions.add(note_tags::tool().map_err(|error| ModuleError(error.to_string()))?);
     for route in notebooks::routes() {
         contributions.add(path_ids::describe(route));
     }

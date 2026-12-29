@@ -148,6 +148,12 @@ class FilesApi {
   /// listMounts
   Future<void> listMounts() => _client.get<void>('/api/files/v1/mounts');
 
+  /// listNoteTags
+  Future<NoteTags> listNoteTags({required String id}) => _client.get<NoteTags>(
+    '/api/files/v1/notebooks/${id}/tags',
+    decode: (json) => NoteTags.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listNotebooks
   Future<Notebooks> listNotebooks() => _client.get<Notebooks>(
     '/api/files/v1/notebooks',
@@ -159,9 +165,16 @@ class FilesApi {
     required String id,
     String? cursor,
     int? limit,
+    String? tag,
+    String? show,
   }) => _client.get<NotebookNotes>(
     '/api/files/v1/notebooks/${id}/notes',
-    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    query: {
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+      'tag': tag?.toString(),
+      'show': show?.toString(),
+    },
     decode: (json) => NotebookNotes.fromJson(json as Map<String, dynamic>),
   );
 
@@ -170,9 +183,16 @@ class FilesApi {
     required String id,
     String? cursor,
     int? limit,
+    String? tag,
+    String? show,
   }) => _client.pages(
     '/api/files/v1/notebooks/${id}/notes',
-    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    query: {
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+      'tag': tag?.toString(),
+      'show': show?.toString(),
+    },
     item: (json) => NotebookEntry.fromJson(json as Map<String, dynamic>),
   );
 

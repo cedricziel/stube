@@ -315,8 +315,15 @@ pub(crate) async fn require(
 }
 
 /// SQL: the live notes and folders below folder `$1`, at most `$2` levels, without dot names.
+/// `inside!(pictures)` has the pictures in place of the notes.
 macro_rules! inside {
     () => {
+        $crate::notebooks::inside!(@ $crate::history::markdown!())
+    };
+    (pictures) => {
+        $crate::notebooks::inside!(@ "n.media_type LIKE 'image/%'")
+    };
+    (@ $($files:tt)+) => {
         concat!(
             "WITH RECURSIVE inside AS ( \
                SELECT id, parent_id, kind, name, modified_at, 0 AS depth FROM m_files.nodes \
@@ -328,7 +335,7 @@ macro_rules! inside {
                 WHERE i.depth < $2 AND i.kind = 'folder' AND n.trashed_at IS NULL \
                   AND n.origin = 'managed' AND n.name NOT LIKE '.%' \
                   AND (n.kind = 'folder' OR ",
-            crate::history::markdown!(),
+            $($files)+,
             ")) "
         )
     };
@@ -354,6 +361,41 @@ async fn tag(tx: &mut HouseholdTx, id: Uuid) -> Result<String, Problem> {
     .map_err(|e| Problem::internal(&e))
 }
 
+/// Which files of a notebook to list, always with the folders.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Show {
+    #[default]
+    Notes,
+    Pictures,
+}
+
+/// SQL: one page of `inside`, those that hold tag `$5` if it is given.
+macro_rules! page {
+    ($($files:tt)*) => {
+        concat!(
+            inside!($($files)*),
+            "SELECT id, parent_id, kind, name, modified_at FROM inside \
+              WHERE depth > 0 AND ($3::uuid IS NULL OR id > $3) \
+                AND ($5::text IS NULL OR EXISTS (SELECT 1 FROM m_files.note_marks m \
+                      WHERE m.household_id = core.current_household() AND m.note_id = inside.id \
+                        AND m.kind = 'tag' AND m.key = $5)) \
+              ORDER BY id LIMIT $4"
+        )
+    };
+}
+
+/// What to list of a notebook.
+#[derive(Debug, Deserialize)]
+struct Wanted {
+    #[serde(flatten)]
+    page: PageRequest,
+    /// Only notes that hold this tag, written without `#`.
+    tag: Option<String>,
+    #[serde(default)]
+    show: Show,
+}
+
 /// What is in notebook `id`. Whoever may view a folder may view everything below it, so
 /// one check answers for the whole list.
 async fn notes(
@@ -361,10 +403,10 @@ async fn notes(
     tx: &mut HouseholdTx,
     principal: &Principal,
     id: Uuid,
-    page: &PageRequest,
+    Wanted { page, tag, show }: &Wanted,
 ) -> Result<NotebookNotes, Problem> {
     let operation = format!("notebooks/{id}/notes");
-    let fingerprint = query_fingerprint(&id)?;
+    let fingerprint = query_fingerprint(&(id, tag, show))?;
     let after = page
         .cursor
         .as_deref()
@@ -377,15 +419,15 @@ async fn notes(
         })
         .transpose()?;
     let limit = usize::try_from(page.limit.unwrap_or(PAGE).clamp(1, PAGE)).unwrap_or(1);
-    let mut rows: Vec<(Uuid, Uuid, String, String, OffsetDateTime)> = sqlx::query_as(concat!(
-        inside!(),
-        "SELECT id, parent_id, kind, name, modified_at FROM inside \
-          WHERE depth > 0 AND ($3::uuid IS NULL OR id > $3) ORDER BY id LIMIT $4"
-    ))
+    let mut rows: Vec<(Uuid, Uuid, String, String, OffsetDateTime)> = sqlx::query_as(match show {
+        Show::Notes => page!(),
+        Show::Pictures => page!(pictures),
+    })
     .bind(id)
     .bind(levels())
     .bind(after)
     .bind(i64::try_from(limit + 1).unwrap_or(i64::MAX))
+    .bind(tag.as_deref().map(name_key))
     .fetch_all(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
@@ -479,17 +521,22 @@ async fn notes_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
     Path(id): Path<Uuid>,
-    Query(page): Query<PageRequest>,
+    Query(wanted): Query<Wanted>,
     if_none_match: IfNoneMatch,
 ) -> Result<Response, Problem> {
     let mut tx = ctx.begin(&TxScope::from_principal(&principal)?).await?;
     require(&ctx, &mut tx, &principal, id).await?;
+    if wanted.tag.is_some() || wanted.show == Show::Pictures {
+        let body = notes(&ctx, &mut tx, &principal, id, &wanted).await?;
+        tx.commit().await?;
+        return Ok(Json(body).into_response());
+    }
     let etag =
         ETag::new(tag(&mut tx, id).await?).ok_or_else(|| Problem::core(CoreProblem::Internal))?;
     if let Err(same) = if_none_match.check(&etag) {
         return Ok(same.into_response());
     }
-    let body = notes(&ctx, &mut tx, &principal, id, &page).await?;
+    let body = notes(&ctx, &mut tx, &principal, id, &wanted).await?;
     tx.commit().await?;
     Ok(([(ETAG, etag.header_value())], Json(body)).into_response())
 }
@@ -575,7 +622,9 @@ pub(crate) fn routes() -> [RouteSpec; 4] {
         "listNotes",
         "Every note and folder of a notebook as one flat list. Names that start with a dot \
          are left out with everything below them. The `ETag` stands for the whole list, \
-         whichever page is asked for, so `If-None-Match` tells whether anything changed.",
+         whichever page is asked for, so `If-None-Match` tells whether anything changed. With \
+         `tag` only the notes that hold it are listed, and with `show=pictures` the pictures and \
+         folders, both without an `ETag`.",
     )
     .parameter(query(
         "cursor",
@@ -583,6 +632,16 @@ pub(crate) fn routes() -> [RouteSpec; 4] {
         String::schema(),
     ))
     .parameter(query("limit", "At most 2000, the default", u32::schema()))
+    .parameter(query(
+        "tag",
+        "Only notes that hold this tag, written without `#`",
+        String::schema(),
+    ))
+    .parameter(query(
+        "show",
+        "`notes`, the default, or `pictures`",
+        String::schema(),
+    ))
     .response("200", answer("One page", "NotebookNotes"))
     .response("304", ApiResponse::new("Nothing in the list changed"))
     .response("404", problem_response("No such notebook"))
@@ -648,10 +707,12 @@ pub(crate) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
         ToolSpec::builder(
             "list_notes",
             "Notes in a notebook",
-            "Lists every note and folder of a notebook. Read a note with files_read. Pass next_cursor as cursor to continue.",
+            "Lists every note and folder of a notebook, or only the notes that hold a tag. Read a note with files_read. Pass next_cursor as cursor to continue.",
         )
         .input_schema(json!({"type":"object","required":["id"],"additionalProperties":false,
             "properties":{"id":id,"cursor":{"type":"string"},
+            "tag":{"type":"string","description":"A tag without #"},
+            "show":{"enum":["notes","pictures"],"description":"Pictures in place of notes"},
             "limit":{"type":"integer","minimum":1,"maximum":PAGE}}}))
         .output_schema(entries)
         .annotations(ToolAnnotations::new(true, false, true, false))
@@ -677,10 +738,10 @@ pub(crate) async fn call(
             if let Some(fields) = args.as_object_mut() {
                 fields.remove("id");
             }
-            let page: PageRequest = serde_json::from_value(args).map_err(parse)?;
+            let wanted: Wanted = serde_json::from_value(args).map_err(parse)?;
             let mut tx = ctx.begin(call.scope()).await?;
             require(ctx, &mut tx, principal, id).await?;
-            let body = notes(ctx, &mut tx, principal, id, &page).await?;
+            let body = notes(ctx, &mut tx, principal, id, &wanted).await?;
             tx.commit().await?;
             return Ok(json!(body));
         }

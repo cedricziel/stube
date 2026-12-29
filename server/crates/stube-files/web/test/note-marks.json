@@ -26,6 +26,9 @@
   {"about": "tags", "source": "#garden and #house/roof-2 and #Größe_x", "links": [], "tags": ["garden", "house/roof-2", "Größe_x"]},
   {"about": "a tag at the start of a line and before a sign", "source": "First\n#two, (#no) #three.", "links": [], "tags": ["two", "three"]},
   {"about": "a tag in a list and a heading", "source": "# Plan #may\n\n- #todo call", "links": [], "tags": ["may", "todo"]},
-  {"about": "no tags", "source": "#1 #2026 a#b \\#c `#d` https://example.org/ #/ # e", "links": [], "tags": []},
+  {"about": "no tags", "source": "#1 #2026 #/roof a#b \\#c `#d` https://example.org/ #/ # e", "links": [], "tags": []},
+  {"about": "a tag before brackets that are no link", "source": "#one [[two and #three \\[[A]] #four", "links": [], "tags": ["one", "three", "four"]},
+  {"about": "a tag in bold text", "source": "**#one** #two", "links": [], "tags": ["two"]},
+  {"about": "a tag beside a sign written out", "source": "&#35;one #two", "links": [], "tags": ["two"]},
   {"about": "a tag beside links", "source": "[[A#b]] #c [[D]]", "links": [{"name": "A", "heading": "b"}, {"name": "D"}], "tags": ["c"]}
 ]

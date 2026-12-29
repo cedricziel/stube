@@ -14,9 +14,9 @@ mod parity;
 
 use std::time::Duration;
 
-use notes::{Notes, local};
+use notes::{BOOKS, Notes, local};
 use parity::Reply;
-use serde_json::json;
+use serde_json::{Value, json};
 use stube_db::ModuleTxSource;
 use stube_sdk::db::sqlx;
 use stube_sdk::{HouseholdTx, TxScope, TxSource as _};
@@ -382,5 +382,188 @@ async fn links_rest_mcp_parity() {
             json!({"id": may, "name": "May.md"})
         );
     }
+    n.f.stop().await;
+}
+
+impl Notes {
+    fn tags(&self, token: &str, book: &str) -> Reply {
+        let path = format!("{BOOKS}/{}/tags", local(&json!(book)));
+        self.f.rest(token, "GET", &path, None)
+    }
+
+    /// Every tag with its count, and the names of its notes when asked for alone.
+    fn tagged(&self, token: &str, book: &str) -> Vec<(String, i64, Vec<String>)> {
+        let reply = self.tags(token, book);
+        assert_eq!(reply.status, 200, "{}", reply.text);
+        let items = reply.body["items"].as_array().unwrap();
+        items
+            .iter()
+            .map(|item| {
+                let tag = item["tag"].as_str().unwrap().to_owned();
+                let asked = tag.to_uppercase().replace('/', "%2F");
+                let path = format!("{BOOKS}/{}/notes?limit=50&tag={asked}", local(&json!(book)));
+                let list = self.f.rest(token, "GET", &path, None);
+                assert_eq!(list.status, 200, "{}", list.text);
+                let notes = list.body["items"].as_array().unwrap();
+                let mut names: Vec<_> = notes
+                    .iter()
+                    .map(|note| note["name"].as_str().unwrap().to_owned())
+                    .collect();
+                names.sort();
+                (tag, item["notes"].as_i64().unwrap(), names)
+            })
+            .collect()
+    }
+}
+
+fn tag(name: &str, notes: &[&str]) -> (String, i64, Vec<String>) {
+    let count = i64::try_from(notes.len()).unwrap();
+    let names = notes.iter().map(|name| (*name).to_owned()).collect();
+    (name.to_owned(), count, names)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tags_count_only_visible_notes() {
+    let n = Notes::new().await;
+    let (account, other, _) = n.other().await;
+    let book = n.folder(&n.home, "Notes");
+    let garden = n.folder(&book, "Garden");
+    let hidden = n.folder(&book, ".settings");
+    n.mark(&n.user, &book);
+    n.mark(&n.user, &garden);
+    let notes = [
+        n.note(&book, "House.md", "#house/roof and #garden #garden"),
+        n.note(&garden, "Beans.md", "#Garden in May"),
+        n.note(&garden, "Peas.md", "#garden"),
+        n.note(&n.home, "Loose.md", "#garden"),
+        n.note(&hidden, "Theme.md", "#garden"),
+    ];
+    n.wait_read(&notes.each_ref().map(String::as_str)).await;
+    let beans = ["Beans.md", "House.md", "Peas.md"];
+    assert_eq!(
+        n.tagged(&n.user, &book),
+        [tag("garden", &beans), tag("house/roof", &["House.md"])]
+    );
+    n.share(&garden, account, "viewer");
+    assert_eq!(
+        n.tagged(&other, &garden),
+        n.tagged(&n.user, &garden),
+        "the same notebook for both"
+    );
+    let own = n.tagged(&other, &garden);
+    assert_eq!(own.len(), 1);
+    assert_eq!(
+        (own[0].1, &own[0].2),
+        (2, &vec!["Beans.md".to_owned(), "Peas.md".to_owned()])
+    );
+    n.f.stop().await;
+}
+
+/// The counts are what the notes that answer alone hold.
+#[tokio::test(flavor = "multi_thread")]
+async fn tags_are_what_each_note_answers() {
+    let n = Notes::new().await;
+    let (account, other, _) = n.other().await;
+    let book = n.folder(&n.home, "Notes");
+    let old = n.folder(&book, "Old");
+    n.mark(&n.user, &book);
+    let notes = [
+        n.note(&book, "Early.md", "#garden"),
+        n.note(&book, "Gone.md", "#garden #gone"),
+        n.note(&old, "Below.md", "#garden #old"),
+        n.note(&book, "Here.md", "#garden"),
+    ];
+    n.wait_read(&notes.each_ref().map(String::as_str)).await;
+    n.trash(&notes[0]);
+    n.share(&book, account, "viewer");
+    n.trash(&notes[1]);
+    n.trash(&old);
+    for token in [&n.user, &other] {
+        let alone = notes.iter().filter(|id| {
+            let path = format!("/api/files/v1/nodes/{}", local(&json!(id)));
+            n.f.rest(token, "GET", &path, None).status == 200
+        });
+        assert_eq!(alone.count(), 1);
+        assert_eq!(n.tagged(token, &book), [tag("garden", &["Here.md"])]);
+    }
+    n.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_access_tags_are_not_found() {
+    let n = Notes::new().await;
+    let (account, other, other_agent) = n.other().await;
+    let book = n.folder(&n.home, "Notes");
+    n.mark(&n.user, &book);
+    let note = n.note(&book, "Beans.md", "#garden");
+    n.wait_read(&[&note]).await;
+    // One note of the notebook is not the notebook.
+    n.share(&note, account, "viewer");
+    let hidden = n.tags(&other, &book);
+    assert_eq!(hidden.status, 404);
+    assert!(!hidden.text.contains("garden"), "{}", hidden.text);
+    let tool =
+        n.f.mcp_call(&other_agent, "files_list_note_tags", &json!({"id": book}));
+    assert_eq!(tool.tool_problem()["status"], 404);
+    let args = json!({"id": book, "tag": "garden"});
+    let tool = n.f.mcp_call(&other_agent, "files_list_notes", &args);
+    assert_eq!(tool.tool_problem()["status"], 404);
+    n.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tags_rest_mcp_parity() {
+    let n = Notes::new().await;
+    let book = n.folder(&n.home, "Notes");
+    n.mark(&n.user, &book);
+    let beans = n.note(&book, "Beans.md", "#garden");
+    let roof = n.note(&book, "Roof.md", "#house/roof");
+    n.wait_read(&[&beans, &roof]).await;
+    let call = |tool: &str, args: Value| n.f.mcp_call(&n.agent, tool, &args);
+    assert_eq!(
+        call("files_list_note_tags", json!({"id": book})).structured(),
+        &n.tags(&n.user, &book).body
+    );
+    let path = format!("{BOOKS}/{}/notes?tag=house%2Froof", local(&json!(book)));
+    let rest = n.f.rest(&n.user, "GET", &path, None).body;
+    assert_eq!(rest["items"][0]["name"], "Roof.md");
+    assert_eq!(
+        call("files_list_notes", json!({"id": book, "tag": "house/roof"})).structured(),
+        &rest
+    );
+    n.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pictures_are_listed_with_their_folders() {
+    let n = Notes::new().await;
+    let (_, _, other_agent) = n.other().await;
+    let book = n.folder(&n.home, "Notes");
+    let trips = n.folder(&book, "Trips");
+    let hidden = n.folder(&book, ".settings");
+    n.mark(&n.user, &book);
+    let picture = |parent: &str, name: &str| {
+        let args = json!({"parent": parent, "name": name, "content": "GIF89a",
+            "media_type": "image/gif"});
+        let made = n.f.mcp_call(&n.agent, "files_write", &args);
+        made.structured()["id"].as_str().unwrap().to_owned()
+    };
+    picture(&trips, "map.gif");
+    picture(&hidden, "icon.gif");
+    let gone = picture(&book, "gone.gif");
+    n.trash(&gone);
+    n.note(&book, "April.md", "![[map.gif]]");
+    let path = format!("{BOOKS}/{}/notes?show=pictures", local(&json!(book)));
+    let rest = n.f.rest(&n.user, "GET", &path, None);
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    let items = rest.body["items"].as_array().unwrap();
+    let mut names: Vec<_> = items.iter().map(|item| item["name"].clone()).collect();
+    names.sort_by_key(ToString::to_string);
+    assert_eq!(names, [json!("Trips"), json!("map.gif")]);
+    let args = json!({"id": book, "show": "pictures"});
+    let tool = n.f.mcp_call(&n.agent, "files_list_notes", &args);
+    assert_eq!(tool.structured(), &rest.body);
+    let denied = n.f.mcp_call(&other_agent, "files_list_notes", &args);
+    assert_eq!(denied.tool_problem()["status"], 404);
     n.f.stop().await;
 }

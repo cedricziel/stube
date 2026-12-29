@@ -32,6 +32,8 @@ export function notesServer() {
     log: [] as string[],
     /** The notes that link to a note. */
     linked: new Map<string, string[]>(),
+    /** The notes that hold a tag. */
+    tags: new Map<string, string[]>(),
     /** Answers instead of the route. */
     fail: undefined as
       ((method: string, path: string) => Response | undefined) | undefined,
@@ -131,13 +133,26 @@ export function notesServer() {
         all.find((one) => one.id === id) ?? { id, kind: "folder", name: "" },
       );
     }
+    const tagged = /^\/api\/files\/v1\/notebooks\/([\w-]+)\/tags$/.exec(
+      url.pathname,
+    );
+    if (tagged) {
+      const items = [...server.tags].map(([tag, notes]) => ({ tag, notes: notes.length }));
+      return Response.json({ items, truncated: false });
+    }
     const list = /^\/api\/files\/v1\/notebooks\/([\w-]+)\/notes$/.exec(
       url.pathname,
     );
     if (list) {
       const book = books.find((one) => pathId(one.id) === list[1]);
       if (!book) return gone();
-      const all = within_(book.id);
+      const tag = url.searchParams.get("tag");
+      const pictures = url.searchParams.get("show") === "pictures";
+      const all = within_(book.id).filter(
+        (one) =>
+          (tag === null || server.tags.get(tag)?.includes(one.id)) &&
+          (one.kind === "folder" || /\.md$/i.test(one.name) !== pictures),
+      );
       const etag = `"${String(JSON.stringify(all).length)}-${all.map((e) => e.modified_at.slice(17, 19)).join("")}"`;
       if (headers.get("if-none-match") === etag)
         return new Response(null, { status: 304 });

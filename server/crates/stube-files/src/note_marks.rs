@@ -144,10 +144,11 @@ impl Run {
     fn finish(&mut self, source: &str, marks: &mut Marks) {
         let text = std::mem::take(&mut self.text);
         let at = std::mem::take(&mut self.at);
-        let mut rest = 0;
-        while let Some(open) = text[rest..].find("[[").map(|found| found + rest) {
+        // Where to look for the next link, and the text no link has taken yet.
+        let (mut next, mut rest) = (0, 0);
+        while let Some(open) = text[next..].find("[[").map(|found| found + next) {
             let Some(end) = closing(&text, open + 2) else {
-                rest = open + 1;
+                next = open + 1;
                 continue;
             };
             let brackets = [open, open + 1, end, end + 1];
@@ -157,8 +158,9 @@ impl Run {
                 let from = if link.embed { open - 1 } else { open };
                 tags(source, &text[rest..from], &at[rest..from], &mut marks.tags);
                 marks.links.push(link);
+                rest = end + 2;
             }
-            rest = end + 2;
+            next = end + 2;
         }
         tags(source, &text[rest..], &at[rest..], &mut marks.tags);
     }
@@ -218,15 +220,16 @@ fn tags(source: &str, text: &str, at: &[Range<usize>], found: &mut Vec<String>) 
             .chars()
             .next_back()
             .is_none_or(char::is_whitespace);
-        if !first {
+        if !first || !source[place..].starts_with('#') {
             continue;
         }
         let tag: String = text[index + 1..]
             .chars()
             .take_while(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '/'))
             .collect();
-        let tag = tag.trim_matches('/');
-        if tag.chars().any(|c| !c.is_numeric() && c != '/') && !tag.contains("//") {
+        let tag = tag.trim_end_matches('/');
+        let named = tag.chars().any(|c| !c.is_numeric() && c != '/');
+        if named && !tag.starts_with('/') && !tag.contains("//") {
             found.push(tag.to_owned());
         }
     }

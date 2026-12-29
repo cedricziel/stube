@@ -72,15 +72,19 @@ export async function listNotes(
   api: ApiAccess,
   book: string,
   signal: AbortSignal,
+  /** Only the notes with a tag, or pictures in place of notes. */
+  only: { readonly tag: string } | { readonly show: "pictures" } | object = {},
 ): Promise<{ entries: readonly Entry[]; etag: string | null }> {
   const entries: Entry[] = [];
   let etag: string | null = null;
   let cursor: string | null = "";
   while (cursor !== null) {
-    const query: string = cursor && `?cursor=${encodeURIComponent(cursor)}`;
-    const response = await send(api, `${BOOKS}/${pathId(book)}/notes${query}`, {
-      signal,
-    });
+    const query = new URLSearchParams({
+      ...only,
+      ...(cursor && { cursor }),
+    }).toString();
+    const path = `${BOOKS}/${pathId(book)}/notes${query && `?${query}`}`;
+    const response = await send(api, path, { signal });
     // The first page's: a change while the rest is read then shows on the next look.
     etag ??= response.headers.get("etag");
     const page = (await response.json()) as {
@@ -125,4 +129,32 @@ export async function linkedFrom(
 ): Promise<Linked> {
   const path = `/api/files/v1/files/${pathId(note)}/note-links`;
   return (await (await send(api, path, { signal })).json()) as Linked;
+}
+
+export interface Tag {
+  /** Without `#`. */
+  readonly tag: string;
+  /** How many notes hold it. */
+  readonly notes: number;
+}
+
+/** The tags of a notebook, the most used first. */
+export async function listTags(
+  api: ApiAccess,
+  book: string,
+  signal: AbortSignal,
+): Promise<readonly Tag[]> {
+  const response = await send(api, `${BOOKS}/${pathId(book)}/tags`, { signal });
+  return ((await response.json()) as { items: readonly Tag[] }).items;
+}
+
+/** The notes of a notebook that hold `tag`. */
+export async function listTagged(
+  api: ApiAccess,
+  book: string,
+  tag: string,
+  signal: AbortSignal,
+): Promise<ReadonlySet<string>> {
+  const { entries } = await listNotes(api, book, signal, { tag });
+  return new Set(entries.map((entry) => entry.id));
 }

@@ -38,6 +38,17 @@ function short(text: string): string {
   return cut;
 }
 
+/** The folder of the notes for a day. */
+export const DAILY = "Daily";
+
+/** The name of the note for `now`, by the calendar of the person who asks. */
+export const dayOf = (now: Date): string =>
+  [
+    String(now.getFullYear()).padStart(4, "0"),
+    String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0"),
+  ].join("-");
+
 export function nameOf(text: string): string {
   for (const line of text.split(/\r?\n/)) {
     const name = short(

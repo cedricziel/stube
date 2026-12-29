@@ -13,19 +13,19 @@
     Spinner,
   } from "@stube/ui";
   import { onDestroy, onMount, tick, untrack } from "svelte";
-  import { toProblem } from "../api.ts";
+  import { fileContentUrl, toProblem } from "../api.ts";
   import { goToHeading } from "../note-heading.ts";
   import { readNote as parse } from "../note-read.ts";
   import { type Base, readNote, saveCopy } from "../note-save.ts";
-  import type { NotePart } from "../note-tree.ts";
+  import { type NotePart, holdsPicture } from "../note-parts.ts";
   import NoteView from "../NoteView.svelte";
-  import type { Entry } from "./api.ts";
+  import { type Entry, listNotes } from "./api.ts";
   import type { NoteLink } from "../note-marks.ts";
   import type { Desk } from "./desk.ts";
   import Editor from "./Editor.svelte";
   import LinkedFrom from "./LinkedFrom.svelte";
   import { nameOf } from "./names.ts";
-  import { type Tree, titleOf } from "./tree.ts";
+  import { Tree, titleOf } from "./tree.ts";
 
   /** One note, read or edited in its place. The window gives each note a pane of its own. */
   let {
@@ -44,6 +44,7 @@
     within,
     spot,
     onfollow,
+    ontag,
     onback,
     onopen,
     onsaved,
@@ -78,6 +79,8 @@
     /** Set where the note takes the place of the folders. */
     onback?: (() => void) | undefined;
     onopen: (id: string) => void;
+    /** Lists the notes with a tag. */
+    ontag: (tag: string) => void;
     /**
      * A save reached the server. `note` is another note that has the text now: a separate file,
      * or the file of a new note, whose pane stays.
@@ -135,6 +138,28 @@
       goToHeading(page, spot.heading);
     });
   });
+
+  /** The pictures of the notebook, read when the note shows one. */
+  let pictures = $state.raw<Tree>();
+  $effect(() => {
+    if (!tree || !parts || !holdsPicture(parts)) return;
+    void listNotes(ctx.api, book, ctx.signal, { show: "pictures" }).then(
+      ({ entries }) => {
+        pictures = new Tree(book, entries);
+      },
+      // The note shows the name of a picture that is not there, so it does here.
+      () => undefined,
+    );
+  });
+  function pictureAt(
+    what: { readonly name: string } | { readonly path: string },
+  ): string | undefined {
+    const found =
+      "name" in what
+        ? pictures?.resolve(what.name, place)
+        : pictures?.at(what.path, place);
+    return found && fileContentUrl(ctx.api, found.id, true);
+  }
 
   onMount(() => {
     void open();
@@ -486,6 +511,8 @@
           if (link.name) onfollow(link, place);
           else goToHeading(page, link.heading);
         }}
+        {ontag}
+        picture={pictureAt}
       />
     {:else if text.trim()}
       <pre>{text}</pre>

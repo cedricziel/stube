@@ -4378,6 +4378,37 @@ class NoteLinks {
   };
 }
 
+/// A tag and how many notes hold it.
+class NoteTag {
+  const NoteTag({required this.notes, required this.tag});
+
+  factory NoteTag.fromJson(Map<String, dynamic> json) =>
+      NoteTag(notes: json['notes'] as int, tag: json['tag'] as String);
+
+  final int notes;
+  final String tag;
+  Map<String, dynamic> toJson() => {'notes': notes, 'tag': tag};
+}
+
+/// The tags of a notebook.
+class NoteTags {
+  const NoteTags({required this.items, required this.truncated});
+
+  factory NoteTags.fromJson(Map<String, dynamic> json) => NoteTags(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => NoteTag.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    truncated: json['truncated'] as bool,
+  );
+
+  final List<NoteTag> items;
+  final bool truncated;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'truncated': truncated,
+  };
+}
+
 /// A folder that opens as a notebook.
 class Notebook {
   const Notebook({

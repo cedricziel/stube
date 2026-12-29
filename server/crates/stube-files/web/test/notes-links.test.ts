@@ -5,32 +5,19 @@ import { Tree } from "../src/notes/tree.ts";
 import { axeViolations } from "./axe.ts";
 import { fileId, folderId } from "./fixtures.ts";
 import { BOOK, type NotesServer, filled, notePath, openNotes } from "./notes-server.ts";
+import { parseInPage } from "./parse-in-page.ts";
 
 const TRIPS = folderId(2);
 const PACKING = fileId(10);
 const GARDEN = fileId(11);
 beforeAll(async () => {
+  await parseInPage();
   await import("../src/notes/Notes.svelte");
 });
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();
   document.body.replaceChildren();
-});
-
-/** jsdom has no workers; this one runs the parser in the page. */
-beforeAll(async () => {
-  const { parseNote } = await import("../src/note-tree.ts");
-  class Here {
-    onmessage?: (event: { data: unknown }) => void;
-    postMessage(source: string): void {
-      queueMicrotask(() => this.onmessage?.({ data: parseNote(source) }));
-    }
-    terminate(): void {
-      delete this.onmessage;
-    }
-  }
-  Object.assign(globalThis, { Worker: Here });
 });
 
 function open(text: string, server: NotesServer = filled()) {

@@ -30,6 +30,8 @@
   import Folders from "./Folders.svelte";
   import NotePane from "./NotePane.svelte";
   import OpenNote from "./OpenNote.svelte";
+  import Tags from "./Tags.svelte";
+  import { DAILY, dayOf } from "./names.ts";
   import { Tree, titleOf } from "./tree.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -49,6 +51,8 @@
   let etag: string | null = null;
   let lost = $state(false);
   let finding = $state(false);
+  /** The tag whose notes are listed in place of the folders. */
+  let tag = $state<string>();
   let width = $state(0);
   const open = new SvelteSet<string>();
 
@@ -128,6 +132,7 @@
     const id = book?.id;
     if (id === undefined || id === untrack(() => loaded)) return;
     tree = undefined;
+    tag = undefined;
     lost = false;
     void untrack(() => read(id));
   });
@@ -300,6 +305,24 @@
     fresh = newPane();
   }
 
+  /** The note for today, or a new one that is made when something is written in it. */
+  function today(): void {
+    if (!current || !book) return;
+    const day = dayOf(new Date());
+    const found = current.resolve(`${DAILY}/${day}`, book.id);
+    if (found && current.above(found.id).length === 1) show(found.id);
+    else if (!book.can_edit) ctx.toast("There is no note for today yet.");
+    else if (fresh === undefined || begun?.name !== `${day}.md`) {
+      begun = {
+        book: book.id,
+        folder: book.id,
+        name: `${day}.md`,
+        within: DAILY,
+      };
+      fresh = newPane();
+    }
+  }
+
   /** An empty note at once, or the one of this notebook that could not be saved. */
   function write(): void {
     if (fresh !== undefined || loaded === undefined) return;
@@ -404,6 +427,17 @@
                 />
               {/snippet}
             </Tooltip>
+            <Tooltip text="The note for today">
+              {#snippet trigger(attributes)}
+                <IconButton
+                  {...attributes}
+                  label="Today"
+                  icon="calendar"
+                  disabled={!current}
+                  onclick={today}
+                />
+              {/snippet}
+            </Tooltip>
             {#if book?.can_edit}
               <Tooltip text="New note">
                 {#snippet trigger(attributes)}
@@ -458,18 +492,30 @@
             show here too.
           </p>
         {:else}
-          <div class="folders">
-            <Folders
-              label="Notes in {book?.name ?? ''}"
-              {rows}
+          {#if tag === undefined}
+            <div class="folders">
+              <Folders
+                label="Notes in {book?.name ?? ''}"
+                {rows}
+                current={note}
+                onopen={show}
+                ontoggle={(id: string, opened: boolean) => {
+                  if (opened) open.add(id);
+                  else open.delete(id);
+                }}
+              />
+            </div>
+          {/if}
+          {#key loaded}
+            <Tags
+              api={ctx.api}
+              book={loaded ?? ""}
+              tree={current}
               current={note}
               onopen={show}
-              ontoggle={(id: string, opened: boolean) => {
-                if (opened) open.add(id);
-                else open.delete(id);
-              }}
+              bind:tag
             />
-          </div>
+          {/key}
         {/if}
       </nav>
     {/if}
@@ -490,6 +536,10 @@
               within={begun?.within}
               {spot}
               onfollow={follow}
+              ontag={(one: string) => {
+                tag = one;
+                if (narrow && book) choose(book.id);
+              }}
               onopen={show}
               who={whoOf(home)}
               lost={lost || !home}

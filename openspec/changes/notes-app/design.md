@@ -65,6 +65,7 @@ The forms, everywhere outside code:
 - In Files, a link works within the folders the reader can see. That holds for a member with one shared folder and for a guest with a share link; for them the visible part of the path is all there is.
 - A link to a missing note in a missing folder, such as `[[Trips/New]]`, makes the folder together with the note when it is first saved, so the link works afterwards. A link to a name that begins with a dot makes no note, because the list would hide it.
 - A name that no link can hold, with `#`, `|`, `[` or `]` in it, is not suggested.
+- Pictures by name show in Notes only. The list of notes names them on request (`show=pictures`), so a window without such a picture never asks. Files shows `![[map.png]]` as its words.
 - The web reader (`note-tree.ts`) and the server use the same table of cases, a JSON file both test suites read, so they cannot drift apart.
 
 ## D5. The index lives in Files and follows its events
