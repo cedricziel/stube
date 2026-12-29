@@ -4374,6 +4374,127 @@ class MyHouseholds {
   };
 }
 
+/// The body of `POST /notebooks`: a new one by `name`, or an existing `folder`.
+class NewNotebook {
+  const NewNotebook({this.ensure, this.folder, this.name});
+
+  factory NewNotebook.fromJson(Map<String, dynamic> json) => NewNotebook(
+    ensure: json['ensure'] == null ? null : json['ensure'] as bool,
+    folder: json['folder'] == null ? null : json['folder'] as String,
+    name: json['name'] == null ? null : json['name'] as String,
+  );
+
+  final bool? ensure;
+  final String? folder;
+  final String? name;
+  Map<String, dynamic> toJson() => {
+    if (ensure != null) 'ensure': ensure!,
+    if (folder != null) 'folder': folder!,
+    if (name != null) 'name': name!,
+  };
+}
+
+/// A folder that opens as a notebook.
+class Notebook {
+  const Notebook({
+    required this.canEdit,
+    required this.id,
+    required this.name,
+    required this.own,
+    required this.shared,
+  });
+
+  factory Notebook.fromJson(Map<String, dynamic> json) => Notebook(
+    canEdit: json['can_edit'] as bool,
+    id: json['id'] as String,
+    name: json['name'] as String,
+    own: json['own'] as bool,
+    shared: json['shared'] as bool,
+  );
+
+  final bool canEdit;
+  final String id;
+  final String name;
+  final bool own;
+  final bool shared;
+  Map<String, dynamic> toJson() => {
+    'can_edit': canEdit,
+    'id': id,
+    'name': name,
+    'own': own,
+    'shared': shared,
+  };
+}
+
+/// A note, or a folder inside a notebook.
+class NotebookEntry {
+  const NotebookEntry({
+    required this.id,
+    required this.kind,
+    required this.modifiedAt,
+    required this.name,
+    required this.parent,
+  });
+
+  factory NotebookEntry.fromJson(Map<String, dynamic> json) => NotebookEntry(
+    id: json['id'] as String,
+    kind: json['kind'] as String,
+    modifiedAt: json['modified_at'] as String,
+    name: json['name'] as String,
+    parent: json['parent'] as String,
+  );
+
+  final String id;
+  final String kind;
+  final String modifiedAt;
+  final String name;
+  final String parent;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'kind': kind,
+    'modified_at': modifiedAt,
+    'name': name,
+    'parent': parent,
+  };
+}
+
+/// One page of a notebook, in no order a person would expect.
+class NotebookNotes {
+  const NotebookNotes({required this.items, this.nextCursor});
+
+  factory NotebookNotes.fromJson(Map<String, dynamic> json) => NotebookNotes(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => NotebookEntry.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<NotebookEntry> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// The notebooks a person may open.
+class Notebooks {
+  const Notebooks({required this.items});
+
+  factory Notebooks.fromJson(Map<String, dynamic> json) => Notebooks(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => Notebook.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<Notebook> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
 /// Who did what a notification tells of.
 class NotificationActor {
   const NotificationActor({required this.id, this.name});

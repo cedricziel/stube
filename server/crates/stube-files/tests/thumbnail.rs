@@ -183,6 +183,31 @@ async fn without_view_the_preview_is_not_found() {
 }
 
 #[tokio::test]
+async fn a_member_without_view_queues_nothing() {
+    let world = World::new().await;
+    let mut tx = begin(world.db.db(), world.home).await;
+    let (space, root) = space(&mut tx).await;
+    let letter = file_with_content(
+        &mut tx,
+        space,
+        root,
+        "Letter.pdf",
+        &[8; 32],
+        Some("application/pdf"),
+        14,
+    )
+    .await;
+    tx.commit().await.unwrap();
+
+    for who in [&world.bob, &world.stranger] {
+        let (status, _, body) = world.ask(who, letter, &[]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(problem(&body), "urn:stube:problem:not-found");
+    }
+    assert_eq!(world.thumbnails.asked(), []);
+}
+
+#[tokio::test]
 async fn an_ended_share_ends_the_preview_even_with_an_etag() {
     let world = World::new().await;
     world.ready();

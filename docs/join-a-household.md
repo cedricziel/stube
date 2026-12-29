@@ -44,16 +44,15 @@ A recovery code signs you in if you lose your passkey or your authenticator app.
 2. Save the codes. Stube shows them only now.
 3. Choose **I saved them**.
 
-You can also choose **Later** and create the codes another time.
+You can also choose **Later** and create the codes another time, in **Settings** under **Security**.
 
 ## Open Stube
 
-1. The next page is **Account security**. Choose **Open Stube**.
-2. The page **Continue as** shows your name. Choose **Continue**.
+1. The next page is **Continue as** with your name. Choose **Continue**.
 
    ![The page Continue as Mara with the buttons Continue, Cancel and Use another account](images/joining/continue.png)
 
-3. Choose **Open launcher**. The launcher lists your apps.
+2. Choose **Open launcher**. The launcher lists your apps.
 
    ![The launcher on a phone with a list of apps, such as Contacts, Files and Photos](images/joining/apps-phone.png)
 

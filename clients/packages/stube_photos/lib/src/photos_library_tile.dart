@@ -185,6 +185,7 @@ class _PhotosLibraryTile extends StatefulWidget {
     this.onOpen,
     this.onOpenVideo,
     this.onLongPress,
+    this.menu,
     this.semanticsEpoch = 0,
     this.tileReturn,
     super.key,
@@ -206,6 +207,9 @@ class _PhotosLibraryTile extends StatefulWidget {
 
   /// Starts choosing with this tile; without it a long press does what a tap does.
   final ValueChanged<PhotosTimelineBucketItem>? onLongPress;
+
+  /// What a right click and the keyboard open.
+  final StubeMenu? menu;
 
   @override
   State<_PhotosLibraryTile> createState() => _PhotosLibraryTileState();
@@ -332,7 +336,7 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
     final select = widget.selected != null || widget.onLongPress == null
         ? null
         : () => widget.onLongPress!(item);
-    final tile = KeyedSubtree(
+    Widget tile = KeyedSubtree(
       key: ValueKey(widget.semanticsEpoch),
       child: Material(
         type: MaterialType.transparency,
@@ -369,6 +373,13 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
         ),
       ),
     );
+    if (widget.menu case final menu?) {
+      tile = StubeItemMenu(
+        label: menu.label,
+        actions: menu.actions,
+        child: tile,
+      );
+    }
     final retry = widget.retry;
     if (retry == null) return tile;
     final tokens = Theme.of(context).extension<StubeTokens>()!;

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_tokens/stube_tokens.dart';
 
+import '../layout/stube_item_menu.dart';
 import '../stube_icon.dart';
 import '../theme/tokens.dart';
 import 'media_duration.dart';
@@ -135,6 +136,7 @@ class StubeMediaGrid extends StatelessWidget {
     this.onOpen,
     this.onLongPress,
     this.longPressLabel,
+    this.menuOf,
     this.canOpen,
     this.onItemShown,
     this.onRetry,
@@ -172,6 +174,9 @@ class StubeMediaGrid extends StatelessWidget {
 
   /// Names [onLongPress] as an action for screen readers.
   final String? longPressLabel;
+
+  /// The menu of an item, which a right click and the keyboard open.
+  final StubeMenu Function(StubeMediaItem item)? menuOf;
 
   /// Whether this item can be opened outside selection mode; defaults to all items.
   final bool Function(StubeMediaItem item)? canOpen;
@@ -260,6 +265,7 @@ class StubeMediaGrid extends StatelessWidget {
                           ? null
                           : () => onOpen!(item),
                       longPressLabel: longPressLabel,
+                      menu: menuOf?.call(item),
                       onLongPress: onLongPress == null || selectionMode
                           ? null
                           : () => onLongPress!(item),
@@ -388,6 +394,7 @@ class StubeMediaTile extends StatelessWidget {
     this.onRetry,
     this.onLongPress,
     this.longPressLabel,
+    this.menu,
     this.focusable = false,
     super.key,
   });
@@ -419,6 +426,9 @@ class StubeMediaTile extends StatelessWidget {
 
   /// Names [onLongPress] as an action for screen readers.
   final String? longPressLabel;
+
+  /// What a right click and the keyboard open.
+  final StubeMenu? menu;
 
   /// Whether the tile takes keyboard and switch focus; see [StubeMediaGrid.focusableTiles].
   final bool focusable;
@@ -594,7 +604,7 @@ class StubeMediaTile extends StatelessWidget {
         ),
       ),
     );
-    return Semantics(
+    final tile = Semantics(
       label: label,
       selected: selected,
       button: selectionMode || canOpen,
@@ -605,6 +615,10 @@ class StubeMediaTile extends StatelessWidget {
           ? _TileFocus(onActivate: activate, builder: picture)
           : picture(false),
     );
+    final menu = this.menu;
+    return menu == null
+        ? tile
+        : StubeItemMenu(label: menu.label, actions: menu.actions, child: tile);
   }
 }
 

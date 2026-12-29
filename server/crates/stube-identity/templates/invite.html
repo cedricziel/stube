@@ -22,7 +22,7 @@
 <h2>{{ t.invite.create_account }}</h2>
 <p{% if passkeys_available %} data-passkey-text="{{ t.invite.once_passkey }}"{% endif %}>{{ t.invite.once_password }}</p>
 <form method="post" action="{{ action }}">
-<label for="username">{{ t.invite.username }}</label>
+<label for="username">{{ t.common.username }}</label>
 <input id="username" name="username" value="{{ username }}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required>
 <label for="display_name">{{ t.invite.your_name }}</label>
 <input id="display_name" name="display_name" value="{{ display_name }}" autocomplete="name" maxlength="200" required>
@@ -37,7 +37,7 @@
 <input type="hidden" name="enrolment" value="{{ enrolment }}">
 <label for="new-password">{{ t.invite.password }}</label>
 <input id="new-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
-<label for="totp-code">{{ t.invite.code }}</label>
+<label for="totp-code">{{ t.common.code }}</label>
 <input id="totp-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
 <button type="submit" class="primary" data-yields-to-passkey>{{ t.invite.with_password }}</button>
 </form>

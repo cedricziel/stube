@@ -6,14 +6,16 @@ use axum::Router;
 use axum::extract::Request;
 use axum::middleware::{self, Next};
 use http::header::{
-    ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_REQUEST_METHOD, AUTHORIZATION, CONTENT_TYPE, ETAG,
-    IF_MATCH, IF_NONE_MATCH, LINK, LOCATION, ORIGIN, RETRY_AFTER,
+    ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS, ACCESS_CONTROL_REQUEST_METHOD,
+    AUTHORIZATION, CONTENT_TYPE, ETAG, IF_MATCH, IF_NONE_MATCH, LINK, LOCATION, ORIGIN,
+    RETRY_AFTER,
 };
 use http::{HeaderName, Method, StatusCode};
 use serde::Deserialize;
 use tower::{Layer, ServiceExt};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
+use crate::link_form::NoCors;
 use crate::request_id::X_REQUEST_ID;
 
 /// The `[server.cors]` configuration section.
@@ -88,6 +90,10 @@ pub fn with_cors(router: Router, config: &CorsConfig) -> Router {
                     .headers()
                     .contains_key(ACCESS_CONTROL_REQUEST_METHOD);
             let Ok(mut response) = cors.layer(next).oneshot(request).await;
+            if response.extensions().get::<NoCors>().is_some() {
+                response.headers_mut().remove(ACCESS_CONTROL_ALLOW_ORIGIN);
+                response.headers_mut().remove(ACCESS_CONTROL_EXPOSE_HEADERS);
+            }
             // tower-http answers a preflight `200` with an empty body; the spec's
             // preflight scenario asks for `204 No Content`.
             if preflight

@@ -2,11 +2,22 @@
 
 use stube_sdk::Role;
 
-use super::{Common, Invite, Passkey, Proceed, Recovery, Texts};
+use super::{Common, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
 
 pub(super) const DE: Texts = Texts {
     lang: "de",
     common: Common {
+        proceed: "Weiter",
+        username: "Benutzername",
+        code: "Code aus der Authenticator-App",
+        not_found: (
+            "Seite nicht gefunden",
+            "Unter dieser Adresse gibt es nichts.",
+        ),
+        not_allowed: (
+            "Nicht erlaubt",
+            "Diese Seite lässt sich so nicht verwenden.",
+        ),
         sign_in: "Anmelden",
         open_stube: "Stube öffnen",
         unavailable: (
@@ -21,6 +32,37 @@ pub(super) const DE: Texts = Texts {
         foreign_form: "Dieses Formular kam nicht von diesem Stube.",
         unreadable_form: "Dieses Formular war nicht lesbar. Lade die Seite neu und versuche es noch einmal.",
         expired_form: "Dieses Formular ist abgelaufen. Lade die Seite neu und versuche es noch einmal.",
+    },
+    sign_in: SignIn {
+        with_provider: |provider| format!("Mit {provider} anmelden"),
+        intro: "Gib deinen Benutzernamen ein, um weiterzumachen.",
+        intro_passkey: "Verwende deinen Passkey oder mach mit deinem Benutzernamen weiter.",
+        with_passkey: "Mit Passkey anmelden",
+        to_password: "Weiter mit Passwort",
+        to_recovery: "Wiederherstellungscode verwenden",
+        other_ways: "Andere Wege zum Anmelden",
+        failed: "Mit diesen Angaben hat das Anmelden nicht geklappt. Prüfe sie und versuche es noch einmal.",
+        password_title: "Mit Passwort anmelden",
+        password_intro: "Gib dein Passwort und den Code aus deiner Authenticator-App ein.",
+        password: "Passwort",
+        recovery_intro: "Mit einem Wiederherstellungscode meldest du dich einmal an. Dann kannst du einen neuen Passkey oder ein neues Passwort hinzufügen.",
+        recovery_code: "Wiederherstellungscode",
+        no_code: "Kein Code? Wer diesen Server betreibt, kann dir einen Link zur Wiederherstellung erstellen.",
+        link_title: "Neuen Weg zum Anmelden hinzufügen",
+        link_intro: "Mit diesem Link kommst du wieder in dein Konto.",
+        link_effect: "Mach weiter, um einen Passkey oder ein Passwort mit einer Authenticator-App hinzuzufügen. Das Konto wird dabei in allen Browsern und Stube-Apps abgemeldet. Apps mit einem App-Passwort oder Zugriffstoken bleiben verbunden. Dieser Link gilt einmal.",
+        passkey_unavailable: "Mit einem Passkey anmelden geht gerade nicht.",
+        passkey_off: "Unter dieser Serveradresse gibt es keine Passkeys.",
+        passkey_not_used: "Es wurde kein Passkey verwendet.",
+        passkey_failed: "Mit diesem Passkey hat das Anmelden nicht geklappt.",
+        provider_not_opened: "Öffne diese Adresse im Browser, um dich anzumelden.",
+        provider_failed: "Das Anmelden hat nicht geklappt. Versuche es noch einmal oder melde dich anders an.",
+        provider_not_fresh: "Stube muss wissen, dass du es noch bist, aber der Anbieter hat dich nicht neu anmelden lassen. Verwende dafür deinen Passkey oder dein Passwort.",
+        provider_unreachable: "Der Anbieter ist gerade nicht erreichbar. Melde dich anders an.",
+        link_gone: (
+            "Dieser Link funktioniert nicht",
+            "Er wurde schon benutzt, ist älter als eine Stunde, wurde durch einen neueren ersetzt oder zurückgezogen.",
+        ),
     },
     invite: Invite {
         join: |household| format!("{household} beitreten"),
@@ -42,7 +84,6 @@ pub(super) const DE: Texts = Texts {
         create_account: "Konto erstellen",
         once_passkey: "Dein Konto entsteht erst, wenn du einen Passkey erstellt oder ein Passwort mit einer Authenticator-App festgelegt hast.",
         once_password: "Dein Konto entsteht erst, wenn du ein Passwort mit einer Authenticator-App festgelegt hast.",
-        username: "Benutzername",
         your_name: "Dein Name",
         with_passkey: "Passkey erstellen und beitreten",
         or_password: "Oder mit Passwort",
@@ -50,7 +91,6 @@ pub(super) const DE: Texts = Texts {
         key: "Schlüssel",
         open_authenticator: "In der Authenticator-App öffnen",
         password: "Passwort (12 bis 128 Zeichen)",
-        code: "Code aus der Authenticator-App",
         with_password: "Konto mit Passwort erstellen",
         joined: (
             "Du bist dem Haushalt beigetreten",

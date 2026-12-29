@@ -1,5 +1,5 @@
 /**
- * The small previews of the pictures in view (spec `files-previews`, design D3): at most
+ * The small previews of the pictures and PDFs in view (spec `files-previews`, design D3): at most
  * {@link MOST} are waited for, top of the view first, and a row that leaves is forgotten.
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
@@ -15,7 +15,10 @@ const RETRY_WAIT = 30;
 /** The most failed requests for a picture while it stays in view. */
 const TRIES = 3;
 /** The types the server makes previews of. */
-const TYPES = new Set(["jpeg", "png", "webp", "gif", "avif", "heic", "heif"].map((type) => `image/${type}`));
+const TYPES = new Set([
+  ...["jpeg", "png", "webp", "gif", "avif", "heic", "heif"].map((type) => `image/${type}`),
+  "application/pdf",
+]);
 
 /** The problems that say no picture can be made. */
 const NO_PICTURE = new Set(["urn:stube:problem:files:no-preview", "urn:stube:problem:insufficient-storage"]);

@@ -31,6 +31,7 @@ use tracing::Instrument as _;
 use crate::cors::is_origin;
 use crate::csrf;
 use crate::errors::rejection;
+use crate::link_form;
 use crate::ratelimit::{Bearer, Lookup, Unauthenticated};
 use crate::table::RouteEntry;
 use crate::web_session::{WebSessionAuthenticator, session_cookie};
@@ -260,16 +261,23 @@ async fn authenticate(verifiers: &Verifiers, request: Request, next: Next) -> Re
         return rejection(Problem::core(CoreProblem::Internal));
     };
     let route = template(&request);
-    let (mut parts, body) = request.into_parts();
-    match principal(
-        verifiers,
-        &parts,
-        entry.meta.auth,
-        &unauthenticated,
-        route.as_deref(),
-    )
-    .await
-    {
+    let (mut parts, mut body) = request.into_parts();
+    let found = if entry.meta.auth == AuthMethods::LinkForm {
+        // The body is the credential: the handler gets none of it.
+        let form = std::mem::take(&mut body);
+        link_form::principal(verifiers, &parts, form, &unauthenticated, route.as_deref()).await
+    } else {
+        let methods = entry.meta.auth;
+        principal(
+            verifiers,
+            &parts,
+            methods,
+            &unauthenticated,
+            route.as_deref(),
+        )
+        .await
+    };
+    match found {
         Ok(None) => {}
         Ok(Some(principal)) => {
             if entry.meta.counted_per_address
@@ -287,7 +295,7 @@ async fn authenticate(verifiers: &Verifiers, request: Request, next: Next) -> Re
 /// The principal of the request with `parts`, `None` for an anonymous one, or the
 /// answer that refuses it. A request without a valid credential counts against
 /// `unauthenticated`, except one whose token only expired.
-async fn principal(
+pub(crate) async fn principal(
     verifiers: &Verifiers,
     parts: &Parts,
     methods: AuthMethods,

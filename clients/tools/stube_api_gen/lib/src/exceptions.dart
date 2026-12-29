@@ -58,6 +58,16 @@ const Map<String, GeneratorException> generatorExceptions = {
     'The guest browser sends raw file bytes. A bodyless method would create an empty file.',
     omitMethod: true,
   ),
+  'downloadFileByForm': GeneratorException(
+    {GeneratorGap.nonJsonRequestBody},
+    'The guest page submits an HTML form so that the browser saves the answer itself; no client calls it.',
+    omitMethod: true,
+  ),
+  'downloadFolderByForm': GeneratorException(
+    {GeneratorGap.nonJsonRequestBody},
+    'The guest page submits an HTML form so that the browser saves the answer itself; no client calls it.',
+    omitMethod: true,
+  ),
   'importContacts': GeneratorException(
     {GeneratorGap.nonJsonRequestBody},
     'The Contacts bundle sends the file on web and in Hub. A bodyless method would import nothing.',

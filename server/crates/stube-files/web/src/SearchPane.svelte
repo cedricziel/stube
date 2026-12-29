@@ -7,7 +7,7 @@
     ProblemView,
     Spinner,
   } from "@stube/ui";
-  import { type Formats } from "./format.ts";
+  import { type Formats, iconOf } from "./format.ts";
   import { MIN_CHARS, type Row, type SearchState } from "./search.ts";
 
   let {
@@ -33,15 +33,6 @@
     onmore: () => void;
     onretry: () => void;
   } = $props();
-
-  const iconOf = (row: Row): "folder" | "photos" | "music" | "file-text" | "file" => {
-    if (row.kind === "folder") return "folder";
-    const type = row.mime ?? "";
-    if (type.startsWith("image/")) return "photos";
-    if (type.startsWith("audio/")) return "music";
-    if (type.startsWith("text/") || type === "application/pdf") return "file-text";
-    return "file";
-  };
 
   /** A count for a screen reader, spoken when the results change. */
   const status = $derived.by(() => {
@@ -134,7 +125,7 @@
               onkeydown(event, row);
             }}
           >
-            <Icon name={iconOf(row)} />
+            <Icon name={iconOf({ kind: row.kind, media_type: row.mime })} />
             <span class="text">
               <span class="name">{row.name}</span>
               {#if row.location !== null}
