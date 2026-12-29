@@ -72,7 +72,7 @@ The forms, everywhere outside code:
 
 ## D5. The index lives in Files and follows its events
 
-`m_files.note_marks` holds one row for each distinct link and tag: `household_id`, `note_id`, `kind` (`link`, `embed` or `tag`), `key` (the compared form) and `text` (as written). `m_files.note_index` holds the content version that was read for each note. Both have forced row-level security and are deleted with the file.
+`m_files.note_marks` holds one row for each distinct link and tag: `household_id`, `note_id`, `kind` (`link`, `embed`, `tag` or `address`), `key` (the compared form) and `text` (as written). `m_files.note_index` holds the content version that was read for each note. Both have forced row-level security and are deleted with the file.
 
 - It is derived from the files and can be rebuilt. It is in no export.
 - The job `files.note-index` reads a note after `file.created`, `file.updated` and `file.restored`, usually within seconds. It compares the content version, so a repeated or late event changes nothing. The same job, on a schedule, reads notes that have no current row. That covers notes from before the update. A note that cannot be read is noted and tried again an hour later, and the job goes on with the next one.
@@ -99,6 +99,33 @@ If the person sees only single notes of the notebook, or the note is in no noteb
 - `files_rename_note` can change many notes, so it is marked destructive: an app asks the person first, as for `files_replace`.
 
 A rename in Files, over WebDAV or by desktop sync changes no other file, as today. An editor on a synced copy changes its links itself, and two programs doing it would conflict.
+
+**Ordinary links too.** `[the recipe](Recipes/Bread.md)` leads to a note as `[[Bread]]` does, so a rename and a move change its address. An address counts when it is relative and names an existing `.md` or `.markdown` file from the folder of the linking note, compared as Files compares names. The words, the title, a `#heading` and the form (`<...>`, `%20` or a reference at the end of the note) stay. The index keeps these addresses as a fourth kind, `address`; after the update the job reads every note once more, and until it reached a note, a rename or a move does not know its ordinary links.
+
+## D6a. What a move does
+
+`POST /files/{id}/note-move` and `files_move_note` put a note into another folder of its notebook. They use the code of the rename: the same access, limits, `dry_run`, `change_links`, counts, locks and order of writing. The rule is one sentence: **every link that led somewhere before leads to the same place after, and nothing else changes.** Tried on a real server, today's plain move breaks this in three ways: `[[Recipes/Bread]]` finds nothing and following it starts an empty note, `[[Bread]]` can lead to another Bread that is now nearer, and `![x](Map.png)` in the moved note finds nothing.
+
+| Link | After Bread moves from `Recipes` to `Baking` |
+| --- | --- |
+| `[[Bread]]` that still leads to it | stays as written |
+| `[[Bread]]` that would now lead to another Bread | `[[Baking/Bread]]` |
+| `[[Bread]]` that meant another Bread, in `Cakes`, and would now lead to the moved one | `[[Cakes/Bread]]` |
+| `[[Recipes/Bread#Oven\|bake]]` | `[[Baking/Bread#Oven\|bake]]` |
+| `[x](Recipes/Bread.md)` in another note | `[x](Baking/Bread.md)` |
+| `[[Yeast]]`, `![[Map.png]]` in the moved note, when they would now lead to another file | the folder is added |
+| `[x](Yeast.md)`, `![x](Map.png)` in the moved note | `[x](../Recipes/Yeast.md)`, `![x](../Recipes/Map.png)` |
+
+- A link that found nothing before stays as written. It may find the note at its new place.
+- Relative addresses in the moved note are worked out from the two folders alone, whether or not a file is there. So the answer never tells that a file is missing or hidden. Pictures and other files stay where they are.
+- A note directly in the notebook has no folder that a link could name. When a link would need one, it stays as written, and its note is counted as not changed.
+- **Only within the notebook.** A folder outside is refused with `409 files:other-notebook` before anything changes. A move to another notebook stays possible in Files. Links look only inside their notebook, so such a move would end them all.
+- As for a rename, a person who may not view the whole notebook, or whose note is in none, moves only the file, and `links_checked` is `false`. The answer does not tell these two apart, nor that other notes exist. Relative addresses in the note then stay too.
+- The moved note itself does not count towards the 200.
+- **Undo** is a move back with `undo`, the list `changes` of the first answer: for each saved note its ID and its content version `before` and `after`. In one transaction the note goes back, and each listed note that still has the version `after` gets its text of `before` as a new version. A note somebody saved meanwhile keeps their text; its links are corrected as in any move. The list gives no right: every note is checked again, and one that the person may not edit now is only counted. When the old folder is gone or the name is taken there, nothing changes.
+- `files_move_note` is marked destructive like the rename, so an app asks the person first.
+
+A move in Files, over WebDAV or by desktop sync changes no other file, as today. Folders are not moved in Notes yet.
 
 ## D7. Writing
 

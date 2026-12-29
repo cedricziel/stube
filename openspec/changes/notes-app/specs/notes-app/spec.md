@@ -264,6 +264,11 @@ Renaming a note in Notes SHALL change the links to it in the notes of the notebo
 - **WHEN** a member renames `Packing list` to `What to pack` and `Trip` holds `[[Packing list#Shoes|shoes]]`
 - **THEN** `Trip` holds `[[What to pack#Shoes|shoes]]`, every other byte is as it was, and the earlier text is among its versions
 
+#### Scenario: Ordinary links
+
+- **WHEN** a member renames `Recipes/Bread.md` to `Rye bread` and `Trip` holds `[the recipe](Recipes/Bread.md#oven "Bake")`
+- **THEN** `Trip` holds `[the recipe](Recipes/Rye%20bread.md#oven "Bake")`, and a link to `Bread.md` in another folder is unchanged
+
 #### Scenario: Notes of others
 
 - **WHEN** another member's note in the shared notebook links to it and the person may only view that note
@@ -302,3 +307,70 @@ Renaming a note in Notes SHALL change the links to it in the notes of the notebo
 
 - **WHEN** the rename is sent again with the same `Idempotency-Key`
 - **THEN** the first answer is given again and no further version is made
+
+### Requirement: Moving a note keeps links working
+
+A person SHALL be able to move a note to another folder of its notebook in Notes. When the person may view the whole notebook, every link in the notes they may edit, and every link and relative address in the moved note, SHALL lead to the same note or file as before, and nothing else in those notes SHALL change. Otherwise only the file SHALL be moved. Each changed note SHALL keep its earlier version. REST and MCP SHALL do the same.
+
+#### Scenario: A link that names the folder
+
+- **WHEN** `Bread` moves from `Recipes` to `Baking`, and `Trip` holds `[[Recipes/Bread#Oven|bake]]`, `[[Bread]]` and `[x](Recipes/Bread.md)`
+- **THEN** `Trip` holds `[[Baking/Bread#Oven|bake]]`, `[[Bread]]` and `[x](Baking/Bread.md)`, every other byte is as it was, and the earlier text is among its versions
+
+#### Scenario: Another note would be nearer
+
+- **WHEN** after the move `[[Bread]]` in a note would lead to another note called Bread
+- **THEN** that link gets the folder of the moved note, and still leads to it
+
+#### Scenario: The moved note would be nearer
+
+- **WHEN** `[[Bread]]` in a note of `Baking` leads to `Cakes/Bread`, and another Bread moves into `Baking`
+- **THEN** that link becomes `[[Cakes/Bread]]`
+
+#### Scenario: Links and pictures in the moved note
+
+- **WHEN** the moved note holds `![x](Map.png)`, `[y](Yeast.md)`, `![[Map.png]]` and `[z](https://example.org)`, and `Map.png` and `Yeast.md` are in `Recipes`
+- **THEN** it holds `![x](../Recipes/Map.png)`, `[y](../Recipes/Yeast.md)`, `![[Map.png]]` and `[z](https://example.org)`, the picture shows, and both files are where they were
+
+#### Scenario: No folder to name
+
+- **WHEN** a link would need the folder of a note that is directly in the notebook
+- **THEN** the link stays as written, and the answer counts its note as not changed
+
+#### Scenario: Undo
+
+- **WHEN** a member moves a note, another member then saves one of the changed notes, and the first chooses Undo
+- **THEN** in one step the note is in its old folder and the other changed notes have their text from before
+- **AND** the note saved meanwhile keeps every word of the other member, and its links lead where they led
+
+#### Scenario: The old place has changed
+
+- **WHEN** the old folder is gone, or another file has the name there, by the time of Undo
+- **THEN** nothing changes, and the member is told why
+
+#### Scenario: Another notebook
+
+- **WHEN** a person who may view the whole notebook moves the note to a folder outside it
+- **THEN** the answer is `409` `urn:stube:problem:files:other-notebook`, and nothing changes
+
+#### Scenario: Only single notes
+
+- **WHEN** a person who may not view the whole notebook moves a note they may move, or the note is in no notebook
+- **THEN** only the file is moved, and the answer says that links were not checked, in the same words for both cases
+- **AND** it does not say whether other notes, or links to the note, exist
+
+#### Scenario: Too many links
+
+- **WHEN** more than 200 other notes that the person may edit would change
+- **THEN** the answer is `409` `urn:stube:problem:files:too-many-links` with their number, nothing changes, and the person can choose to move only the note
+
+#### Scenario: Cut off or repeated
+
+- **WHEN** the request ends before the move is done, or is sent again with the same `Idempotency-Key`
+- **THEN** the note and its links have moved once or not at all
+
+#### Scenario: Denied
+
+- **WHEN** a member who may only view the note, or may not edit the new folder, moves it
+- **THEN** the answer is `403` `urn:stube:problem:forbidden`, and without access to the note or the folder `404` `urn:stube:problem:not-found`, and no file changes
+- **AND** an Undo that lists a note this person may not edit changes nothing in that note
