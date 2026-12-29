@@ -28,7 +28,9 @@ selection stays as it is.
 
 | Where | Press and hold |
 | --- | --- |
-| Files on the web, Photos app | selects, as today; the selection offers the same actions |
+| Files on the web | selects, as today; the selection offers the same actions |
+| Photos app, a photo | selects, as today; the selection offers the same actions |
+| Photos app, an album | opens the menu; albums cannot be selected |
 | Photos on the web | opens the menu, as today; the menu has **Select** |
 | All other apps | opens the menu |
 
