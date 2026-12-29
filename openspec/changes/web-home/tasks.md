@@ -10,5 +10,5 @@
 
 ## 3. New photos (scope `ui`)
 
-- [ ] 3.1 The card of the newest album with unseen photos; prove with `home.test.ts` (`the_newest_album_with_new_photos_is_shown`, `no_new_photos_no_card`, `a_name_is_given_only_when_all_new_photos_were_read`, `a_household_switch_drops_late_photos`).
+- [x] 3.1 The card of the newest album with unseen photos; prove with `home.test.ts` (`the_newest_album_with_new_photos_is_shown`, `a_picture_that_does_not_load_is_left_out`, `no_new_photos_no_card`, `a_name_is_given_only_when_all_new_photos_were_read`, `a_household_switch_drops_late_photos`, `nothing_is_read_without_the_photos_app`, `the_cards_fit_at_%ipx`).
 - [ ] 3.2 Run the `verify` skill, and every applicable required CI check passes.

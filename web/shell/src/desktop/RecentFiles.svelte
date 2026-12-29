@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Icon } from "@stube/ui";
-  import { onMount } from "svelte";
   import { texts } from "../texts/index.ts";
   import { age } from "./age.ts";
+  import { readPart } from "./read-part.ts";
   import { type RecentFile, recentFiles } from "./recent-files.ts";
 
   const t = texts();
@@ -24,33 +24,13 @@
   let files: readonly RecentFile[] = $state.raw([]);
   let now = $state.raw(new Date());
 
-  // Read when Home shows and when the page comes back; a late answer is dropped.
-  onMount(() => {
-    let run: AbortController | undefined;
-    const read = async (): Promise<void> => {
-      run?.abort();
-      const mine = (run = new AbortController());
-      let found: RecentFile[] = [];
-      try {
-        found = await recentFiles(api, household, mine.signal);
-      } catch (error) {
-        // The part stays away; the greeting and the apps do not depend on it.
-        if (!mine.signal.aborted) console.warn(error);
-      }
-      if (mine.signal.aborted) return;
+  readPart(
+    (signal) => recentFiles(api, household, signal),
+    (found) => {
       now = new Date();
-      files = found;
-    };
-    const shown = (): void => {
-      if (document.visibilityState === "visible") void read();
-    };
-    void read();
-    document.addEventListener("visibilitychange", shown);
-    return () => {
-      run?.abort();
-      document.removeEventListener("visibilitychange", shown);
-    };
-  });
+      files = found ?? [];
+    },
+  );
 </script>
 
 {#if files.length}
@@ -82,7 +62,7 @@
 
 <style>
   section {
-    inline-size: min(100%, calc(var(--space-16) * 8));
+    inline-size: min(100%, calc(var(--space-16) * 7.5));
   }
 
   h2 {

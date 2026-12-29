@@ -64,6 +64,10 @@ async function show(
       session: { ...sessionFixture, language: locale },
     },
   );
+  // Pictures that load: the card leaves out those that do not.
+  vi.spyOn(shell.api, "mediaUrl").mockImplementation((path) =>
+    path.includes(uuid(666)) ? "data:image/gif;base64,x" : `${gif}#${path}`,
+  );
   view = mount(App, {
     target: document.body,
     props: {
@@ -126,6 +130,11 @@ const bar = () => [
     ".bottom-bar button[aria-label]",
   ),
 ];
+const uuid = (n: number) =>
+  `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+const gif =
+  "data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==";
+
 const shown = () =>
   [...document.querySelectorAll<HTMLElement>("[data-window]")].filter(
     (w) => !w.hidden,
@@ -420,5 +429,207 @@ describe("Home: recently changed files", () => {
     expect(home()?.querySelector("li")?.getBoundingClientRect().top).toBe(
       before,
     );
+  });
+});
+
+const album = (n: number, extra: Record<string, unknown> = {}) => ({
+  id: `stube:photos:album:${uuid(n)}`,
+  title: `Album ${String(n)}`,
+  description: "",
+  count: 20,
+  new_count: 0,
+  never_opened: false,
+  role: "viewer",
+  shared: true,
+  updated_at: new Date(Date.now() - n * 86_400_000).toISOString(),
+  ...extra,
+});
+const picture = (n: number, by = "member-sam", fresh = true) => ({
+  id: `stube:photos:asset:${uuid(100 + n)}`,
+  added_by: by,
+  new: fresh,
+  thumb_v: "v1",
+});
+/** Answers the reads of the card: both album lists, one album's pictures and the members. */
+function photos_of(
+  {
+    own = [] as unknown[],
+    shared = [] as unknown[],
+    pictures = [] as unknown[],
+    current = () => "h",
+  },
+  asked: URL[] = [],
+): (url: URL) => Promise<Response> | undefined {
+  return (url) => {
+    asked.push(url);
+    if (url.pathname === "/api/v1/me/households")
+      return Promise.resolve(
+        Response.json({
+          items: [{ id: current(), name: "Ziel", current: true }],
+        }),
+      );
+    if (url.pathname === "/api/v1/household/members")
+      return Promise.resolve(
+        Response.json({ items: [{ id: "member-sam", display_name: "Sam" }] }),
+      );
+    if (url.pathname === "/api/photos/v1/albums")
+      return Promise.resolve(
+        Response.json({
+          items: url.searchParams.get("filter") === "shared" ? shared : own,
+          next_cursor: null,
+        }),
+      );
+    if (url.pathname.startsWith("/api/photos/v1/albums/"))
+      return Promise.resolve(
+        Response.json({ items: pictures, next_cursor: null }),
+      );
+    return undefined;
+  };
+}
+const card = () => home()?.querySelector<HTMLElement>("[data-photos]");
+const words = () => card()?.textContent.replaceAll(/\s+/g, " ") ?? "";
+const carded = async () => {
+  await vi.waitFor(() => {
+    expect(card()).not.toBeNull();
+  }, 5000);
+};
+const five = [1, 2, 3, 4, 5].map((n) => picture(n));
+
+describe("Home: new photos", () => {
+  it("the_newest_album_with_new_photos_is_shown", async () => {
+    const asked: URL[] = [];
+    const shell = await show(
+      1280,
+      "en",
+      photos_of(
+        {
+          own: [album(3, { new_count: 2 })],
+          shared: [album(1), album(2, { new_count: 12 })],
+          pictures: [...five, picture(6, "member-sam", false)],
+        },
+        asked,
+      ),
+    );
+    const open = vi.spyOn(shell.objects, "open").mockResolvedValue();
+    await carded();
+
+    expect(words()).toContain("12 new in Album 2 · 2 days ago");
+    expect(card()?.querySelectorAll("img")).toHaveLength(5);
+    expect(card()?.querySelector("img")?.getAttribute("src")).toContain(
+      `/api/photos/v1/assets/${uuid(101)}/thumbnail/thumb?v=v1`,
+    );
+    expect(words()).toContain("+7");
+    expect(
+      asked.some((url) => url.pathname.endsWith(`${uuid(2)}/assets`)),
+    ).toBe(true);
+    expect(asked.some((url) => url.pathname.endsWith("/seen"))).toBe(false);
+
+    await userEvent.click(page.getByRole("button", { name: "Open album" }));
+    expect(open).toHaveBeenCalledWith(album(2).id);
+  });
+
+  it("a_picture_that_does_not_load_is_left_out", async () => {
+    await show(
+      1280,
+      "en",
+      photos_of({
+        shared: [album(1, { new_count: 5 })],
+        pictures: [...five.slice(1), picture(566)],
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(card()?.querySelectorAll("img")).toHaveLength(4);
+    }, 5000);
+  });
+
+  it("no_new_photos_no_card", async () => {
+    const asked: URL[] = [];
+    await show(1280, "en", photos_of({ shared: [album(1)] }, asked));
+    await vi.waitFor(() => {
+      expect(
+        asked.filter((url) => url.pathname === "/api/photos/v1/albums"),
+      ).toHaveLength(2);
+    });
+    await settled();
+
+    expect(card()).toBeNull();
+  });
+
+  it.each([
+    ["all read, one adder", 5, five, "New photos from Sam"],
+    ["some unread", 12, five, "New photos"],
+    ["two adders", 5, [...five.slice(1), picture(1, "other")], "New photos"],
+  ])(
+    "a_name_is_given_only_when_all_new_photos_were_read (%s)",
+    async (_, count, pictures, title) => {
+      await show(
+        1280,
+        "en",
+        photos_of({ shared: [album(1, { new_count: count })], pictures }),
+      );
+      await carded();
+
+      expect(card()?.querySelector("h2")?.textContent).toBe(title);
+    },
+  );
+
+  it("a_household_switch_drops_late_photos", async () => {
+    let answered = false;
+    const late = photos_of({
+      shared: [album(1, { new_count: 5 })],
+      pictures: five,
+      current: () => "another",
+    });
+    await show(1280, "en", (url) => {
+      if (url.pathname === "/api/v1/me/households") answered = true;
+      return late(url);
+    });
+    await vi.waitFor(() => {
+      expect(answered).toBe(true);
+    });
+    await settled();
+
+    expect(card()).toBeNull();
+    expect(home()?.textContent).not.toContain("Album 1");
+  });
+
+  it("nothing_is_read_without_the_photos_app", async () => {
+    const asked: URL[] = [];
+    await show(
+      1280,
+      "en",
+      photos_of({ shared: [album(1, { new_count: 5 })] }, asked),
+      [app("files", "Files")],
+    );
+    await settled();
+
+    expect(asked.some((url) => url.pathname.startsWith("/api/photos/"))).toBe(
+      false,
+    );
+  });
+
+  it.each([1440, 390, 320])("the_cards_fit_at_%ipx", async (width) => {
+    const title = "Sommerferienbilder".repeat(5);
+    const photos = photos_of({
+      shared: [album(1, { new_count: 5, title })],
+      pictures: five,
+    });
+    const files = files_of([hit(1)]);
+    await show(width, "de", (url) =>
+      url.pathname === "/api/v1/search" ? files(url) : photos(url),
+    );
+    await carded();
+    await loaded();
+
+    const first = card()?.getBoundingClientRect();
+    const second = home()
+      ?.querySelector("[data-recent]")
+      ?.getBoundingClientRect();
+    expect(home()?.scrollWidth).toBeLessThanOrEqual(width);
+    expect(first?.left).toBe(heading()?.getBoundingClientRect().left);
+    // Beside each other where there is room, else the photos first.
+    if (width === 1440) expect(second?.top).toBe(first?.top);
+    else expect(second?.top).toBeGreaterThanOrEqual(first?.bottom ?? 0);
+    expect(words()).toContain(`5 neu in ${title}`);
   });
 });
