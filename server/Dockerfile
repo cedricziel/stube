@@ -30,14 +30,16 @@ ENV RUSTUP_TOOLCHAIN=1.100.1 \
 RUN cargo install cargo-auditable --locked --version "${CARGO_AUDITABLE_VERSION}"
 WORKDIR /src
 COPY --from=web /src /src
-RUN cargo auditable build --release --locked -p stube -p stube-photos-sandbox \
+RUN cargo auditable build --release --locked -p stube -p stube-photos-sandbox -p stube-document-text \
  && install -D -m 0755 target/release/stube /out/stube \
  && install -D -m 0755 target/release/stube-photos-sandbox /out/stube-photos-sandbox \
+ && install -D -m 0755 target/release/stube-document-text /out/stube-document-text \
  && strip /out/stube \
  && { echo "# Third-party components of the Stube server image: name version license."; \
       echo; echo "## Rust crates"; \
       { cargo tree --locked -p stube -e normal,build --prefix none --format '{p} {l}'; \
-        cargo tree --locked -p stube-photos-sandbox -e normal,build --prefix none --format '{p} {l}'; } \
+        cargo tree --locked -p stube-photos-sandbox -e normal,build --prefix none --format '{p} {l}'; \
+        cargo tree --locked -p stube-document-text -e normal,build --prefix none --format '{p} {l}'; } \
         | grep -v ' (/src' | sed 's/ v\([0-9]\)/ \1/' | sort -u; \
       echo; echo "## npm packages"; \
       cat npm-third-party.txt; } > /out/THIRD-PARTY.txt
@@ -69,6 +71,7 @@ RUN apt-get update \
  && install -d -o 10001 -g 10001 -m 0700 /keys
 COPY --from=build /out/stube /usr/local/bin/stube
 COPY --from=build /out/stube-photos-sandbox /usr/local/bin/stube-photos-sandbox
+COPY --from=build /out/stube-document-text /usr/local/bin/stube-document-text
 COPY --from=build /out/THIRD-PARTY.txt /licenses/THIRD-PARTY.txt
 COPY LICENSE /licenses/LICENSE
 RUN printf 'Source: %s\nCommit: %s\n' "${SOURCE_URL}" "${REVISION}" > /licenses/SOURCE.txt

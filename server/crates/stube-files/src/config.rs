@@ -29,8 +29,8 @@ pub struct FilesConfig {
     pub max_text_index_bytes: u64,
     /// Folder copies above this many nodes run as a job.
     pub copy_sync_limit: u32,
-    /// The sandbox launcher that confines `pdftotext`, `pdftoppm` and `tesseract`; found
-    /// beside the server by default.
+    /// The sandbox launcher that confines `pdftotext`, `pdftoppm`, `tesseract` and
+    /// `stube-document-text`; found beside the server by default.
     pub sandbox_runner_path: Option<PathBuf>,
     /// `pdftotext` (poppler); found in the usual places by default.
     pub pdftotext_path: Option<PathBuf>,
@@ -39,6 +39,8 @@ pub struct FilesConfig {
     pub pdftoppm_path: Option<PathBuf>,
     /// `tesseract`, which reads a rendered page; found in the usual places by default.
     pub tesseract_path: Option<PathBuf>,
+    /// `stube-document-text`, which reads office documents; found beside the launcher by default.
+    pub document_text_path: Option<PathBuf>,
     /// Run these programs unconfined when the kernel cannot confine them (development only).
     pub allow_weak_sandbox: bool,
 }
@@ -53,6 +55,7 @@ impl Default for FilesConfig {
             pdftotext_path: None,
             pdftoppm_path: None,
             tesseract_path: None,
+            document_text_path: None,
             allow_weak_sandbox: false,
         }
     }

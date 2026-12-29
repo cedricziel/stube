@@ -175,7 +175,7 @@ pub async fn pending(
 ) -> Result<Vec<Pending>, Problem> {
     sqlx::query_as(concat!(
         with_gone!(),
-        "SELECT n.blob_hash, max(n.size) AS size FROM m_files.nodes n \
+        "SELECT n.blob_hash, max(n.size) AS size, false AS office FROM m_files.nodes n \
          JOIN m_files.content_text c \
            ON c.household_id = n.household_id AND c.blob_hash = n.blob_hash \
               AND c.status = 'no-text' \

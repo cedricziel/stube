@@ -3356,6 +3356,141 @@ class FilesCopyRequest {
   };
 }
 
+/// One part of a document.
+sealed class FilesDocumentBlock {
+  const FilesDocumentBlock();
+
+  factory FilesDocumentBlock.fromJson(Object? json) {
+    if (json is! Map<String, dynamic>) {
+      throw FormatException('Expected an object of FilesDocumentBlock');
+    }
+    final tag = json['kind'];
+    return switch (tag) {
+      'heading' => FilesDocumentBlockHeading.fromJson(json),
+      'paragraph' => FilesDocumentBlockParagraph.fromJson(json),
+      'item' => FilesDocumentBlockItem.fromJson(json),
+      'table' => FilesDocumentBlockTable.fromJson(json),
+      _ => throw FormatException('Unknown FilesDocumentBlock kind $tag'),
+    };
+  }
+
+  /// The discriminant of this variant.
+  String get kind;
+
+  Map<String, dynamic> toJson();
+}
+
+final class FilesDocumentBlockHeading extends FilesDocumentBlock {
+  const FilesDocumentBlockHeading({required this.level, required this.text});
+
+  factory FilesDocumentBlockHeading.fromJson(Map<String, dynamic> json) =>
+      FilesDocumentBlockHeading(
+        level: json['level'] as int,
+        text: json['text'] as String,
+      );
+
+  final int level;
+  final String text;
+
+  @override
+  String get kind => 'heading';
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'kind': 'heading',
+    'level': level,
+    'text': text,
+  };
+}
+
+final class FilesDocumentBlockParagraph extends FilesDocumentBlock {
+  const FilesDocumentBlockParagraph({required this.text});
+
+  factory FilesDocumentBlockParagraph.fromJson(Map<String, dynamic> json) =>
+      FilesDocumentBlockParagraph(text: json['text'] as String);
+
+  final String text;
+
+  @override
+  String get kind => 'paragraph';
+
+  @override
+  Map<String, dynamic> toJson() => {'kind': 'paragraph', 'text': text};
+}
+
+final class FilesDocumentBlockItem extends FilesDocumentBlock {
+  const FilesDocumentBlockItem({required this.level, required this.text});
+
+  factory FilesDocumentBlockItem.fromJson(Map<String, dynamic> json) =>
+      FilesDocumentBlockItem(
+        level: json['level'] as int,
+        text: json['text'] as String,
+      );
+
+  final int level;
+  final String text;
+
+  @override
+  String get kind => 'item';
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'kind': 'item',
+    'level': level,
+    'text': text,
+  };
+}
+
+final class FilesDocumentBlockTable extends FilesDocumentBlock {
+  const FilesDocumentBlockTable({required this.rows});
+
+  factory FilesDocumentBlockTable.fromJson(Map<String, dynamic> json) =>
+      FilesDocumentBlockTable(
+        rows: (json['rows'] as List<dynamic>)
+            .map(
+              (item) => (item as List<dynamic>)
+                  .map((item) => item as String)
+                  .toList(),
+            )
+            .toList(),
+      );
+
+  final List<List<String>> rows;
+
+  @override
+  String get kind => 'table';
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'kind': 'table',
+    'rows': rows.map((item) => item.map((item) => item).toList()).toList(),
+  };
+}
+
+/// The text of a document. Pictures, page layout and list numbers are missing. A sheet of a
+/// workbook is a heading with its name and a table; the title of a slide is a heading.
+class FilesDocumentText {
+  const FilesDocumentText({required this.blocks, required this.truncated});
+
+  factory FilesDocumentText.fromJson(Map<String, dynamic> json) =>
+      FilesDocumentText(
+        blocks: (json['blocks'] as List<dynamic>)
+            .map(
+              (item) =>
+                  FilesDocumentBlock.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        truncated: json['truncated'] as bool,
+      );
+
+  final List<FilesDocumentBlock> blocks;
+  final bool truncated;
+  Map<String, dynamic> toJson() => {
+    'blocks': blocks.map((item) => item.toJson()).toList(),
+    'truncated': truncated,
+  };
+}
+
 class FilesNode {
   const FilesNode({
     required this.available,
