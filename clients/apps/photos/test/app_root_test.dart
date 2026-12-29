@@ -241,7 +241,7 @@ void main() {
 
       await tester.tap(find.bySemanticsLabel('Account, Alex'));
       await tester.pumpAndSettle();
-      await tester.tap(text('Sign out'));
+      await tester.tap(text('Abmelden'));
       await tester.pumpAndSettle();
       expect(text('Von Stube Photos abmelden?'), findsOneWidget);
       expect(find.textContaining('Verlauf Ihres Backups'), findsOneWidget);

@@ -6,7 +6,8 @@ import 'de.dart';
 import 'en.dart';
 
 /// What Photos says itself; the shared screens have their own in `StubeTexts` (interface-language
-/// design D5). Only the pages before signing in and the renewed sign-in are translated so far.
+/// design D5). So far the pages before signing in, the renewed sign-in and the account menu are
+/// translated.
 abstract class PhotosTexts {
   /// For the languages.
   const PhotosTexts();
@@ -151,6 +152,21 @@ abstract class PhotosTexts {
 
   /// Two saved accounts have the same label.
   String get accountLooksAlike;
+
+  /// A saved account in the menu, with [email] only where the name is not enough.
+  String accountOn(String who, String server, String? email);
+
+  /// A saved account that cannot be opened for now.
+  String get accountUnavailable;
+
+  /// The way to the backup of this device.
+  String get backup;
+
+  /// The way to what was shared to the app.
+  String get imports;
+
+  /// The way to remove copies the app can no longer add.
+  String get removeUnfinishedImports;
 
   /// Above a sign-in the library asks for.
   String get signInAgainForLibrary;

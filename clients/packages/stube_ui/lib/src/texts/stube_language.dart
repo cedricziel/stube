@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 /// The languages Stube's own texts exist in (interface-language design D2).
@@ -78,6 +80,22 @@ class StubeTranslated extends StatelessWidget {
 
   /// The translated screen.
   final Widget child;
+
+  /// Material's own texts in the language around [context], for a sheet or dialog that needs one
+  /// before it is built, such as the name of its barrier.
+  static MaterialLocalizations materialOf(BuildContext context) {
+    final locale = StubeLanguageScope.of(context).locale;
+    var texts = MaterialLocalizations.of(context);
+    if (Localizations.localeOf(context).languageCode != locale.languageCode) {
+      // Flutter has its texts in memory, so this answers at once.
+      unawaited(
+        GlobalMaterialLocalizations.delegate
+            .load(locale)
+            .then((loaded) => texts = loaded),
+      );
+    }
+    return texts;
+  }
 
   @override
   Widget build(BuildContext context) {
