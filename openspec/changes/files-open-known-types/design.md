@@ -90,12 +90,12 @@ D3 keeps libraries that parse office documents out of the signed-in page. A PDF 
 | Evaluated code | None. The build also removes the step that turns a function in a PDF into a WebAssembly program. The two fixed WebAssembly decoders, for scans in JBIG2 and JPEG 2000, run in the worker, as text recognition does. |
 | Links | Only `http`, `https`, `mailto` and `tel`, by the rules for notes. Files shows where a link leads and asks first. Links inside the document do nothing. |
 | Requests | Files reads the PDF through the content route. The document causes no request. |
-| A file made to keep the reader busy | The worker ends after 20 seconds for opening or for one page, and when the preview closes. A page whose lines would hold up the window is not drawn. At most 20,000 pieces of text for each page can be selected. |
+| A file made to keep the reader busy | The worker ends after 20 seconds for opening or for one page, and when the preview closes. Pages are drawn in a second worker, because one shape of many pieces takes seconds and nothing can interrupt it: 190,000 pieces took 2.5 seconds here and more than 5 on a slower machine. Even a worker that is told to end finishes the shape first, so a page with more than 600,000 numbers in one shape is not drawn. Where a browser cannot draw in a worker, the limit is 100,000. A page of more than 1,000,000 drawing steps is not drawn either: nine million took the page of the browser to 1.5 to 3.3 GB. At most 10,000 pieces of text for each page can be selected. |
 | Memory | Up to 64 MB for a file, as before, and 5,000 pages. Only pages near the view are drawn, with 24 million pixels together, and pages out of view are freed. |
 
 The build changes lines of PDF.js and stops when a new version reads differently, so an update cannot bring the removed parts back unseen. Advisories for `pdfjs-dist` count for this bundle.
 
-The bundle limit is 8 MiB for all files of Files. Character maps for common Chinese, Japanese and Korean encodings fit. Rare ones and the UTF-8 and UTF-32 ones do not, and text that needs them stays empty. Fonts a PDF only names come from the device, except the two symbol fonts, which are included. ICC colour profiles are not applied.
+The bundle limit was 8 MiB for all files of Files when this was built, and is 16 MiB since. Character maps for common Chinese, Japanese and Korean encodings are included. Rare ones and the UTF-8 and UTF-32 ones are not, and text that needs them stays empty. Fonts a PDF only names come from the device, except the two symbol fonts, which are included. ICC colour profiles are not applied.
 
 Files up to the limit are read whole. Reading by ranges would show the first page of a large file sooner and can follow if people miss it.
 

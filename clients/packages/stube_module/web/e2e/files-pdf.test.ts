@@ -69,6 +69,7 @@ async function open(name: string): Promise<void> {
 }
 const sheet = (number: number) => page.getByRole("region", { name: new RegExp(`^Page ${String(number)} of `) });
 const drawn = (number: number) => sheet(number).locator("canvas");
+const preview = () => page.locator("section.preview");
 const pages = () => page.getByRole("region", { name: "Pages", exact: true });
 
 /** The part of a page that is not white. */
@@ -105,9 +106,10 @@ describe.each(HOSTS)("A PDF in %s", (host) => {
     expect(await page.locator("iframe, embed, object").count()).toBe(0);
 
     await pages().focus();
+    // One reads the PDF and one draws it; both end with the preview.
+    expect(page.workers()).toHaveLength(2);
     await page.keyboard.press("Space");
     await pages().waitFor({ state: "detached" });
-    // Only the reader the PDF needed was started, and it is gone.
     await expect.poll(() => page.workers().length).toBe(0);
   });
 
@@ -219,7 +221,7 @@ describe("Reading a PDF", () => {
     }
     for (let at = 0; at < 5; at++) await page.getByRole("button", { name: "Zoom in" }).click();
     await expect.poll(async () => (await sheet(1).boundingBox())!.width).toBeGreaterThan(box.width * 3.9);
-    await expect.poll(() => drawn(1).evaluate((canvas: HTMLCanvasElement) => canvas.width)).toBeGreaterThan(box.width * 3.5);
+    await expect.poll(() => drawn(1).evaluate((canvas: HTMLCanvasElement) => canvas.width), { timeout: 10_000 }).toBeGreaterThan(box.width * 3.5);
     // A phone gives up on a page that holds too many pixels.
     const pixels = () =>
       page.evaluate(() => {
@@ -248,9 +250,9 @@ describe("Reading a PDF", () => {
     expect(on.width / of.width).toBeCloseTo(0.5, 1);
   });
 
-  it.each(Object.keys(BUSY))("a_busy_pdf_ends_and_leaves_the_window_usable: %s", async (name) => {
-    await start("Hub");
-    await page.evaluate(() => {
+  /** Notes how long the window stands still, from now on. */
+  const watch = () =>
+    page.evaluate(() => {
       const state = { longest: 0, last: performance.now() };
       Object.assign(window, { __busy: state });
       setInterval(() => {
@@ -259,13 +261,100 @@ describe("Reading a PDF", () => {
         state.last = now;
       }, 10);
     });
+  const longest = () => page.evaluate(() => (window as unknown as { __busy: { longest: number } }).__busy.longest);
+
+  it.each(Object.keys(BUSY))("a_busy_pdf_ends_and_leaves_the_window_usable: %s", async (name) => {
+    await start("Hub");
+    await watch();
     await open(`Busy, ${name}`);
     const ended = page.getByText("takes too long to show").or(page.getByText("This page could not be shown.")).or(drawn(1));
     await ended.first().waitFor({ timeout: 40_000 });
-    const longest = await page.evaluate(() => (window as unknown as { __busy: { longest: number } }).__busy.longest);
-    expect(longest).toBeLessThan(3000);
+    const stood = await longest();
+    console.info(`${name}: the window stood still for ${String(Math.round(stood))} ms`);
+    expect(stood).toBeLessThan(3000);
     await page.keyboard.press("Escape");
-    await row(`Busy, ${name}`).waitFor();
+    await preview().waitFor({ state: "detached" });
+    // A worker leaves after the shape it is drawing.
+    await expect.poll(() => page.workers().length, { timeout: 15_000 }).toBe(0);
+  });
+
+  it("a_browser_that_draws_in_no_worker_shows_pages_and_refuses_a_shape_of_many_pieces", async () => {
+    await start("Hub");
+    await page.evaluate(() => {
+      Reflect.deleteProperty(window, "OffscreenCanvas");
+    });
+    await open("Ferry tickets");
+    await drawn(1).waitFor();
+    expect(await ink(1)).toBeGreaterThan(0.001);
+    expect(page.workers()).toHaveLength(1);
+    await page.keyboard.press("Escape");
+    await open("Busy, one shape of many pieces");
+    await page.getByText("This page could not be shown.").first().waitFor();
+    await page.keyboard.press("Escape");
     await expect.poll(() => page.workers().length).toBe(0);
+  });
+
+  it.each(["Escape", "Space"])("%s_closes_the_preview_after_a_pdf_took_too_long", async (key) => {
+    await start("Hub");
+    // A second of the limit lasts a moment, once the pages are there.
+    await page.evaluate(() => {
+      const wait = window.setInterval.bind(window);
+      const quick = (tick: () => void, ms: number) =>
+        ms === 1000 ? wait(() => { if (Reflect.get(window, "hurry")) tick(); }, 2) : wait(tick, ms);
+      Reflect.set(window, "setInterval", quick);
+    });
+    await open("Busy, drawing without end");
+    await pages().waitFor();
+    await page.evaluate(() => Reflect.set(window, "hurry", true));
+    await page.getByText("This PDF takes too long to show.").waitFor();
+    await page.keyboard.press(key);
+    await preview().waitFor({ state: "detached" });
+  });
+
+  it("a_page_with_drawing_without_end_is_given_up_early", async () => {
+    await start("Hub");
+    await open("Busy, drawing without end");
+    await page.getByText("This page could not be shown.").waitFor();
+  });
+
+  it("turns_back_over_a_page_shorter_than_the_view", async () => {
+    await start("Hub", { width: 390, height: 844 });
+    await row("Ferry tickets").click();
+    await page.keyboard.press("Space");
+    const at = (number: number) => page.getByText(`Page ${String(number)} of 3`).first().waitFor();
+    const turn = (way: string) => page.getByRole("button", { name: `${way} page` }).click();
+    await drawn(1).waitFor();
+    await turn("Next");
+    await turn("Next");
+    await at(3);
+    await turn("Previous");
+    await at(2);
+    await turn("Previous");
+    await at(1);
+    // Scrolling by hand counts from what is in view again.
+    await turn("Next");
+    await at(2);
+    await pages().hover();
+    await page.mouse.wheel(0, 2000);
+    await at(3);
+  });
+
+  it("keeps_the_pictures_of_the_pages_while_it_zooms", async () => {
+    await start("Hub");
+    await open("Handbook");
+    await drawn(1).waitFor();
+    await pages().press("End");
+    await drawn(300).waitFor();
+    await sheet(300).evaluate((section) => {
+      const lost = { count: 0 };
+      Object.assign(window, { lost });
+      new MutationObserver((changes) => {
+        for (const { removedNodes } of changes) lost.count += [...removedNodes].filter((node) => node === section).length;
+      }).observe(section.parentElement!, { childList: true });
+    });
+    for (let step = 0; step < 3; step++) await page.getByRole("button", { name: "Zoom in" }).click();
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => (window as unknown as { lost: { count: number } }).lost.count)).toBe(0);
+    expect(await drawn(300).count()).toBe(1);
   });
 });

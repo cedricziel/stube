@@ -4,6 +4,7 @@
  */
 import {
   AnnotationMode,
+  GlobalWorkerOptions,
   OPS,
   type PDFPageProxy,
   PDFWorker,
@@ -31,11 +32,16 @@ const MOST_PIXELS = 100_000_000;
 /** Pictures are made smaller than this in the worker, before they reach the page. */
 const PICTURE_BYTES = 64 * 1024 * 1024;
 /** Text beyond this many pieces on one page would hold up the window. */
-const MOST_TEXT = 20_000;
+const MOST_TEXT = 10_000;
 const MOST_LINKS = 500;
 const MOST_SIDE = 8192;
-/** Numbers in the lines and shapes drawn in one go; 600,000 take one to two seconds. */
-const MOST_DRAWING = 600_000;
+/**
+ * Numbers in the lines and shapes drawn in one go. A worker told to end finishes that first: 600,000
+ * take it some seconds. The window, which draws where no worker can, stands still meanwhile.
+ */
+const MOST_DRAWING = { worker: 600_000, window: 100_000 };
+/** Steps of one page. A step takes about 350 bytes, and a tab of a phone has little more than 1 GB. */
+const MOST_STEPS = 1_000_000;
 /** PDF.js lets the window work only after this many steps. */
 const STEPS = 10;
 
@@ -93,6 +99,13 @@ export async function openPdf(bytes: ArrayBuffer, signal: AbortSignal): Promise<
     };
   });
   failed.catch(() => undefined);
+  // One shape of many pieces can take seconds, and no step within it can be interrupted. Drawn in
+  // a worker it holds up nothing, and ends with it. PDF.js takes the port when it opens the file.
+  const drawing =
+    typeof OffscreenCanvas === "undefined"
+      ? undefined
+      : new Worker(new URL("./pdf.drawing.ts", import.meta.url), { type: "module" });
+  GlobalWorkerOptions.rendererPorts = drawing ? [drawing] : [];
   const task = getDocument({
     data: new Uint8Array(bytes),
     worker: new PDFWorker({ port: worker as never }),
@@ -104,13 +117,13 @@ export async function openPdf(bytes: ArrayBuffer, signal: AbortSignal): Promise<
     enableXfa: false,
     maxImageSize: MOST_PIXELS,
     canvasMaxAreaInBytes: PICTURE_BYTES,
-    disableWorkerRendering: true,
     verbosity: 0,
   });
   const close = (): void => {
     // Asked first, so it frees its fonts; a busy worker does not answer.
     const end = (): void => {
       worker.terminate();
+      drawing?.terminate();
     };
     const timer = setTimeout(end, 500);
     void task.destroy().then(() => {
@@ -136,13 +149,17 @@ export async function openPdf(bytes: ArrayBuffer, signal: AbortSignal): Promise<
   }
 }
 
-/** Refuses a page whose lines and shapes would hold up the window. */
-function bounded(): (step: number, list: { fnArray: number[]; argsArray: unknown[] }) => boolean {
+/** Refuses a page whose lines and shapes would keep a worker, or the window, busy for too long. */
+function bounded(
+  inWorker: () => boolean,
+): (step: number, list: { fnArray: number[]; argsArray: unknown[] }) => boolean {
   const costs: number[] = Array<number>(STEPS).fill(0);
   return (step, { fnArray, argsArray }) => {
+    if (step >= MOST_STEPS) throw new Error("Too many steps");
     const path = fnArray[step] === OPS.constructPath ? (argsArray[step] as [number, [ArrayLike<number> | null]])[1][0] : null;
     costs[step % STEPS] = path?.length ?? 0;
-    if (costs.reduce((sum, cost) => sum + cost, 0) > MOST_DRAWING) throw new Error("Too much to draw");
+    if (costs.reduce((sum, cost) => sum + cost, 0) > MOST_DRAWING[inWorker() ? "worker" : "window"])
+      throw new Error("Too much to draw");
     return true;
   };
 }
@@ -165,7 +182,12 @@ export async function drawPage(
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.floor(viewport.width));
   canvas.height = Math.max(1, Math.floor(viewport.height));
-  const task = page.render({ canvas, viewport, annotationMode: AnnotationMode.ENABLE, operationsFilter: bounded() });
+  const task = page.render({
+    canvas,
+    viewport,
+    annotationMode: AnnotationMode.ENABLE,
+    operationsFilter: bounded(() => task.isWorkerRendering),
+  });
   const cancel = (): void => {
     task.cancel();
   };
@@ -198,6 +220,8 @@ export async function layText(
     textContentSource: new ReadableStream({
       async pull(controller) {
         const { value, done } = await reader.read();
+        // PDF.js lays out all that is ready in one go; the window has its turn in between.
+        await new Promise((turn) => setTimeout(turn));
         if (value) {
           pieces += value.items.length;
           controller.enqueue(value);
@@ -218,7 +242,11 @@ export async function layText(
   };
   signal.addEventListener("abort", cancel, { once: true });
   try {
-    await within(layer.render());
+    await within(layer.render()).catch((error: unknown) => {
+      // The picture is there; words that come too slowly are no reason to take it away.
+      if (!(error instanceof PdfError)) throw error;
+      cancel();
+    });
     return container.textContent.trim() !== "";
   } finally {
     signal.removeEventListener("abort", cancel);

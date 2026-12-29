@@ -18,8 +18,8 @@ describe("Files web bundle", () => {
 
   it("the_pdf_reader_carries_nothing_that_runs_a_pdfs_code", () => {
     const files = readdirSync(dist, { recursive: true, encoding: "utf8" });
-    const reader = files.filter((path) => /(?:pdf\.worker|PdfView)-[\w-]+\.js$/.test(path));
-    expect(reader).toHaveLength(2);
+    const reader = files.filter((path) => /(?:pdf\.worker|pdf\.drawing|PdfView)-[\w-]+\.js$/.test(path));
+    expect(reader).toHaveLength(3);
     for (const path of reader) {
       const code = readFileSync(resolve(dist, path), "utf8");
       expect(/\beval\(|new Function\(|quickjs-eval/i.test(code), path).toBe(false);

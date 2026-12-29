@@ -4,7 +4,7 @@ import { defineConfig, type Plugin } from "vite";
 import { stube } from "@stube/vite-plugin";
 
 /**
- * The server caps a bundle at 8 MiB. Inlined programs, fonts and character maps ship uncompressed and
+ * The server caps a bundle at 16 MiB. Inlined programs, fonts and character maps ship uncompressed and
  * the OCR language data loosely compressed, so all are compressed here, without loss.
  */
 function compressInlined(): Plugin {

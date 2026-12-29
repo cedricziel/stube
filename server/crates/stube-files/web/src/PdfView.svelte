@@ -49,7 +49,6 @@
   let view: HTMLElement | undefined = $state();
   let wide = $state(0);
   let tall = $state(0);
-  let scrolled = $state(0);
   let zoom = $state(1);
   let ratios = $state.raw<readonly number[]>([]);
   let said = $state("");
@@ -75,7 +74,17 @@
     }
     return low;
   }
-  const current = $derived(pageAt(scrolled + tall / 2));
+  /** The place read, as a page and a part of it, which a new size or a learned page height keeps. */
+  let place = $state.raw<{ readonly page: number; readonly part: number }>();
+  const scrolled = $derived.by(() => {
+    if (!place) return 0;
+    const top = tops[place.page] ?? 0;
+    return top + place.part * ((tops[place.page + 1] ?? top) - top);
+  });
+  /** The page turned to, until the person scrolls: a short one never gets to the middle of the view. */
+  let turned = $state<number>();
+  let landed = 0;
+  const current = $derived(turned ?? pageAt(scrolled + tall / 2));
   const near = $derived.by(() => {
     const first = pageAt(scrolled - tall / 2);
     const last = pageAt(scrolled + tall * 1.5);
@@ -83,19 +92,18 @@
   });
   const room = $derived(Math.min(MOST_PAGE, MOST_DRAWN / near.length));
 
-  /** The place read, as a page and a part of it, which a new size or a learned page height keeps. */
-  let place = { page: 0, part: 0 };
   function onscroll(): void {
     if (!view) return;
-    scrolled = view.scrollTop;
-    const page = pageAt(scrolled);
+    const at = view.scrollTop;
+    if (Math.abs(at - landed) > 1) turned = undefined;
+    const page = pageAt(at);
     const top = tops[page] ?? 0;
-    place = { page, part: (scrolled - top) / ((tops[page + 1] ?? top + 1) - top) };
+    place = { page, part: (at - top) / ((tops[page + 1] ?? top + 1) - top) };
   }
   $effect(() => {
-    const top = tops[place.page] ?? 0;
-    const to = top + place.part * ((tops[place.page + 1] ?? top) - top);
-    if (view && Math.abs(view.scrollTop - to) > 1 && scrolled > 0) view.scrollTop = to;
+    if (!view || !place || Math.abs(view.scrollTop - scrolled) <= 1) return;
+    view.scrollTop = scrolled;
+    landed = view.scrollTop;
   });
 
   function learn(page: number, ratio: number): void {
@@ -104,7 +112,10 @@
 
   function turn(by: number): void {
     const page = Math.min(ratios.length - 1, Math.max(0, current + by));
-    view?.scrollTo({ top: (tops[page] ?? 0) - GAP });
+    if (!view) return;
+    view.scrollTop = (tops[page] ?? 0) - GAP;
+    landed = view.scrollTop;
+    turned = page;
     said = `Page ${String(page + 1)} of ${String(ratios.length)}`;
   }
 
@@ -127,7 +138,7 @@
     if (to !== undefined) resize(to);
   }
 
-  /** Keys scroll the pages at once, unless the person is somewhere else by now. */
+  /** Keys scroll the pages at once, or close the preview once the pages are gone, unless the person is somewhere else by now. */
   function takeFocus(el: HTMLElement): void {
     const root = el.getRootNode() as Document | ShadowRoot;
     if (!root.activeElement || root.activeElement.contains(el)) el.focus({ preventScroll: true });
@@ -135,7 +146,7 @@
 </script>
 
 {#if trouble}
-  <div class="center"><p role="alert">{SAID[trouble]} Download it to open it.</p></div>
+  <div class="center"><p role="alert" tabindex="-1" {@attach takeFocus}>{SAID[trouble]} Download it to open it.</p></div>
 {:else if !paper}
   <div class="center"><Spinner label="Loading" /></div>
 {:else}
