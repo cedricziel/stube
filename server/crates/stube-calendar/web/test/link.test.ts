@@ -61,7 +61,7 @@ test("a link to a day of another time zone opens the day here", async () => {
   await waitFor(() => {
     expect(focused()).toBe("Call");
   });
-  expect(view.getByRole("heading", { level: 2 }).textContent).toBe("June 2027");
+  expect(view.getByRole("heading", { level: 2 }).textContent).toBe("Jun 2027");
 });
 
 test("a_foreign_and_a_deleted_event_say_the_same", async () => {

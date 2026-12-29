@@ -105,11 +105,27 @@ events beside each other and SHALL show all-day events in a row above the hours.
 - **WHEN** the server answers `incomplete`, or the range has more days than the screen loads
 - **THEN** every view says that events are missing and that hiding a calendar can help, and none says "No events"
 
+### Requirement: Begin at the present time
+
+Day, Work week and Week SHALL open an hour before the present time when today is one of their
+days, and in the morning otherwise. A person who has the page open SHALL be left where they
+are, until they choose **Today**.
+
+#### Scenario: Afternoon
+
+- **WHEN** a member opens Day at 14:20
+- **THEN** the hours start at 13:20, and the next day starts in the morning
+
+#### Scenario: Back after hours
+
+- **WHEN** a member comes back at 20:00 to a page that is open since the morning
+- **THEN** the hours do not move by themselves, and **Today** brings the present time into view, also when today is chosen already
+
 ### Requirement: Add an event at an empty hour
 
 Choosing an empty hour in Day, Work week or Week by pointer or touch SHALL open the form for
-a new event on that day at that hour, one hour long. With the keyboard, **New event** SHALL
-start on the chosen day.
+a new event on that day at that hour, one hour long. **New event** SHALL start on the chosen
+day: today at the next full hour, at the latest at 23:00, and on another day at 09:00.
 
 #### Scenario: Tap an hour
 
@@ -125,6 +141,11 @@ start on the chosen day.
 
 - **WHEN** a member moves to a day with the arrow keys and chooses New event
 - **THEN** the form starts on that day, and no empty hour is a tab stop
+
+#### Scenario: Late in the evening
+
+- **WHEN** a member chooses New event for today at 14:20, and again at 23:40
+- **THEN** the form starts at 15:00, and at 23:00 of the same day
 
 ### Requirement: Views for everyone
 
@@ -146,3 +167,19 @@ without sideways scrolling of the page.
 - **WHEN** Calendar opens at 360 pixels for the first time
 - **THEN** it shows Day, a button opens the calendars as a panel, Escape or Close returns to that button, and what was hidden there counts at once
 - **AND** all this is the same in Hub
+
+#### Scenario: Room for the hours
+
+- **WHEN** a member opens Day at 320 or 390 pixels with more than one calendar
+- **THEN** a short date, **Calendars** and the menu share a line, with one line for moving and one for the views below it
+- **AND** the time zone is named only when the device has changed it since the page opened
+
+#### Scenario: Save on a phone
+
+- **WHEN** a member opens the form at 390 or 320 pixels, or the keyboard of the phone opens over it
+- **THEN** Save and Cancel are in view above the keyboard, the field with the focus is not behind them, and Tab reaches them last
+
+#### Scenario: Which calendar
+
+- **WHEN** a member with several calendars makes a new event
+- **THEN** the calendar is chosen right below the times, and the page says there who sees the event

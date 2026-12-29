@@ -435,8 +435,9 @@ Day, Work week and Week are one component with one or more columns.
   local time and offset. In spring the missing hour stays empty. In autumn two events in
   the repeated hour lie beside each other, and both say their offset. An event whose end
   is by the clock not after its start gets the smallest height.
-- A block has at least the height of one line of text. The grid opens at 7:00, or at the
-  first event of the days when that is earlier. A line marks the present time.
+- A block has at least the height of one line of text. The grid opens an hour before
+  now when today is in view, else at 7:00 or at the first event when that is earlier. A line
+  marks the present time.
 
 **An empty hour.** A click or a tap on an empty place in the grid opens the form with that
 day and the full hour that was hit, one hour long, in Private. 23:00 ends at midnight. In the
@@ -641,6 +642,21 @@ that the sharing tools serve Files only, in the pull request that changes them.
 - Decision 11: **Save as a file** for Private and Household moved from **More actions** into
   their own menus. A guest, who has no list, still finds it in **More actions**.
 - Tasks: groups 6 and 13 are built together.
+
+Found on a phone with the finished screens:
+
+- Decision 12: the hours open an hour before now when today is in view. Before they always
+  opened in the morning, so an evening on a phone began with a day that was over. For the same
+  reason a new event for today starts at the next full hour and not at 09:00.
+- Decision 11: in a narrow window Save and Cancel stay at the lower edge of the form, above
+  the keyboard. They were below the fold on every phone. On a very low page they scroll with
+  the form, because they would take the room of the fields.
+- Decision 11: the calendar of an event, who sees it and **Move to …** are right below the
+  times in every window. At the end of the form a person saw them only after Save.
+- Decision 11: a narrow window has three lines above the hours instead of four. The title is
+  short, such as "Tue 29 Dec", and names the year only when it is another one. **Calendars**
+  is beside it. The page always uses the time zone of the device, so it names it there only
+  after the device has changed it while the page was open.
 
 ## Measured
 

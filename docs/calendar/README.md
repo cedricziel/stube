@@ -92,7 +92,7 @@ The reader needs UTF-8 with CRLF line ends and `VERSION:2.0`. It refuses:
 The server image includes the web page. If you build the server yourself, run
 `make web` first. When Calendar is on, choose **Calendar**.
 
-![Calendar showing the week from March 14 to 20, 2027, with a column for each day, the hours from 7 AM at the left, a line at 10 AM on Wednesday, March 17, which is marked as today, the events of that day at their hours with two of them beside each other, three events above the hours of other days, and the list of calendars at the left](week.png)
+![Calendar showing the week from March 14 to 20, 2027, with a column for each day, the hours from 9 AM at the left, a line at 10 AM on Wednesday, March 17, which is marked as today, the events of that day at their hours with two of them beside each other, three events above the hours of other days, and the list of calendars at the left](week.png)
 
 Choose how much to see:
 
@@ -109,7 +109,8 @@ length of the view, and **Today** to come back.
 
 Events that overlap are beside each other, and events of a whole day or longer are above
 the hours. **+3** means that three more events are at that time: choose it to list the whole
-day. The red line is the present time. Choose the date above a column to see that day alone.
+day. The red line is the present time. Today opens an hour before it, and other days in the
+morning. **Today** also brings you back to the present time. Choose the date above a column to see that day alone.
 In a narrow window a week shows where events are, without their titles.
 
 ### The month
@@ -280,8 +281,8 @@ Choose **Import** to add all events of another calendar from one file.
 
 ### Add an event
 
-Choose a day and then **New event**. Enter a title and when it starts and ends. Moving
-the start keeps the length. For whole days, select **All day** and choose the first and
+Choose a day and then **New event**. For today it starts at the next full hour. Enter a title
+and when it starts and ends. Moving the start keeps the length. For whole days, select **All day** and choose the first and
 the last day. Times are in the time zone of your device: **Change time zone** picks
 another one, for example for a flight.
 
@@ -293,7 +294,7 @@ can have several days. It goes on forever unless **Stops** names a date or a num
 times. **Place** and **Notes** are optional.
 
 A new event starts in **Private**. Choose **Household** to share it, or a calendar that you
-added. The line above **Save** says who sees it:
+added. The line below the choice says who sees it:
 
 - **Private, or a calendar that you do not share:** only you see the event in Stube. Owners
   and admins of the household do not. Whoever runs the server can reach the stored data.
@@ -314,7 +315,7 @@ Choose its day and then the event. If it repeats, choose **Only this day** or **
 days**. Change what you want and select **Save**. Everything else stays as the phone or
 another app stored it, including reminders.
 
-![The form of Football practice, a weekly event on Mondays and Wednesdays, with its start, end, repeat, place and notes, a line about its reminder, a line that says it is in Household and who can see it, and Move to …, Save, Cancel and Delete event](event.png)
+![The form of Football practice, a weekly event on Mondays and Wednesdays, with its start and end, a line that says it is in Household and who can see it, Move to …, its repeat, place and notes, a line about its reminder, and Save, Cancel and Delete event](event.png)
 
 - **Days changed one by one:** a new start or repeat for all days replaces them. The page
   says how many there are and asks first. A new title, place, note or end keeps them.

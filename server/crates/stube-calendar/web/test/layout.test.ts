@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { bars, blocks } from "../src/layout.ts";
-import { byDay, timeWords, type Occurrence } from "../src/month.ts";
+import { byDay, shortRange, timeWords, type Occurrence } from "../src/month.ts";
 
 /** An event as the server answers it for Berlin. */
 const event = (
@@ -206,4 +206,15 @@ test("leaves the missing hour of spring empty", () => {
   // From midnight to midnight is a whole day by the clock, also when it had 23 hours.
   const whole = event("Whole", `${day}T00:00:00+01:00`, "2027-03-29T00:00:00+02:00");
   expect(bars(new Map([[day, [whole]]]), [day], 3).lines).toBe(1);
+});
+
+test("a short title names the year only when it is another one", () => {
+  const today = "2026-12-29";
+  const range = (from: string, to: string) =>
+    shortRange("en-GB", today)(from, to).replaceAll(/\s/g, " ");
+  expect(range(today, today)).toBe("Tue 29 Dec");
+  expect(range("2026-12-28", "2027-01-03")).toBe("28 Dec – 3 Jan");
+  expect(range("2026-12-14", "2026-12-20")).toMatch(/^14 ?– ?20 Dec$/);
+  expect(range("2027-01-04", "2027-01-10")).toMatch(/^4 ?– ?10 Jan 2027$/);
+  expect(range("2027-01-04", "2027-01-04")).toMatch(/^Mon,? 4 Jan 2027$/);
 });
