@@ -1,3 +1,4 @@
+import type { Schemas } from "./client.ts";
 import { addDays, clockMinutes, dateFormat, today } from "./month.ts";
 
 /** How the form ends. */
@@ -11,30 +12,20 @@ export type Result =
   | "denied";
 
 /** An event as `POST` takes it and every answer shows it. */
-export interface Fields {
-  calendar: string;
-  title: string;
-  start: Moment;
-  end: Moment;
-  repeat: Repeat | null;
-  location: string | null;
-  notes: string | null;
-}
-export interface Moment {
-  date?: string;
-  date_time?: string;
-  time_zone?: string;
-}
-export const weekdays = ["mo", "tu", "we", "th", "fr", "sa", "su"] as const;
-export type Weekday = (typeof weekdays)[number];
-export type Frequency = "daily" | "weekly" | "monthly" | "yearly" | "custom";
-export interface Repeat {
-  frequency: Frequency;
-  interval: number;
-  weekdays?: Weekday[];
-  until?: string;
-  count?: number;
-}
+export type Fields = Schemas["CalendarEventFields"];
+export type Moment = Schemas["CalendarMoment"];
+export type Repeat = Schemas["CalendarRepeat"];
+export type Frequency = Schemas["CalendarFrequency"];
+export type Weekday = Schemas["CalendarWeekday"];
+export const weekdays = [
+  "mo",
+  "tu",
+  "we",
+  "th",
+  "fr",
+  "sa",
+  "su",
+] as const satisfies Weekday[];
 
 /** What the form holds: text as it is typed, and an all-day end as its last day. */
 export interface Draft {
@@ -98,7 +89,7 @@ export function emptyDraft(day: string, zone: string, start = "09:00"): Draft {
 /** An event that is there already, as the form shows it. */
 export function draftOf(event: Fields, zone: string): Draft {
   const { start, end, repeat } = event;
-  const allDay = start.date !== undefined;
+  const allDay = !!start.date;
   // Seconds only when there are any.
   const clock = (moment: Moment, other: string) =>
     moment.date_time?.slice(11).replace(/:00$/, "") ?? other;
@@ -116,8 +107,8 @@ export function draftOf(event: Fields, zone: string): Draft {
       ? ([day, addDays(end.date, -1)].sort()[1] ?? day)
       : (end.date_time ?? "").slice(0, 10),
     endTime: clock(end, "10:00"),
-    zone: allDay ? zone : start.time_zone,
-    endZone: allDay ? zone : end.time_zone,
+    zone: allDay ? zone : (start.time_zone ?? undefined),
+    endZone: allDay ? zone : (end.time_zone ?? undefined),
     repeat: repeat?.frequency ?? "never",
     interval: String(repeat?.interval ?? 1),
     weekdays: repeat?.weekdays ?? [],

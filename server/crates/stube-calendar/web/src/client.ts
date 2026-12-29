@@ -15,8 +15,21 @@ export function limited(ctx: ModuleContext, path: string, init?: RequestInit, wa
   return ctx.api.fetch(path, { ...init, signal: AbortSignal.any(signals) });
 }
 
-export const clientOf = (ctx: ModuleContext): ApiClient<paths> =>
-  createApiClient<paths>({ fetch: (path, init) => limited(ctx, path, init) });
+/**
+ * The typed operations of the server. `answered` hears of each answer before it is read, so
+ * that a change counts as made also when nobody can read what it answers.
+ */
+export const clientOf = (
+  ctx: ModuleContext,
+  answered?: (response: Response) => void,
+): ApiClient<paths> =>
+  createApiClient<paths>({
+    fetch: async (path, init) => {
+      const response = await limited(ctx, path, init);
+      answered?.(response);
+      return response;
+    },
+  });
 
 /** The header that names one change. */
 export interface Key { "Idempotency-Key": string }
