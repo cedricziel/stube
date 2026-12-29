@@ -501,8 +501,8 @@ it.each(["member", "guest"])(
       await page.getByRole("combobox", { name: "Access" }).tap();
       await page.getByRole("option", { name: "Can edit" }).tap();
       await button("Share").tap();
-      await button("Remove access").tap();
-      await button("Remove access").waitFor({ state: "detached" });
+      await button("Remove access for Grace").tap();
+      await button("Remove access for Grace").waitFor({ state: "detached" });
     } else {
       const requests = async () => {
         await toolbar(page, "File requests");

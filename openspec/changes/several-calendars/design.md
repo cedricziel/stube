@@ -633,9 +633,11 @@ Group 8 amends the sharing spec of the unarchived change `authorization` where i
 that the sharing tools serve Files only, in the pull request that changes them.
 
 - Decision 11: **Change colour for you** is in the menu of Private, Household and every
-  calendar of someone else. The owner of an added one changes its colour for everyone. There
-  is no way back to "the calendar's own colour" on the page, only in the API: a person picks
-  that colour instead.
+  calendar of someone else. The owner of an added one changes its colour for everyone. The
+  first choice there is **Calendar's own**, with the name of that colour. It removes the
+  person's choice, so they follow the owner's changes again. The list has `calendar_colour`,
+  the calendar's own colour, only while the person has a choice of their own. An owner who
+  chose one on a phone or through an assistant gets **Change colour for you** too.
 - Decision 11: **Save as a file** for Private and Household moved from **More actions** into
   their own menus. A guest, who has no list, still finds it in **More actions**.
 - Tasks: groups 6 and 13 are built together.

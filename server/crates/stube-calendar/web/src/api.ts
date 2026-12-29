@@ -31,7 +31,10 @@ export interface Calendar {
   /** `added`: a person added it. `seen_by` says who sees it. */
   kind: "shared" | "private" | "added";
   name: string;
+  /** The one that this person chose for themselves, else the calendar's. */
   colour: Swatch;
+  /** The calendar's own, only when this person chose one for themselves. */
+  calendar_colour?: Swatch;
   /** Whether this person hides it, on every device. A server from before that does not say. */
   hidden?: boolean;
   /** How many events are in it. */

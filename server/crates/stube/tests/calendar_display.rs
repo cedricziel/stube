@@ -134,6 +134,10 @@ async fn hides_and_recolours(kind: &str, colour: &str) {
     ] {
         let rest = display(&f, &anna, calendar, &choice);
         assert_eq!((rest.status, look(&rest.body)), (200, after), "{choice}");
+        // Said only for a choice of their own.
+        let chosen = after.1 != colour;
+        let own = rest.body.get("calendar_colour");
+        assert_eq!(own, chosen.then(|| json!(colour)).as_ref(), "{choice}");
         let mut input = choice.clone();
         input["calendar"] = calendar.into();
         let tool = anna.tool(&f, "set_display", &input);
@@ -196,6 +200,36 @@ async fn a_wrong_choice_changes_nothing() {
     let path = format!("/calendars/{}", last(&club));
     let changed = anna.rest(&f, "PATCH", &path, "", &json!({"colour": "grey"}));
     assert_eq!(look(&changed.body), (true, "grey"), "{}", changed.text);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_a_choice_the_colour_follows_the_owner() {
+    let f = enabled().await;
+    let (anna, ben) = (member(&f).await, member(&f).await);
+    let club = add(&f, &anna, "Club");
+    share(&f, &anna, &club, Some(&ben));
+    let paint = |colour: &str| {
+        let path = format!("/calendars/{}", last(&club));
+        let changed = anna.rest(&f, "PATCH", &path, "", &json!({"colour": colour}));
+        assert_eq!(changed.status, 200, "{}", changed.text);
+        // The owner does not learn that Ben chose one.
+        assert!(changed.body.get("calendar_colour").is_none());
+    };
+    let seen = || {
+        let club = listed(&f, &ben, &club);
+        let text = |name: &str| club[name].as_str().map(str::to_owned);
+        (text("colour").unwrap(), text("calendar_colour"))
+    };
+    // The same colour as the calendar's is a choice too: it stays when the owner's changes.
+    display(&f, &ben, &club, &json!({"colour": "red"}));
+    assert_eq!(seen(), ("red".to_owned(), Some("red".to_owned())));
+    paint("grey");
+    assert_eq!(seen(), ("red".to_owned(), Some("grey".to_owned())));
+    display(&f, &ben, &club, &json!({"colour": null}));
+    assert_eq!(seen(), ("grey".to_owned(), None));
+    paint("purple");
+    assert_eq!(seen(), ("purple".to_owned(), None));
     f.stop().await;
 }
 

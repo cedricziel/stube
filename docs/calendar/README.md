@@ -139,7 +139,8 @@ app too. When you save, move or import an event into a hidden calendar, that cal
 again. A search result or a link shows its event until you leave Calendar. A guest sees only **Private**, if they were a member before.
 
 To see a calendar in another colour, use the button with three dots beside its name and choose
-**Change colour for you**. Nobody else sees a change. The owner of an added calendar chooses its
+**Change colour for you**. Nobody else sees a change. Choose **Calendar’s own** to undo it: from
+then on you see the colour that its owner gives it. The owner of an added calendar chooses its
 colour for everyone with **Rename or change colour**.
 
 With a keyboard, move between days with the arrow keys and to the start or end of the week
@@ -236,7 +237,7 @@ The calendar is in their list at the next refresh, with your name beside it. Stu
 send them a message.
 
 - **Change or stop it:** open **Share calendar** again. Choose another access beside a name,
-  or the cross to remove it. Someone who has the calendar by name and through the household
+  or the cross, **Remove access for** that person. Someone who has the calendar by name and through the household
   keeps the stronger of the two.
 - **When you stop sharing:** they no longer see the calendar in Stube, and copies on their
   phones go away at the next refresh. What they exported or wrote down before stays with
