@@ -102,18 +102,22 @@ export async function save(api: ApiAccess, request: Request): Promise<Report> {
   }
 }
 
-/** Saves a draft as a new file in `parent`, or in the folder Notes in the person's Home. */
+/**
+ * Saves a draft as a new file in `parent`, or in the folder Notes in the person's Home. `within`
+ * is the path of a folder in there, made with the file where it is missing.
+ */
 export async function saveCopy(
   api: ApiAccess,
-  { parent, name, text }: Omit<Request, "base">,
+  { parent, name, text, within }: Omit<Request, "base"> & { readonly within?: string | undefined },
 ): Promise<Report> {
-  const attempt = `${parent ?? ""} ${name} ${text}`;
+  const attempt = `${parent ?? ""} ${within ?? ""} ${name} ${text}`;
   const keys = unanswered.get(attempt) ?? { key: newKey(), copyKey: newKey() };
   unanswered.set(attempt, keys);
   // As in `save`.
   const signal = new AbortController().signal;
   try {
-    const folder = parent ?? (await notesFolder(api, signal));
+    let folder = parent ?? (await notesFolder(api, signal));
+    for (const part of within?.split("/") ?? []) folder = await ensureFolder(api, folder, part, signal);
     const blob = await uploadText(api, text, signal);
     const written = await beside(api, { parent: folder, name, text }, blob, keys.copyKey, signal);
     unanswered.delete(attempt);

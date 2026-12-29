@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pathId } from "../src/api.ts";
 import { mount } from "../src/index.ts";
 import { parseNote } from "../src/note-tree.ts";
-import { SPACES, fileId, filesContext, folderId, node, nodePath } from "./fixtures.ts";
+import { SPACES, fileId, filesContext, folderId, node, nodePath, pathPath, problem } from "./fixtures.ts";
 
 const NOTE = fileId(80);
 const PLAN = fileId(81);
+const TICKETS = fileId(82);
 const BOOK = folderId(80);
 const TRIPS = folderId(81);
 const cleanup: (() => unknown)[] = [];
@@ -40,7 +41,7 @@ const entry = (id: string, name: string, parent: string, kind = "file") => ({
 });
 
 /** The page of the note Trips/Start.md, which links to a plan and to a note that is not there. */
-async function open(books: readonly string[]) {
+async function open(books: readonly string[] | "guest", seen: readonly string[] = [BOOK, TRIPS]) {
   const el = document.createElement("div");
   document.body.append(el);
   const ctx = filesContext({
@@ -48,13 +49,19 @@ async function open(books: readonly string[]) {
     api: {
       ...SPACES,
       [nodePath(NOTE)]: node(NOTE, "Start.md", { parent: TRIPS }),
-      [nodePath(TRIPS)]: node(TRIPS, "Trips", { kind: "folder", parent: BOOK }),
-      [`GET /api/files/v1/files/${pathId(NOTE)}/content?disposition=inline`]: () =>
-        new Response("[[Plan]] and [[Hidden]]", { headers: { etag: '"1"' } }),
-      "POST /api/v1/authz/check": { allowed: false },
-      "GET /api/files/v1/notebooks": {
-        items: books.map((id) => ({ id, name: "Notes", own: true, shared: false, can_edit: true })),
+      // The folders above that the person may see, and the note.
+      [pathPath(NOTE)]: {
+        items: [...seen.map((id) => ({ id, name: "", kind: "folder" })), { id: NOTE, name: "Start.md", kind: "file" }],
       },
+      [`GET /api/files/v1/files/${pathId(NOTE)}/content?disposition=inline`]: () =>
+        new Response("[[Plan]], [[Tickets]] and [[Hidden]]", { headers: { etag: '"1"' } }),
+      "POST /api/v1/authz/check": { allowed: false },
+      "GET /api/files/v1/notebooks": () =>
+        books === "guest"
+          ? problem(403, "urn:stube:problem:forbidden", "Forbidden")
+          : Response.json({
+              items: books.map((id) => ({ id, name: "Notes", own: true, shared: false, can_edit: true })),
+            }),
       [`GET /api/files/v1/notebooks/${pathId(BOOK)}/notes`]: {
         items: [
           entry(TRIPS, "Trips", BOOK, "folder"),
@@ -64,7 +71,7 @@ async function open(books: readonly string[]) {
         next_cursor: null,
       },
       [`GET /api/files/v1/folders/${pathId(TRIPS)}/children?sort=name&order=asc&limit=200`]: {
-        items: [node(NOTE, "Start.md", { parent: TRIPS })],
+        items: [node(NOTE, "Start.md", { parent: TRIPS }), node(TICKETS, "Tickets.md", { parent: TRIPS })],
         next_cursor: null,
         state: "1",
       },
@@ -94,6 +101,32 @@ describe("A link in a note, in Files", () => {
     fireEvent.click(within(el).getByRole("link", { name: "Hidden" }));
     await waitFor(() => {
       expect(calls.toast.at(-1)?.message).toBe("There is no note called Hidden here.");
+    });
+    expect(calls.navigate).toEqual([]);
+  });
+
+  it.each([
+    ["a_member_with_only_the_folder", [folderId(99)]],
+    ["a_guest_with_a_share_link", "guest"],
+  ] as const)("%s_follows_links_inside_it", async (_, books) => {
+    // Nothing above Trips is theirs to see.
+    const { link, el, calls } = await open(books, [TRIPS]);
+    fireEvent.click(link);
+    await waitFor(() => {
+      expect(calls.toast.at(-1)?.message).toBe("There is no note called Plan here.");
+    });
+    fireEvent.click(within(el).getByRole("link", { name: "Tickets" }));
+    await waitFor(() => {
+      expect(calls.navigate.at(-1)?.path).toBe(`/file/${TICKETS}`);
+    });
+    expect(calls.toast).toHaveLength(1);
+  });
+
+  it("a_note_shared_alone_leads_nowhere", async () => {
+    const { link, calls } = await open("guest", []);
+    fireEvent.click(link);
+    await waitFor(() => {
+      expect(calls.toast.at(-1)?.message).toBe("There is no note called Plan here.");
     });
     expect(calls.navigate).toEqual([]);
   });

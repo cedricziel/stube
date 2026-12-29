@@ -126,9 +126,10 @@ function convert(source: string): NotePart[] {
       case "text":
         // A link in a link stays text, as above.
         if (linked) return [{ is: "text", text: node.value }];
-        return links(node.value, typed(node)).map((piece) =>
-          typeof piece === "string" ? { is: "text", text: piece } : { is: "note", link: piece },
-        );
+        return links(node.value, typed(node)).map((piece) => {
+          if (++count > MOST_PARTS) throw new TooMuch();
+          return typeof piece === "string" ? { is: "text", text: piece } : { is: "note", link: piece };
+        });
       case "inlineCode": return [{ is: "code", text: node.value }];
       case "code": return [{ is: "pre", text: node.value }];
       case "break": return [{ is: "br" }];

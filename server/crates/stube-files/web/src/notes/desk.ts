@@ -13,6 +13,8 @@ export interface Draft {
   /** The notebook it was started in. It is saved there or nowhere, unless the person says so. */
   readonly book: string;
   readonly parent: string;
+  /** The path of a folder in `parent` a new note goes into, made with it where it is missing. */
+  readonly within?: string | undefined;
   readonly name: string;
   readonly text: string;
 }

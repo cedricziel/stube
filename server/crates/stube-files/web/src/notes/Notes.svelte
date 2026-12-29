@@ -63,6 +63,8 @@
   );
   const current = $derived(loaded === book?.id ? tree : undefined);
   const note = $derived(at["note"]);
+  /** Where the note opens, new with each address. */
+  const spot = $derived({ heading: route.query.get("at") ?? undefined });
   /** The open note, kept while its notebook is read again or was taken away. */
   let entry = $state.raw<Entry>();
   /** Notes just written here, until the list has them. */
@@ -79,6 +81,8 @@
     readonly text?: string;
     readonly book: string;
     readonly folder: string;
+    readonly name?: string;
+    readonly within?: string;
   }>();
   let count = 0;
   const panes = new SvelteMap<string, string>();
@@ -279,10 +283,19 @@
       ctx.toast(`There is no note called ${title} here.`);
       return;
     }
+    // The list leaves such a note out, so the link would never lead to it.
+    if (name.split("/").some((part) => part.trim().startsWith("."))) {
+      ctx.toast(
+        "Names that begin with a dot stay hidden. Change the link to start this note.",
+      );
+      return;
+    }
     begun = {
       book: book.id,
       text: `# ${titleOf(title)}\n\n`,
-      folder: current.folderFor(name),
+      // The name in the link, whatever the first line says by then.
+      name: `${titleOf(title)}.md`,
+      ...current.placeFor(name),
     };
     fresh = newPane();
   }
@@ -473,7 +486,9 @@
               folder={(fresh && begun?.folder) ?? loaded ?? ""}
               tree={current}
               start={begun?.text}
-              heading={route.query.get("at") ?? undefined}
+              name={begun?.name}
+              within={begun?.within}
+              {spot}
               onfollow={follow}
               who={whoOf(home)}
               lost={lost || !home}

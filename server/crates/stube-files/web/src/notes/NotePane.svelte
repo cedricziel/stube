@@ -1,3 +1,8 @@
+<script module lang="ts">
+  /** The links whose heading was gone to. A pane made again for the same one does not go again. */
+  const arrived = new WeakSet();
+</script>
+
 <script lang="ts">
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import {
@@ -34,7 +39,9 @@
     lost,
     tree,
     start = "",
-    heading,
+    name,
+    within,
+    spot,
     onfollow,
     onback,
     onsaved,
@@ -58,8 +65,12 @@
     tree: Tree | undefined;
     /** What a new note begins with; it is not saved until something is added. */
     start?: string | undefined;
-    /** Where a note opens. */
-    heading: string | undefined;
+    /** The name of a new note; its first line gives it without one. */
+    name?: string | undefined;
+    /** The path of a folder in `folder` a new note goes into. */
+    within?: string | undefined;
+    /** Where a note opens: a new object for each time a link was followed. */
+    spot: { readonly heading: string | undefined };
     /** Opens the note that a link names, or starts it. */
     onfollow: (link: NoteLink, from: string) => void;
     /** Set where the note takes the place of the folders. */
@@ -92,9 +103,9 @@
   let page: HTMLElement | undefined = $state();
   let gone = false;
   // The window may show another notebook by the time a text is saved. It must not go there.
-  let origin = untrack(() => ({ book, folder }));
-  /** The file name of a text whose note is not open here any more. */
-  let named = $state<string>();
+  let origin = untrack(() => ({ book, folder, within }));
+  /** The file name of a new note, or of a text whose note is not open here any more. */
+  let named = $state(untrack(() => name));
 
   const typed = $derived(crlf ? text.replace(/\r?\n/g, "\r\n") : text);
   /** No file has the text yet. */
@@ -111,10 +122,14 @@
   /** The folder the note is in, which its links start from. */
   const place = $derived(entry?.parent ?? folder);
 
+  // Once for each link: a later change of the text leaves the person where they are.
   $effect(() => {
-    if (!heading || !parts || editing || phase !== "ready") return;
+    if (phase !== "ready" || arrived.has(spot)) return;
+    if (!editing && parts === undefined) return;
+    arrived.add(spot);
+    if (editing) return;
     void tick().then(() => {
-      goToHeading(page, heading);
+      goToHeading(page, spot.heading);
     });
   });
 
@@ -163,8 +178,8 @@
     crlf = left.text.includes("\r\n");
     text = left.text;
     base = left.base;
-    origin = { book: left.book, folder: left.parent };
-    if (base) named = left.name;
+    origin = { book: left.book, folder: left.parent, within: left.within };
+    if (base || left.name !== nameOf(left.text)) named = left.name;
     phase = "ready";
     editing = true;
     failure = "This text is not saved yet.";
@@ -224,6 +239,7 @@
       base,
       book: origin.book,
       parent: from?.parent ?? origin.folder,
+      ...(!from && { within: origin.within }),
       name: from?.name ?? named ?? nameOf(sent),
       text: sent,
     });
@@ -451,10 +467,8 @@
         bind:this={area}
         bind:text
         label={entry ? `Text of ${title}` : "Text of the new note"}
-        placeholder={fresh ? "The first line is the name" : undefined}
-        find={(words: string) => tree?.find(words) ?? []}
-        nameFor={(found: Entry) =>
-          tree?.nameFor(found, place) ?? titleOf(found.name)}
+        placeholder={fresh && !named ? "The first line is the name" : undefined}
+        find={(words: string) => tree?.offers(words, place) ?? []}
         oninput={() => {
           said = "";
         }}

@@ -38,6 +38,18 @@ export interface Found {
   readonly where: string;
 }
 
+export interface Offer extends Found {
+  /** What to write between the brackets to mean this note. */
+  readonly name: string;
+}
+
+/**
+ * Names that a link cannot hold, or that the reader of a note would take apart: the signs of a
+ * link, and what Markdown reads as code, emphasis or an address.
+ */
+const UNWRITABLE =
+  /[[\]|#\\`<>*~]|(?:^|[\s/])_|_(?:$|[\s/])|&#?\w+;|\S@\S|www\./i;
+
 interface Known extends Found {
   readonly name: string;
   readonly path: string;
@@ -137,23 +149,27 @@ export class Tree {
     return keys;
   }
 
-  /** The folder a link's path names, for a note that is not there yet; the notebook if none. */
-  folderFor(name: string): string {
+  /**
+   * Where a note goes that a link names and that is not there yet, so that the link leads to it:
+   * the folder of its path, or that path in the notebook when there is none.
+   */
+  placeFor(name: string): { folder: string; within?: string } {
     const parts = name
       .split("/")
-      .map((part) => keyOfFolder(part.trim()))
+      .map((part) => part.trim())
       .filter(Boolean)
       .slice(0, -1);
-    const wanted = parts.reverse();
-    if (!wanted.length) return this.#book;
+    if (!parts.length) return { folder: this.#book };
+    const wanted = parts.map(keyOfFolder).reverse();
     for (const entry of this.#byId.values()) {
       if (entry.kind !== "folder") continue;
       const chain = [entry, ...this.above(entry.id)].map((folder) =>
         keyOfFolder(folder.name),
       );
-      if (wanted.every((part, at) => chain[at] === part)) return entry.id;
+      if (wanted.every((part, at) => chain[at] === part))
+        return { folder: entry.id };
     }
-    return this.#book;
+    return { folder: this.#book, within: parts.join("/") };
   }
 
   /** What to write between the brackets in a note of the folder `from` to mean `entry`. */
@@ -171,6 +187,18 @@ export class Tree {
         .reverse()
         .join("/")}/${title}`;
     return name;
+  }
+
+  /** Notes to offer in a note of the folder `from`, each by a name that leads to it. */
+  offers(words: string, from: string, most = 6): readonly Offer[] {
+    const offers: Offer[] = [];
+    for (const { entry, title, where } of this.find(words)) {
+      const name = this.nameFor(entry, from);
+      if (UNWRITABLE.test(name) || this.resolve(name, from) !== entry) continue;
+      offers.push({ entry, title, where, name });
+      if (offers.length === most) break;
+    }
+    return offers;
   }
 
   /** The rows a person sees while the folders in `open` are open. */

@@ -1,5 +1,6 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { parseNote } from "../src/note-tree.ts";
 import { Tree } from "../src/notes/tree.ts";
 import { axeViolations } from "./axe.ts";
 import { fileId, folderId } from "./fixtures.ts";
@@ -55,6 +56,42 @@ describe("Links between notes", () => {
     });
   });
 
+  it("a_link_goes_to_its_heading_once", async () => {
+    const { ui, server, navigate } = open("");
+    const packing = server.files.get(PACKING);
+    if (!packing) throw new Error("no note");
+    packing.text = "Two pairs\n\n## Shoes\n\nBrown ones";
+    const heading = async (): Promise<void> => {
+      await waitFor(() => {
+        expect(document.activeElement?.textContent).toBe("Shoes");
+      });
+    };
+    await ui.findByText("This note is empty");
+    navigate(`${notePath(PACKING)}?at=Shoes`);
+    await heading();
+
+    fireEvent.click(ui.getByRole("button", { name: "Edit" }));
+    const area = await ui.findByRole<HTMLTextAreaElement>("textbox", { name: "Text of Packing list" });
+    fireEvent.input(area, { target: { value: `${area.value}, and red ones` } });
+    fireEvent.click(ui.getByRole("button", { name: "Done" }));
+    await ui.findByText("Brown ones, and red ones");
+    await new Promise((done) => setTimeout(done, 50));
+    expect(document.activeElement?.textContent).not.toBe("Shoes");
+
+    // Somebody else's change does not take the person there either.
+    const back = ui.getByRole("button", { name: "Edit" });
+    back.focus();
+    packing.text = "Three pairs\n\n## Shoes";
+    packing.version += 1;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await ui.findByText("Three pairs");
+    await new Promise((done) => setTimeout(done, 50));
+    expect(document.activeElement).toBe(back);
+
+    navigate(`${notePath(PACKING)}?at=Shoes`);
+    await heading();
+  });
+
   it("hidden_and_missing_look_the_same", async () => {
     const server = filled();
     // Somebody else's, outside of what this person may see: the list does not have it.
@@ -65,6 +102,21 @@ describe("Links between notes", () => {
     expect(hidden.title).toBe(missing.title);
   });
 
+  it("a_heading_far_down_a_long_note_is_found", async () => {
+    const { ui, server, navigate } = open("");
+    const packing = server.files.get(PACKING);
+    if (packing) packing.text = `${"A line\n\n".repeat(450)}## Shoes`;
+    await ui.findByText("This note is empty");
+    navigate(`${notePath(PACKING)}?at=Shoes`);
+    // The note is drawn in steps, which take their time on a busy machine.
+    await waitFor(
+      () => {
+        expect(document.activeElement?.textContent).toBe("Shoes");
+      },
+      { timeout: 4000 },
+    );
+  });
+
   it("a_missing_note_can_be_made", async () => {
     const { ui, server } = open("[[Trips/Lake house]]");
     fireEvent.click(await ui.findByRole("link", { name: "Trips/Lake house" }));
@@ -73,8 +125,39 @@ describe("Links between notes", () => {
       "# Lake house\n\n",
     );
     fireEvent.click(ui.getByRole("button", { name: "Done" }));
-    expect(await ui.findByRole("heading", { name: "Lake house", level: 1 })).toBeTruthy();
+    await ui.findByRole("button", { name: "Edit" });
+    expect(ui.getByRole("heading", { name: "Lake house", level: 1 })).toBeTruthy();
     expect([...server.files.values()].at(-1)).toMatchObject({ name: "Lake house.md", parent: TRIPS });
+  });
+
+  it("a_link_into_a_missing_folder_leads_to_its_note_afterwards", async () => {
+    const { ui, server } = open("[[Allotment/2026/Beds]]");
+    const folders = server.folders.size;
+    fireEvent.click(await ui.findByRole("link", { name: "Allotment/2026/Beds" }));
+    const area = await ui.findByRole("textbox", { name: "Text of the new note" });
+    expect(server.folders.size).toBe(folders);
+    // The name stays the one in the link.
+    fireEvent.input(area, { target: { value: "# Beds this year" } });
+    fireEvent.click(ui.getByRole("button", { name: "Done" }));
+    await ui.findByRole("button", { name: "Edit" });
+    const made = [...server.files.values()].at(-1);
+    const year = server.folders.get(made?.parent ?? "");
+    expect(made?.name).toBe("Beds.md");
+    expect(year?.name).toBe("2026");
+    expect(server.folders.get(year?.parent ?? "")).toEqual({ name: "Allotment", parent: BOOK });
+
+    fireEvent.click(await ui.findByRole("treeitem", { name: "Garden" }));
+    fireEvent.click(await ui.findByRole("link", { name: "Allotment/2026/Beds" }));
+    await ui.findByRole("heading", { name: "Beds", level: 1 });
+    expect(ui.queryByRole("textbox")).toBeNull();
+    expect(server.files.size).toBe(4);
+  });
+
+  it("a_link_to_a_hidden_name_starts_no_note", async () => {
+    const { ui, calls } = open("[[.old/Plan]]");
+    fireEvent.click(await ui.findByRole("link", { name: ".old/Plan" }));
+    expect(calls.toast.at(-1)?.message).toContain("begin with a dot stay hidden");
+    expect(ui.queryByRole("textbox")).toBeNull();
   });
 
   it("a_missing_note_left_alone_is_not_made", async () => {
@@ -186,5 +269,22 @@ describe("What a name means", () => {
     if (!deep) throw new Error("no note");
     expect(tree.nameFor(deep, BOOK)).toBe("2026/Plan");
     expect(tree.nameFor(deep, folderId(3))).toBe("Plan");
+  });
+
+  it("only_names_a_link_can_hold_are_offered", () => {
+    const names = [
+      "Plain", "Dots... and, commas; (yes)", "snake_case_name", "It's 50% & more", "Year 2026-27", "Ärger",
+      "C# notes", "a|b", "[draft]", "a]b", "back\\slash", "`code`", "a *b* c", "_x_", "~~old~~", "<b>", "sam@example.com",
+      "www.example.com", "a &amp; b",
+    ];
+    const odd = new Tree(BOOK, [
+      ...names.map((name, at) => entry(10 + at, `${name}.md`, BOOK)),
+      entry(90, "Trips #1", BOOK, "folder"),
+      entry(91, "Plain.md", folderId(90)),
+    ]);
+    const offered = odd.offers("", BOOK, 100).map(({ name }) => name);
+    expect(new Set(offered)).toEqual(new Set(names.slice(0, 6)));
+    for (const name of offered)
+      expect(parseNote(`[[${name}]]`)).toEqual([{ is: "p", parts: [{ is: "note", link: { name } }] }]);
   });
 });

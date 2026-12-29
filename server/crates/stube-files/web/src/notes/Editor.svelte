@@ -1,7 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import type { Entry } from "./api.ts";
-  import type { Found } from "./tree.ts";
+  import type { Offer } from "./tree.ts";
 
   /** The source of a note in a text field, with note names offered after `[[`. */
   let {
@@ -9,21 +8,17 @@
     label,
     placeholder,
     find,
-    nameFor,
     oninput,
   }: {
     text: string;
     label: string;
     placeholder?: string | undefined;
     /** Notes for what was typed after `[[`. */
-    find: (words: string) => readonly Found[];
-    /** What to write between the brackets to mean this note. */
-    nameFor: (entry: Entry) => string;
+    find: (words: string) => readonly Offer[];
     oninput: () => void;
   } = $props();
 
   const id = $props.id();
-  const MOST = 6;
   let area: HTMLTextAreaElement | undefined = $state();
   let mark: HTMLElement | undefined = $state();
   /** The text up to the caret, in a hidden copy of the field that breaks its lines alike. */
@@ -38,9 +33,7 @@
   let place = $state.raw<{ x: number; top?: number; bottom?: number }>({
     x: 0,
   });
-  const offers = $derived(
-    words === undefined ? [] : find(words).slice(0, MOST),
-  );
+  const offers = $derived(words === undefined ? [] : find(words));
 
   export function focus(caret: number): void {
     area?.focus();
@@ -95,11 +88,11 @@
     return document.execCommand?.("insertText", false, text) ?? false;
   }
 
-  function take(found: Found | undefined): void {
+  function take(found: Offer | undefined): void {
     if (!area || !found) return;
     const caret = area.selectionStart;
     const after = area.value.slice(caret);
-    const name = nameFor(found.entry);
+    const { name } = found;
     const ends = after.startsWith("]]");
     area.focus();
     area.setSelectionRange(start, caret);

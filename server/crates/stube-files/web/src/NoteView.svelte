@@ -59,12 +59,13 @@
         rel="noopener noreferrer"
         >{@render show(part.parts)}{#if part.target}<span class="target">{` (${part.target})`}</span
           >{/if}</a
-      >{:else if part.is === "note"}{#if onfollow && !part.link.embed}<button
+      >{:else if part.is === "note"}{#if onfollow && !part.link.embed}{@const missing =
+          known !== undefined && !known(part.link)}<button
           type="button"
           role="link"
           class="note"
-          class:missing={known && !known(part.link)}
-          title={known && !known(part.link) ? "No note with this name yet" : undefined}
+          class:missing
+          title={missing ? "No note with this name yet" : undefined}
           onclick={() => {
             onfollow(part.link);
           }}>{words(part.link)}</button

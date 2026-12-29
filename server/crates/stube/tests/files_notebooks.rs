@@ -287,7 +287,7 @@ async fn revoked_access_removes_the_notebook() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_link_has_no_notebooks() {
+async fn a_link_has_no_notebooks_and_a_path_from_what_is_shared() {
     let n = Notes::new().await;
     let trips = n.folder(&n.home, "Trips");
     n.mark(&n.user, &trips);
@@ -306,6 +306,23 @@ async fn a_link_has_no_notebooks() {
     let token = redeemed.body["access_token"].as_str().unwrap();
     assert_eq!(n.f.rest(token, "GET", BOOKS, None).status, 403);
     assert_eq!(n.notes(token, &trips).status, 403);
+
+    // Files follows links with this instead: it begins at the folder that is shared.
+    let start = n.file(&trips, "Start.md");
+    let (account, other, _) = n.other().await;
+    n.share(&trips, account, "viewer");
+    let path = format!("/api/files/v1/nodes/{}/path", local(&json!(start)));
+    for guest in [token, &other] {
+        let seen = n.f.rest(guest, "GET", &path, None);
+        assert_eq!(seen.status, 200, "{}", seen.text);
+        let ids: Vec<&Value> = seen.body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| &item["id"])
+            .collect();
+        assert_eq!(ids, [&json!(trips), &json!(start)]);
+    }
     n.f.stop().await;
 }
 
