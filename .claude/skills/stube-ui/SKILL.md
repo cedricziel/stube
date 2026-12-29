@@ -21,6 +21,10 @@ package ownership changes.
 
 The web shell, the general app and how modules ship UI to them are defined by the `client-architecture` change. Check `openspec/changes/client-architecture/` (or `openspec/specs/`) before building web module UI or module hosting. If the change is not there yet, don't invent a contract; ask.
 
+## Apple TV
+
+The Flutter workspace has no tvOS target. In `clients/apps/tv` use SwiftUI system styles, native focus and AVKit. Keep Photos and Music requests in Media and playback in Stream. Generate the project with XcodeGen and run `swift test` on macOS.
+
 ## Where things go
 
 | UI                               | Location                                                         | Rules                                                                                                                                  |

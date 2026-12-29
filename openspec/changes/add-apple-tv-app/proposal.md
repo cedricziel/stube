@@ -1,0 +1,21 @@
+## Why
+
+Household members need a phone or computer to show an album or play music on the TV. With a remote they should be able to open a photo, play a video from that album and listen to a track on Apple TV.
+
+## What Changes
+
+Add a read-only tvOS client using existing Photos and Music reads and RFC 6750 bearer tokens. Exclude editing, offline copies, transcoding, Files browsing and new pairing protocols.
+
+## Capabilities
+
+### New Capabilities
+
+- `apple-tv` — Browse albums and music and play compatible media.
+
+### Modified Capabilities
+
+None.
+
+## Impact
+
+Client only. No core, module, REST or MCP changes.

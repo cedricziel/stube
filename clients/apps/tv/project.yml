@@ -1,0 +1,13 @@
+name: StubeTV
+targets:
+  StubeTV:
+    type: application
+    platform: tvOS
+    deploymentTarget: "17.0"
+    sources: [Sources]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: dev.getstube.tv
+      GENERATE_INFOPLIST_FILE: YES
+      INFOPLIST_KEY_CFBundleDisplayName: Stube
+      INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to your household’s Stube server.
+      SWIFT_VERSION: "6.0"

@@ -593,6 +593,10 @@ STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
   pnpm exec vitest run --project module-host-page-e2e guide-pictures-live
 ```
 
+## Apple TV client
+
+From `clients/apps/tv`, run `swift test` and `xcodegen generate`, then `xcodebuild -scheme StubeTV -destination "generic/platform=tvOS Simulator" CODE_SIGNING_ALLOWED=NO build`. With a disposable household and test token, check remote selection of an album, a still, a video and a track. Check Back, Disconnect and background re-entry. Never enter a household token from a real instance.
+
 ## Verify notes on every surface
 
 This test makes a notebook with the API, writes into it with an assistant, and works on it on the desktop and in the page Hub loads. It renames a note and checks that all four see the same. A second member then sees only the notebook shared with them, also in search and in the notes that link to a note, and nothing after the access ends. The folder leaves Notes unchanged. CI skips it, like the ones above.
