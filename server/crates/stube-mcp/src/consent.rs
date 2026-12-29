@@ -40,6 +40,8 @@ pub struct ConsentTool {
     pub outside: bool,
     /// Whether the module requires explicit approval for every call.
     pub always_confirm: bool,
+    /// When single calls always ask, as the module says it: "when it …".
+    pub may_always_confirm: Option<String>,
 }
 
 /// What a tool may do to the household's data, from least to most.
@@ -84,10 +86,10 @@ impl ConsentTool {
         } else {
             ""
         };
-        let confirmation = if self.always_confirm {
-            ". Stube always asks for confirmation."
-        } else {
-            ""
+        let confirmation = match &self.may_always_confirm {
+            _ if self.always_confirm => ". Stube always asks for confirmation.".to_owned(),
+            Some(when) => format!(". Stube always asks {when}."),
+            None => String::new(),
         };
         ConsentItem::new(
             self.title.clone(),
@@ -114,14 +116,13 @@ fn area_title(owner: &str) -> String {
 /// When the agent asks before it changes something, and the choice to let it delete
 /// unasked. `None` when it only reads.
 fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
-    let has = |access| {
-        exposed.iter().any(|tool| {
-            tool.access == access
-                && !tool.always_confirm
-                && !tool.outside
-                && !crate::core_tools::always_confirm(&tool.name)
-        })
+    let may_run_unasked = |tool: &ConsentTool, access| {
+        tool.access == access
+            && !tool.always_confirm
+            && !tool.outside
+            && !crate::core_tools::always_confirm(&tool.name)
     };
+    let has = |access| exposed.iter().any(|tool| may_run_unasked(tool, access));
     let deletes = has(ToolAccess::Delete);
     let mut items = Vec::new();
     if deletes {
@@ -133,8 +134,16 @@ fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
     }
     if has(ToolAccess::Change) {
         let what = if deletes { "other" } else { "these" };
+        let sometimes = exposed.iter().any(|tool| {
+            may_run_unasked(tool, ToolAccess::Change) && tool.may_always_confirm.is_some()
+        });
+        let except = if sometimes {
+            ", except where a tool above says that Stube always asks"
+        } else {
+            ""
+        };
         items.push(ConsentItem::note(
-            format!("It can make {what} changes without asking you each time."),
+            format!("It can make {what} changes without asking you each time{except}."),
             true,
         ));
     }
@@ -236,6 +245,7 @@ impl Consent {
                     },
                     outside: tool.is_some_and(exposes),
                     always_confirm: tool.is_some_and(|tool| tool.always_confirm),
+                    may_always_confirm: tool.and_then(|tool| tool.may_always_confirm.clone()),
                 }
             })
             .collect();
@@ -420,6 +430,7 @@ mod tests {
             access,
             outside: false,
             always_confirm: false,
+            may_always_confirm: None,
         }
     }
 
@@ -568,6 +579,49 @@ mod tests {
                 "# Files tools",
                 "List folder: can see",
             ]
+        );
+    }
+
+    fn asks_when_it_rings(tool: ConsentTool) -> ConsentTool {
+        ConsentTool {
+            may_always_confirm: Some("when it rings for other people".to_owned()),
+            ..tool
+        }
+    }
+
+    #[test]
+    fn consent_says_which_calls_always_ask() {
+        let edit = tool("demo_edit", "Change", "demo:write", ToolAccess::Delete);
+        let add = tool("demo_add", "Add", "demo:write", ToolAccess::Change);
+
+        let lines = lines(
+            vec![asks_when_it_rings(add), asks_when_it_rings(edit)],
+            &["demo:write"],
+        );
+
+        assert_eq!(
+            lines[1..3],
+            [
+                "Add: can see and change. Stube always asks when it rings for other people.",
+                "Change: can see, change and delete. Stube always asks when it rings for other \
+                 people.",
+            ]
+        );
+    }
+
+    #[test]
+    fn consent_does_not_promise_changes_without_a_question() {
+        let add = || tool("demo_add", "Add", "demo:write", ToolAccess::Change);
+        let promise = |tools| lines(tools, &["demo:write"]).pop().unwrap();
+
+        assert_eq!(
+            promise(vec![asks_when_it_rings(add())]),
+            ": It can make these changes without asking you each time, except where a tool above \
+             says that Stube always asks."
+        );
+        assert_eq!(
+            promise(vec![add()]),
+            ": It can make these changes without asking you each time."
         );
     }
 

@@ -12,7 +12,7 @@ use rmcp::model::{
     TextContent,
 };
 use serde_json::Value;
-use stube_sdk::mcp::{OutputTrust, ToolCallCtx, ToolReplay};
+use stube_sdk::mcp::{CallConfirmation, OutputTrust, ToolCallCtx, ToolReplay};
 use stube_sdk::{BoxFuture, CoreProblem, FieldError, Principal, Problem, TxScope};
 
 /// The `_meta` key of the RFC 9457 problem a failed call carries.
@@ -23,7 +23,9 @@ pub const PROVENANCE_META: &str = "dev.stube/provenance";
 
 use crate::audit::Verdict;
 use crate::catalog::{Catalog, View};
-use crate::confirm::{Caller, Confirm, Decision, Request, Target, needs_confirmation, required};
+use crate::confirm::{
+    Caller, Confirm, Decision, Request, Target, always_asks, needs_confirmation, required,
+};
 
 /// What a tool returned: the structured value, and the same value as the mirrored text
 /// block MCP requires next to `structuredContent`.
@@ -57,6 +59,18 @@ pub trait Dispatch: Send + Sync {
         _args: &'a Value,
     ) -> BoxFuture<'a, Option<String>> {
         Box::pin(async { None })
+    }
+
+    /// Whether the module `owner` wants this call of `action` approved whatever the person
+    /// allowed before.
+    fn confirmation<'a>(
+        &'a self,
+        _owner: &'a str,
+        _action: &'a str,
+        _ctx: &'a dyn ToolCallCtx,
+        _args: &'a Value,
+    ) -> BoxFuture<'a, CallConfirmation> {
+        Box::pin(async { CallConfirmation::Always })
     }
 
     /// Calls `action` of the module `owner`.
@@ -210,8 +224,9 @@ async fn admit(
     (dispatch, ctx): (&dyn Dispatch, &dyn ToolCallCtx),
 ) -> Result<Option<uuid::Uuid>, PipelineError> {
     let Some(gate) = gate else {
-        return if needs_confirmation(tool) {
-            Err(PipelineError::Problem(required(tool, None)))
+        let always = always_asks(tool, entry.owner(), args, Some(Target { dispatch, ctx })).await;
+        return if always || needs_confirmation(tool) {
+            Err(PipelineError::Problem(required(tool, None, always)))
         } else {
             Ok(None)
         };
@@ -530,9 +545,21 @@ mod tests {
     struct Spy {
         answer: Value,
         calls: AtomicUsize,
+        says: CallConfirmation,
     }
 
     impl Dispatch for Spy {
+        fn confirmation<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+            _: &'a dyn ToolCallCtx,
+            _: &'a Value,
+        ) -> BoxFuture<'a, CallConfirmation> {
+            let says = self.says;
+            Box::pin(async move { says })
+        }
+
         fn call<'a>(
             &'a self,
             owner: &'a str,
@@ -554,6 +581,7 @@ mod tests {
         let spy = Arc::new(Spy {
             answer,
             calls: AtomicUsize::new(0),
+            says: CallConfirmation::AsTool,
         });
         (Pipeline::new(catalog(), spy.clone()), spy)
     }
@@ -584,6 +612,38 @@ mod tests {
             .unwrap();
         assert_eq!(errors[0]["pointer"], "/name");
         assert_eq!(spy.calls.load(Ordering::SeqCst), 0, "the tool was called");
+    }
+
+    #[tokio::test]
+    async fn a_call_that_always_asks_is_refused_without_a_gate() {
+        let mut marked = tool();
+        marked.may_always_confirm = Some("when it rings for other people".to_owned());
+        for (says, runs) in [(CallConfirmation::Always, 0), (CallConfirmation::AsTool, 1)] {
+            let spy = Arc::new(Spy {
+                answer: serde_json::json!({"id": "stube:demo:item:x", "name": "Box"}),
+                calls: AtomicUsize::new(0),
+                says,
+            });
+            let catalog = Arc::new(Catalog::new([("demo_create".to_owned(), marked.clone())]));
+
+            let result = Pipeline::new(catalog, spy.clone())
+                .call(
+                    "demo_create",
+                    &view(),
+                    &Ctx::new(),
+                    None,
+                    serde_json::json!({"name": "Box"}),
+                )
+                .await;
+
+            assert_eq!(spy.calls.load(Ordering::SeqCst), runs);
+            if says == CallConfirmation::Always {
+                let Err(PipelineError::Problem(problem)) = result else {
+                    panic!("not refused: {result:?}");
+                };
+                assert_eq!(problem.type_uri(), crate::confirm::REQUIRED);
+            }
+        }
     }
 
     #[tokio::test]

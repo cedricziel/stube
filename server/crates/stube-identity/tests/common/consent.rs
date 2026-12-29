@@ -62,6 +62,7 @@ impl Spy {
                 access: ToolAccess::See,
                 outside: false,
                 always_confirm: false,
+                may_always_confirm: None,
             },
             ConsentTool {
                 name: WRITE_TOOL.to_owned(),
@@ -70,6 +71,7 @@ impl Spy {
                 access: ToolAccess::Delete,
                 outside: false,
                 always_confirm: false,
+                may_always_confirm: None,
             },
         ];
         let spy = Arc::new(Self {

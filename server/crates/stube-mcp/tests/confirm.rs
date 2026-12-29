@@ -30,7 +30,9 @@ use stube_mcp::confirm::{
 use stube_mcp::endpoint;
 use stube_mcp::pipeline::Dispatch;
 use stube_sdk::household_modules::HouseholdModules;
-use stube_sdk::mcp::{Exposure, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec};
+use stube_sdk::mcp::{
+    CallConfirmation, Exposure, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec,
+};
 use stube_sdk::principal::{Jti, Scopes};
 use stube_sdk::scope::TxSource as _;
 use stube_sdk::{
@@ -69,9 +71,30 @@ struct Module {
     fail: Mutex<Option<CoreProblem>>,
     /// What it answers when the core asks what a share gives.
     gain: Mutex<Option<String>>,
+    /// How often the host asked whether a call always asks.
+    asked: AtomicUsize,
 }
 
 impl Dispatch for Module {
+    fn confirmation<'a>(
+        &'a self,
+        owner: &'a str,
+        action: &'a str,
+        ctx: &'a dyn ToolCallCtx,
+        args: &'a Value,
+    ) -> BoxFuture<'a, CallConfirmation> {
+        assert!(ctx.principal().account_id().is_some());
+        assert_eq!(owner, "demo");
+        assert!(["add", "change"].contains(&action), "{action}");
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        let answer = if args["others"] == true {
+            CallConfirmation::Always
+        } else {
+            CallConfirmation::AsTool
+        };
+        Box::pin(async move { answer })
+    }
+
     fn target<'a>(
         &'a self,
         owner: &'a str,
@@ -149,6 +172,23 @@ fn disconnect_spec() -> ToolSpec {
         .output_schema(json!({"type": "object"}))
         .annotations(ToolAnnotations::new(false, true, true, false))
         .always_confirm()
+        .transactional_replay()
+        .build()
+        .unwrap()
+}
+
+/// A tool of which only the calls for other people always ask.
+fn sometimes_spec(action: &str, title: &str, destructive: bool) -> ToolSpec {
+    ToolSpec::builder(action, title, "Does a demo thing")
+        .input_schema(json!({
+            "type": "object",
+            "properties": {"others": {"type": "boolean"}, "id": {"type": "string"}},
+            "required": ["others"],
+            "additionalProperties": false
+        }))
+        .output_schema(json!({"type": "object"}))
+        .annotations(ToolAnnotations::new(false, destructive, true, false))
+        .may_always_confirm("when it rings for other people")
         .transactional_replay()
         .build()
         .unwrap()
@@ -247,6 +287,8 @@ fn approval(unattended_writes: bool) -> Approval {
             "demo_delete".to_owned(),
             "demo_publish".to_owned(),
             "demo_disconnect".to_owned(),
+            "demo_add".to_owned(),
+            "demo_change".to_owned(),
             "core_share".to_owned(),
             "core_update_share".to_owned(),
             "core_unshare".to_owned(),
@@ -313,12 +355,21 @@ impl Harness {
             runs: AtomicUsize::default(),
             fail: Mutex::default(),
             gain: Mutex::default(),
+            asked: AtomicUsize::default(),
         });
         let app = endpoint::router(
             &McpConfig::default(),
             ORIGIN,
             Arc::new(Catalog::new([
                 ("demo_disconnect".to_owned(), disconnect_spec()),
+                (
+                    "demo_add".to_owned(),
+                    sometimes_spec("add", "Add item", false),
+                ),
+                (
+                    "demo_change".to_owned(),
+                    sometimes_spec("change", "Change item", true),
+                ),
                 (
                     "demo_delete".to_owned(),
                     spec("delete", "Delete item", Exposure::DeletesData),
@@ -369,6 +420,16 @@ impl Harness {
         Call {
             tool: "demo_disconnect",
             args: json!({"folder": folder, "pairing": pairing, "idempotency_key": "once"}),
+            unattended: true,
+            ..self.delete()
+        }
+    }
+
+    /// A call of `tool`, with the standing choice ticked.
+    fn sometimes(&self, tool: &'static str, others: bool, key: &str) -> Call<'static> {
+        Call {
+            tool,
+            args: json!({"others": others, "idempotency_key": key}),
             unattended: true,
             ..self.delete()
         }
@@ -1074,6 +1135,166 @@ async fn mandatory_tool_refuses_unattended() {
 }
 
 #[tokio::test]
+async fn a_call_that_always_asks_ignores_the_standing_choice() {
+    let harness = Harness::new().await;
+
+    let asked = harness
+        .send(harness.sometimes("demo_change", true, "a"))
+        .await;
+    let token = state(&asked);
+    assert_eq!(harness.runs(), 0);
+    let result = harness
+        .send(Call {
+            answer: Some((&token, accept())),
+            ..harness.sometimes("demo_change", true, "a")
+        })
+        .await;
+    assert_eq!(result["structuredContent"], json!({"done": true}));
+    assert_eq!(harness.runs(), 1);
+
+    // The choice still covers every other call of the tool.
+    let result = harness
+        .send(harness.sometimes("demo_change", false, "b"))
+        .await;
+    assert_eq!(result["resultType"], "complete", "{result}");
+    assert_eq!(harness.runs(), 2);
+}
+
+#[tokio::test]
+async fn a_call_that_always_asks_does_so_for_a_tool_that_never_does() {
+    let harness = Harness::new().await;
+    for unattended in [true, false] {
+        let call = |others| Call {
+            unattended,
+            ..harness.sometimes("demo_add", others, &format!("{others}{unattended}"))
+        };
+
+        let runs = harness.runs();
+        let result = harness.send(call(false)).await;
+        assert_eq!(result["resultType"], "complete", "{result}");
+        assert_eq!(harness.runs(), runs + 1);
+
+        let token = state(&harness.send(call(true)).await);
+        assert_eq!(harness.runs(), runs + 1);
+        let declined = harness
+            .send(Call {
+                answer: Some((&token, json!({"action": "decline"}))),
+                ..call(true)
+            })
+            .await;
+        assert_eq!(
+            problem(&declined)["type"],
+            "urn:stube:problem:mcp:confirmation-declined"
+        );
+        assert_eq!(harness.runs(), runs + 1);
+    }
+}
+
+/// A yes to a call that reaches nobody else is no yes to one that does.
+#[tokio::test]
+async fn an_answer_does_not_carry_over_to_a_call_for_others() {
+    let harness = Harness::new().await;
+    let call = |others| Call {
+        unattended: false,
+        ..harness.sometimes("demo_change", others, "a")
+    };
+    let token = state(&harness.send(call(false)).await);
+
+    let result = harness
+        .send(Call {
+            answer: Some((&token, accept())),
+            ..call(true)
+        })
+        .await;
+
+    state(&result);
+    assert_eq!(harness.runs(), 0);
+}
+
+#[tokio::test]
+async fn an_app_that_cannot_ask_is_refused_and_nothing_runs() {
+    let harness = Harness::new().await;
+    for tool in ["demo_add", "demo_change"] {
+        let refused = harness
+            .send(Call {
+                capabilities: json!({}),
+                ..harness.sometimes(tool, true, "a")
+            })
+            .await;
+        let error = problem(&refused);
+        assert_eq!(error["type"], "urn:stube:problem:mcp:confirmation-required");
+        assert_eq!(error["status"], 403);
+        // Ticking the choice would not help, so the text does not send the person there.
+        let detail = error["detail"].as_str().unwrap();
+        assert!(
+            detail.ends_with("It needs an app that can ask."),
+            "{detail}"
+        );
+    }
+    assert_eq!(harness.runs(), 0);
+}
+
+#[tokio::test]
+async fn a_call_that_always_asks_needs_the_stored_approval() {
+    let harness = Harness::new().await;
+    harness
+        .stored
+        .0
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .tool_snapshot
+        .retain(|tool| tool != "demo_add");
+
+    let result = harness.send(harness.sometimes("demo_add", true, "a")).await;
+
+    assert_eq!(result["code"], -32602, "{result}");
+    assert_eq!(harness.runs(), 0);
+}
+
+#[tokio::test]
+async fn a_stored_result_does_not_ask_again() {
+    let harness = Harness::new().await;
+    let call = || harness.sometimes("demo_add", true, "once");
+    let token = state(&harness.send(call()).await);
+    let first = harness
+        .send(Call {
+            answer: Some((&token, accept())),
+            ..call()
+        })
+        .await;
+    assert_eq!(first["resultType"], "complete", "{first}");
+    let asked = harness.module.asked.load(Ordering::SeqCst);
+
+    let again = harness.send(call()).await;
+    assert_eq!(again["structuredContent"], first["structuredContent"]);
+    assert_eq!(harness.runs(), 1);
+    assert_eq!(harness.module.asked.load(Ordering::SeqCst), asked);
+
+    // The person took the tool away: the stored result goes with it.
+    if let Some(stored) = harness.stored.0.lock().unwrap().as_mut() {
+        stored.tool_snapshot.retain(|tool| tool != "demo_add");
+    }
+    let gone = harness.send(call()).await;
+    assert_eq!(gone["code"], -32602, "{gone}");
+}
+
+/// Tools that do not say that single calls always ask cost no question to their module.
+#[tokio::test]
+async fn an_unmarked_tool_is_decided_without_its_module() {
+    let harness = Harness::new().await;
+    harness
+        .send(Call {
+            unattended: true,
+            ..harness.delete()
+        })
+        .await;
+    harness.asked().await;
+    assert_eq!(harness.module.asked.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn two_pairing_prompts_differ() {
     const OTHER: &str = "stube:demo:pairing:0190aa00-0000-7000-8000-000000000003";
     const SECOND: &str = "stube:demo:folder:0190aa00-0000-7000-8000-000000000004";
@@ -1335,7 +1556,7 @@ fn contradicting_hints_ask() {
 fn a_guest_is_not_sent_to_a_choice_they_cannot_make() {
     let tool = spec("delete", "Delete item", Exposure::DeletesData);
     let detail = |role| {
-        let problem = stube_mcp::confirm::required(&tool, Some(role));
+        let problem = stube_mcp::confirm::required(&tool, Some(role), false);
         problem.detail().unwrap().to_owned()
     };
     assert!(detail(Role::Member).contains("tick"));

@@ -18,7 +18,7 @@ use rmcp::service::RequestContext;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use stube_db::{Db, DbError, ModuleTxSource};
-use stube_sdk::mcp::{Exposure, ToolSpec};
+use stube_sdk::mcp::{CallConfirmation, Exposure, ToolSpec};
 use stube_sdk::principal::Scopes;
 use stube_sdk::scope::{TxScope, TxSource as _};
 use stube_sdk::sealer::Sealer;
@@ -347,14 +347,34 @@ pub fn needs_confirmation(tool: &ToolSpec) -> bool {
     tool.always_confirm || deletes(tool) || exposes(tool)
 }
 
+/// Whether the module of `tool` requires the person's agreement for this call, which no
+/// standing approval covers. Only a tool that says so on the consent costs the question, and
+/// without a `target` to ask, the answer is yes.
+pub(crate) async fn always_asks(
+    tool: &ToolSpec,
+    owner: &str,
+    args: &Value,
+    target: Option<Target<'_>>,
+) -> bool {
+    if tool.may_always_confirm.is_none() {
+        return false;
+    }
+    let Some(Target { dispatch, ctx }) = target else {
+        return true;
+    };
+    dispatch.confirmation(owner, &tool.action, ctx, args).await != CallConfirmation::AsTool
+}
+
 /// The refusal for a client that cannot ask, in words the person can act on. A guest is
-/// not offered the choice on the consent, so the refusal does not send them there.
+/// not offered the choice on the consent, and it does not cover a call that `always` asks, so
+/// the refusal does not send them there.
 #[must_use]
-pub fn required(tool: &ToolSpec, role: Option<Role>) -> Problem {
+pub fn required(tool: &ToolSpec, role: Option<Role>, always: bool) -> Problem {
     let next = if exposes(tool) {
         "This tool can send data outside your household, so it needs an app that can ask."
             .to_owned()
-    } else if tool.always_confirm
+    } else if always
+        || tool.always_confirm
         || role == Some(Role::Guest)
         || matches!(
             tool.action.as_str(),
@@ -679,7 +699,10 @@ impl Confirm {
         now: SystemTime,
     ) -> Result<Decision, Problem> {
         let tool = request.tool;
-        if !needs_confirmation(tool) {
+        // A stored result asks nobody again, but still needs the approval.
+        let target = request.target.filter(|_| !request.replayed);
+        let always = always_asks(tool, request.owner, request.args, target).await;
+        if !always && !needs_confirmation(tool) {
             return Ok(Decision::Run);
         }
         let internal = || Problem::core(CoreProblem::Internal);
@@ -708,7 +731,8 @@ impl Confirm {
             .is_some_and(|role| role != Role::Guest);
         // A core grant alone cannot authorize an unattended change in a
         // linked module. Its identity is only known inside the transaction.
-        if !tool.always_confirm
+        if !always
+            && !tool.always_confirm
             && !exposes(tool)
             && !crate::core_tools::always_confirm(request.name)
             && approval.unattended_writes
@@ -722,6 +746,7 @@ impl Confirm {
             return Ok(Decision::Refuse(required(
                 tool,
                 caller.principal.membership_role(),
+                always,
             )));
         }
         if let Asking::Waiting(context) = caller.asking {

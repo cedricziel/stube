@@ -52,7 +52,7 @@ None in `openspec/specs`. The unarchived changes
 ## Impact
 
 Calendar and its pure helper `stube-ical`. One addition to the SDK and the MCP host (group 2,
-module contract 1.38 or the next free one), which existing modules need not know. No migration,
+module contract 1.41 or the next free one), which existing modules need not know. No migration,
 no job and no new permission. The API document, the Dart client and the TypeScript types are generated again.
 
 ## Non-Goals

@@ -162,6 +162,15 @@ ID so the prompt identifies every target even if names cannot be resolved.
 Test a changed target with the previous answer and check that the host
 asks again before dispatch. The service still checks live access.
 
+When only some calls of a tool must always ask, such as those that reach other people, build
+it with `ToolSpecBuilder::may_always_confirm("when it …")` and implement
+`Module::call_confirmation` (contract 1.41). The consent page shows the words after "Stube
+always asks", so keep them fixed. Answer `CallConfirmation::Always` for such a call and
+`AsTool` for the rest: `Always` asks even for a tool that only adds data, and despite allowed
+unattended writes. Read as the caller, change nothing, and answer `Always` when you cannot
+tell, also for an object that the caller may not see, so the answer gives nothing away. Test
+both answers, the unknown object, and an app that cannot ask.
+
 ### Retrying MCP writes
 
 Opt in with `ToolSpecBuilder::transactional_replay()` only when the mutation
