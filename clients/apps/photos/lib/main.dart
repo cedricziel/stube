@@ -209,7 +209,29 @@ class StubeApp extends StatefulWidget {
   State<StubeApp> createState() => _StubeAppState();
 }
 
-class _StubeAppState extends State<StubeApp> {
+class _StubeAppState extends State<StubeApp> with WidgetsBindingObserver {
+  StubeLanguage _language = _deviceLanguage();
+
+  static StubeLanguage _deviceLanguage() => StubeLanguage.ofDevice(
+    WidgetsBinding.instance.platformDispatcher.locales,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeLocales(List<Locale>? locales) =>
+      setState(() => _language = _deviceLanguage());
+
   late final http.Client _http = widget.httpClient ?? http.Client();
   late final SecretStore _secrets = widget.secrets ?? FlutterSecretStore();
 
@@ -221,6 +243,10 @@ class _StubeAppState extends State<StubeApp> {
       darkTheme: StubeTheme.dark(),
       themeMode: widget.themeMode,
       navigatorObservers: widget.navigatorObservers,
+      builder: (_, child) => StubeLanguageScope(
+        language: _language,
+        child: child ?? const SizedBox.shrink(),
+      ),
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: _photosSupportedLocales,
       localeResolutionCallback: (locale, supportedLocales) {

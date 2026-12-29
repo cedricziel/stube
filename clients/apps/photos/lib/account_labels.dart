@@ -23,16 +23,18 @@ typedef AccountLabel = ({String label, bool ambiguous});
 /// Email appears only for duplicate name-and-origin groups when it is present, differs from the
 /// name and is unique in that group. Any label collisions suppress generated email suffixes in
 /// batches until stable, while literal names stay as saved and every collided row remains
-/// ambiguous. [compose] controls the surrounding words without changing comparison policy.
+/// ambiguous. [compose] controls the surrounding words without changing comparison policy, and
+/// [unnamed] stands in for a missing name.
 List<AccountLabel> buildAccountLabels(
   List<AccountLabelInput> accounts, {
   required String Function(String name, String origin, String? email) compose,
+  String unnamed = 'Account',
 }) {
   final entries = [
     for (final account in accounts)
       (
         name: accountLabelValue(account.name).isEmpty
-            ? 'Account'
+            ? unnamed
             : accountLabelValue(account.name),
         email: accountLabelValue(account.email),
         origin: account.origin,

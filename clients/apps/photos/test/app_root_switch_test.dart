@@ -181,6 +181,35 @@ void main() {
       }
     });
 
+    testWidgets('asks_and_follows_in_german', (tester) async {
+      final device = tester.platformDispatcher;
+      addTearDown(device.clearLocalesTestValue);
+      device.localesTestValue = const [Locale('de', 'DE')];
+      await pump(tester);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Erneut versuchen'));
+      await settle(
+        tester,
+        done: () => text('$_moved verwenden').evaluate().isNotEmpty,
+      );
+      expect(text('$home behalten'), findsOneWidget);
+      expect(text('Auf diesem Gerät gespeichert:'), findsOneWidget);
+
+      await tester.tap(text('$_moved verwenden'));
+      await settle(
+        tester,
+        done: () => text('Bei $_moved anmelden').evaluate().isNotEmpty,
+      );
+      expect(
+        text(
+          'Du hast den Wechsel von $home zu $_moved gewählt. '
+          'Melde dich bei $_moved an.',
+        ),
+        findsOneWidget,
+      );
+      expect(text('Nicht zu $_moved wechseln'), findsOneWidget);
+    });
+
     testWidgets('using_it_saves_the_new_server_and_moves_nothing', (
       tester,
     ) async {

@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/app_root.dart';
 import 'package:photos/main.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -15,7 +16,12 @@ void main() {
     addTearDown(tester.platformDispatcher.clearLocalesTestValue);
     await _launchPhotosApp(tester);
 
-    final context = tester.element(find.text('Stube Photos'));
+    // The welcome is in English throughout, Material's texts included.
+    expect(
+      Localizations.localeOf(tester.element(find.text('Stube Photos'))),
+      const Locale('en'),
+    );
+    final context = tester.element(find.byType(AppRoot));
     expect(Localizations.localeOf(context), const Locale('fr', 'FR'));
     final localizations = MaterialLocalizations.of(context);
     expect(localizations.formatMonthYear(DateTime(2026, 4)), 'avril 2026');
