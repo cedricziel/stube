@@ -32,6 +32,8 @@ No member names a host path. `not_allowed` is only ever shown to a household tha
 
 The section belongs to Admin → Storage and reads `GET /api/v1/admin/files/mounts` (files D25). That is the arrangement D25 names, so no new way for a module to contribute to Admin is needed. The step-up is the shell's, as for the other server settings.
 
+The routes know households by UUID only, and a server admin cannot choose from UUIDs. Identity therefore serves `GET /api/v1/admin/households`, which its `accounts` spec already gives to a server admin ("listing … households"). It returns ID and name, nothing else. The section asks for the lists only after "Show folders", because reading them needs an admin sign-in. Who runs the server without managing this household sees the section on Admin's page for them.
+
 ## D5. MCP (group 3)
 
 Files D25 left mount administration out of MCP. This change amends that for what a household admin does: each tool calls the service function of its REST route, which holds the only check. The server admin's household list stays REST only, with a documented `ParityExemption`, because a tool call cannot carry a step-up.

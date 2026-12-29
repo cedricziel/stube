@@ -92,6 +92,20 @@ Admin SHALL show a server admin every configured folder with its path and the ho
 - **WHEN** a household admin without `instance:admin` opens Admin
 - **THEN** the section is absent, and `GET /api/v1/admin/files/mounts` answers 403 with problem type `urn:stube:problem:forbidden`
 
+### Requirement: A server admin sees the households by name
+
+`GET /api/v1/admin/households` SHALL list the `id` and `name` of every household that is not deleted, for a server admin with an `instance:admin` token only. It SHALL NOT contain members, settings or data of a household.
+
+#### Scenario: Choosing a household
+
+- **WHEN** a server admin who belongs to no household calls the route
+- **THEN** the response is 200 and names every household
+
+#### Scenario: Household owner lists households
+
+- **WHEN** a household owner without the server-admin flag calls it
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and names no household
+
 ### Requirement: The assistant manages mounted folders
 
 MCP tools SHALL list, attach, scan and detach through the services and the authorization check of the REST routes. Attaching and detaching SHALL need the person's confirmation. The server admin's household list SHALL stay outside MCP, with a documented exemption, because it needs a step-up.

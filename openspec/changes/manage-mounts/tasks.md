@@ -14,7 +14,8 @@ One group, one PR, in this order, commit scope `files`. Each task names the fail
 
 Requires: manage-mounts group 1 ("A household admin manages mounted folders in Files").
 
-- [ ] 2.1 Admin → Storage lists the server's folders with their path and the households that may use each, for a server admin only; prove with `web/system/test/admin/mounts.test.ts` (server admin, household admin, refused step-up, axe).
+- [x] 2.1 A server admin sees the households by name; prove with `stube-identity` `tests/api_households.rs::a_server_admin_sees_every_household_by_name_and_nothing_else` and `only_a_server_admin_sees_the_households`. Run `make api-client`.
+- [x] 2.2 Admin → Storage lists the server's folders with their path and the households that may use each, for a server admin only; prove with `web/system/test/admin/mounts.test.ts` (server admin, household admin, refused step-up, axe). Picture it in `docs/files-mounts.md` from `web/system/test/browser/guide-pictures.test.ts`.
 
 ## 3. The assistant manages mounted folders
 

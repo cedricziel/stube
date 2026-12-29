@@ -30,10 +30,10 @@
       listAll<AdminHousehold>(ctx.api, "/admin/households", ctx.signal),
     ]);
     mounts = folders;
-    households = homes.map(({ id, name }) => ({
-      id: id.slice(id.lastIndexOf(":") + 1),
-      name,
-    }));
+    const { compare } = new Intl.Collator(locale);
+    households = homes
+      .map(({ id, name }) => ({ id: id.slice(id.lastIndexOf(":") + 1), name }))
+      .sort((left, right) => compare(left.name, right.name));
   }
 
   function audienceOf(mount: AdminMount): string {
@@ -143,7 +143,7 @@
     }
   }
   title="Who may use {editing?.id ?? ''}?"
-  description="A household you take away can no longer open the folder's files. The files on the disk stay."
+  description="A household you take away can no longer use the folder. The files on the disk stay."
 >
   {#if editing}
     {@const mount = editing}
