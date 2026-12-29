@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { tabbable, trapTab } from "./focus.ts";
+  import { layerHook } from "./layer-hook.ts";
 
   let {
     open = $bindable(false),
@@ -40,7 +41,7 @@
      * as a search. The title stays as the accessible name only.
      */
     variant?: "plain" | "panel";
-    /** Escape does not close it, while a request runs whose answer would be lost. Bound it. */
+    /** Neither Escape nor Back closes it, while a request runs whose answer would be lost. Bound it. */
     locked?: boolean;
   } = $props();
 
@@ -48,12 +49,18 @@
   let dialog: HTMLDialogElement | undefined = $state();
   let cornerBox: HTMLElement | undefined = $state();
   let opener: Element | null = null;
+  let release: (() => void) | undefined;
 
   $effect(() => {
     if (!dialog) return;
     if (open && !dialog.open) {
       opener = document.activeElement;
       dialog.showModal();
+      release = layerHook.open?.(() => {
+        if (locked) return false;
+        dialog?.close();
+        return true;
+      });
       const all = tabbable(dialog);
       // Not a corner control: Enter pressed once too often would close what was just opened.
       const first = all.find((el) => !cornerBox?.contains(el)) ?? all[0];
@@ -69,6 +76,8 @@
   });
 
   function closed(): void {
+    release?.();
+    release = undefined;
     open = false;
     if (opener instanceof HTMLElement) opener.focus();
     opener = null;

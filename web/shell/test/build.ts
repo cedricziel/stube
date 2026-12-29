@@ -2,6 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "vite";
+import { vi } from "vitest";
 import { shellConfig, type ShellBuildOptions } from "../vite/config.ts";
 
 export interface BuiltShell {
@@ -17,12 +18,18 @@ export async function buildShell(
 ): Promise<BuiltShell> {
   const dir = mkdtempSync(join(tmpdir(), "stube-shell-"));
   const config = shellConfig(options);
-  await build({
-    ...config,
-    configFile: false,
-    logLevel: "silent",
-    build: { ...config.build, outDir: dir, emptyOutDir: true },
-  });
+  // Vitest sets `NODE_ENV=test`, which builds Svelte's larger development code.
+  vi.stubEnv("NODE_ENV", "production");
+  try {
+    await build({
+      ...config,
+      configFile: false,
+      logLevel: "silent",
+      build: { ...config.build, outDir: dir, emptyOutDir: true },
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
   return {
     dir,
     read: (file) => readFileSync(join(dir, file), "utf8"),

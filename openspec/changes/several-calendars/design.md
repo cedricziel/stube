@@ -134,13 +134,19 @@ colour. No row means shown, in the calendar's colour. So a calendar that is newl
 appears at once. It is on the server, so the choice is the same on every device. Nobody
 else can read it, and it changes no access.
 
+A choice ends with the access, so a calendar that somebody gets again appears as new. A
+deletion does that at once. After the end of a share, or when a member leaves or becomes a
+guest, it follows the event, and a daily job finds the shares that expired. What a person
+chose for their own calendars waits with those.
+
 Hiding is for the screens. The phone app has its own switches, so it still gets hidden
 calendars. The answers of an assistant contain them too, unless it asks with `shown`.
 The screens ask `GET /occurrences?shown=true`, so events that nobody looks at do not use
 up the work that one answer may cost.
 
 What a person has just saved or moved is never hidden from them: that one calendar is
-shown again. Today all are.
+shown again. A link or a search result shows its calendar on that page only, and the kept
+choice stays. A choice that cannot be saved is put back, and the page says so.
 
 The last view is kept in the browser, because a phone and a wide window need different
 ones. The key names household and account. It holds one word and no content. When it is
@@ -395,8 +401,14 @@ person's name. Its menu has what this person may do: colour, rename, share, save
 file, delete. At the right are the title, Today, previous and next, and the choice
 between Day, Work week, Week and Month.
 
+The width that counts is that of the window, and what is inside the right column goes by the
+width of that column. So the month has the list of the day beside it only where both fit.
+A guest with one calendar has nothing to choose: there is no column, and **New event** is
+beside the title.
+
 Below 860 pixels the list is a `Dialog` behind a **Calendars** button that says how many
-are hidden. Below 560 pixels the first view is Day, else Week. Week at that width scrolls
+are hidden. Back closes it before it leaves Calendar. An action that asks or says something
+closes it first, so that there is one dialog at a time. Below 560 pixels the first view is Day, else Week. Week at that width scrolls
 no page sideways: it shows the days as columns without titles on the blocks, and choosing
 a day opens it. Month stays as it is.
 
@@ -427,10 +439,18 @@ Day, Work week and Week are one component with one or more columns.
   first event of the days when that is earlier. A line marks the present time.
 
 **An empty hour.** A click or a tap on an empty place in the grid opens the form with that
-day and the full hour that was hit, one hour long, in Private. 23:00 ends at midnight. In the night when an hour is missing, that hour opens the next one,
-because the time does not exist. There is no dragging and no keyboard stop for each hour.
-With the keyboard **New event** starts on the chosen day, as it does today. The empty places
-have no role and no name, so a screen reader does not meet 24 silent targets for each day.
+day and the full hour that was hit, one hour long, in Private. 23:00 ends at midnight. In the
+night when an hour is missing, that hour opens the next one, because the time does not exist.
+The hour before it then ends an hour later by the clock, which is one hour long. A click that
+only closes a menu opens nothing, and neither does one while the events are not loaded.
+There is no dragging and no keyboard stop for each hour. With the keyboard **New event**
+starts on the chosen day, as it does today. The empty places have no role and no name, so a
+screen reader does not meet 24 silent targets for each day.
+
+**After a save.** The hours open where they always do. An event that was saved, or moved in
+its form, is then brought into view as one that a link leads to, without animation, or else
+the "+n" that counts it. The focus stays where it goes today. A move in a menu leaves the hours
+where they are, and a restored calendar has no one event to show.
 
 **Keyboard and screen reader.** The column heads are one tab stop. Left and Right move by
 a day and Page Up and Page Down by the length of the view, as arrow keys do in the month.
@@ -480,14 +500,17 @@ CREATE TABLE calendar_display (
 
 For an added calendar, `account_id` null means without an owner. `calendar_display` has
 forced row-level security. Its rows go with the person's private calendar: when the account
-is deleted, or 30 days after the membership ended. No existing row is rewritten: `calendar_id IS NULL`
+is deleted, or 30 days after the membership ended. A row for a calendar of somebody else, or
+for Household, goes when that person cannot see it any more. No existing row is rewritten: `calendar_id IS NULL`
 stays Household.
 
 **Rollback.** Restore the pre-upgrade backup and start the previous binary, as in
 `member-calendars`. The previous binary refuses the newer schema. It would not find added
 calendars, so export what was added since the backup first.
 
-**Events.** Emits none. Consumes the membership and account events it already does.
+**Events.** Emits none. Consumes the membership and account events it already does, and
+`share.updated`, `share.deleted` and `share.left` to forget what a person chose for a
+calendar that they lost.
 
 **On disk.** Exports hold RFC 5545 files and one `calendar.json` for each added calendar.
 
@@ -542,6 +565,14 @@ Found while building this change:
   became orange.
 - Decision 4 and Data: a choice hangs on the person's private calendar and not on the
   account, so it goes with it and the daily job has nothing to do.
+- Decision 4, group 5: a choice also ends with the access. Without that, a calendar that is
+  shared a second time could stay hidden from someone who does not remember why. The event
+  comes a moment after the end of the share. Who gets the calendar back within that moment
+  keeps the choice.
+- Decision 4, group 5: `shown` counts for a calendar that the request names too, so the
+  answer for a hidden one is empty.
+- Tasks: the list at the top keeps what is hidden already in group 5, before the column of
+  group 6 is there.
 - Decision 12: the button for what is not drawn takes the last lane. Beside three full lanes
   of a week it had no width.
 - Tasks: groups 7 and 12, the views, come before groups 5 and 6. They need nothing of them,
@@ -601,13 +632,44 @@ Found while building this change:
 Group 8 amends the sharing spec of the unarchived change `authorization` where it says
 that the sharing tools serve Files only, in the pull request that changes them.
 
+- Decision 11: **Change colour for you** is in the menu of Private, Household and every
+  calendar of someone else. The owner of an added one changes its colour for everyone. There
+  is no way back to "the calendar's own colour" on the page, only in the API: a person picks
+  that colour instead.
+- Decision 11: **Save as a file** for Private and Household moved from **More actions** into
+  their own menus. A guest, who has no list, still finds it in **More actions**.
+- Tasks: groups 6 and 13 are built together.
+
+## Measured
+
+2026-12-29, a release build and its database on one machine with 6 cores, synthetic events, one
+person with 12 added calendars and 20,000 events in all:
+
+| What | Time |
+| --- | --- |
+| One answer for a week, 5 % of the events repeat weekly without an end | 27 to 33 ms |
+| The whole week as the page loads it, 672 events in 4 answers | 0.12 s |
+| One answer for a week when all 20,000 repeat weekly without an end | 0.37 to 0.39 s, complete |
+| The list of the 14 calendars | 14 to 20 ms |
+| An import of 20,000 events, 5 MB | 0.35 to 0.45 s |
+| A new share by another person during that import | 0.02 to 0.31 s, at most until the import ends |
+| The week or the list during that import | 20 to 50 ms |
+
+- **Access:** the list reads the access 6 times for each added calendar after a change of
+  access, and 4 times otherwise. 22 calendars take 16 to 22 ms.
+- **Search after an import:** a job tells search about 1,000 to 1,400 events a second, so about
+  20 seconds for 20,000. Until it is done, saving one event takes 0.1 to 0.5 s instead of
+  about 10 ms. With five such imports in a row most saves took 0.3 to 1.8 s.
+- **Many answers:** each answer reads the week again. All 20,000 days of the last case would
+  be 100 answers of 0.4 s. No real week has that many events.
+
 ## Risks / Trade-offs
 
 - **A person shares the wrong calendar.** Only the owner can, one share at a time, after
   a question with the number of events. Private cannot be shared at all.
 - **Many calendars in one range.** A person can see up to 20 for each member of the
-  household. The limits of one answer hold, and hidden ones are not read. Group 15
-  measures a week over 12 calendars with 20,000 events in all.
+  household. The limits of one answer hold, and hidden ones are not read. See
+  "Measured" for 12 calendars with 20,000 events in all.
 - **Phones find a new calendar late**, some only when the account is added again. The
   guide already says so.
 - **A phone may nag when a change of name is refused.** Group 15 tries it. If one does,

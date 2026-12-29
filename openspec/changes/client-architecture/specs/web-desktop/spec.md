@@ -378,6 +378,16 @@ Below the compact breakpoint (720 CSS px) the shell SHALL show one app full scre
 - **WHEN** a member opens the shell in a 390×844 viewport and opens Files and then Photos
 - **THEN** only Photos is visible, the switcher lists both, and the browser back action returns to the previous screen
 
+#### Scenario: Back closes what lies over the app
+
+- **WHEN** the launcher, a search, a sheet or a photo viewer is open and the member uses the browser's back action
+- **THEN** it closes, the app stays as it was, at the same scroll position, and the browser does not leave Stube
+
+#### Scenario: Close button in the launcher
+
+- **WHEN** the launcher fills a phone's screen
+- **THEN** it shows a Close button
+
 #### Scenario: Layout untouched on the phone
 
 - **WHEN** the member changes apps on the phone and later opens the desktop at 1440×900

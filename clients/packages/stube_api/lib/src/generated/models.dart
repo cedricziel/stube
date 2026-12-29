@@ -1270,6 +1270,40 @@ enum CalendarColour {
   String toJson() => wire;
 }
 
+/// What changes for the caller only. What is left out stays as it is.
+class CalendarDisplay {
+  const CalendarDisplay({this.colour, this.hidden});
+
+  factory CalendarDisplay.fromJson(Map<String, dynamic> json) =>
+      CalendarDisplay(
+        colour: json.containsKey('colour')
+            ? (json['colour'] == null
+                  ? const Patch.clear()
+                  : Patch.set(json['colour'] as String))
+            : null,
+        hidden: json.containsKey('hidden')
+            ? (json['hidden'] == null
+                  ? const Patch.clear()
+                  : Patch.set(json['hidden'] as bool))
+            : null,
+      );
+
+  final Patch<String>? colour;
+  final Patch<bool>? hidden;
+  Map<String, dynamic> toJson() => {
+    if (colour != null)
+      'colour': switch (colour!) {
+        PatchSet<String>(:final value) => value,
+        PatchClear<String>() => null,
+      },
+    if (hidden != null)
+      'hidden': switch (hidden!) {
+        PatchSet<bool>(:final value) => value,
+        PatchClear<bool>() => null,
+      },
+  };
+}
+
 /// A calendar to add. Only the person who adds it sees it.
 class CalendarDraft {
   const CalendarDraft({this.colour, required this.name});
@@ -1607,6 +1641,7 @@ class CalendarInfo {
     this.canTakeOver,
     required this.colour,
     required this.events,
+    required this.hidden,
     required this.id,
     required this.kind,
     required this.name,
@@ -1623,6 +1658,7 @@ class CalendarInfo {
         : json['can_take_over'] as bool,
     colour: CalendarColour.fromJson(json['colour'] as String),
     events: json['events'] as int,
+    hidden: json['hidden'] as bool,
     id: json['id'] as String,
     kind: CalendarKind.fromJson(json['kind'] as String),
     name: json['name'] as String,
@@ -1642,6 +1678,7 @@ class CalendarInfo {
   final bool? canTakeOver;
   final CalendarColour colour;
   final int events;
+  final bool hidden;
   final String id;
   final CalendarKind kind;
   final String name;
@@ -1654,6 +1691,7 @@ class CalendarInfo {
     if (canTakeOver != null) 'can_take_over': canTakeOver!,
     'colour': colour.toJson(),
     'events': events,
+    'hidden': hidden,
     'id': id,
     'kind': kind.toJson(),
     'name': name,
