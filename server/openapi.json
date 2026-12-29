@@ -697,7 +697,7 @@
             "type": "boolean"
           },
           "state_at_startup": {
-            "description": "`present` or `missing`, as the configured path was when the module started; an\nadded folder's is as it is now.",
+            "description": "`present`, `missing` or `unreadable`, as the configured path was when the module\nstarted; an added folder's is as it is now.",
             "type": "string"
           }
         },

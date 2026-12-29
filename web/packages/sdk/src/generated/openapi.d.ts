@@ -3395,8 +3395,8 @@ export interface components {
             /** @description Whether the mount is read-only, which it always is. */
             read_only: boolean;
             /**
-             * @description `present` or `missing`, as the configured path was when the module started; an
-             *     added folder's is as it is now.
+             * @description `present`, `missing` or `unreadable`, as the configured path was when the module
+             *     started; an added folder's is as it is now.
              */
             state_at_startup: string;
         };
