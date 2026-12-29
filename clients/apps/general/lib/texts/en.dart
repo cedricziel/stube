@@ -43,4 +43,139 @@ class EnglishHubTexts extends HubTexts {
   @override
   String get signOutMeaning =>
       'Stube Hub forgets your sign-in on this phone. Your data stays on the server.';
+  @override
+  String get signedInUnnamed => "You're signed in";
+  @override
+  String signedInAs(String name) => 'Signed in as $name';
+  @override
+  String get signingOut => 'Signing out…';
+  @override
+  String get signOutBusy =>
+      "Signing out didn't happen because another task is using this account. You're still signed in. Try again.";
+  @override
+  String get signOutKeptSignIn =>
+      "Couldn't remove your sign-in from this phone. Try signing out again.";
+  @override
+  String get signOutUnfinished =>
+      "Signing out didn't finish. You may still be signed in. Try again.";
+  @override
+  String copyAddress(String? app) => 'Copy ${app ?? 'server'} address';
+  @override
+  String addressCopied({required bool app}) =>
+      app ? 'App address copied' : 'Server address copied';
+  @override
+  String addressNotCopied({required bool app}) => app
+      ? "Couldn't copy the app address."
+      : "Couldn't copy the server address.";
+  @override
+  String shareAddress(String? app) => 'Share ${app ?? 'server'} address';
+  @override
+  String get shareNotOpened => "Couldn't open the share sheet. Try again.";
+  @override
+  String get household => 'Household';
+  @override
+  String get householdLoading => 'Loading…';
+  @override
+  String get householdUnknown => 'Unknown';
+  @override
+  String get chooseHousehold => 'Choose another household';
+  @override
+  String get switchHousehold => 'Switch household';
+  @override
+  String get filterHouseholds => 'Filter households';
+  @override
+  String get clearHouseholdFilter => 'Clear household filter';
+  @override
+  String get noMatchingHouseholds => 'No matching households';
+  @override
+  String get currentHousehold => 'Current';
+  @override
+  String get refreshHouseholds => 'Refresh households';
+  @override
+  String get householdsNotLoaded => "Couldn't load your households.";
+  @override
+  String get signInOnceMore => 'Sign in again';
+  @override
+  String get householdMembers => 'Household members';
+  @override
+  String get peopleAndRoles => 'People and roles';
+  @override
+  String noLongerMember(String household) =>
+      'You are no longer a member of $household. It was taken off your list.';
+  @override
+  String householdNeedsSignIn(String household) =>
+      '$household needs you to sign in again before you can open it.';
+  @override
+  String householdNotSwitched(String household) =>
+      "Couldn't switch to $household.";
+  @override
+  String stillIn(String household) => "You're still in $household.";
+  @override
+  String get apps => 'Modules';
+  @override
+  String appsOn(int count) => '$count turned on';
+  @override
+  String get searchHousehold => 'Search household';
+  @override
+  String get files => 'Files';
+  @override
+  String get photos => 'Photos';
+  @override
+  String get music => 'Music';
+  @override
+  String get tasks => 'Tasks';
+  @override
+  String get calendar => 'Calendar';
+  @override
+  String get contacts => 'Contacts';
+  @override
+  String both(String first, String last) => '$first and $last';
+  @override
+  String get sessions => 'Sessions and devices';
+  @override
+  String get sessionsMeaning => 'Review sign-ins or sign out another device';
+  @override
+  String get offlineFolder => 'Offline folder';
+  @override
+  String get offlineFolderMeaning => 'Keep a private copy on this Mac';
+  @override
+  String get checkedCopy => 'Checked folder copy';
+  @override
+  String get checkedCopyMeaning => 'Save and verify a new copy from Home';
+  @override
+  String get openLink => 'Open a link';
+  @override
+  String openLinkMeaning({required bool files}) =>
+      files ? 'An app address, Files folder or file' : 'An app address';
+  @override
+  String get backups => 'Backups';
+  @override
+  String get backupStatusAgain => 'Retry server status';
+  @override
+  String get noBackup => 'No backup recorded yet';
+  @override
+  String get noBackupAdvice =>
+      'Check that scheduled backups are enabled and separate storage is connected.';
+  @override
+  String get noGoodBackup => 'No successful backup recorded.';
+  @override
+  String lastGoodBackup(String when) => 'Last good backup: $when';
+  @override
+  String get backupsStopped =>
+      'Backups have stopped. Check the schedule and reconnect the original storage.';
+  @override
+  String get backupFull =>
+      'The backup destination is full. Free space there or choose another destination.';
+  @override
+  String get backupFailed =>
+      'The last attempt failed. Check the backup service log and reconnect the original storage before the next retry.';
+  @override
+  String get checkAgain => 'Check again';
+  @override
+  String get howToRecover => 'How to recover';
+  @override
+  String get hideRecovery => 'Hide recovery steps';
+  @override
+  String get recoverySteps =>
+      'A recorded success cannot confirm the copy still exists. Keep the old host offline. Have the operator run deep verification on a trusted copy on an empty replacement before restoring with the separately saved key. If either step fails, keep the replacement offline.\n\nLater changes will be lost. Reconnect external media separately. Review members, shares and sign-in methods. Revoke restored sessions and app passwords that should no longer work before reopening access.';
 }

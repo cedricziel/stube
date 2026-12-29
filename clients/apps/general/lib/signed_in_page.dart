@@ -74,19 +74,18 @@ class _SignedInPageState extends State<SignedInPage> with AddressSharing {
         case AccountSignedOut():
           signedOut = true;
         case AccountSignOutBlocked():
-          said = "Signing out didn't happen because another task is using this account. You're still signed in. Try again.";
+          said = HubTexts.of(context).signOutBusy;
         case AccountSignOutPartial(:final leftover):
           switch (leftover) {
             case SignOutLeftover.secret || SignOutLeftover.revokedSecret:
-              said = "Couldn't remove your sign-in from this phone. Try signing out again.";
+              said = HubTexts.of(context).signOutKeptSignIn;
             case SignOutLeftover.record || SignOutLeftover.cache:
               signedOut = true;
               said = HubTexts.signedOutOf(context).signedOutDataLeft;
           }
       }
     } on Object {
-      said =
-          "Signing out didn't finish. You may still be signed in. Try again.";
+      if (mounted) said = HubTexts.of(context).signOutUnfinished;
     }
     if (!mounted) return;
     widget.onSigningOutChanged?.call(false);
@@ -104,67 +103,74 @@ class _SignedInPageState extends State<SignedInPage> with AddressSharing {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
+    final says = HubTexts.of(context);
     final session = widget.session;
     final name = session.record.name?.trim() ?? '';
     final address = canonicalOrigin(session.server.origin).toString();
     final serverName = session.server.info.name.trim();
-    return Scaffold(
-      body: StubeActionPage(
-        body: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            if (widget.intro case final intro?) ...<Widget>[
-              StubeMessageBlock.info(message: intro),
-              SizedBox(height: tokens.space4),
-            ],
-            Semantics(
-              header: true,
-              child: Text(
-                name.isEmpty ? "You're signed in" : 'Signed in as $name',
-                style: text.titleLarge,
-              ),
-            ),
-            SizedBox(height: tokens.space2),
-            if (serverName.isNotEmpty) Text(serverName, style: text.bodyLarge),
-            Row(
-              children: [
-                Expanded(child: Text(address, style: text.bodyMedium)),
-                CopyAddressButton(
-                  key: ValueKey(widget.session),
-                  address: address,
-                  enabled: !_busy,
+    return StubeTranslated(
+      child: Scaffold(
+        body: StubeActionPage(
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              if (widget.intro case final intro?) ...<Widget>[
+                StubeMessageBlock.info(message: intro),
+                SizedBox(height: tokens.space4),
+              ],
+              Semantics(
+                header: true,
+                child: Text(
+                  name.isEmpty ? says.signedInUnnamed : says.signedInAs(name),
+                  style: text.titleLarge,
                 ),
-                shareAddressButton(
-                  address,
-                  key: ValueKey((widget.session, _busy)),
-                  enabled: !_busy,
+              ),
+              SizedBox(height: tokens.space2),
+              if (serverName.isNotEmpty)
+                Text(serverName, style: text.bodyLarge),
+              Row(
+                children: [
+                  Expanded(child: Text(address, style: text.bodyMedium)),
+                  CopyAddressButton(
+                    key: ValueKey(widget.session),
+                    address: address,
+                    enabled: !_busy,
+                  ),
+                  shareAddressButton(
+                    address,
+                    key: ValueKey((widget.session, _busy)),
+                    enabled: !_busy,
+                  ),
+                ],
+              ),
+              if (!_busy) ?shareError(address),
+              if (widget.household case final household?
+                  when !_busy) ...<Widget>[
+                SizedBox(height: tokens.space4),
+                household,
+              ],
+              if (widget.extra case final extra? when !_busy) ...<Widget>[
+                SizedBox(height: tokens.space4),
+                extra,
+              ],
+              if (_notice case final notice?) ...<Widget>[
+                SizedBox(height: tokens.space4),
+                Semantics(
+                  liveRegion: true,
+                  child: StubeMessageBlock.error(message: notice),
                 ),
               ],
-            ),
-            if (!_busy) ?shareError(address),
-            if (widget.household case final household? when !_busy) ...<Widget>[
-              SizedBox(height: tokens.space4),
-              household,
             ],
-            if (widget.extra case final extra? when !_busy) ...<Widget>[
-              SizedBox(height: tokens.space4),
-              extra,
-            ],
-            if (_notice case final notice?) ...<Widget>[
-              SizedBox(height: tokens.space4),
-              Semantics(
-                liveRegion: true,
-                child: StubeMessageBlock.error(message: notice),
+          ),
+          actions: <Widget>[
+            OutlinedButton(
+              onPressed: _busy ? null : _signOut,
+              child: Text(
+                _busy ? says.signingOut : StubeTexts.of(context).signOut,
               ),
-            ],
+            ),
           ],
         ),
-        actions: <Widget>[
-          OutlinedButton(
-            onPressed: _busy ? null : _signOut,
-            child: Text(_busy ? 'Signing out…' : 'Sign out'),
-          ),
-        ],
       ),
     );
   }
