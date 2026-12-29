@@ -141,7 +141,7 @@ test.skipIf(!existsSync(manifest) || !existsSync(join(SHELL_DIST, "importmap.jso
             window as unknown as { __stubeBridgePush: (type: string, payload: object) => void }
           ).__stubeBridgePush("route", { path: "/" });
         });
-        await page.getByRole("grid").waitFor();
+        await page.getByRole("region", { name: "Hours" }).waitFor();
         expect(errors.filter((error) => !error.includes("503"))).toEqual([]);
       } finally {
         await browser.close();

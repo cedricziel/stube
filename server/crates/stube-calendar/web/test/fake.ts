@@ -123,6 +123,8 @@ export class Fake {
 
   /** The browser keeps the last view for each person. No other test is this one. */
   private readonly accountId = crypto.randomUUID();
+  /** The view that they used before in this browser. */
+  last: string | undefined = "month";
   /** What the page asks of its host, once opened. */
   ctx = createTestContext();
 
@@ -163,6 +165,10 @@ export class Fake {
         },
       },
     ) as typeof base;
+    const { householdId } = this.ctx.session;
+    const key = `stube.calendar.view.${householdId}.${this.accountId}`;
+    if (this.last && !localStorage.getItem(key))
+      localStorage.setItem(key, this.last);
     return render(Root, { ctx: this.ctx });
   }
 }

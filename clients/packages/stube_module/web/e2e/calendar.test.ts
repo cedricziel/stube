@@ -28,6 +28,7 @@ function local(iso: string, timeZone: string): string {
 
 /** Goes to March 2027, from whatever month it is now. */
 async function openMarch(page: Page) {
+  await page.getByText("Month", { exact: true }).click();
   await page.getByRole("grid").waitFor();
   const now = new Date();
   const months = (2027 - now.getFullYear()) * 12 + 2 - now.getMonth();

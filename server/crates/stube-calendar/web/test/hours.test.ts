@@ -190,3 +190,169 @@ test.each([360, 1100])("Day fits %s pixels", async (width) => {
   for (const button of within(hours).getAllByRole("button"))
     expect(button.getBoundingClientRect().height).toBeGreaterThanOrEqual(22);
 });
+
+async function openWeek(fake: Fake, as = "Week", locale?: string) {
+  const view = fake.open(locale);
+  await fireEvent.click(view.getByRole("radio", { name: as }));
+  await view.findByRole("region", { name: "Hours" });
+  return view;
+}
+const heads = (view: ReturnType<Fake["open"]>) =>
+  [
+    ...view.container.querySelectorAll<HTMLElement>("[data-day]"),
+  ].map((head) => head.dataset["day"]?.slice(-2));
+
+test("starts the week where the person lives", async () => {
+  const fake = busy();
+  const british = await openWeek(fake);
+  expect(heads(british)).toEqual(["15", "16", "17", "18", "19", "20", "21"]);
+  expect(british.getByRole("heading", { level: 2 }).textContent).toMatch(
+    /^15\s*–\s*21 March 2027$/,
+  );
+  await waitFor(() => {
+    expect(fake.asked.at(-1)?.get("from")).toBe("2027-03-15");
+  });
+  expect(fake.asked.at(-1)?.get("to")).toBe("2027-03-22");
+  cleanup();
+  const american = await openWeek(busy(), "Week", "en-US");
+  expect(heads(american)).toEqual(["14", "15", "16", "17", "18", "19", "20"]);
+});
+
+test("leaves out the locale's weekend", async () => {
+  const fake = busy();
+  const british = await openWeek(fake, "Work week");
+  expect(heads(british)).toEqual(["15", "16", "17", "18", "19"]);
+  // Saturday belongs to the same work week. The next one is a week later.
+  await fireEvent.click(british.getByRole("button", { name: "Next week" }));
+  expect(heads(british)).toEqual(["22", "23", "24", "25", "26"]);
+  cleanup();
+  const egyptian = await openWeek(busy(), "Work week", "en-EG");
+  expect(heads(egyptian)).toEqual(["14", "15", "16", "17", "18"]);
+});
+
+test("draws bars over several days", async () => {
+  await page.viewport(1100, 740);
+  const view = await openWeek(busy());
+  const fair = await view.findAllByRole("button", { name: /^Fair/ });
+  expect(fair).toHaveLength(3);
+  // One title over all three days, and one tab stop. Each day reads it.
+  expect(view.getAllByText("Fair")).toHaveLength(1);
+  expect(fair.map(({ tabIndex }) => tabIndex)).toEqual([0, -1, -1]);
+  const [first, second] = fair.map((bar) => bar.getBoundingClientRect());
+  expect(first?.top).toBe(second?.top);
+  expect(Math.abs((first?.right ?? 0) - (second?.left ?? 9))).toBeLessThan(2);
+  const title = view.getByText("Fair").getBoundingClientRect();
+  expect(title.width).toBeGreaterThan(2 * (first?.width ?? 0));
+  // Over midnight it is on both days.
+  expect(view.getAllByRole("button", { name: /^Night train/ })).toHaveLength(2);
+});
+
+const focused = () => document.activeElement as HTMLElement | null;
+const press = async (key: string) => {
+  const from = focused();
+  if (!from) throw new Error("Nothing has the focus");
+  await fireEvent.keyDown(from, { key });
+};
+
+test("arrow keys move between days", async () => {
+  const view = await openWeek(busy());
+  const stops = () =>
+    view.container.querySelectorAll<HTMLElement>('[data-day][tabindex="0"]');
+  expect(stops()).toHaveLength(1);
+  stops()[0]?.focus();
+  await view.findAllByRole("button", { name: /^Fair/ });
+  expect(focused()?.getAttribute("aria-label")).toBe(
+    "Wednesday, 17 March 2027, today, 4 events",
+  );
+  const at = async (key: string, day: string) => {
+    await press(key);
+    await waitFor(() => {
+      expect(focused()?.dataset["day"]).toBe(day);
+    });
+    expect(stops()).toHaveLength(1);
+  };
+  await at("ArrowRight", "2027-03-18");
+  await at("End", "2027-03-21");
+  await at("ArrowRight", "2027-03-22");
+  await at("ArrowLeft", "2027-03-21");
+  await at("Home", "2027-03-15");
+  cleanup();
+  // In a work week, the day after Friday is Monday.
+  const work = await openWeek(busy(), "Work week");
+  work.container.querySelector<HTMLElement>('[data-day="2027-03-17"]')?.focus();
+  await press("End");
+  await press("ArrowRight");
+  await waitFor(() => {
+    expect(focused()?.dataset["day"]).toBe("2027-03-22");
+  });
+});
+
+test("Page Down moves by a week", async () => {
+  const view = await openWeek(busy());
+  view.container.querySelector<HTMLElement>('[data-day="2027-03-17"]')?.focus();
+  await press("PageDown");
+  await waitFor(() => {
+    expect(focused()?.dataset["day"]).toBe("2027-03-24");
+  });
+  await press("PageUp");
+  await waitFor(() => {
+    expect(focused()?.dataset["day"]).toBe("2027-03-17");
+  });
+});
+
+test("Enter opens the day", async () => {
+  const view = await openWeek(busy());
+  const day = view.getByRole("button", { name: /^Thursday, 18 March/ });
+  // Enter on a button is a click.
+  await fireEvent.click(day);
+  await waitFor(() => {
+    expect(view.getByRole("heading", { level: 2 }).textContent).toBe(
+      "Thursday, 18 March 2027",
+    );
+  });
+  expect(focused()).toBe(view.getByRole("region", { name: "Hours" }));
+  await view.findByRole("button", { name: /^Night train/ });
+});
+
+test("New event starts on the chosen day", async () => {
+  const view = await openWeek(busy());
+  view.container.querySelector<HTMLElement>('[data-day="2027-03-17"]')?.focus();
+  await press("ArrowRight");
+  await view.findAllByRole("button", { name: /^Fair/ });
+  await fireEvent.click(view.getByRole("button", { name: "New event" }));
+  const form = await view.findByRole("form", { name: "New event" });
+  const starts = [...form.querySelectorAll<HTMLInputElement>('[type="date"]')];
+  expect(starts[0]?.value).toBe("2027-03-18");
+});
+
+test("the first view is Day in a narrow window and Week in a wide one", async () => {
+  const open = async (width: number) => {
+    cleanup();
+    await page.viewport(width, 740);
+    const fake = busy();
+    fake.last = undefined;
+    const view = fake.open();
+    await view.findByRole("region", { name: "Hours" });
+    return heads(view).length;
+  };
+  expect(await open(360)).toBe(0);
+  expect(await open(1100)).toBe(7);
+});
+
+test.each([360, 860])("Week fits %s pixels", async (width) => {
+  await page.viewport(width, 740);
+  const view = await openWeek(busy());
+  await view.findAllByRole("button", { name: /^Fair/ });
+  for (const label of ["Calendar", "Hours"]) {
+    const box = view.getByRole("region", { name: label });
+    expect(box.scrollWidth).toBeLessThanOrEqual(box.clientWidth);
+  }
+  // Without room for a title, a block still says it.
+  const dentist = view.getByRole("button", { name: /^Dentist/ });
+  expect(dentist.innerText.trim() !== "").toBe(width > 560);
+  for (const scheme of ["light", "dark"]) {
+    document.documentElement.dataset["scheme"] = scheme;
+    expect(await axeViolations(view.container)).toEqual([]);
+  }
+  delete document.documentElement.dataset["scheme"];
+});
