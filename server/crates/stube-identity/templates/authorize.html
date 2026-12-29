@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% block title %}{% if first_party %}Continue{% else %}Allow access{% endif %}{% endblock %}
+{% block lang %}{{ t.lang }}{% endblock %}
+{% block title %}{% if first_party %}{{ t.proceed.title }}{% else %}Allow access{% endif %}{% endblock %}
 {% block content %}
 {% if first_party %}
-<h1>Continue as {{ display_name }}</h1>
-<p class="intro">{{ client_name }} signs in as <strong>{{ display_name }}</strong> ({{ username }}){% if households.len() == 1 %} in <strong>{{ households[0].name }}</strong>{% else if households.len() > 1 %} in the household you choose below{% endif %}.</p>
+<h1>{{ heading }}</h1>
+<p class="intro">{{ client_name }} {{ t.proceed.signs_in_as }} <strong>{{ display_name }}</strong> ({{ username }}){% if households.len() == 1 %} {{ t.proceed.in_household }} <strong>{{ households[0].name }}</strong>{% else if households.len() > 1 %} {{ t.proceed.in_chosen_household }}{% endif %}{{ t.proceed.sentence_end }}</p>
 {% else %}
 <h1>Allow {{ client_name }}?</h1>
 <p class="intro"><strong>{{ client_name }}</strong>{% if unverified %} (unverified){% endif %} wants access as <strong>{{ display_name }}</strong> ({{ username }}){% if households.len() == 1 %} in <strong>{{ households[0].name }}</strong>{% else if households.len() > 1 %} in the household you choose below{% endif %} and returns you to <strong>{{ redirect_host }}</strong>.</p>
@@ -33,13 +34,13 @@
 <input type="hidden" name="request" value="{{ request }}">
 {% if households.len() > 1 %}
 <fieldset>
-<legend>Household</legend>
+<legend>{{ t.proceed.household }}</legend>
 {% for household in households %}<label class="choice"><input type="radio" name="household" value="{{ household.id }}" required{% if loop.first %} checked{% endif %}> {{ household.name }}</label>
 {% endfor %}</fieldset>
 {% else %}{% for household in households %}<input type="hidden" name="household" value="{{ household.id }}">{% endfor %}
 {% endif %}
-<button type="submit" name="decision" value="allow" class="primary">{% if first_party %}Continue{% else %}Allow{% endif %}</button>
-<button type="submit" name="decision" value="deny">{% if first_party %}Cancel{% else %}Deny{% endif %}</button>
-<button type="submit" name="decision" value="switch" formnovalidate>Use another account</button>
+<button type="submit" name="decision" value="allow" class="primary">{% if first_party %}{{ t.proceed.allow }}{% else %}Allow{% endif %}</button>
+<button type="submit" name="decision" value="deny">{% if first_party %}{{ t.proceed.cancel }}{% else %}Deny{% endif %}</button>
+<button type="submit" name="decision" value="switch" formnovalidate>{{ t.proceed.other_account }}</button>
 </form>
 {% endblock %}

@@ -2,8 +2,8 @@
 
 One group is one pull request, at most about 500 changed lines with its tests. Where a
 group says so, it is several. Each group runs its focused checks and the `verify` skill,
-and passes every applicable required CI check. A person who speaks German reads the texts
-before each merge. Groups 1 and 2 come before new onboarding screens, so that nobody
+and passes every applicable required CI check. The word list in the
+`stube-ui` skill settles the wording. Groups 1 and 2 come before new onboarding screens, so that nobody
 writes those texts twice.
 
 ## 1. Join in German
@@ -11,10 +11,10 @@ writes those texts twice.
 A person with a German phone reads the invitation, the account form, the recovery codes
 and **Continue as** in German.
 
-- [ ] 1.1 Start with `language_lookup_prefers_the_closest_match`, with `de-AT`, a list with weights, `fr`, a broken header and no header. Add the lookup and `Texts` for English and German to `stube-identity`.
-- [ ] 1.2 Start with `invitation_is_german_for_a_german_browser` and `invitation_stays_english_for_others`. Move the texts of the pages for joining, recovery codes and authorization into `Texts`, with `lang` and `Vary`. Include the texts that `webauthn.js` shows.
-- [ ] 1.3 Start with `sign_in_is_german_for_a_german_browser`. Do the same for the other sign-in, setup and error pages. A second pull request.
-- [ ] 1.4 Let `guide-pictures-live.test.ts` join once more with a German browser. Add the word list to the `stube-ui` skill.
+- [x] 1.1 Start with `language_lookup_prefers_the_closest_match`, with `de-AT`, a list with weights, `fr`, a broken header and no header. Add the lookup and `Texts` for English and German to `stube-identity`.
+- [x] 1.2 Start with `invitation_is_german_for_a_german_browser` and `invitation_stays_english_for_others`. Move the texts of the pages for joining and recovery codes and of **Continue as** into `Texts`, with `lang` and `Vary`. Include the texts that `webauthn.js` shows.
+- [ ] 1.3 Start with `sign_in_is_german_for_a_german_browser`. Do the same for the other sign-in, setup, security and error pages, and for the pages that list what an app may do. A second pull request.
+- [x] 1.4 Let `guide-pictures-live.test.ts` join once more with a German browser. Add the word list to the `stube-ui` skill.
 
 ## 2. Choose the language
 
