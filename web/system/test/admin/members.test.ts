@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { axeViolations } from "../axe.ts";
 import { json, members, openAdmin, problem } from "./fixtures.ts";
 
-const ADA = encodeURIComponent(members.items[2]?.id ?? "");
+const ADA = members.items[2]?.id ?? "";
 const row = async (name: string) => {
   const li = (await screen.findByText(name)).closest("li");
   if (!li) throw new Error(`no row for ${name}`);

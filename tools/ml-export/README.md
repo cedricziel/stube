@@ -27,3 +27,22 @@ Run the fast, offline exporter checks with:
 ```sh
 python3 -m unittest tools/ml-export/test_export.py
 ```
+
+## Golden vectors
+
+`reference.py` writes `server/crates/stube-ml/tests/fixtures/golden-vectors.json`, which
+`tests/golden.rs` compares with the worker. It uses only the upstream library, checkpoint and
+tokenizer, never the exported files or the worker, so that both sides cannot make the same
+mistake. Run it in the environment above after changing a golden photo, a search or the pinned
+checkpoint. It downloads about 1.5 GB into the work folder.
+
+```sh
+python tools/ml-export/reference.py --work /tmp/stube-ml-reference
+```
+
+To compare, fetch the published model and run the test:
+
+```sh
+STUBE_ML_MODELS=clip-xlmr-b32@1 STUBE_ML_MODEL_DIR=/tmp/models cargo run -p stube-ml -- fetch-models
+STUBE_ML_MODELS_DIR=/tmp/models cargo test -p stube-ml --test golden -- --ignored
+```

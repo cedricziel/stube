@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { tick } from "svelte";
-  import { tabbable, trapTab } from "./focus.ts";
+  import { moveFocus, tabbable, trapTab } from "./focus.ts";
   import { layerHook } from "./layer-hook.ts";
+  import { zoomedIn } from "./zoom.ts";
 
   let {
     open = $bindable(false),
@@ -53,25 +54,33 @@
   let release: (() => void) | undefined;
 
   $effect(() => {
-    if (!dialog) return;
-    if (open && !dialog.open) {
+    const node = dialog;
+    if (!node) return;
+    if (open && !node.open) {
       opener = document.activeElement;
-      dialog.showModal();
+      moveFocus(() => {
+        node.showModal();
+      });
       release = layerHook.open?.(() => {
         if (locked) return false;
         dialog?.close();
         return true;
       });
-      const all = tabbable(dialog);
+      const all = tabbable(node);
       // Not a corner control: Enter pressed once too often would close what was just opened.
       const first = all.find((el) => !cornerBox?.contains(el)) ?? all[0];
-      (first ?? dialog).focus();
-    } else if (!open && dialog.open) {
-      dialog.close();
+      moveFocus(() => {
+        (first ?? node).focus();
+      });
+    } else if (!open && node.open) {
+      node.close();
     }
   });
 
-  /** A phone held sideways shows less than this above its keyboard. */
+  /**
+   * A phone held sideways shows less than this above its keyboard. The dialog has `data-low` then,
+   * so that its content gives up room as well.
+   */
   const LOW = 260;
   let low = $state(false);
 
@@ -84,8 +93,7 @@
     if (!open || !dialog || !seen) return;
     const { style } = dialog;
     const fit = (): void => {
-      // Somebody who zooms in moves the window on purpose.
-      if (seen.scale > 1.01) return;
+      if (zoomedIn(seen)) return;
       const all = document.documentElement.clientHeight;
       const covered = Math.max(0, Math.round(all - seen.height));
       const above = Math.min(covered, Math.max(0, Math.round(seen.offsetTop)));
@@ -93,17 +101,19 @@
       style.setProperty("--below", `${String(covered - above)}px`);
       low = covered > 0 && seen.height < LOW;
     };
-    // The dialog got smaller around the field that somebody is about to fill in.
+    // Little is seen of the dialog, and it has to be the field that somebody is about to fill in.
     const resized = (): void => {
       fit();
-      const field = dialog?.querySelector(":focus");
-      if (low)
-        void tick().then(() => field?.scrollIntoView({ block: "nearest" }));
+      void tick().then(() => {
+        if (low)
+          dialog?.querySelector(":focus")?.scrollIntoView({ block: "nearest" });
+      });
     };
     const over = new AbortController();
     seen.addEventListener("resize", resized, over);
     seen.addEventListener("scroll", fit, over);
-    fit();
+    // The keyboard may be open already, from the dialog before this one.
+    resized();
     return () => {
       over.abort();
     };
@@ -129,6 +139,7 @@
   class="dialog"
   class:fullscreen
   class:low
+  data-low={low ? "" : undefined}
   class:fill={fullscreen && fill}
   class:bottom={placement === "bottom"}
   class:panel={variant === "panel"}
@@ -201,6 +212,10 @@
     grid-template-rows: minmax(0, 1fr);
     grid-template-columns: minmax(0, 1fr);
     min-block-size: calc(var(--space-16) * 2);
+    /* Content that needs more scrolls here, not under the buttons. The padding is room for a focus ring. */
+    overflow-y: auto;
+    margin: calc(-1 * var(--space-1));
+    padding: var(--space-1);
   }
   /* Along the bottom edge, square where it meets the edge and at most 44rem wide. */
   .dialog.bottom {

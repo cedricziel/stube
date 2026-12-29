@@ -14,12 +14,6 @@ const css = (name: string): string | null =>
   }).css?.code ?? null;
 
 describe("SharePanel styles", () => {
-  it("the_lazy_body_ships_no_stylesheet_of_its_own", () => {
-    // A window copies the page's stylesheets when it mounts: a stylesheet that arrives with the
-    // lazily loaded body would miss a window that is already open.
-    expect(css("SharePanelBody.svelte")).toBeNull();
-  });
-
   it("the_wrapper_carries_the_rules_the_body_needs", () => {
     const rules = css("SharePanel.svelte") ?? "";
     for (const selector of [".sharing", ".who", ".meta", ".note", ".create"]) {

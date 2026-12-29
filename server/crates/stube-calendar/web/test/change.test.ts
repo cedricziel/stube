@@ -162,13 +162,11 @@ test("opens all of an event that repeats too often", async () => {
 test("keeps a repeat it cannot show", async () => {
   const { fake, view, press, type, choose } = open({
     series: { ...choir, repeat: { frequency: "custom", interval: 1 } },
-    reminder: true,
   });
   await choose("All days");
   expect(view.getByRole("combobox", { name: "Repeats" }).textContent).toContain(
     "By its own rule, as before",
   );
-  expect(view.getByText(/added a reminder. It stays/)).toBeTruthy();
   await type("Title", "Big choir");
   await press("Save");
   await view.findByRole("grid");
@@ -281,9 +279,11 @@ test("an event it cannot show can still be deleted", async () => {
   const { view, title } = open({
     row: { repeats: false, recurrence_id: null },
     series: null,
+    reminder: true,
   });
   await fireEvent.click(await title());
   await view.findByText(/cannot show the details/);
+  expect(view.getByText(/added a reminder. It stays/)).toBeTruthy();
   expect(view.queryByRole("button", { name: "Save" })).toBeNull();
   expect(view.queryByLabelText("Title")).toBeNull();
   expect(view.getByRole("button", { name: "Delete event" })).toBeTruthy();

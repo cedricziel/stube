@@ -21,6 +21,12 @@ describe(RULE, () => {
     ).toBe(1);
   });
 
+  it("allows_a_type_called_base", () => {
+    const uses = "export const of = (base: Base): Base => base;\n";
+    expect(found(`import type { Base } from "./save.ts";\n${uses}`)).toBe(0);
+    expect(found(`import { type Base } from "./save.ts";\n${uses}`)).toBe(0);
+  });
+
   it("flags_a_helper_that_takes_the_method_and_a_path", () => {
     expect(found('call(api, "GET", "/household");\n')).toBe(1);
     expect(found('call(api, "DELETE", path, { signal });\n')).toBe(1);

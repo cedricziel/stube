@@ -6,11 +6,11 @@ import Testing
 
 private let uuid = "01903111-1111-7111-8111-111111111111"
 
-@Test func authenticatedPages() throws {
+@Test func authenticatedRequests() throws {
     let api = try Media(server: "https://home.example", token: "stube_pat_test")
     defer { api.close() }
-    let request = try api.request(.contents("stube:photos:album:\(uuid)"), cursor: "a&b")
-    #expect(request.url?.absoluteString == "https://home.example/api/photos/v1/albums/\(uuid)/assets?cursor=a%26b")
+    let request = try api.request(.thumb("stube:photos:asset:\(uuid)"))
+    #expect(request.url?.absoluteString == "https://home.example/api/photos/v1/assets/\(uuid)/thumbnail/thumb")
     #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer stube_pat_test")
     #expect(
         try api.request(.video("stube:photos:asset:\(uuid)")).url?.path == "/api/photos/v1/assets/\(uuid)/original"
@@ -40,6 +40,21 @@ private let uuid = "01903111-1111-7111-8111-111111111111"
     #expect(throws: MediaError.unavailable) { try Media.validate(200, ranged: true) }
 }
 
+private let pages = [
+    "https://home.invalid/api/photos/v1/albums?filter=all": #"""
+    {"items":[{"id":"stube:photos:album:\#(uuid)","title":"Trips","description":"","count":1,"role":"owner",
+    "shared":false,"updated_at":"2026-01-01T00:00:00Z","cover":"b"}],"next_cursor":"a&b"}
+    """#,
+    "https://home.invalid/api/photos/v1/albums/\(uuid)/assets?cursor=a%26b": #"""
+    {"items":[{"id":"c","kind":"video","taken_local":"2026-01-01T00:00:00","favourite":false,"archived":false,
+    "thumb_v":"1","has_motion":false}]}
+    """#,
+    "https://home.invalid/api/music/v1/tracks?sort=title": #"""
+    {"items":[{"id":"d","title":"Track","file":"f","file_name":"t.mp3","mime":"audio/mpeg","size":1,
+    "artists":[{"id":"e","name":"Artist"}]}]}
+    """#,
+]
+
 private final class Fixture: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -50,7 +65,10 @@ private final class Fixture: URLProtocol, @unchecked Sendable {
         var data = Data()
         var headers = [String: String]()
         var status = 403
-        if ok, let range = request.value(forHTTPHeaderField: "Range"), url.path.hasSuffix("/stream") {
+        if ok, let page = pages[url.absoluteString] {
+            data = Data(page.utf8)
+            status = 200
+        } else if ok, let range = request.value(forHTTPHeaderField: "Range"), url.path.hasSuffix("/stream") {
             let parts = range.dropFirst(6).split(separator: "-").compactMap { Int($0) }
             let wav =
                 Data([
@@ -94,16 +112,20 @@ private final class Fixture: URLProtocol, @unchecked Sendable {
     #expect(stream.player.currentItem == nil)
 }
 
-@Test func libraryPages() throws {
-    let decoder = JSONDecoder()
-    func decode(_ json: String) throws -> Page {
-        try decoder.decode(Page.self, from: Data(json.utf8))
-    }
-    let album = try decode(#"{"items":[{"id":"a","title":"Trips","cover":"b"}],"next_cursor":"more"}"#)
-    #expect(album.nextCursor == "more")
-    #expect(album.items.first?.cover == "b")
-    let contents = try decode(#"{"items":[{"id":"b","kind":"photo"},{"id":"c","kind":"video"}]}"#)
-    #expect(contents.items.map(\.kind) == ["photo", "video"])
-    let music = try decode(#"{"items":[{"id":"d","title":"Track","artists":[{"name":"Artist"}]}]}"#)
-    #expect(music.items.first?.artists?.first?.name == "Artist")
+@Test func libraryPages() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [Fixture.self]
+    let api = try Media(server: "https://home.invalid", token: "stube_pat_test", config: config)
+    defer { api.close() }
+    let albums = try await api.page(.albums)
+    #expect(albums.nextCursor == "a&b")
+    #expect(albums.items.first?.cover == "b")
+    let album = try #require(albums.items.first?.id)
+    let contents = try await api.page(.contents(album), cursor: albums.nextCursor)
+    #expect(contents.items.map(\.kind) == ["video"])
+    #expect(contents.nextCursor == nil)
+    let music = try await api.page(.tracks)
+    #expect(music.items.first?.artists == ["Artist"])
+    await #expect(throws: MediaError.denied) { try await api.page(.tracks, cursor: "unknown") }
+    await #expect(throws: MediaError.invalid) { try await api.page(.contents("stube:photos:asset:\(uuid)")) }
 }

@@ -13,16 +13,18 @@
   import { Button } from "@stube/ui";
   import { untrack } from "svelte";
   import {
+    apiClient,
     asProblem,
-    call,
     explain,
-    type Export,
     isStoredRefusal,
+    newKey,
     pause,
-    type Reply,
+    type Schemas,
     sectionSignal,
   } from "./api.ts";
   import { texts } from "./texts/index.ts";
+
+  type Export = Schemas["ExportSummary"];
 
   const t = texts();
 
@@ -56,27 +58,25 @@
       scope === "household"
         ? `household:${householdId}`
         : `account:${accountId ?? ""}:${householdId}`;
-    const key = keys.get(id) ?? crypto.randomUUID();
+    const key = keys.get(id) ?? newKey();
     keys.set(id, key);
     exporting = true;
     failure = null;
     current = null;
     try {
-      const reply = await call<Export>(ctx.api, "POST", "/exports", {
+      const reply = await apiClient(ctx.api).POST("/api/v1/exports", {
+        params: { header: { "Idempotency-Key": key } },
         body: { scope },
-        idempotencyKey: key,
         signal,
       });
       let latest: Export = reply.data;
       current = latest;
       while (running(latest)) {
         await pause(POLL_MS, signal);
-        const next: Reply<Export> = await call<Export>(
-          ctx.api,
-          "GET",
-          `/exports/${encodeURIComponent(latest.id)}`,
-          { signal },
-        );
+        const next = await apiClient(ctx.api).GET("/api/v1/exports/{id}", {
+          params: { path: { id: latest.id } },
+          signal,
+        });
         latest = next.data;
         current = latest;
       }

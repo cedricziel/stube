@@ -55,7 +55,9 @@ that has moved meanwhile.
 
 ### 4. Several
 
-The form starts with one field and **Add reminder**, up to five. Two at the same time are
+The form starts with one field, on "No reminder". When it has a time, **Add another reminder**
+adds a field, up to five. "No reminder" removes one, so a field never goes away under the
+keyboard. Two at the same time are
 refused for new ones. More than five from another app are all shown and kept.
 
 ### 5. Shared calendars
@@ -90,7 +92,7 @@ An app can add its own default alert to an event without one. Stube cannot preve
 The reminders of the series are for every day. **Only this day** copies them to that day and
 changes only the copy. A later change of the series leaves days that were changed one by one as
 they are, as it does for the title today. The form says how many such days there are when the
-reminders of the series change.
+reminders of the series change. It counts them in the event's text, which it reads anyway.
 
 When a person switches **All day** on or off, the number stays, and the form shows what it now
 means, such as "the day before at 23:50". It is never changed or removed in silence.
@@ -100,8 +102,8 @@ ring nine hours after its start. Nobody can choose that, so:
 
 - **The form** says "9 hours after the start" and asks for another time, or to remove it, before
   it saves.
-- **REST and MCP** refuse the change of kind with 400 at `reminders`, and say which reminder
-  needs a new time. The request has to give it another time or leave it out of its list. Its
+- **REST and MCP** refuse the change of kind with 400 at the entry, `/reminders/N`, that needs a
+  new time. Without a list in the request, N counts in the list of the event. The request has to give it another time or leave it out of its list. Its
   `id` alone is not enough, and neither is a request without `reminders`.
 - **A phone** cannot be asked. Its change is stored as it is. Reading an event with a time
   therefore also names a time up to 1,439 minutes after the start, so that the form and both
@@ -148,6 +150,13 @@ the path without a gate, which has nobody to ask, `Always` is refused. An app th
 gets `urn:stube:problem:mcp:confirmation-required`, nothing is stored, and the text does not
 send the person to a choice that would not help.
 
+A yes counts only for what its question said. The host seals with the question whether the
+module required it. When the module requires one by the time of the yes and did not before, for
+example because the calendar was shared meanwhile, the host asks again, and a call that waited
+for its answer is refused with 409. Between the last check and the call itself a moment is left.
+The host and the module use separate transactions, so a share in exactly that moment is not
+seen.
+
 **Why in the core.** It serves a concern of every module: consent for effects on other people.
 An assistant acts for one person, and whether a call reaches others depends on its arguments.
 Calendar is the only user at first, so the answer has two values and no more.
@@ -163,11 +172,13 @@ Calendar is the only user at first, so the answer has two values and no more.
 "Others have the calendar" is Household, and every other calendar that someone else can see.
 When a call names a reminder and the calendar or event is unknown, not visible to the caller or
 cannot be read, Calendar answers `Always` too, so the answer does not tell which it is. Removing a reminder and
-keeping one need no question of their own, and neither does a new start of an event whose
-reminder stays: these calls ask as the tool does today.
+keeping one need no question of their own. Neither does a change that makes an existing reminder
+ring at another time or more often: a new start, a new repeat, or switching between whole days
+and a time. These calls ask as the tool does today.
 
 `calendar_move_event` always asks already. When the event has a reminder and others have the new
-calendar, its question says so. `calendar_import_events` always asks too and stays as it is.
+calendar, its question says so, and Calendar answers `Always` for it. A yes to a question from
+before the calendar was shared then does not count. `calendar_import_events` always asks too and stays as it is.
 
 **The question** names the calendar and who has it, then the reminder and that it rings for
 them too, and the title last, because a person wrote it.

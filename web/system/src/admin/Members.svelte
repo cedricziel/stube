@@ -2,12 +2,15 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Checkbox, Dialog, Select } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
-  import { asProblem, call, explain, listAll } from "../api.ts";
+  import { apiClient, asProblem, explain } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import { adminTexts } from "../texts/admin/index.ts";
   import { texts } from "../texts/index.ts";
-  import type { Household, Member } from "./api.ts";
-  import { grantable, type Role, roleOptions } from "./roles.ts";
+  import type { Schemas } from "../api.ts";
+  import { grantable, type Role, roleName, roleOptions } from "./roles.ts";
+
+  /** The household grants no role but these. */
+  type Member = Schemas["HouseholdMember"] & { role: Role };
 
   let { ctx, readOnly = false }: { ctx: ModuleContext; readOnly?: boolean } =
     $props();
@@ -16,7 +19,9 @@
   /** From the texts of Settings, which shows the list too. */
   const { roles } = texts();
   const roleOf = ({ id, role }: Member) =>
-    id === ctx.session.accountId ? roles.yours(roles[role]) : roles[role];
+    id === ctx.session.accountId
+      ? roles.yours(roleName(role, roles))
+      : roleName(role, roles);
 
   const options = $derived(roleOptions(ctx.session.role, roles));
   const manageable = (m: Member) =>
@@ -39,23 +44,23 @@
   let household = $state(t.members.thisHousehold);
   let busy = $state(false);
 
-  const path = (m: Member) => `/household/members/${encodeURIComponent(m.id)}`;
-
   async function load(): Promise<void> {
-    const roster = listAll<Member>(ctx.api, "/household/members", ctx.signal);
+    const roster = apiClient(ctx.api)
+      .GET("/api/v1/household/members", { signal: ctx.signal })
+      .then(({ data }) => data.items as Member[]);
     if (readOnly) {
       members = await roster;
       return;
     }
     const [list, name] = await Promise.all([
       roster,
-      call<Household>(ctx.api, "GET", "/household", {
-        signal: ctx.signal,
-      }).then(
-        ({ data }) => data.name,
-        // Only wording: the list works without it.
-        () => household,
-      ),
+      apiClient(ctx.api)
+        .GET("/api/v1/household", { signal: ctx.signal })
+        .then(
+          ({ data }) => data.name,
+          // Only wording: the list works without it.
+          () => household,
+        ),
     ]);
     members = list;
     household = name;
@@ -66,7 +71,8 @@
     changing.add(member.id);
     failure = null;
     try {
-      await call(ctx.api, "PATCH", path(member), {
+      await apiClient(ctx.api).PATCH("/api/v1/household/members/{id}", {
+        params: { path: { id: member.id } },
         body: { role },
         signal: ctx.signal,
       });
@@ -86,7 +92,10 @@
     busy = true;
     failure = null;
     try {
-      await call(ctx.api, "DELETE", path(member), { signal: ctx.signal });
+      await apiClient(ctx.api).DELETE("/api/v1/household/members/{id}", {
+        params: { path: { id: member.id } },
+        signal: ctx.signal,
+      });
       members = members.filter((m) => m.id !== member.id);
       ctx.toast(t.members.removed(member.display_name));
     } catch (error) {
@@ -104,7 +113,8 @@
     busy = true;
     refusal = null;
     try {
-      await call(ctx.api, "POST", `${path(member)}/sign-out`, {
+      await apiClient(ctx.api).POST("/api/v1/household/members/{id}/sign-out", {
+        params: { path: { id: member.id } },
         body: { revoke_app_credentials: revokeCredentials },
         signal: ctx.signal,
       });

@@ -420,7 +420,7 @@ fn sweep_staging(
 }
 
 /// Whether `modified` is at least `grace` ago.
-fn older(modified: SystemTime, grace: Duration) -> bool {
+pub(crate) fn older(modified: SystemTime, grace: Duration) -> bool {
     SystemTime::now()
         .duration_since(modified)
         .is_ok_and(|age| age >= grace)

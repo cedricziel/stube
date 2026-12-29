@@ -6,10 +6,10 @@
     calendars,
     colours,
     count,
-    request,
     signedOut,
     type Calendar,
   } from "./api.ts";
+  import { clientOf, local, newKey } from "./client.ts";
 
   let {
     ctx,
@@ -25,7 +25,7 @@
   let failed = $state<string>();
   let list = $state<HTMLElement>();
   /** One key for every attempt to restore a calendar, so that a lost answer does no harm. */
-  const keys: Record<string, string> = {};
+  const keys: Record<string, ReturnType<typeof newKey>> = {};
   const locale = $derived(ctx.session.locale);
   const until = ({ restorable_until: day }: Calendar) =>
     day
@@ -53,12 +53,12 @@
   async function restore(place: Calendar) {
     busy = place.id;
     failed = undefined;
-    const key = (keys[place.id] ??= JSON.stringify(crypto.randomUUID()));
+    const header = (keys[place.id] ??= newKey());
     try {
-      const path = `/api/calendar/v1/calendars/${place.id.slice(-36)}/restore`;
-      const headers = { "Idempotency-Key": key };
-      const answer = await request(ctx, path, { method: "POST", headers });
-      done((await answer.json()) as Calendar);
+      const { data } = await clientOf(ctx).POST("/api/calendar/v1/calendars/{id}/restore", {
+        params: { path: { id: local(place.id) }, header },
+      });
+      done(data);
     } catch (error) {
       if (error instanceof ProblemError && error.status === 404) {
         await load();

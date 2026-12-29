@@ -3,7 +3,7 @@
  * Files itself refuses a create when anyone but the owner can see its place.
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
-import { send } from "@stube/upload";
+import { clientOf, type Schemas } from "./client.ts";
 import { NAME_CONFLICT } from "./upload-destination.ts";
 
 const FOLDER = "Imported library";
@@ -56,9 +56,10 @@ export function fileName(name: string): string {
 /** Whether only the person can see `folder`. An older server cannot say, which counts as no. */
 export async function isPrivate(api: ApiAccess, folder: string, signal: AbortSignal): Promise<boolean> {
   try {
-    const response = await send(api, `/api/files/v1/nodes/${uuid(folder)}?private_home_only=true`, {
+    const { response } = await clientOf(api).GET("/api/files/v1/nodes/{id}", {
+      params: { path: { id: uuid(folder) }, query: { private_home_only: true } },
       signal,
-      cache: "no-store",
+      init: { cache: "no-store" },
     });
     return response.headers.get("stube-private-home") === "true";
   } catch (error) {
@@ -73,23 +74,22 @@ export async function listNames(
   signal: AbortSignal,
 ): Promise<Map<string, string | null>> {
   const names = new Map<string, string | null>();
-  let cursor: string | null = null;
+  let cursor: string | undefined;
   do {
-    const query = new URLSearchParams({ sort: "name", order: "asc", limit: "200" });
-    if (cursor) query.set("cursor", cursor);
-    const page = (await (
-      await send(api, `/api/files/v1/folders/${uuid(folder)}/children?${query.toString()}`, { signal })
-    ).json()) as {
-      items: readonly { name: string; blake3?: string | null; media_type?: string | null }[];
-      next_cursor?: string | null;
-    };
-    for (const { name, blake3, media_type } of page.items) {
-      names.set(nameKey(name), blake3 ?? null);
+    const { data }: { data: Schemas["FilesChildren"] } = await clientOf(api).GET(
+      "/api/files/v1/folders/{id}/children",
+      {
+        params: { path: { id: uuid(folder) }, query: { sort: "name", order: "asc", limit: 200, ...(cursor && { cursor }) } },
+        signal,
+      },
+    );
+    for (const { name, blake3, media_type } of data.items) {
+      names.set(nameKey(name), blake3);
       // Photos reads XMP by its type as well.
       if (media_type === "application/rdf+xml" && !/\.xmp$/i.test(name))
-        names.set(nameKey(`${withoutExtension(name)}.xmp`), blake3 ?? null);
+        names.set(nameKey(`${withoutExtension(name)}.xmp`), blake3);
     }
-    cursor = page.next_cursor ?? null;
+    cursor = data.next_cursor ?? undefined;
   } while (cursor);
   return names;
 }
@@ -99,14 +99,13 @@ export async function privateFolder(
   api: ApiAccess,
   parent: string,
   name: string,
-  create: (path: string, body: object, signal: AbortSignal) => Promise<Response>,
+  create: (folder: Schemas["FilesNewFolder"], signal: AbortSignal) => Promise<Schemas["FilesNode"]>,
   signal: AbortSignal,
 ): Promise<Folder> {
   for (let n = 1; n <= NAMES; n += 1) {
     const tried = n === 1 ? name : `${name} (${String(n)})`;
     try {
-      const response = await create("/api/files/v1/folders", { parent, name: tried, private_home_only: true }, signal);
-      const { id } = (await response.json()) as { id: string };
+      const { id } = await create({ parent, name: tried, private_home_only: true }, signal);
       return { id, names: new Map() };
     } catch (error) {
       if (!(error instanceof ProblemError)) throw error;

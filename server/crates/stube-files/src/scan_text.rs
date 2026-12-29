@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use stube_sdk::db::sqlx;
+use stube_sdk::openapi::ToSchema;
 use stube_sdk::{HouseholdTx, ModuleCtx, Principal, PrincipalKind, Problem, TxScope};
 
 use crate::content_text::{MAX_PDF_BYTES, Pending, with_gone};
@@ -251,7 +252,8 @@ pub async fn sweep(tx: &mut HouseholdTx, limit: i64) -> Result<u64, Problem> {
 }
 
 /// What a person is told about the reading of a scan.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, ToSchema)]
+#[schema(as = FilesScanReading)]
 #[serde(rename_all = "kebab-case")]
 pub enum Reading {
     /// Not read yet, or to be read again.

@@ -17,6 +17,8 @@ use stube_sdk::{BoxFuture, Contributions, GlobalId, HouseholdTx, ModuleCtx};
 use uuid::Uuid;
 
 use crate::extract::effective_sidecar;
+use crate::intelligence::{AssetRef, Hook, PhotoIntelligence, Wants};
+use crate::timeline::AssetKind;
 
 mod sandbox;
 
@@ -44,9 +46,13 @@ impl JobPayload for DerivePayload {
     const KIND: &'static str = DERIVE_KIND;
 }
 
-pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
+pub(crate) fn contribute(
+    contributions: &mut Contributions,
+    context: Arc<OnceLock<ModuleCtx>>,
+    hook: &Hook,
+) {
     let kind = |name, context| {
-        JobKind::new(name, Arc::new(DeriveJob(context)))
+        JobKind::new(name, Arc::new(DeriveJob(context, hook.clone())))
             .queue("photos")
             .lease(Duration::from_secs(600))
             .max_attempts(5)
@@ -88,11 +94,12 @@ pub(crate) async fn enqueue_derive_again(
 }
 
 #[derive(Debug)]
-struct DeriveJob(Arc<OnceLock<ModuleCtx>>);
+struct DeriveJob(Arc<OnceLock<ModuleCtx>>, Hook);
 
 impl JobHandler for DeriveJob {
     fn run(&self, job: JobCtx, payload: String) -> BoxFuture<'static, JobOutcome> {
         let context = self.0.clone();
+        let hook = self.1.clone();
         Box::pin(async move {
             let Ok(payload) = serde_json::from_str::<DerivePayload>(&payload) else {
                 return JobOutcome::Permanent {
@@ -105,7 +112,7 @@ impl JobHandler for DeriveJob {
             let Some(scope) = job.scope() else {
                 return permanent("wrong-scope");
             };
-            match Box::pin(derive(ctx, &job, &scope, payload)).await {
+            match Box::pin(derive(ctx, &job, &scope, payload, hook.as_deref())).await {
                 Ok(()) => JobOutcome::Done,
                 Err(DeriveFailure::Retry(code)) => retry(code),
                 Err(DeriveFailure::Permanent(code)) => {
@@ -123,7 +130,7 @@ impl JobHandler for DeriveJob {
 }
 
 #[derive(Debug)]
-enum DeriveFailure {
+pub(crate) enum DeriveFailure {
     Retry(&'static str),
     Permanent(&'static str),
 }
@@ -159,6 +166,7 @@ async fn derive(
     job: &JobCtx,
     scope: &TxScope,
     payload: DerivePayload,
+    hook: Option<&dyn PhotoIntelligence>,
 ) -> Result<(), DeriveFailure> {
     let mut tx = ctx
         .begin(scope)
@@ -331,6 +339,10 @@ async fn derive(
             .map_err(|_| DeriveFailure::Retry("blob-put"))?;
         stored.push((output, meta.hash, receipt));
     }
+    // Before the transaction, because the settings service takes a connection of its own.
+    let hook = crate::intelligence::with_wants(ctx, scope, hook)
+        .await
+        .map_err(|_| DeriveFailure::Retry("settings-unavailable"))?;
 
     let mut tx = ctx
         .begin(scope)
@@ -509,7 +521,16 @@ async fn derive(
     crate::search::sync(ctx, &mut tx, payload.asset)
         .await
         .map_err(|_| DeriveFailure::Retry(crate::search::INDEX_FAILED))?;
-    publish_ready(ctx, &mut tx, owner, payload.asset, revision).await?;
+    let asset = AssetRef {
+        id: payload.asset,
+        revision,
+        kind: if row.kind == "video" {
+            AssetKind::Video
+        } else {
+            AssetKind::Photo
+        },
+    };
+    publish_ready(ctx, &mut tx, owner, asset, hook).await?;
     job.complete_in(&mut tx)
         .await
         .map_err(|_| DeriveFailure::Retry("lease-lost"))?;
@@ -527,15 +548,17 @@ async fn derive(
     Ok(())
 }
 
-/// Publishes the derivatives event for an asset that just became `ready` and enqueues its
-/// pairing, because a ready asset is a Live Photo candidate.
-async fn publish_ready(
+/// Publishes the derivatives event for an asset that just became `ready`, tells the
+/// intelligence hook, and enqueues its pairing, because a ready asset is a Live Photo
+/// candidate.
+pub(crate) async fn publish_ready(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     owner: GlobalId,
-    asset: Uuid,
-    revision: i64,
+    asset: AssetRef,
+    hook: Option<(&dyn PhotoIntelligence, Wants)>,
 ) -> Result<(), DeriveFailure> {
+    let revision = asset.revision;
     ctx.events()
         .map_err(|_| DeriveFailure::Retry("events-unavailable"))?
         .publish(
@@ -549,7 +572,12 @@ async fn publish_ready(
         )
         .await
         .map_err(|_| DeriveFailure::Retry("event-publish"))?;
-    crate::pairing_job::enqueue_pair(ctx, tx, &[asset])
+    if let Some((hook, wants)) = hook {
+        hook.preview_ready(tx, asset, wants)
+            .await
+            .map_err(|_| DeriveFailure::Retry("intelligence-hook"))?;
+    }
+    crate::pairing_job::enqueue_pair(ctx, tx, &[asset.id])
         .await
         .map_err(|_| DeriveFailure::Retry("pair-enqueue"))
 }
@@ -1311,7 +1339,9 @@ mod db_tests {
 
     use super::DerivePayload;
     use crate::ingest::tests::JobsRecorder;
+    use crate::intelligence::AssetRef;
     use crate::test_support::{household, migrated};
+    use crate::timeline::AssetKind;
 
     struct NoEvents;
 
@@ -1362,6 +1392,14 @@ mod db_tests {
         (ctx, jobs)
     }
 
+    fn ready(id: Uuid) -> AssetRef {
+        AssetRef {
+            id,
+            revision: 2,
+            kind: AssetKind::Photo,
+        }
+    }
+
     async fn publish_ready_kinds(gate: bool) -> (Uuid, Vec<(String, String)>) {
         let test_db = migrated().await;
         let db = test_db.db();
@@ -1374,7 +1412,7 @@ mod db_tests {
             .await
             .unwrap();
 
-        super::publish_ready(&ctx, &mut tx, owner, asset, 2)
+        super::publish_ready(&ctx, &mut tx, owner, ready(asset), None)
             .await
             .unwrap();
         tx.commit().await.unwrap();

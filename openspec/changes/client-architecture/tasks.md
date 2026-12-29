@@ -328,7 +328,7 @@ Requires: client-architecture group 10 ("UI manifest endpoint"); client-architec
 Requires: files group 33 ("Core: content reads declaration and `read_for`")
 
 - [ ] 41.1 `content_reads` on each module entry of the UI manifest; prove with failing tests `tests/ui_manifest.rs::lists_content_reads_from_module_manifest` and `tests/ui_manifest.rs::content_reads_empty_when_undeclared`.
-- [ ] 41.2 The household Apps admin shows each app's `content_reads` as the apps whose content it may read; prove with failing tests `admin/apps.test.ts::shows_content_reads_of_photos` and `admin/apps.test.ts::no_content_line_when_empty`.
+- [x] 41.2 The household Apps admin shows each app's `content_reads` as the apps whose content it may read; prove with failing tests `admin/apps.test.ts::shows_content_reads_of_photos` and `admin/apps.test.ts::no_content_line_when_empty`.
 
 ## 42. Tab-scoped desktop layout and responsive system navigation
 
@@ -345,13 +345,22 @@ Requires: client-architecture group 5 ("Typed API client")
 
 Each task replaces hand-written response types and literal-path calls of one app with `createApiClient<paths>`, one PR per task. The existing tests of the app stay green unchanged. `ctx.api.fetch` stays for bytes, uploads and `/bff/*`.
 
-- [x] 43.1 Shell (notifications, objects, households, desktop state, manifest, backup notice, launcher, opening a share link). Saving from a share link follows with 43.6, whose operations it uses.
+- [x] 43.1 Shell (notifications, objects, households, desktop state, manifest, backup notice, launcher, opening a share link). Saving from a share link came with 43.6, whose operations it uses.
 - [x] 43.2 Music.
-- [x] 43.3 Photos, apart from uploads and the library import, which use Files (43.6).
+- [x] 43.3 Photos. Uploads and the library import use Files and came with 43.6.
 - [x] 43.4 Describe the success answers and request bodies that `server/openapi.json` leaves out (identity, storage, desktop state and manifest); prove with a failing test that every core operation answers a 2xx in the document.
-- [ ] 43.5 System apps, after 43.4.
-- [ ] 43.6 Describe the Files operations the same way, then move Files and Photos' uploads and library import.
-- [ ] 43.7 Contacts and Tasks (done), then Calendar, after the changes for its reminders.
+- [x] 43.5 System apps, after 43.4. This also describes the search languages in discovery.
+- [ ] 43.6 Describe the Files operations the same way (done: the Files tests hold every request and answer against the document), then move Photos' uploads and library import (done) and Files.
+- [ ] 43.7 Contacts, Tasks and Calendar (done), apart from the event form of Calendar, which follows the changes for its reminders.
 - [x] 43.8 Ratchet for the web: a lint rule counts the hand-written API calls, and CI lets the count only go down; prove with rule tests and `scripts/tests/test_api_ratchet.py`.
 - [x] 43.9 Ratchet for Dart: `scripts/check-api-ratchet.py` counts the hand-written API paths of packages and apps on both commits; prove with `scripts/tests/test_api_ratchet.py`.
 - [ ] 43.10 Turn the web rule into a plain ban: when 43.1 to 43.7 are done, `eslint-suppressions.json` is gone.
+
+## 44. Typed client in the native Apple apps
+
+Requires: client-architecture group 43 ("Typed client in the web apps")
+
+The Apple TV app writes its paths and response types by hand, so a change to the API shows only when a person opens the app.
+
+- [x] 44.1 `StubeAPI`, a Swift package generated with the Dart client from the operations an app lists; prove with `swift_test.dart` in `stube_api_gen` and the package's own tests (`make swift-check`, CI job `swift`).
+- [x] 44.2 The Apple TV app reads through it, its existing tests stay green, and `scripts/check-api-ratchet.py` refuses hand-written API paths in Swift apps.

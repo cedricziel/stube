@@ -27,7 +27,7 @@ const MILA = "stube:core:account:00000000-0000-7000-8000-000000000002";
 const BEN = "stube:core:account:00000000-0000-7000-8000-000000000003";
 
 const members = {
-  "GET /api/v1/household/members?limit=200": {
+  "GET /api/v1/household/members": {
     items: [
       { id: MILA, display_name: "Mila Kim", role: "member" },
       { id: BEN, display_name: "Ben", role: "member" },
@@ -41,7 +41,7 @@ const paged = (items: readonly unknown[], next_cursor: string | null = null) => 
   next_cursor,
 });
 const listed = (kind: "shares" | "share-links", ids: readonly string[], cursor = "") =>
-  `GET /api/v1/${kind}?objects=${ids.map(encodeURIComponent).join(",")}&limit=200${cursor}`;
+  `GET /api/v1/${kind}?objects=${ids.map(encodeURIComponent).join("%2C")}&limit=200${cursor}`;
 
 const share = (id: string, subject: string) =>
   shareItem({

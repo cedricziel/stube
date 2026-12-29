@@ -496,10 +496,16 @@ async fn private_task_leaves_no_search_document_or_log() {
     const TRACES: &str = "SELECT (SELECT count(*) FROM core.events)
         + (SELECT count(*) FROM core.activities) + (SELECT count(*) FROM core.notifications)
         + (SELECT count(*) FROM core.search_documents) + (SELECT count(*) FROM core.change_log)";
+    // A write queues its document in its own transaction, so nothing can be missed here.
+    const SEARCH_WORK: &str = "SELECT (SELECT count(*) FROM core.search_pending)
+        + (SELECT count(*) FROM core.jobs WHERE kind = 'core.search-index'
+           AND state IN ('scheduled', 'pending', 'running'))";
     let f = setup().await;
     let anna = Person::new(&f, f.new_member().await).await;
-    // Shopping and Chores are in the search from their first read.
+    // The first read makes Shopping and Chores. A job puts them in the search later.
     anna.lists(&f);
+    becomes(&f, "SELECT count(*) FROM core.search_documents", 2).await;
+    becomes(&f, SEARCH_WORK, 0).await;
     let before = count(&f, TRACES).await;
     let jobs = "SELECT count(*) FROM core.jobs WHERE payload::text LIKE '%Present%'
                    OR payload::text LIKE '%Practice%'";
@@ -515,6 +521,8 @@ async fn private_task_leaves_no_search_document_or_log() {
     let gone = anna.send(&f, "DELETE", &path, Value::Null);
     let path = format!("/deletions/{}/restore", text(&gone["deletion_id"]));
     anna.send(&f, "POST", &path, Value::Null);
+    // A private task that reached the search would only be in its queue by now.
+    becomes(&f, SEARCH_WORK, 0).await;
     assert_eq!(count(&f, TRACES).await, before);
     assert_eq!(count(&f, jobs).await, 0);
     f.stop().await;

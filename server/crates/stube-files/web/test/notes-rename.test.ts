@@ -91,12 +91,64 @@ describe("Renaming a note", () => {
     );
   });
 
+  it("too_many_links_offer_to_rename_only_the_note", async () => {
+    const server = filled();
+    server.linked.set(GARDEN, [PACKING, BACKPACK]);
+    server.most = 1;
+    const { ui, el, send, calls } = await ask(server, "Vegetables");
+    await ui.findByText(
+      "2 notes link here, too many to change. Links to the old name in 2 notes will stop working.",
+    );
+    expect(ui.getByRole("button", { name: "Rename only the note" })).toBeTruthy();
+    expect(await axeViolations(el)).toEqual([]);
+    send();
+    await ui.findByRole("heading", { name: "Vegetables", level: 1 });
+    expect(calls.toast.at(-1)?.message).toBe(
+      "Renamed to Vegetables. Links to the old name in 2 notes no longer work.",
+    );
+  });
+
+  it("too_many_links_are_told_before_the_count_is_there", async () => {
+    const server = filled();
+    server.linked.set(GARDEN, [PACKING, BACKPACK]);
+    server.most = 1;
+    const { ui, send } = await ask(server, "Vegetables");
+    send();
+    await ui.findByText("Too many notes link to this note");
+    await ui.findByRole("button", { name: "Rename only the note" });
+    expect(server.files.get(GARDEN)?.name).toBe("Garden.md");
+    send();
+    await ui.findByRole("heading", { name: "Vegetables", level: 1 });
+  });
+
   it("a_taken_name_keeps_the_question_open", async () => {
     const { ui, field, send } = await ask(filled(), "Backpack repair");
     send();
     expect(await ui.findByText("The name is taken")).toBeTruthy();
     expect(field).toHaveProperty("value", "Backpack repair");
     expect(ui.getByRole("heading", { name: "Garden", level: 1 })).toBeTruthy();
+  });
+
+  it("a_rename_that_fails_is_told_and_can_be_sent_again", async () => {
+    const server = filled();
+    server.linked.set(GARDEN, [PACKING]);
+    server.fail = (_, path) =>
+      path.endsWith("/note-rename")
+        ? problem(
+            507,
+            "urn:stube:problem:insufficient-storage",
+            "Insufficient storage",
+          )
+        : undefined;
+    const { ui, field, send, calls } = await ask(server, "Vegetables");
+    send();
+    expect(await ui.findByText("Insufficient storage")).toBeTruthy();
+    expect(field).toHaveProperty("value", "Vegetables");
+    expect(server.files.get(GARDEN)?.name).toBe("Garden.md");
+    expect(calls.toast).toEqual([]);
+    server.fail = undefined;
+    send();
+    await ui.findByRole("heading", { name: "Vegetables", level: 1 });
   });
 
   it("the_same_name_sends_nothing", async () => {

@@ -1,7 +1,10 @@
 //! What a person is asked before an assistant saves, changes, moves or deletes an event.
-use crate::{Store, api::named, calendars::short, deleted, manage};
+use crate::{
+    Store, api::named, calendars::short, deleted, fields::CalendarEventFields, manage, reminders,
+};
+use serde::Deserialize as _;
 use serde_json::Value;
-use stube_ical::{Repeat, Resource, details, first_day};
+use stube_ical::{Repeat, Resource, Timestamp, create, details, first_day};
 use stube_sdk::{ModuleCtx, Principal, Problem};
 
 /// Where a new event goes or an old one moves, then how much of which event the call
@@ -14,6 +17,14 @@ pub(crate) async fn target(
     action: &str,
     args: &Value,
 ) -> Option<String> {
+    if let Some(rings) = reminders::for_others(ctx, principal, action, args).await {
+        let event = match action {
+            "create_event" => added(args).await,
+            "put_event" if args["if_match"].as_str().is_none() => new_event(args).await,
+            _ => existing(ctx, principal, args, false).await,
+        };
+        return Some(format!("{rings}: {event}"));
+    }
     match action {
         "put_event" if args["if_match"].as_str().is_none() => {
             let to = calendar(ctx, principal, args).await;
@@ -79,6 +90,19 @@ async fn calendar(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> Optio
     let words = store.words(ctx, place.editable().ok()?).await.ok()?;
     store.commit().await.ok()?;
     Some(words)
+}
+
+/// The event that the fields in the arguments make.
+async fn added(args: &Value) -> String {
+    let fields = CalendarEventFields::deserialize(args).and_then(|input| {
+        let read = input.read();
+        read.map_err(|problem| serde::de::Error::custom(problem.type_uri()))
+    });
+    let found = read(move || {
+        let source = create("new", Timestamp::now(), &fields.ok()?, &[]).ok()?;
+        describe(&source, None, "Repeats from", "")
+    });
+    found.await.unwrap_or_else(|| "A new event".to_owned())
 }
 
 /// The event in the arguments, which nobody has checked yet.

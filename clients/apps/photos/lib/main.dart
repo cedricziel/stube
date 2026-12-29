@@ -221,6 +221,8 @@ class _StubeAppState extends State<StubeApp> {
       darkTheme: StubeTheme.dark(),
       themeMode: widget.themeMode,
       navigatorObservers: widget.navigatorObservers,
+      builder: (_, child) =>
+          StubeLanguageHost(child: child ?? const SizedBox.shrink()),
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: _photosSupportedLocales,
       localeResolutionCallback: (locale, supportedLocales) {

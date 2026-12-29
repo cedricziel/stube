@@ -6,6 +6,7 @@ mod household;
 pub mod household_modules;
 pub mod households;
 mod instance;
+pub mod instance_audit;
 pub mod instance_settings;
 pub mod invariants;
 pub mod master_key;
@@ -45,7 +46,7 @@ pub(crate) const CORE_DB_0010: Migration = Migration {
     sql: include_str!("../migrations/0010_backup_recorder.sql"),
 };
 
-static CORE_DB_MIGRATIONS: [Migration; 11] = [
+static CORE_DB_MIGRATIONS: [Migration; 12] = [
     CORE_DB_0001,
     Migration {
         version: 2,
@@ -92,6 +93,11 @@ static CORE_DB_MIGRATIONS: [Migration; 11] = [
         version: 11,
         name: "records",
         sql: include_str!("../migrations/0011_records.sql"),
+    },
+    Migration {
+        version: 12,
+        name: "instance_audit",
+        sql: include_str!("../migrations/0012_instance_audit.sql"),
     },
 ];
 

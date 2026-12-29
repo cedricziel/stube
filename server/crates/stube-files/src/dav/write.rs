@@ -436,6 +436,14 @@ async fn copy_into(
                 raw_problem(&problem)
             }
         })?;
+    // Before the copy takes the content of `source`, or the two are locked one by one.
+    if let Some(replaced) = replaced
+        && plan.is_file()
+    {
+        crate::history::lock_for_handover(ctx, tx, principal, replaced, source)
+            .await
+            .map_err(|problem| raw_problem(&problem))?;
+    }
     let (copy, payload) = copy::copy_dav_in(ctx, tx, principal, plan)
         .await
         .map_err(|problem| raw_problem(&problem))?;

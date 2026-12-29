@@ -11,7 +11,6 @@ const files = {
   enabled: true,
   protocols: ["webdav"],
   surface: { nav: { name: "Files", icon: "files" } },
-  content_reads: [],
 };
 const photos = {
   id: "photos",
@@ -29,7 +28,6 @@ const music = {
   enabled: true,
   protocols: [],
   surface: { nav: { name: "Music", icon: "music" } },
-  content_reads: [],
 };
 /** A disabled module comes without a surface; `name` still names it. */
 const notes = {
@@ -38,7 +36,6 @@ const notes = {
   version: "0.1.0",
   enabled: false,
   protocols: [],
-  content_reads: [],
 };
 const modules = { items: [files, photos, notes] };
 

@@ -63,6 +63,22 @@ impl Module for FilesSettings {
     }
 }
 
+/// The Photos module's household settings schema, contributed without its services.
+struct PhotosSettings;
+
+impl Module for PhotosSettings {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("photos", "0.1.0")
+            .contract("^1")
+            .default_enabled(true)
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        contributions.add(stube_photos::settings::schema());
+        Ok(())
+    }
+}
+
 /// A module with a settings schema, off for households that have not chosen.
 struct Tasks;
 
@@ -196,6 +212,7 @@ fn api(db: &stube_db::Db, tokens: Tokens) -> Router {
     registry.register(Box::new(Notes)).unwrap();
     registry.register(Box::new(Tasks)).unwrap();
     registry.register(Box::new(FilesSettings)).unwrap();
+    registry.register(Box::new(PhotosSettings)).unwrap();
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
     let mut validators = Validators::new();
     stube_gateway::register_validators(&mut validators);
@@ -275,6 +292,7 @@ fn store(db: &stube_db::Db) -> Arc<stube_db::household_modules::HouseholdModules
             availability("notes", true),
             availability("tasks", false),
             availability("files", true),
+            availability("photos", true),
         ],
     ))
 }
@@ -451,6 +469,52 @@ async fn a_member_cannot_turn_scan_reading_off() {
 
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
     assert_eq!(rows(&fx, "files").await, vec![]);
+}
+
+/// Turns face recognition `on` or off as `token`.
+async fn switch_faces(fx: &Fixture, token: &str, on: bool, headers: &[(&str, &str)]) -> Answer {
+    send(
+        fx,
+        Method::PATCH,
+        "/api/v1/settings/photos/household",
+        token,
+        headers,
+        Some(json!({"face_recognition": on})),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn member_cannot_enable_faces_is_403_problem() {
+    let fx = fixture().await;
+
+    for caller in ["bob", "link"] {
+        let refused = switch_faces(&fx, caller, true, &[]).await;
+
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+        assert_eq!(refused.problem(), "urn:stube:problem:forbidden");
+    }
+    assert_eq!(rows(&fx, "photos").await, vec![]);
+}
+
+#[tokio::test]
+async fn retried_settings_patch_replays() {
+    let fx = fixture().await;
+    let key = [("idempotency-key", "\"f1\"")];
+
+    let first = switch_faces(&fx, "alice", true, &key).await;
+    let off = switch_faces(&fx, "alice", false, &[]).await;
+    let retry = switch_faces(&fx, "alice", true, &key).await;
+
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(first.json()["household"]["face_recognition"], true);
+    assert_eq!(off.status, StatusCode::OK, "{}", off.body);
+    assert_eq!((retry.status, &retry.body), (first.status, &first.body));
+    // The late retry of an old request must not turn it on again.
+    assert_eq!(
+        rows(&fx, "photos").await,
+        vec![(None, json!({"face_recognition": false}))]
+    );
 }
 
 #[tokio::test]

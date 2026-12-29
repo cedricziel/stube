@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Dialog } from "@stube/ui";
-  import { call, copyText, explain } from "../../api.ts";
+  import { apiClient, copyText, explain } from "../../api.ts";
   import { texts } from "../../texts/index.ts";
 
   const t = texts();
@@ -15,17 +15,17 @@
   let none = $state(false);
 
   $effect(() => {
-    call<{ unused: boolean }>(ctx.api, "GET", "/me/recovery-codes", {
-      signal: ctx.signal,
-    }).then(
-      ({ data }) => {
-        none = !data.unused;
-      },
-      // A reminder only: without an answer the section stays as it is.
-      () => {
-        none = false;
-      },
-    );
+    apiClient(ctx.api)
+      .GET("/api/v1/me/recovery-codes", { signal: ctx.signal })
+      .then(
+        ({ data }) => {
+          none = !data.unused;
+        },
+        // A reminder only: without an answer the section stays as it is.
+        () => {
+          none = false;
+        },
+      );
   });
 
   async function create(): Promise<void> {
@@ -33,10 +33,8 @@
     creating = true;
     failure = null;
     try {
-      const { data } = await call<{ codes: string[] }>(
-        ctx.api,
-        "POST",
-        "/me/recovery-codes",
+      const { data } = await apiClient(ctx.api).POST(
+        "/api/v1/me/recovery-codes",
         { signal: ctx.signal },
       );
       codes = data.codes;

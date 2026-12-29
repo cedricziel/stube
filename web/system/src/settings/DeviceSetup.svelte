@@ -3,7 +3,7 @@
   import { Button, Dialog, TextField } from "@stube/ui";
   import { onDestroy } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
-  import { asProblem, call, explain, listAll } from "../api.ts";
+  import { apiClient, asProblem, explain } from "../api.ts";
   import { dateTime, scopeApps } from "../format.ts";
   import { appNames } from "./appearance.ts";
   import AppChoices from "./AppChoices.svelte";
@@ -56,7 +56,9 @@
   );
 
   const readPasswords = (): Promise<AppPassword[]> =>
-    listAll<AppPassword>(ctx.api, "/me/app-passwords", ctx.signal);
+    apiClient(ctx.api)
+      .GET("/api/v1/me/app-passwords", { signal: ctx.signal })
+      .then(({ data }) => data.items);
 
   async function start(forOther: boolean, kept?: string): Promise<void> {
     other = forOther;
@@ -65,16 +67,14 @@
     refusal = null;
     try {
       const [modules, own] = await Promise.all([
-        listAll<{
-          id: string;
-          enabled: boolean;
-          protocols?: readonly string[];
-        }>(ctx.api, "/household/modules", ctx.signal),
+        apiClient(ctx.api)
+          .GET("/api/v1/household/modules", { signal: ctx.signal })
+          .then(({ data }) => data.items),
         readPasswords(),
       ]);
       passwords = own;
       apps = modules
-        .filter((m) => m.enabled && phoneAccount(m.protocols ?? []))
+        .filter((m) => m.enabled && phoneAccount(m.protocols))
         .map((m) => m.id);
       chosen.clear();
       for (const app of apps) chosen.add(app);
@@ -92,20 +92,19 @@
     busy = true;
     refusal = null;
     try {
-      const { data } = await call<{
-        url: string;
-        qr_svg: string;
-        expires_at: string;
-      }>(ctx.api, "POST", "/me/device-setups", {
-        body: {
-          name: name.trim(),
-          apps: apps.filter((app) => chosen.has(app)),
-          ...(replaced.length > 0
-            ? { replaces: replaced.map((p) => p.id) }
-            : {}),
+      const { data } = await apiClient(ctx.api).POST(
+        "/api/v1/me/device-setups",
+        {
+          body: {
+            name: name.trim(),
+            apps: apps.filter((app) => chosen.has(app)),
+            ...(replaced.length > 0
+              ? { replaces: replaced.map((p) => p.id) }
+              : {}),
+          },
+          signal: ctx.signal,
         },
-        signal: ctx.signal,
-      });
+      );
       // Still busy: a second link would end the one that is opening.
       if (open && !other) {
         leaveFor(data.url);

@@ -12,15 +12,18 @@ const ACCOUNTS = [
   ["carddav", "CardDAV"],
 ] as const;
 
-/** The kind of phone account behind `protocols`, if a phone can sync them. */
+/**
+ * The kind of phone account behind `protocols`, if a phone can sync them. Discovery leaves open
+ * how a later server names a protocol, so anything but a known name counts for nothing.
+ */
 export const phoneAccount = (
-  protocols: readonly string[],
+  protocols: readonly unknown[],
 ): PhoneApp["account"] | undefined =>
   ACCOUNTS.find(([protocol]) => protocols.includes(protocol))?.[1];
 
 /** The app `id` as a phone sees it; null when the server offers no phone account for it. */
 export function phoneApp(
-  discovery: Discovery,
+  discovery: Partial<Discovery>,
   id: string | null,
 ): PhoneApp | null {
   const module = discovery.modules?.find((m) => m.id === id);
@@ -29,7 +32,7 @@ export function phoneApp(
 }
 
 /** Where a client of `app` signs in. The CalDAV and CardDAV routes end in a slash. */
-export function serverUrl(discovery: Discovery, app: string): string {
+export function serverUrl(discovery: Partial<Discovery>, app: string): string {
   const base = (discovery.public_url ?? location.origin).replace(/\/+$/, "");
   const slash = phoneApp(discovery, app) ? "/" : "";
   return `${base}/dav/${encodeURIComponent(app)}${slash}`;

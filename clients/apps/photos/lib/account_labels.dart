@@ -16,23 +16,33 @@ String accountLabelKey(String value) => unorm.nfc(value);
 typedef AccountLabelInput = ({String? name, String? email, String origin});
 
 /// A label and whether its visible text still collides with another account.
-typedef AccountLabel = ({String label, bool ambiguous});
+typedef AccountLabel = ({
+  String label,
+  bool ambiguous,
+
+  /// The saved name, empty without one, and the email when the label shows it: what the label
+  /// is made of, for words that do not use it whole.
+  String name,
+  String? email,
+});
 
 /// Builds privacy-safe labels shared by recovery and signed-in account choices.
 ///
 /// Email appears only for duplicate name-and-origin groups when it is present, differs from the
 /// name and is unique in that group. Any label collisions suppress generated email suffixes in
 /// batches until stable, while literal names stay as saved and every collided row remains
-/// ambiguous. [compose] controls the surrounding words without changing comparison policy.
+/// ambiguous. [compose] controls the surrounding words without changing comparison policy, and
+/// [unnamed] stands in for a missing name.
 List<AccountLabel> buildAccountLabels(
   List<AccountLabelInput> accounts, {
   required String Function(String name, String origin, String? email) compose,
+  String unnamed = 'Account',
 }) {
   final entries = [
     for (final account in accounts)
       (
         name: accountLabelValue(account.name).isEmpty
-            ? 'Account'
+            ? unnamed
             : accountLabelValue(account.name),
         email: accountLabelValue(account.email),
         origin: account.origin,
@@ -100,6 +110,11 @@ List<AccountLabel> buildAccountLabels(
   }
   return [
     for (var i = 0; i < entries.length; i++)
-      (label: labels[i], ambiguous: ambiguous[i] || counts[keys[i]]! > 1),
+      (
+        label: labels[i],
+        ambiguous: ambiguous[i] || counts[keys[i]]! > 1,
+        name: accountLabelValue(accounts[i].name),
+        email: showEmails[i] ? entries[i].email : null,
+      ),
   ];
 }

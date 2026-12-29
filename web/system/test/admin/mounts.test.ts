@@ -18,6 +18,7 @@ const folder = (more: object = {}) => ({
   admin_households: [],
   effective_households: [],
   state_at_startup: "present",
+  overlaps_server_folders: false,
   ...more,
 });
 
@@ -74,6 +75,18 @@ describe("Admin: folders on the server's disks", () => {
     expect(sent).toEqual([{ households: [LAKE] }]);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(ctx.calls.api).toContain(PUT);
+  });
+
+  it("says_what_to_change_when_a_folder_overlaps_stubes_own", async () => {
+    const user = userEvent.setup();
+    openAdmin({
+      route: "/storage",
+      api: api([folder({ overlaps_server_folders: true })]),
+    });
+    const list = await show(user);
+    expect(
+      list.getByText(/Name another folder in the settings file/),
+    ).toBeTruthy();
   });
 
   it("every_household_replaces_the_single_ones", async () => {

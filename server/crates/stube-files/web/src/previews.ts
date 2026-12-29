@@ -47,6 +47,7 @@ const previewed = (item: FileNode): boolean =>
 
 /** A new version of a file is another address, so a cached picture is never an old one. */
 const pathOf = (item: FileNode): string =>
+  // eslint-disable-next-line stube/generated-client -- the answer is a picture
   `/api/files/v1/files/${pathId(item.id)}/thumbnail?v=${String(item.version)}`;
 
 const seconds = (response: Response | undefined, otherwise = WAIT): number =>

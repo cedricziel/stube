@@ -20,6 +20,11 @@ For each asset Photos SHALL generate a `thumb` (within 512 × 512, WebP), a `pre
 - **WHEN** a 300 × 200 PNG is indexed
 - **THEN** its `thumb` and `preview` are 300 × 200
 
+#### Scenario: Photos handled by a separate worker
+
+- **WHEN** the queue `photos` has `run_in = "worker"`, `stube worker --queues photos` runs and a photo is added
+- **THEN** the worker reads the photo's details and makes its pictures, as the server would
+
 #### Scenario: Video poster
 
 - **WHEN** a 30-second MP4 is indexed
@@ -116,6 +121,11 @@ Pixel decoding SHALL run in child processes that on every spawn get a scrubbed e
 
 - **WHEN** `ffmpeg_path` points at a file that does not exist
 - **THEN** the server refuses to start and the error names `modules.photos.ffmpeg_path`
+
+#### Scenario: Missing tool stops a separate worker
+
+- **WHEN** a worker is started for a queue with a Photos job and `vips` is not installed where it runs
+- **THEN** the worker refuses to start and the error names `modules.photos.vips_path`, and no photo is marked `failed`
 
 #### Scenario: Compromised decoder cannot read server secrets
 

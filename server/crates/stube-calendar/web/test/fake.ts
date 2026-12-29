@@ -133,7 +133,7 @@ export class Fake {
   }
 
   private answer(path: string, init?: RequestInit) {
-    if (init?.method && init.method !== "GET") this.sent.push({ path, init });
+    if (init?.method) this.sent.push({ path, init });
     if (this.denied) return Fake.problem(this.denied, "Access revoked");
     const url = new URL(path, "https://stube.example");
     if (url.pathname === "/api/calendar/v1/calendars" && !init?.method)
@@ -157,11 +157,12 @@ export class Fake {
       };
       this.calendars = this.calendars.map((one) => {
         if (!one.id.endsWith(chosen)) return one;
-        const { calendar_colour = one.colour, ...rest } = { ...one, ...choice };
+        const { calendar_colour, ...rest } = { ...one, ...choice };
+        const theirs = calendar_colour ?? one.colour;
         if (colour === undefined) return { ...one, ...choice };
         return colour === null
-          ? { ...rest, colour: calendar_colour }
-          : { ...rest, colour, calendar_colour };
+          ? { ...rest, colour: theirs }
+          : { ...rest, colour, calendar_colour: theirs };
       });
       return Response.json(this.calendars.find(({ id }) => id.endsWith(chosen)));
     }
@@ -220,14 +221,17 @@ export class Fake {
           value: {
             ...base.api,
             // A lost connection throws, like the real one.
-            fetch: async (path: string, init?: RequestInit) => {
+            fetch: async (path: string, given: RequestInit = {}) => {
               await Promise.resolve();
+              const { method, ...read } = given;
+              // Some reads name their method and some do not.
+              const init: RequestInit = method === "GET" ? read : given;
               const held =
-                this.hold ?? (init?.method ? undefined : this.holdReads);
+                this.hold ?? (init.method ? undefined : this.holdReads);
               if (held)
                 await new Promise<void>((resolve, reject) => {
                   void held.then(resolve);
-                  init?.signal?.addEventListener("abort", () => {
+                  init.signal?.addEventListener("abort", () => {
                     reject(new DOMException("Aborted", "AbortError"));
                   });
                 });

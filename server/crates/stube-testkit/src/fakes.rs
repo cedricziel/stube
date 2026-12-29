@@ -4,10 +4,11 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use std::collections::BTreeMap;
 use stube_sdk::authz::Authz;
 use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::household_modules::HouseholdModules;
-use stube_sdk::records::{Collection, Records};
+use stube_sdk::records::{Collection, Deleted, Records, Row, Value};
 use stube_sdk::scratch::{Scratch, ScratchError, ScratchFile, ScratchUsage};
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
 use stube_sdk::search::{IndexDocument, Search, SearchError, SearchPage, SearchQuery};
@@ -255,6 +256,55 @@ impl Scratch for TempScratch {
 pub struct NoRecords;
 
 impl Records for NoRecords {
+    fn insert<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: Option<&'a stube_sdk::IdempotencyCompletion>,
+        _: uuid::Uuid,
+        _: BTreeMap<uuid::Uuid, Value>,
+    ) -> BoxFuture<'a, Result<Row, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+    }
+    fn get<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: uuid::Uuid,
+        _: uuid::Uuid,
+    ) -> BoxFuture<'a, Result<Row, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+    }
+    fn patch<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: Option<&'a stube_sdk::IdempotencyCompletion>,
+        _: uuid::Uuid,
+        _: uuid::Uuid,
+        _: i64,
+        _: BTreeMap<uuid::Uuid, Option<Value>>,
+    ) -> BoxFuture<'a, Result<Row, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+    }
+    fn delete<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: Option<&'a stube_sdk::IdempotencyCompletion>,
+        _: uuid::Uuid,
+        _: uuid::Uuid,
+        _: i64,
+    ) -> BoxFuture<'a, Result<Deleted, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+    }
+
+    fn alter<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: Option<&'a stube_sdk::IdempotencyCompletion>,
+        _: uuid::Uuid,
+        _: i64,
+        _: stube_sdk::records::SchemaChange,
+    ) -> BoxFuture<'a, Result<Collection, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+    }
     fn grants<'a>(
         &'a self,
         _: &'a Principal,

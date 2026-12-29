@@ -10,11 +10,14 @@
   let {
     windows,
     onhome,
+    onsearch,
     end,
   }: {
     windows: Windows;
-    /** Opens the launcher as a full page. */
+    /** Sets the window in front aside. */
     onhome: () => void;
+    /** Opens the launcher as a full page. */
+    onsearch: () => void;
     /** After the switcher: tray and account menu, named under their icons. */
     end?: Snippet<[boolean]>;
   } = $props();
@@ -59,13 +62,12 @@
 <nav class="bottom-bar" data-dock aria-label={t.dock.label}>
   <Toolbar label={t.common.apps}>
     <IconButton
-      label={t.common.launcher}
+      label={t.common.home}
       icon="household"
       face={mark}
       size="lg"
-      caption={t.common.launcher}
+      caption={t.common.home}
       aria-current={front ? undefined : "true"}
-      aria-haspopup="dialog"
       onclick={onhome}
     />
     <!-- The launcher opens with the cursor in its field. -->
@@ -75,7 +77,7 @@
       size="lg"
       caption={t.common.search}
       aria-haspopup="dialog"
-      onclick={onhome}
+      onclick={onsearch}
     />
     {#if open.length}
       <span class="switcher">

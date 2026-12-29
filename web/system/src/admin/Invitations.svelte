@@ -2,11 +2,11 @@
   import type { ModuleContext } from "@stube/sdk";
   import { SvelteSet } from "svelte/reactivity";
   import { Button, Select, TextField } from "@stube/ui";
-  import { asProblem, call, copyText, RetryKey, listAll } from "../api.ts";
+  import { apiClient, asProblem, copyText, RetryKey } from "../api.ts";
   import { dateTime } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import type { CreatedInvitation, Invitation } from "./api.ts";
-  import { type Role, roleOptions } from "./roles.ts";
+  import { type Role, roleName, roleOptions } from "./roles.ts";
   import { adminTexts } from "../texts/admin/index.ts";
 
   const t = adminTexts();
@@ -30,11 +30,11 @@
   const revoking = new SvelteSet<string>();
 
   async function load(): Promise<void> {
-    invitations = await listAll<Invitation>(
-      ctx.api,
-      "/household/invitations",
-      ctx.signal,
-    );
+    invitations = (
+      await apiClient(ctx.api).GET("/api/v1/household/invitations", {
+        signal: ctx.signal,
+      })
+    ).data.items;
   }
 
   async function create(event: SubmitEvent): Promise<void> {
@@ -45,13 +45,11 @@
     const sent = role;
     const body = { role: sent, expires_in_days: Number(days) };
     try {
-      const { data } = await call<CreatedInvitation>(
-        ctx.api,
-        "POST",
-        "/household/invitations",
+      const { data } = await apiClient(ctx.api).POST(
+        "/api/v1/household/invitations",
         {
+          params: { header: { "Idempotency-Key": retry.for(body) } },
           body,
-          idempotencyKey: retry.for(body),
           signal: ctx.signal,
         },
       );
@@ -89,12 +87,10 @@
     revoking.add(invitation.id);
     failure = null;
     try {
-      await call(
-        ctx.api,
-        "DELETE",
-        `/household/invitations/${encodeURIComponent(invitation.id)}`,
-        { signal: ctx.signal },
-      );
+      await apiClient(ctx.api).DELETE("/api/v1/household/invitations/{id}", {
+        params: { path: { id: invitation.id } },
+        signal: ctx.signal,
+      });
       invitations = invitations.filter((i) => i.id !== invitation.id);
       if (created?.id === invitation.id) created = null;
       ctx.toast(t.invitations.revoked);
@@ -156,7 +152,9 @@
       {#each invitations as invitation (invitation.id)}
         <li class="row">
           <div class="text">
-            <span class="type-body-strong">{t.roles[invitation.role]}</span>
+            <span class="type-body-strong">
+              {roleName(invitation.role, t.roles)}
+            </span>
             <span class="type-meta muted">
               {t.invitations.state(
                 dateTime(ctx.session, invitation.expires_at),
@@ -168,7 +166,7 @@
           <Button
             loading={revoking.has(invitation.id)}
             aria-label={t.invitations.revokeOne(
-              t.roles[invitation.role],
+              roleName(invitation.role, t.roles),
               dateTime(ctx.session, invitation.expires_at),
             )}
             onclick={() => void revoke(invitation)}

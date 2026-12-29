@@ -282,6 +282,12 @@
     settled = text;
     open = false;
   }
+
+  /** The button that asked is gone, and the answers may be below what is seen. */
+  function ask(question: HTMLElement): void {
+    question.querySelector("button")?.focus();
+    question.scrollIntoView({ block: "end" });
+  }
 </script>
 
 <svelte:document
@@ -409,28 +415,30 @@
     {#if notice}<p role="status">{notice}</p>{/if}
     {#if name}
       {#if confirming}
-        <p role="alert">
-          Discard this draft? {created || base
-            ? "Files already in the folder stay unchanged."
-            : "Your local file stays unchanged."}
-        </p>
-        <Button
-          onclick={() => {
-            confirming = false;
-          }}
-        >
-          Keep editing
-        </Button>
-        <Button
-          variant="danger"
-          onclick={() => {
-            settled = text;
-            open = false;
-            discard();
-          }}
-        >
-          Discard
-        </Button>
+        <div class="question" {@attach ask}>
+          <p role="alert">
+            Discard this draft? {created || base
+              ? "Files already in the folder stay unchanged."
+              : "Your local file stays unchanged."}
+          </p>
+          <Button
+            onclick={() => {
+              confirming = false;
+            }}
+          >
+            Keep editing
+          </Button>
+          <Button
+            variant="danger"
+            onclick={() => {
+              settled = text;
+              open = false;
+              discard();
+            }}
+          >
+            Discard
+          </Button>
+        </div>
       {:else}
         <Button
           variant="quiet"
@@ -482,6 +490,10 @@
     flex-direction: column;
     gap: var(--space-3);
     block-size: 100%;
+  }
+  .question {
+    display: grid;
+    gap: var(--space-3);
   }
   .page {
     flex: 1;

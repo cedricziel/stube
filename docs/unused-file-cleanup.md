@@ -19,6 +19,8 @@ Check the report first. Then set `gc_delete = true` under `[blobs]`, or `STUBE_B
 
 A crash or a restored database can leave files that nothing accounts for: a stored object the database has no entry for, or a partly uploaded file in the staging folder with no upload. A second hourly job looks for them, at most once a day once it has been through the whole store. It follows the same rules: it only reports unless `gc_delete` is on, and it leaves anything younger than the grace period.
 
+A crash can also leave a database entry for a file that was never stored completely. An hourly job removes the entry after a day and gives its space back to the household. The file itself stays while removal is off. With removal on, the entry and the file go together after the grace period.
+
 With removal on, it is also careful about what it takes for a leftover:
 
 - After a start, the first whole pass only counts. A later pass can remove files.

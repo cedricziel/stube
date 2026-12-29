@@ -19,7 +19,8 @@ use http::{HeaderValue, Method, StatusCode};
 use serde::Deserialize;
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::conditional::{ETag, IfNoneMatch, IfNoneMatchFailed};
-use stube_sdk::openapi::openapi::Type;
+use stube_sdk::openapi::PartialSchema as _;
+use stube_sdk::openapi::openapi::Response as ApiResponse;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::scope::TxScope;
 use stube_sdk::thumbnails::{Thumbnail, ThumbnailSize};
@@ -28,8 +29,9 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
+use crate::describe::{bytes, query, request_header, with_header};
 use crate::download::{live_file, owner_of, safety};
-use crate::versions::query;
+use crate::scan::problem_response;
 
 /// How long a client waits before it asks for a preview that is being made.
 const RETRY: HeaderValue = HeaderValue::from_static("3");
@@ -133,12 +135,40 @@ fn no_preview() -> Problem {
 pub(crate) fn routes() -> Vec<RouteSpec> {
     let op = OperationBuilder::new()
         .operation_id(Some("fileThumbnail"))
+        .description(Some(
+            "A small picture of what a file shows: of a picture, a PDF or a video.",
+        ))
         .tag("files")
         .parameter(query(
             "size",
-            Type::String,
             "`large` for at most 2048 pixels on the longer side; 512 when absent",
+            String::schema(),
         ))
+        .parameter(request_header(
+            "If-None-Match",
+            "The `ETag` the client holds",
+        ))
+        .response(
+            "200",
+            with_header(
+                bytes("The preview", "image/webp"),
+                "ETag",
+                "The preview's version",
+            ),
+        )
+        .response(
+            "202",
+            with_header(
+                ApiResponse::new("The preview is being made"),
+                "Retry-After",
+                "Seconds to wait before asking again",
+            ),
+        )
+        .response("304", ApiResponse::new("Nothing changed since that `ETag`"))
+        .response(
+            "404",
+            problem_response("No such file, or `files:no-preview`: it gets no preview"),
+        )
         .build();
     let meta = RouteMeta::rest(&Method::GET);
     vec![

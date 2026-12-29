@@ -50,8 +50,8 @@ Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)").
 
 ## 7. Golden vectors, thresholds and worker benchmark (`stube-ml`, `ci`)
 
-- [ ] 7.1 Add the public-domain fixture images with `fixtures/README.md` (source pages, licences) and generate golden vectors with `tools/ml-reference/`; prove with failing test `tests/golden.rs::golden_vectors_match` (ignored unless `STUBE_ML_MODELS_DIR` is set)
-- [ ] 7.2 Add CI job `ml-models` (on `server/crates/stube-ml*` changes and weekly) that fetches the pinned models with a SHA-256-keyed cache and runs the golden and retrieval tests; actions pinned to full SHAs; prove by a run that fails on a deliberately altered golden vector in a scratch commit
+- [x] 7.1 Add the public-domain and CC0 fixture images with `fixtures/README.md` (source pages, licences) and generate golden vectors for the default model with `tools/ml-export/reference.py`; prove with failing test `tests/golden.rs::golden_vectors_match` (ignored unless `STUBE_ML_MODELS_DIR` is set)
+- [x] 7.2 Add CI job `ml-models` (on changes to `server/crates/stube-ml*` or `Cargo.lock`, and weekly) that fetches the pinned models, checks their SHA-256 and runs the golden and retrieval tests; actions pinned to full SHAs; prove by a run that fails on a deliberately altered golden vector
 - [ ] 7.3 Calibrate `assign_distance`, `cluster_distance`, `min_quality` and the photos space `max_distance` on the fixtures and record them in `models.lock`; prove with failing tests `tests/golden.rs::same_person_pairs_below_assign_distance` and `tests/golden.rs::different_people_above_cluster_distance`
 - [ ] 7.4 Add `stube-ml bench` (throughput per route and model, p95 text latency, RSS) printing a JSON report; prove with failing test `bench::tests::report_contains_every_configured_model`
 
@@ -59,7 +59,7 @@ Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)").
 
 Requires: photos group 1 ("Crate scaffold, manifest and configuration"); photos group 2 ("Asset schema and authorization types"); core-foundation group 7 ("`stube-db`: pool and migration runner"); search-and-activity group 1 ("Search contracts in stube-sdk").
 
-- [ ] 8.1 Implement `PhotoIntelligence::migrations` returning versions 0003 (`ml_tables.sql`) and 0004 (`ml_recluster_memory.sql`) of D7, appended after Photos' 0001–0002; prove with failing tests `intelligence::tests::migrations_continue_after_photos`, `tests/ml_schema.rs::ml_tables_pass_startup_invariants` and `tests/ml_schema.rs::other_household_rows_invisible`
+- [ ] 8.1 Add `ml_tables.sql` and `ml_recluster_memory.sql` of D7 to Photos' migrations with the next free numbers (photos SA-11); prove with failing tests `tests/ml_schema.rs::ml_tables_pass_startup_invariants` and `tests/ml_schema.rs::other_household_rows_invisible`
 - [ ] 8.2 Add the `[modules.photos]` keys of the configuration table, `ml_token` in `secret_keys`, catalog resolution of `clip_model`/`face_model`; prove with failing tests `config::tests::unknown_clip_model_names_key`, `config::tests::token_required_when_a_model_is_set`, `config::tests::ml_token_file_variant_works`
 
 ## 9. ML client, fake worker and query embedder (`photos`)
@@ -76,7 +76,7 @@ Requires: photos group 14 ("Intelligence hook and face settings"); search-and-ac
 Requires: photos group 7 ("Sandboxed decoding and derivatives"); photos group 14 ("Intelligence hook and face settings"); jobs-and-events group 1 ("Contracts in stube-sdk"); jobs-and-events group 6 ("Recurring jobs").
 
 - [ ] 10.1 Implement `PhotoIntelligence::preview_ready(tx, asset, wants)` upserting `ml_asset_state` as due per `Wants` in Photos' derive transaction, and recurring `photos.ml-kick` enqueueing `photos.ml-process` when due rows exist; prove with failing tests `tests/ml_pipeline.rs::kick_enqueues_process_for_due_rows`, `tests/ml_pipeline.rs::preview_ready_creates_state_row`, `tests/ml_pipeline.rs::same_revision_does_not_requeue`, `tests/ml_pipeline.rs::semantic_search_off_queues_no_embedding`
-- [ ] 10.2 Add recurring `photos.ml-reconcile` creating missing state rows through `PhotosStore::assets_page` (1,000 per transaction); prove with failing test `tests/ml_pipeline.rs::existing_library_is_backfilled`
+- [ ] 10.2 Add recurring `photos.ml-reconcile` creating missing state rows and reviving `preview-missing` rows of ready photos through `PhotosStore::assets_page` (1,000 per transaction); prove with failing tests `tests/ml_pipeline.rs::existing_library_is_backfilled` and `tests/ml_pipeline.rs::photo_trashed_while_due_is_processed_after_restore`
 - [ ] 10.3 Add `photos.ml-process` claim, inference, write and yield loop (D9 steps 2 to 5, previews through `PhotosStore::preview`) on queue `ml`; prove with failing tests `tests/ml_pipeline.rs::uploaded_photo_gets_embedding`, `tests/ml_pipeline.rs::revision_change_during_inference_is_not_overwritten`, `tests/ml_pipeline.rs::job_yields_after_time_budget`
 - [ ] 10.4 Map worker failures to outcomes and per-asset failures with backoff and the 5-failure cut-off; prove with failing tests `tests/ml_pipeline.rs::worker_down_retries_without_failing_assets`, `tests/ml_pipeline.rs::fifth_invalid_image_marks_failed`, `tests/ml_pipeline.rs::disabled_module_runs_no_job`
 

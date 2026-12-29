@@ -11,7 +11,7 @@
 
 use std::fs::File;
 use std::os::fd::{AsFd, OwnedFd};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use http::header::RETRY_AFTER;
@@ -48,6 +48,12 @@ const FOLDER: OFlags = OFlags::RDONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 
+/// How a folder is opened to list it.
+const LIST: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+
 /// How long a disk may take to answer before the read gives up.
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -75,7 +81,7 @@ impl Identity {
         (self.dev, self.ino)
     }
 
-    fn from_stored((dev, ino): FileId) -> Self {
+    pub(crate) fn from_stored((dev, ino): FileId) -> Self {
         Self { dev, ino }
     }
 }
@@ -125,7 +131,7 @@ enum Resolver {
 /// The opened root of one mount.
 #[derive(Debug)]
 pub struct ExternalFs {
-    root: OwnedFd,
+    root: File,
     /// The root's device when the mount stays on it.
     only_dev: Option<i64>,
     resolver: Resolver,
@@ -170,7 +176,7 @@ impl ExternalFs {
             resolver
         };
         let whole = Self {
-            root: top,
+            root: File::from(top),
             only_dev: None,
             resolver,
         };
@@ -181,10 +187,48 @@ impl ExternalFs {
             return Err(OpenError::Root);
         }
         Ok(Self {
-            root,
+            root: File::from(root),
             only_dev: one_filesystem.then_some(found.dev),
             resolver: whole.resolver,
         })
+    }
+
+    /// Opens the root of a mount to use it: like [`Self::open`], and never a folder that
+    /// overlaps the server's own. The opened root is what is asked about.
+    pub(crate) fn of_mount(
+        ctx: &ModuleCtx,
+        path: &Path,
+        expected: Identity,
+        one_filesystem: bool,
+    ) -> Result<Self, OpenError> {
+        let mount = Self::open(path, Some(expected), one_filesystem)?;
+        if ctx.overlaps_server_folders(&mount.root) {
+            return Err(OpenError::Root);
+        }
+        Ok(mount)
+    }
+
+    /// Whether the mount stays on its filesystem and `dev` is another one.
+    pub(crate) fn leaves(&self, dev: i64) -> bool {
+        self.only_dev.is_some_and(|only| only != dev)
+    }
+
+    /// Opens the folder `rel` to list it, the root for `""`. `None` when another
+    /// filesystem, or a folder bound from elsewhere, is mounted on the way and the mount
+    /// stays on its own.
+    pub(crate) fn folder(&self, rel: &str) -> Result<Option<OwnedFd>, OpenError> {
+        if rel.is_empty() {
+            return Ok(Some(openat(&self.root, ".", LIST, Mode::empty())?));
+        }
+        components(rel)?;
+        match self.resolver {
+            #[cfg(target_os = "linux")]
+            Resolver::Kernel => match self.beneath(rel, LIST) {
+                Err(Errno::XDEV) => Ok(None),
+                opened => Ok(Some(opened?)),
+            },
+            Resolver::Steps => self.by_steps(rel, LIST).map(Some),
+        }
     }
 
     /// Opens the regular file `rel` for reading, which must be the file `expected`.
@@ -207,7 +251,7 @@ impl ExternalFs {
         } else {
             Some(self.resolve(&above.join("/"), FOLDER)?)
         };
-        let folder = parent.as_ref().unwrap_or(&self.root);
+        let folder = parent.as_ref().map_or(self.root.as_fd(), AsFd::as_fd);
         let found = statat(folder, *name, AtFlags::SYMLINK_NOFOLLOW)?;
         if FileType::from_raw_mode(found.st_mode) != FileType::RegularFile {
             return Err(OpenError::NotFound);
@@ -244,6 +288,11 @@ impl ExternalFs {
 
     #[cfg(target_os = "linux")]
     fn by_kernel(&self, rel: &str, flags: OFlags) -> Result<OwnedFd, OpenError> {
+        Ok(self.beneath(rel, flags)?)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn beneath(&self, rel: &str, flags: OFlags) -> Result<OwnedFd, Errno> {
         use rustix::fs::{ResolveFlags, openat2};
 
         let mut limits =
@@ -256,7 +305,7 @@ impl ExternalFs {
         loop {
             match openat2(&self.root, rel, flags, Mode::empty(), limits) {
                 Err(Errno::AGAIN | Errno::INTR) if tries < 16 => tries += 1,
-                opened => return Ok(opened?),
+                opened => return opened,
             }
         }
     }
@@ -271,7 +320,7 @@ impl ExternalFs {
                 flags
             };
             let next = openat(
-                at.as_ref().unwrap_or(&self.root),
+                at.as_ref().map_or(self.root.as_fd(), AsFd::as_fd),
                 name,
                 flags,
                 Mode::empty(),
@@ -377,7 +426,7 @@ pub async fn open(ctx: &ModuleCtx, scope: &TxScope, node: Uuid) -> Result<Opened
         .ok_or_else(unavailable)?;
     // A disk that hangs is refused here, by the one look that is stuck on it, and takes no
     // further thread.
-    crate::root_look::read_root(&spec.path)
+    crate::root_look::read_root(ctx, &spec.path)
         .await
         .map_err(|_| unavailable())?;
     let root = Identity {
@@ -385,7 +434,7 @@ pub async fn open(ctx: &ModuleCtx, scope: &TxScope, node: Uuid) -> Result<Opened
         ino: root_ino,
     };
     let expected = Identity { dev, ino };
-    let opened = on_disk(spec.path, root, spec.one_filesystem, rel.clone(), expected).await;
+    let opened = on_disk(ctx.clone(), spec, root, rel.clone(), expected).await;
 
     let differs = match &opened {
         Ok(Opened { metadata, .. }) => {
@@ -407,11 +456,11 @@ pub async fn open(ctx: &ModuleCtx, scope: &TxScope, node: Uuid) -> Result<Opened
     })
 }
 
-/// [`ExternalFs::file`] off the async threads, for at most [`PATIENCE`].
+/// [`ExternalFs::file`] of a mount off the async threads, for at most [`PATIENCE`].
 async fn on_disk(
-    path: PathBuf,
+    ctx: ModuleCtx,
+    spec: crate::config::MountConfig,
     root: Identity,
-    one_filesystem: bool,
     rel: String,
     expected: Identity,
 ) -> Result<Opened, OpenError> {
@@ -419,7 +468,8 @@ async fn on_disk(
         let turn = OPENING.acquire().await.map_err(|_| OpenError::Unreadable)?;
         tokio::task::spawn_blocking(move || {
             let _turn = turn;
-            let file = ExternalFs::open(&path, Some(root), one_filesystem)?.file(&rel, expected)?;
+            let file = ExternalFs::of_mount(&ctx, &spec.path, root, spec.one_filesystem)?
+                .file(&rel, expected)?;
             let metadata = file.metadata().map_err(|_| OpenError::Unreadable)?;
             Ok(Opened { file, metadata })
         })
@@ -461,6 +511,7 @@ pub(crate) fn unavailable() -> Problem {
 mod tests {
     use std::io::Read as _;
     use std::os::unix::fs::symlink;
+    use std::path::PathBuf;
 
     use super::*;
 
@@ -695,7 +746,7 @@ mod tests {
             let top = openat(CWD, "/", FOLDER, Mode::empty()).unwrap();
             let dev = identity(&top).unwrap().dev;
             let mut fs = ExternalFs {
-                root: top,
+                root: File::from(top),
                 only_dev: Some(dev),
                 resolver,
             };

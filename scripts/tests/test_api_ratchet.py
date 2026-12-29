@@ -33,6 +33,16 @@ class ApiRatchetTest(unittest.TestCase):
         self.assertIsNone(ratchet.problem(record(a=1), now))
 
 
+class SwiftPathsTest(unittest.TestCase):
+    def test_paths_fail_and_name_their_line(self):
+        for line in ['get("/api/v1/me")', 'path = "photos/v1/albums"', 'origin.appending(path: "api/\\(path)")']:
+            self.assertIn("a.swift:2", ratchet.swift_problem({"a.swift": f"import Foundation\n{line}"}))
+
+    def test_comments_exceptions_and_other_text_pass(self):
+        source = '// "/api/v1/me"\nlet a = "/api/v1/a" // api-path: a link\nlet b = "application/json"'
+        self.assertIsNone(ratchet.swift_problem({"a.swift": source}))
+
+
 class DartCallsTest(unittest.TestCase):
     def count(self, *lines):
         return ratchet.dart_calls("\n".join(lines))

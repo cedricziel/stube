@@ -135,9 +135,9 @@ pub use search::{
 };
 pub use server_folders::ServerFolders;
 pub use settings::{
-    CompiledInstanceSettings, CompiledSettings, EffectiveSettings, InstanceSettings,
-    InstanceSettingsSchema, InstanceSettingsSchemaValidator, Settings, SettingsSchema,
-    SettingsSchemaError,
+    CompiledInstanceSettings, CompiledSettings, EffectiveSettings, InstanceAuditEntry,
+    InstanceDocument, InstanceSettings, InstanceSettingsSchema, InstanceSettingsSchemaValidator,
+    Settings, SettingsSchema, SettingsSchemaError,
 };
 pub use snapshot::{BackfillDecl, SnapshotPage, SnapshotRecord, SnapshotSource};
 pub use thumbnails::{Thumbnail, ThumbnailSize, Thumbnails};

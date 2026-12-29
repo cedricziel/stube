@@ -544,6 +544,62 @@ void main() {
     expect(writes, 0);
   });
 
+  testWidgets('the account menu is in German and switches from there', (
+    tester,
+  ) async {
+    final device = tester.platformDispatcher;
+    addTearDown(device.clearLocalesTestValue);
+    device.localesTestValue = const [Locale('en')];
+    final [alex, bea] = await pair(tester);
+    final dana = account('dana', origin: _third, name: 'Dana').record;
+    final unnamed = account('nameless', origin: _third).record;
+    await start(
+      tester,
+      [alex, bea],
+      unavailable: [
+        for (final record in [dana, unnamed])
+          UnavailableAccount(record, UnavailableReason.keystoreUnavailable),
+      ],
+    );
+    // The language arrives after the page, as the server's answer does.
+    device.localesTestValue = const [Locale('de')];
+    await tester.pumpAndSettle();
+    await picker(tester);
+
+    final settings = find.byKey(const ValueKey<String>('photos-settings'));
+    final said = [
+      for (final text in tester.widgetList<Text>(
+        find.descendant(of: settings, matching: find.byType(Text)),
+      ))
+        text.data,
+    ];
+    // Name and address stand apart: no "name auf server" sentence is split up.
+    expect(
+      said,
+      containsAllInOrder([
+        'Sicherung',
+        'Fotosicherung',
+        'Konto',
+        'Zu Bea wechseln',
+        'second.example.org',
+        'Zu Dana wechseln',
+        'third.example.org\nDieses Konto ist gerade nicht verfügbar.',
+        'Zu Konto wechseln',
+        'third.example.org\nDieses Konto ist gerade nicht verfügbar.',
+      ]),
+    );
+    expect(said, contains('Einstellungen'));
+    expect(find.byTooltip('Zurück'), findsOneWidget);
+
+    await tester.tap(find.text('Zu Bea wechseln'));
+    await finishRestore(
+      tester,
+      done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
+    );
+    expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
+    expect(stored()['account'], bea.record.accountKey);
+  });
+
   testWidgets('selection_write_failure_keeps_target_and_notice', (
     tester,
   ) async {
