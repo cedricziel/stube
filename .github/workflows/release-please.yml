@@ -74,6 +74,9 @@ jobs:
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
 
+      - name: Require Xcode 27
+        run: xcodebuild -version | grep -E '^Xcode 27([.]|$)'
+
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           flutter-version: "3.50.1"
@@ -111,9 +114,11 @@ jobs:
           fi
           ssh-keygen -y -P '' -f "$key_file" >/dev/null
           printf '%s' "$ASC_API_KEY_JSON_DATA" > "$api_file"
-          printf 'MATCH_GIT_PRIVATE_KEY=%s\n' "$key_file" >> "$GITHUB_ENV"
-          printf 'ASC_API_KEY_PATH=%s\n' "$api_file" >> "$GITHUB_ENV"
-          printf 'GIT_SSH_COMMAND=ssh -i "%s" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new\n' "$key_file" >> "$GITHUB_ENV"
+          {
+            printf 'MATCH_GIT_PRIVATE_KEY=%s\n' "$key_file"
+            printf 'ASC_API_KEY_PATH=%s\n' "$api_file"
+            printf 'GIT_SSH_COMMAND=ssh -i "%s" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new\n' "$key_file"
+          } >> "$GITHUB_ENV"
 
       # Without every review detail below, the lanes send the builds to internal testers only.
       - name: Build and upload Photos and Hub for iPhone and Mac

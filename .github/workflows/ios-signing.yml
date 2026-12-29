@@ -6,12 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       app:
-        description: App to build (general is iOS Hub, mac is native Mac Hub for TestFlight only)
+        description: App to build (general is iOS Hub, mac and tv require TestFlight)
         required: true
         type: choice
-        options: [photos, general, both, mac]
+        options: [photos, general, both, mac, tv]
       testflight:
-        description: Upload Photos or Hub to internal TestFlight testers (main only, choose one app and supply a version)
+        description: Upload Photos, Hub or Apple TV to internal TestFlight testers (main only, choose one app and supply a version)
         required: false
         type: boolean
         default: false
@@ -38,13 +38,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Require Xcode 27
+        run: xcodebuild -version | grep -E '^Xcode 27([.]|$)'
+
+      - name: Check XcodeGen for Apple TV
+        if: inputs.app == 'tv'
+        run: xcodegen --version
+
       - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        if: inputs.app != 'tv'
         with:
           flutter-version: "3.50.1"
           channel: stable
           cache: true
 
       - name: Link the pinned Flutter SDK
+        if: inputs.app != 'tv'
         run: |
           mkdir -p clients/.fvm
           ln -s "$FLUTTER_ROOT" clients/.fvm/flutter_sdk
@@ -64,8 +73,8 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$TESTFLIGHT" != "true" ]]; then
-            if [[ "$APP" == "mac" ]]; then
-              echo "Mac Hub requires an explicit TestFlight request" >&2
+            if [[ "$APP" == "mac" || "$APP" == "tv" ]]; then
+              echo "This app requires an explicit TestFlight request" >&2
               exit 1
             fi
             if [[ -n "$RELEASE_VERSION" ]]; then
@@ -78,8 +87,8 @@ jobs:
             echo "The TestFlight upload runs only from a manual dispatch on main" >&2
             exit 1
           fi
-          if [[ "$APP" != "photos" && "$APP" != "general" && "$APP" != "mac" ]]; then
-            echo "Choose photos, general or mac for a TestFlight upload" >&2
+          if [[ "$APP" != "photos" && "$APP" != "general" && "$APP" != "mac" && "$APP" != "tv" ]]; then
+            echo "Choose photos, general, mac or tv for a TestFlight upload" >&2
             exit 1
           fi
           version_pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
@@ -108,9 +117,11 @@ jobs:
           fi
           ssh-keygen -y -P '' -f "$key_file" >/dev/null
           printf '%s' "$ASC_API_KEY_JSON_DATA" > "$api_file"
-          printf 'MATCH_GIT_PRIVATE_KEY=%s\n' "$key_file" >> "$GITHUB_ENV"
-          printf 'ASC_API_KEY_PATH=%s\n' "$api_file" >> "$GITHUB_ENV"
-          printf 'GIT_SSH_COMMAND=ssh -i "%s" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new\n' "$key_file" >> "$GITHUB_ENV"
+          {
+            printf 'MATCH_GIT_PRIVATE_KEY=%s\n' "$key_file"
+            printf 'ASC_API_KEY_PATH=%s\n' "$api_file"
+            printf 'GIT_SSH_COMMAND=ssh -i "%s" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new\n' "$key_file"
+          } >> "$GITHUB_ENV"
 
       - name: Build signed archives
         if: ${{ !inputs.testflight }}
@@ -136,6 +147,8 @@ jobs:
           set -euo pipefail
           if [[ "$APP" == "mac" ]]; then
             bundle exec fastlane mac hub_beta version:"$RELEASE_VERSION"
+          elif [[ "$APP" == "tv" ]]; then
+            bundle exec fastlane ios tv_beta version:"$RELEASE_VERSION"
           else
             bundle exec fastlane ios testflight version:"$RELEASE_VERSION" app:"$APP"
           fi

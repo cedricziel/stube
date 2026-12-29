@@ -19,3 +19,7 @@ None.
 ## Impact
 
 Client only. No core, module, REST or MCP changes.
+
+## Internal distribution
+
+Household testers need a signed build to check focus and playback on Apple TV. Add a manual internal TestFlight upload on main, enforce Xcode 27 on Apple builds and track the Swift and Bundler dependencies with Dependabot. Keep public distribution off.

@@ -9,3 +9,7 @@ Use XcodeGen and native system styles. A household-scoped personal token from Se
 ## Risks / Trade-offs
 
 Entering a token each session costs time on a remote. The iPhone keyboard can help. Original formats depend on tvOS decoding. No database, events, disk library, SDK changes or migrations. Remove the target to roll back.
+
+## Signing
+
+Fastlane uses the existing distribution certificate and the registered tvOS App Store profile for dev.getstube.tv. Require a deliberate versioned upload on main. Keep the existing deployment targets and check the Xcode major before signing. An internal beta does not submit an app for public review.

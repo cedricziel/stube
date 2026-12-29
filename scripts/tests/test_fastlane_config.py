@@ -349,6 +349,7 @@ class FastlaneConfigTest(unittest.TestCase):
         step = signing_step("Build and upload the selected internal TestFlight build")
         script = textwrap.dedent(step.split("run: |\n", 1)[1])
         for app, command in [
+            ("tv", "ios tv_beta version:0.1.0"),
             ("mac", "mac hub_beta version:0.1.0"),
             ("photos", "ios testflight version:0.1.0 app:photos"),
             ("general", "ios testflight version:0.1.0 app:general"),
@@ -397,7 +398,10 @@ class FastlaneConfigTest(unittest.TestCase):
         self.assertEqual(0, check(**{**upload, "APP": "general"}).returncode)
 
         self.assertEqual(0, check(**{**upload, "APP": "mac"}).returncode)
+        self.assertEqual(0, check(**{**upload, "APP": "tv"}).returncode)
         failing = {
+            "tv without upload": {**manual_archive, "APP": "tv"},
+            "tv outside main": {**upload, "APP": "tv", "REF": "refs/heads/topic"},
             "mac without upload": {**manual_archive, "APP": "mac"},
             "mac outside main": {**upload, "APP": "mac", "REF": "refs/heads/topic"},
             "version without opt-in": {**archive_only, "RELEASE_VERSION": "0.1.0"},

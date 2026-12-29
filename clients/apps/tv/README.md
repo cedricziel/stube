@@ -4,7 +4,7 @@ This developer build needs tvOS 17 or later and an HTTPS Stube server with Photo
 
 ## Build
 
-On a Mac with Xcode, the tvOS SDK and XcodeGen, run these commands from this directory.
+On a Mac with Xcode 27, the tvOS SDK and XcodeGen, run these commands from this directory.
 
 ```sh
 xcodegen generate
@@ -12,6 +12,16 @@ open StubeTV.xcodeproj
 ```
 
 Choose the StubeTV scheme and an Apple TV destination. For a physical device select your signing team and a unique bundle identifier. Run the app from Xcode.
+
+## Internal TestFlight
+
+Run **Apple signed archives** manually on main, select **tv**, enable **TestFlight** and enter a three-part version. The Xcode 27 runner needs XcodeGen (tested with 2.49.1). Fastlane uses the existing distribution certificate and downloads the **Stube TV App Store** profile for `dev.getstube.tv` in read-only mode. The App Store Connect key JSON needs `in_house` set to false.
+
+To check signing locally without uploading, run this from `clients` with the distribution identity installed and `ASC_API_KEY_PATH` pointing to the Fastlane key JSON.
+
+```sh
+bundle exec fastlane ios tv_archive version:1.0.0 build_number:1
+```
 
 ## Connect
 
