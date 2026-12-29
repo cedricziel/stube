@@ -23,7 +23,10 @@ function showLauncher(
   const { shell } = shellFixture(fetch, {
     manifest: {
       ...manifestFixture,
-      modules: [filesFixture(), { ...filesFixture(), id: "photos" }],
+      modules: ["files", "photos", "contacts"].map((id) => ({
+        ...filesFixture(),
+        id,
+      })),
     },
   });
   const onopen = vi.fn();
@@ -251,6 +254,30 @@ describe("launcher results", () => {
     await expect
       .poll(() => shell.windows.deepLink())
       .toBe("/app" + hit.deep_link);
+  });
+
+  it("a_contact_shows_its_book_and_opens", async () => {
+    const id = "stube:contacts:card:0190aa00-0000-7000-8000-000000000005";
+    const contact = {
+      id,
+      type: "contacts/card",
+      title: "Ada Example",
+      icon: "user",
+      snippet: "",
+      subtitle: "Dental Practice · Private",
+      deep_link: `/contacts/contact/${id}`,
+    };
+    const { shell } = showLauncher(() =>
+      Promise.resolve(Response.json({ items: [contact] })),
+    );
+    typeQuery("ada");
+    await expect
+      .poll(() => document.querySelector("[role=option]")?.textContent)
+      .toContain("Dental Practice · Private");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => shell.windows.deepLink())
+      .toBe("/app" + contact.deep_link);
   });
 
   it("reopening_drops_revoked_results", async () => {

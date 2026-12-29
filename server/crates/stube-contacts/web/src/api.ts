@@ -6,6 +6,8 @@ export interface Ref {
   book?: string | undefined;
   href: string;
 }
+/** Whether a link names the contact by its global ID, as a search result does. */
+export const isId = (href: string) => href.startsWith("stube:contacts:card:");
 /** Where a request about a contact goes, or about the part of it at `end`. */
 export const path = ({ book, href }: Ref, end = "") =>
   `${base}/${encodeURIComponent(href)}${end}` + (book ? `?book=${book}` : "");

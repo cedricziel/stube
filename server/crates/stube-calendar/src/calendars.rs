@@ -1,9 +1,20 @@
 //! The calendars that a person can read.
-use crate::{Store, added::Added, database_error};
-use axum::{Json, extract::State, routing::get};
+use crate::{
+    Store,
+    added::{Added, Row},
+    api::parameter,
+    database_error,
+    fields::invalid,
+};
+use axum::{
+    Json,
+    extract::{Query, State, rejection::QueryRejection},
+    routing::get,
+};
 use http::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use stube_sdk::{
     CoreProblem, ModuleCtx, Principal, Problem, RouteSpec,
     authz::ObjectRef,
@@ -13,13 +24,19 @@ use stube_sdk::{
     mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolSpec},
     openapi::{
         PartialSchema as _,
-        openapi::{RefOr, schema::Schema},
+        openapi::{
+            RefOr, Required,
+            path::ParameterIn,
+            schema::{ObjectBuilder, Schema, Type},
+        },
     },
+    time::format_description::well_known::Rfc3339,
 };
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 const PATH: &str = "/calendars";
+const DELETED: &str = "True for only the calendars that the caller deleted in the last 30 days";
 
 /// The shared calendar and one private one for each member. The view leaves out the others.
 pub(crate) const COLLECTIONS: Collections =
@@ -124,6 +141,20 @@ impl CalendarColour {
         }
     }
 
+    /// The mark of this colour on a light screen, as in `design/tokens`.
+    pub(crate) const fn edge(self) -> u32 {
+        match self {
+            Self::Teal => 0x1b_6b62,
+            Self::Blue => 0x37_67b5,
+            Self::Purple => 0x7a_4fa3,
+            Self::Pink => 0xa8_3f73,
+            Self::Red => 0xb0_361c,
+            Self::Orange => 0x9c_5800,
+            Self::Green => 0x3f_7029,
+            Self::Grey => 0x5e_564c,
+        }
+    }
+
     /// The colour with this name. Grey for one that this version does not know.
     pub(crate) fn named(name: &str) -> Self {
         let mut all = Self::ALL.into_iter();
@@ -141,7 +172,10 @@ pub(crate) struct CalendarInfo {
     name: String,
     colour: CalendarColour,
     /// How many events are in it. A series counts once.
-    events: i64,
+    pub(crate) events: i64,
+    /// Only for a deleted calendar: until when it can be restored (RFC 3339).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restorable_until: Option<String>,
 }
 
 /// The calendars that the caller can read.
@@ -199,22 +233,91 @@ impl Store {
         (ids, self.shared.is_some())
     }
 
-    fn look(&self, place: Place) -> (&str, CalendarColour) {
-        match place.kind {
-            CalendarKind::Shared => ("Household", CalendarColour::Blue),
-            CalendarKind::Private => ("Private", CalendarColour::Teal),
-            CalendarKind::Added => {
-                let row = self.added.iter().find(|row| row.id == place.id);
-                row.map_or(("", CalendarColour::Grey), |row| {
-                    (row.name.as_str(), CalendarColour::named(&row.colour))
-                })
-            }
-        }
+    fn row(&self, place: Place) -> Option<&Row> {
+        self.added.iter().find(|row| row.id == place.id)
     }
 
     /// Its name on every surface.
     pub(crate) fn name(&self, place: Place) -> &str {
-        self.look(place).0
+        match place.kind {
+            CalendarKind::Shared => "Household",
+            CalendarKind::Private => "Private",
+            CalendarKind::Added => self.row(place).map_or("", |row| &row.name),
+        }
+    }
+
+    /// The colours of the calendars that the caller may use, as this person sees them.
+    pub(crate) async fn colours(&mut self) -> Result<HashMap<Uuid, CalendarColour>, Problem> {
+        let places: Vec<_> = self.places().collect();
+        let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+            "SELECT c.id,coalesce(d.colour,c.colour) FROM calendars c
+                 LEFT JOIN calendar_display d ON d.household_id=c.household_id
+                   AND d.calendar_id=c.id AND d.private_id=$3
+                 WHERE c.household_id=$1 AND c.id=ANY($2)",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(places.iter().map(|place| place.id).collect::<Vec<_>>())
+        .bind(self.private.map(Place::id))
+        .fetch_all(self.tx.conn())
+        .await
+        .map_err(database_error)?;
+        let colours = rows.into_iter().map(|(id, colour)| {
+            let colour = match (colour, self.shared) {
+                (Some(colour), _) => CalendarColour::named(&colour),
+                (None, Some(shared)) if shared.id == id => CalendarColour::Blue,
+                (None, _) => CalendarColour::Teal,
+            };
+            (id, colour)
+        });
+        Ok(colours.collect())
+    }
+
+    /// Gives a calendar another colour for this person only, or its own colour again. The
+    /// choice hangs on their private calendar, which goes when they do.
+    pub(crate) async fn choose_colour(
+        &mut self,
+        place: Place,
+        colour: Option<CalendarColour>,
+    ) -> Result<(), Problem> {
+        let private = self
+            .private
+            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+        let query = if colour.is_some() {
+            "INSERT INTO calendar_display (household_id,private_id,calendar_id,colour)
+             VALUES ($1,$2,$3,$4)
+             ON CONFLICT (household_id,private_id,calendar_id) DO UPDATE SET colour=$4"
+        } else {
+            "DELETE FROM calendar_display
+             WHERE household_id=$1 AND private_id=$2 AND calendar_id=$3 AND $4::text IS NULL"
+        };
+        sqlx::query(query)
+            .bind(self.tx.household().uuid())
+            .bind(private.id)
+            .bind(place.id)
+            .bind(colour.map(CalendarColour::name))
+            .execute(self.tx.conn())
+            .await
+            .map_err(database_error)?;
+        Ok(())
+    }
+
+    /// The first colour that none of the caller's calendars has.
+    pub(crate) async fn free_colour(&mut self) -> Result<CalendarColour, Problem> {
+        let used = self.colours().await?;
+        let mut all = CalendarColour::ALL.into_iter();
+        let free = all.find(|colour| used.values().all(|used| used != colour));
+        Ok(free.unwrap_or(CalendarColour::Teal))
+    }
+
+    /// The same request with only the calendars that the caller deleted and can restore.
+    pub(crate) async fn deleted(
+        mut self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+    ) -> Result<Self, Problem> {
+        self.added = ADDED.deleted(ctx, &mut self.tx, principal).await?;
+        (self.shared, self.private) = (None, None);
+        Ok(self)
     }
 
     /// Its name, and who sees what is in it. A name that somebody chose comes last, so that it
@@ -249,18 +352,21 @@ impl Store {
         .fetch_all(self.tx.conn())
         .await
         .map_err(database_error)?;
+        let colours = self.colours().await?;
         let described = places.iter().map(|&place| {
-            let (name, colour) = self.look(place);
             let count = counts.iter().find(|(id, _)| *id == place.column());
-            CalendarInfo {
+            let until = self.row(place).and_then(Row::kept_until);
+            let until = until.map(|until| until.format(&Rfc3339)).transpose();
+            Ok(CalendarInfo {
                 id: place.global(),
                 kind: place.kind,
-                name: name.to_owned(),
-                colour,
+                name: self.name(place).to_owned(),
+                colour: *colours.get(&place.id).unwrap_or(&CalendarColour::Grey),
                 events: count.map_or(0, |(_, count)| *count),
-            }
+                restorable_until: until.map_err(|error| Problem::internal(&error))?,
+            })
         });
-        Ok(described.collect())
+        described.collect()
     }
 
     /// Asks again what the caller may do with a calendar now. The role in a principal is from
@@ -287,11 +393,24 @@ impl Store {
     }
 }
 
+/// Which calendars to list.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Which {
+    #[serde(default)]
+    deleted: bool,
+}
+
 async fn collections(
     ctx: &ModuleCtx,
     principal: &Principal,
+    which: Result<Which, String>,
 ) -> Result<CalendarCollections, Problem> {
     let mut store = Store::open(ctx, principal, false).await?;
+    // Access comes before the question.
+    if which.map_err(|error| invalid("", &error))?.deleted {
+        store = store.deleted(ctx, principal).await?;
+    }
     let places: Vec<_> = store.places().collect();
     let items = store.described(&places).await?;
     store.commit().await?;
@@ -301,12 +420,20 @@ async fn collections(
 async fn list(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
+    which: Result<Query<Which>, QueryRejection>,
 ) -> Result<Json<CalendarCollections>, Problem> {
-    collections(&ctx, &p).await.map(Json)
+    let which = which.map(|Query(which)| which);
+    let which = which.map_err(|error| error.to_string());
+    collections(&ctx, &p, which).await.map(Json)
 }
 
-pub(super) async fn call(ctx: &ModuleCtx, principal: &Principal) -> Result<Value, Problem> {
-    Ok(json!(collections(ctx, principal).await?))
+pub(super) async fn call(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    args: Value,
+) -> Result<Value, Problem> {
+    let which = serde_json::from_value(args).map_err(|error| error.to_string());
+    Ok(json!(collections(ctx, principal, which).await?))
 }
 
 pub(super) fn route() -> RouteSpec {
@@ -316,6 +443,11 @@ pub(super) fn route() -> RouteSpec {
         "The calendars that the caller can read",
         false,
     );
+    let mut deleted = parameter("deleted", ParameterIn::Query, Required::False);
+    deleted.description = Some(DELETED.into());
+    deleted.schema =
+        Some(Schema::Object(ObjectBuilder::new().schema_type(Type::Boolean).build()).into());
+    let operation = operation.parameter(deleted);
     RouteSpec::new(1, Method::GET, PATH, get(list), operation.build()).with_components(
         crate::api::components(
             [("CalendarCollections", CalendarCollections::schema())]
@@ -340,9 +472,9 @@ pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "list_calendars",
         "List calendars",
-        "List the calendars that the person can read, with the ID that calendar_create_event needs. The shared calendar belongs to the household: every member except guests reads and changes its events. Nobody else sees the events of the private one, or of a calendar that the person added.",
+        "List the calendars that the person can read, with the ID that calendar_create_event needs. The shared calendar belongs to the household: every member except guests reads and changes its events. Nobody else sees the events of the private one, or of a calendar that the person added. With deleted it lists what calendar_restore_calendar can bring back.",
     )
-    .input_schema(json!({"type":"object","properties":{},"additionalProperties":false}))
+    .input_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean","description":DELETED}},"additionalProperties":false}))
     .output_schema(crate::api::inline(
         "CalendarCollections",
         &schemas,

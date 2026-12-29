@@ -2,7 +2,8 @@
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button, Checkbox, ProgressBar, RadioGroup } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
-  import { FORM, names, signedOut, type Calendar } from "./api.ts";
+  import { FORM, signedOut, type Calendar } from "./api.ts";
+  import Choose from "./Choose.svelte";
   import type { Result } from "./form.ts";
   import {
     audience,
@@ -43,9 +44,8 @@
   let view = $state<HTMLElement>();
   let running: AbortController | undefined;
 
-  const kind = $derived(
-    places.find(({ id }) => id === chosen)?.kind ?? "private",
-  );
+  const place = $derived(places.find(({ id }) => id === chosen));
+  const kind = $derived(place?.kind ?? "private");
   const locked = $derived(storing || unconfirmed);
   const numbers = $derived(new Intl.NumberFormat(ctx.session.locale));
   const events = (count: number) =>
@@ -216,7 +216,7 @@
   {#if result}
     <h2 tabindex="-1">Import finished</h2>
     <div class="group">
-      <p><b>{events(result.new)} added to {names[kind]}</b></p>
+      <p><b>{events(result.new)} added to {place?.name}</b></p>
       {#if result.replaced}<p>{events(result.replaced)} replaced</p>{/if}
       {#if result.same}
         <p>
@@ -242,13 +242,10 @@
       file here. You see what it would add before anything is saved.
     </p>
     {#if places.length > 1}
-      <RadioGroup
-        legend="Import into"
-        options={places.map(({ id, kind }) => ({
-          value: id,
-          label: names[kind],
-          disabled: locked,
-        }))}
+      <Choose
+        label="Import into"
+        {places}
+        disabled={locked}
         bind:value={
           () => chosen,
           (id: string) => {

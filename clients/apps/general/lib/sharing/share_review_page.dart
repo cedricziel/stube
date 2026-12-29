@@ -91,7 +91,7 @@ class _ShareReviewPageState extends State<ShareReviewPage> {
                       for (final file in review.files)
                         ListTile(
                           contentPadding: EdgeInsets.zero,
-                          leading: const StubeIcon('file-text'),
+                          leading: StubeIcon(_iconOf(file.type)),
                           title: Text(file.name),
                         ),
                     ],
@@ -162,3 +162,13 @@ class _ShareReviewPageState extends State<ShareReviewPage> {
     );
   }
 }
+
+/// The icon Files shows for a file of [type].
+String _iconOf(String type) => switch (type.split('/').first) {
+  'image' => 'photos',
+  'audio' => 'music',
+  'video' => 'video',
+  'text' => 'file-text',
+  _ when type == 'application/pdf' => 'file-pdf',
+  _ => 'file',
+};

@@ -1,20 +1,21 @@
 {% extends "base.html" %}
-{% block title %}Sign in{% endblock %}
-{% block head %}{% if passkeys %}<script src="/static/webauthn.js" defer></script>{% endif %}{% endblock %}
+{% block lang %}{{ t.lang }}{% endblock %}
+{% block title %}{{ t.common.sign_in }}{% endblock %}
+{% block head %}{% if passkeys %}{% include "webauthn_script.html" %}{% endif %}{% endblock %}
 {% block content %}
-<h1>Sign in</h1>
-<p class="intro"{% if passkeys %} data-passkey-text="Use your passkey, or continue with your username."{% endif %}>Enter your username to continue.</p>
+<h1>{{ t.common.sign_in }}</h1>
+<p class="intro"{% if passkeys %} data-passkey-text="{{ t.sign_in.intro_passkey }}"{% endif %}>{{ t.sign_in.intro }}</p>
 {% if let Some(message) = message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
 <p id="passkey-error" class="error" role="alert" hidden></p>
-{% if passkeys %}<button type="button" id="passkey-sign-in" hidden>Sign in with a passkey</button>{% endif %}
-{% for provider in providers %}<a class="button" href="{{ provider.href }}">Sign in with {{ provider.display_name }}</a>
+{% if passkeys %}<button type="button" id="passkey-sign-in" hidden>{{ t.sign_in.with_passkey }}</button>{% endif %}
+{% for provider in providers %}<a class="button" href="{{ provider.href }}">{{ (t.sign_in.with_provider)(provider.display_name) }}</a>
 {% endfor %}<form method="get" action="/login/password">
 {% if !next.is_empty() %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
-<label for="username">Username</label>
+<label for="username">{{ t.common.username }}</label>
 <input id="username" name="username" autocomplete="{% if passkeys %}username webauthn{% else %}username{% endif %}" autocapitalize="none" spellcheck="false" required>
-<button type="submit" class="primary" data-yields-to-passkey>Continue with password</button>
+<button type="submit" class="primary" data-yields-to-passkey>{{ t.sign_in.to_password }}</button>
 </form>
 <ul class="alternatives">
-<li><a href="{{ recovery_link }}">Use a recovery code</a></li>
+<li><a href="{{ recovery_link }}">{{ t.sign_in.to_recovery }}</a></li>
 </ul>
 {% endblock %}

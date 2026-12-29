@@ -6,6 +6,7 @@
 <p class="intro">{{ t.recovery.offer_intro }}</p>
 <form method="post" action="/account/security/recovery-codes">
 <input type="hidden" data-form="recovery-codes" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="offered" value="true">
 <button type="submit" class="primary">{{ t.recovery.show }}</button>
 </form>
 <p class="alternatives"><a href="{{ next }}">{{ t.recovery.later }}</a></p>

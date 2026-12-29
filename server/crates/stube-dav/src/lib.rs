@@ -119,6 +119,20 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_property_says_why() {
+        let refused = PropStat::failed(
+            http::StatusCode::FORBIDDEN,
+            vec![Property::empty(PropName::dav("displayname"))],
+        );
+        let mut answer = Multistatus::new();
+        let why = "cannot-modify-protected-property";
+        answer.push(Response::props("/a/", vec![refused.because(why)]));
+        let status = "<D:status>HTTP/1.1 403 Forbidden</D:status>";
+        let error = format!("<D:error><D:{why}/></D:error></D:propstat>");
+        assert!(answer.render().contains(&format!("{status}{error}")));
+    }
+
+    #[test]
     fn proppatch_parses_set_and_remove() {
         let body = d("<D:propertyupdate xmlns:D=\"DAV:\"><D:set><D:prop>\
              <Z:author xmlns:Z=\"https://example.test/ns\">Ada &amp; Grace</Z:author>\
