@@ -31,6 +31,7 @@
     open = $bindable(false),
     staged = $bindable([]),
     api,
+    locale,
     signal,
     id,
     title,
@@ -41,6 +42,8 @@
     /** Files of the computer that wait to be uploaded into the album; a drop puts them here. */
     staged?: readonly File[];
     api: ApiAccess;
+    /** The member's language, for dates. */
+    locale?: string | undefined;
     signal: AbortSignal;
     /** The global album id. */
     id: string;
@@ -313,6 +316,7 @@
           <PhotoTile
             {asset}
             {api}
+            {locale}
             {failed}
             top={Math.floor(index / geometry.columns) * geometry.rowHeight}
             left={((index % geometry.columns) * 100) / geometry.columns}

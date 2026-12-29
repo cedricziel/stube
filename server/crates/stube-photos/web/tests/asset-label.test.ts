@@ -16,6 +16,16 @@ describe("What a photo without a name is called", () => {
     expect(assetLabel(taken("2026-12-24 10:49:13.520108"), "de")).toMatch(/24\. Dezember 2026 um 10:49$/);
   });
 
+  it("says_an_early_hour_in_words_too", () => {
+    expect(assetLabel(taken("2026-12-29 07:52:02.162782"), "de")).toBe("Photo from 29. Dezember 2026 um 07:52");
+  });
+
+  it("does_not_pass_the_date_of_a_file_off_as_the_day_of_the_photo", () => {
+    const undated = { ...taken("2026-12-29 07:52:02.162782"), file_date: "2026-12-29T07:52:02.162782Z" };
+    expect(assetLabel(undated, "en-GB")).toMatch(/^Photo, file from 29 December 2026(,| at) \d\d:52$/);
+    expect(assetLabel({ ...undated, kind: "video" }, "en-GB")).toMatch(/^Video, file from 29 December 2026/);
+  });
+
   it("says_what_a_video_is", () => {
     expect(assetLabel(taken("2026-12-24T10:49:13", "video"), "en-GB")).toMatch(/^Video from 24 December 2026/);
   });

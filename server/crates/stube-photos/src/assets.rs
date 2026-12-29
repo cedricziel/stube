@@ -581,7 +581,7 @@ fn view(
         width: row.width,
         height: row.height,
         duration_ms: row.duration_ms,
-        taken_local: row.taken_local.to_string(),
+        taken_local: crate::meta::wall_clock_text(row.taken_local),
         taken_at: row
             .taken_at
             .format(&Rfc3339)

@@ -25,6 +25,92 @@ pub enum ParseError {
     Unsafe,
 }
 
+impl ParseError {
+    /// The kind of failure, without a word from the packet, so it may be logged.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Malformed(_) => "malformed",
+            Self::Unsafe => "unsafe",
+        }
+    }
+}
+
+/// The fields of the first XMP packet inside a picture or video; `None` when it has none.
+///
+/// Only the packet is read, from its `xmpmeta` element, whatever its prefix, to the end
+/// tag. A packet without one is read as far as it is text, and what lies before the cut is
+/// returned. Either way at most [`crate::MAX_PACKET_BYTES`] are read.
+///
+/// # Errors
+///
+/// As [`parse`].
+#[must_use]
+pub fn embedded(bytes: &[u8]) -> Option<Result<Metadata, ParseError>> {
+    let (start, name) = packet_start(bytes)?;
+    let rest = &bytes[start..];
+    let rest = &rest[..rest.len().min(MAX_PACKET_BYTES)];
+    if let Some(end) = packet_end(rest, name) {
+        return Some(parse(&rest[..end]));
+    }
+    let text = match std::str::from_utf8(rest) {
+        Ok(_) => rest,
+        Err(cause) => &rest[..cause.valid_up_to()],
+    };
+    let text = text.split(|byte| *byte == 0).next().unwrap_or_default();
+    Some(read(text, true))
+}
+
+/// The local name of the element that holds a packet.
+const PACKET: &[u8] = b"xmpmeta";
+
+/// The most bytes of a namespace prefix that are looked at.
+const MAX_PREFIX_BYTES: usize = 32;
+
+/// Where the first `xmpmeta` element starts, and its name with the prefix.
+fn packet_start(bytes: &[u8]) -> Option<(usize, &[u8])> {
+    bytes
+        .windows(PACKET.len())
+        .enumerate()
+        .filter(|(_, window)| *window == PACKET)
+        .find_map(|(local, _)| {
+            let end = local + PACKET.len();
+            if !matches!(bytes.get(end), Some(b'>' | b' ' | b'\t' | b'\r' | b'\n')) {
+                return None;
+            }
+            let from = local.saturating_sub(MAX_PREFIX_BYTES + 2);
+            let open = from + bytes[from..local].iter().rposition(|byte| *byte == b'<')?;
+            let prefixed = match &bytes[open + 1..local] {
+                [] => true,
+                [prefix @ .., b':'] => {
+                    !prefix.is_empty()
+                        && prefix
+                            .iter()
+                            .all(|byte| byte.is_ascii_alphanumeric() || b"_-.".contains(byte))
+                }
+                _ => false,
+            };
+            prefixed.then(|| (open, &bytes[open + 1..end]))
+        })
+}
+
+/// Where the packet of element `name` ends, just after its end tag.
+fn packet_end(bytes: &[u8], name: &[u8]) -> Option<usize> {
+    let tag = [b"</", name].concat();
+    bytes
+        .windows(tag.len())
+        .enumerate()
+        .filter(|(_, window)| *window == tag)
+        .find_map(|(at, _)| {
+            let after = at + tag.len();
+            let spaces = bytes[after..]
+                .iter()
+                .take_while(|byte| byte.is_ascii_whitespace())
+                .count();
+            (bytes.get(after + spaces) == Some(&b'>')).then_some(after + spaces + 1)
+        })
+}
+
 /// The fields of the first XMP packet in `bytes`: fields a later packet states replace
 /// earlier ones.
 ///
@@ -35,10 +121,15 @@ pub enum ParseError {
 /// [`crate::MAX_PACKET_BYTES`] is truncated and whatever lies before
 /// the cut is returned.
 pub fn parse(bytes: &[u8]) -> Result<Metadata, ParseError> {
+    read(bytes, bytes.len() > MAX_PACKET_BYTES)
+}
+
+/// [`parse`], where `truncated` says that the packet goes on after `bytes` or after the
+/// read limit, so an error at the cut keeps what lies before it.
+fn read(bytes: &[u8], truncated: bool) -> Result<Metadata, ParseError> {
     if declares_dtd(bytes) {
         return Err(ParseError::Unsafe);
     }
-    let truncated = bytes.len() > MAX_PACKET_BYTES;
     let body = &bytes[..bytes.len().min(MAX_PACKET_BYTES)];
     match document(body) {
         Document {
@@ -700,6 +791,95 @@ mod tests {
         let metadata = parse(packet.as_bytes()).unwrap();
 
         assert_eq!(metadata.description.as_deref(), Some("Plain caption"));
+    }
+
+    /// A packet whose elements use `prefix` for the `xmpmeta` element.
+    fn packet(prefix: &str, caption: &str) -> String {
+        let (name, xmlns) = if prefix.is_empty() {
+            ("xmpmeta".to_owned(), "xmlns".to_owned())
+        } else {
+            (format!("{prefix}:xmpmeta"), format!("xmlns:{prefix}"))
+        };
+        format!(
+            r#"<{name} {xmlns}="adobe:ns:meta/"><rdf:RDF
+             xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+             <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"
+               xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="5">
+             <dc:description><rdf:Alt><rdf:li xml:lang="x-default">{caption}</rdf:li></rdf:Alt></dc:description>
+             </rdf:Description></rdf:RDF></{name}>"#
+        )
+    }
+
+    /// Picture bytes that are no XML and declare a DTD by accident.
+    const PICTURE: &[u8] = b"\xff\xda\x00<\x01&\xfe<!DOCTYPE </rdf:li> <";
+
+    #[test]
+    fn an_embedded_packet_ends_at_its_end_tag() {
+        for prefix in ["x", "", "xap", "my-x.1"] {
+            for repeat in [0, 1, 60_000] {
+                let mut bytes = b"\xff\xd8\xff\xe1 xmpmeta <x:xmpmetadata>".to_vec();
+                bytes.extend_from_slice(packet(prefix, "Lake").as_bytes());
+                bytes.extend(PICTURE.repeat(repeat));
+
+                let metadata = embedded(&bytes).unwrap().unwrap();
+
+                assert_eq!(metadata.description.as_deref(), Some("Lake"), "{prefix:?}");
+                assert_eq!(metadata.rating, Some(5), "{prefix:?} {repeat}");
+            }
+        }
+        let spaced = packet("x", "Lake").replace("</x:xmpmeta>", "</x:xmpmeta \n>");
+        let bytes = [spaced.as_bytes(), PICTURE].concat();
+        assert!(embedded(&bytes).unwrap().is_ok());
+    }
+
+    #[test]
+    fn an_embedded_packet_without_its_end_keeps_what_was_read() {
+        let whole = packet("x", "Lake");
+        for end in ["</x:xmpmeta>", "</rdf:RDF></x:xmpmeta>"] {
+            let cut = whole.strip_suffix(end).unwrap();
+            for repeat in [0, 1, 60_000] {
+                let bytes = [cut.as_bytes(), &PICTURE.repeat(repeat)].concat();
+
+                let metadata = embedded(&bytes).unwrap().unwrap();
+
+                assert_eq!(metadata.description.as_deref(), Some("Lake"), "{end}");
+                assert_eq!(metadata.rating, Some(5), "{end} {repeat}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_embedded_packet_over_the_limit_is_cut() {
+        let bytes = packet("x", &"a".repeat(MAX_PACKET_BYTES + 4096));
+
+        let metadata = embedded(bytes.as_bytes()).unwrap().unwrap();
+
+        assert_eq!(metadata.rating, Some(5));
+        assert_eq!(metadata.description.unwrap().len(), MAX_STRING_BYTES);
+    }
+
+    #[test]
+    fn a_broken_embedded_packet_fails_without_its_words() {
+        let broken = packet("x", "private words &unknown;");
+        let error = embedded(broken.as_bytes()).unwrap().unwrap_err();
+        assert_eq!(error.kind(), "malformed");
+
+        let dtd = packet("x", "Lake").replace("<rdf:RDF", "<!DOCTYPE a><rdf:RDF");
+        let error = embedded(dtd.as_bytes()).unwrap().unwrap_err();
+        assert_eq!(error.kind(), "unsafe");
+    }
+
+    #[test]
+    fn a_file_without_a_packet_has_none() {
+        for bytes in [
+            &b""[..],
+            b"xmpmeta",
+            b"<xmpmeta",
+            b"<a b:xmpmeta ",
+            b"<:xmpmeta>",
+        ] {
+            assert!(embedded(bytes).is_none(), "{bytes:?}");
+        }
     }
 
     #[test]

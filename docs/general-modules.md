@@ -53,7 +53,20 @@ The launcher on the web (**Ctrl+K** or **Command+K**) and **Search household** i
 | Contacts | Name, nickname, company, job title, phone number, email or postal address, and note. See [Find a contact](household-contacts.md) |
 | Events | Title, place and notes, see [Find an event](calendar/README.md#find-an-event) |
 
-You find only what you can open yourself.
+You find only what you can open yourself. When another person makes a contact, event, file or album private again, your next search leaves it out.
+
+On the web, events appear in search only after you have opened **Calendar** once and chosen **Allow access**.
+
+## Find everything about a person
+
+1. In Hub, tap **Search** on **Home**. On the web, press **Ctrl+K** or **Command+K**.
+2. Enter a name, such as `Robin`. In Hub, then tap the magnifying glass.
+3. Read the line under each result. It names the app and, for a contact or an event, who can see it.
+4. Choose a result to open it in its app.
+
+<img src="images/general-modules/search.png" alt="Search household for robin with a contact marked Household, an event marked Private with its day, a letter and a photo album (real widgets, synthetic data)" width="393">
+
+An event shows its next day and its calendar. Choose it to see it on that day in Calendar.
 
 ## Find a phone number in Hub
 
@@ -61,10 +74,6 @@ You find only what you can open yourself.
 2. Enter a name, a company or a word from the note, such as `dentist`, and tap the magnifying glass.
 3. Check the line under the name. It says **Private** when only you can see the contact, and **Household** when the others can see it too.
 4. Tap the contact to open it in Contacts.
-
-<img src="images/general-modules/search.png" alt="Search household with two contacts, one marked Household and one Private, an event with its day, and a file (real widgets, synthetic data)" width="393">
-
-An event shows its next day and its calendar. Tap it to see it on that day in Calendar.
 
 If you find no contacts or events, open **Contacts** or **Calendar** once. If it says **Sign in again**, do that and repeat the search. Results of an app that is turned off for your household do not appear.
 

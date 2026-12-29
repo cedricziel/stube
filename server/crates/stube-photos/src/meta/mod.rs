@@ -42,6 +42,14 @@ impl Geo {
     }
 }
 
+/// A capture time as the API writes it. The hour always has two digits: clients read the text as
+/// a date, and `7:52` is none to a browser.
+pub(crate) fn wall_clock_text(at: PrimitiveDateTime) -> String {
+    let time = at.time().to_string();
+    let width = time.len() + usize::from(at.hour() < 10);
+    format!("{} {time:0>width$}", at.date())
+}
+
 /// Where the chosen capture time came from (design D4), stored as `taken_source`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -179,6 +187,21 @@ pub(crate) fn identifier(raw: &[u8]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_early_hour_is_as_wide_as_a_late_one() {
+        use ::time::macros::datetime;
+        for (at, text) in [
+            (
+                datetime!(2026-12-29 7:52:02.162782),
+                "2026-12-29 07:52:02.162782",
+            ),
+            (datetime!(2026-12-29 0:00:00), "2026-12-29 00:00:00.0"),
+            (datetime!(2026-12-24 10:49:13.5), "2026-12-24 10:49:13.5"),
+        ] {
+            assert_eq!(wall_clock_text(at), text);
+        }
+    }
 
     #[test]
     fn zero_and_out_of_range_coordinates_are_discarded() {

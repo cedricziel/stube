@@ -35,6 +35,7 @@ use serde::Deserialize;
 use serde_json::json;
 use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential, Url, Uuid};
 
+use crate::accounts::Language;
 use crate::accounts::{AccountError, Accounts};
 use crate::authn::ip::ClientIpConfig;
 use crate::authn::login::{Login, LoginError};
@@ -334,7 +335,10 @@ impl Pages {
             .layer(middleware::from_fn_with_state(self.clone(), session_gate))
             .layer(middleware::from_fn(resume::forget_with_the_session))
             .layer(middleware::from_fn_with_state(self.clone(), origin_check))
-            .layer(middleware::from_fn(security_headers))
+            .layer(middleware::from_fn_with_state(
+                self.clone(),
+                security_headers,
+            ))
             .with_state(self.clone())
     }
 
@@ -347,6 +351,22 @@ impl Pages {
         self.0.sessions.lookup(&cookie).await.map_err(|error| {
             tracing::error!(%error, "could not read a browser session");
         })
+    }
+
+    /// The language of the signed-in account. A page never fails for it: without a session,
+    /// or when it cannot be read (logged), the browser's language counts.
+    async fn language(&self, headers: &HeaderMap) -> Language {
+        let Some(cookie) = session_cookie(headers) else {
+            return Language::Device;
+        };
+        self.0
+            .sessions
+            .language(&cookie)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not read the language of an account");
+                Language::Device
+            })
     }
 
     /// The client IP of `request` (design.md §7). `None` (logged) when the
@@ -505,11 +525,17 @@ fn rate_limited(limited: &crate::authn::throttle::RateLimited) -> Response {
     response
 }
 
-/// Answers in the browser's language and adds the security headers to every response.
-async fn security_headers(request: Request, next: Next) -> Response {
+/// Answers in the language of the account or the browser, and adds the security headers to
+/// every response.
+async fn security_headers(State(pages): State<Pages>, request: Request, next: Next) -> Response {
     let asked = request.headers().clone();
     let is_static = request.uri().path().starts_with("/static/");
-    let mut response = texts::answer_in(&asked, next.run(request)).await;
+    let choice = if is_static {
+        Language::Device
+    } else {
+        pages.language(&asked).await
+    };
+    let mut response = texts::answer_in(choice, &asked, next.run(request)).await;
     secure(&mut response, is_static);
     response
 }
@@ -562,7 +588,7 @@ pub async fn unknown_address(request: Request, next: Next) -> Response {
     if response.status() != StatusCode::NOT_FOUND || !problem {
         return response;
     }
-    let mut page = texts::answer_in(&asked, page_not_found()).await;
+    let mut page = texts::answer_in(Language::Device, &asked, page_not_found()).await;
     secure(&mut page, false);
     page.headers_mut()
         .append(header::VARY, HeaderValue::from_static("accept-language"));
