@@ -103,7 +103,7 @@ While a selection is being made in the timeline, one selection bar SHALL take th
 
 ### Requirement: The order of the selection actions
 
-The actions SHALL come as Add to album, Download, Favourite, Archive and the month's selection, and "Add to album" SHALL move to "More" only after the others. In a narrow bar the count SHALL be drawn as a number and spoken with "selected", and Download and "More" SHALL be icons with those names.
+The actions SHALL come as Add to album, Download, Favourite, Archive and the month's selection, and "Add to album" SHALL move to "More" only after the others. The count SHALL read with "selected" at every width. In a narrow bar Download and "More" SHALL be icons with those names.
 
 #### Scenario: A phone with Download
 

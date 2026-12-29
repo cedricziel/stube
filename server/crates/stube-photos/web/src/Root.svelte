@@ -1696,7 +1696,7 @@
   <header class="topbar" class:narrow={compact}>
     <!-- The toolbar keeps its place under the selection bar, so the grid does not move. -->
     <div class="normal" style:visibility={selecting ? "hidden" : null} inert={selecting}>
-    <h1>{compact ? "Photos" : placeTitle}</h1>
+    <h1>{placeTitle}</h1>
     {#if members && !compact}
       <div class="pills" bind:this={views}>
         <RadioGroup
@@ -2035,12 +2035,15 @@
     flex-basis: 100%;
     min-width: 0;
   }
+  /* All five stay whole on a phone: closer together, and on a second line where even that is not
+     enough. */
   .filters :global(.group) {
+    flex-wrap: wrap;
     min-width: 0;
-    overflow-x: auto;
-    /* Room for a pill's focus ring inside the scroller. */
-    padding: var(--space-1);
-    margin: calc(-1 * var(--space-1));
+    gap: var(--space-1);
+  }
+  .filters :global(label) {
+    padding-inline: var(--space-2);
   }
   h1 {
     margin: 0;
