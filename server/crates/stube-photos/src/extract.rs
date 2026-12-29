@@ -967,10 +967,13 @@ pub(crate) mod tests {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Photos").await;
-        let broken = &TILES[..TILES.len() / 2];
+        // Some decoders draw what they can of a picture that ends early; without the boxes
+        // after the file type there is none.
+        let mut broken = TILES.to_vec();
+        broken[28..].fill(0);
         let (asset, file) = insert_failed_heic(db, home, broken.len()).await;
 
-        let (_, outcome) = recover_heic(db, home, &file, broken).await;
+        let (_, outcome) = recover_heic(db, home, &file, &broken).await;
 
         let Some(JobOutcome::Permanent { code }) = outcome else {
             panic!("a broken photo fails for good: {outcome:?}");

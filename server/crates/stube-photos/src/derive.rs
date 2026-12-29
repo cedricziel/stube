@@ -1022,13 +1022,15 @@ async fn render_format(
     } else {
         None
     };
+    // Fitted into the target, a picture can come out one pixel narrower than it.
+    let (width, height) = stube_image_size::size(&bytes).unwrap_or(dimensions);
     Ok(Some((
         Output {
             variant,
             format: format_name,
             mime,
-            width: dimensions.0,
-            height: dimensions.1,
+            width,
+            height,
             bytes: Bytes::from(bytes),
         },
         thumbhash,
