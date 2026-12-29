@@ -41,11 +41,10 @@ class StubeConfirmDialog extends StatelessWidget {
       scrollable: true,
       titlePadding: EdgeInsets.zero,
       title: Padding(
-        padding: EdgeInsets.fromLTRB(
-          tokens.space6,
-          tokens.space6,
-          tokens.space6,
-          0,
+        padding: EdgeInsets.only(
+          left: tokens.space6,
+          top: tokens.space6,
+          right: tokens.space6,
         ),
         child: Text(title),
       ),
