@@ -137,6 +137,88 @@ describe("the desktop in German", () => {
       .toBeVisible();
   });
 
+  it.each([
+    ["en", ["Launcher", "Search", "Apps", "Notifications", "Account"]],
+    ["de", ["Startmenü", "Suchen", "Apps", "Mitteilungen", "Konto"]],
+  ])("names_every_control_of_the_phone_bar_in_%s", async (locale, captions) => {
+    await page.viewport(360, 640);
+    const shell = await show(locale);
+    const [module] = manifest.modules;
+    if (module) shell.windows.open(module);
+    flushSync();
+    const controls = () => [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        ".bottom-bar button[aria-label]",
+      ),
+    ];
+    const words = (b: HTMLButtonElement) => b.querySelector(".caption");
+    expect(controls().map((b) => words(b)?.textContent)).toEqual(captions);
+    // One row on a common phone, also while a task adds its button.
+    await page.viewport(390, 640);
+    shell.progress.report("other", "copy", {
+      label: "Copying",
+      done: 1,
+      total: null,
+    });
+    flushSync();
+    expect(controls()).toHaveLength(captions.length + 1);
+    const rows = () =>
+      new Set(controls().map((b) => b.getBoundingClientRect().top)).size;
+    expect(rows()).toBe(1);
+
+    // On the narrowest one the bar may take a second row; nothing is cut off.
+    for (const width of [360, 320]) {
+      await page.viewport(width, 640);
+      const boxes = controls().map((b) => b.getBoundingClientRect());
+      for (const [i, box] of boxes.entries()) {
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        expect(box.right).toBeLessThanOrEqual(width);
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        for (const other of boxes.slice(i + 1))
+          expect(
+            other.left >= box.right ||
+              other.right <= box.left ||
+              other.top >= box.bottom ||
+              other.bottom <= box.top,
+          ).toBe(true);
+      }
+    }
+    for (const control of controls()) {
+      const shown = words(control);
+      // The name a screen reader says holds the words on screen.
+      expect(control.getAttribute("aria-label")?.toLowerCase()).toContain(
+        shown?.textContent.toLowerCase(),
+      );
+      expect(shown?.scrollWidth).toBeLessThanOrEqual(shown?.clientWidth ?? 0);
+      // And what is drawn above them, such as the house mark, stays clear.
+      const icon = control.querySelector(".face > *");
+      expect(icon?.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        shown?.getBoundingClientRect().top ?? 0,
+      );
+    }
+  });
+
+  it("marks_what_is_in_front_on_the_phone_bar", async () => {
+    await page.viewport(390, 844);
+    const shell = await show("en");
+    const current = () =>
+      [...document.querySelectorAll(".bottom-bar [aria-current='true']")].map(
+        (b) => b.getAttribute("aria-label"),
+      );
+
+    expect(current()).toEqual(["Launcher"]);
+
+    const [module] = manifest.modules;
+    const id = module ? shell.windows.open(module) : undefined;
+    flushSync();
+    expect(current()).toEqual(["Open apps"]);
+
+    if (id) await shell.windows.close(id);
+    flushSync();
+    expect(current()).toEqual(["Launcher"]);
+  });
+
   it("leaves_an_app_that_is_not_translated_in_english", async () => {
     const shell = await show("de");
     const [module] = manifest.modules;
