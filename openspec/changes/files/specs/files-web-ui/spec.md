@@ -39,24 +39,29 @@ The Files window SHALL show a sidebar (Home, shared spaces, Shared with me, Tras
 - **WHEN** a viewer tries to rename a file and the server answers `urn:stube:problem:forbidden`
 - **THEN** the window shows the problem's title and keeps the old name
 
-### Requirement: Restore one item from the trash
+### Requirement: Restore items from the trash
 
-The Trash list SHALL let a member select and restore one item from a visible control. It SHALL ask whether the member holds `delete` on the selected item, offering **Restore** only after a true answer and **Try again** if that check fails. Restore SHALL use default `rename`, show the returned name and only a known location, keep the key through 408, 429 and generic 409 `urn:stube:problem:conflict`, use a fresh key after a definite refusal, and ignore answers after leaving.
+The Trash list SHALL let a member select one or several items and restore them from a visible control. On a computer, Ctrl, Cmd or Shift selects several items; touch restores one item at a time. The server decides permission. Restore uses default `rename` and shows the returned name and only a known location. A failed parent folder SHALL skip its selected descendants and keep them selected.
 
-#### Scenario: Restore one item visibly
+#### Scenario: Restore selected items visibly
 
-- **WHEN** a member selects one trashed item and activates **Restore**
-- **THEN** the item leaves the trash and the window shows the returned name and its destination
+- **WHEN** a member selects one or two trashed items and activates the visible **Restore** action
+- **THEN** the items leave the trash and the window shows the returned name and its destination for each, or the count when both were ordinary
 
-#### Scenario: A person who may not restore
+#### Scenario: Denied restore
 
-- **WHEN** the server answers that the caller does not hold `delete` on the trashed item
-- **THEN** the selection area says `You can’t restore this item.`, no **Restore** action is offered, and the server still decides any refused request
+- **WHEN** the server answers 403 `urn:stube:problem:forbidden`
+- **THEN** the item stays in the trash and the window shows a clear refusal
 
-#### Scenario: Permission check pending or failed
+#### Scenario: Read-only destination
 
-- **WHEN** the `delete` check for the selected item is still pending or fails
-- **THEN** the window offers no **Restore** before a true answer, offers **Try again** after a failed check, and checks no other rows
+- **WHEN** the server answers 403 `urn:stube:problem:files:read-only`
+- **THEN** the item stays in the trash and the window says the destination is read-only
+
+#### Scenario: Item gone
+
+- **WHEN** the server answers 404 `urn:stube:problem:not-found` because the item was purged or restored elsewhere
+- **THEN** its row leaves the trash list and the window says it is not in the trash any more
 
 #### Scenario: Taken name
 
@@ -73,30 +78,73 @@ The Trash list SHALL let a member select and restore one item from a visible con
 - **WHEN** the trashed item has no visible original parent
 - **THEN** the window makes no claim about its destination folder
 
-#### Scenario: Denied or read-only restore
+#### Scenario: Partial batch failure
 
-- **WHEN** the server answers 403 `urn:stube:problem:forbidden` or `urn:stube:problem:files:read-only`
-- **THEN** the item stays in the trash and the window shows a clear refusal
+- **WHEN** one restore in a selection succeeds and another is refused
+- **THEN** the restored row leaves the list, the refused row stays selected, and both outcomes are reported
 
-#### Scenario: Item gone
+#### Scenario: Selected parent fails
 
-- **WHEN** the server answers 404 `urn:stube:problem:not-found` because the item was purged or restored elsewhere
-- **THEN** its row leaves the trash list and the window says it is not in the trash any more
+- **WHEN** a selected parent folder fails to restore, including with 404, while its selected direct or indirect child and an independent item are selected
+- **THEN** children are not sent to the root fallback and stay selected, the independent item continues, and the window says how many children could not be restored because their parent folder failed
+
+#### Scenario: Last item leaves an empty trash
+
+- **WHEN** the restored item was the last row
+- **THEN** focus moves to the focusable trash container and no stale row remains
+
+### Requirement: Restore permission checks
+
+The window SHALL check `delete` only for selected rows, never every loaded row. It SHALL offer **Restore** only after a true answer. A false answer SHALL show `You can’t restore this item.` for one item, `You can’t restore these items.` for all denied, or `Some selected items can’t be restored.` for a mixed selection without dropping rows. A failed check SHALL offer **Try again**, and a 429 check waits and retries before failing.
+
+#### Scenario: Permission pending or false
+
+- **WHEN** the permission check for the selected item is pending or answers false
+- **THEN** no **Restore** action is offered before a true answer, and after false the selection area shows the denial message
+
+#### Scenario: Failed permission check
+
+- **WHEN** the permission check fails without an answer
+- **THEN** no **Restore** action is offered and **Try again** repeats the check
+
+#### Scenario: Mixed denied selection
+
+- **WHEN** a member selects an allowed item and a denied item
+- **THEN** the selection area says `Some selected items can’t be restored.`, no **Restore** action is offered, and both rows stay selected
+
+#### Scenario: All denied selection
+
+- **WHEN** a member selects two denied items
+- **THEN** the selection area says `You can’t restore these items.`, no **Restore** action is offered, and both rows stay selected
+
+#### Scenario: Rate-limited permission check
+
+- **WHEN** the permission lookup first answers 429 and then answers true after its pause
+- **THEN** the window waits and retries the lookup before offering **Restore**
+
+### Requirement: Restore requests stay safe and current
+
+Restore requests SHALL process selected folders newest-trashed first in list order, then files with at most four in flight. They SHALL NOT duplicate an item in flight, SHALL keep an item's key through 408, 429, generic 409 `urn:stube:problem:conflict` and other ambiguous failures, use a fresh key after a definite refusal, and ignore answers after leaving the trash.
 
 #### Scenario: Retry after failure
 
 - **WHEN** a restore fails with an ambiguous error, including 408, 429 or a generic 409 `urn:stube:problem:conflict`, and the member tries again
-- **THEN** the same `Idempotency-Key` is sent; after a definite refusal the next attempt uses a fresh key and the files-specific conflicts remain definite
-
-#### Scenario: The last item leaves an empty trash
-
-- **WHEN** the restored item was the last row
-- **THEN** focus moves to the focusable trash container and no stale row remains
+- **THEN** the same `Idempotency-Key` is sent; after a definite refusal the next attempt uses a fresh key, and files-specific conflicts remain definite
 
 #### Scenario: Leaving the trash while restoring
 
 - **WHEN** a member leaves the trash before a restore answer arrives
 - **THEN** the new view is unchanged and no late result changes it
+
+#### Scenario: Bound on concurrent restores
+
+- **WHEN** a member restores many trashed files at once
+- **THEN** at most four restore requests are in flight at a time
+
+#### Scenario: An ancestor folder and indirect descendant
+
+- **WHEN** a member restores a selected folder and a file whose unlisted parent folder is inside it
+- **THEN** the folder is restored first when visible or in list order, and if it fails the descendant is not sent to the root fallback
 
 ### Requirement: Large folders and live updates
 

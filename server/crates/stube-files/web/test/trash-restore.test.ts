@@ -15,6 +15,10 @@ import {
 
 const OLD = folderId(60);
 const TRASH = "GET /api/files/v1/spaces/sp_family/trash?limit=200";
+const page = (...items: readonly unknown[]) => ({
+  items,
+  next_cursor: null,
+});
 const restoreKey = (id: string) =>
   `POST /api/files/v1/trash/${pathId(id)}/restore`;
 const item = (
@@ -34,6 +38,13 @@ const restored = (
   name = entry.name,
   parent = entry.parent,
 ) => Response.json({ ...entry, name, parent });
+const itemAt = (
+  id: string,
+  name: string,
+  parent: string | null | undefined,
+  path: string,
+) => ({ ...item(id, name, parent), original_path: path });
+
 const keyOf = (request: Request): string =>
   new Headers(request.headers).get("idempotency-key") ?? "";
 
@@ -74,6 +85,14 @@ const ready = (el: HTMLElement) =>
   waitFor(() => {
     expect(restoreButton(el).getAttribute("aria-busy")).toBeNull();
   });
+
+const selected = (el: HTMLElement, name: string): string | null =>
+  row(el, name).closest("[role=option]")?.getAttribute("aria-selected") ?? null;
+const pick = (el: HTMLElement, names: readonly string[]): void => {
+  names.forEach((name, i) => {
+    fireEvent.click(row(el, name), { ctrlKey: i > 0 });
+  });
+};
 
 describe("Restoring one item from the trash", () => {
   it("restores_a_selected_item_and_reports_the_returned_name_and_destination", async () => {
@@ -339,5 +358,416 @@ describe("Restoring one item from the trash", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(ctx.calls.toast).toEqual([]);
     expect(el.textContent).not.toContain("late.txt");
+  });
+
+  it("restores_selected_items_from_the_visible_action", async () => {
+    const one = item(fileId(61), "one.txt");
+    const two = item(fileId(62), "two.txt");
+    const calls: Request[] = [];
+    const answer = (entry: typeof one) => (request: Request) => {
+      calls.push(request);
+      return restored(entry);
+    };
+    const { el, ctx } = open({
+      [TRASH]: page(one, two),
+      [restoreKey(one.id)]: answer(one),
+      [restoreKey(two.id)]: answer(two),
+    });
+    await waitFor(() => row(el, "one.txt"));
+    pick(el, ["one.txt", "two.txt"]);
+    await ready(el);
+    expect(
+      within(el).getByRole("toolbar", { name: "Trash selection" }),
+    ).toBeTruthy();
+    expect(await axeViolations(el)).toEqual([]);
+
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(el.querySelector("[data-entry]")).toBeNull();
+    });
+    expect(calls).toHaveLength(2);
+    expect(await Promise.all(calls.map((call) => call.json()))).toEqual([
+      {},
+      {},
+    ]);
+    expect(new Set(calls.map(keyOf)).size).toBe(2);
+    expect(ctx.calls.toast.at(-1)?.message).toBe("2 items restored.");
+  });
+
+  it("reports_a_partial_batch_and_removes_an_item_that_is_gone", async () => {
+    const ok = item(fileId(68), "ok.txt");
+    const refused = item(fileId(69), "no.txt");
+    const gone = item(fileId(70), "gone.txt");
+    const { el, ctx } = open({
+      [TRASH]: page(ok, refused, gone),
+      [restoreKey(ok.id)]: () => restored(ok),
+      [restoreKey(refused.id)]: () =>
+        problem(403, "urn:stube:problem:forbidden", "Forbidden"),
+      [restoreKey(gone.id)]: () =>
+        problem(404, "urn:stube:problem:not-found", "Not found"),
+    });
+    await waitFor(() => row(el, "ok.txt"));
+    pick(el, ["ok.txt", "no.txt"]);
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(ctx.calls.toast.at(-1)?.message).toBe(
+        "no.txt could not be restored: you don't have permission to restore it.",
+      );
+    });
+    expect(ctx.calls.toast[0]?.message).toBe(
+      "ok.txt restored to its previous folder.",
+    );
+    expect(el.querySelector("[data-entry]")?.textContent).toContain("no.txt");
+    expect(selected(el, "no.txt")).toBe("true");
+
+    await ready(el);
+    pick(el, ["gone.txt"]);
+    await waitFor(() => {
+      expect(selected(el, "gone.txt")).toBe("true");
+    });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(
+        [...el.querySelectorAll("[data-entry]")].some((entry) =>
+          entry.textContent.includes("gone.txt"),
+        ),
+      ).toBe(false);
+    });
+    expect(ctx.calls.toast.at(-1)?.message).toBe(
+      "gone.txt is not in the trash any more.",
+    );
+  });
+
+  it("resets_trash_state_between_places", async () => {
+    const first = item(fileId(96), "old-place.txt");
+    const second = item(fileId(97), "new-place.txt");
+    let answerFirst: ((response: Response) => void) | undefined;
+    const { el, ctx } = open({
+      [TRASH]: page(first),
+      "GET /api/files/v1/spaces/sp_home/trash?limit=200": page(second),
+      "POST /api/v1/authz/check": async (request: Request) => {
+        const body = (await request.json()) as { object: string };
+        if (body.object === first.id)
+          return new Promise<Response>((resolve) => {
+            answerFirst = resolve;
+          });
+        return Response.json({ allowed: true });
+      },
+    });
+    await waitFor(() => row(el, "old-place.txt"));
+    pick(el, ["old-place.txt"]);
+    await waitFor(() => {
+      expect(answerFirst).toBeDefined();
+    });
+    ctx.navigate("/trash/sp_home");
+    await waitFor(() => row(el, "new-place.txt"));
+    expect(el.querySelector('[data-entry="' + first.id + '"]')).toBeNull();
+    pick(el, ["new-place.txt"]);
+    await waitFor(() => {
+      expect(within(el).getByRole("button", { name: "Restore" })).toBeTruthy();
+    });
+    answerFirst?.(Response.json({ allowed: true }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(within(el).getByRole("button", { name: "Restore" })).toBeTruthy();
+    expect(el.querySelector('[data-entry="' + second.id + '"]')).toBeTruthy();
+  });
+
+  it("restores_at_most_four_items_at_once", async () => {
+    const entries = Array.from({ length: 10 }, (_, i) =>
+      item(fileId(80 + i), `file-${String(i)}.txt`),
+    );
+    let active = 0;
+    let most = 0;
+    const handlers = Object.fromEntries(
+      entries.map((entry) => [
+        restoreKey(entry.id),
+        async () => {
+          active += 1;
+          most = Math.max(most, active);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          active -= 1;
+          return restored(entry);
+        },
+      ]),
+    );
+    const { el } = open({ [TRASH]: page(...entries), ...handlers });
+    await waitFor(() => row(el, "file-0.txt"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(el.querySelector("[data-entry]")).toBeNull();
+    });
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(4);
+  });
+
+  it("restores_a_selected_parent_before_its_trashed_child", async () => {
+    const parent = item(folderId(90), "Old folder", HOME);
+    const child = item(fileId(91), "inside.txt", parent.id);
+    const order: string[] = [];
+    let finishParent: ((response: Response) => void) | undefined;
+    const { el } = open({
+      [TRASH]: page(child, parent),
+      [restoreKey(parent.id)]: () => {
+        order.push("parent");
+        return new Promise<Response>((resolve) => {
+          finishParent = resolve;
+        });
+      },
+      [restoreKey(child.id)]: () => {
+        order.push("child");
+        return restored(child, child.name, parent.id);
+      },
+    });
+    await waitFor(() => row(el, "inside.txt"));
+    pick(el, ["inside.txt", "Old folder"]);
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(order).toEqual(["parent"]);
+      expect(finishParent).toBeDefined();
+    });
+    finishParent?.(restored(parent, parent.name, HOME));
+    await waitFor(() => {
+      expect(el.querySelector("[data-entry]")).toBeNull();
+    });
+    expect(order).toEqual(["parent", "child"]);
+  });
+
+  it("skips_children_when_a_selected_parent_fails_and_continues_independent_rows", async () => {
+    const parent = itemAt(folderId(110), "FolderA", HOME, "Old/");
+    const direct = itemAt(fileId(111), "direct.txt", parent.id, "Old/FolderA/");
+    const indirect = itemAt(
+      fileId(112),
+      "indirect.txt",
+      folderId(113),
+      "Old/FolderA/B/",
+    );
+    const independent = itemAt(
+      fileId(114),
+      "independent.txt",
+      HOME,
+      "Elsewhere/",
+    );
+    const calls: string[] = [];
+    const { el, ctx } = open({
+      [TRASH]: page(indirect, parent, direct, independent),
+      [restoreKey(parent.id)]: () =>
+        problem(403, "urn:stube:problem:forbidden", "Forbidden"),
+      [restoreKey(direct.id)]: () => {
+        calls.push("direct");
+        return restored(direct);
+      },
+      [restoreKey(indirect.id)]: () => {
+        calls.push("indirect");
+        return restored(indirect);
+      },
+      [restoreKey(independent.id)]: () => {
+        calls.push("independent");
+        return restored(independent);
+      },
+    });
+    await waitFor(() => row(el, "FolderA"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(ctx.calls.toast.at(-1)?.message).toContain(
+        "2 items were not restored because their parent folder could not be restored.",
+      );
+    });
+    expect(calls).toEqual(["independent"]);
+    for (const name of ["FolderA", "direct.txt", "indirect.txt"]) {
+      expect(selected(el, name)).toBe("true");
+    }
+    expect(within(el).getByRole("button", { name: "Restore" })).toBeTruthy();
+  });
+
+  it("explains_mixed_and_all_denied_selections_without_dropping_rows", async () => {
+    const allowed = item(fileId(120), "allowed.txt");
+    const deniedA = item(fileId(121), "denied-a.txt");
+    const deniedB = item(fileId(122), "denied-b.txt");
+    const { el } = open({
+      [TRASH]: page(allowed, deniedA, deniedB),
+      "POST /api/v1/authz/check": async (request: Request) => {
+        const body = (await request.json()) as { object: string };
+        return Response.json({ allowed: body.object === allowed.id });
+      },
+    });
+    await waitFor(() => row(el, "allowed.txt"));
+    pick(el, ["allowed.txt", "denied-a.txt"]);
+    await waitFor(() => {
+      expect(
+        within(el).getByText("Some selected items can’t be restored."),
+      ).toBeTruthy();
+    });
+    expect(within(el).queryByRole("button", { name: "Restore" })).toBeNull();
+    expect(selected(el, "allowed.txt")).toBe("true");
+    expect(selected(el, "denied-a.txt")).toBe("true");
+
+    pick(el, ["denied-a.txt", "denied-b.txt"]);
+    await waitFor(() => {
+      expect(
+        within(el).getByText("You can’t restore these items."),
+      ).toBeTruthy();
+    });
+    expect(within(el).queryByRole("button", { name: "Restore" })).toBeNull();
+    expect(selected(el, "denied-a.txt")).toBe("true");
+    expect(selected(el, "denied-b.txt")).toBe("true");
+  });
+
+  it("reports_plural_restore_errors", async () => {
+    const a = item(fileId(123), "a.txt");
+    const b = item(fileId(124), "b.txt");
+    const { el, ctx } = open({
+      [TRASH]: page(a, b),
+      [restoreKey(a.id)]: () =>
+        problem(403, "urn:stube:problem:forbidden", "Forbidden"),
+      [restoreKey(b.id)]: () =>
+        problem(403, "urn:stube:problem:forbidden", "Forbidden"),
+    });
+    await waitFor(() => row(el, "a.txt"));
+    pick(el, ["a.txt", "b.txt"]);
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(ctx.calls.toast.at(-1)?.message).toBe(
+        "2 items could not be restored: you don't have permission to restore it.",
+      );
+    });
+    expect(selected(el, "a.txt")).toBe("true");
+    expect(selected(el, "b.txt")).toBe("true");
+  });
+
+  it("does_not_attribute_one_failure_reason_to_every_item_when_reasons_differ", async () => {
+    const a = item(fileId(126), "a.txt");
+    const b = item(fileId(127), "b.txt");
+    const { el, ctx } = open({
+      [TRASH]: page(a, b),
+      [restoreKey(a.id)]: () =>
+        problem(403, "urn:stube:problem:forbidden", "Forbidden"),
+      [restoreKey(b.id)]: () =>
+        problem(403, "urn:stube:problem:files:read-only", "Read-only"),
+    });
+    await waitFor(() => row(el, "a.txt"));
+    pick(el, ["a.txt", "b.txt"]);
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      const message = ctx.calls.toast.at(-1)?.message ?? "";
+      expect(message).toContain(
+        "a.txt could not be restored: you don't have permission to restore it.",
+      );
+      expect(message).toContain(
+        "b.txt could not be restored: the destination folder is read-only.",
+      );
+      expect(message).not.toContain("2 items could not be restored:");
+    });
+    expect(selected(el, "a.txt")).toBe("true");
+    expect(selected(el, "b.txt")).toBe("true");
+  });
+
+  it("groups_failures_by_reason_in_first_seen_order", async () => {
+    const a = item(fileId(140), "a.txt");
+    const b = item(fileId(141), "b.txt");
+    const budget = item(fileId(142), "Budget.txt");
+    const c = item(fileId(143), "c.txt");
+    const answers: Record<string, (response: Response) => void> = {};
+    const later = (entry: typeof a) => () =>
+      new Promise<Response>((resolve) => {
+        answers[entry.id] = resolve;
+      });
+    const { el, ctx } = open({
+      [TRASH]: page(a, b, budget, c),
+      [restoreKey(a.id)]: later(a),
+      [restoreKey(b.id)]: later(b),
+      [restoreKey(budget.id)]: later(budget),
+      [restoreKey(c.id)]: later(c),
+    });
+    await waitFor(() => row(el, "a.txt"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(Object.keys(answers)).toHaveLength(4);
+    });
+    const readOnly = () =>
+      problem(403, "urn:stube:problem:files:read-only", "Read-only");
+    answers[a.id]?.(readOnly());
+    answers[budget.id]?.(
+      problem(403, "urn:stube:problem:forbidden", "Forbidden"),
+    );
+    answers[c.id]?.(readOnly());
+    answers[b.id]?.(readOnly());
+    await waitFor(() => {
+      expect(ctx.calls.toast.at(-1)?.message).toBe(
+        "3 items could not be restored: the destination folder is read-only. Budget.txt could not be restored: you don't have permission to restore it.",
+      );
+    });
+  });
+
+  it("keeps_permission_errors_retried_by_eachInParallel", async () => {
+    const entry = item(fileId(125), "paused.txt");
+    let tries = 0;
+    const { el } = open({
+      [TRASH]: page(entry),
+      "POST /api/v1/authz/check": () => {
+        tries += 1;
+        return tries === 1
+          ? problem(429, "urn:stube:problem:rate-limited", "Slow down")
+          : Response.json({ allowed: true });
+      },
+    });
+    await waitFor(() => row(el, "paused.txt"));
+    pick(el, ["paused.txt"]);
+    await waitFor(
+      () => {
+        expect(
+          within(el).getByRole("button", { name: "Restore" }),
+        ).toBeTruthy();
+      },
+      { timeout: 5000 },
+    );
+    expect(tries).toBeGreaterThan(1);
+  });
+
+  it("skips_an_indirect_descendant_after_a_truncated_parent_path_failure", async () => {
+    const parent = itemAt(folderId(130), "Truncated", HOME, "…/");
+    const child = itemAt(
+      fileId(131),
+      "hidden.txt",
+      folderId(132),
+      "…/Truncated/B/",
+    );
+    const calls: string[] = [];
+    const { el, ctx } = open({
+      [TRASH]: page(parent, child),
+      [restoreKey(parent.id)]: () =>
+        problem(404, "urn:stube:problem:not-found", "Not found"),
+      [restoreKey(child.id)]: () => {
+        calls.push("child");
+        return restored(child);
+      },
+    });
+    await waitFor(() => row(el, "Truncated"));
+    pick(el, ["hidden.txt", "Truncated"]);
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(ctx.calls.toast.at(-1)?.message).toContain(
+        "hidden.txt was not restored because its parent folder could not be restored.",
+      );
+    });
+    expect(calls).toEqual([]);
+    expect(selected(el, "hidden.txt")).toBe("true");
   });
 });

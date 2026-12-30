@@ -1,6 +1,6 @@
 import { type ApiAccess, ProblemError } from "@stube/sdk";
 import { newKey, restoreNode } from "./api.ts";
-import { isGone } from "./moves.ts";
+import { eachInParallel, isGone } from "./moves.ts";
 import type { Entry } from "./places.ts";
 
 export interface RestoredItem {
@@ -9,11 +9,21 @@ export interface RestoredItem {
   readonly parent: string | null;
 }
 
-export type RestoreAttempt =
-  | { readonly kind: "cancelled" }
-  | { readonly kind: "restored"; readonly item: RestoredItem }
-  | { readonly kind: "gone"; readonly entry: Entry; readonly error: unknown }
-  | { readonly kind: "failed"; readonly entry: Entry; readonly error: unknown };
+export interface FailedRestore {
+  readonly entry: Entry;
+  readonly error: unknown;
+}
+
+export interface SkippedRestore {
+  readonly entry: Entry;
+}
+
+export interface RestoreResult {
+  readonly restored: readonly RestoredItem[];
+  readonly gone: readonly FailedRestore[];
+  readonly failed: readonly FailedRestore[];
+  readonly skipped: readonly SkippedRestore[];
+}
 
 const definite = (error: unknown): boolean =>
   error instanceof ProblemError &&
@@ -22,7 +32,7 @@ const definite = (error: unknown): boolean =>
   error.status !== 429 &&
   !(error.status === 409 && error.type === "urn:stube:problem:conflict");
 
-/** One key for an item's uncertain restore, dropped after success or a definite refusal. */
+/** One key for each item's uncertain restore, dropped after success or a definite refusal. */
 export class RestoreKeys {
   readonly #keys = new Map<string, string>();
 
@@ -44,23 +54,94 @@ export class RestoreKeys {
   }
 }
 
-export async function restoreEntry(
+/** The root-first path of a folder entry, including visible or truncated `…/` ancestors. */
+function visibleFolderPath(entry: Entry): string | undefined {
+  if (entry.kind !== "folder") return undefined;
+  if (entry.detail === "") return `${entry.name}/`;
+  const parent = entry.detail.endsWith("/") ? entry.detail : `${entry.detail}/`;
+  return `${parent}${entry.name}/`;
+}
+
+/**
+ * Restores selected folders in the server's newest-trashed-first list order, then the selected
+ * files at most four at a time. A failed folder skips its selected descendants by direct ID or
+ * visible path rather than letting them fall back to the space root.
+ */
+export async function restoreEntries(
   api: ApiAccess,
-  entry: Entry,
+  entries: readonly Entry[],
   keys: RestoreKeys,
   signal: AbortSignal,
-): Promise<RestoreAttempt> {
-  try {
-    const result = await restoreNode(api, entry.id, keys.of(entry.id), signal);
-    keys.done(entry.id);
-    return { kind: "restored", item: { entry, ...result } };
-  } catch (error) {
-    if (signal.aborted) return { kind: "cancelled" };
-    keys.failed(entry.id, error);
-    return isGone(error)
-      ? { kind: "gone", entry, error }
-      : { kind: "failed", entry, error };
+): Promise<RestoreResult> {
+  const stopped = (): boolean => signal.aborted;
+  const folders = entries.filter((entry) => entry.kind === "folder");
+  const files = entries.filter((entry) => entry.kind !== "folder");
+  const answers = new Map<string, { name: string; parent: string | null }>();
+  const failures: FailedRestore[] = [];
+  const skipped: SkippedRestore[] = [];
+  const blocked = new Set<string>();
+  const failedPaths: string[] = [];
+
+  const isBlocked = (entry: Entry): boolean => {
+    if (typeof entry.parent === "string" && blocked.has(entry.parent))
+      return true;
+    return failedPaths.some((path) => entry.detail.startsWith(path));
+  };
+  const block = (entry: Entry): void => {
+    blocked.add(entry.id);
+    const path = visibleFolderPath(entry);
+    if (path) failedPaths.push(path);
+  };
+  const skip = (entry: Entry): void => {
+    skipped.push({ entry });
+    if (entry.kind === "folder") block(entry);
+  };
+  const send = async (batch: readonly Entry[]): Promise<void> => {
+    if (batch.length === 0 || stopped()) return;
+    const bad = await eachInParallel(
+      batch,
+      async (entry) => {
+        answers.set(
+          entry.id,
+          await restoreNode(api, entry.id, keys.of(entry.id), signal),
+        );
+      },
+      signal,
+    );
+    for (const { item, error } of bad) {
+      failures.push({ entry: item, error });
+      keys.failed(item.id, error);
+      block(item);
+    }
+    for (const entry of batch) if (answers.has(entry.id)) keys.done(entry.id);
+  };
+
+  for (const folder of folders) {
+    if (stopped()) break;
+    if (isBlocked(folder)) {
+      skip(folder);
+      continue;
+    }
+    await send([folder]);
   }
+  const sendFiles: Entry[] = [];
+  for (const file of files) {
+    if (isBlocked(file)) skip(file);
+    else sendFiles.push(file);
+  }
+  await send(sendFiles);
+
+  if (stopped()) return { restored: [], gone: [], failed: [], skipped: [] };
+  const restored = entries.flatMap((entry) => {
+    const answer = answers.get(entry.id);
+    return answer ? [{ entry, ...answer }] : [];
+  });
+  return {
+    restored,
+    gone: failures.filter(({ error }) => isGone(error)),
+    failed: failures.filter(({ error }) => !isGone(error)),
+    skipped,
+  };
 }
 
 export type RestoredDestination = "previous" | "main" | null;
@@ -74,18 +155,36 @@ export function destinationOf(
   return entry.parent === parent ? "previous" : "main";
 }
 
-export function restoredMessage(item: RestoredItem): string {
-  const { entry, name, parent } = item;
-  const renamed = name !== entry.name;
-  const where = destinationOf(entry, parent);
-  const subject = renamed
-    ? `${entry.name} restored as ${name}`
-    : `${entry.name} restored`;
-  if (where === "previous")
-    return `${subject} ${renamed ? "in" : "to"} its previous folder.`;
-  if (where === "main")
-    return `${subject} ${renamed ? "in" : "to"} the main folder instead of its previous folder.`;
-  return `${subject}.`;
+export function restoredMessage(
+  restored: readonly RestoredItem[],
+): string | undefined {
+  const first = restored[0];
+  if (!first) return undefined;
+  if (restored.length === 1) {
+    const { entry, name, parent } = first;
+    const renamed = name !== entry.name;
+    const where = destinationOf(entry, parent);
+    const subject = renamed
+      ? `${entry.name} restored as ${name}`
+      : `${entry.name} restored`;
+    if (where === "previous")
+      return `${subject} ${renamed ? "in" : "to"} its previous folder.`;
+    if (where === "main")
+      return `${subject} ${renamed ? "in" : "to"} the main folder instead of its previous folder.`;
+    return `${subject}.`;
+  }
+  let message = `${String(restored.length)} items restored.`;
+  const renamed = restored.filter(({ entry, name }) => name !== entry.name);
+  if (renamed.length > 0)
+    message += ` New names: ${renamed
+      .map(({ entry, name }) => `${entry.name} as ${name}`)
+      .join(", ")}.`;
+  const main = restored.filter(
+    ({ entry, parent }) => destinationOf(entry, parent) === "main",
+  ).length;
+  if (main > 0)
+    message += ` ${main === restored.length ? "All went" : `${String(main)} went`} to the main folder instead of the previous folder.`;
+  return message;
 }
 
 const sentence = (text: string): string =>
@@ -101,10 +200,55 @@ function reasonOf(error: unknown): string {
   return error.detail ?? error.title;
 }
 
-export function failedMessage(entry: Entry, error: unknown): string {
-  return sentence(`${entry.name} could not be restored: ${reasonOf(error)}`);
+export function deniedRestoreText(
+  total: number,
+  denied: number,
+): string | undefined {
+  if (denied === 0) return undefined;
+  if (denied < total) return "Some selected items can’t be restored.";
+  return total === 1
+    ? "You can’t restore this item."
+    : "You can’t restore these items.";
 }
 
-export function goneMessage(entry: Entry): string {
-  return `${entry.name} is not in the trash any more.`;
+export function failedMessage(
+  failed: readonly FailedRestore[],
+): string | undefined {
+  if (failed.length === 0) return undefined;
+  const groups = new Map<string, FailedRestore[]>();
+  for (const failure of failed) {
+    const reason = reasonOf(failure.error);
+    const group = groups.get(reason);
+    if (group) group.push(failure);
+    else groups.set(reason, [failure]);
+  }
+  return [...groups.entries()]
+    .map(([reason, items]) =>
+      sentence(
+        items.length === 1
+          ? `${items[0]?.entry.name ?? "1 item"} could not be restored: ${reason}`
+          : `${String(items.length)} items could not be restored: ${reason}`,
+      ),
+    )
+    .join(" ");
+}
+
+export function goneMessage(
+  gone: readonly FailedRestore[],
+): string | undefined {
+  const first = gone[0];
+  if (!first) return undefined;
+  if (gone.length === 1)
+    return `${first.entry.name} is not in the trash any more.`;
+  return `${String(gone.length)} items are not in the trash any more.`;
+}
+
+export function skippedMessage(
+  skipped: readonly SkippedRestore[],
+): string | undefined {
+  const first = skipped[0];
+  if (!first) return undefined;
+  if (skipped.length === 1)
+    return `${first.entry.name} was not restored because its parent folder could not be restored.`;
+  return `${String(skipped.length)} items were not restored because their parent folder could not be restored.`;
 }
