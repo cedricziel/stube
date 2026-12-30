@@ -152,6 +152,9 @@
       progress: (taskId, state) => {
         ctx.progress(taskId, state);
       },
+      uploaded: (message) => {
+        ctx.toast(message, { kind: "success" });
+      },
     });
   });
 

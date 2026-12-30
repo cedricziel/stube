@@ -74,12 +74,13 @@ fn tools() -> Result<[ToolSpec; 6], IncompleteTool> {
         .annotations(ToolAnnotations::new(false,false,false,false))
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("POST","/folders").build()?;
-    let write = ToolSpec::builder("write","Create file","Creates a file from text or base64 up to 3 MiB below a parent global ID. Conflicts fail by default. Use on_conflict rename to keep both files and reuse the idempotency key on retry.")
+    let write = ToolSpec::builder("write","Create file","Creates a file from text or base64 up to 3 MiB below a parent global ID. Conflicts fail by default. Use on_conflict rename to keep both files and reuse the idempotency key on retry. With skip_same, a file of that name with the same bytes stays as it is and is the answer.")
         .input_schema(json!({"type":"object","required":["parent","name"],"additionalProperties":false,
           "properties":{"parent":string,"name":string,"content":string,"content_base64":string,
           "media_type":string,"private_home_only":guard,
           "on_conflict":{"type":"string","enum":["fail","rename"],"default":"fail",
-            "description":"Private Home imports require fail. Rename returns the assigned sibling name."}}}))
+            "description":"Private Home imports require fail. Rename returns the assigned sibling name."},
+          "skip_same":{"type":"boolean","description":"Writes nothing when the folder has a file of that name with the same bytes that you may view, and returns it. Not for private Home imports."}}}))
         .output_schema(node.clone())
         .transactional_replay()
         .annotations(ToolAnnotations::new(false,false,false,false))
@@ -177,6 +178,8 @@ struct Replace {
 struct Write {
     #[serde(default)]
     on_conflict: CreateConflict,
+    #[serde(default)]
+    skip_same: bool,
     parent: String,
     name: String,
     media_type: Option<String>,
@@ -272,6 +275,7 @@ pub(crate) async fn call(
                     CreateConflict::Fail => crate::tree::OnConflict::Fail,
                     CreateConflict::Rename => crate::tree::OnConflict::Rename,
                 },
+                skip_same: uploads::skips(request.skip_same, request.private_home_only)?,
                 if_match: None,
                 if_none_match: None,
                 private_home_only: request.private_home_only,

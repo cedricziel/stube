@@ -72,6 +72,7 @@ pub(super) async fn put(
             name,
             media_type,
             on_conflict: OnConflict::Replace,
+            skip_same: false,
             if_match: Some(&conditions.if_match),
             private_home_only: false,
             if_none_match: Some(&conditions.if_none_match),

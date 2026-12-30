@@ -20,6 +20,7 @@ export interface CreatedFile {
   media_type?: string;
   on_conflict: string;
   modified_at?: string;
+  skip_same?: boolean;
 }
 
 export interface FakeServer {
@@ -162,6 +163,14 @@ export function fakeServer(): FakeServer {
         }
         if (method === "POST" && path === "/api/files/v1/files") {
           const body = JSON.parse(init.body as string) as CreatedFile;
+          if (body.skip_same) {
+            const there = server.files.find((f) => f.parent === body.parent && f.name === body.name);
+            if (there?.blob === body.blob)
+              return Response.json({ id: `stube:files:file:${there.name}`, name: there.name });
+            // The bytes of a hash nobody uploaded are not there to make a file of.
+            if (![...server.uploads.values()].some((u) => u.complete && hashOf(u.bytes) === body.blob))
+              return problem(404, "urn:stube:problem:not-found", "Not found");
+          }
           server.files.push(body);
           return Response.json(
             { id: `stube:files:file:${body.name}`, name: body.name },
