@@ -1,33 +1,68 @@
-//! Opening the content of a mounted file (files tasks 24.1 and 24.2): only the file the
+//! Opening the content of a mounted file (files tasks 24.1 to 24.3): only the file the
 //! scan recorded, only while its mount is there and offered, and what changed is scanned.
+//! Each way to a file's bytes refuses whoever may not see the file.
 
 #![expect(clippy::unwrap_used, reason = "fixtures fail the test by panicking")]
 
 pub mod common;
 
 use std::io::Read as _;
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use common::{FakeBlobs, RecordedJobs, context_with_recorders, home, household, member, migrated};
-use http::StatusCode;
+use common::{
+    FakeBlobs, RecordedJobs, app_with_tokens, context_with_recorders, home, household, link_to,
+    member, migrated, send,
+};
+use http::{HeaderMap, Method, StatusCode, header};
 use stube_db::testing::TestDb;
 use stube_files::external;
+use stube_sdk::authz::ObjectRef;
+use stube_sdk::principal::Jti;
 use stube_sdk::scope::TxScope;
-use stube_sdk::{HouseholdId, ModuleCtx, Problem};
+use stube_sdk::{ByteRange, GlobalId, HouseholdId, ModuleCtx, Principal, Problem};
 use tempfile::TempDir;
 use uuid::Uuid;
 
 const SCAN: &str = "files.mount-scan";
+const OWNER: &str = "owner";
+const NOT_FOUND: &str = "urn:stube:problem:not-found";
+/// Answers with the document it was given. It starts beside the copied file.
+const LAUNCHER: &str = r#"#!/bin/sh
+printf '{"blocks":[{"kind":"paragraph","text":"%s"}],"truncated":false}' "$(cat ../source)"
+"#;
 
 struct World {
     db: TestDb,
     household: HouseholdId,
+    owner: Principal,
     ctx: ModuleCtx,
     jobs: Arc<RecordedJobs>,
     mount: Uuid,
     path: PathBuf,
+    /// What was on the disk before anything was attached.
+    untouched: Vec<OnDisk>,
     _dir: TempDir,
+}
+
+/// The path, content, modification time and rights of a file or folder.
+type OnDisk = (PathBuf, Option<Vec<u8>>, std::time::SystemTime, [u32; 3]);
+
+/// Everything at and below `path`.
+fn state_of(path: &Path) -> Vec<OnDisk> {
+    use std::os::unix::fs::MetadataExt as _;
+    let about = std::fs::symlink_metadata(path).unwrap();
+    let content = about.is_file().then(|| std::fs::read(path).unwrap());
+    let rights = [about.mode(), about.uid(), about.gid()];
+    let mut all = vec![(path.to_owned(), content, about.modified().unwrap(), rights)];
+    if about.is_dir() {
+        let entries = std::fs::read_dir(path).unwrap();
+        let mut below: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
+        below.sort();
+        all.extend(below.iter().flat_map(|path| state_of(path)));
+    }
+    all
 }
 
 impl World {
@@ -40,9 +75,17 @@ impl World {
         let path = dir.path().canonicalize().unwrap().join("media");
         std::fs::create_dir_all(path.join("album")).unwrap();
         std::fs::write(path.join("album/song.txt"), b"song").unwrap();
-        let section = serde_json::json!({"external_mounts": {"media": {
-            "path": path, "read_only": true, "households": [household.uuid()], "watch": false,
-        }}});
+        let untouched = state_of(&path);
+        let launcher = dir.path().join("launcher");
+        std::fs::write(&launcher, LAUNCHER).unwrap();
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let section = serde_json::json!({
+            "sandbox_runner_path": launcher,
+            "document_text_path": "/bin/cat",
+            "external_mounts": {"media": {
+                "path": path, "read_only": true, "households": [household.uuid()], "watch": false,
+            }},
+        });
         let (ctx, _, jobs) =
             context_with_recorders(db.db(), Arc::new(FakeBlobs::default()), section);
         let (_, root) = home(&ctx, &owner).await;
@@ -55,21 +98,21 @@ impl World {
             .await
             .unwrap()
             .id
-            .parse::<stube_sdk::GlobalId>()
+            .parse::<GlobalId>()
             .unwrap()
             .uuid();
         let world = Self {
             db,
             household,
+            owner,
             ctx,
             jobs,
             mount,
             path,
+            untouched,
             _dir: dir,
         };
-        stube_files::scan::scan_attachment(&world.ctx, &world.scope(), mount, None)
-            .await
-            .unwrap();
+        world.scan().await;
         world
     }
 
@@ -98,6 +141,99 @@ impl World {
         Ok(text)
     }
 
+    /// `GET` or `HEAD` of `path` as the owner.
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, HeaderMap, bytes::Bytes) {
+        self.send_as(&self.owner, method, path, headers).await
+    }
+
+    async fn send_as(
+        &self,
+        person: &Principal,
+        method: Method,
+        path: &str,
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, HeaderMap, bytes::Bytes) {
+        let app = app_with_tokens(&self.db, self.ctx.clone(), &[(OWNER, person.clone())]);
+        send(app, method, path, OWNER, headers, None).await
+    }
+
+    /// What `files_read` answers `person`.
+    async fn tool(&self, person: &Principal, node: Uuid) -> Result<serde_json::Value, Problem> {
+        self.call(person, "read", node).await
+    }
+
+    /// What the tool `name` answers `person` about `node`.
+    async fn call(
+        &self,
+        person: &Principal,
+        name: &str,
+        node: Uuid,
+    ) -> Result<serde_json::Value, Problem> {
+        use stube_sdk::Module as _;
+        let files = stube_files::Files::default();
+        files.worker_context_ready(self.ctx.clone()).unwrap();
+        let caller = ToolCaller(person, TxScope::from_principal(person)?);
+        let args = serde_json::json!({"id": format!("stube:files:file:{node}")});
+        files.call_tool(&caller, name, args).await
+    }
+
+    /// What the MCP resource of `node` answers `person`.
+    async fn resource(&self, person: &Principal, node: Uuid) -> Result<(), Problem> {
+        use stube_sdk::Module as _;
+        let files = stube_files::Files::default();
+        files.worker_context_ready(self.ctx.clone()).unwrap();
+        let caller = ToolCaller(person, TxScope::from_principal(person)?);
+        files.read_resource(&caller, file_id(node)).await.map(drop)
+    }
+
+    async fn scan(&self) {
+        stube_files::scan::scan_attachment(&self.ctx, &self.scope(), self.mount, None)
+            .await
+            .unwrap();
+    }
+
+    /// Asks for the attachment to go, which leaves its rows for [`Self::detached`].
+    async fn detach(&self) {
+        let mount = format!("stube:files:mount:{}", self.mount);
+        stube_files::mounts::detach(&self.ctx, &self.owner, &mount)
+            .await
+            .unwrap();
+    }
+
+    /// Finishes [`Self::detach`].
+    async fn detached(&self) {
+        while !stube_files::mounts::detach_step(&self.ctx, &self.scope(), self.mount)
+            .await
+            .unwrap()
+        {}
+    }
+
+    /// A member who was given nothing, and the owner of another household.
+    async fn strangers(&self) -> [Principal; 2] {
+        let other = household(self.db.db(), "Other").await;
+        [
+            member(self.db.db(), self.household, "member").await,
+            member(self.db.db(), other, "owner").await,
+        ]
+    }
+
+    /// A visitor with a share link to `node`.
+    async fn link(&self, node: Uuid) -> Principal {
+        let id = Uuid::now_v7();
+        link_to(self.db.db(), &self.owner, id, node).await;
+        Principal::mint_link(
+            GlobalId::from_parts("core", "link", id).unwrap(),
+            self.household,
+            Jti::new("link"),
+            ["files:read"].into_iter().collect(),
+        )
+    }
+
     /// The scans of one folder asked for since `before`.
     fn scans(&self, before: usize) -> Vec<String> {
         self.jobs.of_kind(SCAN)[before..]
@@ -105,6 +241,33 @@ impl World {
             .map(|request| request.dedup_key.clone().unwrap())
             .collect()
     }
+}
+
+struct ToolCaller<'a>(&'a Principal, TxScope);
+
+impl stube_sdk::mcp::ToolCallCtx for ToolCaller<'_> {
+    fn principal(&self) -> &Principal {
+        self.0
+    }
+    fn scope(&self) -> &TxScope {
+        &self.1
+    }
+    fn progress(&self, _: f64, _: Option<f64>, _: Option<&str>) {}
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+}
+
+fn file_id(node: Uuid) -> GlobalId {
+    GlobalId::from_parts("files", "file", node).unwrap()
+}
+
+fn item(node: Uuid) -> String {
+    format!("/api/files/v1/nodes/{node}")
+}
+
+fn content(node: Uuid) -> String {
+    format!("/api/files/v1/files/{node}/content")
 }
 
 fn unavailable(problem: &Problem) {
@@ -226,4 +389,342 @@ async fn a_folder_no_longer_offered_is_unavailable() {
             .await
             .unwrap_err(),
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn external_download_supports_ranges() {
+    let world = World::new().await;
+    // Longer than one read from the disk.
+    let bytes: Vec<u8> = (0..600_000_u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(world.path.join("album/song.txt"), &bytes).unwrap();
+    world.scan().await;
+    let song = world.node("album/song.txt").await;
+    let path = content(song);
+
+    let (status, headers, body) = world.send(Method::GET, &path, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert!(body.as_ref() == bytes.as_slice());
+    assert_eq!(headers[header::CONTENT_LENGTH], "600000");
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    let tag = headers[header::ETAG].to_str().unwrap().to_owned();
+    let (_, listed) = common::call(
+        app_with_tokens(
+            &world.db,
+            world.ctx.clone(),
+            &[(OWNER, world.owner.clone())],
+        ),
+        Method::GET,
+        &item(song),
+        OWNER,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(tag, format!("\"{}\"", listed["content_version"]));
+
+    let resumed = [("range", "bytes=599990-"), ("if-range", tag.as_str())];
+    let (status, headers, body) = world.send(Method::GET, &path, &resumed).await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(body.as_ref(), &bytes[599_990..]);
+    assert_eq!(headers[header::CONTENT_RANGE], "bytes 599990-599999/600000");
+
+    let beyond = [("range", "bytes=600000-")];
+    let (status, headers, _) = world.send(Method::GET, &path, &beyond).await;
+    assert_eq!(status, StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(headers[header::CONTENT_RANGE], "bytes */600000");
+
+    let known = [("if-none-match", tag.as_str())];
+    let (status, _, _) = world.send(Method::GET, &path, &known).await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_resumed_after_a_change_starts_again() {
+    let world = World::new().await;
+    let path = content(world.node("album/song.txt").await);
+    let (_, headers, _) = world.send(Method::GET, &path, &[]).await;
+    let tag = headers[header::ETAG].to_str().unwrap().to_owned();
+    std::fs::write(world.path.join("album/song.txt"), b"longer song").unwrap();
+
+    let resumed = [("range", "bytes=2-"), ("if-range", tag.as_str())];
+    let (status, headers, body) = world.send(Method::GET, &path, &resumed).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.as_ref(), b"longer song");
+    assert_ne!(headers[header::ETAG], tag.as_str());
+    let (status, _, _) = world
+        .send(Method::GET, &path, &[("if-match", tag.as_str())])
+        .await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn webdav_reads_a_mounted_file_like_rest() {
+    let world = World::new().await;
+    let song = world.node("album/song.txt").await;
+    let dav = "/dav/files/home/Media/album/song.txt";
+    let range = [("range", "bytes=1-2")];
+    let (_, rest, _) = world.send(Method::GET, &content(song), &range).await;
+
+    let (status, headers, body) = world.send(Method::GET, dav, &range).await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(body.as_ref(), b"on");
+    for name in [header::CONTENT_RANGE, header::ETAG, header::LAST_MODIFIED] {
+        assert_eq!(headers[&name], rest[&name], "{name}");
+    }
+    let (status, headers, body) = world.send(Method::HEAD, dav, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_LENGTH], "4");
+    assert!(body.is_empty());
+
+    std::fs::rename(&world.path, world.path.with_file_name("gone")).unwrap();
+    let (status, headers, _) = world.send(Method::GET, dav, &[]).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(headers[header::RETRY_AFTER], "300");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_read_answers_a_mounted_file() {
+    let world = World::new().await;
+    let song = world.node("album/song.txt").await;
+
+    let answer = world.tool(&world.owner, song).await.unwrap();
+
+    assert_eq!(answer["content"], "song");
+    let (_, headers, _) = world.send(Method::GET, &content(song), &[]).await;
+    assert_eq!(
+        headers[header::ETAG],
+        answer["content_etag"].as_str().unwrap()
+    );
+    world.resource(&world.owner, song).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_cannot_see_a_mounted_file_reads_none_of_it() {
+    let world = World::new().await;
+    let song = world.node("album/song.txt").await;
+    let before = world.jobs.of_kind(SCAN).len();
+    // A change on the disk is noticed by whoever opens the file, so none may be noticed.
+    std::fs::write(world.path.join("album/song.txt"), b"longer song").unwrap();
+
+    for stranger in world.strangers().await {
+        for method in [Method::GET, Method::HEAD] {
+            let (status, headers, body) =
+                world.send_as(&stranger, method, &content(song), &[]).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert!(!headers.contains_key(header::ETAG));
+            assert!(!String::from_utf8_lossy(&body).contains("song"));
+        }
+        let dav = format!(
+            "/dav/files/home-{}/Media/album/song.txt",
+            world.owner.account_id().unwrap().uuid()
+        );
+        for path in [dav.as_str(), "/dav/files/home/Media/album/song.txt"] {
+            let (status, _, _) = world.send_as(&stranger, Method::GET, path, &[]).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        }
+        let problem = world.tool(&stranger, song).await.unwrap_err();
+        assert_eq!(problem.type_uri(), NOT_FOUND);
+        let problem = world.resource(&stranger, song).await.unwrap_err();
+        assert_eq!(problem.type_uri(), NOT_FOUND);
+    }
+    assert_eq!(world.scans(before), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_text_of_a_mounted_document_is_read_by_whoever_sees_it() {
+    let world = World::new().await;
+    std::fs::write(world.path.join("album/letter.docx"), b"Class trip").unwrap();
+    world.scan().await;
+    let letter = world.node("album/letter.docx").await;
+    let text = format!("/api/files/v1/files/{letter}/text");
+
+    let (status, _, body) = world.send(Method::GET, &text, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    let rest: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(rest["blocks"][0]["text"], "Class trip");
+    let tool = world.call(&world.owner, "read_text", letter).await;
+    assert_eq!(tool.unwrap(), rest);
+
+    // A changed file is noticed by whoever opens it, so a refusal must not notice it.
+    let before = world.jobs.of_kind(SCAN).len();
+    std::fs::write(world.path.join("album/letter.docx"), b"A longer trip").unwrap();
+    let link = world.link(letter).await;
+    for person in world.strangers().await.iter().chain([&link]) {
+        let (status, _, body) = world.send_as(person, Method::GET, &text, &[]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(!String::from_utf8_lossy(&body).contains("trip"));
+        let refused = world.call(person, "read_text", letter).await;
+        assert_eq!(refused.unwrap_err().type_uri(), NOT_FOUND);
+    }
+    assert_eq!(world.scans(before), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_link_does_not_read_a_mounted_file() {
+    let world = World::new().await;
+    let song = world.node("album/song.txt").await;
+    let link = world.link(song).await;
+
+    let (status, _, _) = world.send_as(&link, Method::GET, &item(song), &[]).await;
+    assert_eq!(status, StatusCode::OK, "the link shows the file");
+    let (status, _, _) = world.send_as(&link, Method::GET, &content(song), &[]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_module_reads_a_mounted_file() {
+    let world = World::new().await;
+    let song = file_id(world.node("album/song.txt").await);
+    let service = stube_blobs::ContentService::new(
+        Arc::new(common::contributions()),
+        &[stube_sdk::Manifest::new("reader", "0.1.0").content_reads(&["files/file"])],
+        Arc::new(common::AllModules),
+        Arc::new(common::engine()),
+        world.db.db().clone(),
+        &stube_sdk::ctx::SharedMetrics::default(),
+    );
+    service.register(&world.ctx);
+    let reader = service.bind("reader");
+    // Whoever opens a changed file asks for a scan, so a refusal must ask for none.
+    let before = world.jobs.of_kind(SCAN).len();
+    std::fs::write(world.path.join("album/song.txt"), b"longer song").unwrap();
+
+    let [member, other] = world.strangers().await;
+    let link = world.link(song.uuid()).await;
+    for person in [&world.owner, &member, &other, &link] {
+        let scope = TxScope::from_principal(person).unwrap();
+        let problem = reader.read(&scope, &song, ByteRange::Full).await;
+        assert_eq!(problem.unwrap_err().type_uri(), NOT_FOUND);
+    }
+    // What the core hands to Files for a job of a module that follows its files.
+    let source = common::contributions();
+    let (_, source) = source
+        .get::<Box<dyn stube_sdk::ContentSource>>()
+        .find(|(_, source)| source.object_type() == "files/file")
+        .unwrap();
+    let problem = source
+        .open(&world.ctx, &world.scope(), &song, ByteRange::Full)
+        .await;
+    assert_eq!(problem.unwrap_err().type_uri(), NOT_FOUND);
+    assert_eq!(world.scans(before), Vec::<String>::new());
+}
+
+/// A file that gets shorter while it is read must not look like a whole one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_cut_short_during_a_download_breaks_it() {
+    use futures_util::StreamExt as _;
+    use tower::ServiceExt as _;
+
+    let world = World::new().await;
+    let song = world.node("album/song.txt").await;
+    let file = world.path.join("album/song.txt");
+    std::fs::write(&file, vec![b'a'; 600_000]).unwrap();
+    let app = app_with_tokens(
+        &world.db,
+        world.ctx.clone(),
+        &[(OWNER, world.owner.clone())],
+    );
+    let request = http::Request::get(content(song))
+        .header(header::AUTHORIZATION, format!("Bearer {OWNER}"))
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let mut body = app
+        .oneshot(request)
+        .await
+        .unwrap()
+        .into_body()
+        .into_data_stream();
+    body.next().await.unwrap().unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_len(10)
+        .unwrap();
+
+    let mut rest = Vec::new();
+    while let Some(piece) = body.next().await {
+        rest.push(piece.is_ok());
+    }
+    assert_eq!(rest.last(), Some(&false));
+}
+
+/// A file on a disk is as little trusted as an upload.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_on_a_mounted_disk_never_runs_in_the_shell() {
+    let world = World::new().await;
+    for name in ["page.html", "drawing.svg"] {
+        std::fs::write(world.path.join(name), b"<script>alert(1)</script>").unwrap();
+    }
+    world.scan().await;
+
+    for name in ["page.html", "drawing.svg"] {
+        let path = format!("{}?disposition=inline", content(world.node(name).await));
+        for range in [&[][..], &[("range", "bytes=0-3")]] {
+            let (status, headers, _) = world.send(Method::GET, &path, range).await;
+            assert!(status.is_success(), "{name}: {status}");
+            let shown = headers[header::CONTENT_DISPOSITION].to_str().unwrap();
+            assert!(shown.starts_with("attachment;"), "{name}: {shown}");
+            assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+            let policy = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+            assert!(
+                policy.starts_with("sandbox; default-src 'none'"),
+                "{policy}"
+            );
+            assert_eq!(headers["cross-origin-resource-policy"], "same-origin");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_film_ends_at_the_next_range_once_its_folder_or_the_right_to_see_it_is_gone() {
+    let world = World::new().await;
+    let song = world.node("album/song.txt").await;
+    let path = content(song);
+    let guest = member(world.db.db(), world.household, "member").await;
+    let shared = || {
+        let file = ObjectRef::new("files/file", song);
+        vec![(file, "viewer", common::account_of(&guest))]
+    };
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    common::grant(&mut tx, &world.owner, shared()).await;
+    tx.commit().await.unwrap();
+    let (first, next) = ([("range", "bytes=0-1")], [("range", "bytes=2-3")]);
+    for person in [&guest, &world.owner] {
+        let (status, _, _) = world.send_as(person, Method::GET, &path, &first).await;
+        assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    }
+
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    common::revoke(&mut tx, &world.owner, shared()).await;
+    tx.commit().await.unwrap();
+    let (status, _, _) = world.send_as(&guest, Method::GET, &path, &next).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    world.detach().await;
+    let (status, _, _) = world.send(Method::GET, &path, &next).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    world.detached().await;
+    let (status, _, _) = world.send(Method::GET, &path, &next).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn attaching_opening_and_detaching_change_nothing_on_the_disk() {
+    let world = World::new().await;
+    assert_eq!(state_of(&world.path), world.untouched, "after attaching");
+
+    let song = world.node("album/song.txt").await;
+    let (status, _, body) = world.send(Method::GET, &content(song), &[]).await;
+    assert_eq!((status, body.as_ref()), (StatusCode::OK, &b"song"[..]));
+    let dav = "/dav/files/home/Media/album/song.txt";
+    let (status, _, _) = world.send(Method::GET, dav, &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    world.tool(&world.owner, song).await.unwrap();
+    assert_eq!(state_of(&world.path), world.untouched, "after opening");
+
+    world.detach().await;
+    world.detached().await;
+    assert_eq!(state_of(&world.path), world.untouched, "after detaching");
 }

@@ -8,7 +8,7 @@ Builds each household's music library from the audio files in Files, without cop
 
 ### Requirement: Library is built from Files events
 
-The `music` module SHALL derive its library from `dev.stube.files.file.*` events and their `.snapshot` records through an event subscriber that declares `backfill: true`, filtered to the audio MIME allowlist and to folder-image file names. Managed files and files on external storage mounts SHALL be indexed the same way. Music SHALL NOT store a copy of any audio file.
+The `music` module SHALL derive its library from `dev.stube.files.file.*` events and their `.snapshot` records through an event subscriber that declares `backfill: true`, filtered to the audio MIME allowlist and to folder-image file names. A file on an external storage mount SHALL get a track too, but no job reads its content yet (`files` design D14, #2824), so the track does not become `indexed`. Music SHALL NOT store a copy of any audio file.
 
 #### Scenario: Existing files indexed after enabling
 
@@ -20,10 +20,10 @@ The `music` module SHALL derive its library from `dev.stube.files.file.*` events
 - **WHEN** a member uploads `Abbey Road/01 Come Together.flac` to Files
 - **THEN** a track for that file appears with state `indexed` after its `music.index` job runs, and no new blob is stored for its audio
 
-#### Scenario: External mount file indexed
+#### Scenario: External mount file is not indexed yet
 
 - **WHEN** an attached external mount scan emits `dev.stube.files.file.created` for `/Music/Kind of Blue/So What.mp3` with external content
-- **THEN** a track is created whose source is that mount entry, and streaming it reads from the mount
+- **THEN** a track is created whose source is that mount entry, no job reads the file, and the track does not become `indexed`
 
 #### Scenario: Non-audio file ignored
 

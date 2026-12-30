@@ -1,6 +1,8 @@
-//! Downloads (files design D7): `GET` and `HEAD /files/{id}/content` for managed files,
+//! Downloads (files design D7): `GET` and `HEAD /files/{id}/content`,
 //! with single byte ranges, `If-Range`, `If-None-Match` and `If-Match`, and the headers
 //! that keep stored content from running in the shell's origin.
+
+use std::ops::Range;
 
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
@@ -8,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use http::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE,
-    CONTENT_SECURITY_POLICY, CONTENT_TYPE, ETAG, IF_RANGE, LAST_MODIFIED, RETRY_AFTER,
+    CONTENT_SECURITY_POLICY, CONTENT_TYPE, ETAG, IF_RANGE, LAST_MODIFIED,
 };
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
@@ -20,8 +22,8 @@ use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder};
 use stube_sdk::openapi::openapi::{Response as ApiResponse, Schema};
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{
-    BlobHash, ByteRange, CoreProblem, FieldError, GlobalId, IdError, ModuleCtx, Principal, Problem,
-    RouteMeta, RouteSpec,
+    BlobHash, ByteRange, ByteStream, CoreProblem, FieldError, GlobalId, IdError, ModuleCtx,
+    Principal, PrincipalKind, Problem, RouteMeta, RouteSpec,
 };
 use time::format_description::FormatItem;
 use time::macros::format_description;
@@ -29,6 +31,7 @@ use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
 
 use crate::describe::{bytes, query, request_header, with_header};
+use crate::external::{self, Opened};
 use crate::scan::problem_response;
 use crate::tree::{Chain, Kind, global_id};
 
@@ -112,6 +115,77 @@ impl Node {
     }
 }
 
+/// Where a file's bytes are.
+enum Source {
+    /// In blob storage.
+    Blob(BlobHash),
+    /// On a mounted folder, opened.
+    Mounted(Opened),
+}
+
+/// A live file whose bytes can be read.
+pub(crate) struct Readable {
+    pub(crate) node: Node,
+    source: Source,
+}
+
+impl Readable {
+    /// The source of `node`. Whoever calls this has checked that it may be read.
+    async fn of(ctx: &ModuleCtx, scope: &TxScope, id: Uuid, node: Node) -> Result<Self, Problem> {
+        if node.kind != Kind::File {
+            return Err(not_found());
+        }
+        let source = if node.origin == "external" {
+            Source::Mounted(external::open(ctx, scope, id).await?)
+        } else {
+            Source::Blob(node.hash().ok_or_else(not_found)?)
+        };
+        Ok(Self { node, source })
+    }
+
+    fn tag(&self) -> ETag {
+        match &self.source {
+            Source::Blob(_) => {
+                ETag::strong(u64::try_from(self.node.content_version).unwrap_or_default())
+            }
+            Source::Mounted(opened) => opened.tag(),
+        }
+    }
+
+    fn modified_at(&self) -> OffsetDateTime {
+        match &self.source {
+            Source::Blob(_) => self.node.modified_at,
+            Source::Mounted(opened) => opened.modified_at(),
+        }
+    }
+
+    /// The whole size, the range read and its bytes.
+    pub(crate) async fn read(
+        self,
+        ctx: &ModuleCtx,
+        scope: &TxScope,
+        owner: &GlobalId,
+        range: ByteRange,
+    ) -> Result<(u64, Range<u64>, ByteStream), Problem> {
+        match self.source {
+            Source::Blob(hash) => {
+                let read = ctx
+                    .blobs()
+                    .map_err(|error| Problem::internal(&error))?
+                    .read(scope, owner, &hash, range)
+                    .await
+                    .map_err(Problem::from)?;
+                Ok((read.meta.size, read.range, read.body))
+            }
+            Source::Mounted(opened) => {
+                let size = opened.size();
+                let (range, body) = opened.read(range).await?;
+                Ok((size, range, body))
+            }
+        }
+    }
+}
+
 /// The media type of a file nobody named one for.
 const OCTET_STREAM: &str = "application/octet-stream";
 
@@ -155,19 +229,19 @@ pub async fn download(
     if_none_match: &IfNoneMatch,
 ) -> Result<Response, Problem> {
     let scope = TxScope::from_principal(principal)?;
-    let (node, hash) = authorized_file(ctx, principal, &scope, id).await?;
+    let file = authorized_file(ctx, principal, &scope, id).await?;
 
     // The query is validated after the permission check, like the conditions below: a
     // caller who cannot see the file gets `404`, never `400`.
     let inline = wants_inline(query)?;
-    let tag = ETag::strong(u64::try_from(node.content_version).unwrap_or_default());
+    let (tag, modified_at) = (file.tag(), file.modified_at());
     if_match.check(&tag)?;
     if let Err(failed) = if_none_match.check(&tag) {
         return match failed {
             IfNoneMatchFailed::NotModified(not_modified) => {
                 let mut answer = not_modified.into_response();
                 let target = answer.headers_mut();
-                target.insert(LAST_MODIFIED, http_date(node.modified_at));
+                target.insert(LAST_MODIFIED, http_date(modified_at));
                 safety(target);
                 Ok(answer)
             }
@@ -178,14 +252,9 @@ pub async fn download(
     let range = requested_range(headers, &tag);
     let ranged = !matches!(range, ByteRange::Full);
     let owner = owner_of(id)?;
-    let read = ctx
-        .blobs()
-        .map_err(|e| Problem::internal(&e))?
-        .read(&scope, &owner, &hash, range)
-        .await
-        .map_err(Problem::from)?;
-    let (size, bytes) = (read.meta.size, read.range.clone());
-    let mut answer = Response::new(Body::from_stream(read.body));
+    let (name, kind) = (file.node.name.clone(), file.node.media_type().to_owned());
+    let (size, bytes, body) = file.read(ctx, &scope, &owner, range).await?;
+    let mut answer = Response::new(Body::from_stream(body));
     *answer.status_mut() = if ranged {
         StatusCode::PARTIAL_CONTENT
     } else {
@@ -193,9 +262,9 @@ pub async fn download(
     };
     let target = answer.headers_mut();
     target.insert(ETAG, tag.header_value());
-    target.insert(LAST_MODIFIED, http_date(node.modified_at));
+    target.insert(LAST_MODIFIED, http_date(modified_at));
     target.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    target.insert(CONTENT_TYPE, media_type(node.media_type()));
+    target.insert(CONTENT_TYPE, media_type(&kind));
     target.insert(
         CONTENT_LENGTH,
         HeaderValue::from_str(&bytes.end.saturating_sub(bytes.start).to_string())
@@ -214,18 +283,19 @@ pub async fn download(
     }
     target.insert(
         CONTENT_DISPOSITION,
-        content_disposition(inline, node.media_type(), &node.name),
+        content_disposition(inline, &kind, &name),
     );
     safety(target);
     Ok(answer)
 }
 
+/// The file `id`, once `principal` may see it. A share link never reads a mounted file.
 pub(crate) async fn authorized_file(
     ctx: &ModuleCtx,
     principal: &Principal,
     scope: &TxScope,
     id: Uuid,
-) -> Result<(Node, BlobHash), Problem> {
+) -> Result<Readable, Problem> {
     let mut tx = ctx.begin(scope).await?;
     let node = live_node(&mut tx, id).await?;
     let object = node_object(id);
@@ -233,14 +303,11 @@ pub(crate) async fn authorized_file(
         .authz()?
         .check(&mut tx, principal, "view", &object)
         .await?;
-    if !allowed {
-        tx.rollback().await?;
+    tx.rollback().await?;
+    if !allowed || (node.origin == "external" && principal.kind() == PrincipalKind::Link) {
         return Err(not_found());
     }
-    let hash = managed_hash(&mut tx, id, &node).await?;
-    tx.rollback().await?;
-
-    Ok((node, hash))
+    Readable::of(ctx, scope, id, node).await
 }
 
 pub(crate) async fn bounded_content(
@@ -248,32 +315,27 @@ pub(crate) async fn bounded_content(
     principal: &Principal,
     id: &GlobalId,
     limit: usize,
-) -> Result<(String, Vec<u8>, i64), Problem> {
+) -> Result<(String, Vec<u8>, ETag), Problem> {
     use futures_util::TryStreamExt as _;
 
     if id.module() != crate::MODULE_ID || id.type_name() != "file" {
         return Err(not_found());
     }
     let scope = TxScope::from_principal(principal)?;
-    let (node, hash) = authorized_file(ctx, principal, &scope, id.uuid()).await?;
-    let mut read = ctx
-        .blobs()
-        .map_err(|error| Problem::internal(&error))?
-        .read(&scope, id, &hash, ByteRange::Full)
-        .await
-        .map_err(Problem::from)?;
+    let file = authorized_file(ctx, principal, &scope, id.uuid()).await?;
+    let (tag, media_type) = (file.tag(), file.node.media_type().to_owned());
+    let (size, _, mut body) = file.read(ctx, &scope, id, ByteRange::Full).await?;
     let too_large = || {
         Problem::core(CoreProblem::PayloadTooLarge).with_detail(format!(
             "Download via /api/files/v1/files/{}/content",
             id.uuid()
         ))
     };
-    if read.meta.size > limit as u64 {
+    if size > limit as u64 {
         return Err(too_large());
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = read
-        .body
+    while let Some(chunk) = body
         .try_next()
         .await
         .map_err(|error| Problem::internal(&error))?
@@ -283,9 +345,12 @@ pub(crate) async fn bounded_content(
         }
         bytes.extend_from_slice(&chunk);
     }
-    Ok((node.media_type().to_owned(), bytes, node.content_version))
+    Ok((media_type, bytes, tag))
 }
 
+/// Managed files for other modules. A mounted file is `not-found`: the core asks in the same
+/// way for a person and for a job, and jobs would read a whole disk after its scan (files
+/// design D14).
 pub(crate) struct FileContent;
 
 impl stube_sdk::ContentSource for FileContent {
@@ -303,8 +368,11 @@ impl stube_sdk::ContentSource for FileContent {
         Box::pin(async move {
             let mut tx = ctx.begin(scope).await?;
             let node = live_node(&mut tx, id.uuid()).await?;
-            let hash = managed_hash(&mut tx, id.uuid(), &node).await?;
             tx.rollback().await?;
+            let hash = node
+                .hash()
+                .filter(|_| node.kind == Kind::File && node.origin == "managed")
+                .ok_or_else(not_found)?;
 
             let read = ctx
                 .blobs()
@@ -349,38 +417,6 @@ async fn live_node(tx: &mut HouseholdTx, id: Uuid) -> Result<Node, Problem> {
     } else {
         Err(not_found())
     }
-}
-
-async fn managed_hash(tx: &mut HouseholdTx, id: Uuid, node: &Node) -> Result<BlobHash, Problem> {
-    // An external file of a mount that is `unavailable` (or being detached) answers
-    // `503` with a retry hint instead of pretending it is gone (D14).
-    let mount_state: Option<String> = if node.origin == "external" {
-        sqlx::query_scalar(
-            "SELECT m.state FROM m_files.mounts m JOIN m_files.nodes n \
-               ON n.household_id = m.household_id AND n.mount_id = m.id \
-             WHERE m.household_id = core.current_household() AND n.id = $1",
-        )
-        .bind(id)
-        .fetch_optional(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?
-    } else {
-        None
-    };
-    if mount_state.is_some_and(|state| state == "unavailable" || state == "detaching") {
-        return Err(Problem::module(
-            "files",
-            "mount-unavailable",
-            StatusCode::SERVICE_UNAVAILABLE,
-            "This mount is unavailable",
-        )
-        .with_header(RETRY_AFTER, HeaderValue::from_static("300")));
-    }
-    // A folder has no content, and an available external file's bytes are read through
-    // the mount opener (files task 24.3), which this route does not have yet.
-    node.hash()
-        .filter(|_| node.kind == Kind::File)
-        .ok_or_else(not_found)
 }
 
 /// The content columns of node `id`, if it exists in the transaction's household.
