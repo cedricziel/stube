@@ -105,6 +105,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "file-catch-up",
         sql: include_str!("../migrations/0020_file_catch_up.sql"),
     },
+    Migration {
+        version: 21,
+        name: "photo-reading",
+        sql: include_str!("../migrations/0021_photo_reading.sql"),
+    },
 ];
 
 #[cfg(test)]
@@ -115,7 +120,7 @@ mod tests {
     use crate::test_support::{begin, household, migrated};
 
     /// Every table the migrations create; the RLS test writes one row into each.
-    const TABLES: [&str; 17] = [
+    const TABLES: [&str; 20] = [
         "m_photos.assets",
         "m_photos.asset_overrides",
         "m_photos.asset_account_state",
@@ -133,6 +138,9 @@ mod tests {
         "m_photos.album_visits",
         "m_photos.phone_backups",
         "m_photos.file_catch_up",
+        "m_photos.ml_household_state",
+        "m_photos.ml_asset_state",
+        "m_photos.ml_asset_embeddings",
     ];
 
     /// Inserts an asset for `file_id`; returns its id or the database error.
@@ -190,6 +198,12 @@ mod tests {
              VALUES (core.current_household(), $1, $1, 1, false, 1, 2, 3, 4, 5)",
             "INSERT INTO m_photos.album_visits (household_id, account_id, album_id, looked_at) \
              VALUES (core.current_household(), $1, $1, now())",
+            "INSERT INTO m_photos.ml_household_state (household_id, library_after) \
+             VALUES (core.current_household(), $1)",
+            "INSERT INTO m_photos.ml_asset_state (household_id, asset_id, asset_revision) \
+             VALUES (core.current_household(), $1, 1)",
+            "INSERT INTO m_photos.ml_asset_embeddings (household_id, asset_id, model_key, \
+             asset_revision, embedding) VALUES (core.current_household(), $1, 'm@1', 1, '[1,2]')",
         ] {
             sqlx::query(statement)
                 .bind(asset)

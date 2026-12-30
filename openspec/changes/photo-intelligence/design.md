@@ -226,7 +226,7 @@ files = [
 
 These are ordinary migrations of `m_photos` in Photos' own list, with the next free numbers when they land (photos SA-11); 0003 and 0004 below stand for those numbers.
 
-The first release creates three of these tables in one migration (0020 is the next free number on 2026-12-29): `ml_household_state`, `ml_asset_state` and `ml_asset_embeddings`, without the columns for faces, which come with the faces' own migration. They differ from the SQL below in these columns:
+The first release creates three of these tables in one migration (0021): `ml_household_state`, `ml_asset_state` and `ml_asset_embeddings`, without the columns for faces, which come with the faces' own migration. They differ from the SQL below in these columns:
 
 - `ml_household_state`: `semantic_on boolean NOT NULL DEFAULT false` (what the job last acted on), `library_after uuid` instead of `backfill_after`, and `library_read_at timestamptz`, the mark that the first reading is complete.
 - `ml_asset_state`: `from_library boolean NOT NULL DEFAULT false`, which orders the work and marks the photos the first reading waits for. `clip_needed` becomes false when a photo failed for good, with its error kept.
