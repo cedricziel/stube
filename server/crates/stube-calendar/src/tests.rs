@@ -289,7 +289,7 @@ async fn only_members_of_the_household_delete_an_event() {
     let args = json!({"id":format!("stube:calendar:event:{id}"),"if_match":format!("\"{tag}\"")});
     for (who, status) in [
         (user(home, Role::Guest), 403),
-        (user(other, Role::Member), 404),
+        (joined(&db, other, Role::Member).await, 404),
     ] {
         let caller = call(who);
         let refused = module.call_tool(&caller, "delete_event", args.clone());
@@ -469,6 +469,7 @@ async fn calendar_retry_after_revocation() {
             .await
             .unwrap()
     );
+    membership(&db, &caller.0, GUEST).await;
     caller.0 = caller.0.with_membership_role(Role::Guest);
     assert_eq!(
         module
@@ -1876,14 +1877,16 @@ async fn share_question_without_a_count_says_all_its_events() {
         "stube:core:household:{}",
         anna.household_id().unwrap().uuid()
     );
-    let reader = Principal::mint(
-        PrincipalKind::Agent,
-        Jti::new("app"),
-        Scopes::from_iter(["calendar:read"]),
-    )
-    .with_account_id(anna.account_id().unwrap())
-    .with_household_id(anna.household_id().unwrap())
-    .with_membership_role(Role::Member);
+    let [reader, writer] = ["calendar:read", "calendar:write"].map(|scope| {
+        Principal::mint(
+            PrincipalKind::Agent,
+            Jti::new("app"),
+            Scopes::from_iter([scope]),
+        )
+        .with_account_id(anna.account_id().unwrap())
+        .with_household_id(anna.household_id().unwrap())
+        .with_membership_role(Role::Member)
+    });
     let ask = async |caller: &Principal, club: Uuid, subject: &str, role: &str| {
         let args = serde_json::json!({
             "object": format!("stube:calendar:added:{club}"), "subject": subject, "role": role,
@@ -1920,7 +1923,8 @@ async fn share_question_without_a_count_says_all_its_events() {
             "viewer",
             "All its events can be seen",
         ),
-        // Someone else's, one that does not exist, and an app without the scope: the same.
+        (&reader, two, &person, "viewer", "All 2 events can be seen"),
+        // Someone else's, one that does not exist, and an app that may not read: the same.
         (&bert, two, &person, "viewer", "All its events can be seen"),
         (
             &anna,
@@ -1930,7 +1934,7 @@ async fn share_question_without_a_count_says_all_its_events() {
             "All its events can be seen",
         ),
         (
-            &reader,
+            &writer,
             two,
             &person,
             "viewer",
