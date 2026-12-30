@@ -198,9 +198,22 @@ const KEPT: &str = "SELECT (SELECT count(*) = 1 FROM m_photos.asset_account_stat
      AND (SELECT count(*) = 1 FROM m_music.playlist_entries) \
      AND (SELECT count(*) = 1 FROM m_music.annotations WHERE starred_at IS NOT NULL)";
 
+/// A stored preview of the photo.
+const PREVIEW: &str = "SELECT (SELECT count(*) = 1 FROM m_photos.derivatives) \
+     AND (SELECT count(*) = 1 FROM core.blob_refs WHERE owner_module = 'photos')";
+/// Photos and Music have dropped both files and what was made of them.
+const DROPPED: &str = "SELECT NOT EXISTS (SELECT FROM m_photos.assets) \
+     AND NOT EXISTS (SELECT FROM m_photos.derivatives) \
+     AND NOT EXISTS (SELECT FROM core.blob_refs WHERE owner_module = 'photos') \
+     AND NOT EXISTS (SELECT FROM m_photos.album_items) \
+     AND NOT EXISTS (SELECT FROM m_photos.asset_account_state) \
+     AND NOT EXISTS (SELECT FROM m_music.tracks) \
+     AND NOT EXISTS (SELECT FROM m_music.playlist_entries) \
+     AND NOT EXISTS (SELECT FROM m_music.annotations)";
+
 /// One test and one server: Music keeps its context for the whole process.
 #[tokio::test(flavor = "multi_thread")]
-async fn favourites_album_places_and_playlists_survive_a_missed_scan() {
+async fn what_people_made_survives_a_missed_scan_and_ends_after_thirty_days() {
     let w = World::new().await;
     w.until(HERE).await;
     let photo = w.id("SELECT id FROM m_photos.assets").await;
@@ -276,5 +289,36 @@ async fn favourites_album_places_and_playlists_survive_a_missed_scan() {
     for who in [&w.owner, &w.link] {
         assert_eq!(w.f.rest(who, "GET", &node, None).status, 200);
     }
+
+    w.f.admin_sql(&[
+        "INSERT INTO core.blobs (household_id, hash, size, sha256, state, unreferenced_since) \
+         SELECT household_id, decode(repeat('ab', 32), 'hex'), 9, decode(repeat('cd', 32), 'hex'), \
+           'present', NULL FROM m_photos.assets",
+        "INSERT INTO core.blob_refs (household_id, hash, owner_module, owner_type, owner_id) \
+         SELECT household_id, decode(repeat('ab', 32), 'hex'), 'photos', 'asset', id \
+         FROM m_photos.assets",
+        "INSERT INTO m_photos.derivatives (household_id, asset_id, variant, format, blob_hash, \
+           width, height, bytes) \
+         SELECT household_id, id, 'thumb', 'webp', repeat('ab', 32), 4, 3, 9 FROM m_photos.assets",
+    ])
+    .await;
+    for name in names {
+        std::fs::remove_file(w.media.join(name)).unwrap();
+    }
+    w.scan();
+    w.until(AWAY).await;
+    w.until(KEPT).await;
+    w.until(PREVIEW).await;
+
+    w.f.admin_sql(&[
+        "UPDATE m_files.missing_nodes SET missing_since = now() - interval '31 days'",
+        "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, state) \
+         SELECT gen_random_uuid(), household_id, 'default', 'files.trash-retention', 'files', \
+           '{}', 'pending' FROM m_files.mounts",
+        "SELECT pg_notify('core_jobs', 'default')",
+    ])
+    .await;
+    w.until(DROPPED).await;
+    assert_eq!(w.album(album), 0);
     w.f.stop().await;
 }
