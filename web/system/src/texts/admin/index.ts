@@ -1,4 +1,4 @@
-import { catalogue } from "../catalogue.ts";
+import { catalogue } from "@stube/ui";
 import { en } from "./en.ts";
 
 /** Every text of Admin in one language. */
