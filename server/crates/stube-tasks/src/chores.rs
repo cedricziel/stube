@@ -1,10 +1,12 @@
 //! Household weekly assignments.
 use crate::deletions::{self, Deletion, Kind, Restored};
+use crate::phone::on_one_line;
 use crate::store::{HOUSEHOLD, Store, failed};
 use futures_util::TryStreamExt as _;
 use serde::Serialize;
 use serde_json::json;
 use std::collections::BTreeSet;
+use stube_ical::TaskChange;
 use stube_sdk::{
     BoxFuture, CoreProblem, FieldError, GlobalId, HouseholdTx, ModuleCtx, ObjectResolver,
     ObjectSummary, Page, PageRequest, Principal, Problem, TxScope,
@@ -64,6 +66,15 @@ fn date(value: &str) -> Result<Date, Problem> {
         .ok()
         .filter(|d| d.year() > 0 && value.len() == 10 && d.to_string() == value)
         .ok_or_else(|| invalid("/due_on"))
+}
+
+/// The change of the date in the phone's text.
+fn on(due: Date) -> Result<TaskChange, Problem> {
+    let due = stube_ical::day(&due.to_string()).ok_or_else(|| invalid("/due_on"))?;
+    Ok(TaskChange {
+        due: Some(due),
+        ..TaskChange::default()
+    })
 }
 
 fn valid_title(title: &str) -> Result<&str, Problem> {
@@ -160,6 +171,7 @@ impl Store {
             .checked_add(stube_sdk::time::Duration::days(7))
             .filter(|d| d.year() <= 9999)
             .ok_or_else(|| invalid("/due_on"))?;
+        self.follow(id, &on(next)?).await?;
         let revision = sqlx::query_scalar(
             "UPDATE chores SET due_on=$2,assignee=$3,revision=core.next_version(revision),
              updated_at=now() WHERE id=$1 RETURNING revision",
@@ -202,6 +214,14 @@ impl Store {
         if found?.revision != revision {
             return Err(Problem::core(CoreProblem::Conflict));
         }
+        let before: String = sqlx::query_scalar("SELECT title FROM chores WHERE id=$1")
+            .bind(id)
+            .fetch_one(self.tx.conn())
+            .await
+            .map_err(failed)?;
+        let mut change = on(due)?;
+        change.title = (before != title).then(|| on_one_line(title));
+        self.follow(id, &change).await?;
         let revision = sqlx::query_scalar(
             "UPDATE chores SET title=$2,due_on=$3,assignee=$4,
              revision=core.next_version(revision),updated_at=now() WHERE id=$1 RETURNING revision",
@@ -378,7 +398,8 @@ pub(super) async fn export(
     file.write_all(b"[")?;
     let mut rows = sqlx::query_scalar::<_, String>(AssertSqlSafe(format!(
         "SELECT json_build_object('id',id,'list_id',list_id,'title',title,'due_on',due_on,'frequency','weekly',
- 'assignee',CASE WHEN assignee = ANY($1) THEN assignee END)::text
+ 'assignee',CASE WHEN assignee = ANY($1) THEN assignee END,
+ 'ical',(SELECT ical FROM phone_tasks WHERE chore_id=chores.id))::text
  FROM chores WHERE deleted_at IS NULL AND {filter} ORDER BY id"
     )))
     .bind(allowed)

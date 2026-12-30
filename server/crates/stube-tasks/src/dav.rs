@@ -5,6 +5,7 @@
 //! before any `ETag` is looked at, so an old one tells nothing after access ended.
 
 mod report;
+mod write;
 
 use axum::{
     Extension,
@@ -28,7 +29,11 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
-use crate::store::{Store, failed};
+use crate::{
+    deletions::Kind,
+    phone::on_one_line,
+    store::{Store, failed},
+};
 
 const HOME: &str = "/dav/tasks/";
 const ME: &str = "/dav/tasks/me/";
@@ -53,6 +58,8 @@ struct Folder {
     /// Which tasks name no list and belong to this one: `shopping` or `chores`.
     legacy: Option<String>,
     path: String,
+    /// Whether the phone's password allows changes. Whoever finds a list can change it.
+    writes: bool,
 }
 
 impl Folder {
@@ -73,9 +80,20 @@ fn task_of(name: &str) -> Option<Uuid> {
 
 /// A task as a phone gets it.
 struct File {
+    kind: Kind,
     id: Uuid,
-    tag: String,
-    text: String,
+    revision: i64,
+    href: String,
+    uid: String,
+    title: String,
+    /// `None` when the answer has no room for it.
+    text: Option<String>,
+}
+
+impl File {
+    fn tag(&self) -> String {
+        tag(self.id, self.revision)
+    }
 }
 
 fn file_name(id: Uuid) -> String {
@@ -87,34 +105,42 @@ fn tag(id: Uuid, revision: i64) -> String {
     format!("{id}-{revision}")
 }
 
-/// A name from the web can hold a line break or a sign that no calendar file may have.
-fn on_one_line(name: &str) -> String {
-    let allowed = |c: char| !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}');
-    name.chars()
-        .map(|c| if allowed(c) { c } else { ' ' })
-        .collect()
-}
+/// The files of one list. Tasks in the household's first two lists can name none. One that no
+/// phone has written is called like its ID.
+const LISTING: &str = "SELECT coalesce(p.href,t.id || '.ics') AS href,t.id,t.revision
+      FROM shopping_items t LEFT JOIN phone_tasks p
+        ON p.household_id=t.household_id AND p.item_id=t.id
+      WHERE t.deleted_at IS NULL AND (t.list_id=$1 OR ($2='shopping' AND t.list_id IS NULL))
+    UNION ALL SELECT coalesce(p.href,t.id || '.ics'),t.id,t.revision
+      FROM chores t LEFT JOIN phone_tasks p
+        ON p.household_id=t.household_id AND p.chore_id=t.id
+      WHERE t.deleted_at IS NULL AND (t.list_id=$1 OR ($2='chores' AND t.list_id IS NULL))
+    ORDER BY href LIMIT $3";
 
-/// The tasks of one list. Those in the household's first two lists can name none.
-const TASKS: &str = "SELECT id,revision FROM shopping_items WHERE deleted_at IS NULL
-      AND (list_id=$1 OR ($2='shopping' AND list_id IS NULL))
-    UNION ALL SELECT id,revision FROM chores WHERE deleted_at IS NULL
-      AND (list_id=$1 OR ($2='chores' AND list_id IS NULL))
-    ORDER BY id LIMIT $3";
-
-const FILES: &str = "SELECT id,revision,label,checked,NULL::text,
-        extract(epoch FROM updated_at)::bigint
-      FROM shopping_items WHERE deleted_at IS NULL AND id=ANY($3)
-      AND (list_id=$1 OR ($2='shopping' AND list_id IS NULL))
-    UNION ALL SELECT id,revision,title,false,due_on::text,
-        extract(epoch FROM updated_at)::bigint
-      FROM chores WHERE deleted_at IS NULL AND id=ANY($3)
-      AND (list_id=$1 OR ($2='chores' AND list_id IS NULL))
-    ORDER BY id";
+/// The named files, `$3`, or the tasks in `$4` that have no other name. The texts together
+/// are not longer than `$5`. One that is made from its fields is always short.
+const FILES: &str = "SELECT weekly,id,revision,href,uid,title,done,due,changed,total<=$5,
+        CASE WHEN total<=$5 THEN ical END
+      FROM (SELECT *,sum(coalesce(octet_length(ical),1500)) OVER (ORDER BY href) AS total FROM (
+        SELECT false AS weekly,t.id,t.revision,coalesce(p.href,t.id || '.ics') AS href,
+          coalesce(p.uid,t.id::text) AS uid,t.label AS title,t.checked AS done,
+          NULL::text AS due,extract(epoch FROM t.updated_at)::bigint AS changed,p.ical
+        FROM shopping_items t LEFT JOIN phone_tasks p
+          ON p.household_id=t.household_id AND p.item_id=t.id
+        WHERE t.deleted_at IS NULL AND (t.list_id=$1 OR ($2='shopping' AND t.list_id IS NULL))
+          AND (p.href=ANY($3) OR (p.href IS NULL AND t.id=ANY($4)))
+        UNION ALL SELECT true,t.id,t.revision,coalesce(p.href,t.id || '.ics'),
+          coalesce(p.uid,t.id::text),t.title,false,
+          t.due_on::text,extract(epoch FROM t.updated_at)::bigint,p.ical
+        FROM chores t LEFT JOIN phone_tasks p
+          ON p.household_id=t.household_id AND p.chore_id=t.id
+        WHERE t.deleted_at IS NULL AND (t.list_id=$1 OR ($2='chores' AND t.list_id IS NULL))
+          AND (p.href=ANY($3) OR (p.href IS NULL AND t.id=ANY($4)))
+      ) AS found) AS measured ORDER BY href";
 
 impl Store {
     /// The lists that the caller may use now, without deleted ones.
-    async fn folders(&mut self) -> Result<Vec<Folder>, Problem> {
+    async fn folders(&mut self, writes: bool) -> Result<Vec<Folder>, Problem> {
         let rows: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
             "SELECT id,name,legacy FROM lists WHERE id=ANY($1) AND deleted_at IS NULL ORDER BY id",
         )
@@ -131,14 +157,15 @@ impl Store {
             id,
             name,
             legacy,
+            writes,
         };
         Ok(rows.into_iter().map(folder).collect())
     }
 
     /// The names and versions of the files in a list.
-    async fn listing(&mut self, folder: &Folder) -> Result<Vec<(Uuid, String)>, Status> {
+    async fn listing(&mut self, folder: &Folder) -> Result<Vec<(String, String)>, Status> {
         let most = i64::try_from(MAX_TASKS).unwrap_or(i64::MAX);
-        let rows: Vec<(Uuid, i64)> = sqlx::query_as(TASKS)
+        let rows: Vec<(String, Uuid, i64)> = sqlx::query_as(LISTING)
             .bind(folder.id)
             .bind(folder.legacy.as_deref())
             .bind(most + 1)
@@ -148,26 +175,60 @@ impl Store {
         if rows.len() > MAX_TASKS {
             return Err(Status::INSUFFICIENT_STORAGE);
         }
-        let named = |(id, revision)| (id, tag(id, revision));
+        let named = |(href, id, revision)| (href, tag(id, revision));
         Ok(rows.into_iter().map(named).collect())
     }
 
-    async fn files(&mut self, folder: &Folder, wanted: &[Uuid]) -> Result<Vec<File>, Status> {
-        type Row = (Uuid, i64, String, bool, Option<String>, i64);
+    /// The named files, with not more than `room` bytes of text together.
+    async fn files(
+        &mut self,
+        folder: &Folder,
+        names: &[String],
+        room: usize,
+    ) -> Result<Vec<File>, Status> {
+        type Row = (
+            bool,
+            Uuid,
+            i64,
+            String,
+            String,
+            String,
+            bool,
+            Option<String>,
+            i64,
+            bool,
+            Option<String>,
+        );
+        let tasks: Vec<_> = names.iter().filter_map(|name| task_of(name)).collect();
         let rows: Vec<Row> = sqlx::query_as(FILES)
             .bind(folder.id)
             .bind(folder.legacy.as_deref())
-            .bind(wanted)
+            .bind(names)
+            .bind(tasks)
+            .bind(i64::try_from(room).unwrap_or(i64::MAX))
             .fetch_all(self.tx.conn())
             .await
             .map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
-        let file = |(id, revision, name, done, due, changed): Row| {
-            let day = due.as_deref().and_then(stube_ical::day);
-            let at = Timestamp::from_second(changed).ok()?;
-            let name = on_one_line(&name);
-            let text = stube_ical::create_task(&id.to_string(), at, &name, done, day).ok()?;
-            let tag = tag(id, revision);
-            Some(File { id, tag, text })
+        let file = |row: Row| {
+            let (weekly, id, revision, href, uid, title, done, due, changed, fits, ical) = row;
+            let text = match ical {
+                None if fits => {
+                    let day = due.as_deref().and_then(stube_ical::day);
+                    let at = Timestamp::from_second(changed).ok()?;
+                    let title = on_one_line(&title);
+                    Some(stube_ical::create_task(&uid, at, &title, done, day).ok()?)
+                }
+                ical => ical,
+            };
+            Some(File {
+                kind: if weekly { Kind::Chore } else { Kind::Item },
+                id,
+                revision,
+                href,
+                uid,
+                title,
+                text,
+            })
         };
         let files: Option<Vec<_>> = rows.into_iter().map(file).collect();
         files.ok_or(Status::INTERNAL_SERVER_ERROR)
@@ -177,9 +238,10 @@ impl Store {
     /// is as it was. The caller goes in, so that two people cannot compare what they see.
     async fn ctag(&mut self, folder: &Folder) -> Result<Property, Status> {
         let mut seen = self.caller.to_string();
-        for (_, tag) in self.listing(folder).await? {
-            seen.push('\n');
-            seen.push_str(&tag);
+        for (href, tag) in self.listing(folder).await? {
+            for part in ["\n", &href, " ", &tag] {
+                seen.push_str(part);
+            }
         }
         let digest = blake3::hash(seen.as_bytes()).to_hex();
         Ok(Property::text(ctag_name(), digest.as_str()))
@@ -225,8 +287,16 @@ async fn answer(
         return Err(Status::FORBIDDEN);
     }
     let method = request.method.as_str();
-    // Room for 200 names in a report.
-    let limit = if method == "REPORT" { 64 } else { 4 } << 10;
+    let writes = principal.scopes().has("tasks:write");
+    if matches!(method, "PUT" | "DELETE") && !writes {
+        return Err(Status::FORBIDDEN);
+    }
+    let limit = match method {
+        "PUT" => stube_ical::MAX_BYTES,
+        // Room for 200 names.
+        "REPORT" => 64 << 10,
+        _ => 4 << 10,
+    };
     let body = to_bytes(body, limit)
         .await
         .map_err(|_| Status::PAYLOAD_TOO_LARGE)?;
@@ -246,7 +316,7 @@ async fn answer(
         store.tx.commit().await.map_err(refused)?;
         store = Store::open(ctx, principal).await.map_err(refused)?;
     }
-    let mut folders = store.folders().await.map_err(refused)?;
+    let mut folders = store.folders(writes).await.map_err(refused)?;
     let above = matches!(path, HOME | ME);
     let folder = if above {
         None
@@ -267,6 +337,9 @@ async fn answer(
         ("PROPPATCH", Some(folder)) if folder.path == path => return Err(Status::FORBIDDEN),
         ("GET" | "HEAD", Some(folder)) => download(&mut store, folder, &request).await?,
         ("GET" | "HEAD", None) => return Err(Status::NOT_FOUND),
+        ("PUT", Some(folder)) => write::upload(ctx, &mut store, folder, &request, &body).await?,
+        ("DELETE", Some(folder)) => write::remove(ctx, &mut store, folder, &request).await?,
+        ("DELETE", None) => return Err(Status::FORBIDDEN),
         _ => return Err(Status::METHOD_NOT_ALLOWED),
     };
     store.tx.commit().await.map_err(refused)?;
@@ -278,7 +351,7 @@ fn options() -> Response {
         Status::NO_CONTENT,
         [
             ("dav", "1, calendar-access"),
-            ("allow", "OPTIONS, PROPFIND, REPORT, GET, HEAD"),
+            ("allow", "OPTIONS, PROPFIND, REPORT, GET, HEAD, PUT, DELETE"),
         ],
     )
         .into_response()
@@ -339,8 +412,21 @@ fn collection(folder: &Folder) -> Vec<Property> {
         PropName::new(CAL, "supported-calendar-component-set"),
         format!(r#"<C:comp xmlns:C="{CAL}" name="VTODO"/>"#),
     ));
-    let held = ["read", "read-current-user-privilege-set"]
-        .map(|name| format!("<D:privilege><D:{name}/></D:privilege>"));
+    props.push(Property::text(
+        PropName::new(CAL, "max-resource-size"),
+        stube_ical::MAX_BYTES.to_string(),
+    ));
+    let read = ["read", "read-current-user-privilege-set"];
+    let write: &[_] = if folder.writes {
+        &["write-content", "bind", "unbind"]
+    } else {
+        &[]
+    };
+    let held: Vec<_> = read
+        .iter()
+        .chain(write)
+        .map(|name| format!("<D:privilege><D:{name}/></D:privilege>"))
+        .collect();
     props.push(Property::xml(
         PropName::dav("current-user-privilege-set"),
         held.concat(),
@@ -437,13 +523,13 @@ async fn find(
     let mut result = Multistatus::new();
     if folder.path != path {
         let file = found(store, folder, path).await?;
-        result.push(entry(path, properties(&file.tag), &mode));
+        result.push(entry(path, properties(&file.tag()), &mode));
         return Ok(xml(&result));
     }
     result.push(list_entry(store, folder, &mode).await?);
     if deep {
-        for (id, tag) in store.listing(folder).await? {
-            let path = format!("{path}{}", file_name(id));
+        for (href, tag) in store.listing(folder).await? {
+            let path = format!("{path}{href}");
             result.push(entry(&path, properties(&tag), &mode));
         }
     }
@@ -451,9 +537,8 @@ async fn find(
 }
 
 async fn found(store: &mut Store, folder: &Folder, path: &str) -> Result<File, Status> {
-    let id = folder.name(path).and_then(task_of);
-    let id = id.ok_or(Status::NOT_FOUND)?;
-    let mut files = store.files(folder, &[id]).await?;
+    let name = folder.name(path).ok_or(Status::NOT_FOUND)?.to_owned();
+    let mut files = store.files(folder, &[name], usize::MAX).await?;
     files.pop().ok_or(Status::NOT_FOUND)
 }
 
@@ -463,15 +548,16 @@ async fn download(
     request: &Request,
 ) -> Result<Response, Status> {
     let file = found(store, folder, request.uri.path()).await?;
-    let tag = ETag::new(file.tag).ok_or(Status::INTERNAL_SERVER_ERROR)?;
+    let tag = ETag::new(file.tag()).ok_or(Status::INTERNAL_SERVER_ERROR)?;
     let refused = |problem: Problem| problem.status();
     request.matching.check(&tag).map_err(refused)?;
     if let Err(unchanged) = request.none.check(&tag) {
         return Ok(unchanged.into_response());
     }
-    let length = file.text.len().to_string();
+    let text = file.text.ok_or(Status::INTERNAL_SERVER_ERROR)?;
+    let length = text.len().to_string();
     let head = request.method == Method::HEAD;
-    let text = if head { String::new() } else { file.text };
+    let text = if head { String::new() } else { text };
     let headers = [(CONTENT_TYPE, ICAL), (CONTENT_LENGTH, &length)];
     Ok((tag, headers, text).into_response())
 }

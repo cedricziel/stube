@@ -15,6 +15,9 @@ mod people;
 #[expect(dead_code, reason = "helpers the other test binaries use")]
 mod phone;
 
+#[path = "task_phone/writing.rs"]
+mod writing;
+
 use parity::{Fixture, Reply};
 use people::{API, Person, setup, text};
 use phone::Phone;
@@ -417,7 +420,7 @@ async fn a_phone_asks_within_limits() {
         assert!(text.contains("supported-filter"), "{text}");
     }
     assert_eq!(phone.send("REPORT", HOME, &LIST, &query(TODO)).status, 405);
-    assert_eq!(phone.send("PUT", &names(1)[0], &[], "").status, 405);
+    assert_eq!(phone.send("POST", &names(1)[0], &[], "").status, 405);
 
     let fill = "INSERT INTO m_tasks.shopping_items (household_id,id,label)
                 SELECT household_id,gen_random_uuid(),'x' FROM m_tasks.lists,generate_series(1,5000)

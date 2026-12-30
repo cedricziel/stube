@@ -49,6 +49,8 @@ pub struct Task {
     pub due: Option<Date>,
     /// Whether it comes back.
     pub repeat: TaskRepeat,
+    /// Whether the text says more than the fields above, such as notes, a place or an alarm.
+    pub more: bool,
 }
 
 impl std::fmt::Debug for Task {
@@ -152,6 +154,31 @@ pub fn create_task(
     ))
 }
 
+/// The task under another UID and without its links to other tasks, for a list where other
+/// people may see it. Everything else stays. `None` for text that is not one task.
+#[must_use]
+pub fn separate_task(source: &str, uid: &str) -> Option<String> {
+    File::read(source)?;
+    let mut edits = Vec::new();
+    let mut open: Vec<String> = Vec::new();
+    for line in lines(source) {
+        let value = line.value().unwrap_or_default();
+        // Alarms have identifiers and links of their own (RFC 9074).
+        let own = matches!(&open[..], [_, part] if part.eq_ignore_ascii_case("VTODO"));
+        if is(&line, "BEGIN") {
+            open.push(value.to_owned());
+        } else if is(&line, "END") {
+            open.pop();
+        } else if own && is(&line, "UID") {
+            edits.push((line.range.clone(), fold(&format!("UID:{uid}"))));
+        } else if own && is(&line, "RELATED-TO") {
+            edits.push((line.range.clone(), String::new()));
+        }
+    }
+    let separate = apply(source, edits);
+    Task::parse(&separate).is_some().then_some(separate)
+}
+
 const ONLY_WEEKLY: Fault = fault(
     "due",
     "Only a weekly task has a date that Stube can change.",
@@ -202,6 +229,7 @@ struct File<'a> {
     lines: Vec<Line<'a>>,
     /// Where its own lines end.
     end: usize,
+    has_alarms: bool,
     has_changed_days: bool,
 }
 
@@ -210,6 +238,7 @@ struct File<'a> {
 struct Open<'a> {
     lines: Vec<Line<'a>>,
     end: Option<usize>,
+    alarms: bool,
 }
 
 impl<'a> File<'a> {
@@ -245,6 +274,7 @@ impl<'a> File<'a> {
                         part = Open::default();
                     } else if depth == 2 {
                         part.end.get_or_insert(line.range.start);
+                        part.alarms = true;
                     }
                     open.push(kind);
                 }
@@ -289,6 +319,7 @@ impl<'a> File<'a> {
             .then_some(Self {
                 lines: main.lines,
                 end: main.end?,
+                has_alarms: main.alarms,
                 has_changed_days: changed_days > 0,
             })
     }
@@ -317,6 +348,25 @@ impl<'a> File<'a> {
             done,
             due: self.point("DUE").map(|due| due.date()),
             repeat: self.repeat(),
+            more: self.has_alarms || self.lines.iter().any(|line| self.is_more(line)),
+        }
+    }
+
+    /// Whether a line tells a person something that [`Task`] leaves out.
+    fn is_more(&self, line: &Line<'_>) -> bool {
+        let name = line.name().to_ascii_uppercase();
+        let value = line.value().unwrap_or_default().trim();
+        let weekly = || self.repeat() == TaskRepeat::Weekly;
+        match name.as_str() {
+            // [`separate_task`] takes `RELATED-TO` out.
+            "UID" | "DTSTAMP" | "CREATED" | "LAST-MODIFIED" | "SEQUENCE" | "SUMMARY" | "STATUS"
+            | "COMPLETED" | "PERCENT-COMPLETE" | "RELATED-TO" => false,
+            "PRIORITY" => value != "0",
+            "DTSTART" | "DUE" => !(weekly() && matches!(point(line), Some(Point::Day(_)))),
+            "RRULE" => !weekly(),
+            // Programs number their tasks for themselves.
+            name if name.starts_with("X-") => !value.bytes().all(|byte| byte.is_ascii_digit()),
+            _ => !value.is_empty(),
         }
     }
 
