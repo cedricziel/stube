@@ -57,6 +57,7 @@ a.button {
   border-radius: var(--radius-md);
   color: var(--ink);
   font-weight: 600;
+  text-align: center;
   text-decoration: none;
 }
 button.primary, a.button.primary { width: 100%; border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
