@@ -51,16 +51,3 @@ export function loses(
     return `Stop sharing with everyone in the household? ${named ? `People you chose by name keep the ${kind}. The others` : "They"} no longer see it. ${phones}`;
   return `Stop sharing with ${who}? They no longer see the ${kind}. ${phones}`;
 }
-
-/** The people who see something, from how many others there are and the names that are known. */
-export function youAnd(
-  others: number | undefined,
-  named: readonly string[],
-): string {
-  if (others === undefined) return "You and other people";
-  const shown = named.slice(0, 3);
-  const rest = others - shown.length;
-  const more = `${String(rest)} other ${rest === 1 ? "person" : "people"}`;
-  const all = ["You", ...shown, ...(rest ? [more] : [])];
-  return `${all.slice(0, -1).join(", ")} and ${all.at(-1) ?? ""}`;
-}

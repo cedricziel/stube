@@ -9,6 +9,7 @@
     type Outcome,
     type Schemas,
   } from "./api.ts";
+  import { texts } from "./texts/index.ts";
 
   let {
     ctx,
@@ -50,6 +51,7 @@
     unknown?: boolean;
     done: (outcome: Outcome) => void;
   } = $props();
+  const t = texts();
   let failed = $state<string>();
   // One key for every attempt, so that a retry after a lost answer does it once.
   let key = newKey();
@@ -119,14 +121,14 @@
         done({ result: "cancelled" });
       }}
     >
-      {unknown && !busy && children ? "Close" : "Cancel"}
+      {unknown && !busy && children ? t.close : t.cancel}
     </Button>
     <Button
       variant={danger ? "danger" : "primary"}
       loading={busy}
       onclick={() => void send()}
     >
-      {unknown && !busy && children ? "Try again" : action}
+      {unknown && !busy && children ? t.tryAgain : action}
     </Button>
   {/snippet}
 </Dialog>
