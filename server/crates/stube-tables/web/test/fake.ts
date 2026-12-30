@@ -98,6 +98,7 @@ export class Fake {
   grants = new Map<string, TableMember[]>();
   denied: number | undefined;
   fail: Response | undefined;
+  archive: Response | (() => Response | Promise<Response>) | undefined;
   pageLimit: number | undefined;
   readonly sent: Sent[] = [];
   private nextId = 1;
@@ -167,6 +168,20 @@ export class Fake {
     const base = "/api/tables/v1/tables";
     if (url.pathname === base && method === "GET")
       return Fake.json({ items: this.immutable(this.tables) });
+    const exportAt = /^\/api\/tables\/v1\/tables\/([^/]+)\/export$/.exec(
+      url.pathname,
+    );
+    if (exportAt) {
+      if (method !== "GET") return refused(404, "Not found");
+      const exported = this.find(exportAt[1] ?? "");
+      if (!exported) return refused(404, "Not found");
+      const answer = this.archive;
+      if (typeof answer === "function") return answer();
+      if (answer !== undefined) return answer.clone();
+      return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+        headers: { "Content-Type": "application/zip" },
+      });
+    }
     if (url.pathname === base && method === "POST") {
       const { title } = body as { title: string };
       if (!title.trim())

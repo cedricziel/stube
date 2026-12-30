@@ -48,6 +48,7 @@ const members = [
   { id: heidi, username: "heidi", display_name: "Heidi", email: null, role: "member" },
 ];
 const grants = [{ account_id: grace, role: "editor" }];
+const archive = Buffer.from("PK\u0003\u0004stube-tables-export");
 
 /** No horizontal scrolling in the module, its dialogs or the page. */
 async function expectFits(page: Page, width: number): Promise<void> {
@@ -134,6 +135,8 @@ test.skipIf(!built)("web_inventory_schema_and_rows", async () => {
           return { headers: { etag: `"${String(table.revision)}"` }, body: table };
         if (pathname === `/api/tables/v1/tables/${table.id}/rows`)
           return { body: { items: rows, next_cursor: null } };
+        if (pathname === `/api/tables/v1/tables/${table.id}/export`)
+          return { type: "application/zip", body: archive };
         const found = rows.find((one) => one.id === /\/rows\/([^/]+)$/.exec(pathname)?.[1]);
         return found ? { headers: { etag: `"${String(found.revision)}"` }, body: found } : undefined;
       },
@@ -165,6 +168,26 @@ test.skipIf(!built)("web_inventory_schema_and_rows", async () => {
           await page.screenshot({ path: join(shots, `tables-share-${size}-${time}.png`), animations: "disabled" });
         await share.getByRole("button", { name: "Done", exact: true }).click();
         await share.waitFor({ state: "hidden" });
+        const exporting = page.waitForEvent("download");
+        await page.getByRole("button", { name: "Export", exact: true }).click();
+        const prompt = page.getByRole("dialog", { name: "Export “Household inventory”" });
+        await prompt.waitFor();
+        await prompt.getByText(/including filtered-out rows/).waitFor();
+        await prompt.getByText(/after access is revoked/).waitFor();
+        await expectFits(page, viewport.width);
+        if (shots)
+          await page.screenshot({ path: join(shots, `tables-export-${size}-${time}.png`), animations: "disabled" });
+        await prompt.getByRole("button", { name: "Save ZIP", exact: true }).click();
+        const download = await exporting;
+        expect(download.suggestedFilename()).toBe("Household inventory.zip");
+        const stream = await download.createReadStream();
+        const chunks: Buffer[] = [];
+        for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+        expect(Buffer.concat(chunks).equals(archive)).toBe(true);
+        await prompt.waitFor({ state: "hidden" });
+        expect(
+          backend.requests.some((request) => request.method === "GET" && request.path === `/api/tables/v1/tables/${table.id}/export`),
+        ).toBe(true);
         expect(errors).toEqual([]);
       }
     } finally {

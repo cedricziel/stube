@@ -28,6 +28,7 @@
     rowParams,
     type AppliedFilter,
   } from "./query.ts";
+  import ExportDialog from "./ExportDialog.svelte";
   import RowDialog from "./RowDialog.svelte";
   import SchemaDialog from "./SchemaDialog.svelte";
   import ShareDialog from "./ShareDialog.svelte";
@@ -67,6 +68,7 @@
   let editor = $state.raw<{ row: Row | undefined }>();
   let schema = $state.raw<SchemaMode>();
   let sharing = $state(false);
+  let exporting = $state(false);
   let columnsOpen = $state(false);
   let filterFieldId = $state("");
   let filterText = $state("");
@@ -293,6 +295,7 @@
       editor = undefined;
       schema = undefined;
       sharing = false;
+      exporting = false;
     };
   });
 </script>
@@ -320,6 +323,14 @@
         }}
       >
         Refresh
+      </Button>
+      <Button
+        variant="quiet"
+        onclick={() => {
+          exporting = true;
+        }}
+      >
+        Export
       </Button>
       {#if owner && table.fields.length > 0}
         <Button
@@ -542,6 +553,16 @@
       ondenied={onlost}
       onclose={() => {
         sharing = false;
+      }}
+    />
+  {/if}
+  {#if exporting}
+    <ExportDialog
+      {ctx}
+      {table}
+      ondenied={onlost}
+      onclose={() => {
+        exporting = false;
       }}
     />
   {/if}
