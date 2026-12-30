@@ -55,21 +55,15 @@ export async function deleteLeftBehind(
   id: string,
   key: string,
   signal: AbortSignal,
+  failure = "The album could not be deleted",
 ): Promise<void> {
   try {
     await clientOf(api).DELETE("/api/photos/v1/albums/left-behind/{id}", {
       params: { path: { id: localId(id) }, header: idempotent(key) },
       signal,
-      failure: "The album could not be deleted",
+      failure,
     });
   } catch (error) {
     if (!(error instanceof ProblemError) || error.status !== 404) throw error;
   }
 }
-
-export const audienceOf = (album: LeftBehindAlbum): string =>
-  album.everyone_in_household
-    ? "Everyone in the household sees it"
-    : album.people === 1
-      ? "1 person sees it"
-      : `${String(album.people ?? 0)} people see it`;

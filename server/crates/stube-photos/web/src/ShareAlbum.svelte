@@ -2,10 +2,11 @@
   import type { ModuleContext } from "@stube/sdk";
   import type { AccessKept } from "@stube/ui";
   import { Button, Dialog, SharePanel } from "@stube/ui";
-  import { albumLabels } from "./album-actions.ts";
+  import { photosTexts } from "./texts/index.ts";
   import { LOOKING, LOOKING_AND_ADDING, notShownLabel } from "./albums.ts";
 
   /** "Share" for an album of the member's own: who may look at it, and what they will not see. */
+  const labels = photosTexts().albumActions;
   let {
     ctx,
     id,
@@ -61,7 +62,7 @@
   }
 </script>
 
-<Button onclick={show}>{albumLabels.share}</Button>
+<Button onclick={show}>{labels.share}</Button>
 
 <Dialog bind:open title={`Share “${title}”`} description={adding
     ? "People you share with can look at the photos and videos. With “Can view and add” they can also add their own and take those out again."
