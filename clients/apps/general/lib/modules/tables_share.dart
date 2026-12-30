@@ -1,5 +1,32 @@
 part of 'tables.dart';
 
+enum _ShareErrorKind {
+  couldNotLoadSharing,
+  couldNotLoadMembers,
+  sharingNotRefreshed,
+  sharingChanged,
+  sharingFailed,
+  server,
+}
+
+typedef _ShareError = ({_ShareErrorKind kind, StubeProblem? problem});
+
+_ShareError _localShareError(_ShareErrorKind kind) =>
+    (kind: kind, problem: null);
+
+_ShareError _serverShareError(StubeProblem problem) =>
+    (kind: _ShareErrorKind.server, problem: problem);
+
+String _shareErrorText(_TablesCopy copy, _ShareError error, String fallback) =>
+    switch (error.kind) {
+      _ShareErrorKind.couldNotLoadSharing => copy.couldNotLoadSharing,
+      _ShareErrorKind.couldNotLoadMembers => copy.couldNotLoadMembers,
+      _ShareErrorKind.sharingNotRefreshed => copy.sharingNotRefreshed,
+      _ShareErrorKind.sharingChanged => copy.sharingChanged,
+      _ShareErrorKind.sharingFailed => copy.sharingFailed,
+      _ShareErrorKind.server => _problemText(error.problem!) ?? fallback,
+    };
+
 class _SharePanel extends StatefulWidget {
   const _SharePanel({
     required this.api,
@@ -32,13 +59,13 @@ class _SharePanelState extends State<_SharePanel> {
   late _TablesCopy _copy = widget.copy;
   List<TableMember>? _grants;
   bool _grantsLoading = true;
-  String? _grantsProblem;
+  _ShareError? _grantsProblem;
   List<HouseholdMember>? _roster;
   bool _rosterLoading = true;
-  String? _rosterProblem;
+  _ShareError? _rosterProblem;
   bool _stale = false;
   bool _busy = false;
-  String? _failed;
+  _ShareError? _failed;
   String? _picked;
   TableGrantRole _role = TableGrantRole.reader;
   int _grantsRun = 0;
@@ -95,13 +122,13 @@ class _SharePanelState extends State<_SharePanel> {
       }
       setState(() {
         _grants = null;
-        _grantsProblem = _problemText(e);
+        _grantsProblem = _serverShareError(e);
       });
     } on Object {
       if (!_active(run)) return;
       setState(() {
         _grants = null;
-        _grantsProblem = _copy.couldNotLoadSharing;
+        _grantsProblem = _localShareError(_ShareErrorKind.couldNotLoadSharing);
       });
     } finally {
       if (_active(run)) setState(() => _grantsLoading = false);
@@ -128,13 +155,13 @@ class _SharePanelState extends State<_SharePanel> {
       if (!_alive() || run != _rosterRun) return;
       setState(() {
         _roster = null;
-        _rosterProblem = _problemText(e);
+        _rosterProblem = _serverShareError(e);
       });
     } on Object {
       if (!_alive() || run != _rosterRun) return;
       setState(() {
         _roster = null;
-        _rosterProblem = _copy.couldNotLoadMembers;
+        _rosterProblem = _localShareError(_ShareErrorKind.couldNotLoadMembers);
       });
     } finally {
       if (_alive() && run == _rosterRun) {
@@ -177,7 +204,7 @@ class _SharePanelState extends State<_SharePanel> {
         _grantsProblem = null;
         _stale = true;
         _grantsLoading = false;
-        _failed = _copy.sharingNotRefreshed;
+        _failed = _localShareError(_ShareErrorKind.sharingNotRefreshed);
       });
       return false;
     } on Object {
@@ -187,7 +214,7 @@ class _SharePanelState extends State<_SharePanel> {
         _grantsProblem = null;
         _stale = true;
         _grantsLoading = false;
-        _failed = _copy.sharingNotRefreshed;
+        _failed = _localShareError(_ShareErrorKind.sharingNotRefreshed);
       });
       return false;
     }
@@ -239,14 +266,16 @@ class _SharePanelState extends State<_SharePanel> {
       if (e.status == 412) {
         final ok = await _refreshAuthorized();
         if (ok && _alive()) {
-          setState(() => _failed = _copy.sharingChanged);
+          setState(
+            () => _failed = _localShareError(_ShareErrorKind.sharingChanged),
+          );
         }
         return;
       }
-      setState(() => _failed = _problemText(e));
+      setState(() => _failed = _serverShareError(e));
     } on Object {
       if (!_alive()) return;
-      setState(() => _failed = _copy.sharingFailed);
+      setState(() => _failed = _localShareError(_ShareErrorKind.sharingFailed));
     } finally {
       if (_alive()) setState(() => _busy = false);
     }
@@ -276,6 +305,12 @@ class _SharePanelState extends State<_SharePanel> {
     final theme = Theme.of(context);
     final copy = _copy;
     final grants = _grants;
+    final grantsProblem = _grantsProblem == null
+        ? null
+        : _shareErrorText(copy, _grantsProblem!, copy.couldNotLoadSharing);
+    final failed = _failed == null
+        ? null
+        : _shareErrorText(copy, _failed!, copy.sharingFailed);
     return AlertDialog(
       scrollable: true,
       title: Text(copy.shareTitle(_base.title)),
@@ -289,7 +324,7 @@ class _SharePanelState extends State<_SharePanel> {
             Semantics(
               liveRegion: true,
               child: StubeMessageBlock.error(
-                message: _failed ?? copy.sharingNotRefreshed,
+                message: failed ?? copy.sharingNotRefreshed,
               ),
             ),
             SizedBox(height: tokens.space2),
@@ -305,10 +340,10 @@ class _SharePanelState extends State<_SharePanel> {
             ),
           ] else if (_grantsLoading && grants == null)
             Center(child: StubeLoading(label: copy.loadingSharing))
-          else if (_grantsProblem != null && grants == null) ...[
+          else if (grantsProblem != null && grants == null) ...[
             Semantics(
               liveRegion: true,
-              child: StubeMessageBlock.error(message: _grantsProblem!),
+              child: StubeMessageBlock.error(message: grantsProblem),
             ),
             SizedBox(height: tokens.space2),
             Wrap(
@@ -331,11 +366,11 @@ class _SharePanelState extends State<_SharePanel> {
             ],
             SizedBox(height: tokens.space3),
             _rosterSection(context, copy, grants ?? const <TableMember>[]),
-            if (_failed != null) ...[
+            if (failed != null) ...[
               SizedBox(height: tokens.space3),
               Semantics(
                 liveRegion: true,
-                child: StubeMessageBlock.error(message: _failed!),
+                child: StubeMessageBlock.error(message: failed),
               ),
             ],
           ],
@@ -395,16 +430,19 @@ class _SharePanelState extends State<_SharePanel> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final theme = Theme.of(context);
     final roster = _roster;
+    final rosterProblem = _rosterProblem == null
+        ? null
+        : _shareErrorText(copy, _rosterProblem!, copy.couldNotLoadMembers);
     if (_rosterLoading && roster == null) {
       return Center(child: StubeLoading(label: copy.loadingMembers));
     }
-    if (_rosterProblem != null && roster == null) {
+    if (rosterProblem != null && roster == null) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Semantics(
             liveRegion: true,
-            child: StubeMessageBlock.error(message: _rosterProblem!),
+            child: StubeMessageBlock.error(message: rosterProblem),
           ),
           SizedBox(height: tokens.space2),
           TextButton(

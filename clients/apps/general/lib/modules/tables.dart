@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:material_ui/material_ui.dart' hide TableRow, TableCell;
 import 'package:stube_core/stube_core.dart' show HouseholdMember, StubeProblem;
 import 'package:stube_core/tables.dart';
@@ -175,6 +176,7 @@ class _TablesState extends State<_Tables> {
   bool _exportOpen = false;
   Route<void>? _shareRoute;
   Route<void>? _exportRoute;
+  final _exportControl = _ExportControl();
 
   List<TableRow>? _rows;
   String? _nextCursor;
@@ -212,12 +214,18 @@ class _TablesState extends State<_Tables> {
         if (_visible && _started) unawaited(_resync());
       },
     );
-    unawaited(
-      widget.ctx.disposed.then((_) {
-        _ended = true;
-        if (mounted) setState(() {});
-      }),
-    );
+    unawaited(widget.ctx.disposed.then((_) => _mountEnded()));
+  }
+
+  void _mountEnded() {
+    if (_ended) return;
+    _ended = true;
+    _listRun++;
+    _tableRun++;
+    _rowsRun++;
+    _openRowRun++;
+    _closeDialogs();
+    if (mounted) setState(() {});
   }
 
   @override
@@ -240,6 +248,7 @@ class _TablesState extends State<_Tables> {
   @override
   void dispose() {
     _ended = true;
+    _closeDialogs();
     _lifecycle.dispose();
     unawaited(_routes.cancel());
     _filterController.dispose();
@@ -630,33 +639,40 @@ class _TablesState extends State<_Tables> {
 
   void _rowSaved(TableRow row) {
     if (!_alive()) return;
-    final table = _table;
     final queried =
         _appliedFilter != null || _sort != null || _nextCursor != null;
+    final staleReset = _rowsLoading;
+    _rowsRun++;
     setState(() {
       _editing = null;
       _notice = null;
+      _rowsLoading = false;
+      _loadingMore = false;
       if (!queried) {
         final rows = _rows ?? <TableRow>[];
         final index = rows.indexWhere((r) => r.id == row.id);
         _rows = index >= 0 ? ([...rows]..[index] = row) : [...rows, row];
       }
     });
-    if (table != null && queried) unawaited(_loadRows(reset: true));
+    if (queried || staleReset) unawaited(_loadRows(reset: true));
   }
 
   void _rowDeleted(String id) {
     if (!_alive()) return;
     final queried =
         _appliedFilter != null || _sort != null || _nextCursor != null;
+    final staleReset = _rowsLoading;
+    _rowsRun++;
     setState(() {
       _editing = null;
       _notice = null;
+      _rowsLoading = false;
+      _loadingMore = false;
       if (!queried) {
         _rows = _rows?.where((row) => row.id != id).toList();
       }
     });
-    if (queried) unawaited(_loadRows(reset: true));
+    if (queried || staleReset) unawaited(_loadRows(reset: true));
   }
 
   void _rowRefreshed(TableRow row) {
@@ -773,14 +789,38 @@ class _TablesState extends State<_Tables> {
     );
   }
 
+  void _removeRoute(Route<void>? route) {
+    if (route == null) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _removeRouteNow(route),
+      );
+    } else {
+      _removeRouteNow(route);
+    }
+  }
+
+  void _removeRouteNow(Route<void> route) {
+    if (!route.isActive) return;
+    final navigator = route.navigator;
+    if (navigator == null) return;
+    try {
+      navigator.removeRoute(route);
+    } on Object {
+      // The navigator may be locked for another route or gone during teardown.
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _removeRouteNow(route),
+      );
+    }
+  }
+
   void _closeShare() {
     if (!_shareOpen && _shareRoute == null) return;
     _shareOpen = false;
     final route = _shareRoute;
     _shareRoute = null;
-    if (route != null && route.isActive) {
-      route.navigator?.removeRoute(route);
-    }
+    _removeRoute(route);
   }
 
   void _openExport(HouseholdTable table) {
@@ -795,6 +835,7 @@ class _TablesState extends State<_Tables> {
         child: _ExportPanel(
           api: _api,
           copy: _copy,
+          control: _exportControl,
           table: table,
           dialog: widget.saveDialog,
           isCurrent: () =>
@@ -823,9 +864,8 @@ class _TablesState extends State<_Tables> {
     _exportOpen = false;
     final route = _exportRoute;
     _exportRoute = null;
-    if (route != null && route.isActive) {
-      route.navigator?.removeRoute(route);
-    }
+    _exportControl.cancel();
+    _removeRoute(route);
   }
 
   void _closeDialogs() {
@@ -2065,21 +2105,38 @@ class _RowEditorState extends State<_RowEditor> {
   @override
   void initState() {
     super.initState();
-    _loadFrom(_base);
+    _ensureFields();
   }
 
-  void _loadFrom(TableRow? row) {
+  @override
+  void didUpdateWidget(_RowEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.table.id == widget.table.id) _ensureFields();
+  }
+
+  void _ensureFields() {
+    final ids = <String>{};
     for (final field in widget.table.fields) {
+      ids.add(field.id);
       if (field.kind == TableFieldKind.boolean) {
-        final cell = row?.cells[field.id];
+        if (_booleans.containsKey(field.id)) continue;
+        final cell = _base?.cells[field.id];
         _booleans[field.id] = cell is TableCellBoolean ? cell.value : null;
-      } else {
-        final cell = row?.cells[field.id];
+      } else if (!_controllers.containsKey(field.id)) {
+        final cell = _base?.cells[field.id];
         _controllers[field.id] = TextEditingController(
           text: cell == null ? '' : _cellText(cell),
         );
       }
     }
+    final removed = [
+      for (final id in _controllers.keys)
+        if (!ids.contains(id)) id,
+    ];
+    for (final id in removed) {
+      _controllers.remove(id)?.dispose();
+    }
+    _booleans.removeWhere((id, _) => !ids.contains(id));
   }
 
   @override
@@ -2236,6 +2293,7 @@ class _RowEditorState extends State<_RowEditor> {
         row: _localId(base.id),
       );
       if (!mounted || !widget.isCurrent()) return;
+      _ensureFields();
       setState(() {
         _base = fresh;
         for (final field in widget.table.fields) {
@@ -2243,7 +2301,9 @@ class _RowEditorState extends State<_RowEditor> {
             final cell = fresh.cells[field.id];
             _booleans[field.id] = cell is TableCellBoolean ? cell.value : null;
           } else {
-            _controllers[field.id]?.text = _textOf(field, fresh);
+            final controller = _controllers[field.id] ??=
+                TextEditingController();
+            controller.text = _textOf(field, fresh);
           }
         }
         _conflict = false;
@@ -2312,7 +2372,8 @@ class _RowEditorState extends State<_RowEditor> {
     final theme = Theme.of(context);
     final base = _base;
     final isNew = base == null;
-    final enabled = _editable && !_busy && !_reloading && !_removing;
+    final active = !_busy && !_reloading && !_removing;
+    final enabled = _editable && active;
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -2421,7 +2482,7 @@ class _RowEditorState extends State<_RowEditor> {
                   ),
                 ] else ...[
                   TextButton(
-                    onPressed: enabled ? widget.onClose : null,
+                    onPressed: active ? widget.onClose : null,
                     child: Text(_editable ? copy.cancel : copy.close),
                   ),
                   if (!isNew && _editable && !_conflict)

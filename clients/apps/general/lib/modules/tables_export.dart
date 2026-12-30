@@ -1,9 +1,26 @@
 part of 'tables.dart';
 
+const _exportWriteBlock = 64 * 1024;
+
+enum _ExportFailure { unavailable, problem, empty, couldNotExport }
+
+class _ExportControl {
+  _ExportPanelState? _panel;
+
+  void _attach(_ExportPanelState panel) => _panel = panel;
+
+  void _detach(_ExportPanelState panel) {
+    if (identical(_panel, panel)) _panel = null;
+  }
+
+  void cancel() => _panel?._abort();
+}
+
 class _ExportPanel extends StatefulWidget {
   const _ExportPanel({
     required this.api,
     required this.copy,
+    required this.control,
     required this.table,
     required this.dialog,
     required this.isCurrent,
@@ -13,6 +30,7 @@ class _ExportPanel extends StatefulWidget {
 
   final TablesApi api;
   final _TablesCopy copy;
+  final _ExportControl control;
   final HouseholdTable table;
   final host.SaveDialog? dialog;
   final bool Function() isCurrent;
@@ -26,8 +44,9 @@ class _ExportPanel extends StatefulWidget {
 class _ExportPanelState extends State<_ExportPanel> {
   late _TablesCopy _copy = widget.copy;
   bool _busy = false;
-  String? _failed;
-  String? _notice;
+  _ExportFailure? _failure;
+  StubeProblem? _failureProblem;
+  bool _cancelled = false;
   int _run = 0;
   bool _disposed = false;
   void Function()? _cancelActive;
@@ -36,17 +55,29 @@ class _ExportPanelState extends State<_ExportPanel> {
       !_disposed && mounted && run == _run && widget.isCurrent();
 
   @override
+  void initState() {
+    super.initState();
+    widget.control._attach(this);
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _copy = _TablesCopy.of(StubeLanguageScope.of(context).tag);
   }
 
+  void _abort() {
+    _run++;
+    final cancel = _cancelActive;
+    _cancelActive = null;
+    cancel?.call();
+  }
+
   @override
   void dispose() {
     _disposed = true;
-    _run++;
-    _cancelActive?.call();
-    _cancelActive = null;
+    widget.control._detach(this);
+    _abort();
     super.dispose();
   }
 
@@ -54,24 +85,63 @@ class _ExportPanelState extends State<_ExportPanel> {
     if (_busy || _disposed || !widget.isCurrent()) return;
     final dialog = widget.dialog;
     if (dialog == null) {
-      setState(() => _failed = _copy.exportUnavailable);
+      setState(() {
+        _failure = _ExportFailure.unavailable;
+        _failureProblem = null;
+        _cancelled = false;
+      });
       return;
     }
     final run = ++_run;
     setState(() {
       _busy = true;
-      _failed = null;
-      _notice = null;
+      _failure = null;
+      _failureProblem = null;
+      _cancelled = false;
     });
     Directory? scratch;
-    IOSink? sink;
-    StreamIterator<List<int>>? iterator;
-    String? failure;
+    RandomAccessFile? handle;
+    StreamIterator<List<int>>? chunks;
+    Future<bool>? pending;
+    Future<void>? stopping;
+    Future<void> stopRead() {
+      final already = stopping;
+      if (already != null) return already;
+      final iterator = chunks;
+      chunks = null;
+      if (iterator == null) return stopping = Future<void>.value();
+      return stopping = () async {
+        try {
+          await iterator.cancel();
+        } on Object {
+          // The read already failed; cleanup still removes the scratch.
+        }
+        final wait = pending;
+        pending = null;
+        if (wait != null) {
+          try {
+            await wait;
+          } on Object {
+            // A late read error after the export stopped is expected.
+          }
+        }
+      }();
+    }
+
+    void cancelActive() => unawaited(stopRead());
+    _ExportFailure? failure;
+    StubeProblem? failureProblem;
     StubeProblem? lost;
-    String? notice;
+    var cancelled = false;
     var saved = false;
     try {
       final stream = await widget.api.readTable(id: _localId(widget.table.id));
+      chunks = StreamIterator<List<int>>(stream);
+      _cancelActive = cancelActive;
+      pending = chunks!.moveNext();
+      unawaited(
+        pending!.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+      );
       if (!_active(run)) return;
       scratch = await dialog.createScratchDirectory();
       if (!_active(run)) return;
@@ -79,21 +149,37 @@ class _ExportPanelState extends State<_ExportPanel> {
         '${scratch.path}${Platform.pathSeparator}'
         '${_archiveName(widget.table.title)}',
       );
-      sink = file.openWrite();
-      final chunks = iterator = StreamIterator<List<int>>(stream);
-      _cancelActive = () =>
-          unawaited(chunks.cancel().catchError((Object _) {}));
-      while (await chunks.moveNext()) {
-        if (!_active(run)) return;
-        sink.add(chunks.current);
-        await sink.flush();
-        if (!_active(run)) return;
-      }
-      iterator = null;
-      _cancelActive = null;
+      handle = await file.open(mode: FileMode.write);
       if (!_active(run)) return;
-      await sink.close();
-      sink = null;
+      var more = await pending!;
+      pending = null;
+      while (more) {
+        if (!_active(run)) return;
+        final chunk = chunks!.current;
+        for (
+          var offset = 0;
+          offset < chunk.length;
+          offset += _exportWriteBlock
+        ) {
+          if (!_active(run)) return;
+          final end = offset + _exportWriteBlock < chunk.length
+              ? offset + _exportWriteBlock
+              : chunk.length;
+          await handle.writeFrom(chunk, offset, end);
+        }
+        if (!_active(run)) return;
+        pending = chunks!.moveNext();
+        unawaited(
+          pending!.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+        );
+        more = await pending!;
+        pending = null;
+      }
+      chunks = null;
+      if (!_active(run)) return;
+      await handle.flush();
+      await handle.close();
+      handle = null;
       if (!_active(run)) return;
       if (await file.length() == 0) {
         throw const FormatException('empty export');
@@ -101,32 +187,26 @@ class _ExportPanelState extends State<_ExportPanel> {
       if (!_active(run)) return;
       saved = await dialog.save(sourcePath: file.path);
       if (!_active(run)) return;
-      if (!saved) notice = _copy.saveCancelled;
+      if (!saved) cancelled = true;
     } on StubeProblem catch (e) {
       if (!_active(run)) return;
       if (_isDenied(e)) {
         lost = e;
       } else {
-        failure = _problemText(e);
+        failure = _ExportFailure.problem;
+        failureProblem = e;
       }
     } on FormatException catch (_) {
-      if (_active(run)) failure = _copy.exportEmpty;
+      if (_active(run)) failure = _ExportFailure.empty;
     } on Object {
-      if (_active(run)) failure = _copy.couldNotExport;
+      if (_active(run)) failure = _ExportFailure.couldNotExport;
     } finally {
       _cancelActive = null;
-      final openIterator = iterator;
-      if (openIterator != null) {
+      await stopRead();
+      final openHandle = handle;
+      if (openHandle != null) {
         try {
-          await openIterator.cancel();
-        } on Object {
-          // The read already failed; cleanup still removes the scratch.
-        }
-      }
-      final openSink = sink;
-      if (openSink != null) {
-        try {
-          await openSink.close();
+          await openHandle.close();
         } on Object {
           // The write already failed; cleanup still removes the scratch.
         }
@@ -148,7 +228,8 @@ class _ExportPanelState extends State<_ExportPanel> {
     if (failure != null) {
       setState(() {
         _busy = false;
-        _failed = failure;
+        _failure = failure;
+        _failureProblem = failureProblem;
       });
       return;
     }
@@ -158,8 +239,20 @@ class _ExportPanelState extends State<_ExportPanel> {
     }
     setState(() {
       _busy = false;
-      _notice = notice;
+      _cancelled = cancelled;
     });
+  }
+
+  String? _failureText(_TablesCopy copy) {
+    final failure = _failure;
+    if (failure == null) return null;
+    return switch (failure) {
+      _ExportFailure.unavailable => copy.exportUnavailable,
+      _ExportFailure.problem =>
+        _problemText(_failureProblem!) ?? copy.couldNotExport,
+      _ExportFailure.empty => copy.exportEmpty,
+      _ExportFailure.couldNotExport => copy.couldNotExport,
+    };
   }
 
   @override
@@ -167,6 +260,8 @@ class _ExportPanelState extends State<_ExportPanel> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final theme = Theme.of(context);
     final copy = _copy;
+    final failed = _failureText(copy);
+    final notice = _cancelled ? copy.saveCancelled : null;
     return AlertDialog(
       scrollable: true,
       title: Text(copy.exportTitle(widget.table.title)),
@@ -175,18 +270,18 @@ class _ExportPanelState extends State<_ExportPanel> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(copy.exportDescription, style: theme.textTheme.bodySmall),
-          if (_failed != null) ...[
+          if (failed != null) ...[
             SizedBox(height: tokens.space2),
             Semantics(
               liveRegion: true,
-              child: StubeMessageBlock.error(message: _failed!),
+              child: StubeMessageBlock.error(message: failed),
             ),
           ],
-          if (_notice != null) ...[
+          if (notice != null) ...[
             SizedBox(height: tokens.space2),
             Semantics(
               liveRegion: true,
-              child: StubeMessageBlock.info(message: _notice!),
+              child: StubeMessageBlock.info(message: notice),
             ),
           ],
         ],
