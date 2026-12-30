@@ -76,7 +76,7 @@
         Ask the person who shares it.
       {/if}
     </p>
-    <p class="note">{audience(place, "this event")}</p>
+    <p class="note">{audience(place, "event")}</p>
     <div><Button onclick={done}>Close</Button></div>
   </div>
 </article>

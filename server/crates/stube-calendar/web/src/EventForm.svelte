@@ -553,7 +553,7 @@
       {/if}
       <p class="audience">
         {#if opened}<b>{place?.name}.</b>{/if}
-        {audience(place, "this event")}
+        {audience(place, "event")}
       </p>
       {#if others[0]}
         {@const only = others.length === 1 ? others[0] : undefined}
