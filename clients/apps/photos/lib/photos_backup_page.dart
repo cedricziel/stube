@@ -485,6 +485,11 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       cancelled: over,
     );
     if (over()) return;
+    // It may also have settled what was deleted from the phone.
+    await (count == null
+        ? _controller?.refresh()
+        : _controller?.libraryCounted());
+    if (over()) return;
     setState(() {
       _notRecorded = count;
       _counting = false;

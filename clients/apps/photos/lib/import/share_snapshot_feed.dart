@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:stube_ui/stube_ui.dart';
 
 import '../account_labels.dart';
 import '../backup/account_scope.dart';
@@ -168,7 +169,7 @@ final class ShareSnapshotFeed {
               .says;
       return says.accountOn(
         label.name.isEmpty ? says.unnamedAccount : label.name,
-        accounts[i].origin,
+        shownAddress(Uri.parse(accounts[i].origin)),
         label.email,
       );
     }

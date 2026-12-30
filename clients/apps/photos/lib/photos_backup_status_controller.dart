@@ -110,8 +110,20 @@ class PhotosBackupStatusController {
     _publish();
   }
 
+  // Whether the library was read whole since the last run.
+  bool _counted = false;
+
+  /// Takes note that the whole library was read since the last run. If nothing waits any more,
+  /// what that run said of items it could not read is over.
+  Future<void> libraryCounted() async {
+    if (_disposed) return;
+    _counted = true;
+    await refresh();
+  }
+
   void _onReport(RunProgress report) {
     if (_disposed) return;
+    _counted = false;
     final current = _run;
     if (current != null &&
         (report.runId < current.runId ||
@@ -279,7 +291,15 @@ class PhotosBackupStatusController {
   // sees; one that ended says why it stopped. The ledger keeps lists and counts either way.
   PhotosBackupStatus? _compose() {
     final run = _run;
-    final base = _ledgerStatus;
+    var base = _ledgerStatus;
+    final nothingOpen =
+        _counted &&
+        base != null &&
+        base.failedCount == 0 &&
+        base.waitingCount == 0;
+    if (nothingOpen && base.phase == PhotosBackupPhase.unknown) {
+      base = base.withRun(phase: PhotosBackupPhase.idle);
+    }
     final start = _startWait;
     PhotosBackupStatus? composed;
     if (start != null && base != null) {
@@ -295,6 +315,10 @@ class PhotosBackupStatusController {
       // Nothing that is true yet: what is shown stays until the read after the end says what is
       // left.
       return null;
+    } else if (nothingOpen &&
+        (run.stopReason == PhotosBackupHold.waitingForOriginal.code ||
+            run.stopReason == PhotosBackupHold.waitingForLocation.code)) {
+      composed = base;
     } else {
       composed = _ended(run, base);
     }

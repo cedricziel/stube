@@ -406,7 +406,14 @@ it("hub_recovery", async () => {
   expect(errors).toEqual([]);
 });
 
-it("hub_downloads_folder_by_id", async () => {
+it.each(["managed", "external"])("hub_downloads_%s_folder_by_id", async (origin) => {
+  const api = world.api;
+  world.api = (req) => {
+    const reply = api(req);
+    return req.path === `/api/files/v1/nodes/${local(REPORTS.id)}`
+      ? { ...reply, body: { ...REPORTS, origin } }
+      : reply;
+  };
   const host = await openFilesHost(browser, backend, PHONE, (message) =>
     message.method === "objects.save" ? { result: { saved: true } } : undefined,
   );

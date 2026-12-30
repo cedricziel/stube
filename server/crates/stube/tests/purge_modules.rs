@@ -136,6 +136,20 @@ VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-00
 INSERT INTO ml_asset_embeddings (household_id, asset_id, model_key, asset_revision, embedding)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000011',
         'model@1', 1, '{1,2}');
+INSERT INTO ml_persons (household_id, id, name)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000016', 'Anna');
+INSERT INTO ml_faces (household_id, id, asset_id, asset_revision, model_key, box, landmarks, score,
+                      quality, embedding, person_id, assignment)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000017',
+        '00000000-0000-7000-8000-000000000011', 1, 'model@1', '{0,0,1,1}',
+        array_fill(0.5::real, ARRAY[10]), 1, 1, '{1,0}', '00000000-0000-7000-8000-000000000016',
+        'auto');
+INSERT INTO ml_face_rejections (household_id, face_id, person_id)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000017',
+        '00000000-0000-7000-8000-000000000016');
+INSERT INTO ml_face_suppressions (household_id, asset_id, id, box)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000011',
+        '00000000-0000-7000-8000-000000000018', '{0,0,1,1}');
 ";
 
 /// One row in every table of Music.

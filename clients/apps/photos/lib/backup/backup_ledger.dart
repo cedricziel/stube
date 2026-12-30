@@ -661,9 +661,10 @@ final class BackupLedger {
     }
   });
 
-  /// Forgets the resources of [deviceId] that were never sent and are [gone] from the phone:
-  /// they would wait forever. Nothing is lost, because a scan that finds one again adds it
-  /// again. One with a Files link, an upload or a [holdShared] wait stays.
+  /// Settles the resources of [deviceId] that wait or failed and are [gone] from the phone:
+  /// they would wait forever. One that was never sent is forgotten. One changed after it was
+  /// sent is `done` again with what Files holds of it. Either is new or changed to a scan that
+  /// finds it again. One with an upload or a [holdShared] wait stays.
   Future<void> dropUnlisted(
     String deviceId, {
     required bool Function(AssetRow row) gone,
@@ -672,13 +673,34 @@ final class BackupLedger {
         await (_db.select(_db.assets)..where(
               (a) =>
                   a.deviceId.equals(deviceId) &
-                  a.status.isIn(const ['pending', 'hashing']) &
-                  a.fileId.isNull() &
+                  a.status.isIn(const ['pending', 'hashing', 'failed']) &
                   a.uploadUrl.isNull(),
             ))
             .get();
     for (final row in waiting) {
       if (row.lastProblem == sharedUnreadable || !gone(row)) continue;
+      if (row.fileId != null) {
+        if (row.fileBlake3 == null || row.fileSize == null) continue;
+        await _update(
+          AssetKey(
+            deviceId: deviceId,
+            localId: row.localId,
+            resource: row.resource,
+          ),
+          AssetsCompanion(
+            status: const Value('done'),
+            // No item has this date (an unknown one is 0), so one that comes back counts as
+            // changed.
+            modifiedAt: const Value(-1),
+            blake3: Value(row.fileBlake3),
+            size: Value(row.fileSize),
+            attempts: const Value(0),
+            lastProblem: const Value(null),
+            retryNotBefore: const Value(null),
+          ),
+        );
+        continue;
+      }
       await (_db.delete(_db.assets)..where(
             (a) =>
                 a.deviceId.equals(deviceId) &

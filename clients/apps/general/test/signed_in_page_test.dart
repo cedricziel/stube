@@ -92,7 +92,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text("Couldn't copy the server address."), findsOneWidget);
     expect(find.textContaining('private detail'), findsNothing);
-    expect(find.text('https://home.example.org'), findsOneWidget);
+    expect(find.text('home.example.org'), findsOneWidget);
     await tester.tap(find.byTooltip('Copy server address'));
     await tester.pumpAndSettle();
     expect(calls, hasLength(2));
@@ -171,7 +171,7 @@ void main() {
 
     expect(find.text('Signed in as Alex'), findsOneWidget);
     expect(find.text('Home'), findsOneWidget);
-    expect(find.text('https://home.example.org'), findsOneWidget);
+    expect(find.text('home.example.org'), findsOneWidget);
     expect(find.textContaining(subject), findsNothing);
     expect(find.textContaining('household'), findsNothing);
   });
@@ -186,7 +186,7 @@ void main() {
 
     await tester.tap(find.text('Sign out'));
     await tester.pumpAndSettle();
-    expect(find.text('Sign out of https://home.example.org?'), findsOneWidget);
+    expect(find.text('Sign out of home.example.org?'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
 

@@ -18,6 +18,10 @@ import 'support/consent_fixture.dart';
 const _second = 'https://second.example.org';
 const _notSaved = "Couldn't save your choice on this phone. Try again.";
 
+final _shownSecond = _second.replaceFirst('https://', '');
+
+final shownHome = home.replaceFirst('https://', '');
+
 void main() {
   late JsonWebKey key;
   late Consent c;
@@ -494,7 +498,7 @@ void main() {
         findsNothing,
       );
 
-      final notice = "Couldn't save $_second on this phone. Try again.";
+      final notice = "Couldn't save $_shownSecond on this phone. Try again.";
       await settle(tester, done: () => c.text(notice).evaluate().isNotEmpty);
       await elapse(tester);
 
@@ -535,8 +539,8 @@ void main() {
 
       gate.complete();
       final notice =
-          "Added $_second. This phone couldn't forget that you were moving to "
-          '$home.';
+          "Added $_shownSecond. This phone couldn't forget that you were moving to "
+          '$shownHome.';
       await settle(tester, done: () => c.text(notice).evaluate().isNotEmpty);
       await elapse(tester);
 

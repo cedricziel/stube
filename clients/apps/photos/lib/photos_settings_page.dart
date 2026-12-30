@@ -18,11 +18,6 @@ typedef PhotosSettingsAccount = ({
   VoidCallback? onTap,
 });
 
-/// An address as a person types it: without `https://`, which is the rule.
-String _shortAddress(String origin) => origin.startsWith('https://')
-    ? origin.substring('https://'.length)
-    : origin;
-
 /// The page behind the avatar: who is signed in, Backup, Account, Language, About and
 /// Sign out.
 /// It only shows; what a row does is the caller's.
@@ -244,7 +239,7 @@ class _PhotosSettingsPageState extends State<PhotosSettingsPage> {
           onTap: widget.onRecover,
         ),
     ];
-    final address = _shortAddress(widget.serverAddress);
+    final address = shownAddress(Uri.parse(widget.serverAddress));
     final server = widget.serverName.trim();
     return <Widget>[
       if (backup.isNotEmpty)
@@ -268,6 +263,7 @@ class _PhotosSettingsPageState extends State<PhotosSettingsPage> {
           const StubeLicensesTile(appName: 'Stube Photos', icon: null),
           StubeValueTile(
             title: _says.server,
+            address: true,
             value: [if (server.isNotEmpty) server, address].join('\n'),
           ),
           if (app != null)
@@ -298,13 +294,14 @@ class _PhotosSettingsPageState extends State<PhotosSettingsPage> {
     final email = account.email;
     final who = email == null ? name : '$name ($email)';
     final value = [
-      _shortAddress(account.address),
+      shownAddress(Uri.parse(account.address)),
       ?account.explanation,
     ].join('\n');
     return StubeValueTile(
       key: ValueKey<String>('photos-account:${account.label}'),
       enabled: account.onTap != null,
       title: _says.switchTo(who),
+      address: true,
       value: value,
       onTap: account.onTap,
     );
