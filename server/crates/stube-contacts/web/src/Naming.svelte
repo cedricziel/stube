@@ -12,6 +12,7 @@
     type Outcome,
   } from "./api.ts";
   import Confirm from "./Confirm.svelte";
+  import { texts } from "./texts/index.ts";
 
   let {
     ctx,
@@ -23,6 +24,7 @@
     book: Book | undefined;
     done: (outcome: Outcome, saved?: Book) => void;
   } = $props();
+  const t = texts();
 
   let name = $state(untrack(() => book?.name ?? ""));
   let busy = $state(false);
@@ -36,8 +38,7 @@
     started ??= Date.now();
     if (tooOldToRepeat(started)) {
       started = undefined;
-      const detail =
-        "This save is too old to repeat, and may have worked. Look at your address books before you save again.";
+      const detail = t.naming.tooOld;
       throw new ProblemError(
         { title: detail, detail, status: 400 },
         new Response(null, { status: 400 }),
@@ -62,15 +63,10 @@
 <Confirm
   {ctx}
   request={save}
-  title={book ? `Rename “${book.name}”` : "New address book"}
-  description={book
-    ? `Its contacts stay as they are.${isMine(book) ? "" : " Everyone who sees it gets the new name."}`
-    : "Only you see this address book and the contacts in it, until you share it. It also appears on your connected phones."}
-  action={book ? "Save" : "Add address book"}
-  lost={{
-    out: "You are signed out, so nothing can be saved here. Reload the page and sign in again.",
-    unknown: `The server did not answer, so it is not known whether it was saved. Try again: it is ${book ? "changed" : "added"} only once.`,
-  }}
+  title={book ? t.naming.rename(book.name) : t.naming.new}
+  description={book ? t.naming.aboutRename(!isMine(book)) : t.naming.aboutNew}
+  action={book ? t.save : t.naming.add}
+  lost={book ? t.naming.lostRename : t.naming.lostNew}
   refused={(problem: ProblemError) => {
     started = undefined;
     refused = problem;
@@ -85,7 +81,7 @@
   }}
 >
   <TextField
-    label="Name"
+    label={t.naming.name}
     bind:value={name}
     maxlength={60}
     autocomplete="off"

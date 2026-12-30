@@ -14,6 +14,7 @@
     type Outcome,
   } from "./api.ts";
   import Confirm from "./Confirm.svelte";
+  import { texts } from "./texts/index.ts";
 
   let {
     ctx,
@@ -32,24 +33,15 @@
     busy: boolean;
     done: (outcome: Outcome) => void;
   } = $props();
+  const t = texts().move;
   const name = $derived(nameOf(to));
   /** What those lose who see it now. */
-  const loss = $derived(
-    from && isMine(from)
-      ? ""
-      : " Who sees only the old address book will no longer see this contact. Copies on their phones go away at the next refresh.",
-  );
+  const loss = $derived(from && isMine(from) ? "" : t.lose);
   const description = $derived.by(() => {
-    if (isMine(to))
-      return from && isMine(from)
-        ? "Only you see it there, as now."
-        : "The others will no longer see this contact. Copies on their phones go away at the next refresh.";
+    if (isMine(to)) return from && isMine(from) ? t.stillYou : t.onlyYou;
     // Everyone who could see it before sees the household's too.
-    if (to.kind === "shared")
-      return "Everyone in your household except guests will see and can change this contact.";
-    return to.seen_by === "people"
-      ? `${people(to)} will see this contact.${loss}`
-      : `Everyone in your household except guests will see this contact.`;
+    if (to.kind === "shared") return t.shared;
+    return to.seen_by === "people" ? t.people(people(to)) + loss : t.household;
   });
 </script>
 
@@ -66,17 +58,13 @@
     );
     return data;
   }}
-  title={`Move “${card.contact.name}” to ${name}?`}
+  title={t.title(card.contact.name, name)}
   {description}
-  action={`Move to ${name}`}
-  lost={{
-    out: "You are signed out, so nothing can be moved here. Reload the page and sign in again.",
-    unknown:
-      "The server did not answer, so it is not known whether it was moved. Try again: it is moved only once.",
-  }}
+  action={t.action(name)}
+  lost={t.lost}
   told={{
-    409: `${name} already has this contact, or an earlier try still runs. Look there before you try again.`,
-    507: `${name} is full. Delete a contact there before you move this one.`,
+    409: t.conflict(name),
+    507: t.full(name),
   }}
   bind:busy
   {done}

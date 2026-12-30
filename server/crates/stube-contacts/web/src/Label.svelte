@@ -1,7 +1,8 @@
 <script lang="ts">
   import { Select, TextField } from "@stube/ui";
   import { OWN } from "./form.ts";
-  import { capital } from "./words.ts";
+  import { texts } from "./texts/index.ts";
+  import { labelWord } from "./words.ts";
 
   let {
     row = $bindable(),
@@ -15,15 +16,16 @@
     disabled: boolean;
     error: string | undefined;
   } = $props();
+  const t = texts().label;
   const options = $derived([
-    ...known.map((value) => ({ value, label: capital(value) })),
-    { value: OWN, label: "Own words" },
-    { value: "", label: "No label" },
+    ...known.map((value) => ({ value, label: labelWord(value, "") })),
+    { value: OWN, label: t.ownWords },
+    { value: "", label: t.none },
   ]);
 </script>
 
 <Select
-  label="Label"
+  label={t.label}
   {options}
   {disabled}
   error={row.label === OWN ? undefined : error}
@@ -31,7 +33,7 @@
 />
 {#if row.label === OWN}
   <TextField
-    label="Own label"
+    label={t.own}
     bind:value={row.words}
     maxlength={64}
     autocomplete="off"

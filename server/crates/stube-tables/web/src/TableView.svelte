@@ -536,7 +536,7 @@
   {/if}
 
   {#if table.fields.length > 0}
-    <section class="controls" aria-label={t.filter.label}>
+    <search class="controls" aria-label={t.filter.label} role="search">
       <div class="filter">
         <Select
           label={t.filter.column}
@@ -584,7 +584,7 @@
           onchange={chooseSortDirection}
         />
       </div>
-    </section>
+    </search>
   {/if}
 
   {#if readProblem}<p role="alert" class="alert">{readProblem}</p>{/if}

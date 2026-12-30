@@ -3,15 +3,15 @@ import { describe, expect, it, vi } from "vitest";
 import {
   type AlbumDraft,
   canUseAlbums,
-  countLabel,
   coverUrl,
   createAlbum,
   createKeyHolder,
   listAlbums,
   retriesWithSameKey,
   serverFieldErrors,
-  validateDraft,
 } from "../src/albums.ts";
+import { validateDraft } from "../src/album-text.ts";
+import { albumsEn } from "../src/texts/albums-en.ts";
 
 const ALBUM = "stube:photos:album:00000000-0000-7000-8000-000000000001";
 const ASSET = "stube:photos:asset:00000000-0000-7000-8000-000000000002";
@@ -204,9 +204,9 @@ describe("serverFieldErrors", () => {
   });
 });
 
-describe("countLabel", () => {
+describe("the count of an album", () => {
   it("count_label_singular_plural", () => {
-    expect([0, 1, 2, 1234].map(countLabel)).toEqual(["0 items", "1 item", "2 items", "1,234 items"]);
+    expect([0, 1, 2, 1234].map(albumsEn.items)).toEqual(["0 items", "1 item", "2 items", "1,234 items"]);
   });
 });
 

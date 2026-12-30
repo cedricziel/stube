@@ -9,6 +9,8 @@ COMMAND reads the address, tokens and cookies from the JSON file named by
 STUBE_LIVE. Everything is removed afterwards. The exit status is COMMAND's.
 Set STUBE_LIVE_HOST=localhost for a server that offers passkeys: an address has none.
 Set STUBE_LIVE_MEMBERS=2 for a second member, whose tokens and cookies are in "other".
+Set STUBE_LIVE_TABLES=1 to enable Tables for the household and give both members'
+web sessions, Hub tokens and MCP tokens tables:read and tables:write.
 """
 import base64
 import contextlib
@@ -34,6 +36,30 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 HUB = "dev.stube.general.auth:/oauth/callback"
 AGENT = "http://127.0.0.1:33418/callback"
 SCOPES = "openid offline_access core:read core:write files:read files:write"
+AGENT_SCOPES = "core:read core:write files:read files:write"
+TABLES_SCOPES = "tables:read tables:write"
+# PUT /api/v1/household/modules/{id} is RouteMeta::rest(PUT): core:write only.
+TOGGLE_SCOPES = "core:write"
+
+
+def live_scopes(base):
+    return f"{base} {TABLES_SCOPES}" if os.environ.get("STUBE_LIVE_TABLES") == "1" else base
+
+
+def enable_tables(browser):
+    """Turn on the optional Tables module through the household admin route."""
+    token = browser.tokens("stube-app", HUB, TOGGLE_SCOPES, "/api")["access_token"]
+    body = browser.request(
+        "/api/v1/household/modules/tables",
+        json.dumps({"enabled": True}).encode(),
+        {
+            "Authorization": "Bearer " + token,
+            "Content-Type": "application/json",
+            "Idempotency-Key": '"live-tables"',
+        },
+        method="PUT",
+    )
+    assert json.loads(body)["enabled"] is True
 
 
 def free_port():
@@ -73,12 +99,12 @@ class Browser:
         self.origin, self.cookies = origin, {}
         self.opener = build_opener(NoRedirect)
 
-    def request(self, path, body=None, headers=None):
+    def request(self, path, body=None, headers=None, method=None):
         path = path[len(self.origin):] if path.startswith(self.origin + "/") else path
         sent = {"Origin": self.origin, "Sec-Fetch-Site": "same-origin", **(headers or {})}
         if self.cookies:
             sent["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
-        request = Request(self.origin + path, body, sent)
+        request = Request(self.origin + path, body, sent, method=method)
         try:
             response = self.opener.open(request, timeout=30)
         except HTTPError as error:
@@ -141,14 +167,14 @@ class Browser:
                                     redirect_uri=callback, code_verifier=verifier))
 
     def hub_tokens(self):
-        return self.tokens("stube-app", HUB, SCOPES, "/api")
+        return self.tokens("stube-app", HUB, live_scopes(SCOPES), "/api")
 
     def agent_tokens(self):
         """An assistant that may not change or delete anything without a question."""
         client = json.loads(self.request("/oauth/register", json.dumps({
             "client_name": "Example assistant", "redirect_uris": [AGENT], "token_endpoint_auth_method": "none",
         }).encode(), {"Content-Type": "application/json"}))
-        return self.tokens(client["client_id"], AGENT, "core:read core:write files:read files:write", "/mcp")
+        return self.tokens(client["client_id"], AGENT, live_scopes(AGENT_SCOPES), "/mcp")
 
 
 @contextlib.contextmanager
@@ -206,6 +232,10 @@ def main():
     with server(os.path.abspath(sys.argv[1])) as (origin, work):
         alex = Browser(origin)
         alex.enrol("alex", (work / "data/setup-token").read_text().strip())
+        if os.environ.get("STUBE_LIVE_TABLES") == "1":
+            enable_tables(alex)
+            # Sign in after enabling so the web session's grant includes the Tables scopes.
+            alex.sign_in()
         live = {"origin": origin, **alex.live()}
         if os.environ.get("STUBE_LIVE_MEMBERS") == "2":
             invitation = json.loads(Browser(origin).request("/api/v1/household/invitations", b'{"role": "member"}', {

@@ -98,7 +98,9 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 7.1a Start with `names_the_places_in_the_sidebar_as_the_phone_does`. The catalogue of Photos, its sidebar, tabs and empty views.
 - [x] 7.1b Start with `opens_the_timeline_in_german`. The timeline, selection and downloads.
 - [x] 7.1c Start with `opens_a_photo_in_german`. The viewer and the details of a photo.
-- [ ] 7.1d The list of albums and one album.
+- [x] 7.1d Start with `names_the_lists_and_what_each_album_holds`. The list of albums, its new album dialog and albums left behind.
+- [x] 7.1d2 Start with `says_what_the_album_holds`. The page of one album and its edit, share and leave dialogs.
+- [x] 7.1d3 Start with `names_the_grid_and_how_to_select`. The photos of an album: selecting, menus, removing and the cover. Adding to an album is part of 7.1f.
 - [ ] 7.1e The link window and Shared links.
 - [ ] 7.1f Adding photos, import and export, phone backups and mounted folders.
 - [ ] 7.1g Start with "opens the timeline in German". Switch German on in Photos.
@@ -112,7 +114,10 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 8.1e The same for the event form, the details of an event and importing a file, with `no-literal-text` turned on for Calendar. It comes before 8.1c.
 - [x] 8.1f Start with `share-panel-german.test.ts`. Show the sharing panel in German in a window that provides German, with view links, albums, lists and files. It comes before Calendar, which opens it. An app whose window is English keeps it in English.
 - [x] 8.1c Start with "opens the month in German". Show Calendar in German, on the web and in Hub, with the names of the household's and the own calendar. The helpers of a German window move from Settings to `@stube/ui`. A refusal that only Calendar gives is quoted in the server's English.
-- [ ] 8.1d Start with "opens a person in German". Translate Contacts after the open changes there have merged.
+
+- [x] 8.1g Keep every text of Contacts in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 8.1d, because a window never mixes two languages.
+- [ ] 8.1d Start with "opens a person in German". Show Contacts in German, on the web and in Hub.
+
 - [x] 8.2 Start with "names birthdays in German": the entry is called "Geburtstage", and a birthday says "Geburtstag" and the age in German, on web and in Hub. The calendar page keeps these phrases in one file and chooses them by the field `birthdays` (`calendar-birthdays`, design decision 8).
 
 ## 9. Guides in German

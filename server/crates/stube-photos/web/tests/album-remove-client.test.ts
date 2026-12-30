@@ -1,15 +1,8 @@
 import { ProblemError, type ApiAccess } from "@stube/sdk";
 import { describe, expect, it, vi } from "vitest";
-import {
-  NOT_IN_ALBUM_MESSAGE,
-  REMOVED_MESSAGE,
-  createRemoveKeyHolder,
-  removeAnswer,
-  removeFailure,
-  bulkRemoveFailure,
-  removeFromAlbum,
-  removeSummary,
-} from "../src/albums.ts";
+import { createRemoveKeyHolder, removeFromAlbum } from "../src/albums.ts";
+import { removeAnswer, removeFailure, bulkRemoveFailure, removeSummary } from "../src/album-photo-text.ts";
+import { albumPhotosEn } from "../src/texts/album-photos-en.ts";
 
 const ID = "stube:photos:album:00000000-0000-7000-8000-000000000001";
 const P = (n: number) =>
@@ -58,13 +51,13 @@ describe("removeAnswer and removeFailure", () => {
   it("a_removed_photo_is_removed_and_a_skipped_one_is_gone", () => {
     expect(removeAnswer({ removed: [P(1)], skipped: [] }, P(1))).toEqual({
       kind: "removed",
-      message: REMOVED_MESSAGE,
+      message: albumPhotosEn.removed,
     });
     expect(
       removeAnswer({ removed: [], skipped: [{ id: P(1), reason: "not-found" }] }, P(1)),
     ).toEqual({
       kind: "gone",
-      message: NOT_IN_ALBUM_MESSAGE,
+      message: albumPhotosEn.notInAlbum,
     });
   });
 
