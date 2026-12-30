@@ -8,12 +8,17 @@ Shows existing directories on the server's disks (a media library, a scanned arc
 
 ### Requirement: Mount configuration
 
-The instance admin SHALL configure mounts as `[modules.files.external_mounts.<id>]` with an id matching `^[a-z0-9][a-z0-9-]{0,23}$`, `path`, `read_only`, an optional `households` list (household UUIDs or `"*"`, default none), `scan_interval`, `watch` and `one_filesystem`. A configured path that does not exist at startup SHALL only log a warning and make its attachments `unavailable`.
+The instance admin SHALL configure mounts as `[modules.files.external_mounts.<id>]` with an id matching `^[a-z0-9][a-z0-9-]{0,23}$`, `path`, `read_only`, an optional `households` list (household UUIDs or `"*"`, default none), `scan_interval`, `watch` and `one_filesystem`. A configured path that does not exist at startup, or whose disk gives no answer within a bounded time, SHALL only log a warning and make its attachments `unavailable`.
 
 #### Scenario: Missing disk at startup
 
 - **WHEN** the configured path does not exist when the server starts
 - **THEN** the server starts, logs a warning and the mount's attachments report `state: "unavailable"`
+
+#### Scenario: Disk without an answer at startup
+
+- **WHEN** the disks of several configured paths do not answer when the server starts
+- **THEN** the server starts after one bounded wait for all of them, logs a warning for each, and the admin listing shows them as `unreadable`
 
 ### Requirement: Unsafe mount configurations fail startup
 

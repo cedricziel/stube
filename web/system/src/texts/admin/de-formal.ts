@@ -66,6 +66,8 @@ export const deFormal: AdminTexts = {
       "Wählen Sie, welche Haushalte einen Ordner in Dateien zeigen dürfen. Haushaltsleitung und Admins binden ihn dann dort unter „Mounts“ ein. Stube ändert die Dateien darin nie.",
     missing:
       "Dieser Ordner war beim Start von Stube nicht da. Prüfen Sie die Festplatte.",
+    unreadable:
+      "Stube konnte diesen Ordner beim Start nicht lesen. Prüfen Sie die Festplatte.",
     overlaps:
       "Stube öffnet diesen Ordner nicht, weil er sich mit dem Ordner überschneidet, in dem Stube seine eigenen Daten speichert. Tragen Sie in der Einstellungsdatei einen anderen Ordner ein und starten Sie Stube dann neu.",
     effect:
@@ -76,6 +78,8 @@ export const deFormal: AdminTexts = {
     restored:
       "Der Server wurde aus einem Backup wiederhergestellt. Prüfen Sie, ob das noch der richtige Ordner ist. Bis dahin kann ihn niemand verwenden.",
     missingNow: "Dieser Ordner ist gerade nicht da. Prüfen Sie die Festplatte.",
+    unreadableNow:
+      "Stube kann diesen Ordner gerade nicht lesen. Prüfen Sie die Festplatte.",
     changedMeanwhile:
       "Jemand hat inzwischen etwas geändert. Sie sehen jetzt den aktuellen Stand. Prüfen Sie ihn und versuchen Sie es noch einmal.",
     addedAgain:

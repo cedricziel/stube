@@ -308,8 +308,9 @@ fn build_context(
     let events = Arc::new(RecordedEvents::default());
     let manifest: Manifest = stube_files::Files::default().manifest();
     // The admin listing reports each mount path's presence as startup found it.
-    if let Ok(config) = stube_files::FilesConfig::parse(&section) {
-        stube_files::mounts::record_presence(&config);
+    let config = stube_files::FilesConfig::parse(&section);
+    if let Ok(checked) = config.and_then(|config| config.check(&[])) {
+        stube_files::mounts::record_presence(checked.paths);
     }
     // Bound as the host binds it, so a job scope may remove the module's own objects.
     let authz: Arc<dyn Authz> = Arc::new(stube_authz::ModuleAuthz::new(
@@ -364,8 +365,9 @@ pub fn context_with_recorders(
     let jobs = Arc::new(RecordedJobs::default());
     let manifest: Manifest = stube_files::Files::default().manifest();
     // The admin listing reports each mount path's presence as startup found it.
-    if let Ok(config) = stube_files::FilesConfig::parse(&section) {
-        stube_files::mounts::record_presence(&config);
+    let config = stube_files::FilesConfig::parse(&section);
+    if let Ok(checked) = config.and_then(|config| config.check(&[])) {
+        stube_files::mounts::record_presence(checked.paths);
     }
     let authz: Arc<dyn Authz> = Arc::new(stube_authz::ModuleAuthz::new(
         Arc::new(engine()),
