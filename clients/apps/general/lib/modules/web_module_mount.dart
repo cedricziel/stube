@@ -109,6 +109,7 @@ final class WebModuleMount extends ChangeNotifier {
   ModuleWebViewHost? _host;
   ModuleWebViewHandoff? _handoff;
   WebViewController? _controller;
+  void Function()? _endFileSelection;
   HostTheme _theme = const HostTheme();
   String? _locale;
   final _routes = <String>['/'];
@@ -434,7 +435,7 @@ final class WebModuleMount extends ChangeNotifier {
       uploads: _pendingUploads,
     );
     _pendingUploads = null;
-    attachFileSelection(
+    _endFileSelection = attachFileSelection(
       controller,
       FileSelection(
         isCurrent: () =>
@@ -485,6 +486,8 @@ final class WebModuleMount extends ChangeNotifier {
     _host = null;
     _handoff = null;
     _controller = null;
+    _endFileSelection?.call();
+    _endFileSelection = null;
     host
       ?..removeListener(_hostChanged)
       ..dispose();
