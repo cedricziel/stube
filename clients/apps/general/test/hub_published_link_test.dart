@@ -7,8 +7,8 @@ import 'package:general/modules/native_module_page.dart';
 import 'package:general/modules/native_modules.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
-import 'package:stube_api/stube_api.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_core/tables.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/fixture.dart';

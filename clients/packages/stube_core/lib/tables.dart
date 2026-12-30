@@ -5,8 +5,12 @@ export 'package:stube_api/stube_api.dart'
     show
         CoreApi,
         DeletedTableRow,
+        HouseholdApp,
+        HouseholdAppEntry,
+        HouseholdAppListing,
         HouseholdTable,
         HouseholdTablePage,
+        NewHouseholdApp,
         NewTableField,
         NewTableRow,
         TableCell,
@@ -27,4 +31,5 @@ export 'package:stube_api/stube_api.dart'
         TableRow,
         TableRowPage,
         TableTitle,
-        TablesApi;
+        TablesApi,
+        StubeClient;

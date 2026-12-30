@@ -100,6 +100,31 @@ String? _tableIdFromPath(String path) {
   return match?.group(1)?.toLowerCase();
 }
 
+final _appIdPattern = RegExp(
+  r'^stube:tables:app:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-'
+  r'[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+);
+final _appPathPattern = RegExp(
+  r'^/app/(stube:tables:app:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-'
+  r'[89ab][0-9a-f]{3}-[0-9a-f]{12})$',
+);
+final _uuidPattern = RegExp(
+  r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
+  r'[0-9a-fA-F]{12}$',
+);
+const _notFoundProblem = StubeProblem(
+  type: 'urn:stube:problem:not-found',
+  title: 'Not found',
+  status: 404,
+);
+
+bool _isAppId(String id) => _appIdPattern.hasMatch(id);
+bool _isTableUuid(String id) => _uuidPattern.hasMatch(id);
+bool _isAppPath(String path) => path.startsWith('/app/');
+String? _appIdFromPath(String path) =>
+    _appPathPattern.firstMatch(path)?.group(1);
+String _localAppId(String id) => id.substring(id.length - 36);
+
 String _cellText(TableCell? cell) => switch (cell) {
   null => '',
   TableCellText(:final value) => value,
@@ -167,6 +192,7 @@ class _TablesState extends State<_Tables> {
 
   List<HouseholdTable>? _tables;
   String? _routeTableId;
+  String? _routeAppId;
   HouseholdTable? _table;
   bool _loadingDetail = false;
   StubeProblem? _problem;
@@ -207,7 +233,9 @@ class _TablesState extends State<_Tables> {
   @override
   void initState() {
     super.initState();
-    _routeTableId = _tableIdFromPath(widget.ctx.route.path);
+    final path = widget.ctx.route.path;
+    _routeAppId = _appIdFromPath(path);
+    _routeTableId = _routeAppId == null ? _tableIdFromPath(path) : null;
     _routes = widget.ctx.routeChanges.listen(_routeChanged);
     _lifecycle = AppLifecycleListener(
       onResume: () {
@@ -256,6 +284,16 @@ class _TablesState extends State<_Tables> {
   }
 
   void _start() {
+    final appId = _routeAppId;
+    if (appId != null) {
+      unawaited(_openTable(null, appId: appId));
+      unawaited(_loadList(quiet: true));
+      return;
+    }
+    if (_isAppPath(widget.ctx.route.path)) {
+      _lose(_notFoundProblem);
+      return;
+    }
     final id = _routeTableId;
     if (id != null) {
       unawaited(_openTable(id));
@@ -267,6 +305,11 @@ class _TablesState extends State<_Tables> {
 
   Future<void> _resync() async {
     if (!_alive()) return;
+    final appId = _routeAppId;
+    if (appId != null) {
+      await _openTable(null, appId: appId, refresh: true);
+      return;
+    }
     final id = _routeTableId;
     if (id != null) {
       await _openTable(id, refresh: true);
@@ -277,14 +320,32 @@ class _TablesState extends State<_Tables> {
 
   void _routeChanged(host.ModuleRoute route) {
     if (!_alive()) return;
-    final id = _tableIdFromPath(route.path);
+    final path = route.path;
+    final appId = _appIdFromPath(path);
+    if (appId != null) {
+      if (appId == _routeAppId && (_table != null || _loadingDetail)) return;
+      unawaited(_openTable(null, appId: appId));
+      return;
+    }
+    if (_isAppPath(path)) {
+      if (_routeAppId == null && _table == null && _problem != null) return;
+      _lose(_notFoundProblem);
+      return;
+    }
+    final id = _tableIdFromPath(path);
     if (id == null) {
-      if (_routeTableId == null && _table == null) return;
+      if (_routeTableId == null && _routeAppId == null && _table == null) {
+        return;
+      }
       _closeTable();
       unawaited(_loadList(quiet: _tables != null));
       return;
     }
-    if (id == _routeTableId && (_table != null || _loadingDetail)) return;
+    if (_routeAppId == null &&
+        id == _routeTableId &&
+        (_table != null || _loadingDetail)) {
+      return;
+    }
     unawaited(_openTable(id));
   }
 
@@ -295,6 +356,7 @@ class _TablesState extends State<_Tables> {
     _closeDialogs();
     setState(() {
       _routeTableId = null;
+      _routeAppId = null;
       _table = null;
       _loadingDetail = false;
       _problem = null;
@@ -336,6 +398,7 @@ class _TablesState extends State<_Tables> {
       _problem = problem;
       _tables = <HouseholdTable>[];
       _routeTableId = null;
+      _routeAppId = null;
       _table = null;
       _loadingDetail = false;
       _notice = null;
@@ -407,9 +470,13 @@ class _TablesState extends State<_Tables> {
     }
   }
 
-  Future<void> _openTable(String id, {bool refresh = false}) async {
+  Future<void> _openTable(
+    String? id, {
+    bool refresh = false,
+    String? appId,
+  }) async {
     if (!_alive()) return;
-    final localId = _localId(id);
+    final localId = id == null ? null : _localId(id);
     final run = ++_tableRun;
     if (!refresh) {
       _rowsRun++;
@@ -417,6 +484,7 @@ class _TablesState extends State<_Tables> {
       _closeDialogs();
       setState(() {
         _routeTableId = localId;
+        _routeAppId = appId;
         _problem = null;
         _loadingDetail = true;
         _notice = null;
@@ -447,20 +515,41 @@ class _TablesState extends State<_Tables> {
       });
     } else {
       setState(() {
+        _routeAppId = appId;
         _notice = null;
         _problem = null;
         _loadingDetail = _table == null;
       });
     }
     try {
-      final table = await _api.getTable(id: localId);
+      var tableId = id;
+      if (appId != null) {
+        if (!_isAppId(appId)) {
+          _lose(_notFoundProblem);
+          return;
+        }
+        final app = await _api.getTableApp(id: _localAppId(appId));
+        if (!_alive() || run != _tableRun) return;
+        if (app.id != appId || !_isTableUuid(app.tableId)) {
+          _lose(_notFoundProblem);
+          return;
+        }
+        tableId = app.tableId;
+      }
+      if (tableId == null) {
+        _lose(_notFoundProblem);
+        return;
+      }
+      final table = await _api.getTable(id: _localId(tableId));
       if (!_alive() || run != _tableRun) return;
+      final local = _localId(table.id);
       final previous = _table;
       final owner = table.role == TableRole.owner;
       final writer = table.role != TableRole.reader;
       if (!owner) _closeShare();
       setState(() {
-        _routeTableId = localId;
+        _routeTableId = local;
+        _routeAppId = appId;
         _table = table;
         _problem = null;
         _loadingDetail = false;
@@ -479,7 +568,7 @@ class _TablesState extends State<_Tables> {
         final list = _tables;
         if (list != null) {
           final next = [...list];
-          final index = next.indexWhere((t) => _localId(t.id) == localId);
+          final index = next.indexWhere((t) => _localId(t.id) == local);
           if (index >= 0) {
             next[index] = table;
           } else {
@@ -978,8 +1067,11 @@ class _TablesState extends State<_Tables> {
           problem: problem,
           onRetry: () {
             setState(() => _problem = null);
+            final appId = _routeAppId;
             final id = _routeTableId;
-            if (id != null) {
+            if (appId != null) {
+              unawaited(_openTable(null, appId: appId));
+            } else if (id != null) {
               unawaited(_openTable(id));
             } else {
               unawaited(_loadList());
@@ -988,7 +1080,7 @@ class _TablesState extends State<_Tables> {
         ),
       );
     }
-    if (_routeTableId != null) {
+    if (_routeAppId != null || _routeTableId != null) {
       final table = _table;
       if (table == null) {
         return Center(child: StubeLoading(label: copy.loadingTable));
@@ -1117,8 +1209,12 @@ class _TablesState extends State<_Tables> {
         Text(table.title, style: Theme.of(context).textTheme.titleLarge),
         OutlinedButton(
           onPressed: () {
-            if (_routeTableId != null) {
-              unawaited(_openTable(_routeTableId!, refresh: true));
+            final appId = _routeAppId;
+            final id = _routeTableId;
+            if (appId != null) {
+              unawaited(_openTable(null, appId: appId, refresh: true));
+            } else if (id != null) {
+              unawaited(_openTable(id, refresh: true));
             }
           },
           child: Text(copy.refresh),

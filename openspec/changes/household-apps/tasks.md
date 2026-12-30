@@ -42,7 +42,7 @@ Requires: household-apps group 4; household-apps group 7
 
 Requires: household-tables group 6; household-apps group 3
 
-- [ ] 5.1 Fail `hub_published_link_rechecks_grants_and_refresh` and `hub_published_link_rejects_malformed_target` before resolving `/app/<global app ID>` through Tables into the original native grid, validating the global app and local table IDs, rechecking on visibility and resume, and clearing rows, drafts and dialogs on denial or removal. Check owner, editor and reader grants, revoked links, direct table links and retry. Update Hub instructions and stube-module and stube-ui guidance.
+- [x] 5.1 Fail `hub_published_link_rechecks_grants_and_refresh` and `hub_published_link_rejects_malformed_target` before resolving `/app/<global app ID>` through Tables into the original native grid, validating the global app and local table IDs, rechecking on visibility and resume, and clearing rows, drafts and dialogs on denial or removal. Check owner, editor and reader grants, revoked links, direct table links and retry. Update Hub instructions and stube-module and stube-ui guidance.
 
 ## 9. Discover household apps in Hub launchers
 
