@@ -117,6 +117,17 @@ async fn delete_list(
     api::write(ctx, p, completion, saved, input).await
 }
 
+async fn restore_list(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Id,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+) -> Result<Response, Problem> {
+    let input = Write::RestoreList(id(path)?);
+    api::write(ctx, p, completion, saved, input).await
+}
+
 async fn clear_completed(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
@@ -348,7 +359,7 @@ fn deletion_routes(out: &mut Contributions) -> Result<(), ModuleError> {
             operation_id: "deleteTaskList",
             action: "delete_list",
             title: "Delete a task list",
-            description: "Delete a named list that holds no open or completed tasks, using its current revision. The original lists stay.",
+            description: "Delete a list using its current revision. An added one goes with its tasks, and tasks_restore_list brings both back within 30 days. One of the household has to be empty. The original lists and Private stay. The person is asked each time.",
             body: None,
             reply: (
                 "DeletedTaskList",
@@ -357,6 +368,23 @@ fn deletion_routes(out: &mut Contributions) -> Result<(), ModuleError> {
             ),
             revision_query: true,
             destructive: true,
+            always_confirm: true,
+        },
+    )?;
+    declare(
+        out,
+        post(restore_list),
+        Correction {
+            method: Method::POST,
+            path: "/lists/{id}/restore",
+            operation_id: "restoreTaskList",
+            action: "restore_list",
+            title: "Restore a deleted task list",
+            description: "Bring back a list that the person added and deleted in the last 30 days, with its tasks. tasks_list_lists shows them with deleted true.",
+            body: None,
+            reply: ("TaskList", api::list_schema()),
+            revision_query: false,
+            destructive: false,
             always_confirm: false,
         },
     )?;

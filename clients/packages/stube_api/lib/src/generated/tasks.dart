@@ -161,20 +161,34 @@ class TasksApi {
   );
 
   /// listTaskLists
-  Future<TaskListPage> listTaskLists({String? cursor, int? limit}) =>
-      _client.get<TaskListPage>(
-        '/api/tasks/v1/lists',
-        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
-        decode: (json) => TaskListPage.fromJson(json as Map<String, dynamic>),
-      );
+  Future<TaskListPage> listTaskLists({
+    String? cursor,
+    int? limit,
+    bool? deleted,
+  }) => _client.get<TaskListPage>(
+    '/api/tasks/v1/lists',
+    query: {
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+      'deleted': deleted?.toString(),
+    },
+    decode: (json) => TaskListPage.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listTaskLists, all pages.
-  Stream<TaskList> listTaskListsAll({String? cursor, int? limit}) =>
-      _client.pages(
-        '/api/tasks/v1/lists',
-        query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
-        item: (json) => TaskList.fromJson(json as Map<String, dynamic>),
-      );
+  Stream<TaskList> listTaskListsAll({
+    String? cursor,
+    int? limit,
+    bool? deleted,
+  }) => _client.pages(
+    '/api/tasks/v1/lists',
+    query: {
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+      'deleted': deleted?.toString(),
+    },
+    item: (json) => TaskList.fromJson(json as Map<String, dynamic>),
+  );
 
   /// moveChore
   Future<WeeklyChore> moveChore({required String id, required MoveTask body}) =>
@@ -213,6 +227,13 @@ class TasksApi {
     body: body.toJson(),
     decode: (json) => TaskList.fromJson(json as Map<String, dynamic>),
   );
+
+  /// restoreTaskList
+  Future<TaskList> restoreTaskList({required String id}) =>
+      _client.post<TaskList>(
+        '/api/tasks/v1/lists/${id}/restore',
+        decode: (json) => TaskList.fromJson(json as Map<String, dynamic>),
+      );
 
   /// setShoppingChecked
   Future<ShoppingItem> setShoppingChecked({

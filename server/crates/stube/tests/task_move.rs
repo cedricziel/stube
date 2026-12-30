@@ -8,124 +8,17 @@ mod inprocess;
 mod net;
 #[path = "parity/mod.rs"]
 mod parity;
+#[path = "common/task_people.rs"]
+mod people;
 
-use parity::{Fixture, Reply};
+use parity::Fixture;
+use people::{API, Person, setup, text};
 use serde_json::{Value, json};
-use stube_sdk::{AccountId, db::sqlx};
+use stube_sdk::db::sqlx;
 use uuid::Uuid;
 
-const SCOPES: &str = "core:read core:write tasks:read tasks:write";
-const API: &str = "/api/tasks/v1";
 const NOT_FOUND: &str = "urn:stube:problem:not-found";
 const CONFLICT: &str = "urn:stube:problem:conflict";
-
-async fn setup() -> Fixture {
-    Fixture::with_modules(vec![Box::new(stube_tasks::Tasks::default())]).await
-}
-
-struct Person {
-    account: AccountId,
-    user: String,
-    agent: String,
-    /// Shopping, Chores and Private.
-    lists: [Value; 3],
-}
-
-impl Person {
-    async fn new(f: &Fixture, account: AccountId) -> Self {
-        if account != f.account {
-            f.approve_account(account).await;
-        }
-        let token = |kind, path| f.token_for(account, kind, SCOPES, path);
-        let (user, agent) = (token("user", "/api"), token("agent", "/mcp"));
-        let found = f.rest(&user, "GET", &format!("{API}/lists"), None);
-        let lists = ["Shopping", "Chores", "Private"].map(|name| {
-            let mut lists = found.body["items"].as_array().unwrap().iter();
-            lists.find(|list| list["name"] == name).unwrap()["id"].clone()
-        });
-        Self {
-            account,
-            user,
-            agent,
-            lists,
-        }
-    }
-
-    fn rest(&self, f: &Fixture, method: &str, path: &str, body: Value) -> Reply {
-        let body = (method != "GET" && method != "DELETE").then_some(body);
-        f.rest(&self.user, method, &format!("{API}{path}"), body)
-    }
-
-    fn send(&self, f: &Fixture, method: &str, path: &str, body: Value) -> Value {
-        let reply = self.rest(f, method, path, body);
-        assert!(reply.status < 300, "{method} {path}: {}", reply.text);
-        reply.body
-    }
-
-    fn item(&self, f: &Fixture, label: &str, list: &Value) -> Value {
-        self.send(
-            f,
-            "POST",
-            "/shopping",
-            json!({"label": label, "list_id": list}),
-        )
-    }
-
-    fn chore(&self, f: &Fixture, title: &str, who: AccountId, list: &Value) -> Value {
-        let chore =
-            json!({"title": title, "due_on": "2027-01-05", "assignee": who, "list_id": list});
-        self.send(f, "POST", "/chores", chore)
-    }
-
-    /// What this person finds in a list, one-time tasks first.
-    fn found(&self, f: &Fixture, list: &Value) -> Vec<Value> {
-        ["shopping", "chores"]
-            .iter()
-            .flat_map(|kind| {
-                let path = format!("/{kind}?list_id={}", text(list));
-                let page = self.send(f, "GET", &path, Value::Null);
-                page["items"].as_array().unwrap().clone()
-            })
-            .collect()
-    }
-
-    fn asked(&self, f: &Fixture, name: &str, args: &Value) -> Reply {
-        let name = format!("tasks_{name}");
-        f.mcp_call_as(&self.agent, &name, args, &json!({"elicitation": {}}))
-    }
-
-    /// Calls a tool and answers its question.
-    fn answered(&self, f: &Fixture, name: &str, args: &Value, answer: &Value) -> Reply {
-        let asked = self.asked(f, name, args);
-        let state = &asked.body["result"]["requestState"];
-        if state.is_null() {
-            return asked;
-        }
-        let params = json!({"arguments": args, "requestState": state,
-                            "inputResponses": {"confirm": answer}});
-        let name = format!("tasks_{name}");
-        f.mcp_call_params(&self.agent, &name, params, &json!({"elicitation": {}}))
-    }
-
-    fn tool(&self, f: &Fixture, name: &str, args: &Value) -> Reply {
-        self.answered(f, name, args, &yes())
-    }
-
-    fn hits(&self, f: &Fixture, query: &str) -> Vec<Value> {
-        let path = format!("/api/v1/search?mode=lexical&query={query}");
-        let found = f.rest(&self.user, "GET", &path, None);
-        assert_eq!(found.status, 200, "{}", found.text);
-        found.body["items"].as_array().unwrap().clone()
-    }
-}
-
-fn yes() -> Value {
-    json!({"action": "accept", "content": {"confirm": true}})
-}
-
-fn text(value: &Value) -> &str {
-    value.as_str().unwrap()
-}
 
 /// The arguments of a move, with a key of its own.
 fn args(task: &Value, list: &Value) -> Value {

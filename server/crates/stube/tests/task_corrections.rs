@@ -522,7 +522,7 @@ async fn delete_empty_list_parity() {
         let missing = f.rest(&user, method, &target, body);
         assert_eq!(missing.status, 404, "{method} {target}: {}", missing.text);
     }
-    let deleted = f.mcp_call(
+    let deleted = f.mcp_agreed(
         &agent,
         "tasks_delete_list",
         &json!({"id": id(&party), "revision": 0, "idempotency_key": "party"}),
@@ -554,7 +554,7 @@ async fn delete_list_refusals() {
         Some(json!({"checked": true, "revision": 0})),
     );
     refused(NOT_EMPTY);
-    let tool = f.mcp_call(
+    let tool = f.mcp_agreed(
         &agent,
         "tasks_delete_list",
         &json!({"id": id(&trip), "revision": 0, "idempotency_key": "full"}),

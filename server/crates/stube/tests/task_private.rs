@@ -58,7 +58,7 @@ impl Person {
         if !name.starts_with("list") && args["idempotency_key"].is_null() {
             args["idempotency_key"] = json!(Uuid::now_v7());
         }
-        f.mcp_call(&self.agent, &format!("tasks_{name}"), &args)
+        f.mcp_agreed(&self.agent, &format!("tasks_{name}"), &args)
     }
 
     /// The lists, the same through REST and MCP.
@@ -367,7 +367,7 @@ async fn guest_keeps_their_private_list_only() {
     let anna = Person::new(&f, f.new_member().await).await;
     let (list, item, _) = anna.fill(&f);
     let milk = anna.send(&f, "POST", "/shopping", json!({"label": "Milk"}));
-    let shared = json!({"name": "Trip", "idempotency_key": "trip"});
+    let shared = json!({"name": "Trip", "kind": "shared", "idempotency_key": "trip"});
     let trip = anna.tool(&f, "create_list", &shared).structured().clone();
     let add = |body: Value, key: &str| {
         let path = format!("{API}/shopping");

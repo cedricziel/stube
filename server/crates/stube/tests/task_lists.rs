@@ -212,7 +212,7 @@ fn answers(f: &Fixture, user: &str, agent: &str, rows: &Rows) -> Vec<(&'static s
             if !tool.starts_with("list") {
                 args["idempotency_key"] = json!(Uuid::now_v7());
             }
-            let called = f.mcp_call(agent, &format!("tasks_{tool}"), &args);
+            let called = f.mcp_agreed(agent, &format!("tasks_{tool}"), &args);
             assert_eq!(rest.status, 404, "{method} {path}: {}", rest.text);
             assert_eq!(rest.problem(), "urn:stube:problem:not-found");
             let plain = |mut problem: Value| {

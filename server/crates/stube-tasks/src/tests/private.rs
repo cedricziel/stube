@@ -1,5 +1,5 @@
 use super::*;
-use crate::{PRIVATE, Store, deletions::Kind};
+use crate::{ADDED, PRIVATE, Store, deletions::Kind};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -167,4 +167,80 @@ async fn private_list_is_deleted_after_30_days() {
         .await
         .unwrap();
     assert_eq!(lists, 0);
+}
+
+/// A list that this person added, with an item and a weekly task of its name.
+async fn added(ctx: &ModuleCtx, who: &Principal, name: &str) -> Uuid {
+    let mut store = Store::open(ctx, who).await.unwrap();
+    let made = crate::lists::create(ctx, who, &mut store, name, Some("added")).await;
+    let id = made.unwrap().id;
+    store.into_transaction().commit().await.unwrap();
+    let mut store = Store::open(ctx, who).await.unwrap();
+    let me = who.account_id().unwrap().uuid();
+    store.add_item_to(name, Some(id)).await.unwrap();
+    let chore = store.add_chore_to(ctx, name, "2026-12-29", me, Some(id));
+    chore.await.unwrap();
+    store.into_transaction().commit().await.unwrap();
+    id
+}
+
+#[tokio::test]
+async fn exports_hold_added_lists_only_for_their_owner() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let anna = person(&db, &ctx, &a, "Present").await;
+    let bert = person(&db, &ctx, &a, "Practice").await;
+    let before = exported(&ctx, &a, ExportTarget::Household).await;
+    let garden = added(&ctx, &anna, "Garden").await;
+    let old = added(&ctx, &anna, "Old").await;
+    let mut store = Store::open(&ctx, &anna).await.unwrap();
+    crate::lists::delete(&ctx, &anna, &mut store, old, 0)
+        .await
+        .unwrap();
+    store.into_transaction().commit().await.unwrap();
+    // The same words and nothing more, whether or not anyone has a list of their own.
+    assert_eq!(exported(&ctx, &a, ExportTarget::Household).await, before);
+    let account = ExportTarget::Account(bert.account_id().unwrap());
+    let theirs = exported(&ctx, &a, account).await;
+    assert!(theirs.iter().all(|(_, text)| !text.contains("Garden")));
+    let account = ExportTarget::Account(anna.account_id().unwrap());
+    let files = exported(&ctx, &a, account).await;
+    assert_eq!(files.len(), 3);
+    for (_, text) in &files {
+        let rows: Vec<Value> = serde_json::from_str(text).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(text.contains(&garden.to_string()) && !text.contains("Old"));
+    }
+}
+
+#[tokio::test]
+async fn deleted_added_list_is_gone_after_30_days() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let anna = person(&db, &ctx, &a, "Present").await;
+    let garden = added(&ctx, &anna, "Garden").await;
+    let mut store = Store::open(&ctx, &anna).await.unwrap();
+    crate::lists::delete(&ctx, &anna, &mut store, garden, 0)
+        .await
+        .unwrap();
+    store.into_transaction().commit().await.unwrap();
+    for (days, left) in [(29, 2), (31, 1)] {
+        let mut tx = ctx.begin(&a).await.unwrap();
+        let ago = "UPDATE lists SET deleted_at=now()-make_interval(days=>$1) WHERE added";
+        let done = sqlx::query(ago).bind(days).execute(tx.conn()).await;
+        done.unwrap();
+        tx.commit().await.unwrap();
+        ADDED.tidy(&ctx, &a).await.unwrap();
+        let mut tx = ctx.begin(&a).await.unwrap();
+        for count in [
+            "SELECT count(*) FROM shopping_items",
+            "SELECT count(*) FROM chores",
+        ] {
+            let found: i64 = sqlx::query_scalar(count)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+            assert_eq!(found, left, "{days} days: {count}");
+        }
+    }
 }
