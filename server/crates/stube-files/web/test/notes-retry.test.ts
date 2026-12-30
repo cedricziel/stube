@@ -533,6 +533,40 @@ describe("Lost notes in the page", () => {
   const theirs = old.replace("Peas", "Peas THEIRS");
   const june = "Beans in June\n\nWater daily\n\nPeas";
   const july = june.replace("June", "July");
+  const ST = "Shopping\n\nMilk\n\nBread";
+  const sMine = ST.replace("Milk", "Milk and eggs");
+  const sTheir = ST.replace("Bread", "Bread THEIRS");
+  const sWant = sMine.replace("Bread", "Bread THEIRS");
+  const shopBox = (ui: ReturnType<typeof openNotes>["ui"]): HTMLElement => {
+    const found = ui.queryAllByRole("textbox").find((el) => {
+      try {
+        return textOf(el).includes("Shopping");
+      } catch {
+        return false;
+      }
+    });
+    if (!found) throw new Error("No Shopping editor");
+    return found;
+  };
+  const shopFiles = (server: NotesServer) =>
+    shopping(server).map(({ name, text }) => [name, text]);
+  const typeOn = async (server: NotesServer, ui: ReturnType<typeof openNotes>["ui"]) => {
+    const box = shopBox(ui);
+    const seen = textOf(box);
+    write(box, seen.replace("eggs", "ten eggs"));
+    await settle();
+    expect({ seen, files: shopFiles(server) }).toEqual({
+      seen: sWant,
+      files: [["Shopping.md", sWant.replace("eggs", "ten eggs")]],
+    });
+  };
+  function changeTheirLine(server: NotesServer): void {
+    const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+    if (file) {
+      file.text = sTheir;
+      file.version += 1;
+    }
+  }
 
   it("a_replayed_join_is_shown_before_more_typing", async () => {
     const server = fresh(old);
@@ -615,6 +649,91 @@ describe("Lost notes in the page", () => {
     free();
     await settle();
     expectShopping(server, mine.replace("Bread", "Bread THEIRS"), 3);
+    expect(server.files.size).toBe(4);
+  });
+
+  it("staying_in_a_new_note_after_a_held_join", async () => {
+    const server = filled();
+    let free = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      free = resolve;
+    });
+    let creates = 0;
+    intercept(server, async (method, path, _init, go) => {
+      const response = await go();
+      if (isNew(method, path) && creates++ === 0) {
+        changeTheirLine(server);
+        await gate;
+      }
+      return response;
+    });
+    const { area, ui } = await newPage(server);
+    write(area, ST);
+    await pass(PAUSE_MS + 200);
+    write(area, sMine);
+    free();
+    await settle();
+    await typeOn(server, ui);
+    expect(server.files.size).toBe(4);
+  });
+
+  it("staying_in_a_new_note_after_a_lost_join", async () => {
+    const server = filled();
+    let creates = 0;
+    intercept(server, async (method, path, _init, go) => {
+      const response = await go();
+      if (isNew(method, path) && creates++ === 0) lost();
+      return response;
+    });
+    const { area, ui } = await newPage(server);
+    write(area, ST);
+    await pass(PAUSE_MS + 200);
+    changeTheirLine(server);
+    write(area, sMine);
+    await settle();
+    await settle();
+    await typeOn(server, ui);
+    expect(server.files.size).toBe(4);
+  });
+
+  it("typing_while_a_new_note_join_is_on_its_way", async () => {
+    const server = filled();
+    let free = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      free = resolve;
+    });
+    let join = (): void => undefined;
+    const joined = new Promise<void>((resolve) => {
+      join = resolve;
+    });
+    let creates = 0;
+    let puts = 0;
+    intercept(server, async (method, path, _init, go) => {
+      const response = await go();
+      if (isNew(method, path) && creates++ === 0) {
+        changeTheirLine(server);
+        await gate;
+      }
+      if (isPut(method, path) && puts++ === 0) await joined;
+      return response;
+    });
+    const { area, ui } = await newPage(server);
+    write(area, ST);
+    await pass(PAUSE_MS + 200);
+    write(area, sMine);
+    free();
+    for (let i = 0; i < 40 && puts === 0; i++) {
+      await pass(500);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    const box = shopBox(ui);
+    write(box, sMine.replace("eggs", "ten eggs"));
+    join();
+    await settle();
+    expect({ seen: textOf(box), files: shopFiles(server) }).toEqual({
+      seen: sWant.replace("eggs", "ten eggs"),
+      files: [["Shopping.md", sWant.replace("eggs", "ten eggs")]],
+    });
     expect(server.files.size).toBe(4);
   });
 

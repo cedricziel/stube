@@ -618,9 +618,9 @@
       return false;
     }
     const next = written.base;
-    if (from && !other && next?.text !== undefined && next.text !== sent) {
+    if (next?.text !== undefined && next.text !== sent) {
       await receive(next, next.text, sent);
-      if (!quiet || gone) onsaved();
+      if (!quiet || gone || other) onsaved(gone ? undefined : other);
       return !changed;
     }
     // After somebody else's change, this pane goes on with the separate note.
