@@ -3,13 +3,15 @@
   import { Button, TextField } from "@stube/ui";
   import { apiClient, asProblem, formMessage } from "../api.ts";
   import Loaded from "../Loaded.svelte";
-  import Backups from "./Backups.svelte";
   import { roleName } from "./roles.ts";
   import { adminTexts } from "../texts/admin/index.ts";
 
   const t = adminTexts();
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let {
+    ctx,
+    onrenamed,
+  }: { ctx: ModuleContext; onrenamed: (name: string) => void } = $props();
 
   let etag = "";
   let saved = "";
@@ -47,6 +49,7 @@
       saved = reply.data.name;
       etag = reply.response.headers.get("ETag") ?? "";
       ctx.toast(t.overview.renamed);
+      onrenamed(saved);
     } catch (error) {
       problem = asProblem(error);
       if (problem.type === "urn:stube:problem:precondition-failed")
@@ -57,7 +60,6 @@
   }
 </script>
 
-<h2 class="type-title">{t.admin.sections.overview}</h2>
 <Loaded {load}>
   <form class="form" onsubmit={save}>
     <TextField
@@ -80,13 +82,13 @@
     </div>
   </form>
 </Loaded>
-<Backups {ctx} />
 
 <style>
   .form {
     display: grid;
     gap: var(--space-4);
     max-inline-size: 28rem;
+    margin-block-end: var(--space-6);
   }
 
   p {

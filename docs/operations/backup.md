@@ -81,10 +81,10 @@ It prints a path under `manual`. Manual sets are never pruned automatically.
 
 ## When was the last good backup?
 
-As an instance admin, open **Admin → Overview → Backups** on the web or **Settings → Backups** in Stube Hub.
+As an instance admin, open **Admin → Backups** on the web or **Settings → Backups** in Stube Hub.
 You do not need to manage the household.
 
-![Admin, Overview: under Backups, the last good backup was 3 hours ago](../images/admin/backups.png)
+![Admin, Backups: the last good backup was 3 hours ago](../images/admin/backups.png)
 
 Select **Check again** after a repair.
 Look for a new successful backup. A failed attempt can leave an older success on screen.
