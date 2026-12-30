@@ -76,6 +76,8 @@ class _Sessions extends AccountSessions {
   }
 }
 
+final shownHome = home.replaceFirst('https://', '');
+
 void main() {
   late Phone phone;
   late AccountSession alex;
@@ -175,7 +177,7 @@ void main() {
       scopeOf(bea),
     ]);
     expect(of(alex).household, _household);
-    expect(of(alex).label, 'Alex on $home');
+    expect(of(alex).label, 'Alex on $shownHome');
     expect(of(alex).signIn, shareSignInId(alex.record.signInId));
     expect(of(alex).signIn, isNot(of(bea).signIn));
   });

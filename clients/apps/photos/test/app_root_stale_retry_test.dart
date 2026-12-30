@@ -34,6 +34,9 @@ class _Scripted extends AccountSessions {
   Future<RestoreResult> restore(List<Server> servers) async => result;
 }
 
+final _shownMoved = _moved.replaceFirst('https://', '');
+final shownHome = home.replaceFirst('https://', '');
+
 void main() {
   late Phone phone;
   late Completer<void> gate;
@@ -125,17 +128,19 @@ void main() {
       await settle(tester);
       final registryBefore = serversFile().readAsStringSync();
       expect(
-        find.text("Couldn't check $home right now. Try again."),
+        find.text("Couldn't check $shownHome right now. Try again."),
         findsOneWidget,
       );
 
       await tester.tap(find.widgetWithText(FilledButton, 'Try again'));
-      await tester.tap(find.widgetWithText(TextButton, 'Open Alex on $home'));
+      await tester.tap(
+        find.widgetWithText(TextButton, 'Open Alex on $shownHome'),
+      );
       await tester.pump();
       gate.complete();
       await elapse(tester);
 
-      expect(find.text('Use $_moved'), findsNothing, reason: 'no prompt');
+      expect(find.text('Use $_shownMoved'), findsNothing, reason: 'no prompt');
       expect(find.byType(AlertDialog), findsNothing);
       expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
       expect(serversFile().readAsStringSync(), registryBefore);

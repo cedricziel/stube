@@ -149,7 +149,7 @@ class _AlbumSuggestionReviewState extends State<AlbumSuggestionReview> {
               else if (_choice case final choice?) ...[
                 Text(_title!, style: theme.textTheme.titleLarge),
                 Text('Album ID\n${choice.album}'),
-                Text('Server\n${_session.server.origin.origin}'),
+                AddressText('Server\n${shownAddress(_session.server.origin)}'),
                 Text(
                   'Account\n${_session.record.name ?? _session.record.email ?? _session.record.accountId}',
                 ),

@@ -68,10 +68,11 @@ Every interactive `stube_ui` component SHALL have a semantics label, a touch tar
 - **THEN** no text is cut short or broken inside a word, the page scrolls, buttons that do not fit below the words follow them in the same scroll, and a label that wraps keeps room inside its button
 - **AND** an open keyboard keeps a form's buttons above it
 
-#### Scenario: A server address on the sign-in step
+#### Scenario: A server address on a screen
 
-- **WHEN** the sign-in step names its server
-- **THEN** the address is shown without `https://`, keeps `http://`, and when it is wider than its line it breaks after a dot, while a screen reader hears it whole
+- **WHEN** a screen, a question or a label in a shipped app names a server
+- **THEN** the address is shown without `https://` and keeps `http://`, so two addresses that differ only in that still read differently, and when it is wider than its line it breaks after a dot, while a screen reader hears it whole
+- **AND** the address that is stored, compared, copied, shared or opened stays complete
 
 ### Requirement: Primary workflows support touch, keyboard, and pointer
 

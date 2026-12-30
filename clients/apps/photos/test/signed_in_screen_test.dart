@@ -103,7 +103,7 @@ void main() {
     });
     await pump(tester, session(restoredRecord: record));
 
-    expect(find.textContaining('https://home.example.org'), findsOneWidget);
+    expect(find.textContaining('home.example.org'), findsOneWidget);
     final widgetText = find
         .byType(Text)
         .evaluate()

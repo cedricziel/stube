@@ -26,6 +26,9 @@ class _Scripted extends AccountSessions {
   Future<RestoreResult> restore(List<Server> servers) async => result;
 }
 
+final _shownSecond = _second.replaceFirst('https://', '');
+final shownHome = home.replaceFirst('https://', '');
+
 void main() {
   late Phone phone;
   late List<String> logged;
@@ -120,8 +123,8 @@ void main() {
     await elapse(tester);
   }
 
-  final openAlex = 'Open Alex on $home';
-  final openBea = 'Open Bea (already signed in on $_second)';
+  final openAlex = 'Open Alex on $shownHome';
+  final openBea = 'Open Bea (already signed in on $_shownSecond)';
 
   group('a selected account that is not live', () {
     testWidgets('offers_the_live_account_and_only_a_tap_opens_it', (
@@ -309,7 +312,7 @@ void main() {
 
       expect(button(openBea), findsOneWidget);
       expect(
-        button('Open Cy (already signed in on $_second)'),
+        button('Open Cy (already signed in on $_shownSecond)'),
         findsOneWidget,
         reason: 'the spelling of the server does not matter',
       );
@@ -333,7 +336,10 @@ void main() {
     await pump(tester, RestoreResult(sessions: [bea, cy]));
 
     expect(tester.takeException(), isNull);
-    for (final label in [openBea, 'Open Cy (already signed in on $_second)']) {
+    for (final label in [
+      openBea,
+      'Open Cy (already signed in on $_shownSecond)',
+    ]) {
       expect(tester.getSize(button(label)).height, greaterThanOrEqualTo(48));
     }
     expect(

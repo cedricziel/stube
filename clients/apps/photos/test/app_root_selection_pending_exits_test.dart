@@ -64,6 +64,9 @@ http.Client _servers(Iterable<String> origins) => MockClient((request) async {
   );
 });
 
+final _shownSecond = _second.replaceFirst('https://', '');
+final _shownThird = _third.replaceFirst('https://', '');
+
 void main() {
   late Phone phone;
   late List<String> logged;
@@ -404,7 +407,7 @@ void main() {
 
       expect(
         text(
-          "Added $_third. This phone couldn't forget that you were moving to $_second.",
+          "Added $_shownThird. This phone couldn't forget that you were moving to $_shownSecond.",
         ),
         findsOneWidget,
       );

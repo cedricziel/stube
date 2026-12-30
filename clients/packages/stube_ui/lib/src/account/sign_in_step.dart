@@ -89,7 +89,7 @@ class SignInStep extends StatelessWidget {
             SizedBox(height: tokens.space4),
             Semantics(
               liveRegion: true,
-              child: StubeMessageBlock.info(message: notice),
+              child: StubeMessageBlock.info(message: notice, address: true),
             ),
           ],
         ],
