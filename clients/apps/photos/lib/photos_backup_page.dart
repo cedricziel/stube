@@ -700,6 +700,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     await _openOver(
       name: 'photos.backup.setup',
       title: (_) => _words.page.setUpTitle,
+      translated: true,
       body: (leave) => PhotosBackupOnboarding(
         scope: backup.scope,
         ports: backup.ports,

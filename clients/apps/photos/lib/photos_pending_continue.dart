@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -8,8 +10,10 @@ import 'backup/backup_policy.dart';
 import 'backup/backup_registration.dart';
 import 'backup/existing_device_folders.dart';
 import 'backup/pending_continue.dart';
-import 'device_word.dart';
 import 'photos_backup_setup_form.dart' show BackupSetupChoice;
+import 'texts/backup_setup_words.dart' show SavedSetupProblem;
+import 'texts/backup_words.dart';
+import 'texts/photos_texts.dart';
 
 /// What the person re-confirmed on [PhotosPendingContinue]: the pending Continue exactly as it
 /// was saved, checked again just before this was handed back.
@@ -127,8 +131,8 @@ final class _Nothing extends _View {
 }
 
 final class _Problem extends _View {
-  const _Problem(this.words);
-  final String words;
+  const _Problem(this.problem);
+  final SavedSetupProblem problem;
 }
 
 final class _Showing extends _View {
@@ -184,7 +188,7 @@ class _PhotosPendingContinueState extends State<PhotosPendingContinue> {
     final read = await _readNow();
     if (!mounted || epoch != _epoch) return;
     if (!widget.isCurrent()) {
-      setState(() => _view = const _Problem(_sessionWords));
+      setState(() => _view = const _Problem(SavedSetupProblem.accountChanged));
       return;
     }
     switch (read) {
@@ -194,21 +198,27 @@ class _PhotosPendingContinueState extends State<PhotosPendingContinue> {
         widget.onNothing();
         return;
       case PendingContinueUnreadable():
-        setState(() => _view = const _Problem(_unreadableWords));
+        setState(() => _view = const _Problem(SavedSetupProblem.unreadable));
         return;
       case PendingContinueFound(:final setup):
         final household = await _householdNow();
         if (!mounted || epoch != _epoch) return;
         if (!widget.isCurrent()) {
-          setState(() => _view = const _Problem(_sessionWords));
+          setState(
+            () => _view = const _Problem(SavedSetupProblem.accountChanged),
+          );
           return;
         }
         if (household == null) {
-          setState(() => _view = const _Problem(_householdUnknownWords));
+          setState(
+            () => _view = const _Problem(SavedSetupProblem.householdUnknown),
+          );
           return;
         }
         if (household != setup.household) {
-          setState(() => _view = const _Problem(_householdChangedWords));
+          setState(
+            () => _view = const _Problem(SavedSetupProblem.otherHousehold),
+          );
           return;
         }
         setState(() => _view = _Showing(setup));
@@ -235,24 +245,34 @@ class _PhotosPendingContinueState extends State<PhotosPendingContinue> {
     final read = await _readNow();
     if (!_stillAsked(look)) return;
     if (!widget.isCurrent()) {
-      return setState(() => _view = const _Problem(_sessionWords));
+      return setState(
+        () => _view = const _Problem(SavedSetupProblem.accountChanged),
+      );
     }
     if (read is PendingContinueUnreadable) {
-      return setState(() => _view = const _Problem(_unreadableWords));
+      return setState(
+        () => _view = const _Problem(SavedSetupProblem.unreadable),
+      );
     }
     if (read is! PendingContinueFound || !read.setup.matches(setup)) {
-      return setState(() => _view = const _Problem(_changedWords));
+      return setState(() => _view = const _Problem(SavedSetupProblem.changed));
     }
     final household = await _householdNow();
     if (!_stillAsked(look)) return;
     if (!widget.isCurrent()) {
-      return setState(() => _view = const _Problem(_sessionWords));
+      return setState(
+        () => _view = const _Problem(SavedSetupProblem.accountChanged),
+      );
     }
     if (household == null) {
-      return setState(() => _view = const _Problem(_householdUnknownWords));
+      return setState(
+        () => _view = const _Problem(SavedSetupProblem.householdUnknown),
+      );
     }
     if (household != setup.household) {
-      return setState(() => _view = const _Problem(_householdChangedWords));
+      return setState(
+        () => _view = const _Problem(SavedSetupProblem.otherHousehold),
+      );
     }
     _done = true;
     _epoch++;
@@ -270,24 +290,26 @@ class _PhotosPendingContinueState extends State<PhotosPendingContinue> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
     final look = _epoch;
+    final texts = PhotosTexts.ofScreen(context).backupWords;
+    final words = texts.setup;
     final leave = TextButton(
       key: const ValueKey('photos-pending-continue-leave'),
       onPressed: () => _leave(look),
-      child: const Text('Not now'),
+      child: Text(words.notNow),
     );
     return switch (_view) {
       _Nothing() => const SizedBox.shrink(),
       _Looking() => StubeActionPage(
-        body: const StubeLoading(label: 'Looking for your saved backup'),
+        body: StubeLoading(label: words.lookingForSaved),
         actions: <Widget>[leave],
       ),
-      _Problem(:final words) => StubeActionPage(
-        body: StubeMessageBlock.error(message: words),
+      _Problem(:final problem) => StubeActionPage(
+        body: StubeMessageBlock.error(message: words.savedProblem(problem)),
         actions: <Widget>[
           FilledButton(
             key: const ValueKey('photos-pending-continue-retry'),
             onPressed: _retry,
-            child: const Text('Try again'),
+            child: Text(texts.rules.tryAgain),
           ),
           leave,
         ],
@@ -300,22 +322,22 @@ class _PhotosPendingContinueState extends State<PhotosPendingContinue> {
               StubeMessageBlock.info(message: notice),
               SizedBox(height: tokens.space4),
             ],
-            Text('Finish continuing this backup?', style: text.headlineSmall),
+            Text(words.finishTitle, style: text.headlineSmall),
             SizedBox(height: tokens.space4),
-            const Text(
-              'You started continuing an earlier backup and it was not '
-              'finished. Nothing runs until you confirm it again. Your choices '
-              'were saved as shown here.',
-            ),
+            Text(words.finishMeaning),
             SizedBox(height: tokens.space4),
-            Text('Folder', style: text.bodySmall),
+            Text(words.folder, style: text.bodySmall),
             Text(
               'Photos/${setup.continueFolder!.name}',
               key: const ValueKey('photos-pending-continue-name'),
               style: text.bodyLarge,
             ),
             SizedBox(height: tokens.space4),
-            for (final line in pendingContinueLines(setup.policy, setup.since))
+            for (final line in pendingContinueLines(
+              texts,
+              setup.policy,
+              setup.since,
+            ))
               Text(line),
           ],
         ),
@@ -323,7 +345,7 @@ class _PhotosPendingContinueState extends State<PhotosPendingContinue> {
           FilledButton(
             key: const ValueKey('photos-pending-continue-confirm'),
             onPressed: checking ? null : () => unawaited(_confirm(look)),
-            child: Text(checking ? 'Checking…' : 'Continue this backup'),
+            child: Text(checking ? words.checking : words.continueTitle),
           ),
           leave,
         ],
@@ -332,42 +354,24 @@ class _PhotosPendingContinueState extends State<PhotosPendingContinue> {
   }
 }
 
-const _unreadableWords =
-    'Your saved backup setup could not be read. Nothing was changed. '
-    'Try again.';
-const _sessionWords =
-    'Your account changed while your saved backup was being checked. Try again.';
-const _householdUnknownWords =
-    'Your saved backup could not be checked: your household could not be '
-    'told. Try again.';
-const _householdChangedWords =
-    'Your saved backup belongs to another household than the one you are in '
-    'now, so it cannot be continued here.';
-const _changedWords =
-    'Your saved backup changed while it was being checked. Nothing was '
-    'confirmed. Try again.';
-
-const _months = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', //
-];
-
-/// The saved choices in words, one per line: network, battery saver, charging, videos and the
+/// The saved choices in [words], one per line: network, battery saver, charging, videos and the
 /// start day. The same words wherever a saved setup is shown.
-List<String> pendingContinueLines(BackupPolicy policy, DateTime? since) =>
-    <String>[
-      switch (policy.cellular) {
-        CellularUse.never => 'Network: Wi-Fi only',
-        CellularUse.photos => 'Network: Wi-Fi and mobile data for photos',
-        CellularUse.photosAndVideos =>
-          'Network: Wi-Fi and mobile data for photos and videos',
-      },
-      '${batterySaverSetting()}: '
-          '${policy.pauseOnBatterySaver ? 'yes' : 'no'}',
-      'Only while charging: ${policy.onlyWhileCharging ? 'yes' : 'no'}',
-      'Videos: ${policy.includeVideos ? 'included' : 'left out'}',
-      if (since == null)
-        'Back up from: all time'
-      else
-        'Back up from: ${since.day} ${_months[since.month - 1]} ${since.year}',
-    ];
+List<String> pendingContinueLines(
+  BackupWords words,
+  BackupPolicy policy,
+  DateTime? since,
+) {
+  final BackupWords(:setup, :rules) = words;
+  return <String>[
+    '${rules.network}: ${rules.cellular(policy.cellular)}',
+    setup.savedSwitch(
+      setup.pauseToSavePower(
+        android: defaultTargetPlatform != TargetPlatform.iOS,
+      ),
+      on: policy.pauseOnBatterySaver,
+    ),
+    setup.savedSwitch(rules.onlyWhileCharging, on: policy.onlyWhileCharging),
+    setup.savedVideos(included: policy.includeVideos),
+    setup.savedFrom(since == null ? null : words.headline.day(since)),
+  ];
+}

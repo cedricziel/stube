@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -10,6 +12,9 @@ import 'backup/device_folder_name.dart';
 import 'device_word.dart';
 import 'photos_backup_album_choice.dart';
 import 'photos_backup_network_choice.dart';
+import 'texts/backup_setup_words.dart';
+import 'texts/backup_words.dart';
+import 'texts/photos_texts.dart';
 
 /// What the setup form asks its caller to count (mobile-apps 17.1): the items a backup of
 /// [scope] would cover, from [since] on.
@@ -111,8 +116,12 @@ class PhotosBackupSetupForm extends StatefulWidget {
     this.takenNames = const [],
     this.automaticPhone,
     this.albums,
+    this.accessNotice,
     super.key,
   });
+
+  /// What the app may read, said above everything else when that is not all of it.
+  final String? accessNotice;
 
   /// How the phone is named in the words of "Keep backing up automatically", or null to not offer
   /// the choice: the row is then not shown and nothing is asked of the system.
@@ -185,11 +194,6 @@ final class _CountFailed extends _Count {
 }
 
 class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
-  static const _months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', //
-  ];
-
   final _name = TextEditingController();
   late DateTime _today;
   var _cellular = CellularUse.never;
@@ -321,9 +325,12 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     final name = _trimmedName;
     if (name == null) return null;
     if (name == _nameOnServer) {
-      return 'A folder “$name” is already on Stube. Choose another name.';
+      return _words.setup.nameTaken(name);
     }
-    return deviceFolderNameProblem(name);
+    return switch (deviceFolderNameFault(name)) {
+      null => null,
+      final fault => _words.setup.nameFault(fault),
+    };
   }
 
   bool get _noAlbum => (_albums?.isEmpty ?? false) && _shared.isEmpty;
@@ -332,7 +339,9 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
 
   bool get _locked => _submitting || _submitted;
 
-  String _day(DateTime d) => '${d.day} ${_months[d.month - 1]} ${d.year}';
+  BackupWords get _words => PhotosTexts.ofScreen(context).backupWords;
+
+  String _day(DateTime d) => _words.headline.day(d);
 
   BackupSetupChoice _choice(String deviceName) => BackupSetupChoice(
     deviceName: deviceName,
@@ -389,26 +398,27 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
     final locked = _locked;
+    final setup = _words.setup;
+    final rules = _words.rules;
+    final title = _words.page.setUpTitle;
     return StubeActionPage(
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
+          if (widget.accessNotice case final notice?) ...<Widget>[
+            StubeMessageBlock.info(message: notice),
+            SizedBox(height: tokens.space4),
+          ],
           Text(
-            widget.fixedDeviceName == null
-                ? 'Set up backup'
-                : 'Continue this backup',
+            widget.fixedDeviceName == null ? title : setup.continueTitle,
             style: text.headlineSmall,
           ),
           SizedBox(height: tokens.space4),
           if (widget.fixedDeviceName case final fixed?) ...<Widget>[
-            Text(deviceNameLabel(), style: text.bodySmall),
+            Text(setup.nameLabel(deviceWord()), style: text.bodySmall),
             Text(fixed, style: text.bodyLarge),
             SizedBox(height: tokens.space2),
-            Text(
-              'New photos and videos are saved in this folder on Stube, next to '
-              'what is already there:',
-              style: text.bodySmall,
-            ),
+            Text(setup.savedIn(continued: true), style: text.bodySmall),
             Text('Photos/$fixed', style: text.bodyMedium),
           ] else ...<Widget>[
             KeyedSubtree(
@@ -420,7 +430,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
                 textInputAction: TextInputAction.done,
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
-                  labelText: deviceNameLabel(),
+                  labelText: setup.nameLabel(deviceWord()),
                   errorText: _nameProblem,
                   // The end of the sentence says what to do, at any text size.
                   errorMaxLines: 20,
@@ -429,10 +439,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
             ),
             if (_valid) ...<Widget>[
               SizedBox(height: tokens.space2),
-              Text(
-                'Your photos and videos are saved in this folder on Stube:',
-                style: text.bodySmall,
-              ),
+              Text(setup.savedIn(continued: false), style: text.bodySmall),
               Text('Photos/${_trimmedName!}', style: text.bodyMedium),
             ],
           ],
@@ -440,6 +447,8 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
             PhotosBackupAlbumChoice(
               key: ValueKey(_epoch),
               albums: albums,
+              title: setup.whatToBackUp,
+              words: rules,
               picked: _albums,
               onChanged: locked
                   ? null
@@ -463,22 +472,23 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
               });
             },
             child: StubeSettingsGroup(
-              title: 'Back up from',
+              title: setup.from,
               children: <Widget>[
                 RadioListTile<_From>(
                   key: const ValueKey('photos-backup-setup-from-all'),
                   value: _From.allTime,
                   enabled: !locked,
-                  title: const Text('All time'),
+                  title: Text(setup.allTime),
                 ),
                 RadioListTile<_From>(
                   key: const ValueKey('photos-backup-setup-from-today'),
                   value: _From.today,
                   enabled: !locked,
                   title: Text(
-                    _keptDay == null || _keptDay == _today
-                        ? 'From today (${_day(_today)})'
-                        : 'From ${_day(_keptDay!)}',
+                    setup.fromDay(
+                      _day(_keptDay ?? _today),
+                      today: _keptDay == null || _keptDay == _today,
+                    ),
                   ),
                 ),
               ],
@@ -487,41 +497,45 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
           Padding(
             padding: EdgeInsets.symmetric(horizontal: tokens.space4),
             child: _noAlbum
-                ? const StubeMessageBlock.info(
-                    message: 'Pick at least one album.',
-                  )
+                ? StubeMessageBlock.info(message: setup.pickAnAlbum)
                 : _CountLine(
+                    words: setup,
                     count: _count,
-                    since: _since,
-                    day: _day,
+                    day: switch (_since) {
+                      null => null,
+                      final since => _day(since),
+                    },
                     onAgain: locked ? null : _recount,
                   ),
           ),
           PhotosBackupNetworkChoice(
+            words: rules,
             value: _cellular,
             onChanged: locked
                 ? null
                 : (value) => setState(() => _cellular = value),
           ),
           StubeSettingsGroup(
-            title: 'Battery and videos',
+            title: setup.batteryAndVideos,
             children: <Widget>[
               StubeSwitchTile(
-                title: batterySaverSetting(),
+                title: setup.pauseToSavePower(
+                  android: defaultTargetPlatform != TargetPlatform.iOS,
+                ),
                 value: _pauseOnBatterySaver,
                 onChanged: locked
                     ? null
                     : (v) => setState(() => _pauseOnBatterySaver = v),
               ),
               StubeSwitchTile(
-                title: 'Only while charging',
+                title: rules.onlyWhileCharging,
                 value: _onlyWhileCharging,
                 onChanged: locked
                     ? null
                     : (v) => setState(() => _onlyWhileCharging = v),
               ),
               StubeSwitchTile(
-                title: 'Include videos',
+                title: rules.includeVideos,
                 value: _includeVideos,
                 onChanged: locked
                     ? null
@@ -534,14 +548,15 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
           ),
           if (widget.automaticPhone case final phone?)
             StubeSettingsGroup(
-              title: 'Automatic backup',
+              title: setup.automatic,
               children: <Widget>[
                 StubeSwitchTile(
                   key: const ValueKey('photos-backup-setup-automatic'),
-                  title: 'Keep backing up automatically',
-                  subtitle:
-                      'Your $phone decides when; it can take hours. '
-                      '${_cellular == CellularUse.never ? 'Wi-Fi only.' : 'On the networks chosen above.'}',
+                  title: rules.keepAutomatically,
+                  subtitle: setup.deviceDecides(
+                    phone,
+                    wifiOnly: _cellular == CellularUse.never,
+                  ),
                   value: _automatic,
                   onChanged: locked
                       ? null
@@ -551,10 +566,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
             ),
           if (_submitFailed) ...<Widget>[
             SizedBox(height: tokens.space4),
-            StubeMessageBlock.error(
-              key: _failure,
-              message: 'Backup could not be set up. Check the details and try again.',
-            ),
+            StubeMessageBlock.error(key: _failure, message: setup.notSetUp),
           ],
         ],
       ),
@@ -562,18 +574,18 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
         FilledButton(
           key: const ValueKey('photos-backup-setup-submit'),
           onPressed: locked || !_valid ? null : _submit,
-          child: const Text('Set up backup'),
+          child: Text(title),
         ),
         if (widget.onBack case final back?)
           TextButton(
             key: const ValueKey('photos-backup-setup-back'),
             onPressed: locked ? null : () => back(_choice(_trimmedName ?? '')),
-            child: const Text('Choose another backup'),
+            child: Text(setup.chooseAnother),
           ),
         TextButton(
           key: const ValueKey('photos-backup-setup-skip'),
           onPressed: _submitting ? null : widget.onSkip,
-          child: const Text('Skip for now'),
+          child: Text(setup.skip),
         ),
       ],
     );
@@ -582,46 +594,37 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
 
 class _CountLine extends StatelessWidget {
   const _CountLine({
+    required this.words,
     required this.count,
-    required this.since,
     required this.day,
     required this.onAgain,
   });
 
+  final BackupSetupWords words;
   final _Count count;
-  final DateTime? since;
-  final String Function(DateTime) day;
+
+  /// The day the backup starts, in words, or null for all time.
+  final String? day;
   final VoidCallback? onAgain;
 
   @override
   Widget build(BuildContext context) => switch (count) {
-    _CountUnavailable() => const StubeMessageBlock.info(
-      message: 'Counts appear once Stube Photos may read your library.',
-    ),
-    _Counting() => Semantics(liveRegion: true, child: const Text('Counting…')),
+    _CountUnavailable() => StubeMessageBlock.info(message: words.noCountYet),
+    _Counting() => Semantics(liveRegion: true, child: Text(words.counting)),
     _CountFailed() => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        const StubeMessageBlock.error(
-          message: 'The photos and videos couldn’t be counted.',
-        ),
+        StubeMessageBlock.error(message: words.notCounted),
         TextButton(
           key: const ValueKey('photos-backup-setup-count-again'),
           onPressed: onAgain,
-          child: const Text('Count again'),
+          child: Text(words.countAgain),
         ),
       ],
     ),
     _Counted(:final items) => Semantics(
       liveRegion: true,
-      child: Text(switch ((items, since)) {
-        (0, final DateTime d) => 'Nothing to back up from ${day(d)} yet.',
-        (0, null) => 'Nothing to back up yet.',
-        (1, final DateTime d) => '1 photo or video from ${day(d)}',
-        (1, null) => '1 photo or video, all time',
-        (_, final DateTime d) => '$items photos and videos from ${day(d)}',
-        (_, null) => '$items photos and videos, all time',
-      }),
+      child: Text(words.covers(items, day)),
     ),
   };
 }

@@ -18,6 +18,7 @@ import 'package:photos/photos_backup_onboarding.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/support/pending_continue_fixture.dart';
+import 'support/german_screen.dart';
 import 'support/onboarding_ports.dart';
 
 final _confirmSaved = find.byKey(
@@ -56,15 +57,20 @@ void main() {
   late PhotosBackupPendingPorts pendingPorts;
   var readAsks = 0;
   bool? savedAutomatic;
+  var language = StubeLanguage.english;
 
   Widget flow() => MaterialApp(
     theme: StubeTheme.light(),
-    home: Scaffold(
-      body: PhotosBackupOnboarding(
-        scope: f.scope,
-        ports: replaced ?? fake.ports,
-        onFinished: finished.add,
-        now: () => clock,
+    builder: (_, child) =>
+        StubeLanguageScope(language: language, child: child!),
+    home: StubeTranslated(
+      child: Scaffold(
+        body: PhotosBackupOnboarding(
+          scope: f.scope,
+          ports: replaced ?? fake.ports,
+          onFinished: finished.add,
+          now: () => clock,
+        ),
       ),
     ),
   );
@@ -189,8 +195,50 @@ void main() {
       automaticChoice: () async => savedAutomatic,
     );
     savedAutomatic = null;
+    language = StubeLanguage.english;
     fake.pending = pendingPorts;
   });
+
+  for (final german in [StubeLanguage.german, StubeLanguage.germanFormal]) {
+    testWidgets('a_saved_setup_is_finished_in_${german.name}', (tester) async {
+      t = tester;
+      language = german;
+      final formal = german == StubeLanguage.germanFormal;
+      fake.automaticPhone = 'phone';
+      await prep(since: DateTime(2026, 12, 1));
+      household = 'stube:core:household:another';
+      await open(tester);
+      expect(find.textContaining('anderen Haushalt'), findsOneWidget);
+      expectGerman(tester, formal: formal);
+
+      household = fixtureHousehold;
+      await tester.tap(
+        find.byKey(const ValueKey('photos-pending-continue-retry')),
+      );
+      await settle();
+      expect(find.text('Diese Sicherung weiter einrichten?'), findsOneWidget);
+      for (final line in [
+        'Netzwerk: Nur WLAN',
+        'Im Energiesparmodus anhalten: ja',
+        'Nur beim Laden: nein',
+        'Videos: werden mitgesichert',
+        'Gesichert wird: ab dem 1. Dezember 2026',
+      ]) {
+        expect(find.text(line), findsOneWidget, reason: line);
+      }
+      expectGerman(tester, formal: formal);
+
+      await confirmSaved(LibraryAccess.full);
+      expect(find.text('In „Anna“ sichern?'), findsOneWidget);
+      expectGerman(tester, formal: formal);
+
+      household = 'stube:core:household:another';
+      await tester.tap(_start);
+      await settle();
+      expect(fake.prepares, isEmpty);
+      expectGerman(tester, formal: formal);
+    });
+  }
 
   group('the automatic backup choice of a saved pending Continue', () {
     final automatic = find.byKey(

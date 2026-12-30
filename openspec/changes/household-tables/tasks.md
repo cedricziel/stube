@@ -20,11 +20,17 @@ Requires: structured-records group 5 ("Query inventory")
 
 - [x] 3.1 Fail `member_grants_parity_owner_only_and_retry` and `revocation_blocks_replay` for grants and replay. Compare never-granted and revoked requests with missing IDs on both transports before exposing list, grant and revoke operations.
 
+## 8. Stream unknown-length ZIP entries
+
+Risk: unknown-length table exports need streaming without a multi-GB buffer or a wrong size, and a failed producer must not leave a complete-looking archive.
+
+- [x] 8.1 Add `write_stream` with a ZIP64 local header, 64-bit descriptor and 32-bit central fields when the final sizes fit, covering `an_unknown_length_entry_is_readable_and_uses_zip64`, `an_unknown_length_stream_that_fails_leaves_no_final_zip` and `an_unknown_length_entry_uses_zip64_at_the_32_bit_boundary`. Verify `cargo test -p stube-zip-stream` passes, including `unzip -t` on the small `rows.jsonl` archive and no central directory or end record after a failed stream. The 32-bit boundary is proved in memory without a multi-GB fixture.
+
 ## 4. Save a copy
 
-Requires: structured-records group 6 ("Portable snapshot")
+Requires: structured-records group 6 ("Portable snapshot"); household-tables group 8 ("Stream unknown-length ZIP entries")
 
-- [ ] 4.1 Fail `export_archive_parity` and `revoked_resource_link_is_denied` before serving the archive and authorized MCP resource.
+- [ ] 4.1 Fail `export_archive_parity`, `revoked_resource_link_is_denied` and `oversized_mcp_resource_directs_to_rest_export` before serving the archive and authorized MCP resource.
 
 ## 5. Build a table on web
 
