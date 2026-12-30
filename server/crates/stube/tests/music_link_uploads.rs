@@ -262,6 +262,7 @@ async fn files_from_an_upload_link_change_only_the_albums_they_came_with() {
     songs_and_a_cover_through_one_link_make_an_album(&w).await;
     the_owners_song_comes_back_from_the_trash(&w).await;
     a_song_joins_an_album_and_changes_nothing_else(&w).await;
+    a_restored_song_is_found_again(&w).await;
     w.f.stop().await;
 }
 
@@ -418,4 +419,54 @@ async fn a_song_joins_an_album_and_changes_nothing_else(w: &World) {
     let restore = format!("/api/files/v1/trash/{}/restore", local(&sent));
     w.call("POST", &restore, json!({}), 200);
     assert_eq!(w.album(id).await, (json!(3), before), "restored");
+}
+
+async fn a_restored_song_is_found_again(w: &World) {
+    let folder = w.folder("Found");
+    w.dav("Found/comet.flac", &song(&["TITLE=comet", "ALBUM=Found"]));
+    let owner = [w.owner.as_str()];
+    see(w, &owner, &["comet"], &["comet"]).await;
+    let file = w.file(&folder, "comet.flac");
+    let gone = w.f.rest(&w.owner, "DELETE", &node(&file), None);
+    assert_eq!(gone.status, 204, "{}", gone.text);
+    see(w, &owner, &["comet"], &[]).await;
+    let path = format!("/api/files/v1/trash/{}/restore", local(&file));
+    w.call("POST", &path, json!({}), 200);
+    see(w, &owner, &["comet"], &["comet"]).await;
+}
+
+/// Waits until each of `people` has just `titles` of the songs named `all`, both in their
+/// library and in search.
+async fn see(w: &World, people: &[&str], all: &[&str], titles: &[&str]) {
+    let seen = |who: &str| {
+        let list =
+            w.f.rest(who, "GET", "/api/music/v1/tracks?limit=200", None)
+                .body;
+        let listed: Vec<&str> = (list["items"].as_array().into_iter().flatten())
+            .filter_map(|track| track["title"].as_str())
+            .collect();
+        all.iter()
+            .map(|title| {
+                let path = format!("/api/v1/search?mode=lexical&type=music/track&query={title}");
+                let found = w.f.rest(who, "GET", &path, None).body;
+                let found = found["items"].as_array().is_some_and(|f| !f.is_empty());
+                ((*title).to_owned(), listed.contains(title), found)
+            })
+            .collect::<Vec<_>>()
+    };
+    let started = Instant::now();
+    for who in people {
+        loop {
+            let now = seen(who);
+            let right = |(title, listed, found): &(String, bool, bool)| {
+                let wanted = titles.contains(&title.as_str());
+                (*listed, *found) == (wanted, wanted)
+            };
+            if now.iter().all(right) {
+                break;
+            }
+            assert!(started.elapsed() < DEADLINE, "{now:?}, not {titles:?}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
 }

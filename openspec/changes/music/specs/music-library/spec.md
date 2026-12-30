@@ -66,7 +66,7 @@ A changed file SHALL be re-indexed; a moved or renamed file SHALL keep its track
 
 ### Requirement: Trashed files are hidden and restored files reappear
 
-On `dev.stube.files.file.trashed` the module SHALL hide the track from every REST, MCP, OpenSubsonic, search, stream and artwork path while keeping its row, annotations and playlist entries, and SHALL emit `dev.stube.music.track.deleted`; on `dev.stube.files.file.restored` it SHALL show the track again and emit `dev.stube.music.track.created`. Albums and artists with only trashed tracks SHALL be hidden.
+On `dev.stube.files.file.trashed` the module SHALL hide the track from every REST, MCP, OpenSubsonic, search, stream and artwork path while keeping its row, annotations and playlist entries, and SHALL emit `dev.stube.music.track.trashed`; on `dev.stube.files.file.restored` it SHALL show the track again and emit `dev.stube.music.track.created`. Albums and artists with only trashed tracks SHALL be hidden.
 
 #### Scenario: Trashed track hidden
 
@@ -81,7 +81,7 @@ On `dev.stube.files.file.trashed` the module SHALL hide the track from every RES
 #### Scenario: Restored track reappears
 
 - **WHEN** the member restores the file from the trash
-- **THEN** the track is listed again with the same id, its stars and playlist entries are back, and `dev.stube.music.track.created` is emitted
+- **THEN** the track is listed and found by search again with the same id, its stars and playlist entries are back, and `dev.stube.music.track.created` is emitted
 
 #### Scenario: Album of a trashed folder
 
@@ -144,7 +144,7 @@ On `dev.stube.files.folder.moved` and on `dev.stube.files.folder.updated` whose 
 #### Scenario: Trashed track deleted for good
 
 - **WHEN** a trashed audio file is deleted permanently and Files publishes `deleted` with the version it was trashed with
-- **THEN** the track, its playlist entries and its annotations are removed
+- **THEN** the track, its playlist entries and its annotations are removed and `dev.stube.music.track.deleted` is emitted
 
 ### Requirement: Tags are read from the common formats
 
@@ -494,7 +494,7 @@ The module SHALL contribute search sources for `music/track`, `music/album`, `mu
 
 ### Requirement: Library events
 
-The module SHALL emit `dev.stube.music.track|album|artist|playlist.created|updated|deleted` CloudEvents in the changing transaction, client-visible with read permission `view`, carrying ids and counts but no titles, with `subject_version` equal to the object's revision.
+The module SHALL emit `dev.stube.music.track|album|artist|playlist.created|updated|deleted` and `dev.stube.music.track.trashed` CloudEvents in the changing transaction, client-visible with read permission `view`, carrying ids and counts but no titles, with `subject_version` equal to the object's revision.
 
 #### Scenario: Client notified of a new album
 

@@ -17,7 +17,10 @@ use uuid::Uuid;
 pub const TRACK_CREATED: &str = "dev.stube.music.track.created";
 /// The event a changed track publishes.
 pub const TRACK_UPDATED: &str = "dev.stube.music.track.updated";
-/// The event a trashed or deleted track publishes.
+/// The event a track publishes when its file goes to the trash. Not `deleted`, which the core
+/// takes as final: Search would refuse the restored track.
+pub const TRACK_TRASHED: &str = "dev.stube.music.track.trashed";
+/// The event a deleted track publishes.
 pub const TRACK_DELETED: &str = "dev.stube.music.track.deleted";
 /// The event a new album publishes.
 pub const ALBUM_CREATED: &str = "dev.stube.music.album.created";
@@ -38,7 +41,7 @@ pub const PLAYLIST_UPDATED: &str = "dev.stube.music.playlist.updated";
 /// The event a deleted playlist publishes.
 pub const PLAYLIST_DELETED: &str = "dev.stube.music.playlist.deleted";
 
-/// Adds the twelve library event types, each visible to a client that can `view` its
+/// Adds the library event types, each visible to a client that can `view` its
 /// subject (music design D13).
 pub fn contribute(contributions: &mut Contributions) {
     for type_ in event_types() {
@@ -52,6 +55,7 @@ pub fn event_types() -> Vec<&'static str> {
     vec![
         TRACK_CREATED,
         TRACK_UPDATED,
+        TRACK_TRASHED,
         TRACK_DELETED,
         ALBUM_CREATED,
         ALBUM_UPDATED,
@@ -288,7 +292,7 @@ pub(crate) async fn publish_artist(
     search_resubmit(ctx, tx, "artist", artist_id, type_, revision).await
 }
 
-/// Submits (or, for a deletion, removes) the search document of the changed object.
+/// Submits (or, for a deletion or the trash, removes) the search document of the changed object.
 async fn search_resubmit(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -297,7 +301,7 @@ async fn search_resubmit(
     type_: &str,
     revision: i64,
 ) -> Result<(), ErrorCode> {
-    if type_.ends_with(".deleted") {
+    if type_.ends_with(".deleted") || type_ == TRACK_TRASHED {
         crate::search::remove(ctx, tx, type_name, id, revision).await
     } else {
         crate::search::submit(ctx, tx, type_name, id).await
