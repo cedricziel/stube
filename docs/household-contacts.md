@@ -366,8 +366,19 @@ What you add to the household's address book stays when you leave. Nobody can re
 private address book then, not even the owner of the household or you. It is kept for 30
 days: if you join the same household again in that time, it is yours as before. Connect your
 phone again, because old app passwords do not work any more. After 30 days it is deleted. To
-take your contacts with you, save **Private** as a file before you leave, as described
-above. **Settings → My data → Export my data** on the web has them too.
+take your contacts with you, save **Private** and the address books that you added as files
+before you leave, as described above. **Settings → My data → Export my data** on the web has them too.
+
+The same holds for address books that you added and only you see. One that you shared stays
+for the people who have it.
+
+**Take over an address book whose owner has left.** After 30 days, or when they deleted their
+account, an address book that they shared has no owner any more, and the list says "Its owner
+has left". Open the menu beside it, choose **Take over address book** and confirm. You become
+its owner, so you can share, rename and delete it. Nobody else gets or loses access. You can
+do this if you can change the address book. If nobody can change it, everyone who sees it
+can. The first person who confirms gets it, and an owner who joins again later does not get
+it back.
 
 A guest keeps the private address book that they had as a member, and does not see the
 household's contacts.

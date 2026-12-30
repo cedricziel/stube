@@ -2,6 +2,7 @@
   import type { ModuleContext } from "@stube/sdk";
   import {
     clientOf,
+    ownerless,
     within,
     type Book,
     type Key,
@@ -37,7 +38,9 @@
   title={t.leave.title(name)}
   description={seen_by === "household"
     ? t.leave.household(name, can_change)
-    : t.leave.people(name, whose)}
+    : ownerless(book)
+      ? t.leave.ownerless(name)
+      : t.leave.people(name, whose)}
   action={t.menu.leave}
   danger
   lost={t.leave.lost}

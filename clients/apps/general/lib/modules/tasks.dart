@@ -50,6 +50,9 @@ typedef _ListInfo = ({
   /// Who added it, if a person did.
   String? owner,
 
+  /// Whether it has no owner, and the person can become it.
+  bool canTakeOver,
+
   /// The others who see it, unless the person may not know them.
   List<String>? people,
 
@@ -98,10 +101,13 @@ class _TasksState extends State<_Tasks> {
   /// Whether chosen people see the list, not the whole household.
   bool isChosen(_ListInfo list) => list.seenBy == 'people';
 
+  /// Whether its owner has left, and the others go on using it.
+  bool ownerless(_ListInfo list) => ofOther(list) && list.owner == null;
+
   /// Whether somebody else added the list and lets this person use it.
   bool ofOther(_ListInfo list) =>
       list.kind == 'added' &&
-      list.owner != null &&
+      list.seenBy != null &&
       list.owner != widget.ctx.session.accountId;
 
   /// Whether the person can choose who else uses it.
@@ -234,6 +240,7 @@ class _TasksState extends State<_Tasks> {
             kind: row['kind'] as String?,
             seenBy: row['seen_by'] as String?,
             owner: row['owner'] as String?,
+            canTakeOver: row['can_take_over'] == true,
             people: (row['people'] as List<Object?>?)?.cast<String>(),
             canChange: row['can_change'] as bool? ?? true,
             tasks: row['tasks'] as int? ?? 0,
@@ -833,7 +840,11 @@ class _TasksState extends State<_Tasks> {
       builder: (context) => AlertDialog(
         title: Text(share.leaveQuestion(list.name)),
         content: Text(
-          share.leaveEffect(names[list.owner], keep: !isChosen(list)),
+          share.leaveEffect(
+            names[list.owner],
+            keep: !isChosen(list),
+            ownerless: ownerless(list),
+          ),
         ),
         actions: [
           TextButton(
@@ -868,6 +879,46 @@ class _TasksState extends State<_Tasks> {
     await refresh(message: message);
   }
 
+  /// Makes the person the owner of a list whose owner has left.
+  Future<void> takeOver(_ListInfo list) async {
+    final agreed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(share.takeOverQuestion(list.name)),
+        content: Text(share.takeOverEffect(change: list.canChange)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(says.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(share.takeOver),
+          ),
+        ],
+      ),
+    );
+    if (agreed != true || !mounted || !idle) return;
+    setState(() {
+      busy = true;
+      notice = null;
+    });
+    var message = share.tookOver(list.name);
+    try {
+      await TasksApi(widget.api).takeOverTaskList(id: list.id);
+    } on Object catch (e) {
+      message = switch (e) {
+        StubeProblem(status: 403 || 404) => share.notAllowed,
+        StubeProblem(status: 409) => share.hasOwner,
+        StubeProblem(status: 507) => says.tooManyLists,
+        _ => says.unconfirmed,
+      };
+    }
+    if (!mounted) return;
+    busy = false;
+    await refresh(message: message);
+  }
+
   /// Gives the open list its menu. The private one has nothing to offer.
   Widget listMenu(_ListInfo? list, Widget child) => StubeItemMenu(
     label: says.actionsFor(list == null ? '' : nameOf(list)),
@@ -877,6 +928,8 @@ class _TasksState extends State<_Tasks> {
       if (idle && list != null) ...[
         if (canShare(list))
           action(share.share, () => unawaited(shareList(list))),
+        if (list.canTakeOver)
+          action(share.takeOver, () => unawaited(takeOver(list))),
         if (canName(list)) action(editListWord, () => beginEdit(_Edit.rename)),
         if (canName(list) && list.deletable == true)
           action(says.deleteList, () => removeList(list), destructive: true),
@@ -1399,7 +1452,12 @@ class _TasksState extends State<_Tasks> {
           SizedBox(width: tokens.space2),
           Expanded(
             child: Text(
-              list != null && ofOther(list)
+              list != null && ownerless(list)
+                  ? share.ownerLeft(
+                      change: list.canChange,
+                      take: list.canTakeOver,
+                    )
+                  : list != null && ofOther(list)
                   ? share.sharedBy(
                       names[list.owner],
                       change: list.canChange,
@@ -1672,6 +1730,11 @@ class _TasksState extends State<_Tasks> {
                 TextButton(
                   onPressed: idle ? () => unawaited(shareList(chosen)) : null,
                   child: Text(share.share),
+                ),
+              if (chosen != null && chosen.canTakeOver)
+                TextButton(
+                  onPressed: idle ? () => unawaited(takeOver(chosen)) : null,
+                  child: Text(share.takeOver),
                 ),
               if (chosen == null || canName(chosen))
                 TextButton(

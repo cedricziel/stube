@@ -20,6 +20,8 @@ export interface List {
   /** False for a list that somebody else only lets this person see. */
   can_change?: boolean;
   owner?: string;
+  /** It has no owner, and this person can become it. */
+  can_take_over?: boolean;
 }
 /** Whether the person can change what is in it. */
 export const changes = (list?: List): boolean => list?.can_change !== false;

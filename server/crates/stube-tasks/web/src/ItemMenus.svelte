@@ -18,6 +18,7 @@
     removeList,
     owns,
     share,
+    takeOver,
     leave,
   }: {
     tasks: readonly T[];
@@ -39,6 +40,7 @@
     /** Whether the person added it, and shares, renames and deletes it. */
     owns: (list: L) => boolean;
     share: (list: L) => void;
+    takeOver: (list: L) => void;
     /** Ends the share that names this person, if there is one. */
     leave: (list: L) => (() => void) | undefined;
   } = $props();
@@ -152,6 +154,18 @@
               disabled: busy,
               onselect: () => {
                 share(list);
+              },
+            },
+          ]
+        : []),
+      ...(list.can_take_over
+        ? [
+            {
+              id: "take-over",
+              label: "Take over list",
+              disabled: busy,
+              onselect: () => {
+                takeOver(list);
               },
             },
           ]
