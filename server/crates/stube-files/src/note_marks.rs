@@ -43,6 +43,30 @@ pub struct Marks {
     pub addresses: Vec<Address>,
 }
 
+/// Whether two texts differ in nothing but what their links and pictures lead to.
+#[must_use]
+pub(crate) fn same_words(a: &str, b: &str) -> bool {
+    a == b || words(a) == words(b)
+}
+
+/// The text around the targets of the links and pictures.
+fn words(text: &str) -> Vec<&str> {
+    let marks = read(text);
+    let links = marks.links.into_iter().map(|link| link.at);
+    let mut targets: Vec<_> = links
+        .chain(marks.addresses.into_iter().map(|address| address.at))
+        .collect();
+    targets.sort_unstable_by_key(|at| at.start);
+    let mut words = Vec::with_capacity(targets.len() + 1);
+    let mut done = 0;
+    for at in targets {
+        words.push(&text[done..at.start]);
+        done = at.end;
+    }
+    words.push(&text[done..]);
+    words
+}
+
 /// The compared form of a note's name: its last part, without `.md` and without case.
 #[must_use]
 pub fn key(name: &str) -> String {
@@ -429,6 +453,23 @@ mod tests {
     thread_local! {
         /// How many signs were looked at to tell which ones are escaped.
         pub(super) static LOOKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn only_targets_may_differ() {
+        let before = "# Trip\n[[Bread#Oven|bake]] ![x](Map.png) `[[Bread]]`";
+        let after = "# Trip\n[[Old/Bread#Oven|bake]] ![x](../Map.png) `[[Bread]]`";
+        assert!(same_words(before, after));
+        for other in [
+            "# Trips\n[[Old/Bread#Oven|bake]] ![x](../Map.png) `[[Bread]]`",
+            "# Trip\n[[Old/Bread#Fire|bake]] ![x](../Map.png) `[[Bread]]`",
+            "# Trip\n[[Old/Bread#Oven|cook]] ![x](../Map.png) `[[Bread]]`",
+            "# Trip\n[[Old/Bread#Oven|bake]] ![x](../Map.png) `[[Old/Bread]]`",
+            "# Trip\n[[Old/Bread#Oven|bake]] `[[Bread]]`",
+            "# Trip\n[[Old/Bread#Oven|bake]] ![x](../Map.png) `[[Bread]]` and more",
+        ] {
+            assert!(!same_words(before, other), "{other}");
+        }
     }
 
     #[test]

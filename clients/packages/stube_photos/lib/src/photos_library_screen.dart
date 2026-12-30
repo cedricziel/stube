@@ -31,6 +31,7 @@ import 'photos_library_visibility.dart';
 import 'photos_selection_action.dart';
 import 'photos_send_copy.dart';
 import 'photos_share_several_panel.dart';
+import 'photos_sheet_over.dart';
 import 'photos_video_page.dart';
 
 /// Builds one memory-only loader for a signed-in session.
@@ -556,10 +557,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
     // Larger text may no longer leave room for both.
     MediaQuery.textScalerOf(context);
-    if (ModalRoute.isCurrentOf(context) == false || !_onScreen) {
-      _selection?.saving = null;
-      _selection?.sharing = null;
-    }
+    final covered = ModalRoute.isCurrentOf(context) == false;
+    if (covered || !_onScreen) _selection?.saving = null;
+    // The sheet that shares covers this page itself.
+    if (!_onScreen) _selection?.sharing = null;
     _schedulePlaceStill();
   }
 
@@ -1920,7 +1921,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final saving = selection?.saving;
     final choosing = selection != null && selection.choosing;
     final sharing = selection?.sharing;
-    final covered = choosing || saving != null || sharing != null;
+    final covered = choosing || saving != null;
     // A system Back closes a photo beside the grid first.
     final ownsBack =
         _onScreen &&
@@ -1934,7 +1935,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       },
       child: Column(
         children: [
-          if (selection == null || saving != null || sharing != null)
+          if (selection == null || saving != null)
             const SizedBox.shrink()
           else if (widget.onPick != null)
             _pickBar(selection)
@@ -1951,32 +1952,35 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
               removeTop: _selectionHasBars,
               // While picking the album there is no row below.
               removeBottom: _selectionHasBars && !choosing,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  // The list stays, and with it the person's place.
-                  ExcludeFocus(
-                    excluding: covered,
-                    child: Offstage(offstage: covered, child: grid),
-                  ),
-                  if (saving != null && selection != null)
-                    _saveSelection(selection, saving, session, generation),
-                  if (sharing != null && selection != null)
-                    _shareSelection(selection, sharing, session, generation),
-                  if (choosing)
-                    SafeArea(
-                      top: false,
-                      child: SingleChildScrollView(
-                        key: ObjectKey(selection),
-                        child: _albumPicker(
-                          selection,
-                          owner,
-                          session,
-                          generation,
+              child: PhotosSheetOver(
+                sheet: sharing != null && selection != null
+                    ? _shareSelection(selection, sharing, session, generation)
+                    : null,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // The list stays, and with it the person's place.
+                    ExcludeFocus(
+                      excluding: covered,
+                      child: Offstage(offstage: covered, child: grid),
+                    ),
+                    if (saving != null && selection != null)
+                      _saveSelection(selection, saving, session, generation),
+                    if (choosing)
+                      SafeArea(
+                        top: false,
+                        child: SingleChildScrollView(
+                          key: ObjectKey(selection),
+                          child: _albumPicker(
+                            selection,
+                            owner,
+                            session,
+                            generation,
+                          ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -1991,10 +1995,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   /// Whether the selection has its bar above the grid and its actions below it.
   bool get _selectionHasBars =>
-      widget.onPick == null &&
-      _selection != null &&
-      _selection!.saving == null &&
-      _selection!.sharing == null;
+      widget.onPick == null && _selection != null && _selection!.saving == null;
 
   String _selectedWords(_Selection selection) {
     final count = selection.photos.length;
@@ -2177,7 +2178,6 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         });
         _keepMonths();
       },
-      fills: true,
       client: OwnerAlbumContentsClient(
         session: session,
         httpClient: widget

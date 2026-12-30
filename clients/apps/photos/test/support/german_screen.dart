@@ -6,7 +6,7 @@ final _english = RegExp(
   caseSensitive: false,
 );
 final _informal = RegExp(
-  r'\b(du|dein\w*|dir|dich|versuche|wähle|prüfe|öffne|erlaube)\b',
+  r'\b(du|dein\w*|dir|dich|versuche|wähle|prüfe|öffne|erlaube|melde|schaffe|setze|tippe|sieh|lass|bestätige)\b',
   caseSensitive: false,
 );
 

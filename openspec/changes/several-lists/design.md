@@ -159,11 +159,14 @@ both accounts on a phone in one step. `/.well-known/caldav` stays with Calendar.
 - Each list says `supported-calendar-component-set` `VTODO`, and privileges as in decision 9
   of `several-calendars`.
 - A task to tick off is one `VTODO`. `SUMMARY` is its name, `STATUS` and `COMPLETED` whether it
-  is done. A change on the web replaces only these lines. All others, such as `DUE`, notes and
-  alarms, stay byte for byte.
-- A weekly task has `DUE` as a date and `RRULE:FREQ=WEEKLY`. A phone that completes it moves it
-  on by one week, as **Complete** does. A phone that moves the date changes the date.
-  An unassigned one goes to the person who completes it.
+  is done; without `STATUS`, `COMPLETED` or 100 percent say so, and a cancelled one counts as
+  done. A change on the web replaces only these lines, a `PERCENT-COMPLETE` that is there, and
+  the marks of a newer version (`DTSTAMP`, `LAST-MODIFIED`). `SEQUENCE` goes up when the date
+  moves. All others, such as `DUE`, notes and alarms, stay byte for byte.
+- A weekly task has `DUE` as a date and `RRULE:FREQ=WEEKLY`. Its `DTSTART` is the same date,
+  because a rule needs a start. One from a phone that names a time keeps it. A phone that
+  completes it moves it on by one week, as **Complete** does. A phone that moves the date
+  changes the date. An unassigned one goes to the person who completes it.
 - Other repeating tasks from a phone are kept and shown as a task to tick off.
 - Names, rename, `MKCALENDAR` and deleting a list are refused as for calendars.
 - A list has room for 5,000 tasks on the phone. A new one above that is 507.
@@ -226,7 +229,8 @@ Tasks declares the capability `events` for it.
 
 **On disk.** Tasks as JSON (RFC 8259), as today: an account export has the same three files as
 a household export, `tasks/lists.json`, `tasks/shopping.json` and `tasks/chores.json`, with only
-the lists that the account owns. Books as `contacts/added/<uuid>.vcf` with `book.json` for the name.
+the lists that the account owns. Books as `contacts/added/<uuid>/contacts.vcf` with `book.json` beside
+it for the name, as calendars.
 
 ## Problems
 

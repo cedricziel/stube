@@ -24,6 +24,7 @@ import 'photos_people_initials.dart';
 import 'photos_search_albums_controller.dart' show albumCoverAssetId;
 import 'photos_send_copy.dart';
 import 'photos_share_several_panel.dart';
+import 'photos_sheet_over.dart';
 import 'photos_video_page.dart';
 import 'shared_album_leave.dart';
 
@@ -1461,6 +1462,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         ModalRoute.isCurrentOf(context) == false) {
       _savingGeneration = null;
     }
+    // Nor the sheet that shares, which is above every tab.
+    if (!TickerMode.valuesOf(context).enabled) _sharingChosen = null;
   }
 
   void _closeSave() => setState(() {
@@ -1905,7 +1908,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             if (!choosing || !_closeInner()) widget.onBack();
           },
         },
-        child: _buildContents(context),
+        child: PhotosSheetOver(
+          sheet: _shareSheet(_generation),
+          child: _buildContents(context),
+        ),
       ),
     );
     final above = _sharing
@@ -1982,6 +1988,26 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     });
   }
 
+  /// The sheet that shares the chosen photos, while there is one.
+  Widget? _shareSheet(int generation) {
+    final copies = widget.copies;
+    final items = _sharingChosen;
+    if (items == null || copies == null || _accessLost) return null;
+    bool shown() => _current(generation) && identical(items, _sharingChosen);
+    return PhotosShareSeveralPanel(
+      items: items,
+      service: copies,
+      client: OwnerAlbumContentsClient(
+        session: widget.session,
+        httpClient: widget.httpClient,
+        isCurrent: shown,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+      ),
+      isCurrent: shown,
+      close: _closeShare,
+    );
+  }
+
   Widget _buildContents(BuildContext context) {
     final generation = _generation;
     final dialog = widget.copies?.archiveDialog;
@@ -2004,23 +2030,6 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         ),
         isCurrent: current,
         close: _closeSave,
-        fills: widget.fillsPage,
-      );
-    }
-    final copies = widget.copies;
-    if (_sharingChosen case final items? when copies != null && !_accessLost) {
-      bool shown() => _current(generation) && identical(items, _sharingChosen);
-      return PhotosShareSeveralPanel(
-        items: items,
-        service: copies,
-        client: OwnerAlbumContentsClient(
-          session: widget.session,
-          httpClient: widget.httpClient,
-          isCurrent: shown,
-          onAuthenticationFailure: widget.onAuthenticationFailure,
-        ),
-        isCurrent: shown,
-        close: _closeShare,
         fills: widget.fillsPage,
       );
     }

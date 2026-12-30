@@ -1017,15 +1017,8 @@ async fn added(ctx: &ModuleCtx, who: &Principal, name: &str) -> super::Place {
 
 #[tokio::test]
 async fn default_books_ignore_added_ones() {
-    use stube_sdk::exports::ExportTarget::{Account, Household};
     let (_db, ctx, home, [anna, bert]) = exporting().await;
     let scope = TxScope::for_job(home, "contacts.members");
-    let account = anna.account_id().unwrap();
-    let files = async || {
-        let household = exported(&ctx, home, Household).await;
-        (household, exported(&ctx, home, Account(account)).await)
-    };
-    let before = files().await;
     let books = Books::open(&ctx, &anna, false).await.unwrap();
     let default = [books.shared, books.private];
     drop(books);
@@ -1047,7 +1040,6 @@ async fn default_books_ignore_added_ones() {
     assert!(books.places().any(|place| place == club));
     assert_eq!(books.name(club), "Club");
     drop(books);
-    assert_eq!(files().await, before);
     // Nobody else finds it, or a contact in it.
     let books = Books::open(&ctx, &bert, false).await.unwrap();
     assert_eq!(books.places().count(), 2);
@@ -1057,4 +1049,75 @@ async fn default_books_ignore_added_ones() {
     let books: Vec<_> = all.unwrap().into_iter().map(|row| row.place).collect();
     assert_eq!(books.len(), 3);
     assert!(!books.contains(&club) && !books.contains(&orphan));
+}
+
+/// The files of an added book in an export.
+fn files_of(place: super::Place, name: &str) -> [(String, String); 2] {
+    let folder = format!("contacts/added/{}", place.id());
+    [
+        (
+            format!("{folder}/book.json"),
+            format!(r#"{{"name":"{name}"}}"#),
+        ),
+        (format!("{folder}/contacts.vcf"), card(name)),
+    ]
+}
+
+#[tokio::test]
+async fn account_export_holds_my_added_books() {
+    use stube_sdk::exports::ExportTarget::Account;
+    let (_db, ctx, home, [anna, bert]) = exporting().await;
+    let files = async |who: &Principal| {
+        let files = exported(&ctx, home, Account(who.account_id().unwrap())).await;
+        let (added, rest) = files
+            .into_iter()
+            .partition::<Vec<_>, _>(|(path, _)| path.starts_with("contacts/added/"));
+        assert_eq!(rest.len(), 1);
+        added
+    };
+    let club = added(&ctx, &anna, "Club").await;
+    let gone = added(&ctx, &anna, "Gone").await;
+    let orphan = added(&ctx, &anna, "Choir").await;
+    let theirs = added(&ctx, &bert, "Team").await;
+    let mut tx = ctx.begin(&TxScope::for_job(home, "test")).await.unwrap();
+    for (statement, id) in [
+        ("UPDATE books SET deleted_at=now() WHERE id=$1", gone.id()),
+        ("UPDATE books SET account_id=NULL WHERE id=$1", orphan.id()),
+    ] {
+        let done = sqlx::query(statement).bind(id).execute(tx.conn()).await;
+        done.unwrap();
+    }
+    tx.commit().await.unwrap();
+    assert_eq!(files(&anna).await, files_of(club, "Club"));
+    assert_eq!(files(&bert).await, files_of(theirs, "Team"));
+}
+
+#[tokio::test]
+async fn household_export_leaves_added_books_out() {
+    use stube_sdk::{
+        authz::{SubjectRef, TupleKey, TupleWrite},
+        exports::ExportTarget::Household,
+    };
+    let (_db, ctx, home, [anna, bert]) = exporting().await;
+    let before = exported(&ctx, home, Household).await;
+    let club = added(&ctx, &anna, "Club").await;
+    let share = async |subject| {
+        let mut tx = ctx.begin(&TxScope::for_job(home, "test")).await.unwrap();
+        let key = TupleKey::new(super::ADDED.object(club.id()), "viewer", subject);
+        let grant = [TupleWrite::permanent(key)];
+        let authz = ctx.authz().unwrap();
+        authz.write(&mut tx, &anna, &grant, &[]).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    // The note is the same, and one person who sees it is not everyone.
+    let one = bert.account_id().unwrap().uuid();
+    share(SubjectRef::new("core/account", one)).await;
+    assert_eq!(exported(&ctx, home, Household).await, before);
+    share(SubjectRef::new("core/household", home.uuid()).with_relation("edit")).await;
+    let mut files = exported(&ctx, home, Household).await;
+    let added: Vec<_> = files
+        .extract_if(.., |(path, _)| path.starts_with("contacts/added/"))
+        .collect();
+    assert_eq!(added, files_of(club, "Club"));
+    assert_eq!(files, before);
 }

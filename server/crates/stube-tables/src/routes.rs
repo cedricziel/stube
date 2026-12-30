@@ -7,13 +7,14 @@ use axum::{
 use serde_json::{Value, json};
 use stube_sdk::{
     Contributions, ModuleError, RouteMeta, RouteSpec,
-    mcp::{OutputTrust, ToolAnnotations, ToolSpec},
+    mcp::{OutputTrust, ResourceSpec, ToolAnnotations, ToolSpec},
     openapi::openapi::Components,
     route::IdempotencyMode,
 };
 
 const ROOT: &str = "/tables";
 const TABLE: &str = "/tables/{id}";
+const EXPORT: &str = "/tables/{id}/export";
 const FIELDS: &str = "/tables/{id}/fields";
 const ROWS: &str = "/tables/{id}/rows";
 const ROW: &str = "/tables/{id}/rows/{row}";
@@ -54,7 +55,10 @@ fn schemas() -> Value {
     });
     let cells = json!({"type":"object","additionalProperties":reference("TableCell")});
     let revision = json!({"type":"integer","format":"int64"});
+    let export_link = json!({"type":"object","required":["uri"],"properties":{
+        "uri":{"type":"string","description":"Global table resource URI in the form stube:tables:collection:<UUID>"}}});
     json!({
+        "TableResourceLink":export_link,
         "TableCell":{"oneOf":variants},
         "TableRow":{"type":"object","required":["id","revision","cells"],"properties":{"id":uuid,"revision":revision,"cells":cells}},
         "DeletedTableRow":{"type":"object","required":["id","revision"],"properties":{"id":uuid,"revision":revision}},
@@ -193,7 +197,7 @@ fn member_endpoints() -> [Endpoint; 3] {
     ]
 }
 
-fn endpoints() -> [Endpoint; 6] {
+fn endpoints() -> [Endpoint; 7] {
     [
         (
             "list",
@@ -202,6 +206,15 @@ fn endpoints() -> [Endpoint; 6] {
             Method::GET,
             ROOT,
             get(super::list),
+            None,
+        ),
+        (
+            "read",
+            "readTable",
+            "Download a table's schema and rows as a ZIP archive by UUID",
+            Method::GET,
+            EXPORT,
+            get(super::export),
             None,
         ),
         (
@@ -376,21 +389,27 @@ fn build_endpoint(
     components: &Components,
     (action, operation, description, method, path, handler, body): Endpoint,
 ) -> Result<(RouteSpec, ToolSpec), ModuleError> {
-    let tagged =
-        !path.starts_with(APPS) && !matches!(action, "list" | "list_rows" | "list_members");
+    let tagged = !path.starts_with(APPS)
+        && !matches!(action, "list" | "list_rows" | "list_members" | "read");
     let read = method == Method::GET;
     let output = match action {
         "list" => "HouseholdTablePage",
         "list_members" => "TableMemberPage",
         "list_apps" => "HouseholdAppListing",
         "list_rows" => "TableRowPage",
+        "read" => "TableResourceLink",
         "delete_row" => "DeletedTableRow",
         "get_row" | "add_row" | "edit_row" => "TableRow",
         "get_app" | "publish_app" | "unpublish_app" => "HouseholdApp",
         _ => "HouseholdTable",
     };
+    let content = if action == "read" {
+        json!({"application/zip":{"schema":{"type":"string","format":"binary"}}})
+    } else {
+        json!({"application/json":{"schema":reference(output)}})
+    };
     let mut op = json!({"operationId":operation,"tags":["tables"],"responses":{"200":{
-        "description":description,"content":{"application/json":{"schema":reference(output)}}
+        "description":description,"content":content
     }}});
     if tagged {
         op["responses"]["200"]["headers"] = json!({"ETag":{"schema":{"type":"string"}}});
@@ -398,6 +417,9 @@ fn build_endpoint(
     let (args, params) = request_args(definitions, action, path, read, body);
     op["parameters"] = json!(params);
     let mut meta = RouteMeta::rest(&method);
+    if action == "read" {
+        meta = meta.streaming();
+    }
     let mut tool = ToolSpec::builder(action, description, description)
         .rest_counterpart(method.as_str(), path)
         .annotations(ToolAnnotations::new(
@@ -440,5 +462,6 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
         out.add(route);
         out.add(tool);
     }
+    out.add(ResourceSpec::new("collection", "application/zip", false));
     Ok(())
 }

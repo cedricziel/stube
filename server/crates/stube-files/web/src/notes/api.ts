@@ -140,6 +140,22 @@ export async function listTagged(
   return new Set(entries.map((entry) => entry.id));
 }
 
+/** What a move did, or would do. `kept` names notes with a link that may lead nowhere afterwards. */
+export type Moved = Schemas["MovedNote"];
+
+/** Moves a note within its notebook with the links to it and in it, or only says what would change. */
+export async function moveNote(
+  api: ApiAccess,
+  note: string,
+  body: Schemas["MoveNote"],
+  key: string,
+  signal: AbortSignal,
+): Promise<Moved> {
+  const params = { path: { id: pathId(note) }, header: { "Idempotency-Key": key } };
+  const { data } = await clientOf(api).POST("/api/files/v1/files/{id}/note-move", { params, body, signal });
+  return data;
+}
+
 /** What a rename did, or would do. `not_changed` counts the notes that keep a link to the old name. */
 export type Renamed = Omit<Schemas["RenamedNote"], "id">;
 

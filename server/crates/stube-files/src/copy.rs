@@ -165,7 +165,7 @@ impl JobPayload for CopyPayload {
 pub struct CopyAccepted {
     /// The destination folder, visible while its descendants are copied.
     pub folder: NodeItem,
-    /// The job that fills the folder.
+    /// The job that fills the folder. It cannot be looked up; the folder shows the state.
     pub job: String,
 }
 
@@ -1125,7 +1125,10 @@ fn copy_components() -> Components {
                 "required": ["folder", "job"],
                 "properties": {
                     "folder": { "$ref": "#/components/schemas/FilesNode" },
-                    "job": { "type": "string" }
+                    "job": {
+                        "type": "string",
+                        "description": "The job that fills the folder. It cannot be looked up; the folder shows the state."
+                    }
                 }
             }
         }

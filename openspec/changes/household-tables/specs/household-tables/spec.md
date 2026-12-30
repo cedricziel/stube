@@ -22,6 +22,11 @@ Tables SHALL offer the same authorized outcomes through REST and MCP and let mem
 - **WHEN** a reader exports via either client or transport
 - **THEN** the archive contains the same authorized schema and records for an unchanged table
 
+#### Scenario: Approved MCP resource copy
+- **WHEN** a reader calls the read-only `tables_read` tool for a visible table and reads the returned `stube:tables:collection:<uuid>` link with MCP `resources/read`
+- **THEN** `tables_read` returns that link and the resource read returns the same `application/zip` archive as REST
+- **AND** the resource read requires `tables:read`, an approval naming `tables_read` and a current `view` grant
+
 #### Scenario: Conflict
 - **WHEN** a member edits or deletes a stale revision
 - **THEN** both transports report 412 urn:stube:problem:precondition-failed and clients retain unsaved input for review
@@ -33,11 +38,12 @@ Tables SHALL offer the same authorized outcomes through REST and MCP and let mem
 #### Scenario: Revoked access
 - **WHEN** an owner revokes a member with an open grid and an unused export link
 - **THEN** discovery omits the table, both clients clear it on resync and the old link and any retry return the same 404 urn:stube:problem:not-found as a nonexistent table ID
+- **AND** MCP `resources/read` on the old `stube:tables:collection:<uuid>` link returns HTTP 200 with JSON-RPC -32602 and `data` equal to the REST 404 urn:stube:problem:not-found problem, with the same type and detail as a missing link
 
 #### Scenario: Hidden table matches a missing ID
 - **WHEN** a member with the required token scope but no current read grant (never granted or revoked) tries to read, query, export, download, mutate or replay a request against the table
 - **THEN** discovery omits it and REST and MCP each return the identical problem as for a nonexistent ID (404 urn:stube:problem:not-found) without data, cached results or side effects
-- **AND** MCP resources/read maps that problem to JSON-RPC -32602 with data.type urn:stube:problem:not-found for both hidden and missing links
+- **AND** MCP `resources/read` returns HTTP 200 with JSON-RPC -32602 and `data` equal to that REST 404 problem for both hidden and missing links
 
 #### Scenario: Wrong household
 - **WHEN** a member supplies an ID belonging to a different household

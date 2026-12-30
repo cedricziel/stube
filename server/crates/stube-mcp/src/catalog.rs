@@ -6,9 +6,8 @@
 //! `<module>:read`. The gate hides items rather than refusing them, so a disabled
 //! module's tool is unknown to the client, as design D12 requires.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::mcp::ToolSpec;
@@ -17,13 +16,6 @@ use stube_sdk::{HouseholdId, Problem};
 
 /// How long a client may cache a list result (design D3, SEP-2549).
 pub const TTL_MS: u64 = 300_000;
-
-/// How long a household's module choices are trusted before the store is asked again.
-///
-/// The store keeps its own copy for 5 seconds (`stube-db`'s `CACHE_TTL`), and this layer
-/// cannot see that copy's age, so it caches for the remainder of the documented 30-second
-/// bound: a change is visible within 25 + 5 seconds.
-pub const ENABLEMENT_TTL: Duration = Duration::from_secs(25);
 
 /// One contributed tool.
 #[derive(Debug, Clone)]
@@ -242,11 +234,11 @@ impl Catalog {
     }
 }
 
-/// The per-household module choices, cached for [`ENABLEMENT_TTL`] (design D12), so a
-/// change reaches this layer within 30 seconds at worst.
+/// The per-household module choices from core-foundation's [`HouseholdModules`] source
+/// (design D12). The source caches each household's set for 5 s and drops it on commit in
+/// the writing process, so this layer keeps no copy of its own.
 pub struct Enablement {
     source: Arc<dyn HouseholdModules>,
-    cache: Mutex<HashMap<HouseholdId, (Instant, BTreeSet<String>)>>,
 }
 
 impl std::fmt::Debug for Enablement {
@@ -259,44 +251,23 @@ impl Enablement {
     /// The choices of `source`.
     #[must_use]
     pub fn new(source: Arc<dyn HouseholdModules>) -> Self {
-        Self {
-            source,
-            cache: Mutex::new(HashMap::new()),
-        }
+        Self { source }
     }
 
-    /// The modules on for `household`, from the cache while it is younger than
-    /// [`ENABLEMENT_TTL`].
+    /// The modules on for `household`.
     ///
     /// # Errors
     ///
     /// What the store failed with.
-    pub async fn enabled(
-        &self,
-        household: HouseholdId,
-        now: Instant,
-    ) -> Result<BTreeSet<String>, Problem> {
-        if let Some((_, enabled)) = self
-            .cache
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&household)
-            .filter(|(read, _)| now.saturating_duration_since(*read) < ENABLEMENT_TTL)
-        {
-            return Ok(enabled.clone());
-        }
-        let enabled = self.source.enabled_set(household).await?;
-        self.cache
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(household, (now, enabled.clone()));
-        Ok(enabled)
+    pub async fn enabled(&self, household: HouseholdId) -> Result<BTreeSet<String>, Problem> {
+        self.source.enabled_set(household).await
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeSet, HashMap};
+    use std::sync::Mutex;
 
     use stube_sdk::BoxFuture;
     use stube_sdk::mcp::ToolAnnotations;
@@ -426,7 +397,7 @@ mod tests {
 
     /// Modules on for one household only, counting the store's lookups.
     struct Choices {
-        households: HashMap<HouseholdId, BTreeSet<String>>,
+        households: Mutex<HashMap<HouseholdId, BTreeSet<String>>>,
         lookups: Mutex<usize>,
     }
 
@@ -436,12 +407,13 @@ mod tests {
             household: HouseholdId,
             module: &'a str,
         ) -> BoxFuture<'a, Result<bool, Problem>> {
-            Box::pin(async move {
-                Ok(self
-                    .households
-                    .get(&household)
-                    .is_some_and(|modules| modules.contains(module)))
-            })
+            let enabled = self
+                .households
+                .lock()
+                .unwrap()
+                .get(&household)
+                .is_some_and(|modules| modules.contains(module));
+            Box::pin(async move { Ok(enabled) })
         }
 
         fn enabled_set(
@@ -449,9 +421,14 @@ mod tests {
             household: HouseholdId,
         ) -> BoxFuture<'_, Result<BTreeSet<String>, Problem>> {
             *self.lookups.lock().unwrap() += 1;
-            Box::pin(
-                async move { Ok(self.households.get(&household).cloned().unwrap_or_default()) },
-            )
+            let enabled = self
+                .households
+                .lock()
+                .unwrap()
+                .get(&household)
+                .cloned()
+                .unwrap_or_default();
+            Box::pin(async move { Ok(enabled) })
         }
     }
 
@@ -460,34 +437,36 @@ mod tests {
         let home = HouseholdId::new();
         let other = HouseholdId::new();
         let source = Arc::new(Choices {
-            households: HashMap::from([
+            households: Mutex::new(HashMap::from([
                 (home, BTreeSet::from(["demo".to_owned()])),
                 (other, BTreeSet::new()),
-            ]),
+            ])),
             lookups: Mutex::new(0),
         });
         let enablement = Enablement::new(source.clone());
-        let start = Instant::now();
 
         assert_eq!(
-            enablement.enabled(home, start).await.unwrap(),
+            enablement.enabled(home).await.unwrap(),
             BTreeSet::from(["demo".to_owned()])
         );
-        assert!(enablement.enabled(other, start).await.unwrap().is_empty());
-        // The first household's answer is cached; the second asked its own question.
+        assert!(enablement.enabled(other).await.unwrap().is_empty());
+        // No cache here: each read asks the source, so a source change is visible at once
+        // without crossing households.
+        source
+            .households
+            .lock()
+            .unwrap()
+            .insert(home, BTreeSet::new());
+        source
+            .households
+            .lock()
+            .unwrap()
+            .insert(other, BTreeSet::from(["demo".to_owned()]));
+        assert!(enablement.enabled(home).await.unwrap().is_empty());
         assert_eq!(
-            enablement
-                .enabled(home, start + Duration::from_secs(24))
-                .await
-                .unwrap(),
+            enablement.enabled(other).await.unwrap(),
             BTreeSet::from(["demo".to_owned()])
         );
-        assert_eq!(*source.lookups.lock().unwrap(), 2);
-        // After the window the store is asked again.
-        enablement
-            .enabled(home, start + ENABLEMENT_TTL)
-            .await
-            .unwrap();
-        assert_eq!(*source.lookups.lock().unwrap(), 3);
+        assert_eq!(*source.lookups.lock().unwrap(), 4);
     }
 }

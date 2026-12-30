@@ -40,6 +40,12 @@ export function notesServer() {
     most: 200,
     /** The notes that hold a tag. */
     tags: new Map<string, string[]>(),
+    /** What the last move back listed. */
+    undone: [] as { id: string; version: number }[],
+    /** The earlier texts of a note, the newest first. */
+    earlier: new Map<string, { text: string; version: number }[]>(),
+    /** Whether the person may see them. */
+    history: true,
     /** What was deleted, as it was. */
     trash: new Map<string, Stored>(),
     /** The keys of the requests that delete and bring back. */
@@ -75,6 +81,10 @@ export function notesServer() {
       for (const one of all) if (known.has(one.parent)) known.add(one.id);
     }
     return all.filter((one) => known.has(one.id) && one.id !== book);
+  };
+
+  const keep = (id: string, { text, version }: Stored): void => {
+    server.earlier.set(id, [{ text, version }, ...(server.earlier.get(id) ?? [])]);
   };
 
   function route(method: string, path: string, init: RequestInit): Response {
@@ -285,6 +295,71 @@ export function notesServer() {
         too_many_links: false,
       });
     }
+    if (url.pathname.endsWith("/members")) return Response.json({ items: [], next_cursor: null });
+    if (/\/files\/[\w-]+\/versions/.test(url.pathname)) {
+      const file = files.get(id);
+      if (!file || !server.history) return gone();
+      const back = /\/versions\/(\d+)\/restore$/.exec(url.pathname);
+      if (back) {
+        if (headers.get("if-match") !== `"${String(file.version)}"`)
+          return problem(412, "urn:stube:problem:precondition-failed", "Precondition failed");
+        const found = server.earlier.get(id)?.find((one) => one.version === Number(back[1]));
+        if (!found) return gone();
+        keep(id, file);
+        file.text = found.text;
+        file.version += 1;
+      }
+      // Each save is a day of its own.
+      const day = (version: number): string => `2026-12-${String(version).padStart(2, "0")}T10:00:00Z`;
+      return Response.json({
+        content_etag: `"${String(file.version)}"`,
+        keeps_all: true,
+        previous: null,
+        current: { size: file.text.length, saved_at: day(file.version) },
+        items: (server.earlier.get(id) ?? []).map(({ text, version }) => ({
+          version,
+          size: text.length,
+          saved_at: day(version),
+          replaced_at: day(version + 1),
+        })),
+        next_cursor: null,
+      });
+    }
+    if (method === "POST" && url.pathname.endsWith("/note-move")) {
+      const file = files.get(id);
+      if (!file) return gone();
+      const body = JSON.parse(init.body as string) as {
+        parent: string;
+        dry_run?: boolean;
+        change_links?: boolean;
+        undo?: { id: string; version: number }[];
+      };
+      const checked = server.whole && body.change_links !== false;
+      const from = checked ? (server.linked.get(id) ?? []) : [];
+      const many = from.length > server.most;
+      if (many && !body.dry_run)
+        return problem(409, "urn:stube:problem:files:too-many-links", "Too many notes link to this note");
+      const stay = many ? from : from.filter((one) => server.kept.has(one));
+      const changed = from.filter((one) => !stay.includes(one));
+      if (!body.dry_run) {
+        file.parent = body.parent;
+        server.undone = body.undo ?? [];
+        for (const one of changed) {
+          const other = files.get(one);
+          if (other) other.version += 1;
+        }
+      }
+      return Response.json({
+        id,
+        parent: body.parent,
+        changed: changed.length,
+        not_changed: stay.length,
+        kept: stay.map((one) => ({ id: one, name: files.get(one)?.name })),
+        changes: body.dry_run ? [] : changed.map((one) => ({ id: one, version: files.get(one)?.version })),
+        links_checked: checked,
+        too_many_links: many,
+      });
+    }
     const content = /^\/api\/files\/v1\/files\/([\w-]+)\/content$/.exec(
       url.pathname,
     );
@@ -302,6 +377,7 @@ export function notesServer() {
           "Precondition failed",
         );
       const { blob } = JSON.parse(init.body as string) as { blob: string };
+      keep(id, file);
       file.text = blobs.get(blob) ?? "";
       file.version += 1;
       return Response.json(

@@ -275,3 +275,11 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
   - `module_disabled_mid_backfill_stops_job`
 - [x] 21.3b Read a page again without using an attempt when a handler answers `not-settled` (D12). Prove with failing tests `a_page_that_waits_for_older_transactions_uses_no_attempt` and `a_waiting_page_lets_its_module_be_turned_off`.
 - [ ] 21.4 Fence restarted backfills with a generation so stale jobs cannot deliver a page, advance a cursor or complete a newer run. Prove with failing tests `restart_fences_an_older_backfill_page_before_delivery_or_progress`, `restart_fences_an_older_backfill_completion`, `restart_resets_adopted_backfill_job_retry_state` and `restart_rolls_back_when_no_queued_job_accepts_new_generation`.
+
+## 22. Household job list
+
+- [x] 22.1 Show a household only the kinds that declare `JobKind::household_visible()` (D6, module contract 1.47), in the list and the single-job routes; the instance routes keep all. Prove with `stube` `tests/household_job_list.rs::saved_entries_are_not_in_the_household_job_list`, `the_household_job_list_shows_work_that_people_asked_for` and `stube-jobs` `registry::tests::a_kind_is_shown_only_when_it_says_so`.
+
+## Spec amendments
+
+- "Household job administration" covered every job of the household. The new requirement "Household jobs are those that people asked for" narrows it to the kinds that a person starts as such; a job of another kind answers `not-found` (22.1).

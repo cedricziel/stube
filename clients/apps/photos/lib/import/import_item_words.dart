@@ -1,3 +1,4 @@
+import '../texts/import_words.dart';
 import 'foreground_import.dart';
 import 'import_queue.dart';
 import 'import_reasons.dart';
@@ -50,162 +51,155 @@ abstract final class ImportItemWords {
     String? notRunning,
     String? waiting,
     bool notInLibrary = false,
+    ImportWords says = const EnglishImportWords(),
   }) {
     switch (state) {
       case 'done':
-        if (notInLibrary) return _notInLibrary;
+        if (notInLibrary) {
+          // The lookup leaves out trashed and hidden photos and one the server has not made yet,
+          // so this is not a claim that it is gone (design A28).
+          return ImportItemReading(says.notFound, detail: says.notFoundNote);
+        }
         return _done(
+          says,
           reason,
           libraryHadIt: reason == 'in_library' || (!hasFile && hasAsset),
           albumAdded: albumAdded,
         );
       case 'skipped':
         return switch (reason) {
-          'duplicate' => const ImportItemReading(
-            'Left out',
-            detail: 'The same file was in this share twice.',
-          ),
-          'too_large' => const ImportItemReading(
-            'Too large',
-            detail: 'Stube does not take files this big.',
+          'duplicate' => ImportItemReading(says.leftOut, detail: says.twice),
+          'too_large' => ImportItemReading(
+            says.tooLarge,
+            detail: says.tooLargeNote,
           ),
           _ => ImportItemReading(
-            'Left out',
-            detail: ImportReasons.of(reason)?.words,
+            says.leftOut,
+            detail: ImportReasons.known(reason, says),
           ),
         };
       case 'cancelled':
-        return const ImportItemReading(
-          'Cancelled',
-          detail: 'Adding it was stopped.',
-        );
+        return ImportItemReading(says.cancelled, detail: says.stopped);
       case 'held':
       case 'failed':
-        return _needsYou(reason);
+        return _needsYou(says, reason);
     }
     // On its way. A reason the person has to act on is never a wait, whatever the state.
     final known = ImportReasons.of(reason);
     // A lost blob is sent again by the engine until it is held; only then does it need the person.
     final resent = reason == 'blob_missing';
-    if (known != null && !known.byItself && !resent) return _needsYou(reason);
+    if (known != null && !known.byItself && !resent) {
+      return _needsYou(says, reason);
+    }
     if (notRunning != null) {
-      return ImportItemReading('Waiting', detail: notRunning);
+      return ImportItemReading(says.waiting, detail: notRunning);
     }
     if (waiting != null &&
         reason == null &&
         const {'hashing', 'uploading', 'linking'}.contains(state)) {
-      return ImportItemReading('Waiting', detail: waiting, waits: true);
+      return ImportItemReading(says.waiting, detail: waiting, waits: true);
     }
     final inLibrary = !hasFile && hasAsset;
     switch (state) {
       case 'waiting_asset':
       case 'adding_to_album':
         return ImportItemReading(
-          inLibrary ? 'Already in your library' : 'Added, preparing',
-          detail: inLibrary
-              ? 'It goes into the album when it is ready.'
-              : 'Uploaded. It goes into the album when it is ready.',
+          inLibrary ? says.alreadyThere : says.addedPreparing,
+          detail: inLibrary ? says.albumWhenReady : says.uploadedAlbumWhenReady,
           waits: true,
         );
     }
     // A reason means it was parked with a wait.
     if (reason != null || state == 'waiting_network') {
       return ImportItemReading(
-        'Waiting',
+        says.waiting,
         detail: resent
-            ? 'Stube lost an upload. Sending it again.'
-            : known?.words ??
+            ? says.sendingAgain
+            : ImportReasons.known(reason, says) ??
                   (reason == null
-                      ? 'Waiting for a connection.'
-                      : 'Waiting to try again.'),
+                      ? says.waitingForConnection
+                      : says.waitingToTryAgain),
         waits: true,
       );
     }
     return switch (state) {
-      'hashing' => const ImportItemReading(
-        'Checking',
-        detail: 'Checking if it is in your library already.',
+      'hashing' => ImportItemReading(
+        says.checking,
+        detail: says.checkingNote,
         waits: true,
       ),
       'uploading' => ImportItemReading(
-        'Uploading',
+        says.uploading,
         detail: size > 0
-            ? '${(sent * 100 / size).round().clamp(0, 100)}%'
+            ? says.percent((sent * 100 / size).round().clamp(0, 100))
             : null,
         waits: true,
       ),
-      'linking' => const ImportItemReading(
-        'Adding',
-        detail: 'Adding it to your library.',
+      'linking' => ImportItemReading(
+        says.adding,
+        detail: says.addingNote,
         waits: true,
       ),
-      _ => const ImportItemReading(
-        'Waiting',
-        detail: 'Ready to be added.',
-        waits: true,
-      ),
+      _ => ImportItemReading(says.waiting, detail: says.ready, waits: true),
     };
   }
 
-  static ImportItemReading _needsYou(String? reason) => ImportItemReading(
-    'Needs you',
-    detail: ImportReasons.of(reason)?.words ?? 'This file could not be added.',
-    needsPerson: true,
-  );
-
-  /// What the library check says of a file it did not find (design A28). The lookup leaves out
-  /// trashed and hidden photos and one the server has not made yet, so this is not a claim that it
-  /// is gone.
-  static const _notInLibrary = ImportItemReading(
-    'Not found',
-    detail: 'Not found in your library. It may still be processing, or be hidden or in the trash.',
-  );
+  static ImportItemReading _needsYou(ImportWords says, String? reason) =>
+      ImportItemReading(
+        says.needsYou,
+        detail: ImportReasons.known(reason, says) ?? says.notAdded,
+        needsPerson: true,
+      );
 
   static ImportItemReading _done(
+    ImportWords says,
     String? reason, {
     required bool libraryHadIt,
     required bool albumAdded,
   }) {
+    final refused = reason == 'not_added_to_album';
     if (libraryHadIt) {
-      final album = albumAdded
-          ? ' It is in the album.'
-          : reason == 'not_added_to_album'
-          ? ' Not added to the album.'
-          : '';
       return ImportItemReading(
-        'Already in your library',
-        detail: 'Left out; nothing was uploaded.$album',
+        says.alreadyThere,
+        detail: says.nothingUploaded(
+          inAlbum: albumAdded
+              ? true
+              : refused
+              ? false
+              : null,
+        ),
       );
     }
-    if (reason == 'not_added_to_album') {
-      return const ImportItemReading(
-        'Added to your library',
-        detail: 'Not added to the album.',
-      );
+    if (refused) {
+      return ImportItemReading(says.addedToLibrary, detail: says.notInAlbum);
     }
     return ImportItemReading(
-      'Added',
-      detail: albumAdded
-          ? 'In your library and in the album.'
-          : 'In your library.',
+      says.added,
+      detail: says.inLibrary(album: albumAdded),
     );
   }
 
   /// Why [share] is paused although it goes on by itself (a connection, a folder that could not be
   /// checked yet), in its own words with what happens next. Null otherwise.
-  static String? whyWaiting(ImportProgress? share) =>
+  static String? whyWaiting(
+    ImportProgress? share, [
+    ImportWords says = const EnglishImportWords(),
+  ]) =>
       share != null && share.phase == ImportPhase.paused && share.goesOnByItself
-      ? ImportReasons.words(share.pausedFor, byItself: true)
+      ? ImportReasons.words(share.pausedFor, byItself: true, says: says)
       : null;
 
   /// Why [share] does not go on by itself: the words of its pause, when it is paused and the engine
   /// says it will not go on without the person (or at all, as an earlier process's share). Null
   /// while it runs, waits for something that ends, or is over.
-  static String? whyNotRunning(ImportProgress? share) =>
+  static String? whyNotRunning(
+    ImportProgress? share, [
+    ImportWords says = const EnglishImportWords(),
+  ]) =>
       share != null &&
           share.phase == ImportPhase.paused &&
           !share.goesOnByItself
-      ? ImportReasons.words(share.pausedFor)
+      ? ImportReasons.words(share.pausedFor, says: says)
       : null;
 }
 
@@ -219,6 +213,7 @@ final class ImportItemLine {
     required this.position,
     required this.total,
     required this.reading,
+    this.worded,
     this.canRetry = false,
     this.canDiscard = false,
     this.mayBeInFiles = false,
@@ -240,8 +235,15 @@ final class ImportItemLine {
   /// How many items the share has.
   final int total;
 
-  /// What it says about itself.
+  /// What it says about itself, in English.
   final ImportItemReading reading;
+
+  /// [reading] in another language; null when the line has it in English only.
+  final ImportItemReading Function(ImportWords says)? worded;
+
+  /// What it says about itself in the language of [says].
+  ImportItemReading readingIn(ImportWords says) =>
+      worded?.call(says) ?? reading;
 
   /// Whether the person can retry it now: the share waits for them and a retry can mend it.
   final bool canRetry;
@@ -257,11 +259,13 @@ final class ImportItemLine {
   final bool held;
 
   /// What the line is called: the name, or "Photo 2 of 5" when there is none.
-  String get label {
+  String get label => labelIn(const EnglishImportWords());
+
+  /// [label] in the language of [says].
+  String labelIn(ImportWords says) {
     final trimmed = name.trim();
     if (trimmed.isNotEmpty) return trimmed;
-    final kind = mediaType.startsWith('video/') ? 'Video' : 'Photo';
-    return '$kind $position of $total';
+    return says.unnamed(position, total, video: mediaType.startsWith('video/'));
   }
 }
 
@@ -282,45 +286,49 @@ abstract interface class ImportItemSource {
 }
 
 /// The lines of [batchId] read from [queue] (a select, nothing written), with the bytes [sent] the
-/// engine holds for each item by id and, for a share that does not go on, why ([notRunning]).
-/// [notInLibrary] names the items the person's library check did not find.
+/// engine holds for each item by id and what the engine says of the [share], for why it does not go
+/// on or waits. [canAct] is whether the person may retry and discard now, and [notInLibrary] names
+/// the items the person's library check did not find.
 Future<List<ImportItemLine>> readImportItemLines(
   ImportQueue queue,
-  String batchId, [
+  String batchId, {
   Map<String, int> sent = const {},
-  String? notRunning,
+  ImportProgress? share,
   bool canAct = false,
-  String? waiting,
   Set<String> notInLibrary = const {},
-]) async {
+}) async {
   final rows = await queue.items(batchId);
+  ImportItemReading read(ImportItemRow row, ImportWords says) =>
+      ImportItemWords.of(
+        state: row.state,
+        reason: row.reason,
+        hasFile: row.fileId != null,
+        hasAsset: row.assetId != null,
+        albumAdded: row.albumAdded,
+        size: row.size,
+        sent: sent[row.id] ?? 0,
+        notRunning: ImportItemWords.whyNotRunning(share, says),
+        waiting: ImportItemWords.whyWaiting(share, says),
+        notInLibrary: notInLibrary.contains(row.id),
+        says: says,
+      );
   return [
-    for (var i = 0; i < rows.length; i++)
+    for (final (i, row) in rows.indexed)
       ImportItemLine(
-        id: rows[i].id,
-        name: rows[i].displayName,
-        mediaType: rows[i].mediaType,
+        id: row.id,
+        name: row.displayName,
+        mediaType: row.mediaType,
         position: i + 1,
         total: rows.length,
-        canDiscard: canAct && _discardable(rows[i]),
-        mayBeInFiles: rows[i].reason == 'unconfirmed',
-        held: rows[i].state == 'held',
+        canDiscard: canAct && _discardable(row),
+        mayBeInFiles: row.reason == 'unconfirmed',
+        held: row.state == 'held',
         canRetry:
             canAct &&
-            _discardable(rows[i]) &&
-            ImportReasons.canRetry(rows[i].state, rows[i].reason),
-        reading: ImportItemWords.of(
-          state: rows[i].state,
-          reason: rows[i].reason,
-          hasFile: rows[i].fileId != null,
-          hasAsset: rows[i].assetId != null,
-          albumAdded: rows[i].albumAdded,
-          size: rows[i].size,
-          sent: sent[rows[i].id] ?? 0,
-          notRunning: notRunning,
-          waiting: waiting,
-          notInLibrary: notInLibrary.contains(rows[i].id),
-        ),
+            _discardable(row) &&
+            ImportReasons.canRetry(row.state, row.reason),
+        reading: read(row, const EnglishImportWords()),
+        worded: (says) => read(row, says),
       ),
   ];
 }
