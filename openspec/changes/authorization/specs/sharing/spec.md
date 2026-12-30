@@ -250,6 +250,13 @@ The server SHALL store only a hash of a link token; no later response other than
 - **WHEN** a household admin calls `GET /api/v1/share-links`
 - **THEN** the response is 200 listing every unexpired, unrevoked link in the household, each with `object` and `created_by`
 
+A link whose object no longer resolves for the caller SHALL be left out of every listing except the `mine=true` one, because the link stays live and its maker has to be able to end it. There the row SHALL name the object only by its ID and type, titled "Unavailable folder" or "Unavailable item".
+
+#### Scenario: The maker lost sight of the object
+
+- **WHEN** the object of a member's link is in the trash or no longer visible to them, and they list with `mine=true`
+- **THEN** the link is listed without a title, name or address of the object, and they can revoke it
+
 #### Scenario: Member lists household links
 
 - **WHEN** a household `member` calls `GET /api/v1/share-links` without `object` or `mine=true`
