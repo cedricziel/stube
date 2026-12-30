@@ -70,8 +70,8 @@ assistant can add "Club", and its contacts are on the phone.
 
 About 450 lines. A person keeps the club's numbers apart from the family's.
 
-- [ ] 8.1 Start with "adds a book that only you see", "offers every book in the form, the import and the move", "says the book of each contact", "keeps a hidden book hidden after a reload", "says how many contacts go and that they can come back" and "restores a book", at 360 pixels and with an axe check. Move the list at the side into `@stube/ui` when Calendar has it, with the `ui-components` skill.
-- [ ] 8.2 Start with the Hub test "adds a contact to an added book inside Hub". Let Hub save the new object type.
+- [ ] 8.1 Start with "adds a book that only you see", "offers every book in the form, the import and the move", "says the book of each contact", "keeps a hidden book hidden after a reload", "says how many contacts go and that they can come back" and "restores a book", at 360 pixels and with an axe check. Move the window with deleted lists from Tasks into `@stube/ui` as `RestoreDialog` and use it in both.
+- [x] 8.2 Start with the Hub test "adds a contact to an added book inside Hub". Let Hub save the new object type.
 
 ## 9. Tasks in the phone's reminders
 

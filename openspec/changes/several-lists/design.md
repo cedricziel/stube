@@ -185,7 +185,14 @@ for `Collections`. `cards.book_id` names the book, null stays Household. `/dav/c
 is the address of an added one. Names and ETags of the two books of today do not change.
 
 The list shows all books together, and each contact that is not in Household says its book.
-Above the list are the ticks of today, one for each book, until the list at the side is there.
+Above the list are the ticks of today while there are two books. With more, a button there says
+how many are shown and opens a window with a tick, the audience and a menu for each. It keeps
+the room for contacts on a phone, also with 22 books.
+
+The list at the side is not shared with Calendar and Tasks: Calendar groups by audience and
+shows colours, Tasks opens one list at a time, and Contacts ticks what is shown. What they have
+in common is already in `@stube/ui` (`Checkbox`, `Menu`, `itemMenu`, `Dialog`). The window with
+deleted ones is the same in Tasks and Contacts, so it is `RestoreDialog` there.
 Hidden books are kept in the browser. Calendar keeps this on the server because its server
 expands series only for what is shown; Contacts has no such cost.
 

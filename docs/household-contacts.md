@@ -5,7 +5,7 @@ slug: contacts
 
 # Household contacts
 
-Each member has two address books, on the web, in Hub and on a connected phone:
+Each member starts with two address books, on the web, in Hub and on a connected phone:
 
 - **Private** is only for you. No other member can find or open a contact there, not
   even the owner of the household. Whoever runs the server can reach the stored data.
@@ -20,9 +20,10 @@ Open **Contacts** on the web desktop or in Hub. If you signed in to Hub before
 Contacts became available, its tab says **Sign in again**. Choose it to give Hub
 access to your contacts.
 
-The list shows both address books together, and a lock with the word **Private** marks
-your private contacts. Clear **Private** or **Household** above the list to hide one of
-them.
+The list shows your address books together. A lock and the name of the address book mark
+the contacts that only you see. Clear **Private** or **Household** above the list to hide
+one of them. With more address books, choose the button above the list, for example
+**All 3 address books**. A hidden address book stays hidden in this browser or app.
 
 Contacts are sorted by name. A title such as "Dr." does not count. Search finds a name, a company, an email address or
 any of the phone numbers. A number is found with or without its spaces,
@@ -30,7 +31,7 @@ parentheses and dashes.
 
 Search in the web **Launcher** (**Ctrl+K** or **Command+K**) and **Search** on Hub's Home
 [find contacts too](general-modules.md#find-a-phone-number-in-hub), also by a nickname, a postal address or a word in the notes. It finds a number by all of its digits
-or the first ones. The line under the name says **Private** or **Household**. Choose the
+or the first ones. The line under the name says the address book. Choose the
 result to open the contact.
 
 - Everyone in your household except guests finds the shared contacts.
@@ -136,9 +137,26 @@ web address is not fetched. The file itself is not stored on the server.
 
 Keep the file until you have looked through your contacts in Stube.
 
+## Keep contacts in an address book of your own
+
+Use another address book to keep contacts apart, for example those of a club. Only you see
+it, as with **Private**.
+
+1. Choose **More actions → New address book** and give it a name.
+2. Choose it under **Address book** for a new contact or an import. To move a contact that
+   you have, open it and choose **Move to another address book**.
+
+Connected phones show the address book after their next refresh.
+
+![The window with all address books: Private, Sailing club and Household, each with a tick to show it, who sees it, and a menu](contacts/books.png)
+
+To rename it, choose the button with the number of address books above the list, then the
+menu beside its name. **Private** and **Household** keep their names.
+
 ## Save an address book as a file
 
-Choose **More actions → Save Private as a file** or **Save Household as a file**. On the web
+Choose **More actions → Save Private as a file** or **Save Household as a file**. With more
+than two address books, this is in the menu beside each name. On the web
 the browser downloads the file. Hub asks where to save it. It has every contact of that
 address book with its photo, also contacts that a search hides at the moment. Other
 address books, and Stube itself, can import it.
@@ -147,7 +165,8 @@ The file is not encrypted. Anyone who has it can read the contacts.
 
 ## Share a contact, or make it private
 
-Open the contact and choose **Move to Household** or **Move to Private**. Stube asks
+Open the contact and choose **Move to Household** or **Move to Private**. With more
+address books, choose **Move to another address book** and then where to. Stube asks
 first and says who will see the contact or no longer see it. Everything saved with it
 moves along.
 

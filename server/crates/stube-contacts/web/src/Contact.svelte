@@ -11,7 +11,7 @@
   import {
     audience,
     denied,
-    names,
+    nameOf,
     photoOf,
     problemOf,
     read,
@@ -134,7 +134,7 @@
   {#if card && book}
     {@const action = move(card)}
     <div class="seen">
-      <p><b>{names[book.kind]}.</b> {audience[book.kind]}</p>
+      <p><b>{nameOf(book)}.</b> {audience[book.kind]}</p>
       {#if action}
         <Button onclick={action.onselect}>{action.label}</Button>
       {/if}
