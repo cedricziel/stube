@@ -10,7 +10,7 @@ beforeAll(polyfillDialog);
 const NOTE = "People with the link see and can download a smaller copy, without location or camera data.";
 const MOTION = "The motion is not included.";
 
-function server(options: { may?: boolean; extra?: Record<string, unknown>; role?: string } = {}) {
+function server(options: { may?: boolean; extra?: Record<string, unknown>; role?: string; state?: string } = {}) {
   const checks: unknown[] = [];
   const made: unknown[] = [];
   open(albumPath(A), {
@@ -23,6 +23,8 @@ function server(options: { may?: boolean; extra?: Record<string, unknown>; role?
         checks.push(body);
         return json({ allowed: options.may ?? true });
       }
+      if (url.pathname === `/api/photos/v1/assets/${asset(1).split(":").pop() ?? ""}`)
+        return json({ state: options.state ?? "ready" });
       if (url.pathname !== "/api/v1/share-links") return undefined;
       if (init?.method !== "POST") return json({ items: [], next_cursor: null });
       made.push(body);
@@ -45,7 +47,7 @@ describe("Share link from the viewer", () => {
     const dialog = await dialogFor(await viewer(1, label(1)));
 
     expect(checks).toContainEqual({ permission: "share", object: asset(1) });
-    expect(within(dialog).getByText(NOTE)).not.toBeNull();
+    expect(await within(dialog).findByText(NOTE)).not.toBeNull();
     expect(within(dialog).queryByText(MOTION)).toBeNull();
     expect(made).toEqual([]);
     await within(dialog).findByLabelText("Password (optional)");
@@ -54,11 +56,23 @@ describe("Share link from the viewer", () => {
     expect(made).toMatchObject([{ object: asset(1), role: "viewer" }]);
   });
 
+  it.each([
+    ["pending", "A link can be made once the preview of this photo is ready."],
+    ["failed", "This photo can't be shown, so it can't be shared by link."],
+  ])("offers_no_link_while_the_preview_is_%s", async (state, why) => {
+    const { made } = server({ state });
+    const dialog = await dialogFor(await viewer(1, label(1)));
+
+    await within(dialog).findByText(why);
+    expect(within(dialog).queryByRole("button", { name: "Create link" })).toBeNull();
+    expect(made).toEqual([]);
+  });
+
   it("says_that_a_live_photo_link_leaves_the_motion_out", async () => {
     server({ extra: photo(1, { has_motion: true, taken_local: day(1).taken_local }) });
     const dialog = await dialogFor(await viewer(1, label(1)));
 
-    expect(within(dialog).getByText(MOTION)).not.toBeNull();
+    expect(await within(dialog).findByText(MOTION)).not.toBeNull();
   });
 
   it("is_not_offered_to_someone_who_may_not_share_the_photo", async () => {

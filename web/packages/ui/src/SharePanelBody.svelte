@@ -151,6 +151,14 @@
   let days = $state("7");
   /** The password for the next link; empty makes one without. */
   let secret = $state("");
+  /** A link the member made earlier: said for an object that takes links alone. */
+  const ownLink = $derived(
+    !people &&
+      !created &&
+      access !== null &&
+      access !== "failed" &&
+      access.links.some((link) => link.created_by === ctx.session.accountId),
+  );
   // The server refuses a shorter one.
   const tooShort = $derived(secret !== "" && Array.from(secret).length < 12);
   /** Everyone in the household, which also names the accounts among the shares. */
@@ -682,6 +690,12 @@
             {/each}
           </ul>
         {/if}
+        {#if ownLink}
+          <p class="note">
+            You already have a link here. Its address cannot be shown again: end
+            it, or make a new one.
+          </p>
+        {/if}
         {#if withLinks && access.links.length > 0}
           <ul>
             {#each access.links as link (link.id)}
@@ -695,7 +709,7 @@
                     : "Never expires"}
                 </span>
                 <IconButton
-                  label="Revoke link"
+                  label={people ? "Revoke link" : "End link"}
                   icon="close"
                   size="sm"
                   disabled={removing.has(link.id)}
@@ -793,7 +807,7 @@
               disabled={tooShort}
               onclick={() => void create()}
             >
-              Create link
+              {ownLink ? "New link" : "Create link"}
             </Button>
           </div>
         {/if}

@@ -763,6 +763,16 @@ The viewer SHALL offer "Share link" for a photo to a member who holds `share` on
 - **WHEN** a member opens a photo they may view but not share
 - **THEN** the viewer offers no "Share link" action
 
+#### Scenario: Preview not there
+
+- **WHEN** a member opens "Share link" for a photo whose preview is pending or failed
+- **THEN** the dialog says why and offers no link to make
+
+#### Scenario: A link exists
+
+- **WHEN** a member opens "Share link" for a photo they already made a link to
+- **THEN** the dialog says so and that its address cannot be shown again, and offers "End link" and "New link"
+
 #### Scenario: Live Photo
 
 - **WHEN** a member who may share a Live Photo opens "Share link"

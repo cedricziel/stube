@@ -13,7 +13,7 @@ afterEach(cleanup);
 const OBJECT = "stube:photos:asset:0190aa00-0000-7000-8000-000000000051";
 const object = encodeURIComponent(OBJECT);
 
-function panel() {
+function panel(items: unknown[] = []) {
   const create = vi.fn<(body: unknown) => unknown>(() => ({
     id: "stube:core:link:0190aa00-0000-7000-8000-000000000071",
     url: "https://stube.example/s/#secret",
@@ -22,7 +22,7 @@ function panel() {
     api: {
       "POST /api/v1/authz/check": { allowed: true },
       [`GET /api/v1/share-links?object=${object}&limit=200`]: {
-        items: [],
+        items,
         next_cursor: null,
       },
       "POST /api/v1/share-links": async (request: Request) =>
@@ -36,7 +36,7 @@ function panel() {
     people: false,
     password: true,
   });
-  return { create, asked: ctx.calls.api };
+  return { create, asked: ctx.calls.api, me: ctx.session.accountId };
 }
 
 const password = () => screen.findByLabelText("Password (optional)");
@@ -81,5 +81,30 @@ describe("SharePanel for links alone", () => {
     await waitFor(() => {
       expect(field).toHaveProperty("value", "");
     });
+  });
+
+  it("tells_the_maker_of_a_link_that_they_have_one", async () => {
+    const { me } = panel();
+    cleanup();
+    panel([
+      {
+        id: "stube:core:link:0190aa00-0000-7000-8000-000000000072",
+        role: "viewer",
+        created_by: me,
+        created_at: "2026-12-01T10:00:00Z",
+        expires_at: "2026-12-08T10:00:00Z",
+        has_password: false,
+        object: {
+          id: OBJECT,
+          type: "photos/asset",
+          title: "IMG",
+          icon: "asset",
+        },
+      },
+    ]);
+    await screen.findByText(/You already have a link here/);
+    expect(screen.getByRole("button", { name: "End link" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New link" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create link" })).toBeNull();
   });
 });
