@@ -111,7 +111,7 @@ async fn go_on_later(ctx: &ModuleCtx, job: &JobCtx, scope: &TxScope) -> Result<(
 /// What became of one photo of a batch.
 enum Outcome {
     Read(Vec<f32>),
-    /// It is not ready or in the trash. It waits for its next preview.
+    /// It is not ready or in the trash. It waits until it is ready and out of it.
     NoPreview,
     Failed(&'static str),
 }
@@ -267,25 +267,25 @@ impl Batch {
         &self,
         tx: &mut HouseholdTx,
         model: &CatalogEntry,
-        outcomes: BTreeMap<Uuid, Outcome>,
+        mut outcomes: BTreeMap<Uuid, Outcome>,
     ) -> Result<Vec<Uuid>, sqlx::Error> {
         // The photo before its row, as `photos.derive` and a deletion lock them. The lock keeps
         // a photo until this is stored. One that somebody else holds is changing: waiting for
         // it while holding others could end in a deadlock.
-        let mut unchanged: BTreeMap<Uuid, i64> = sqlx::query_as(
-            "SELECT id, revision FROM m_photos.assets \
+        let held: Vec<(Uuid, i64, bool)> = sqlx::query_as(
+            "SELECT id, revision, state = 'ready' AND trashed_at IS NULL FROM m_photos.assets \
              WHERE household_id = $1 AND id = ANY($2) FOR SHARE SKIP LOCKED",
         )
         .bind(tx.household())
         .bind(self.assets())
         .fetch_all(tx.conn())
-        .await?
-        .into_iter()
-        .collect();
-        unchanged.retain(|asset, revision| self.photos.get(asset) == Some(revision));
+        .await?;
         let mut read = Vec::new();
-        for (asset, outcome) in outcomes {
-            let Some(&revision) = unchanged.get(&asset) else {
+        for (asset, revision, has_preview) in held {
+            if self.photos.get(&asset) != Some(&revision) {
+                continue;
+            }
+            let Some(outcome) = outcomes.remove(&asset) else {
                 continue;
             };
             match outcome {
@@ -297,7 +297,7 @@ impl Batch {
                         read.push(asset);
                     }
                 }
-                Outcome::NoPreview => {
+                Outcome::NoPreview if !has_preview => {
                     self.settle(
                         tx,
                         asset,
@@ -305,25 +305,35 @@ impl Batch {
                     )
                     .await?;
                 }
-                Outcome::Failed(code) => {
-                    // 1, 4, 16 and 64 minutes, then never.
-                    sqlx::query(
-                        "UPDATE m_photos.ml_asset_state SET last_error = $4, \
-                           clip_failures = clip_failures + 1, clip_needed = clip_failures + 1 < $5, \
-                           next_attempt_at = now() + interval '1 minute' * power(4, clip_failures) \
-                         WHERE household_id = $1 AND asset_id = $2 AND claim_token = $3",
-                    )
-                    .bind(tx.household())
-                    .bind(asset)
-                    .bind(self.token)
-                    .bind(code)
-                    .bind(MAX_FAILURES)
-                    .execute(tx.conn())
-                    .await?;
-                }
+                // It should have one, so storage has lost it.
+                Outcome::NoPreview => self.fail(tx, asset, "preview-unreadable").await?,
+                Outcome::Failed(code) => self.fail(tx, asset, code).await?,
             }
         }
         Ok(read)
+    }
+
+    /// Counts a failure of `asset`: it is read again after 1, 4, 16 and 64 minutes, then never.
+    async fn fail(
+        &self,
+        tx: &mut HouseholdTx,
+        asset: Uuid,
+        code: &'static str,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE m_photos.ml_asset_state SET last_error = $4, \
+               clip_failures = clip_failures + 1, clip_needed = clip_failures + 1 < $5, \
+               next_attempt_at = now() + interval '1 minute' * power(4, clip_failures) \
+             WHERE household_id = $1 AND asset_id = $2 AND claim_token = $3",
+        )
+        .bind(tx.household())
+        .bind(asset)
+        .bind(self.token)
+        .bind(code)
+        .bind(MAX_FAILURES)
+        .execute(tx.conn())
+        .await?;
+        Ok(())
     }
 
     /// `false` when this batch no longer holds the photo.

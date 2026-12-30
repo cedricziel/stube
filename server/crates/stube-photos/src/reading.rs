@@ -1,11 +1,13 @@
 //! Reading photos so that they are found by what they show (photo-intelligence design D9).
 //!
 //! `photos.derive` leaves a row for each photo with a new preview, in its own transaction.
-//! `photos.ml-kick` looks for such rows every minute and starts `photos.ml-process`
-//! (`batch`), which asks the photo worker about them. Without a worker nothing is read, and
+//! `photos.ml-kick` adds the photos that were there before (`library`), looks for such rows
+//! every minute and starts `photos.ml-process` (`batch`), which asks the photo worker about
+//! them. Without a worker nothing is read, and
 //! the rows wait.
 
 mod batch;
+mod library;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -77,8 +79,8 @@ impl Reading {
         }
     }
 
-    /// Notes whether the household lets its photos be read, and starts the reading when
-    /// photos wait for it.
+    /// Notes whether the household lets its photos be read, adds the next ones of the library
+    /// and starts the reading when photos wait for it.
     async fn kick(&self, job: &JobCtx) -> Result<(), JobOutcome> {
         let ctx = self.ctx()?;
         let scope = job.scope().ok_or_else(|| permanent("wrong-scope"))?;
@@ -99,6 +101,10 @@ impl Reading {
         .await
         .map_err(|_| database())?;
         if on && has_worker {
+            library::add_next(&mut tx).await.map_err(|_| database())?;
+            library::wake_restored(&mut tx)
+                .await
+                .map_err(|_| database())?;
             start_if_due(ctx, &mut tx).await?;
         }
         job.complete_in(&mut tx)

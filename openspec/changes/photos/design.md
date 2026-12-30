@@ -287,7 +287,6 @@ The other members join the trait and the store with the task that first uses the
 
 | member | added by |
 | --- | --- |
-| `PhotosStore::assets_page` (reconcile) | photo-intelligence 10.2 |
 | `imported_regions`, `named_regions`, `PhotosStore::sidecars_changed` | photo-intelligence 13.3 and 13.4 |
 | `PhotosStore::visible_assets` (visible-face rule) | photo-intelligence 15.2 |
 | `person_assets` (visible to the caller, `not-found` otherwise) | photos 15.1 |

@@ -99,6 +99,17 @@ impl World {
     }
 
     async fn photo_of(&self, preview: Vec<u8>) -> Uuid {
+        let asset = self.library_photo_of(preview).await;
+        self.ready(asset, AssetKind::Photo).await;
+        asset
+    }
+
+    /// A ready photo of `concept` that was there before the photo worker.
+    async fn library_photo(&self, concept: &str) -> Uuid {
+        self.library_photo_of(tagged(PICTURE, concept)).await
+    }
+
+    async fn library_photo_of(&self, preview: Vec<u8>) -> Uuid {
         let db = self.test_db.db();
         let (asset, _) = insert_asset(db, self.home, None, "image/jpeg", "a.jpg", 4).await;
         let body: ByteStream = Box::pin(futures_util::stream::once(async move {
@@ -124,7 +135,6 @@ impl World {
             asset,
         )
         .await;
-        self.ready(asset, AssetKind::Photo).await;
         asset
     }
 
@@ -230,6 +240,18 @@ impl World {
                 (document.id.uuid(), document.revision, vector)
             })
             .collect()
+    }
+
+    /// Whether the first reading of the library is complete.
+    async fn library_is_read(&self) -> bool {
+        self.count("SELECT count(library_read_at) FROM m_photos.ml_household_state")
+            .await
+            == 1
+    }
+
+    async fn rows(&self) -> i64 {
+        self.count("SELECT count(*) FROM m_photos.ml_asset_state")
+            .await
     }
 
     async fn vectors(&self) -> i64 {
@@ -666,4 +688,164 @@ async fn delete(world: &World, tx: &mut HouseholdTx, photo: Uuid) {
         .execute(tx.conn())
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn existing_library_is_backfilled() {
+    let world = World::new().await;
+    let photo = world.library_photo("Hund").await;
+    world.library_photo("Strand").await;
+    let db = world.test_db.db();
+    insert_asset(db, world.home, None, "video/mp4", "a.mp4", 4).await;
+    assert_eq!(world.rows().await, 0);
+
+    assert!(world.kick().await);
+    assert!(!world.library_is_read().await);
+    assert_eq!(world.process().await, JobOutcome::Done);
+    assert!(!world.kick().await);
+
+    assert_eq!(world.vector(photo).await, Some(dog()));
+    assert_eq!(world.vectors().await, 2);
+    assert!(world.library_is_read().await);
+}
+
+#[tokio::test]
+async fn the_library_is_added_a_page_at_a_time_newest_first() {
+    let world = World::new().await;
+    let oldest = world.library_photo("Hund").await;
+    let many = "INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, \
+                  kind, media_type, size, file_name, folder_path, state, taken_local, taken_at, \
+                  taken_source) \
+                SELECT household_id, \
+                  ('ffffffff-0000-7000-8000-' || lpad(n::text, 12, '0'))::uuid, \
+                  gen_random_uuid(), 1, 'managed', 'photo', 'image/jpeg', 4, 'a.jpg', '', 'ready', \
+                  now(), now(), 'mtime' \
+                FROM m_photos.assets, generate_series(1, 2499) n WHERE id = $1";
+    world.run(many, oldest).await;
+
+    for _ in 0..2 {
+        world.kick().await;
+        assert_eq!(world.rows().await, 1000, "no more while so many wait");
+    }
+    assert_eq!(world.row(oldest).await, None);
+    let first = "SELECT split_part(asset_id::text, '-', 5)::bigint FROM m_photos.ml_asset_state \
+                 ORDER BY from_library, next_attempt_at, asset_id LIMIT 1";
+    assert_eq!(world.count(first).await, 2499);
+
+    let read = "UPDATE m_photos.ml_asset_state SET clip_needed = false WHERE $1 IS NOT NULL";
+    for rows in [2000, 2500] {
+        world.run(read, oldest).await;
+        world.kick().await;
+        assert_eq!(world.rows().await, rows);
+        assert!(!world.library_is_read().await);
+    }
+}
+
+#[tokio::test]
+async fn reading_goes_on_after_a_restart() {
+    let mut world = World::new().await;
+    for _ in 0..18 {
+        world.library_photo("Hund").await;
+    }
+    world.kick().await;
+    world.process_for(Duration::ZERO).await;
+    // The server stops in the middle of the next batch.
+    let claimed = "UPDATE m_photos.ml_asset_state SET claim_token = $1, \
+                     claimed_until = now() - interval '1 second' WHERE clip_needed";
+    world.run(claimed, Uuid::now_v7()).await;
+    world.reading = Reading::new(world.reading.store.clone());
+
+    assert!(world.kick().await);
+    assert_eq!(world.process().await, JobOutcome::Done);
+
+    assert_eq!(world.worker.batches(), [16, 2]);
+    assert_eq!(world.vectors().await, 18);
+}
+
+#[tokio::test]
+async fn photo_trashed_while_due_is_processed_after_restore() {
+    let world = World::new().await;
+    let photo = world.library_photo("Hund").await;
+    world.kick().await;
+    let trash = "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1";
+    world.run(trash, photo).await;
+    world.process().await;
+    assert!(!world.kick().await, "nothing to read in the trash");
+    assert!(world.library_is_read().await);
+
+    let restore = "UPDATE m_photos.assets SET trashed_at = NULL WHERE id = $1";
+    world.run(restore, photo).await;
+    assert!(world.kick().await);
+    world.process().await;
+
+    assert_eq!(world.vector(photo).await, Some(dog()));
+    assert_eq!(world.row(photo).await, Some((false, 0, None)));
+}
+
+#[tokio::test]
+async fn a_preview_that_storage_lost_counts_as_a_failure() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    let lost = "UPDATE m_photos.derivatives SET blob_hash = repeat('0', 64) WHERE asset_id = $1";
+    world.run(lost, photo).await;
+    world.kick().await;
+
+    world.process().await;
+
+    let failed = Some((true, 1, Some("preview-unreadable".to_owned())));
+    assert_eq!(world.row(photo).await, failed);
+    assert!(!world.kick().await, "it is not asked for every minute");
+}
+
+#[tokio::test]
+async fn unreadable_photo_does_not_keep_the_first_reading_open() {
+    let world = World::new().await;
+    let broken = world.library_photo_of(b"no picture".to_vec()).await;
+    world.library_photo("Hund").await;
+    world.kick().await;
+    world.process().await;
+
+    world.kick().await;
+
+    assert!(world.row(broken).await.unwrap().0, "it is tried again");
+    assert!(world.library_is_read().await);
+}
+
+#[tokio::test]
+async fn later_photos_do_not_reopen_the_first_reading() {
+    let world = World::new().await;
+    world.kick().await;
+    assert!(world.library_is_read().await, "there was no photo");
+
+    let photo = world.photo("Hund").await;
+    assert!(world.kick().await);
+
+    assert!(world.library_is_read().await);
+    assert!(world.row(photo).await.unwrap().0);
+}
+
+#[tokio::test]
+async fn a_photo_the_first_pass_missed_is_added() {
+    let world = World::new().await;
+    let photo = world.library_photo("Hund").await;
+    let on = "INSERT INTO m_photos.ml_household_state (household_id, semantic_on, library_after) \
+              VALUES (core.current_household(), true, $1)";
+    world.run(on, photo).await;
+
+    world.kick().await;
+    assert!(!world.library_is_read().await);
+    assert!(world.kick().await);
+
+    assert!(world.row(photo).await.unwrap().0);
+}
+
+#[tokio::test]
+async fn without_a_worker_the_library_waits() {
+    let world = World::with(json!({}), false).await;
+    world.library_photo("Hund").await;
+
+    assert!(!world.kick().await);
+
+    assert_eq!(world.rows().await, 0);
+    assert!(!world.library_is_read().await);
 }
