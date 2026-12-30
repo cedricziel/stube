@@ -49,7 +49,7 @@ Contacts could write real events, but those can be edited, moved and shared.
 
 ### 2. A module offers dates, another one reads them
 
-An addition to the SDK, contract 1.49 or the next free number when it is merged:
+An addition to the SDK, contract 1.51:
 
 ```rust
 /// Something of a module that falls on a day.
