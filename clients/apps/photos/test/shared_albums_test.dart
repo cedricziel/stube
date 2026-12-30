@@ -567,7 +567,7 @@ void main() {
     );
   }
 
-  final save = find.byTooltip('Save to device');
+  final save = find.byTooltip('Save to phone');
   final agree = find.byKey(const ValueKey('photos-send-copy-confirm'));
 
   testWidgets('a_viewer_saves_a_photo_to_the_device', (tester) async {

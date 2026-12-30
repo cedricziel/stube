@@ -22,7 +22,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'album_removal_question.dart';
 import 'byte_size.dart';
-
+import 'device_word.dart';
 import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'owner_albums_section.dart';
 import 'photo_capture_time.dart';
@@ -1628,7 +1628,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                   tokens,
                   key: const ValueKey('photos-library-still-save-to-device'),
                   focusNode: _saveFocus,
-                  tooltip: 'Save to device',
+                  tooltip: 'Save to ${deviceWord()}',
                   onPressed: _sendCopy!.busy
                       ? null
                       : () => _sendCopy!.ask(

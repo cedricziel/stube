@@ -29,7 +29,6 @@ import 'backup/restore_attention.dart';
 import 'backup/run_keeper.dart';
 import 'backup/staging_space.dart' show freeBytesOf;
 import 'backup_pill.dart';
-import 'device_word.dart';
 import 'import/album_guard.dart' show AlbumListing;
 import 'import/albums_adapter.dart' show SdkAlbums;
 import 'import/foreground_import.dart' show ForegroundImport;

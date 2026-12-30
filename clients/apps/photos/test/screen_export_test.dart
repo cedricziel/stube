@@ -601,7 +601,7 @@ void main() {
         }
         if (screen == 'shared-album-photo') {
           await _openFirstPhoto(tester);
-          expect(find.byTooltip('Save to device'), findsOneWidget);
+          expect(find.byTooltip('Save to phone'), findsOneWidget);
           expect(find.byTooltip('Photo info'), findsNothing);
           expect(find.byTooltip('More actions'), findsNothing);
         }
@@ -716,7 +716,7 @@ void main() {
           expect(find.byTooltip('More actions'), findsOneWidget);
         }
         if (screen == 'album-save') {
-          await tester.tap(find.byTooltip('Save to device'));
+          await tester.tap(find.byTooltip('Save to phone'));
           await tester.pump();
           await settle(tester);
           expect(

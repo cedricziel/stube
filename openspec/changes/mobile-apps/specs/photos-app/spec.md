@@ -1016,8 +1016,8 @@ The app SHALL open one still selected from album contents in the Library's full-
 
 - **WHEN** a person opens a photo from an album in Photos or Hub
 - **THEN** it opens in the viewer the Library uses, over the whole window, titled with the date and time it was taken, with Previous, Next and the position in the album below it
-- **AND** its owner is offered Photo info, Send copy, Save to device, and under More actions Add to album and Remove from album
-- **AND** a person it is shared with is offered only Save to device, Play motion on a motion photo, zoom and navigation
+- **AND** its owner is offered Photo info, Send copy, Save to the device, and under More actions Add to album and Remove from album
+- **AND** a person it is shared with is offered only Save to the device, Play motion on a motion photo, zoom and navigation
 - **AND** Back, by the arrow, Escape or the system, returns to the album contents
 
 #### Scenario: Inspect a loaded album still
@@ -1127,11 +1127,11 @@ The app SHALL share an album, or a single photo or video through Photos' asset l
 
 ### Requirement: Save to device
 
-The app SHALL let the person save the original of a photo open in the Library viewer to this device's photo library as the unchanged file, only after an explicit action, and SHALL ask the platform for no more than permission to add.
+The app SHALL let the person save the original of a photo open in the Library viewer to this device's photo library as the unchanged file, only after an explicit action, and SHALL ask the platform for no more than permission to add. The action SHALL be named after the device the person holds ("Save to iPhone", "Save to iPad", "Save to phone" or "Save to tablet"), and its question SHALL be at most two sentences.
 
 #### Scenario: Save the original
 
-- **WHEN** the person chooses "Save to device" and agrees
+- **WHEN** the person chooses to save and agrees
 - **THEN** the original file, metadata included, is added to the device's photo library, nothing is sent to anyone, no link is created, and the app says it was saved
 
 #### Scenario: Save a photo with its motion
@@ -1185,7 +1185,7 @@ The app SHALL let the person send and, where the device can, save the original o
 
 #### Scenario: Save a video from a shared album
 
-- **WHEN** a person opens a video in an album shared with them, chooses "Save to device" and agrees
+- **WHEN** a person opens a video in an album shared with them, chooses to save it and agrees
 - **THEN** the original file is added to the device's library as a video, unchanged
 
 #### Scenario: Video no longer shared
