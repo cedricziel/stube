@@ -85,6 +85,11 @@ class GermanSearchWords extends SearchWords {
     'Versuchen Sie es mit einem ganzen Wort oder mindestens drei Buchstaben.',
   );
   @override
+  String get stillReading => _say(
+    'Deine Fotos werden noch gelesen. Einige können hier fehlen.',
+    'Ihre Fotos werden noch gelesen. Einige können hier fehlen.',
+  );
+  @override
   String get unavailable => 'Die Suche ist nicht verfügbar';
   @override
   String get failed => 'Etwas ist schiefgegangen';

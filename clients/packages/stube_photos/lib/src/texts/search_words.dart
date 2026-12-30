@@ -10,6 +10,10 @@ const photosSearchEmptyTitle = 'No photos found in these search results.';
 const photosSearchEmptyHint =
     'If photos you expect are missing, a household owner or admin can rebuild the search index.';
 
+/// Said with the results while the household's photos are read for the first time.
+const photosStillReading =
+    'Your photos are still being read. Some may be missing here.';
+
 /// The words of the search for photos and albums.
 abstract class SearchWords {
   /// For the languages.
@@ -101,6 +105,9 @@ abstract class SearchWords {
   /// What helps where the query is short.
   String get shortQuery;
 
+  /// While the photos are read for the first time.
+  String get stillReading;
+
   /// The server did not answer.
   String get unavailable;
 
@@ -172,6 +179,8 @@ class EnglishSearchWords extends SearchWords {
   String get emptyHint => photosSearchEmptyHint;
   @override
   String get shortQuery => 'Try a whole word or at least three letters.';
+  @override
+  String get stillReading => photosStillReading;
   @override
   String get unavailable => 'Search is unavailable';
   @override

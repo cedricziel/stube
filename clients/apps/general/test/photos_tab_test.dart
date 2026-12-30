@@ -1409,7 +1409,6 @@ void main() {
     expect(server.searches.single.queryParameters, {
       'type': 'photos/asset',
       'query': 'garden',
-      'mode': 'lexical',
     });
     expect(
       server.requests.singleWhere((r) => r.path == '/api/v1/search').household,
