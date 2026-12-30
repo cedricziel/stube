@@ -134,3 +134,29 @@ async fn different_owner_with_reader_access_cannot_take_over_binding() {
     assert_hidden(takeover.await);
     assert_eq!(fixture.bound().await, before);
 }
+
+#[tokio::test]
+async fn disabled_binding_rejects_delayed_registration() {
+    let fixture = Fixture::new().await.with_comparisons();
+    let source = fixture.source.clone();
+    fixture.bind(&source, 1).await;
+    fixture.bind(&source, 2).await;
+    let admin = &fixture.house.admin;
+    let binding = fixture.binding;
+    let store = &fixture.store;
+    store.disable_comparison(admin, binding, 2).await.unwrap();
+    assert_invalid(fixture.try_bind(&source, 1).await);
+    assert_invalid(fixture.try_bind(&source, 2).await);
+    store.disable_comparison(admin, binding, 2).await.unwrap();
+    let table = fixture.table;
+    store
+        .delete(admin, None, table, source.row.uuid(), 1)
+        .await
+        .unwrap();
+    let other = fixture.second_row().await;
+    assert_invalid(fixture.try_bind(&other, 1).await);
+    assert_invalid(fixture.try_bind(&other, 2).await);
+    fixture.bind(&other, 3).await;
+    let expected = fixture.expected_binding(&other, 3);
+    assert_eq!(fixture.bound().await, expected);
+}
