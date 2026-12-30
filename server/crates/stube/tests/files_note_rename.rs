@@ -12,7 +12,7 @@ mod notes;
 mod parity;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use notes::{Notes, local};
 use parity::Reply;
@@ -127,6 +127,80 @@ async fn a_note_of_the_same_name_keeps_its_links() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn ordinary_links_follow_a_rename() {
+    let n = Notes::new().await;
+    let book = n.book();
+    let recipes = n.folder(&book, "Recipes");
+    let trips = n.folder(&book, "Trips");
+    let bread = n.note(&recipes, "Bread.md", "Again: [me](bread.md)");
+    let trip = n.note(
+        &trips,
+        "Trip.md",
+        "[the recipe](../Recipes/Bread.md#oven \"Bake\"), [[Bread]] and [it][1]\r\n\r\n[1]: <../Recipes/Bread.md>",
+    );
+    let asked = json!({"name": "Rye bread", "dry_run": true});
+    assert_eq!(counts(&n.rename(&n.user, &bread, asked)), (2, 0));
+    assert_eq!(n.renamed(&bread, "Rye bread"), (2, 0));
+    assert_eq!(
+        n.text(&trip),
+        "[the recipe](../Recipes/Rye%20bread.md#oven \"Bake\"), [[Rye bread]] and [it][1]\r\n\r\n[1]: <../Recipes/Rye%20bread.md>"
+    );
+    assert_eq!(n.text(&bread), "Again: [me](Rye%20bread.md)");
+
+    // Another ending breaks only the ordinary links.
+    assert_eq!(n.renamed(&bread, "Rye bread.markdown"), (2, 0));
+    assert_eq!(n.text(&bread), "Again: [me](Rye%20bread.markdown)");
+    assert!(n.text(&trip).contains("[[Rye bread]]"));
+    n.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_in_another_folder_stays() {
+    let n = Notes::new().await;
+    let book = n.book();
+    let recipes = n.folder(&book, "Recipes");
+    let cakes = n.folder(&book, "Cakes");
+    let bread = n.note(&recipes, "Bread.md", "rye");
+    n.note(&cakes, "Bread.md", "sweet");
+    let text = "[a](Bread.md) [b](../Bread.md) [c](../../Recipes/Bread.md) \
+                [d](https://example.org/Recipes/Bread.md) [e](../Recipes/Bread) `[f](../Recipes/Bread.md)`";
+    let other = n.note(&cakes, "Other.md", text);
+    assert_eq!(n.renamed(&bread, "Rye"), (0, 0));
+    assert_eq!(n.text(&other), text);
+    n.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notes_read_by_older_rules_are_read_again() {
+    let n = Notes::new().await;
+    let book = n.book();
+    let bread = n.note(&book, "Bread.md", "rye");
+    let trip = n.note(&book, "Trip.md", "[the recipe](Bread.md)");
+    let dry = json!({"name": "Rye", "dry_run": true});
+    assert_eq!(counts(&n.rename(&n.user, &bread, dry)), (1, 0));
+    // As before the update that reads ordinary links.
+    n.f.admin_sql(&[
+        "DELETE FROM m_files.note_marks",
+        "UPDATE m_files.note_index SET rules = 1",
+    ])
+    .await;
+    // Any saved note starts the job, which reads all the others too.
+    n.note(&book, "Other.md", "Salt");
+    let dry = json!({"name": "Rye", "dry_run": true});
+    let started = Instant::now();
+    while counts(&n.rename(&n.user, &bread, dry.clone())) != (1, 0) {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "not read again"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(n.renamed(&bread, "Rye"), (1, 0));
+    assert_eq!(n.text(&trip), "[the recipe](Rye.md)");
+    n.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn notes_i_may_only_view_stay() {
     let n = Notes::new().await;
     let (account, other, other_agent) = n.other().await;
@@ -161,6 +235,26 @@ async fn notes_i_may_only_view_stay() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn ordinary_links_in_notes_i_may_only_view_stay() {
+    let n = Notes::new().await;
+    let (account, other, _) = n.other().await;
+    let book = n.book();
+    let shared = n.folder(&book, "Shared");
+    let list = n.note(&shared, "List.md", "Shoes");
+    let mine = n.note(&book, "Mine.md", "[a](Shared/List.md)");
+    let theirs = n.note(&shared, "Theirs.md", "[a](List.md)");
+    n.share(&book, account, "viewer");
+    let refused = n.rename(&other, &list, json!({"name": "Shoes", "dry_run": true}));
+    assert_eq!(refused.status, 403, "{}", refused.text);
+    n.share(&shared, account, "editor");
+    let done = n.rename(&other, &list, json!({"name": "Shoes"}));
+    assert_eq!(counts(&done), (1, 1), "{}", done.text);
+    assert_eq!(n.text(&mine), "[a](Shared/List.md)");
+    assert_eq!(n.text(&theirs), "[a](Shoes.md)");
+    n.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn notes_in_the_trash_stay() {
     let n = Notes::new().await;
     let book = n.book();
@@ -188,7 +282,7 @@ async fn a_person_who_sees_only_a_part_renames_only_the_file() {
     let book = n.book();
     let trips = n.folder(&book, "Trips");
     let list = n.note(&trips, "List.md", "Shoes");
-    let trip = n.note(&trips, "Trip.md", "[[List]]");
+    let trip = n.note(&trips, "Trip.md", "[[List]] [a](List.md)");
     n.share(&list, account, "editor");
     for dry_run in [true, false] {
         let done = n.rename(&other, &list, json!({"name": "Shoes", "dry_run": dry_run}));
@@ -216,7 +310,7 @@ async fn a_person_who_sees_only_a_part_renames_only_the_file() {
     let done = n.f.mcp_call(&other_agent, "files_rename_note", &args);
     assert_eq!(done.structured(), &wanted);
     assert_eq!(n.name(&list), "Boots.md");
-    assert_eq!(n.text(&trip), "[[List]]");
+    assert_eq!(n.text(&trip), "[[List]] [a](List.md)");
     n.f.stop().await;
 }
 
@@ -495,7 +589,7 @@ async fn a_rename_that_is_cut_off_changes_nothing() {
     assert_eq!(state(), before);
     // The rename had written this note and held it. It is free as soon as the statement that
     // was running is over.
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let saved = n.f.mcp_call(
         &n.agent,
         "files_replace",

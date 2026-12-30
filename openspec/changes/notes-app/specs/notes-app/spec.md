@@ -269,6 +269,12 @@ Renaming a note in Notes SHALL change the links to it in the notes of the notebo
 - **WHEN** a member renames `Recipes/Bread.md` to `Rye bread` and `Trip` holds `[the recipe](Recipes/Bread.md#oven "Bake")`
 - **THEN** `Trip` holds `[the recipe](Recipes/Rye%20bread.md#oven "Bake")`, and a link to `Bread.md` in another folder is unchanged
 
+#### Scenario: Right after the update
+
+- **WHEN** the background job has not read a note again since the update that brought ordinary links
+- **THEN** a rename changes its `[[links]]` as before, leaves its ordinary links as they are, and does not count them
+- **AND** the job goes on where it stopped after a restart, and keeps nobody waiting
+
 #### Scenario: Notes of others
 
 - **WHEN** another member's note in the shared notebook links to it and the person may only view that note
@@ -335,7 +341,7 @@ A person SHALL be able to move a note to another folder of its notebook in Notes
 #### Scenario: No folder to name
 
 - **WHEN** a link would need the folder of a note that is directly in the notebook
-- **THEN** the link stays as written, and the answer counts its note as not changed
+- **THEN** the link stays as written, and the question before the move names its note as one whose links do not change
 
 #### Scenario: Undo
 

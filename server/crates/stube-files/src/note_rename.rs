@@ -12,7 +12,7 @@ use bytes::Bytes;
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use stube_sdk::authz::ObjectRef;
+use stube_sdk::authz::{MAX_BATCH, ObjectRef};
 use stube_sdk::blobs::{BATCH_BYTES, BATCH_COUNT};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
@@ -31,11 +31,11 @@ use stube_sdk::{
 use uuid::Uuid;
 
 use crate::events::Verb;
-use crate::names::Name;
+use crate::names::{Name, name_key};
 use crate::nodes::PatchNode;
 use crate::note_index::{self, Stored};
-use crate::note_links::{Target, place, resolve, sources, targets, viewable};
-use crate::note_marks::{self, Link};
+use crate::note_links::{Target, addresses, place, resolve, sources, targets, viewable};
+use crate::note_marks::{self, Address, Link};
 use crate::notebooks::{answer, member};
 use crate::resolvers::by_others;
 use crate::scan::problem_response;
@@ -53,6 +53,8 @@ const MAX_BYTES: usize = 16 * 1024 * 1024;
 const FRESH: note_index::Budget = note_index::Budget {
     notes: 50,
     time: Duration::from_secs(2),
+    // After an update the job reads every note again, and nobody waits for that.
+    rules: 0,
 };
 /// How often they are looked up: again when one was saved while it was read.
 const FRESH_RUNS: usize = 3;
@@ -178,32 +180,101 @@ fn rewritten(link: &Link, new: &str, note: &Target, targets: &[Target], folder: 
     name
 }
 
-/// `text` with `rename` put in the place of the names it answers for; `None` when that would
-/// change anything else in how the note reads, or make it longer than `most` bytes.
-fn replace(text: &str, most: usize, rename: impl Fn(&Link) -> Option<String>) -> Option<String> {
+/// `text` with `rename` put in the place of the names it answers for, and `lead` in the place of
+/// the paths of ordinary links; `None` when that would change anything else in how the note
+/// reads, or make it longer than `most` bytes.
+fn replace(
+    text: &str,
+    most: usize,
+    rename: impl Fn(&Link) -> Option<String>,
+    lead: impl Fn(&Address) -> Option<NewAddress>,
+) -> Option<String> {
     let mut wanted = note_marks::read(text);
+    let mut edits = Vec::new();
+    for link in &mut wanted.links {
+        if let Some(name) = rename(link) {
+            edits.push((link.at.clone(), name.clone()));
+            link.name = name;
+        }
+    }
+    for address in &mut wanted.addresses {
+        if let Some(new) = lead(address) {
+            let last = text[address.at.clone()].rfind('/').map_or(0, |at| at + 1);
+            edits.push((address.at.start + last..address.at.end, new.written));
+            address.path = new.path;
+        }
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    edits.sort_unstable_by_key(|(at, _)| at.start);
     let mut out = String::with_capacity(text.len());
     let mut done = 0;
-    for link in &mut wanted.links {
-        let Some(name) = rename(link) else { continue };
-        out.push_str(&text[done..link.at.start]);
-        out.push_str(&name);
-        done = link.at.end;
-        link.name = name;
+    for (at, new) in edits {
+        out.push_str(&text[done..at.start]);
+        out.push_str(&new);
+        done = at.end;
         if out.len() + text.len() - done > most {
             return None;
         }
     }
-    if done == 0 {
-        return None;
-    }
     out.push_str(&text[done..]);
     let mut read = note_marks::read(&out);
-    let same = read.links.len() == wanted.links.len();
+    let same =
+        read.links.len() == wanted.links.len() && read.addresses.len() == wanted.addresses.len();
     for (new, old) in read.links.iter_mut().zip(&wanted.links) {
         new.at = old.at.clone();
     }
+    for (new, old) in read.addresses.iter_mut().zip(&wanted.addresses) {
+        new.at = old.at.clone();
+    }
     (same && read == wanted).then_some(out)
+}
+
+/// What an ordinary link names instead: the path, and its last part as written.
+struct NewAddress {
+    path: String,
+    written: String,
+}
+
+/// The address of the note after its file got the name `new`.
+fn readdressed(address: &Address, new: &str) -> NewAddress {
+    let folders = address.path.rfind('/').map_or(0, |at| at + 1);
+    NewAddress {
+        path: format!("{}{new}", &address.path[..folders]),
+        written: note_marks::encoded(new),
+    }
+}
+
+/// Whether the path in a note of `folder` names the file `place`; both from the notebook down.
+fn names(folder: &[String], path: &str, place: &[String]) -> bool {
+    let same = |a: &Vec<String>| {
+        a.iter()
+            .map(|part| name_key(part))
+            .eq(place.iter().cloned())
+    };
+    note_marks::leads(folder, path).as_ref().is_some_and(same)
+}
+
+/// The folders each of `notes` is in, from the notebook `root` down.
+async fn folders(
+    tx: &mut HouseholdTx,
+    root: Uuid,
+    notes: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<String>>, Problem> {
+    let mut found = HashMap::new();
+    for notes in notes.chunks(MAX_BATCH) {
+        for (id, chain) in Chain::load_many(tx, notes).await? {
+            let above = chain.nodes()[1..].iter();
+            let mut names: Vec<String> = above
+                .take_while(|folder| folder.id != root)
+                .map(|folder| folder.name.clone())
+                .collect();
+            names.reverse();
+            found.insert(id, names);
+        }
+    }
+    Ok(found)
 }
 
 /// Whether the caller may rename the note, and to what.
@@ -254,6 +325,54 @@ async fn editable(
     Ok(ids)
 }
 
+/// The content each of `ids` has now, in their order.
+async fn stored(tx: &mut HouseholdTx, ids: &[Uuid]) -> Result<Vec<Stored>, Problem> {
+    sqlx::query_as(
+        "SELECT id, content_version, blob_hash, size FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = ANY($1) \
+           AND blob_hash IS NOT NULL ORDER BY id",
+    )
+    .bind(ids)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))
+}
+
+/// Reads `notes` and puts what `change` makes of their texts into `plan`, up to [`MAX_BYTES`].
+/// `change` gets the most bytes its text may have.
+async fn rewrite(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    notes: Vec<Stored>,
+    plan: &mut Plan,
+    change: impl Fn(Uuid, &str, usize) -> Option<String>,
+) -> Result<(), Problem> {
+    let mut bytes = 0;
+    for stored in notes {
+        let text = if bytes > MAX_BYTES {
+            None
+        } else {
+            note_index::content(ctx, scope, &stored).await?
+        };
+        let read = text.as_ref().map_or(0, String::len);
+        bytes += read;
+        let text = text.filter(|_| bytes <= MAX_BYTES);
+        // A long name can make a note with many links much longer.
+        match text.and_then(|text| change(stored.id, &text, MAX_BYTES - bytes + read)) {
+            Some(text) => {
+                bytes += text.len().saturating_sub(read);
+                plan.changes.push(Change {
+                    id: stored.id,
+                    version: stored.content_version,
+                    text: text.into(),
+                });
+            }
+            None => plan.not_changed += 1,
+        }
+    }
+    Ok(())
+}
+
 /// Finds the links that mean the note now, and what they become.
 async fn plan(
     ctx: &ModuleCtx,
@@ -288,22 +407,45 @@ async fn plan(
         return Ok(plan);
     }
     plan.links_checked = true;
-    if old_key == new_key {
+    let old_file = name_key(&chain.node().name);
+    if old_key == new_key && old_file == name_key(name.as_str()) {
         return Ok(plan);
     }
     let now = targets(ctx, &mut tx, principal, &place, &old_key).await?;
     let mut then = targets(ctx, &mut tx, principal, &place, &new_key).await?;
-    let Some(note) = now.iter().find(|target| target.id == id) else {
+    let Some(target) = now.iter().find(|target| target.id == id) else {
         return Ok(plan);
     };
-    let note = note.renamed(&new_key);
-    then.push(note.clone());
-    let from: HashMap<Uuid, Option<Uuid>> = sources(&mut tx, &place, &old_key)
-        .await?
-        .into_iter()
-        .filter(|source| resolve(&now, &source.text, source.folder) == Some(id))
-        .map(|source| (source.id, source.folder))
-        .collect();
+    let target = target.renamed(&new_key);
+    then.push(target.clone());
+    let mut from: HashMap<Uuid, Option<Uuid>> = HashMap::new();
+    // Another ending, as `.markdown`, changes only what ordinary links name.
+    if old_key != new_key {
+        let linked = sources(&mut tx, &place, &old_key).await?.into_iter();
+        from.extend(
+            linked
+                .filter(|source| resolve(&now, &source.text, source.folder) == Some(id))
+                .map(|source| (source.id, source.folder)),
+        );
+    }
+    let addressed = addresses(&mut tx, &place, &old_key).await?;
+    let mut ids: Vec<Uuid> = from.keys().copied().collect();
+    ids.extend(addressed.iter().map(|source| source.id));
+    let folders = folders(&mut tx, place.root, &ids).await?;
+    // The person may view the whole notebook, so no name in this path is hidden from them.
+    let above = target.names.iter().rev();
+    let mut file: Vec<String> = above.map(|name| name_key(name)).collect();
+    file.push(old_file);
+    let leads = |source: Uuid, path: &str| {
+        let folder = folders.get(&source);
+        folder.is_some_and(|folder| names(folder, path, &file))
+    };
+    from.extend(
+        addressed
+            .into_iter()
+            .filter(|source| leads(source.id, &source.text))
+            .map(|source| (source.id, source.folder)),
+    );
     let ids = editable(ctx, &mut tx, principal, from.keys()).await?;
     if ids.len() > LIMIT {
         if !request.dry_run {
@@ -313,48 +455,23 @@ async fn plan(
         plan.too_many = true;
         return Ok(plan);
     }
-    let notes: Vec<Stored> = sqlx::query_as(
-        "SELECT id, content_version, blob_hash, size FROM m_files.nodes \
-         WHERE household_id = core.current_household() AND id = ANY($1) \
-           AND blob_hash IS NOT NULL ORDER BY id",
-    )
-    .bind(&ids)
-    .fetch_all(tx.conn())
-    .await
-    .map_err(|e| Problem::internal(&e))?;
+    let notes = stored(&mut tx, &ids).await?;
     tx.commit().await?;
     plan.not_changed = from.len() - notes.len();
-    let mut bytes = 0;
-    for stored in notes {
-        let folder = from.get(&stored.id).copied().flatten();
-        let text = if bytes > MAX_BYTES {
-            None
-        } else {
-            note_index::content(ctx, scope, &stored).await?
+    let change = |note: Uuid, text: &str, most: usize| {
+        let folder = from.get(&note).copied().flatten()?;
+        let named = |link: &Link| {
+            let means = old_key != new_key
+                && note_marks::key(&link.name) == old_key
+                && resolve(&now, &link.name, Some(folder)) == Some(id);
+            means.then(|| rewritten(link, new, &target, &then, folder))
         };
-        let read = text.as_ref().map_or(0, String::len);
-        bytes += read;
-        let text = text.filter(|_| bytes <= MAX_BYTES);
-        let changed = text.zip(folder).and_then(|(text, folder)| {
-            // A long name can make a note with many links much longer.
-            replace(&text, MAX_BYTES - bytes + read, |link| {
-                let means = note_marks::key(&link.name) == old_key
-                    && resolve(&now, &link.name, Some(folder)) == Some(id);
-                means.then(|| rewritten(link, new, &note, &then, folder))
-            })
-        });
-        match changed {
-            Some(text) => {
-                bytes += text.len().saturating_sub(read);
-                plan.changes.push(Change {
-                    id: stored.id,
-                    version: stored.content_version,
-                    text: text.into(),
-                });
-            }
-            None => plan.not_changed += 1,
-        }
-    }
+        let addressed = |address: &Address| {
+            leads(note, &address.path).then(|| readdressed(address, name.as_str()))
+        };
+        replace(text, most, named, addressed)
+    };
+    rewrite(ctx, scope, notes, &mut plan, change).await?;
     Ok(plan)
 }
 
@@ -552,7 +669,7 @@ pub(crate) fn spec() -> RouteSpec {
         .tag("files")
         .description(Some(
             "Renames a note and, when the caller may view its whole notebook, puts the new name \
-             into the `[[links]]` that lead to it, in every note there the caller may edit. Each \
+             into the `[[links]]` and `[links](to.md)` that lead to it, in every note there the caller may edit. Each \
              of those notes keeps its earlier version. Notes with a link that stay as they are \
              are counted. Otherwise, or with `change_links` false, only the note is renamed and \
              `links_checked` is false. When more than 200 notes would change, nothing is renamed \
@@ -592,7 +709,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "rename_note",
         "Rename note",
-        "Renames a note and the [[links]] to it in the notes of its notebook that you may edit. dry_run only counts those notes. When too_many_links is true, the rename is refused: ask the person whether to rename only the note, with change_links false. Links to the old name then stop working. When links_checked is false, no links were changed: tell the person.",
+        "Renames a note and the [[links]] and [links](to.md) to it in the notes of its notebook that you may edit. dry_run only counts those notes. When too_many_links is true, the rename is refused: ask the person whether to rename only the note, with change_links false. Links to the old name then stop working. When links_checked is false, no links were changed: tell the person.",
     )
     .input_schema(json!({"type":"object","required":["id","name"],"additionalProperties":false,
         "properties":{"id":{"type":"string","description":"The note's global file ID"},
@@ -666,7 +783,7 @@ mod tests {
     #[test]
     fn a_text_stays_within_the_limit() {
         let text = "[[List]] [[List]] end";
-        let new = |most| replace(text, most, |_| Some("Shoes".into()));
+        let new = |most| replace(text, most, |_| Some("Shoes".into()), |_| None);
         assert_eq!(new(23).as_deref(), Some("[[Shoes]] [[Shoes]] end"));
         assert_eq!(new(22), None);
     }
@@ -696,18 +813,22 @@ mod tests {
     fn only_the_name_changes() {
         let text = "---\nup: \"[[List]]\"\n---\r\n# [[list#Shoes|shoes]] `[[List]]`\r\n\
                     | a |\n| - |\n| [[ Trips/List.md \\| x]] |\n\n[[Lists]] ![[List]] &amp;";
-        let new = replace(text, usize::MAX, |link| {
+        let list = |link: &Link| {
             (note_marks::key(&link.name) == "list").then(|| link.name.replace("ist", "ist 2"))
-        });
+        };
+        let new = replace(text, usize::MAX, list, |_| None);
         let wanted = "---\nup: \"[[List]]\"\n---\r\n# [[list 2#Shoes|shoes]] `[[List]]`\r\n\
                       | a |\n| - |\n| [[ Trips/List 2.md \\| x]] |\n\n[[Lists]] ![[List 2]] &amp;";
         assert_eq!(new.as_deref(), Some(wanted));
-        assert_eq!(replace(text, usize::MAX, |_| None), None);
+        assert_eq!(replace(text, usize::MAX, |_| None, |_| None), None);
     }
 
     #[test]
     fn a_name_that_would_read_as_something_else_is_not_written() {
-        let read = |name: &str| replace("**[[List]]**", usize::MAX, |_| Some(name.to_owned()));
+        let read = |name: &str| {
+            let name = |_: &Link| Some(name.to_owned());
+            replace("**[[List]]**", usize::MAX, name, |_| None)
+        };
         assert_eq!(read("A <b>").as_deref(), None);
         assert_eq!(read("A `b`").as_deref(), None);
         assert_eq!(read("a_b * c").as_deref(), Some("**[[a_b * c]]**"));

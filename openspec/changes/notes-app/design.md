@@ -100,7 +100,7 @@ If the person sees only single notes of the notebook, or the note is in no noteb
 
 A rename in Files, over WebDAV or by desktop sync changes no other file, as today. An editor on a synced copy changes its links itself, and two programs doing it would conflict.
 
-**Ordinary links too.** `[the recipe](Recipes/Bread.md)` leads to a note as `[[Bread]]` does, so a rename and a move change its address. An address counts when it is relative and names an existing `.md` or `.markdown` file from the folder of the linking note, compared as Files compares names. The words, the title, a `#heading` and the form (`<...>`, `%20` or a reference at the end of the note) stay. The index keeps these addresses as a fourth kind, `address`; after the update the job reads every note once more, and until it reached a note, a rename or a move does not know its ordinary links.
+**Ordinary links too.** `[the recipe](Recipes/Bread.md)` leads to a note as `[[Bread]]` does, so a rename and a move change its address. An address counts when it is relative and names an existing `.md` or `.markdown` file from the folder of the linking note, compared as Files compares names. The words, the title, a `#heading` and the form (`<...>`, `%20` or a reference at the end of the note) stay. The index keeps these addresses as a fourth kind, `address`. After the update the job of D5 reads every note once more, in the background: at most 200 notes in a run, each noted as read when it is done, so a restart goes on where it stopped. Until it has read a note, a rename or a move does not know the ordinary links in it, leaves them as they are and does not count them. The guide says so.
 
 ## D6a. What a move does
 
@@ -119,6 +119,7 @@ A rename in Files, over WebDAV or by desktop sync changes no other file, as toda
 - A link that found nothing before stays as written. It may find the note at its new place.
 - Relative addresses in the moved note are worked out from the two folders alone, whether or not a file is there. So the answer never tells that a file is missing or hidden. Pictures and other files stay where they are.
 - A note directly in the notebook has no folder that a link could name. When a link would need one, it stays as written, and its note is counted as not changed.
+- The answer, also for `dry_run`, names the notes that are not changed (`kept`: ID and name, at most 200, by name), so the person sees before the move whose links may break. As in every answer, only notes the person may view are named.
 - **Only within the notebook.** A folder outside is refused with `409 files:other-notebook` before anything changes. A move to another notebook stays possible in Files. Links look only inside their notebook, so such a move would end them all.
 - As for a rename, a person who may not view the whole notebook, or whose note is in none, moves only the file, and `links_checked` is `false`. The answer does not tell these two apart, nor that other notes exist. Relative addresses in the note then stay too.
 - The moved note itself does not count towards the 200.
