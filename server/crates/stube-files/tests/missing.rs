@@ -138,7 +138,8 @@ impl World {
     async fn asks(&self, who: &Principal, method: Method, path: &str) -> (StatusCode, Value) {
         let app = app(&self.db, self.ctx.clone(), who.clone(), "test");
         let key = format!("\"{}\"", Uuid::now_v7());
-        call(app, method, path, "test", Some(&key), None).await
+        let body = (method == Method::POST).then_some("{}");
+        call(app, method, path, "test", Some(&key), body).await
     }
 
     /// Lets everything that is missing be missing for `days` already.
