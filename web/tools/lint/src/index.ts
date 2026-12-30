@@ -21,6 +21,7 @@ const TRANSLATED = [
 ].flatMap((dir) => [`${dir}/*.svelte`, `${dir}/*.ts`]);
 /** The files of a module UI that is being translated; it moves to the list above once all are. */
 const TRANSLATED_FILES = [
+  "AssetLink.svelte",
   "Lazy.svelte",
   "Albums.svelte",
   "SharedAlbums.svelte",
@@ -30,6 +31,8 @@ const TRANSLATED_FILES = [
   "album-actions.ts",
   "album-text.ts",
   "left-behind.ts",
+  "Viewer.svelte",
+  "asset.ts",
   "download.ts",
   "selection.ts",
   "timeline.ts",

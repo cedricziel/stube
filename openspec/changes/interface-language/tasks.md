@@ -97,7 +97,7 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 
 - [x] 7.1a Start with `names_the_places_in_the_sidebar_as_the_phone_does`. The catalogue of Photos, its sidebar, tabs and empty views.
 - [x] 7.1b Start with `opens_the_timeline_in_german`. The timeline, selection and downloads.
-- [ ] 7.1c The viewer and the details of a photo.
+- [x] 7.1c Start with `opens_a_photo_in_german`. The viewer and the details of a photo.
 - [x] 7.1d Start with `names_the_lists_and_what_each_album_holds`. The list of albums, its new album dialog and albums left behind.
 - [ ] 7.1d2 One album and adding to an album.
 - [ ] 7.1e The link window and Shared links.

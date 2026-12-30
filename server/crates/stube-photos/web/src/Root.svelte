@@ -209,7 +209,7 @@
   }
 
   const focusSection = (section: string): void => {
-    page?.querySelector<HTMLElement>(`nav[aria-label='Photos sections'] [data-section='${section}']`)?.focus();
+    page?.querySelector<HTMLElement>(`nav[data-photos-sections] [data-section='${section}']`)?.focus();
   };
 
   /** The timeline's own query, which the Timeline tab goes back to. */
@@ -715,7 +715,7 @@
   const viewControl = (): HTMLElement | null =>
     (compact
       ? views?.querySelector<HTMLElement>("input:checked")
-      : page?.querySelector<HTMLElement>("nav[aria-label='Photos sections'] [aria-current='page']")) ??
+      : page?.querySelector<HTMLElement>("nav[data-photos-sections] [aria-current='page']")) ??
     null;
 
   let hadBuckets = false;
