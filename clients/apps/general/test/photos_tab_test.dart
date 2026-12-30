@@ -2591,7 +2591,7 @@ void main() {
     await tester.pump();
     expect(
       tester
-          .widget<TextButton>(find.widgetWithText(TextButton, 'Create'))
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Create'))
           .onPressed,
       isNull,
     );
@@ -3268,8 +3268,8 @@ void main() {
       expect(find.text('First trip'), findsOneWidget);
       await tester.enterText(field, 'x' * 2001);
       await tester.pump();
-      final save = find.widgetWithText(TextButton, 'Save');
-      expect(tester.widget<TextButton>(save).onPressed, isNull);
+      final save = find.widgetWithText(FilledButton, 'Save');
+      expect(tester.widget<FilledButton>(save).onPressed, isNull);
       await tester.enterText(field, description);
       await tester.pump();
       if (denied) server.renameStatus = 403;
@@ -4209,7 +4209,7 @@ void main() {
       await tester.pump();
       expect(
         tester
-            .widget<TextButton>(find.widgetWithText(TextButton, 'Save'))
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save'))
             .onPressed,
         isNull,
       );
