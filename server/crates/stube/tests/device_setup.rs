@@ -236,6 +236,8 @@ async fn a_setup_without_tasks_opens_no_list() {
 async fn adding_tasks_replaces_the_installed_file() {
     let f = home().await;
     let installed = File::new(&f, &["calendar", "contacts"]);
+    // One that no device used would end with the new link.
+    assert_eq!(installed.ask(&f, "CalDAV", None).status, 207);
     let token = f.web_token(HOME, "core:read core:write");
     let listed = f.rest(&token, "GET", "/api/v1/me/app-passwords", None);
     let old = &listed.body["items"][0]["id"];
@@ -305,12 +307,11 @@ impl Android {
             .unzip();
         assert_eq!(answer.text.matches(&logins[0]).count(), paths.len());
         logins.dedup();
-        let [login] = &logins[..] else {
-            panic!("{} logins", logins.len());
-        };
+        assert_eq!(logins.len(), 1);
+        let login = logins.remove(0);
         assert_eq!(login.split(':').count(), 2);
         Self {
-            login: login.clone(),
+            login,
             page: answer.text,
             paths,
         }
