@@ -7,7 +7,7 @@ use stube_sdk::{
     ctx::{ModuleCtxBuilder, ModuleMetrics},
     exports::{ExportSink, ExportTarget, Exporter, FileWriter},
 };
-use stube_testkit::fakes::{AllModulesOn, NoSealer};
+use stube_testkit::fakes::{AllModulesOn, NoSealer, NoSearch};
 
 use super::Tasks;
 use stube_db::{
@@ -105,6 +105,7 @@ fn context(db: &TestDb) -> ModuleCtx {
         ("tasks", &super::item_type()),
         ("tasks", &super::chores::chore_type()),
         ("tasks", &super::PRIVATE.authz_type()),
+        ("tasks", &super::store::added_type()),
     ]))
     .unwrap();
     ModuleCtxBuilder::new(
@@ -126,6 +127,7 @@ fn context(db: &TestDb) -> ModuleCtx {
             "tasks",
         )),
     )
+    .search(Arc::new(NoSearch))
     .sealer(Arc::new(NoSealer))
     .household_modules(Arc::new(AllModulesOn))
     .cursors(Arc::new(stube_gateway::SealedCursors::new(Arc::new(
@@ -345,21 +347,20 @@ async fn deleted_tasks_leave_export_and_resolution() {
     let ctx = context(&db);
     let milk = insert(&ctx, &a).await;
     let bins = chores::bins(&ctx, &a, Uuid::now_v7()).await;
-    let mut store = super::Store::open(&ctx, &shopper(&a, Role::Member))
-        .await
-        .unwrap();
+    let who = shopper(&a, Role::Member);
+    let mut store = super::Store::open(&ctx, &who).await.unwrap();
     delete(&mut store, Kind::Item, milk.uuid(), 1)
         .await
         .unwrap();
     delete(&mut store, Kind::Chore, bins.uuid(), 0)
         .await
         .unwrap();
-    let trip = super::lists::save(&mut store, "Trip", None).await.unwrap();
+    let trip = super::lists::create(&ctx, &who, &mut store, "Trip", None);
+    let trip = trip.await.unwrap();
     store.into_transaction().commit().await.unwrap();
-    let mut store = super::Store::open(&ctx, &shopper(&a, Role::Member))
-        .await
-        .unwrap();
-    super::lists::delete(&mut store, trip.id, 0).await.unwrap();
+    let mut store = super::Store::open(&ctx, &who).await.unwrap();
+    let gone = super::lists::delete(&ctx, &who, &mut store, trip.id, 0);
+    gone.await.unwrap();
     store.into_transaction().commit().await.unwrap();
     let mut archive = Archive::default();
     Tasks::default()

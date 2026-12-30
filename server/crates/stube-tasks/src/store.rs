@@ -5,9 +5,15 @@
 
 use std::collections::BTreeSet;
 
+use serde_json::Value;
 use stube_sdk::{
-    AccountId, CoreProblem, HouseholdTx, ModuleCtx, Principal, Problem, TxScope, authz::ObjectRef,
-    collections::Collections, db::sqlx,
+    AccountId, CoreProblem, HouseholdTx, ModuleCtx, Principal, Problem, TxScope,
+    authz::{AuthzTypeDef, ObjectRef},
+    collections::{
+        Collections,
+        added::{Added, Row},
+    },
+    db::sqlx,
 };
 use uuid::Uuid;
 
@@ -16,6 +22,16 @@ use crate::deletions::Kind;
 /// The private list of each member. The household's part is all lists in `household_lists`.
 pub(crate) const PRIVATE: Collections =
     Collections::new("tasks", "private", "private_lists").private_only();
+/// The lists that people add. Only the person who adds one uses it.
+pub(crate) const ADDED: Added = Added::new("tasks", "added", "lists");
+
+/// Without roles nobody can share one: every check here takes who finds a list for someone who
+/// can change it.
+pub(crate) fn added_type() -> AuthzTypeDef {
+    let mut added = ADDED.authz_type();
+    added.share_roles.clear();
+    added
+}
 
 /// Limits a query over tasks to those of the household. For what has no caller, or answers
 /// everyone alike: search, exports and links.
@@ -30,7 +46,9 @@ pub struct Store {
     /// Whether the household's lists are among them. A guest has no part in those.
     pub(crate) household: bool,
     pub(crate) private: Option<Uuid>,
-    /// Also deleted ones, whose tasks an undo brings back.
+    /// Those that the caller added and has not deleted.
+    pub(crate) added: Vec<Row>,
+    /// Also the household's deleted ones, whose tasks an undo brings back.
     lists: Vec<Uuid>,
 }
 
@@ -39,6 +57,7 @@ pub struct Store {
 pub(crate) enum Target {
     NewList,
     List(Uuid),
+    DeletedList(Uuid),
     /// The list that a task is added to, or the original one.
     In(Option<Uuid>),
     Task(Kind, Uuid),
@@ -81,7 +100,11 @@ impl Store {
         if !household && private.is_none() {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
-        let mut lists = Vec::from_iter(private);
+        let added = ADDED.open(ctx, &mut tx, principal, (true, true)).await?;
+        let mut lists: Vec<_> = private
+            .into_iter()
+            .chain(added.iter().map(|row| row.id))
+            .collect();
         if household {
             let shared: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM household_lists")
                 .fetch_all(tx.conn())
@@ -94,6 +117,7 @@ impl Store {
             caller,
             household,
             private,
+            added,
             lists,
         })
     }
@@ -115,6 +139,24 @@ impl Store {
         self.private == Some(list)
     }
 
+    pub(crate) fn is_added(&self, list: Uuid) -> bool {
+        self.added.iter().any(|row| row.id == list)
+    }
+
+    /// Whether nobody but the caller uses this list.
+    pub(crate) fn only_mine(&self, list: Uuid) -> bool {
+        self.is_private(list) || self.is_added(list)
+    }
+
+    /// Those that the caller deleted and can bring back.
+    pub(crate) async fn deleted(
+        &mut self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+    ) -> Result<Vec<Row>, Problem> {
+        ADDED.deleted(ctx, &mut self.tx, principal).await
+    }
+
     /// Who can do a weekly task in this list. Read it once the task is locked: a demotion may
     /// have committed since `open`, and then this refuses the caller.
     pub(crate) async fn people(
@@ -123,7 +165,7 @@ impl Store {
         list: Option<Uuid>,
     ) -> Result<BTreeSet<Uuid>, Problem> {
         let caller = self.caller.uuid();
-        if !self.household || list.is_some_and(|id| self.is_private(id)) {
+        if !self.household || list.is_some_and(|id| self.only_mine(id)) {
             return Ok(BTreeSet::from([caller]));
         }
         let editors = crate::chores::editors(ctx, &mut self.tx).await?;
@@ -134,10 +176,30 @@ impl Store {
     }
 
     /// Refuses to repeat an answer about a list that the caller has lost since.
-    pub(crate) async fn replay(&mut self, target: Target) -> Result<(), Problem> {
+    pub(crate) async fn replay(
+        &mut self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        target: Target,
+        answer: &Value,
+    ) -> Result<(), Problem> {
         let lists: Vec<Option<Uuid>> = match target {
-            Target::NewList => return self.household(),
+            Target::NewList => {
+                self.household()?;
+                if answer["kind"] != "added" {
+                    return Ok(());
+                }
+                let id = answer["id"].as_str().and_then(|id| id.parse().ok());
+                vec![Some(id.ok_or_else(missing)?)]
+            }
             Target::List(id) => vec![Some(id)],
+            Target::DeletedList(id) => {
+                let deleted = self.deleted(ctx, principal).await?;
+                if deleted.iter().any(|row| row.id == id) {
+                    return Ok(());
+                }
+                vec![Some(id)]
+            }
             Target::In(list) => vec![list],
             Target::Task(kind, id) => {
                 let sql = match kind {

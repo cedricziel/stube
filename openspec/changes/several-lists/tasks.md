@@ -54,7 +54,7 @@ Requires: several-calendars group 3 ("Delete, restore and leave")
 
 Two pull requests, server and screens, about 350 and 450 lines. A person keeps "Move house" apart.
 
-- [ ] 6.1 Start with `create_list_parity`, `list_without_a_kind_stays_shared`, `misleading_list_names_are_refused`, `twenty_first_list_is_refused`, `added_list_is_unknown_to_others`, `restored_list_keeps_its_tasks` and `only_the_owner_deletes_or_restores`. Share Calendar's rule for names, with the module's own words. Add `kind` to creating, deleting with tasks, `restore`, `deleted=true` and exports.
+- [x] 6.1 Start with `create_list_parity`, `list_without_a_kind_stays_shared`, `misleading_list_names_are_refused`, `twenty_first_list_is_refused`, `added_list_is_unknown_to_others`, `restored_list_keeps_its_tasks` and `only_the_owner_deletes_or_restores`. Share Calendar's rule for names, with the module's own words. Add `kind` to creating, deleting with tasks, `restore`, `deleted=true` and exports.
 - [ ] 6.2 Start with "starts with only you", "says how many tasks go and that they can come back" and "restores a list", on web and in Hub.
 
 ## 7. More than two address books, also on the phone

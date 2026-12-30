@@ -797,6 +797,7 @@ impl Fixture {
                     "tasks_clear_completed".to_owned(),
                     "tasks_undo_delete".to_owned(),
                     "tasks_delete_list".to_owned(),
+                    "tasks_restore_list".to_owned(),
                     "tasks_move_item".to_owned(),
                     "tasks_move_chore".to_owned(),
                     "files_create_folder".to_owned(),
@@ -1050,6 +1051,25 @@ impl Fixture {
         capabilities: &Value,
     ) -> Reply {
         self.mcp_call_params(token, tool, json!({"arguments":arguments}), capabilities)
+    }
+
+    /// Calls a tool and gives `answer` when it asks a question.
+    pub fn mcp_answered(&self, token: &str, tool: &str, args: &Value, answer: &Value) -> Reply {
+        let able = json!({"elicitation": {}});
+        let asked = self.mcp_call_as(token, tool, args, &able);
+        let state = &asked.body["result"]["requestState"];
+        if state.is_null() {
+            return asked;
+        }
+        let params = json!({"arguments": args, "requestState": state,
+                            "inputResponses": {"confirm": answer}});
+        self.mcp_call_params(token, tool, params, &able)
+    }
+
+    /// [`Self::mcp_answered`] by a person who agrees.
+    pub fn mcp_agreed(&self, token: &str, tool: &str, args: &Value) -> Reply {
+        let yes = json!({"action": "accept", "content": {"confirm": true}});
+        self.mcp_answered(token, tool, args, &yes)
     }
 
     /// Send call parameters including a response to a server confirmation.
