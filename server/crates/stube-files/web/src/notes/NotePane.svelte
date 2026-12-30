@@ -467,6 +467,11 @@
     try {
       const found = await readNote(ctx.api, entry.id, ctx.signal);
       if (gone || changed) return;
+      if (ticks?.waiting) {
+        // Looks again once the tick is saved or taken back.
+        seen = "";
+        return;
+      }
       problem = undefined;
       if (!found) {
         phase = "large";
@@ -501,10 +506,17 @@
     if (read === text) parts = next;
   }
 
+  /** Drops ticks bound to an earlier file version, as when the page moves to a copy. */
+  function forgetTicks(): void {
+    ticks = undefined;
+    desk.follow(id, undefined);
+  }
+
   /** Saves the ticks made in this version of the note. */
   function follow(read: string): void {
-    ticks = undefined;
+    forgetTicks();
     if (!entry || !canEdit || base?.text !== read) return;
+    let apart = false;
     const now: Ticks = new Ticks(
       ctx.api,
       title,
@@ -513,7 +525,9 @@
       {
         show: (next, other) => {
           // Text of one's own is not put over what somebody else wrote: its save finds that out.
-          if (other !== undefined && own) return;
+          // The version stays the one it was typed over, also when the ticks are saved after that.
+          if (other !== undefined && own) apart = true;
+          if (apart && own) return;
           base = next;
           if (other !== undefined) text = now.text;
           if (!gone) onsaved();
@@ -612,9 +626,11 @@
       );
     }
     if (from && other && !written.base && text !== sent) {
-      // Nothing can go into the other note without its version. The next save keeps this apart too.
-      failure = "What you typed last is not saved yet.";
-      onsaved();
+      // The version of the other note is not known: the next save reads that note first.
+      forgetTicks();
+      base = { file: other.id, etag: "", text: sent };
+      if (!gone) pace.typed();
+      onsaved(gone ? undefined : other);
       return false;
     }
     const next = written.base;
@@ -632,6 +648,7 @@
     said = "Saved";
     if (other && !written.base) {
       // The file is there, but not its version. Reading it finds that, unless more was typed.
+      forgetTicks();
       if (text !== sent) {
         onsaved();
         return false;
@@ -662,8 +679,8 @@
     if (shown === undefined) {
       // Typed next to their change. The next save finds that out, and keeps both.
       // A new note has no older version: none is named, so the save reads the file first.
+      forgetTicks();
       base = { ...(base ?? { file: next.file, etag: "" }), text: sent };
-      follow(sent);
       pace.typed();
       return;
     }
@@ -1011,7 +1028,7 @@
         }}
         {...ontag && { ontag }}
         ontick={(at: number, done: boolean) => {
-          if (changed || !ticks) return false;
+          if (changed || saving || !ticks) return false;
           own = false;
           ticks.set(at, done);
           return true;

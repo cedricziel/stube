@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:math' show max;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+
 import '../photos_backup_status.dart' show PhotosBackupHold;
+import '../texts/backup_words.dart';
 import 'run_keeper.dart';
 import 'run_progress.dart';
 
@@ -13,7 +16,16 @@ import 'run_progress.dart';
 /// newest one always does.
 final class RunCard {
   /// The card of the runs [_keeper] holds.
-  RunCard(this._keeper, {this.every = const Duration(seconds: 1)});
+  RunCard(
+    this._keeper, {
+    this.every = const Duration(seconds: 1),
+    this.words = _english,
+  });
+
+  static BackupWords _english() => const EnglishBackupWords();
+
+  /// The words of the language now.
+  final BackupWords Function() words;
 
   final RunKeeper _keeper;
 
@@ -40,7 +52,7 @@ final class RunCard {
     final over = progress.itemsOver;
     final left = progress.itemsLeft;
     _put((
-      words: runCardWords(progress),
+      words: runCardWords(progress, words()),
       done: over,
       total: left == null || left + over == 0 ? null : left + over,
       bar: _bar,
@@ -48,8 +60,12 @@ final class RunCard {
   }
 
   /// What a press waits for before its run can start.
-  void waitFor(PhotosBackupHold hold) =>
-      _put((words: hold.itemLabel, done: 0, total: null, bar: _bar));
+  void waitFor(PhotosBackupHold hold) => _put((
+    words: hold.itemLabelOn(defaultTargetPlatform, words: words()),
+    done: 0,
+    total: null,
+    bar: _bar,
+  ));
 
   /// The hold is over or a new one begins: nothing of it is said any more.
   void clear() {
@@ -91,14 +107,17 @@ typedef RunCardText = ({String words, int done, int? total, int? bar});
 
 /// What the card says of [progress]: the wait while there is one, because a number would stand
 /// still, else how many items are left.
-String runCardWords(RunProgress progress) {
+String runCardWords(
+  RunProgress progress, [
+  BackupWords words = const EnglishBackupWords(),
+]) {
   if (progress.waitsFor case final code?) {
     return (PhotosBackupHold.fromCode(code) ?? PhotosBackupHold.offline)
-        .itemLabel;
+        .itemLabelOn(defaultTargetPlatform, words: words);
   }
   final left = progress.itemsLeft;
   if (left == null || left + progress.itemsOver == 0) {
-    return 'Looking through your photos';
+    return words.cardLooking;
   }
-  return left == 0 ? 'Finishing' : '$left left';
+  return left == 0 ? words.cardFinishing : words.cardLeft(left);
 }

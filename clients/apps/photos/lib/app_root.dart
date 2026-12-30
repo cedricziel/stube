@@ -1313,12 +1313,16 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// screen is gone.
   PhotosTexts _says = const EnglishPhotosTexts();
 
+  /// The language now, for the phone's card of a run, which outlives the screens.
+  StubeLanguage _language = StubeLanguage.english;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _says = PhotosTexts.signedOutOf(context);
     // A language chosen for an account is part of what the share sheet is told.
-    StubeLanguageScope.of(context);
+    _language = StubeLanguageScope.of(context);
+    unawaited(tellNoticeLanguage(StubeLanguageScope.chosenOf(context)));
     _publishShareSnapshot();
   }
 
@@ -3520,6 +3524,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           clock: widget.now,
           tasks: _tasks,
           offerAutomatic: widget.offerAutomaticBackup,
+          words: () => PhotosTexts.inLanguage(_language).backupWords,
         );
     made.openRunning.addListener(_openRunChanged);
     _backup = made;

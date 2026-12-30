@@ -79,6 +79,15 @@ abstract class BackupWords {
     required bool short,
   });
 
+  /// On the phone's card of a run: nothing is counted yet.
+  String get cardLooking;
+
+  /// On the phone's card of a run: every item had its turn.
+  String get cardFinishing;
+
+  /// On the phone's card of a run: [count] items are left.
+  String cardLeft(int count);
+
   /// What a row calls an item of [kind] taken on [day].
   String itemName(BackupItemKind kind, DateTime day);
 
@@ -132,6 +141,15 @@ class EnglishBackupWords extends BackupWords {
     required bool press,
     required bool short,
   }) => null;
+
+  @override
+  String get cardLooking => 'Looking through your photos';
+
+  @override
+  String get cardFinishing => 'Finishing';
+
+  @override
+  String cardLeft(int count) => '$count left';
 
   @override
   String itemName(BackupItemKind kind, DateTime day) {
