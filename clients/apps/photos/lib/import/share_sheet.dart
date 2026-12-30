@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -71,6 +72,8 @@ final class ShareItem {
     required this.name,
     required this.size,
     required this.copied,
+    this.picture,
+    this.video = false,
   });
 
   /// The item's id in the staged batch.
@@ -84,6 +87,12 @@ final class ShareItem {
 
   /// How many bytes are staged.
   final int copied;
+
+  /// The staged file, where it is one that can be shown as a small picture.
+  final File? picture;
+
+  /// Whether it is a video, for the square that stands in for a picture.
+  final bool video;
 }
 
 /// Why a decision did not go through, in words the sheet can show: reasons and
@@ -137,10 +146,11 @@ const shareSheetTitle = 'Add to Stube Photos';
 
 /// The confirmation sheet of a share (task 3.2, design D5, D7, D10, D11).
 ///
-/// It names the account, server and household, lists the items and the ones left out, offers
-/// the library only or one of the own albums the account may add to, shows the audience
-/// warning of a chosen album and asks for it again on every choice, shows the total size and,
-/// on a network the policy does not allow, the per-share mobile data choice.
+/// It names the account, server and household and the items left out, offers the library only or
+/// one of the own albums the account may add to, shows the audience warning of a chosen album
+/// and asks for it again on every choice and, on a network the policy does not allow, the
+/// per-share mobile data choice. Above its buttons it says how many items there are and their
+/// total size, with small pictures of them where there are any.
 ///
 /// Everything it needs is injected and scoped to the share: [accounts], [albumsFor] (the list of
 /// the given account, never a global), [items] and the two outcomes. It makes no request but the
@@ -401,9 +411,8 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
                       )
                     else ...<Widget>[
                       ..._notices(tokens),
-                      ..._items(),
                       _destinations(tokens),
-                      _size(tokens),
+                      if (!widget.networkAllowed) _mobileData(tokens),
                     ],
                   ],
                 ],
@@ -420,6 +429,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
                 child: StubeMessageBlock.error(message: problem.words),
               ),
             ),
+          if (account != null && widget.items.isNotEmpty) _summary(tokens),
           Padding(
             padding: EdgeInsets.all(tokens.space4),
             child: Row(
@@ -528,16 +538,6 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
       ),
   ];
 
-  List<Widget> _items() => <Widget>[
-    for (final item in widget.items)
-      StubeProgressRow(
-        label: item.name,
-        done: item.copied,
-        total: item.size,
-        detail: item.copied >= item.size ? 'Ready' : 'Copying',
-      ),
-  ];
-
   String get _overCapText {
     final n = widget.overCap;
     return n == 1
@@ -586,8 +586,8 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
   Widget _destinations(StubeTokens tokens) {
     final offer = _offer;
     final destination = _destination;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return StubeSettingsGroup(
+      title: 'Add to',
       children: <Widget>[
         ListTile(
           key: const ValueKey('share-private'),
@@ -608,26 +608,97 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
     );
   }
 
-  Widget _size(StubeTokens tokens) => Padding(
-    padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Text('Total size: ${byteSize(_total)}'),
-        if (!widget.networkAllowed)
-          SwitchListTile(
-            key: const ValueKey('share-cellular'),
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Upload over mobile data for this share'),
-            subtitle: const Text(
-              'Without it the upload waits for an allowed network.',
-            ),
-            value: _cellular,
-            onChanged: (v) => setState(() => _cellular = v),
-          ),
-      ],
-    ),
+  Widget _mobileData(StubeTokens tokens) => SwitchListTile(
+    key: const ValueKey('share-cellular'),
+    contentPadding: EdgeInsets.symmetric(horizontal: tokens.space4),
+    title: const Text('Upload over mobile data for this share'),
+    subtitle: const Text('Without it the upload waits for an allowed network.'),
+    value: _cellular,
+    onChanged: (v) => setState(() => _cellular = v),
   );
 
-  int get _total => widget.items.fold(0, (sum, item) => sum + item.size);
+  // Pinned above the buttons, so a long list of albums never hides what is being added.
+  Widget _summary(StubeTokens tokens) {
+    final count = widget.items.length;
+    final total = widget.items.fold(0, (sum, item) => sum + item.size);
+    // At large text the pictures would take the room the choice needs.
+    final pictures =
+        MediaQuery.textScalerOf(context).scale(1) < 1.5 &&
+        widget.items.any((item) => item.picture != null);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        const Divider(height: 1),
+        if (!_staged)
+          StubeProgressRow(
+            label: 'Preparing',
+            done: widget.items.fold(0, (sum, item) => sum + item.copied),
+            total: total,
+          ),
+        Padding(
+          padding:
+              EdgeInsets.symmetric(horizontal: tokens.space4) +
+              EdgeInsets.only(top: tokens.space3),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                '${count == 1 ? '1 item' : '$count items'}, ${byteSize(total)}',
+              ),
+              if (pictures) ...<Widget>[
+                SizedBox(height: tokens.space2),
+                _SharePictures(items: widget.items),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A row of small squares for the first items: the picture where there is one.
+class _SharePictures extends StatelessWidget {
+  const _SharePictures({required this.items});
+
+  final List<ShareItem> items;
+
+  static const _shown = 6;
+  static const _side = 44.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final scheme = Theme.of(context).colorScheme;
+    final pixels = (_side * MediaQuery.devicePixelRatioOf(context)).round();
+    Widget other(ShareItem item) => ColoredBox(
+      color: scheme.surfaceContainerHighest,
+      child: Center(child: StubeIcon(item.video ? 'video' : 'photos')),
+    );
+    // The line above says how many there are.
+    return ExcludeSemantics(
+      key: const ValueKey('share-pictures'),
+      child: Wrap(
+        spacing: tokens.space1,
+        runSpacing: tokens.space1,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          for (final item in items.take(_shown))
+            SizedBox.square(
+              dimension: _side,
+              child: switch (item.picture) {
+                null => other(item),
+                final file => Image.file(
+                  file,
+                  fit: BoxFit.cover,
+                  cacheWidth: pixels,
+                  errorBuilder: (_, _, _) => other(item),
+                ),
+              },
+            ),
+          if (items.length > _shown) Text('+${items.length - _shown}'),
+        ],
+      ),
+    );
+  }
 }

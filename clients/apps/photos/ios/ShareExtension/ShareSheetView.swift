@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 
 /// The Share sheet. Only system fonts, colours and controls: text scales with the person's setting,
@@ -154,8 +155,22 @@ private struct SheetForm: View {
         }
       }
       Section {
+        accountRow
+      }
+      Section {
+        destinationRow
+      } header: {
+        Text(ShareStrings.addTo)
+      } footer: {
+        if model.album != nil { Text(ShareStrings.albumAsk) }
+      }
+      Section {
         VStack(alignment: .leading, spacing: 8) {
-          Text(model.countsText).font(.title3.weight(.semibold))
+          Text(model.summaryText)
+          // At the accessibility sizes the pictures would take the room the choice needs.
+          if pinsNotes && model.pictures.contains(where: { $0 != nil }) {
+            PictureStrip(pictures: model.pictures)
+          }
           if model.adding {
             ProgressView().accessibilityLabel(ShareStrings.adding)
           } else if let preparing = model.preparingText {
@@ -164,12 +179,6 @@ private struct SheetForm: View {
             }
           }
         }
-      }
-      Section {
-        accountRow
-        destinationRow
-      } footer: {
-        if model.album != nil { Text(ShareStrings.albumAsk) }
       }
     }
   }
@@ -214,6 +223,59 @@ private struct SheetForm: View {
     .disabled(model.adding || model.account == nil)
     .accessibilityLabel(ShareStrings.destination)
     .accessibilityValue(model.album?.name ?? ShareStrings.libraryOnly)
+  }
+}
+
+/// Small squares for the first items. The line above says how many there are.
+private struct PictureStrip: View {
+  let pictures: [URL?]
+  private let shown = 5
+
+  var body: some View {
+    HStack(spacing: 4) {
+      ForEach(Array(pictures.prefix(shown).enumerated()), id: \.offset) { _, url in
+        Picture(url: url)
+      }
+      if pictures.count > shown {
+        Text("+\(pictures.count - shown)").font(.footnote).foregroundStyle(.secondary)
+      }
+    }
+    .accessibilityHidden(true)
+  }
+}
+
+private struct Picture: View {
+  let url: URL?
+  @State private var image: UIImage?
+
+  var body: some View {
+    ZStack {
+      Color(.tertiarySystemFill)
+      if let image {
+        Image(uiImage: image).resizable().scaledToFill()
+      } else {
+        Image(systemName: url == nil ? "video" : "photo").foregroundStyle(.secondary)
+      }
+    }
+    .frame(width: 44, height: 44)
+    .clipped()
+    .task(id: url) { image = await Self.thumbnail(url) }
+  }
+
+  /// A small decode: an extension has little memory to spend on whole photos.
+  private static func thumbnail(_ url: URL?) async -> UIImage? {
+    guard let url else { return nil }
+    return await Task.detached {
+      let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: 132,
+      ]
+      guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+        let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+      else { return nil }
+      return UIImage(cgImage: small)
+    }.value
   }
 }
 

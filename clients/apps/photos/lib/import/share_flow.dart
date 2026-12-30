@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 
@@ -476,6 +477,13 @@ final class ShareFlow {
             name: item.displayName,
             size: item.size,
             copied: item.size,
+            picture: item.mediaType.startsWith('image/')
+                ? File(
+                    '${composition.engine.area.accountDirectory.path}/'
+                    '${staged.result.batchId}/${item.id}',
+                  )
+                : null,
+            video: item.mediaType.startsWith('video/'),
           ),
       ],
       leftOut: outcome.unsupported,

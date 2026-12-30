@@ -153,6 +153,15 @@ final class ShareSheetModelTests: XCTestCase {
     XCTAssertEqual(m.countsText, "1 photo and 1 video")
   }
 
+  func test_after_the_copy_the_line_says_the_size_and_only_photos_have_a_picture() async throws {
+    let movie = StubProvider(types: ["com.apple.quicktime-movie"], name: "clip")
+    let m = try model([StubProvider(name: "a"), movie])
+    await m.start()
+    XCTAssertTrue(m.summaryText.hasPrefix("1 photo and 1 video, "))
+    XCTAssertEqual(m.totalBytes, 2048)
+    XCTAssertEqual(m.pictures.map { $0 != nil }, [true, false])
+  }
+
   func test_one_account_needs_no_choice_and_add_confirms() async throws {
     let m = try model([StubProvider(name: "a")])
     await m.start()
