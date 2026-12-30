@@ -170,7 +170,7 @@ void main() {
     expect(phone.secrets.values, isEmpty);
     await tester.tap(find.text('Connect'));
     await settle(tester, done: () => find.text('Found').evaluate().isNotEmpty);
-    expect(find.text(home), findsOneWidget);
+    expect(find.text('home.example.org'), findsOneWidget);
     expect(browser.opened, isEmpty);
   });
 
@@ -247,7 +247,7 @@ void main() {
 
   testWidgets('connect_then_sign_in_opens_the_signed_in_page', (tester) async {
     await connect(tester);
-    expect(find.text('https://home.example.org'), findsOneWidget);
+    expect(find.text('home.example.org'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(FilledButton, 'Sign in with browser'));
     await settle(

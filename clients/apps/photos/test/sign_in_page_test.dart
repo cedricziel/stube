@@ -55,7 +55,7 @@ void main() {
       home: Scaffold(
         body: SignInStep(
           server: serverAt(home),
-          title: 'Sign in to $home',
+          title: 'Sign in to ${shownAddress(Uri.parse(home))}',
           notice: notice,
           onSignIn: onSignIn,
           declineLabel: declineLabel,
@@ -105,7 +105,15 @@ void main() {
     // The open choices sit in their own scrolling list, capped at 40% of the page. One
     // choice at this size can be taller than that list, so it only has to start in view.
     final exits = <Finder, bool>{
-      c.textButton("Don't follow $home"): true,
+      find.ancestor(
+        of: find.byWidgetPredicate(
+          (widget) =>
+              widget is Text &&
+              (widget.semanticsLabel ?? widget.data) ==
+                  "Don't follow ${shownAddress(Uri.parse(home))}",
+        ),
+        matching: find.byType(TextButton),
+      ): true,
       c.textButton('Use a different address'): true,
       find.ancestor(of: c.openDan(), matching: find.byType(TextButton)): false,
       find.ancestor(
@@ -162,13 +170,20 @@ void main() {
 
   testWidgets('sign_in_is_full_width_and_at_least_48dp', (tester) async {
     phone(tester);
-    await pumpStep(tester, declineLabel: "Don't follow $home", onSignIn: () {});
+    await pumpStep(
+      tester,
+      declineLabel: "Don't follow ${shownAddress(Uri.parse(home))}",
+      onSignIn: () {},
+    );
     final tokens = Theme.of(tester.element(signInButton()))
         .extension<StubeTokens>()!;
 
     for (final button in [
       signInButton(),
-      find.widgetWithText(TextButton, "Don't follow $home"),
+      find.widgetWithText(
+        TextButton,
+        "Don't follow ${shownAddress(Uri.parse(home))}",
+      ),
       find.widgetWithText(TextButton, 'Use a different address'),
     ]) {
       expect(tester.getSize(button).width, 320 - 2 * tokens.space6);
@@ -193,7 +208,7 @@ void main() {
     await withSemantics(tester, () async {
       await pumpStep(tester, onSignIn: () {});
 
-      final heading = find.text('Sign in to $home');
+      final heading = find.text('Sign in to ${shownAddress(Uri.parse(home))}');
       final flags = tester
           .getSemantics(heading)
           .getSemanticsData()
@@ -271,10 +286,19 @@ void main() {
       _ => false,
     };
 
-    await pumpStep(tester, declineLabel: "Don't follow $home", onSignIn: () {});
+    await pumpStep(
+      tester,
+      declineLabel: "Don't follow ${shownAddress(Uri.parse(home))}",
+      onSignIn: () {},
+    );
     expect(enabled(signInButton()), isTrue);
     expect(
-      enabled(find.widgetWithText(TextButton, "Don't follow $home")),
+      enabled(
+        find.widgetWithText(
+          TextButton,
+          "Don't follow ${shownAddress(Uri.parse(home))}",
+        ),
+      ),
       isTrue,
     );
     expect(
@@ -282,10 +306,19 @@ void main() {
       isTrue,
     );
 
-    await pumpStep(tester, declineLabel: "Don't follow $home", busy: true);
+    await pumpStep(
+      tester,
+      declineLabel: "Don't follow ${shownAddress(Uri.parse(home))}",
+      busy: true,
+    );
     expect(enabled(signInButton()), isFalse, reason: 'no sign-in to start');
     expect(
-      enabled(find.widgetWithText(TextButton, "Don't follow $home")),
+      enabled(
+        find.widgetWithText(
+          TextButton,
+          "Don't follow ${shownAddress(Uri.parse(home))}",
+        ),
+      ),
       isFalse,
     );
     expect(

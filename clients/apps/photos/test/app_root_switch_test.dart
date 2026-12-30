@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart' show shownAddress;
 
 import 'support/app_fixture.dart';
 
@@ -207,7 +208,10 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(text('Nicht zu $_moved wechseln'), findsOneWidget);
+      expect(
+        text('Nicht zu ${shownAddress(Uri.parse(_moved))} wechseln'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('using_it_saves_the_new_server_and_moves_nothing', (
@@ -220,10 +224,16 @@ void main() {
       await tester.tap(text('Use $_moved'));
       await settle(
         tester,
-        done: () => text('Sign in to $_moved').evaluate().isNotEmpty,
+        done: () =>
+            text('Sign in to ${shownAddress(Uri.parse(_moved))}')
+                .evaluate()
+                .isNotEmpty,
       );
 
-      expect(text('Sign in to $_moved'), findsOneWidget);
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_moved))}'),
+        findsOneWidget,
+      );
       expect(
         text('You chose to follow $home to $_moved. Sign in to $_moved.'),
         findsOneWidget,
@@ -257,7 +267,10 @@ void main() {
       await tester.tap(text('Use $_moved'));
       await settle(
         tester,
-        done: () => text('Sign in to $_moved').evaluate().isNotEmpty,
+        done: () =>
+            text('Sign in to ${shownAddress(Uri.parse(_moved))}')
+                .evaluate()
+                .isNotEmpty,
       );
 
       await tester.pumpWidget(const SizedBox());
@@ -271,8 +284,14 @@ void main() {
       );
       await settle(tester);
 
-      expect(text('Sign in to $_moved'), findsOneWidget, reason: 'followed');
-      await tester.tap(find.text("Don't follow $_moved"));
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_moved))}'),
+        findsOneWidget,
+        reason: 'followed',
+      );
+      await tester.tap(
+        find.text("Don't follow ${shownAddress(Uri.parse(_moved))}"),
+      );
       await settle(
         tester,
         done: () =>
@@ -356,7 +375,10 @@ void main() {
       gate!.complete();
       await settle(
         tester,
-        done: () => text('Sign in to $_moved').evaluate().isNotEmpty,
+        done: () =>
+            text('Sign in to ${shownAddress(Uri.parse(_moved))}')
+                .evaluate()
+                .isNotEmpty,
       );
 
       expect(
@@ -366,7 +388,10 @@ void main() {
         hasLength(1),
       );
       expect(tester.takeException(), isNull);
-      expect(text('Sign in to $_moved'), findsOneWidget);
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_moved))}'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a_second_tap_on_try_again_while_asking_asks_once', (
@@ -615,7 +640,10 @@ void main() {
       await tester.tap(text('Use $_moved'));
       await settle(
         tester,
-        done: () => text('Sign in to $_moved').evaluate().isNotEmpty,
+        done: () =>
+            text('Sign in to ${shownAddress(Uri.parse(_moved))}')
+                .evaluate()
+                .isNotEmpty,
       );
 
       final toMoved = sent.where((r) => r.url.origin == _moved).toList();
@@ -646,7 +674,9 @@ void main() {
         await settle(
           tester,
           done: () =>
-              text('Sign in to $_moved').evaluate().isNotEmpty ||
+              text('Sign in to ${shownAddress(Uri.parse(_moved))}')
+                  .evaluate()
+                  .isNotEmpty ||
               find.textContaining("Couldn't save").evaluate().isNotEmpty,
         );
       }
@@ -664,10 +694,13 @@ void main() {
         await useMoved(tester);
         await elapse(tester);
 
-        expect(text('Sign in to $_moved'), findsOneWidget);
+        expect(
+          text('Sign in to ${shownAddress(Uri.parse(_moved))}'),
+          findsOneWidget,
+        );
         expect(stored(), {'account': 'kept-key', 'pendingServer': _moved});
         expect(
-          find.text("Don't follow $_moved"),
+          find.text("Don't follow ${shownAddress(Uri.parse(_moved))}"),
           findsOneWidget,
           reason: 'a way out exists from the first moment',
         );
@@ -714,7 +747,10 @@ void main() {
         await useMoved(tester);
         await elapse(tester);
 
-        expect(text('Sign in to $_moved'), findsOneWidget);
+        expect(
+          text('Sign in to ${shownAddress(Uri.parse(_moved))}'),
+          findsOneWidget,
+        );
         expect(stored()['pendingServer'], _moved);
       });
 
@@ -735,7 +771,10 @@ void main() {
         );
         await settle(tester);
 
-        expect(text('Sign in to $_moved'), findsOneWidget);
+        expect(
+          text('Sign in to ${shownAddress(Uri.parse(_moved))}'),
+          findsOneWidget,
+        );
         expect(text('You chose to follow this server.'), findsOneWidget);
       });
     });
@@ -841,10 +880,16 @@ void main() {
       await tester.tap(text('Use $_moved'));
       await settle(
         tester,
-        done: () => text('Sign in to $_moved').evaluate().isNotEmpty,
+        done: () =>
+            text('Sign in to ${shownAddress(Uri.parse(_moved))}')
+                .evaluate()
+                .isNotEmpty,
       );
 
-      expect(text('Sign in to $_moved'), findsOneWidget);
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_moved))}'),
+        findsOneWidget,
+      );
       final saved = await savedServers(tester);
       expect(saved.map((s) => s.origin.toString()), contains(_moved));
     });

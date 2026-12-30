@@ -7,6 +7,7 @@ import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart' show shownAddress;
 
 import 'support/app_fixture.dart';
 import 'support/identity_fixture.dart';
@@ -115,7 +116,10 @@ void main() {
     ) async {
       await followHome(tester);
       await pumpApp(tester);
-      expect(text('Sign in to $home'), findsOneWidget);
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(home))}'),
+        findsOneWidget,
+      );
 
       await tapSignIn(tester, signedInAsAlex);
 
@@ -296,7 +300,10 @@ void main() {
           jsonEncode({'account': null, 'pendingServer': home}),
         );
         await pumpApp(tester);
-        expect(text('Sign in to $home'), findsOneWidget);
+        expect(
+          text('Sign in to ${shownAddress(Uri.parse(home))}'),
+          findsOneWidget,
+        );
         expect(find.textContaining('Open Dan'), findsOneWidget);
 
         await tapSignIn(tester, signedInAsAlex);
@@ -389,7 +396,7 @@ void main() {
       await tester.pump();
       await tester.tap(button('Connect'));
       await settle(tester, done: () => text('Found').evaluate().isNotEmpty);
-      expect(text(home), findsOneWidget);
+      expect(text(shownAddress(Uri.parse(home))), findsOneWidget);
 
       await tapSignIn(tester, signedInAsAlex, label: 'Sign in with browser');
 

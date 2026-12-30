@@ -7,6 +7,7 @@ import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart' show shownAddress;
 
 import 'support/app_fixture.dart';
 import 'support/identity_fixture.dart';
@@ -137,7 +138,10 @@ void main() {
     expect(selectionFile().readAsStringSync(), selection);
     expect(phone.files(), files);
     expect(phone.secrets.values, secrets);
-    expect(textButton("Don't follow $home"), findsOneWidget);
+    expect(
+      textButton("Don't follow ${shownAddress(Uri.parse(home))}"),
+      findsOneWidget,
+    );
     expect(textButton('Use a different address'), findsOneWidget);
     expect(tester.widget<FilledButton>(signIn()).onPressed, isNotNull);
     final focused = FocusManager.instance.primaryFocus!.context!;
@@ -350,7 +354,7 @@ void main() {
       browser.answer = FakeBrowser.approve;
       await pumpApp(tester);
       expect(
-        text('Sign in to $home'),
+        text('Sign in to ${shownAddress(Uri.parse(home))}'),
         findsOneWidget,
         reason: 'still followed',
       );
