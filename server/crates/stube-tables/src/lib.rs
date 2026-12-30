@@ -736,3 +736,28 @@ async fn revoke(
     )
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_declares_records() {
+        assert!(
+            Tables::default()
+                .manifest()
+                .capabilities
+                .contains(&Capability::Records)
+        );
+    }
+
+    #[test]
+    fn manifest_declares_record_comparisons() {
+        assert!(
+            Tables::default()
+                .manifest()
+                .capabilities
+                .contains(&Capability::RecordComparisons)
+        );
+    }
+}
