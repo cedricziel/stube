@@ -1,4 +1,4 @@
-<!-- How far Photos is with the photos in mounted folders, for whoever manages the household. -->
+<!-- How far Photos is with the photos and videos in mounted folders, for whoever manages the household. -->
 <script lang="ts">
   import { onMount } from "svelte";
   import type { ApiAccess } from "@stube/sdk";
@@ -33,7 +33,7 @@
 {#if photos?.waiting}
   <p>
     Photos has read {number.format(photos.total - photos.waiting)} of
-    {number.format(photos.total)} photos from mounted folders.
+    {number.format(photos.total)} photos and videos from mounted folders.
     {#if photos.waits_for_room}The server is almost full. Photos goes on when there is more room.{/if}
   </p>
 {/if}
