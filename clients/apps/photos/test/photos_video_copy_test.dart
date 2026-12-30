@@ -117,7 +117,7 @@ void main() {
   testWidgets('a video is saved after the person agrees', (tester) async {
     await open(tester);
 
-    await tester.tap(find.byTooltip('Save to device'));
+    await tester.tap(find.byTooltip('Save to phone'));
     await tester.pump();
     expect(find.textContaining('the video was taken'), findsOneWidget);
     expect(find.textContaining('photo was taken'), findsNothing);
@@ -150,7 +150,7 @@ void main() {
         original: [0, 0, 0, 24, ...ascii.encode('ftyp$brand'), 1, 2, 3, 4],
       );
 
-      await tester.tap(find.byTooltip('Save to device'));
+      await tester.tap(find.byTooltip('Save to phone'));
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('photos-send-copy-confirm')));
       await run(tester);
@@ -167,7 +167,7 @@ void main() {
       original: [0, 0, 0, 24, ...ascii.encode('moov'), 0, 0, 0, 0, 1, 2],
     );
 
-    await tester.tap(find.byTooltip('Save to device'));
+    await tester.tap(find.byTooltip('Save to phone'));
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('photos-send-copy-confirm')));
     await run(tester);
@@ -247,7 +247,7 @@ void main() {
       await open(tester, original: head);
       saver.failure = PhotosCopySaveFailure.unsupported;
 
-      await copy(tester, 'Save to device');
+      await copy(tester, 'Save to phone');
 
       expect(find.text(_cannotStore), findsOneWidget);
     });
@@ -269,7 +269,7 @@ void main() {
   ) async {
     await open(tester, original: List.filled(80, 7));
 
-    await copy(tester, 'Save to device');
+    await copy(tester, 'Save to phone');
 
     expect(saver.saved, isEmpty);
     expect(saver.accessRequests, 0);
@@ -282,20 +282,20 @@ void main() {
     // Access ends while the video is open.
     status = 403;
 
-    await tester.tap(find.byTooltip('Save to device'));
+    await tester.tap(find.byTooltip('Save to phone'));
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('photos-send-copy-confirm')));
     await run(tester);
 
     expect(saver.saved, isEmpty);
-    expect(find.byTooltip('Save to device'), findsNothing);
+    expect(find.byTooltip('Save to phone'), findsNothing);
     expect(find.byTooltip('Send copy'), findsNothing);
   });
 
   testWidgets('a motion clip offers neither', (tester) async {
     await open(tester, motion: true);
 
-    expect(find.byTooltip('Save to device'), findsNothing);
+    expect(find.byTooltip('Save to phone'), findsNothing);
     expect(find.byTooltip('Send copy'), findsNothing);
   });
 }

@@ -599,7 +599,7 @@ void main() {
     final line = find.text('Added by Alex');
     final panel = find.byKey(const ValueKey('photos-send-copy-panel'));
 
-    await tap(tester, find.byTooltip('Save to device'));
+    await tap(tester, find.byTooltip('Save to phone'));
     expect(
       tester.getRect(line).bottom,
       lessThanOrEqualTo(tester.getRect(panel).top),

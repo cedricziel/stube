@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'device_word.dart';
 import 'photos_send_copy.dart';
 
 /// Where a send of one copy stands.
@@ -51,7 +52,7 @@ String? photosSendCopyFailureMessage(
           'colour profile, cannot be rewritten safely. Turn off "Remove '
           'metadata" to send the original instead.',
     PhotosSendCopyStatus.unsupported when video =>
-      "Your phone can't store this kind of video. Send a copy instead.",
+      "Your ${deviceWord()} can't store this kind of video. Send a copy instead.",
     PhotosSendCopyStatus.tooLarge when video =>
       'This video is too large to ${action == PhotosCopyAction.save ? 'save' : 'send'} '
           'here. Open Stube in a browser to '
@@ -68,12 +69,12 @@ String? photosSendCopyFailureMessage(
       'Photos is not allowed to add to your library. $nothing Allow it in '
           'Settings, then try again.',
     PhotosSendCopyStatus.noSpace =>
-      'There is not enough space on this device. $nothing',
+      'There is not enough space on this ${deviceWord()}. $nothing',
     PhotosSendCopyStatus.unconfirmed when action == PhotosCopyAction.save =>
-      'The device did not say whether the $kind was saved. Check your Photos '
+      'Your ${deviceWord()} did not say whether the $kind was saved. Check your Photos '
           'library before you try again.',
     PhotosSendCopyStatus.unsupported =>
-      'This device cannot store this kind of $kind. $nothing',
+      'This ${deviceWord()} cannot store this kind of $kind. $nothing',
     _ => null,
   };
 }
@@ -419,19 +420,24 @@ class PhotosSendCopyPanel extends StatelessWidget {
     },
   );
 
-  /// What a save does with the motion, for the device it runs on.
-  String get _motionText => controller.service.saver?.pairsLivePhotos ?? false
-      ? 'Its motion is saved with it, as a Live Photo.'
-      : 'Its motion is saved beside it as a video.';
+  /// What a save adds and where, then what the file can tell: two sentences.
+  String _saveText(String kind) {
+    final what = controller.savedBefore
+        ? 'another copy of the original'
+        : 'the original';
+    final motion = !controller.hasMotion
+        ? ''
+        : controller.service.saver?.pairsLivePhotos ?? false
+        ? ' with its motion as a Live Photo,'
+        : ' and its motion as a video,';
+    return 'Adds $what, unchanged,$motion to your Photos library on this '
+        '${deviceWord()}. It can include where and when the $kind was taken.';
+  }
 
   String get _questionText => controller.video
       ? _videoQuestion
       : controller.action == PhotosCopyAction.save
-      ? 'This adds the original file, unchanged, to your Photos library on '
-            'this device. It can include where and when the photo was taken. '
-            '${controller.hasMotion ? '$_motionText ' : ''}'
-            '${controller.savedBefore ? 'You saved this photo already, so this adds another copy. ' : ''}'
-            'Nothing is sent to anyone.'
+      ? _saveText('photo')
       : controller.preview
       ? 'This sends a screen-sized copy. It may include metadata. Nothing is sent until you pick an app or a person in the next step.'
       : controller.removeMetadata
@@ -441,10 +447,7 @@ class PhotosSendCopyPanel extends StatelessWidget {
             'an app or a person in the next step.';
 
   String get _videoQuestion => controller.action == PhotosCopyAction.save
-      ? 'This adds the original file, unchanged, to your Photos library on '
-            'this device. It can include where and when the video was taken. '
-            '${controller.savedBefore ? 'You saved this video already, so this adds another copy. ' : ''}'
-            'Nothing is sent to anyone.'
+      ? _saveText('video')
       : 'This sends the original file, unchanged. It can include where and '
             'when the video was taken. Nothing is sent until you pick an app '
             'or a person in the next step.';
@@ -494,7 +497,9 @@ class PhotosSendCopyPanel extends StatelessWidget {
             onPressed: onConfirm,
             child: Text(
               controller.action == PhotosCopyAction.save
-                  ? (controller.savedBefore ? 'Save again' : 'Save to device')
+                  ? (controller.savedBefore
+                        ? 'Save again'
+                        : 'Save to ${deviceWord()}')
                   : 'Choose where to send',
             ),
           ),

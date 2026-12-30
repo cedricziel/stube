@@ -255,8 +255,8 @@ void main() {
     });
 
     for (final (pairs, words) in [
-      (true, 'Its motion is saved with it, as a Live Photo.'),
-      (false, 'Its motion is saved beside it as a video.'),
+      (true, ', with its motion as a Live Photo,'),
+      (false, ', and its motion as a video,'),
     ]) {
       testWidgets(
         'the_question_says_what_this_device_does_with_the_motion_$pairs',
@@ -280,10 +280,36 @@ void main() {
           controller.dismiss();
           controller.ask(action: PhotosCopyAction.save);
           await tester.pump();
-          expect(find.textContaining('Its motion is saved'), findsNothing);
+          expect(find.textContaining('its motion'), findsNothing);
         },
       );
     }
+
+    testWidgets('the_question_names_the_device_in_two_sentences', (
+      tester,
+    ) async {
+      saver.pairsLivePhotos = true;
+      controller.ask(action: PhotosCopyAction.save, hasMotion: true);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: Scaffold(
+            body: PhotosSendCopyPanel(controller: controller, onConfirm: () {}),
+          ),
+        ),
+      );
+
+      expect(
+        find.text(
+          'Adds the original, unchanged, with its motion as a Live Photo, '
+          'to your Photos library on this iPhone. It can include where and '
+          'when the photo was taken.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Save to iPhone'), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     test('says_what_the_device_did_instead', () async {
       saver.landed = PhotosCopySaved.photoAndVideo;
