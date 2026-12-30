@@ -8,7 +8,7 @@ use crate::{
     MAX_BYTES,
     fields::{Fault, Point, fault, time_line, time_lines, until},
     occurrences,
-    values::point,
+    values::{listed, point},
 };
 use jiff::{SignedDuration, civil::Time};
 use stube_content_lines::{Line, fold};
@@ -95,7 +95,8 @@ struct Split {
 }
 
 /// The day at which a series is split.
-struct Cut {
+struct Cut<'a> {
+    name: &'a str,
     /// As the rule has it, also when it was changed alone.
     day: Day,
     /// When it starts.
@@ -116,12 +117,6 @@ impl File<'_> {
         self.day(name)?;
         let main = self.main.ok_or(NOT_FROM_HERE)?;
         let rule = self.only_rule(main)?;
-        let listed = LISTS
-            .iter()
-            .any(|name| self.parts[main].first(name).is_some());
-        if self.parts.len() > 1 || listed {
-            return Err(NOT_FROM_HERE.into());
-        }
         let plain = self.rule_alone(main);
         let plain = File::read(&plain)?;
         let day = plain.day(name).map_err(|_| NOT_FROM_HERE)?;
@@ -152,12 +147,13 @@ impl File<'_> {
             (format!("UNTIL={last}"), None)
         };
         let cut = Cut {
+            name,
             day,
             at,
             main,
             ends,
         };
-        let before = self.before(&cut, rule, now);
+        let before = self.before(&cut, rule, now)?;
         let is_left = has_days(&before);
         let after = self.after(&cut, rule, is_left.then_some(uid), now)?;
 
@@ -199,9 +195,11 @@ impl File<'_> {
         }
     }
 
-    fn before(&self, cut: &Cut, rule: &Line<'_>, now: Timestamp) -> String {
+    fn before(&self, cut: &Cut<'_>, rule: &Line<'_>, now: Timestamp) -> Result<String, Refusal> {
         let part = &self.parts[cut.main];
         let mut edits = Edits::default();
+        self.keep(&mut edits, cut.main, &|day| day < cut.name)
+            .ok_or(NOT_FROM_HERE)?;
         edits.replace(rule.range.clone(), rule_ending(rule, &cut.ends.0));
         for alarm in &part.alarms {
             // An alarm at one moment rings for one of the two.
@@ -210,13 +208,13 @@ impl File<'_> {
             }
         }
         edits.mark(part, now, true);
-        edits.apply(self.source, 0..self.source.len())
+        Ok(edits.apply(self.source, 0..self.source.len()))
     }
 
     /// From the day on: as an event of its own, or without a `uid` as the same one.
     fn after(
         &self,
-        cut: &Cut,
+        cut: &Cut<'_>,
         rule: &Line<'_>,
         uid: Option<&str>,
         now: Timestamp,
@@ -224,6 +222,9 @@ impl File<'_> {
         let part = &self.parts[cut.main];
         let day = &cut.day;
         let mut edits = Edits::default();
+        let kept = self
+            .keep(&mut edits, cut.main, &|day| day >= cut.name)
+            .ok_or(NOT_FROM_HERE)?;
         for point in [&day.original, &day.end] {
             self.define_zone(&mut edits, point)
                 .map_err(|_| NOT_FROM_HERE)?;
@@ -243,9 +244,52 @@ impl File<'_> {
         }
         edits.mark(part, now, uid.is_none());
         if let Some(uid) = uid {
-            edits.name_anew(part, uid, now);
+            for part in kept {
+                edits.name_anew(&self.parts[part], uid, now);
+            }
         }
         Ok(edits.apply(self.source, 0..self.source.len()))
+    }
+
+    /// Removes the changed, left-out and added days that are not `wanted` by their original
+    /// date. Returns the parts that stay. `None` when a day cannot be read.
+    fn keep(
+        &self,
+        edits: &mut Edits,
+        main: usize,
+        wanted: &dyn Fn(&str) -> bool,
+    ) -> Option<Vec<usize>> {
+        let series = &self.parts[main];
+        let mut kept = vec![main];
+        for (index, part) in self.parts.iter().enumerate() {
+            if index == main {
+                continue;
+            }
+            if wanted(&self.name(part)?.0) {
+                kept.push(index);
+            } else {
+                edits.replace(part.range.clone(), String::new());
+            }
+        }
+        for line in LISTS.iter().flat_map(|name| series.named(name)) {
+            let value = line.value()?;
+            let mut days = Vec::new();
+            for day in value.split(',') {
+                let (name, _) = self.name_of(listed(line, day)?, series)?;
+                if wanted(&name) {
+                    days.push(day);
+                }
+            }
+            if days.len() < value.split(',').count() {
+                let name = &line.text[..line.text.len() - value.len()];
+                let left = match days.as_slice() {
+                    [] => String::new(),
+                    days => fold(&format!("{name}{}", days.join(","))),
+                };
+                edits.replace(line.range.clone(), left);
+            }
+        }
+        Some(kept)
     }
 
     /// The series with its rule only: no day changed, left out or added.

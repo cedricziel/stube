@@ -29,7 +29,16 @@ fn zone<'a>(line: &'a Line<'_>) -> Option<&'a str> {
 }
 
 pub(crate) fn point(line: &Line<'_>) -> Option<Point> {
-    let value = line.value()?.trim();
+    point_of(line, line.value()?)
+}
+
+/// One of the values in a line that lists several. A period counts by its start.
+pub(crate) fn listed(line: &Line<'_>, value: &str) -> Option<Point> {
+    point_of(line, value.split('/').next()?)
+}
+
+fn point_of(line: &Line<'_>, value: &str) -> Option<Point> {
+    let value = value.trim();
     match (value.len(), value.strip_suffix(['Z', 'z'])) {
         (8, None) => Some(Point::Day(value.parse().ok()?)),
         (15, None) => Some(Point::Time(
