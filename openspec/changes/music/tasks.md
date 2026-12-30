@@ -97,7 +97,7 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
 Requires: blob-storage group 6 ("Blob read endpoint and trait read"); api-gateway group 1 ("stube-sdk: extractors and route contracts (scope `core`)").
 
 - [x] 13.1 Add `GET`/`HEAD /tracks/{id}/stream` for originals (single range, `If-Range`, `If-None-Match`, strong ETags, `download`, 416 problem, 503 `source-unavailable`); prove with `stream::tests::full_request_has_length_and_accept_ranges`, `stream::tests::open_range_is_206`, `stream::tests::unsatisfiable_range_is_416_with_content_range`, `stream::tests::if_none_match_is_304`, `stream::tests::multi_range_gets_full_200`, `stream::tests::download_sets_rfc6266_disposition`, `stream::tests::invisible_track_reads_no_bytes`, `stream::tests::streaming_records_no_play`.
-- [ ] 13.2 Add `GET /artwork/{id}` with size selection and visibility through any user of the artwork; prove with `artwork_http::tests::size_250_returns_300`, `artwork_http::tests::artwork_of_invisible_album_is_404`.
+- [x] 13.2 Add `GET /artwork/{id}` with size selection, for callers who can view a track that uses the artwork (D6); prove with `artwork_http::tests::size_250_returns_300`, `no_size_and_a_larger_one_return_1200_and_never_the_original`, `an_unchanged_picture_is_304_and_not_read_again`, `artwork_of_invisible_album_is_404`, `artwork_of_a_trashed_album_is_404`, `a_tag_the_caller_kept_does_not_answer_after_access_ended`, `an_artist_picture_needs_a_song_of_the_artist_beside_it`, `a_folder_cover_needs_a_song_of_the_album_in_its_folder`, `an_embedded_cover_goes_to_who_sees_another_copy_of_the_album` and `artwork::tests::metadata_is_stripped`.
 
 ## 14. Transcoder
 

@@ -1,0 +1,522 @@
+//! `GET /artwork/{id}` (music design D6 and D10): a cover as one of its derived JPEGs, for
+//! a caller who sees music that uses it.
+//!
+//! The original is never served: it can carry metadata such as a location, and a folder
+//! image has its own permissions in Files.
+//!
+//! MCP parity exemption: a picture for a screen says nothing to an agent. `ParityExemption`
+//! names a tool without a route, so it cannot record this.
+
+use std::collections::BTreeMap;
+
+use axum::body::Body;
+use axum::extract::{Query, State};
+use axum::response::{IntoResponse as _, Response};
+use axum::routing::get;
+use http::header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG};
+use http::{HeaderValue, Method};
+use serde::Deserialize;
+use stube_sdk::authz::MAX_BATCH;
+use stube_sdk::blobs::{BlobHash, ByteRange};
+use stube_sdk::conditional::{ETag, IfNoneMatch, IfNoneMatchFailed};
+use stube_sdk::db::sqlx;
+use stube_sdk::http::{HouseholdPrincipal, IdPath};
+use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder, Parameter, ParameterIn};
+use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Type};
+use stube_sdk::openapi::openapi::{Content, Required, Response as ApiResponse, ResponseBuilder};
+use stube_sdk::route::RouteMeta;
+use stube_sdk::scope::HouseholdTx;
+use stube_sdk::{CoreProblem, GlobalId, ModuleCtx, Principal, Problem, RouteSpec, TxScope};
+use uuid::Uuid;
+
+stube_sdk::id_kind!(Artwork, "music", "artwork");
+
+/// What `GET /artwork/{id}` accepts besides `If-None-Match`.
+#[derive(Debug, Default, Deserialize)]
+pub struct ArtworkQuery {
+    /// The longer side wanted, in pixels; the largest size when absent.
+    pub size: Option<u32>,
+}
+
+/// The live tracks through which a caller sees artwork `$1`: those of an album that shows it,
+/// for a folder image only those in its folder, and for an `artist.*` image those of its artist
+/// whose album folder lies beside the image. Seeing the album or the artist is not enough,
+/// because both span the household and the image can lie in somebody's private folder.
+const USERS_SQL: &str = "\
+    SELECT t.id FROM m_music.albums a \
+      JOIN m_music.artwork w ON w.household_id=a.household_id AND w.id=a.artwork_id \
+      JOIN m_music.tracks t ON t.household_id=a.household_id AND t.album_id=a.id \
+     WHERE a.household_id=core.current_household() AND a.artwork_id=$1 \
+       AND t.state='indexed' AND t.trashed_at IS NULL \
+       AND (w.origin='embedded' OR EXISTS ( \
+         SELECT 1 FROM m_music.folder_images i WHERE i.household_id=w.household_id \
+           AND i.file_id=w.origin_file_id AND i.role='album' AND i.trashed_at IS NULL \
+           AND i.space_id=t.space_id AND i.folder_path=t.folder_path)) \
+    UNION \
+    SELECT t.id FROM m_music.artists ar \
+      JOIN m_music.artwork w ON w.household_id=ar.household_id AND w.id=ar.artwork_id \
+      JOIN m_music.folder_images i ON i.household_id=w.household_id \
+        AND i.file_id=w.origin_file_id AND i.role='artist' AND i.trashed_at IS NULL \
+      CROSS JOIN LATERAL ( \
+        SELECT ta.track_id FROM m_music.track_artists ta \
+         WHERE ta.household_id=ar.household_id AND ta.artist_id=ar.id AND ta.role='artist' \
+        UNION \
+        SELECT at.id FROM m_music.album_artists aa \
+          JOIN m_music.tracks at ON at.household_id=aa.household_id AND at.album_id=aa.album_id \
+         WHERE aa.household_id=ar.household_id AND aa.artist_id=ar.id) credit \
+      JOIN m_music.tracks t ON t.household_id=ar.household_id AND t.id=credit.track_id \
+     WHERE ar.household_id=core.current_household() AND ar.artwork_id=$1 \
+       AND t.state='indexed' AND t.trashed_at IS NULL AND t.space_id=i.space_id \
+       AND regexp_replace(t.folder_path,'/?[^/]*$','')=i.folder_path";
+
+/// Answers with artwork `id` in the stored size closest to and not below `size`.
+///
+/// # Errors
+///
+/// `not-found` for artwork that does not exist, or that no music the caller sees uses.
+pub async fn respond(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: Uuid,
+    size: Option<u32>,
+    if_none_match: &IfNoneMatch,
+) -> Result<Response, Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    require_view(ctx, &mut tx, principal, id).await?;
+    let sizes = sqlx::query_scalar::<_, serde_json::Value>(
+        "SELECT sizes FROM m_music.artwork WHERE household_id=core.current_household() AND id=$1",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?
+    .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    tx.commit().await?;
+    let hash = pick(sizes, size)?;
+    let tag = ETag::new(hash.to_string()).ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+    let mut answer = match if_none_match.check(&tag) {
+        Ok(()) => {
+            let owner = GlobalId::from_parts(crate::MODULE_ID, "artwork", id)
+                .map_err(|error| Problem::internal(&error))?;
+            let blob = ctx
+                .blobs()
+                .map_err(|error| Problem::internal(&error))?
+                .read(&scope, &owner, &hash, ByteRange::Full)
+                .await?;
+            let mut answer = Response::new(Body::from_stream(blob.body));
+            let headers = answer.headers_mut();
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+            headers.insert(CONTENT_LENGTH, HeaderValue::from(blob.meta.size));
+            headers.insert(ETAG, tag.header_value());
+            answer
+        }
+        Err(IfNoneMatchFailed::NotModified(not_modified)) => not_modified.into_response(),
+        Err(IfNoneMatchFailed::PreconditionFailed(problem)) => return Err(problem),
+    };
+    crate::stream::safety(answer.headers_mut());
+    Ok(answer)
+}
+
+async fn require_view(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+) -> Result<(), Problem> {
+    let users = sqlx::query_scalar::<_, Uuid>(USERS_SQL)
+        .bind(id)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let authz = ctx.authz()?;
+    for some in users.chunks(MAX_BATCH) {
+        let seen = crate::visibility::candidates(authz, tx, principal, some).await?;
+        if !seen.is_empty() {
+            return Ok(());
+        }
+    }
+    Err(Problem::core(CoreProblem::NotFound))
+}
+
+/// The hash of the smallest stored size that is at least `wanted`, else of the largest.
+fn pick(sizes: serde_json::Value, wanted: Option<u32>) -> Result<BlobHash, Problem> {
+    let sizes: BTreeMap<u32, String> =
+        serde_json::from_value(sizes).map_err(|error| Problem::internal(&error))?;
+    wanted
+        .and_then(|wanted| sizes.range(wanted..).next())
+        .or_else(|| sizes.last_key_value())
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))?
+        .1
+        .parse()
+        .map_err(|_| Problem::core(CoreProblem::Internal))
+}
+
+async fn artwork_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    IdPath(id): IdPath<Artwork>,
+    Query(query): Query<ArtworkQuery>,
+    if_none_match: IfNoneMatch,
+) -> Result<Response, Problem> {
+    respond(&ctx, &principal, id.uuid(), query.size, &if_none_match).await
+}
+
+/// The artwork route of `/api/music/v1`; the gateway's `music:read` scope applies.
+#[must_use]
+pub fn routes() -> Vec<RouteSpec> {
+    vec![
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/artwork/{id}",
+            get(artwork_route),
+            operation(),
+        )
+        .with_meta(RouteMeta::rest(&Method::GET)),
+    ]
+}
+
+fn operation() -> Operation {
+    let mut size = Parameter::new("size");
+    size.parameter_in = ParameterIn::Query;
+    size.required = Required::False;
+    size.description = Some("The longer side wanted, in pixels; the largest when absent".into());
+    size.schema = Some(
+        ObjectBuilder::new()
+            .schema_type(Type::Integer)
+            .minimum(Some(0))
+            .build()
+            .into(),
+    );
+    OperationBuilder::new()
+        .operation_id(Some("getMusicArtwork"))
+        .tag("music")
+        .description(Some(
+            "A cover or artist picture as a JPEG without metadata, with a strong ETag. Stored \
+             sizes are 128, 300, 600 and 1200 pixels on the longer side; the answer is the \
+             smallest that is at least `size`, else the largest. A picture is never enlarged.",
+        ))
+        .parameter(crate::http::id_parameter("artwork"))
+        .parameter(size)
+        .response(
+            "200",
+            ResponseBuilder::new()
+                .description("The picture")
+                .content("image/jpeg", Content::new(Some(crate::stream::binary())))
+                .build(),
+        )
+        .response("304", ApiResponse::new("The picture is unchanged"))
+        .response(
+            "404",
+            ApiResponse::new("The artwork is missing or not visible"),
+        )
+        .build()
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::to_bytes;
+    use axum::extract::FromRequestParts as _;
+    use axum::response::Response;
+    use http::StatusCode;
+    use http::header::{
+        CACHE_CONTROL, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, CONTENT_TYPE, ETAG, IF_NONE_MATCH,
+    };
+    use stube_sdk::Principal;
+    use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+    use stube_sdk::conditional::IfNoneMatch;
+    use stube_sdk::db::sqlx;
+    use uuid::Uuid;
+
+    use super::respond;
+    use crate::artwork::tests::{Library, Origin::Home};
+    use crate::music_test_common as common;
+
+    /// A library whose songs `caller` sees only where [`Fixture::show`] says so.
+    struct Fixture {
+        library: Library,
+        owner: Principal,
+        caller: Principal,
+    }
+
+    async fn fixture() -> Fixture {
+        let library = Library::new().await;
+        let db = library.db.db();
+        let owner = common::member(db, library.household, "owner").await;
+        let caller = common::member(db, library.household, "member").await;
+        Fixture {
+            library,
+            owner,
+            caller,
+        }
+    }
+
+    impl Fixture {
+        /// Lets `caller` view the songs in `folder`, once the albums and pictures are made.
+        async fn show(&self, folder: &str) {
+            let mut tx = common::begin(self.library.db.db(), self.library.household).await;
+            let songs = sqlx::query_as::<_, (Uuid, Uuid)>(
+                "SELECT id,file_id FROM m_music.tracks \
+                 WHERE household_id=core.current_household() AND folder_path=$1",
+            )
+            .bind(folder)
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+            let caller = self.caller.account_id().unwrap().uuid();
+            let tuples: Vec<_> = songs
+                .into_iter()
+                .flat_map(|(track, file)| {
+                    [
+                        TupleKey::new(
+                            ObjectRef::new("music/track", track),
+                            "source",
+                            SubjectRef::new("files/file", file),
+                        ),
+                        TupleKey::new(
+                            ObjectRef::new("files/file", file),
+                            "viewer",
+                            SubjectRef::new("core/account", caller),
+                        ),
+                    ]
+                })
+                .map(TupleWrite::permanent)
+                .collect();
+            assert!(!tuples.is_empty(), "no song in {folder}");
+            common::engine()
+                .write(&mut tx, &self.owner, &tuples, &[])
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        /// The artwork whose original is `width` pixels wide.
+        async fn picture(&self, width: i32) -> Uuid {
+            let mut tx = common::begin(self.library.db.db(), self.library.household).await;
+            sqlx::query_scalar(
+                "SELECT id FROM m_music.artwork \
+                 WHERE household_id=core.current_household() AND width=$1",
+            )
+            .bind(width)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+        }
+
+        async fn execute(&self, sql: &'static str) {
+            let mut tx = common::begin(self.library.db.db(), self.library.household).await;
+            sqlx::query(sql).execute(tx.conn()).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        async fn ask(&self, id: Uuid, size: Option<u32>, known: Option<&str>) -> Response {
+            self.ask_as(&self.caller, id, size, known).await
+        }
+
+        async fn ask_as(
+            &self,
+            principal: &Principal,
+            id: Uuid,
+            size: Option<u32>,
+            known: Option<&str>,
+        ) -> Response {
+            let mut request = http::Request::builder();
+            if let Some(tag) = known {
+                request = request.header(IF_NONE_MATCH, tag);
+            }
+            let (mut parts, ()) = request.body(()).unwrap().into_parts();
+            let known = IfNoneMatch::from_request_parts(&mut parts, &())
+                .await
+                .unwrap();
+            respond(&self.library.world.music, principal, id, size, &known)
+                .await
+                .unwrap_or_else(axum::response::IntoResponse::into_response)
+        }
+
+        /// The width of the picture `caller` gets, or the type of the problem.
+        async fn width(&self, id: Uuid, size: Option<u32>) -> Result<u32, String> {
+            let response = self.ask(id, size, None).await;
+            let found = response.status() == StatusCode::OK;
+            let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+            if found {
+                return Ok(image::load_from_memory(&body).unwrap().width());
+            }
+            let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            Err(problem["type"].as_str().unwrap().to_owned())
+        }
+    }
+
+    fn not_found() -> Result<u32, String> {
+        Err("urn:stube:problem:not-found".to_owned())
+    }
+
+    /// `Album` with a cover 1400 pixels wide, which `caller` sees.
+    async fn album() -> (Fixture, Uuid) {
+        let fixture = fixture().await;
+        let library = &fixture.library;
+        library
+            .track("Band/Album", ("Album", "2001"), Home, Some(1400))
+            .await;
+        library.draw().await;
+        fixture.show("Band/Album").await;
+        let id = fixture.picture(1400).await;
+        (fixture, id)
+    }
+
+    #[tokio::test]
+    async fn size_250_returns_300() {
+        let (fixture, id) = album().await;
+
+        for (size, width) in [
+            (Some(0), 128),
+            (Some(128), 128),
+            (Some(250), 300),
+            (Some(301), 600),
+            (Some(1200), 1200),
+        ] {
+            assert_eq!(fixture.width(id, size).await, Ok(width), "{size:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn no_size_and_a_larger_one_return_1200_and_never_the_original() {
+        let (fixture, id) = album().await;
+
+        for size in [None, Some(1201), Some(u32::MAX)] {
+            assert_eq!(fixture.width(id, size).await, Ok(1200), "{size:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_picture_is_304_and_not_read_again() {
+        let (fixture, id) = album().await;
+
+        let first = fixture.ask(id, Some(300), None).await;
+        let headers = first.headers().clone();
+        let body = to_bytes(first.into_body(), 1 << 20).await.unwrap();
+        assert_eq!(headers[CONTENT_TYPE], "image/jpeg");
+        assert_eq!(headers[CONTENT_LENGTH], body.len().to_string());
+        assert_eq!(headers[CACHE_CONTROL], "private, no-cache");
+        assert_eq!(headers["x-content-type-options"], "nosniff");
+        assert!(headers.contains_key(CONTENT_SECURITY_POLICY));
+        let tag = headers[ETAG].to_str().unwrap();
+        assert!(tag.starts_with('"'), "{tag} is weak");
+        let reads = fixture.library.world.blobs.reads();
+
+        let again = fixture.ask(id, Some(300), Some(tag)).await;
+        assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(again.headers()[ETAG], tag);
+        assert_eq!(again.headers()[CACHE_CONTROL], "private, no-cache");
+        assert_eq!(fixture.library.world.blobs.reads(), reads);
+
+        let other = fixture.ask(id, Some(600), Some(tag)).await;
+        assert_eq!(other.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn artwork_of_invisible_album_is_404() {
+        let (fixture, seen) = album().await;
+        let library = &fixture.library;
+        library
+            .track("Private/Secret", ("Secret", "2002"), Home, Some(40))
+            .await;
+        library.draw().await;
+        let secret = fixture.picture(40).await;
+
+        assert_eq!(fixture.width(secret, None).await, not_found());
+        assert_eq!(fixture.width(Uuid::now_v7(), None).await, not_found());
+
+        let stranger = common::household(library.db.db(), "Elsewhere").await;
+        let stranger = common::member(library.db.db(), stranger, "owner").await;
+        let answer = fixture.ask_as(&stranger, seen, None, None).await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+        assert_eq!(library.world.blobs.reads(), 0);
+    }
+
+    #[tokio::test]
+    async fn artwork_of_a_trashed_album_is_404() {
+        let (fixture, id) = album().await;
+        fixture
+            .execute("UPDATE m_music.tracks SET trashed_at=now()")
+            .await;
+
+        assert_eq!(fixture.width(id, None).await, not_found());
+    }
+
+    #[tokio::test]
+    async fn a_tag_the_caller_kept_does_not_answer_after_access_ended() {
+        let (fixture, id) = album().await;
+        let first = fixture.ask(id, None, None).await;
+        let tag = first.headers()[ETAG].to_str().unwrap().to_owned();
+        fixture
+            .execute("UPDATE m_music.tracks SET trashed_at=now()")
+            .await;
+
+        let again = fixture.ask(id, None, Some(&tag)).await;
+        assert_eq!(again.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn an_artist_picture_needs_a_song_of_the_artist_beside_it() {
+        let fixture = fixture().await;
+        let library = &fixture.library;
+        library
+            .track("Private/Band/One", ("One", "2001"), Home, None)
+            .await;
+        library
+            .track("Shared/Band/Two", ("Two", "2002"), Home, None)
+            .await;
+        library.image("Private/Band", "artist.png", Home, 50).await;
+        assert_eq!(library.draw().await, Some(50));
+        let picture = fixture.picture(50).await;
+
+        fixture.show("Shared/Band/Two").await;
+        assert_eq!(fixture.width(picture, None).await, not_found());
+
+        fixture.show("Private/Band/One").await;
+        assert_eq!(fixture.width(picture, None).await, Ok(50));
+
+        fixture
+            .execute("UPDATE m_music.folder_images SET trashed_at=now()")
+            .await;
+        assert_eq!(fixture.width(picture, None).await, not_found());
+    }
+
+    #[tokio::test]
+    async fn a_folder_cover_needs_a_song_of_the_album_in_its_folder() {
+        for (other, beside) in [
+            ("Shared/Album", "Private/Album"),
+            ("Album/CD2", "Album/CD1"),
+        ] {
+            let fixture = fixture().await;
+            let library = &fixture.library;
+            for folder in [other, beside] {
+                library.track(folder, ("Album", "2001"), Home, None).await;
+            }
+            library.image(beside, "cover.png", Home, 50).await;
+            library.draw().await;
+            let picture = fixture.picture(50).await;
+
+            fixture.show(other).await;
+            assert_eq!(fixture.width(picture, None).await, not_found(), "{other}");
+
+            fixture.show(beside).await;
+            assert_eq!(fixture.width(picture, None).await, Ok(50), "{beside}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_embedded_cover_goes_to_who_sees_another_copy_of_the_album() {
+        let fixture = fixture().await;
+        let library = &fixture.library;
+        for (folder, cover) in [("Private/Album", Some(50)), ("Shared/Album", None)] {
+            library.track(folder, ("Album", "2001"), Home, cover).await;
+        }
+        library.draw().await;
+        fixture.show("Shared/Album").await;
+
+        let picture = fixture.picture(50).await;
+        assert_eq!(fixture.width(picture, None).await, Ok(50));
+    }
+}
