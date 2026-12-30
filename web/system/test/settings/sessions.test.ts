@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { axeViolations } from "../axe.ts";
+import type { AccountAccess } from "../../src/settings/appearance.ts";
 import { json, openSettings, problem } from "./fixtures.ts";
 
 const sessions = {
@@ -26,6 +27,11 @@ const sessions = {
     },
   ],
   next_cursor: null,
+};
+
+/** The shell's account when every window closes. */
+const agrees: AccountAccess["signOut"] = async (how) => {
+  await how?.first?.();
 };
 
 describe("Settings: sessions", () => {
@@ -167,12 +173,13 @@ describe("Settings: sessions", () => {
   it("signs_this_device_out_too_when_chosen", async () => {
     const user = userEvent.setup();
     const bodies: unknown[] = [];
-    const signOut = vi.fn(() => Promise.resolve());
+    const signOut = vi.fn(agrees);
     openSettings({
       route: "/sessions",
       account: {
         switchTo: () => Promise.resolve(),
         signOut,
+        unsaved: () => Promise.resolve({ here: 0, elsewhere: 0 }),
         restart: () => Promise.resolve(true),
       },
       api: {
@@ -199,6 +206,79 @@ describe("Settings: sessions", () => {
     expect(bodies).toEqual([
       { keep_current: false, revoke_app_credentials: true },
     ]);
+  });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])(
+    "says_what_a_sign_out_here_deletes (this device stays: %s)",
+    async (stays, warned) => {
+      const user = userEvent.setup();
+      const signOut = vi.fn(agrees);
+      openSettings({
+        route: "/sessions",
+        account: {
+          switchTo: () => Promise.resolve(),
+          signOut,
+          unsaved: () => Promise.resolve({ here: 1, elsewhere: 1 }),
+          restart: () => Promise.resolve(true),
+        },
+        api: {
+          "GET /api/v1/me/sessions": sessions,
+          "POST /api/v1/me/sign-out": () => json(undefined, 204),
+        },
+      });
+      const dialog = await everywhere(user);
+      if (!stays)
+        await user.click(
+          dialog.getByRole("checkbox", { name: "Keep this device signed in" }),
+        );
+      expect(
+        !!dialog.queryByText(/Text in 2 notes is only on this device/u),
+      ).toBe(warned);
+      await user.click(
+        dialog.getByRole("button", {
+          name: warned ? "Sign out and delete" : "Sign out",
+        }),
+      );
+      await waitFor(() => {
+        expect(signOut.mock.calls.map(([how]) => how?.forget)).toEqual(
+          warned ? [true] : [],
+        );
+      });
+    },
+  );
+
+  it("a_window_that_stays_open_sends_nothing", async () => {
+    const user = userEvent.setup();
+    const ended = vi.fn(() => json(undefined, 204));
+    // The shell's account does nothing when a window refuses to close.
+    const signOut = vi.fn(() => Promise.resolve());
+    openSettings({
+      route: "/sessions",
+      account: {
+        switchTo: () => Promise.resolve(),
+        signOut,
+        unsaved: () => Promise.resolve({ here: 1, elsewhere: 0 }),
+        restart: () => Promise.resolve(false),
+      },
+      api: {
+        "GET /api/v1/me/sessions": sessions,
+        "POST /api/v1/me/sign-out": ended,
+      },
+    });
+    const dialog = await everywhere(user);
+    await user.click(
+      dialog.getByRole("checkbox", { name: "Keep this device signed in" }),
+    );
+    await user.click(
+      dialog.getByRole("button", { name: "Sign out and delete" }),
+    );
+    await waitFor(() => {
+      expect(signOut).toHaveBeenCalledOnce();
+    });
+    expect(ended).not.toHaveBeenCalled();
   });
 
   it("refused_sign_out_everywhere_shows_problem_title", async () => {

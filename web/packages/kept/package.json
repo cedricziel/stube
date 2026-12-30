@@ -1,0 +1,13 @@
+{
+  "name": "@stube/kept",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Where a browser keeps text the server has not confirmed: found and deleted by the person it belongs to.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@stube/sdk": "workspace:*"
+  }
+}

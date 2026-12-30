@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import {
     Button,
@@ -10,9 +10,11 @@
     sharesWithMe,
     MenuButton,
     ProblemView,
+    provideUiTexts,
     RadioGroup,
     Spinner,
     type Point,
+    type UiTexts,
   } from "@stube/ui";
   import {
     asked,
@@ -72,7 +74,18 @@
   import { texts } from "./texts/index.ts";
   import { lastView, keepView, views, type View } from "./view.ts";
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let {
+    ctx,
+    uiTexts,
+  }: {
+    ctx: ModuleContext;
+    /** The texts of the shared components, unless they are in English. */
+    uiTexts?: UiTexts | undefined;
+  } = $props();
+
+  untrack(() => {
+    if (uiTexts) provideUiTexts(uiTexts);
+  });
 
   const t = texts();
 

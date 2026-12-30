@@ -572,6 +572,200 @@ async fn removed_paperwork_leaves_the_list_and_keeps_the_file() {
     f.stop().await;
 }
 
+/// The letters without sender, date and amount that `token` is shown.
+fn without_details(f: &Fixture, token: &str) -> Vec<String> {
+    paperwork(f, token, "&facet.paperwork_details=none").0
+}
+
+async fn wait_for_without_details(f: &Fixture, token: &str, names: &[&str]) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let listed = without_details(f, token);
+        if listed == names {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{listed:?} instead of {names:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn letters_without_details_are_listed_until_one_is_saved() {
+    let f = fixture().await;
+    let (owner, _, id) = bill_in_a_folder(&f);
+    let root = root_of(&f, &owner);
+    let partial = [
+        ("Amount.pdf", json!({"amount_minor": 0, "currency": "EUR"})),
+        ("Date.pdf", json!({"document_date": "2025-12-31"})),
+        ("Sender.pdf", json!({"supplier": "School"})),
+    ];
+    for (name, values) in &partial {
+        save(&f, &owner, upload_pdf(&f, &owner, &root, name), values);
+    }
+    upload_pdf(&f, &owner, &root, "Holiday.pdf");
+    save(&f, &owner, id, &json!({}));
+
+    let all = ["Amount.pdf", "Date.pdf", "Scan.pdf", "Sender.pdf"];
+    wait_for_paperwork(&f, &owner, &all).await;
+    assert_eq!(without_details(&f, &owner), ["Scan.pdf"]);
+    let agent = f.token("agent", READ, "/mcp", f.home);
+    let asked = json!({"type": ["files/file"],
+                       "facet_filters": {"paperwork": ["yes"], "paperwork_details": ["none"]}});
+    let tool = f.mcp_call(&agent, "core_search", &asked);
+    let items = tool.structured()["items"].as_array().unwrap().clone();
+    assert_eq!(items.len(), 1, "{}", tool.text);
+    assert_eq!(items[0]["id"], json!(gid(id)));
+
+    save(&f, &owner, id, &json!({"supplier": "School"}));
+    wait_for_without_details(&f, &owner, &[]).await;
+    save(&f, &owner, id, &json!({}));
+    wait_for_without_details(&f, &owner, &["Scan.pdf"]).await;
+    let removed = f.rest(&owner, "DELETE", &path(id), None);
+    assert_eq!(removed.status, 204, "{}", removed.text);
+    wait_for_without_details(&f, &owner, &[]).await;
+    f.stop().await;
+}
+
+/// The letters without details as `token` sees them, with the number beside the filter.
+fn hints(f: &Fixture, token: &str) -> (Vec<String>, String) {
+    let route = "/api/v1/search?type=files/file&facets=paperwork_details&limit=1";
+    let counted = f.rest(token, "GET", route, None);
+    assert_eq!(counted.status, 200, "{}", counted.text);
+    (
+        without_details(f, token),
+        counted.body["facets"].to_string(),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn letters_without_details_show_only_to_people_who_may_see_them() {
+    let f = fixture().await;
+    let (owner, _, id) = bill_in_a_folder(&f);
+    save(&f, &owner, id, &json!({}));
+    wait_for_without_details(&f, &owner, &["Scan.pdf"]).await;
+    let (_, counts) = hints(&f, &owner);
+    assert!(counts.contains("\"none\""), "{counts}");
+
+    let sharee = f.new_member().await;
+    let token = member_token(&f, sharee);
+    f.join_other().await;
+    let elsewhere = f.token("user", SCOPES, "/api", f.other);
+    for denied in [&token, &elsewhere] {
+        let (listed, counts) = hints(&f, denied);
+        assert_eq!(listed, Vec::<String>::new());
+        assert!(!counts.contains("none"), "{counts}");
+    }
+
+    share(&f, f.account, id, sharee, true).await;
+    wait_for_without_details(&f, &token, &["Scan.pdf"]).await;
+    share(&f, f.account, id, sharee, false).await;
+    let (listed, counts) = hints(&f, &token);
+    assert_eq!(listed, Vec::<String>::new());
+    assert!(!counts.contains("none"), "{counts}");
+
+    let etag = read(&f, &owner, id).headers["etag"].clone();
+    let trashed = f.rest_with_headers(
+        &owner,
+        "DELETE",
+        &format!("/api/files/v1/nodes/{id}"),
+        &[("If-Match", etag)],
+        None,
+    );
+    assert!((200..300).contains(&trashed.status), "{}", trashed.text);
+    wait_for_without_details(&f, &owner, &[]).await;
+    f.stop().await;
+}
+
+/// Everything a phone or a computer could notice: the files, the events and the activities.
+async fn what_clients_see(pool: &sqlx::PgPool) -> Vec<String> {
+    let mut seen = Vec::new();
+    for table in [
+        "m_files.nodes",
+        "m_files.paperwork",
+        "core.events",
+        "core.activities",
+    ] {
+        let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT row_to_json(t)::text FROM {table} t ORDER BY 1"
+        )))
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        seen.extend(rows);
+    }
+    seen
+}
+
+/// The dates of the documents in search, which decide the order of the results.
+async fn document_dates(pool: &sqlx::PgPool) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT concat(object_id, ' ', revision, ' ', created_at, ' ', updated_at) \
+         FROM core.search_documents ORDER BY 1",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn letters_from_before_the_update_are_listed_without_anyone_acting() {
+    let f = fixture().await;
+    let pool = f.admin_pool().await;
+    // Only the poll of this test may run.
+    sqlx::query(
+        "UPDATE core.job_schedules SET enabled = false WHERE kind = 'core.search-versions'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (owner, _, id) = bill_in_a_folder(&f);
+    save(&f, &owner, id, &json!({}));
+    wait_for_without_details(&f, &owner, &["Scan.pdf"]).await;
+    // The household as the server before this one left it.
+    for statement in [
+        "UPDATE core.search_documents SET facets = facets - 'paperwork_details'",
+        "DELETE FROM core.search_source_versions WHERE kind LIKE 'files/%'",
+        "INSERT INTO core.search_source_versions (household_id, kind, version) \
+         SELECT id, kind, 2 FROM core.households, unnest(ARRAY['files/file', 'files/folder']) kind",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    assert_eq!(without_details(&f, &owner), Vec::<String>::new());
+    let (seen, dates) = (what_clients_see(&pool).await, document_dates(&pool).await);
+
+    sqlx::query(
+        "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, state) \
+         VALUES ($2, $1, 'default', 'core.search-versions', 'core', '{}', 'pending')",
+    )
+    .bind(f.home)
+    .bind(Uuid::now_v7())
+    .execute(&pool)
+    .await
+    .unwrap();
+    wait_for_without_details(&f, &owner, &["Scan.pdf"]).await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let runs: Vec<(String, String)> =
+            sqlx::query_as("SELECT kind, state FROM core.search_reindex_runs")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        // The folders hold nothing new, so they are left alone.
+        if runs == [("files/file".to_owned(), "completed".to_owned())] {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{runs:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(what_clients_see(&pool).await, seen);
+    assert_eq!(document_dates(&pool).await, dates);
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_corrected_supplier_replaces_the_old_one() {
     let f = fixture().await;

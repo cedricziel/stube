@@ -244,10 +244,12 @@ At startup, in an `InstanceTx`, the server creates one HNSW index per space. The
      WHEN excluded.op = 'delete' THEN excluded.revision >= p.revision   -- remove(id, rev) replaces a queued upsert at equal revision
      WHEN p.op = 'delete'        THEN excluded.revision >  p.revision   -- a queued delete wins at equal or higher revision
      WHEN excluded.refresh       THEN excluded.revision >= p.revision   -- a refresh never replaces a newer queued upsert
-     ELSE                             excluded.revision >  p.revision
+     ELSE                             excluded.revision >  p.revision   -- or equal, see below
    END
    ```
- It then enqueues `core.search-index` with `dedup_key = "drain"`. All of this happens in the caller's `HouseholdTx`. The job is skipped while the module is disabled for the household; rows stay queued.
+   A rebuild can read a new object before its own submission arrives. That submission has an equal revision, so it replaces the rebuild's row, and with it the turn, as long as the revision is not indexed yet.
+
+ Before the row, it enqueues `core.search-index` with `dedup_key = "drain"`. The enqueue holds a lock for that key until the transaction ends, and a page of a rebuild holds it for all its documents, so taking the row first would deadlock with a page that holds the same object. All of this happens in the caller's `HouseholdTx`. The job is skipped while the module is disabled for the household; rows stay queued.
 2. **Drain.** Each batch transaction first reads `g` with `SELECT generation FROM core.search_settings WHERE household_id = $hh FOR SHARE`. That lock conflicts with the reindex start's `UPDATE`, so a batch either commits before `G` exists or waits and reads `G`. A drain that started before a run can therefore never stamp `G − 1` onto documents it writes after the run began. It then claims up to 200 rows with `FOR UPDATE SKIP LOCKED`. Each row runs in its own savepoint and follows these rules:
    - If a tombstone exists with `revision ≥ row.revision`, the row is dropped.
    - `delete`: delete the document (embeddings cascade) and upsert the tombstone at the maximum revision.
@@ -256,6 +258,10 @@ At startup, in an `InstanceTx`, the server creates one HNSW index per space. The
    - A `tsvector` size error retries with the body truncated to 64 KiB. Any other per-row error records the error, leaves the row for the next attempt and increments `stube_search_index_failures_total`. The other rows commit.
 
    When a batch comes back empty, the job opens a final transaction, takes the exclusive advisory lock and checks again. If nothing remains, it calls `complete_in`. This closes the race with submitters that see the running job and dedup into it.
+
+   **Queues and turns.** The index has its own queue `search` with 2 places, and rebuilds (`core.search-run`, `core.search-reindex`) have `search-rebuild` with 1 place, so rebuilds run one household after the other. Neither takes a place from the jobs in `default`, such as reading a new file. A drain gives its place back after 5 batches: one transaction completes the job and enqueues the next with the same key. If the server stops there, one of the two is left. Households then take turns by the fair order of the queue, so two places are enough for many households. A row that is submitted while a drain runs always has a waiting job of its own, because the key only covers jobs that wait; a drain that fails or is killed takes no row with it. A person's change is claimed before the rows of a rebuild (`ORDER BY refresh, queued_at`).
+
+   At most 3 long index transactions are open at once: 2 drains and the rebuild. It was 4 when they shared `default`. The pool of 10 connections therefore keeps its room.
 
 3. **tsv.** The vector is `setweight(to_tsvector(lang, title),'A') || setweight(to_tsvector(lang, body),'C') || setweight(to_tsvector('simple', title),'B') || setweight(to_tsvector('simple', body),'D')`. `lang` maps the BCP 47 primary subtag to a built-in config: da, de, en, es, fi, fr, hu, it, nl, nb/nn/no, pt, ro, ru, sv, tr. Any other tag uses the household language.
 4. **Removal.**

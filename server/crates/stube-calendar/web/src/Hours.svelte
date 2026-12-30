@@ -536,6 +536,7 @@
     min-width: 0;
     padding-block: 2px;
     overflow-wrap: anywhere;
+    hyphens: auto;
   }
   .text > span + span {
     overflow: hidden;

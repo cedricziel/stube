@@ -16,6 +16,7 @@ export const deFormal: PhotosTexts = {
   },
   selection: { ...de.selection, addCap: (cap) => `Wählen Sie höchstens ${String(cap)} Fotos auf einmal aus` },
   download: { ...de.download, notStarted: "Nicht gestartet? Versuchen Sie es noch einmal" },
+  viewer: { ...de.viewer, originalFailed: "Das Original lässt sich nicht anzeigen; Sie sehen die Vorschau" },
   empty: {
     ...de.empty,
     favourites: (kind) => ({
