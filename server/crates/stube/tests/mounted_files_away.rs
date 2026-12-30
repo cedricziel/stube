@@ -106,13 +106,16 @@ impl World {
         let home = &spaces.body["items"][0]["root"];
         let attach = json!({"config_id": "media", "parent": home, "name": "Media"});
         let mount = w.call("POST", MOUNTS, attach, 201);
-        w.mount = mount["id"].as_str().unwrap().to_owned();
+        mount["id"].as_str().unwrap().clone_into(&mut w.mount);
         let link = json!({"object": mount["folder"], "role": "viewer"});
         let link = w.call("POST", "/api/v1/share-links", link, 201);
         let token = json!({"token": link["token"]});
         let path = "/api/v1/share-links/redeem";
         let link = w.f.rest_anonymous("POST", path, Some(token));
-        w.link = link.body["access_token"].as_str().unwrap().to_owned();
+        link.body["access_token"]
+            .as_str()
+            .unwrap()
+            .clone_into(&mut w.link);
         w
     }
 
