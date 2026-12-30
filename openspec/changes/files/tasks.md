@@ -147,7 +147,8 @@ Requires: files group 9 ("Downloads and archives"), mcp-host group 5 ("Tool pipe
 
 18.2 can land independently of export and purge (17) and the other tools. The managed download and its view check shipped in 9.1–2. The catalog, approval snapshot, provenance and parity fixture shipped in mcp-host 5–6. See `private_copy_listing_matches_rest_and_mcp` for the existing `files_list` proof. Resource dispatch is a separate dependency for 18.3 only.
 
-- [ ] 18.1 Add `files_list_spaces`, `files_stat`, `files_search` and `files_list_trash` with `ParityCase`s; prove with the parity runner and `files_list_without_view_is_not_found_over_mcp`. `files_list_spaces` carries each shared space's `audience` as `GET /spaces` does; the tool does not exist yet
+- [x] 18.1a Add `files_list_trash` with REST/MCP parity tests, optional Home default and schema naming the source space UUID; prove with `files_list_trash_matches_rest_with_pages`, `files_list_trash_without_view_is_not_found`, `files_list_trash_works_with_read_only_scope` and `files_list_trash_defaults_to_own_home_with_only_file_trashed`
+- [ ] 18.1b Add `files_list_spaces`, `files_stat` and `files_search` with `ParityCase`s; prove with the parity runner and `files_list_without_view_is_not_found_over_mcp`. `files_list_spaces` carries each shared space's `audience` as `GET /spaces` does; the tool does not exist yet
 - [x] 18.2 Add `files_read` (text, base64, 1 MiB limit); prove with `files_read_text_matches_rest_download` and `files_read_over_limit_is_payload_too_large`
 - [x] 18.3 Requires the registered module read dispatch in mcp-host 11.1. Add the `files/file` `ResourceSpec` (4 MiB); prove with `resource_read_without_view_is_invalid_params_not_found` and `resource_read_matches_rest_download`
 
@@ -155,7 +156,8 @@ Requires: files group 9 ("Downloads and archives"), mcp-host group 5 ("Tool pipe
 
 Requires: mcp-host group 9 ("Confirmation of destructive tools"), mcp-host group 10 ("Idempotency over MCP").
 
-- [ ] 19.1 Add `files_create_folder`, `files_write`, `files_move`, `files_copy`, `files_trash` and `files_restore` with `ParityCase`s; prove with the parity runner, `files_write_over_quota_is_insufficient_storage` and `files_write_retry_with_same_idempotency_key_creates_one_file`
+- [x] 19.1a Add `files_restore` with REST/MCP parity tests, always-confirm approval and its target resolver; prove with `files_restore_matches_rest_for_file_and_folder`, `files_restore_explicit_parent_and_conflict_rename`, `files_restore_without_delete_or_edit_is_forbidden`, `files_restore_without_target_edit_is_forbidden`, `files_restore_needs_write_scope`, `files_restore_replays_once_and_hides_revoked_result`, `files_restore_requires_confirmation_and_names_destinations`, `files_restore_approval_fallback_and_long_names`, `files_restore_confirmation_re_resolves_parent_and_edit`, `files_restore_approval_invariant_for_hidden_original_parent`, `restore_approval_explicit_hidden_ancestor_is_invariant`, `restore_approval_shared_space_fallback_keeps_long_name`, `restore_approval_names_visible_item_and_destination`, `restore_approval_hides_invisible_names` and `restore_approval_bounds_long_unicode_names`
+- [ ] 19.1b Add `files_create_folder`, `files_write`, `files_move`, `files_copy` and `files_trash` with `ParityCase`s; prove with the parity runner, `files_write_over_quota_is_insufficient_storage` and `files_write_retry_with_same_idempotency_key_creates_one_file`
 - [ ] 19.2 Add `files_delete_permanently` and `files_empty_trash` (destructive, `DeletesData`); prove with `empty_trash_without_elicitation_requires_confirmation` and `confirmed_permanent_delete_matches_rest`
 - [ ] 19.3 Prove the parity coverage test lists every Files tool and that `extra_scopes` equal the REST routes'
 
@@ -188,7 +190,7 @@ Requires: api-gateway group 3 ("stube-gateway: route table and mounts (scope `se
 
 - [x] 24.1 Implement `ExternalFs` on Linux with `openat2` (`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS`, optional `RESOLVE_NO_XDEV`) and the component-wise fallback; prove with `symlink_component_is_not_followed`, `dotdot_component_is_rejected_before_syscall`, `symlink_swapped_in_after_scan_is_not_found` and `bind_mount_crossing_is_refused_with_one_filesystem`
 - [x] 24.2 Verify `(dev, ino)` after open and queue targeted rescans on mismatch; prove with `replaced_inode_returns_not_found_and_queues_rescan` and `opener_never_opens_for_writing` (seccomp-free check: all open flags asserted read-only)
-- [ ] 24.3 (downloads over REST, WebDAV and MCP are done; the content source waits for #2824; copies and archives follow after the MCP tools) Implement external downloads, copies and streamed archive entries through the opener and extend the managed `files/file` content source to external files; allow folder copies containing external descendants only through the safe opener; prove with `external_download_supports_ranges`, `copy_external_into_home_creates_blob`, `copy_folder_with_external_descendant_uses_safe_opener`, `photos_style_job_reads_external_file_via_ctx_content`, `archive_reads_external_file_via_opener` and `archive_lists_external_open_failures`
+- [ ] 24.3 (everything but the content source is done, which waits for #2824) Implement external downloads, copies and streamed archive entries through the opener and extend the managed `files/file` content source to external files; allow folder copies containing external descendants only through the safe opener; prove with `external_download_supports_ranges`, `copy_external_into_home_creates_blob`, `copy_folder_with_external_descendant_uses_safe_opener`, `photos_style_job_reads_external_file_via_ctx_content`, `archive_reads_external_file_via_opener`, `archive_lists_external_open_failures`, and for denied access `whoever_cannot_see_a_mounted_file_reads_none_of_it`, `whoever_cannot_see_a_mounted_file_copies_none_of_it` and `a_queued_copy_reads_nothing_for_someone_who_lost_access`
 
 ## 25. External mounts: attach and administration
 
@@ -342,6 +344,7 @@ Requires: files group 28 ("Web UI: bundle, views and live updates").
 
 - [x] 41.1 Check for authorized changes while the Files tab is visible and catch up on return. Prove with `shared_upload_without_a_shell_event`, `hidden_or_closed_window_stops_polling` and `revoked_space_rechecks_folder_access`. Check with two members in the embedded shell that a shared upload appears and a private upload stays private.
 - [x] 41.2 Keep following the folder after a temporary listing failure. Prove with `temporary_listing_failure_recovers_in_place`.
+- [x] 41.3 Replace a listing when the session ended or the server was restored. Prove with `ended_session_replaces_listing_with_sign_in_problem` and `ended_session_keeps_local_note`.
 
 Pilot check for #1604 (synthetic data, embedded shell in Chromium). With the Family space open, an invited editor uploaded over WebDAV. Before the fix the server listed the upload but the window stayed empty for 18 seconds. With the fallback the upload appeared and a private home file stayed absent (direct read returned 404). After a scheduled backup, a later upload appeared. Replacing the database and data volume from that backup caused the same page to receive 410, drop the later upload and show the next upload. The browser kept its pre-backup session at the same origin. This does not test expired sessions, sessions created after backup or a changed origin.
 
@@ -368,3 +371,14 @@ Photos needs it to catch up after it was off (photos SA-12); Music keeps rows of
 
 - [x] 45.1 Add `Content::presence` and `ContentSource::presence` (D15, module contract 1.45) and answer them for `files/file` from the rows; prove with `stube-blobs` `tests/content.rs::presence_answers_the_job_of_a_subscribing_module_only`, `presence_is_unknown_while_the_owner_is_off_or_the_type_has_no_source`, `presence_passes_an_error_of_the_source_on` and `stube-files` `tests/mount_loss.rs::only_a_file_without_a_row_is_gone`.
 - [x] 45.2 Share the steps of catching up as `stube_sdk::catch_up` (module contract 1.46) for Photos and Music; prove with the unchanged outcomes of `stube-photos` `catch_up::tests`.
+
+## 46. Mounted files in Photos and Music
+
+Requires: files group 24 ("External mounts: safe opener").
+
+Design D29, issue #2824.
+
+- [x] 46.1 Tell a content source who reads (D15, module contract 1.48); prove with `stube-blobs` `tests/content.rs::a_source_learns_who_reads`
+- [ ] 46.2 Serve mounted files through `files/file`: to accounts, to background readers with one turn per disk and only for modules that are ready, and to no link; add the switch per mount to the Mounts page, REST and MCP. Prove with `photos_style_job_reads_external_file_via_ctx_content`, `a_link_and_an_unknown_reader_get_no_mounted_original`, `a_person_reads_while_a_job_holds_its_turn`, `a_mount_switched_off_opens_no_further_file` and a denied test for a member without access and for an admin of another household
+- [ ] 46.3 Read mounted photos and films in Photos from the list in its rows, in bounded runs behind uploads, with progress for admins. Prove with `an_upload_gets_its_preview_while_mounted_files_wait`, `a_disk_that_was_away_leaves_no_photo_failed`, `photos_that_failed_before_are_read`, `a_film_waits_for_scratch_space`, `a_run_ends_after_its_share_and_queues_itself`, `a_detached_folder_leaves_no_photo_and_no_preview`, `a_member_whose_access_ended_sees_no_mounted_photo`, `an_album_link_shows_the_preview_and_not_the_original` and `a_files_link_shows_no_preview_of_a_mounted_photo`; measure one file at a time
+- [ ] 46.4 Read mounted songs in Music in the same way. Prove with `an_uploaded_song_is_indexed_while_mounted_songs_wait`, `a_disk_that_was_away_leaves_no_song_failed`, `songs_that_failed_before_are_read` and `a_detached_folder_leaves_no_song`

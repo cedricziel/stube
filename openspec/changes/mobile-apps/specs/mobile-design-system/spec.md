@@ -62,6 +62,12 @@ Every interactive `stube_ui` component SHALL have a semantics label, a touch tar
 - **WHEN** the system text scale is 200%
 - **THEN** settings tiles wrap their text and nothing is clipped, as verified by golden tests
 
+#### Scenario: A page at large text on a narrow phone
+
+- **WHEN** a page or a question is shown 320 wide with text at 200%
+- **THEN** no text is cut short or broken inside a word, the page scrolls, buttons that do not fit below the words follow them in the same scroll, and a label that wraps keeps room inside its button
+- **AND** an open keyboard keeps a form's buttons above it
+
 ### Requirement: Primary workflows support touch, keyboard, and pointer
 
 Primary workflows SHALL expose visible action controls for touch, keyboard, and pointer input. Across resize, keyboard focus SHALL stay visible on the same control or move to the corresponding visible control. Screen readers SHALL announce selection changes and relevant playback state.

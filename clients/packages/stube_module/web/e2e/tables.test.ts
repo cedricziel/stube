@@ -129,6 +129,7 @@ test.skipIf(!built)("web_inventory_schema_and_rows", async () => {
         const { pathname } = new URL(path, "http://stube.test");
         if (method !== "GET") return undefined;
         if (pathname === "/api/tables/v1/tables") return { body: { items: [table] } };
+        if (pathname === "/api/tables/v1/apps") return { body: { items: [] } };
         if (pathname === "/api/v1/household/members") return { body: { items: members, next_cursor: null } };
         if (pathname === `/api/tables/v1/tables/${table.id}/members`) return { body: { items: grants } };
         if (pathname === `/api/tables/v1/tables/${table.id}`)
@@ -151,6 +152,19 @@ test.skipIf(!built)("web_inventory_schema_and_rows", async () => {
         await expectFits(page, viewport.width);
         if (shots && size === "wide")
           await page.screenshot({ path: join(shots, `tables-grid-${time}.png`), animations: "disabled" });
+        const publish = page.getByRole("button", { name: "Publish as app" });
+        await publish.waitFor();
+        await publish.focus();
+        await page.keyboard.press("Enter");
+        const publishDialog = page.getByRole("dialog", { name: "Publish as app" });
+        await publishDialog.waitFor();
+        await expect.poll(() => publishDialog.evaluate((el) => el.contains((el.getRootNode() as ShadowRoot).activeElement))).toBe(true);
+        await expectFits(page, viewport.width);
+        if (shots)
+          await page.screenshot({ path: join(shots, `tables-publish-${size}-${time}.png`), animations: "disabled" });
+        await page.keyboard.press("Escape");
+        await publishDialog.waitFor({ state: "hidden" });
+        await expect.poll(() => publish.evaluate((el) => el === (el.getRootNode() as ShadowRoot).activeElement)).toBe(true);
         const detail = await openDetail(page, grid);
         await expectFits(page, viewport.width);
         if (shots && size === "compact")

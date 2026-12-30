@@ -151,6 +151,9 @@
       progress: (taskId, state) => {
         ctx.progress(taskId, state);
       },
+      uploaded: (message) => {
+        ctx.toast(message, { kind: "success" });
+      },
     });
   });
 
@@ -2249,16 +2252,6 @@
       {/snippet}
       {#snippet link(item: FileNode)}
         {#key item.id}
-          {#if item.kind === "folder" && item.available && item.origin === "managed" && !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") === "function"}
-            <Button
-              variant="secondary"
-              onclick={() => {
-                exporting = { folder: item.id, label: labelOf(item), space: currentSpace };
-              }}
-            >
-              Export folder…
-            </Button>
-          {/if}
           <CopyLink {ctx} node={item} label={labelOf(item)} />
         {/key}
       {/snippet}
@@ -2281,9 +2274,21 @@
         {/if}
       {/snippet}
       {#snippet archive(item: FileNode)}
-        {#if item.kind === "folder" && item.available && item.origin === "managed" && (typeof ctx.objects.save === "function" || typeof Reflect.get(window, "showDirectoryPicker") !== "function")}
+        {#if item.kind === "folder" && item.available && item.origin === "managed"}
           {#key item.id}
-            <FolderDownload {ctx} folder={item} label={labelOf(item)} action="Download ZIP" />
+            <div class="take-out">
+              {#if !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") === "function"}
+                <Button
+                  variant="secondary"
+                  onclick={() => {
+                    exporting = { folder: item.id, label: labelOf(item), space: currentSpace };
+                  }}
+                >
+                  Export folder…
+                </Button>
+              {/if}
+              <FolderDownload {ctx} folder={item} label={labelOf(item)} action="Download ZIP" />
+            </div>
           {/key}
         {/if}
       {/snippet}
@@ -2574,5 +2579,12 @@
     .back {
       display: block;
     }
+  }
+
+  .take-out {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-2);
+    margin-block-end: var(--space-2);
   }
 </style>

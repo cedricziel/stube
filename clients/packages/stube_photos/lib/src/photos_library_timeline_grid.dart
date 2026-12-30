@@ -512,6 +512,12 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
                   m.onRetry != null ||
                   m.retryWaiting,
             );
+            // As high as the theme's button is around its label.
+            final button = math.max(
+              kMinInteractiveDimension,
+              _textSize('Select', theme.textTheme.labelLarge, inner).height +
+                  tokens.space2 * 2,
+            );
             // A heading's labels share their line with its button, whose
             // padding is under space5 on each side.
             final labelWidth =
@@ -554,9 +560,9 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
                 ? math.max(month.height, meta.height)
                 : month.height + meta.height;
             final block = stacked
-                ? month.height + math.max(meta.height, kMinInteractiveDimension)
+                ? month.height + math.max(meta.height, button)
                 : actions
-                ? math.max(labels, kMinInteractiveDimension)
+                ? math.max(labels, button)
                 : labels;
             final cut = _cut(
               PhotosTimelineMetrics(

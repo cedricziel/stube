@@ -71,6 +71,7 @@ test.skipIf(
   let moved = false;
   let taken: unknown;
   let change: Record<string, unknown> | undefined;
+  let losing = false;
   let revoked = false;
   const backend = await startBackend({
     hostPage,
@@ -106,6 +107,7 @@ test.skipIf(
             end: local(start.replace(":00:00Z", ":30:00Z"), zone),
             all_day: false,
             repeats: true,
+            first: n === 0,
             changed: moved && n === 1,
             recurrence_id: `day-${String(n)}`,
             too_often: false,
@@ -137,6 +139,12 @@ test.skipIf(
       if (method === "PATCH") {
         if (headers["if-match"] !== '"tag"' || !headers["idempotency-key"])
           return { status: 412 };
+        if (losing)
+          return {
+            status: 409,
+            body: { title: "Changed days", changed_days: 1 },
+            type: "application/problem+json",
+          };
         change = JSON.parse(body) as Record<string, unknown>;
         moved = true;
         return { body: { id, etag: '"updated"', event: null } };
@@ -249,6 +257,25 @@ test.skipIf(
       .getByText(/Local time .*Europe\/Berlin/)
       .waitFor({ timeout: 5000 });
     expect(await page.locator("time").textContent()).toContain("9:00");
+    // From this day on: the form is about the series, and Back closes the question first.
+    await press("Practice pickup");
+    await press("This and all following days");
+    await berlin.page.getByText(/^This and all following days, from Sunday, March 28, 2027/).waitFor();
+    await berlin.page.getByLabel("Title").fill("Walk home");
+    losing = true;
+    await press("Save");
+    await berlin.page.getByRole("dialog", { name: "Lose 1 changed day?" }).waitFor();
+    await back();
+    await berlin.page.getByRole("dialog").waitFor({ state: "detached" });
+    expect(await berlin.page.getByLabel("Title").inputValue()).toBe("Walk home");
+    losing = false;
+    await press("Save");
+    await day(berlin.page, /March 28, 2027, 1 event/).waitFor();
+    expect(change).toEqual({
+      title: "Walk home",
+      recurrence_id: "day-1",
+      and_following: true,
+    });
     // The whole series goes to the private calendar.
     await press("Practice pickup");
     await press("All days");

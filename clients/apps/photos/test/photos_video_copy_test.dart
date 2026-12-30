@@ -103,8 +103,10 @@ void main() {
       (PhotosCopyAction.send, 'send'),
     ]) {
       expect(
-        photosSendCopyFailureMessage(
+        const EnglishSendCopyWords().failure(
           PhotosSendCopyStatus.tooLarge,
+          'phone',
+          preview: false,
           action: action,
           video: true,
         ),
@@ -125,7 +127,10 @@ void main() {
     await run(tester);
 
     expect(saver.saved.single.file.mimeType, 'video/mp4');
-    expect(find.text(photosSavedMessage), findsOneWidget);
+    expect(
+      find.text(const EnglishSendCopyWords().saved(SavedMotion.none)),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a video is sent as the original alone', (tester) async {

@@ -44,6 +44,11 @@ describe("Button", () => {
     expect(screen.getByRole("button").classList).toContain("wide");
   });
 
+  it("danger_outline_is_its_own_variant", () => {
+    render(Button, { children: text("Delete"), variant: "danger-outline" });
+    expect(screen.getByRole("button").classList).toContain("danger-outline");
+  });
+
   it("axe_clean", async () => {
     const { container } = render(Button, {
       children: text("Delete"),

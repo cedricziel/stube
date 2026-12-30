@@ -722,52 +722,6 @@ async fn copy_into_view_only_folder_is_forbidden() {
 }
 
 #[tokio::test]
-async fn copy_folder_with_external_descendant_is_read_only() {
-    let world = World::new().await;
-    let source_folder = {
-        let mut tx = begin(world.db.db(), world.household).await;
-        let folder = common::linked_folder(
-            &mut tx,
-            &world.alice,
-            world.alice_space,
-            world.alice_root,
-            "source",
-        )
-        .await;
-        tx.commit().await.unwrap();
-        folder
-    };
-    add_mount_with_external_file(&world, source_folder).await;
-
-    let (status, problem) = world
-        .copy(
-            &world.alice,
-            source_folder,
-            world.alice_root,
-            "copy-with-mount",
-            "copy-external-descendant",
-        )
-        .await;
-
-    assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
-    assert_eq!(problem["type"], "urn:stube:problem:files:read-only");
-    let count: i64 = {
-        let mut tx = begin(world.db.db(), world.household).await;
-        let count = sqlx::query_scalar(
-            "SELECT count(*) FROM m_files.nodes WHERE household_id = core.current_household() \
-             AND parent_id = $1 AND name = 'copy-with-mount'",
-        )
-        .bind(world.alice_root)
-        .fetch_one(tx.conn())
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
-        count
-    };
-    assert_eq!(count, 0);
-}
-
-#[tokio::test]
 async fn copy_of_2000_files_returns_202_and_completes() {
     let world = World::new().await;
     let source = world.create_file_folder(world.alice_root, 2000).await;

@@ -242,14 +242,20 @@ void main() {
     test('takes_the_clip_along_when_the_photo_has_one', () async {
       await saveWith(hasMotion: true);
 
-      expect(controller.notice, photosSavedLivePhotoMessage);
+      expect(
+        controller.notice,
+        const EnglishSendCopyWords().saved(SavedMotion.livePhoto),
+      );
       expect(saver.saved.single.motion, isNotNull);
     });
 
     test('takes_nothing_extra_for_a_photo_without_motion', () async {
       await saveWith(hasMotion: false);
 
-      expect(controller.notice, photosSavedMessage);
+      expect(
+        controller.notice,
+        const EnglishSendCopyWords().saved(SavedMotion.none),
+      );
       expect(saver.saved.single.motion, isNull);
       expect(requests, hasLength(1));
     });
@@ -314,12 +320,18 @@ void main() {
     test('says_what_the_device_did_instead', () async {
       saver.landed = PhotosCopySaved.photoAndVideo;
       await saveWith(hasMotion: true);
-      expect(controller.notice, photosSavedWithVideoMessage);
+      expect(
+        controller.notice,
+        const EnglishSendCopyWords().saved(SavedMotion.video),
+      );
 
       controller.dismiss();
       saver.landed = PhotosCopySaved.photoOnly;
       await saveWith(hasMotion: true);
-      expect(controller.notice, photosSavedWithoutMotionMessage);
+      expect(
+        controller.notice,
+        const EnglishSendCopyWords().savedWithoutMotion,
+      );
     });
   });
 }

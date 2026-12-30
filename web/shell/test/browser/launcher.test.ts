@@ -3,13 +3,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 import { axeViolations } from "../../../packages/ui/test/axe.ts";
 import { launcherApps } from "../../src/launcher/apps.ts";
+import { DynamicApps } from "../../src/launcher/dynamic.ts";
 import LauncherHost from "./LauncherHost.svelte";
 import "@stube/tokens/tokens.css";
 import { filesFixture, manifestFixture, shellFixture } from "../fixtures.ts";
 
 const views: ReturnType<typeof mount>[] = [];
+const stops: (() => void)[] = [];
 afterEach(async () => {
   for (const view of views.splice(0)) await unmount(view);
+  for (const stop of stops.splice(0)) stop();
   vi.useRealTimers();
   document.body.replaceChildren();
 });
@@ -20,14 +23,17 @@ function showLauncher(
   /** The modules listed as apps, when a test needs other than the manifest's. */
   appModules?: ReturnType<typeof filesFixture>[],
 ) {
-  const { shell } = shellFixture(fetch, {
-    manifest: {
-      ...manifestFixture,
-      modules: ["files", "photos", "contacts", "calendar"].map((id) => ({
-        ...filesFixture(),
-        id,
-      })),
-    },
+  const manifest = {
+    ...manifestFixture,
+    modules: ["files", "photos", "contacts", "calendar"].map((id) => ({
+      ...filesFixture(),
+      id,
+    })),
+  };
+  const { shell } = shellFixture(fetch, { manifest });
+  const discovery = new DynamicApps(shell, manifest.modules);
+  stops.push(() => {
+    discovery.dispose();
   });
   const onopen = vi.fn();
   const props = {
@@ -37,6 +43,7 @@ function showLauncher(
       ...(appModules && { modules: appModules }),
       system_apps: ["search", "settings"],
     }),
+    discovery,
     onopen,
   };
   views.push(mount(LauncherHost, { target: document.body, props }));

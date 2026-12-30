@@ -1195,10 +1195,10 @@ mod tests {
                     // One transaction's walks, as the listing ran them before: what an
                     // earlier walk remembers can carry a later one past the depth limit.
                     let mut tx = fx.tx(h).await;
-                    let in_turn = cold
-                        .check_batch(&mut tx, p, permission, &objects)
-                        .await
-                        .unwrap();
+                    let mut in_turn = Vec::new();
+                    for object in &objects {
+                        in_turn.push(cold.check(&mut tx, p, permission, object).await.unwrap());
+                    }
                     for ((id, held), in_turn) in ids.iter().zip(held).zip(in_turn) {
                         let alone = checked.binary_search(id).is_ok();
                         assert!(

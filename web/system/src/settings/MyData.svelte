@@ -59,14 +59,14 @@
 {:else}
   <section class="card">
     <h3 class="type-heading">{t.data.export}</h3>
-    <p class="type-meta muted">
+    <p class="type-body muted">
       {t.data.exportAdvice}
     </p>
     <Export {ctx} scope="account" label={t.data.exportMine} />
   </section>
   <section class="card danger">
     <h3 class="type-heading">{t.data.delete}</h3>
-    <p class="type-meta muted">
+    <p class="type-body muted">
       {t.data.deleteEffect}
     </p>
     <!-- The user name to type comes from /me; the export does not wait for it. -->

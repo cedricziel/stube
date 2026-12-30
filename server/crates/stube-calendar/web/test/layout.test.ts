@@ -18,6 +18,7 @@ const event = (
   end,
   all_day: start.length === 10,
   repeats: false,
+  first: false,
   changed: false,
   recurrence_id: null,
   too_often: false,

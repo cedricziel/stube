@@ -44,9 +44,13 @@ class CalendarApi {
   Future<CalendarEvent> getCalendarEvent({
     required String id,
     String? recurrenceId,
+    bool? andFollowing,
   }) => _client.get<CalendarEvent>(
     '/api/calendar/v1/events/${id}',
-    query: {'recurrence_id': recurrenceId?.toString()},
+    query: {
+      'recurrence_id': recurrenceId?.toString(),
+      'and_following': andFollowing?.toString(),
+    },
     decode: (json) => CalendarEvent.fromJson(json as Map<String, dynamic>),
   );
 

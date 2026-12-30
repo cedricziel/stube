@@ -168,11 +168,11 @@ export interface paths {
         get: operations["getCalendarEvent"];
         put: operations["putCalendarEvent"];
         post?: never;
-        /** @description Deletes the event with all its days, or one of them */
+        /** @description Deletes the event with all its days, one of them, or one and all following ones */
         delete: operations["deleteCalendarEvent"];
         options?: never;
         head?: never;
-        /** @description Changes the named fields of an event or of one of its days. Everything else that a calendar app stored stays as it is. A new start or repeat that would lose days that were changed one by one answers 409 until discard_changed_days is true */
+        /** @description Changes the named fields of an event, of one of its days, or of a day and all following ones, which then become an event of their own. Everything else that a calendar app stored stays as it is. A new start or repeat that would lose days that were changed one by one answers 409 until discard_changed_days is true */
         patch: operations["updateCalendarEvent"];
         trace?: never;
     };
@@ -219,11 +219,30 @@ export interface paths {
         };
         get: operations["listContactBooks"];
         put?: never;
-        post?: never;
+        /** @description Adds an address book that only the caller sees. Each person can add 20 */
+        post: operations["createContactBook"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/contacts/v1/books/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Deletes an address book that the caller added, with its contacts. The caller can restore it for 30 days */
+        delete: operations["deleteContactBook"];
+        options?: never;
+        head?: never;
+        /** @description Gives an address book that the caller added another name */
+        patch: operations["renameContactBook"];
         trace?: never;
     };
     "/api/contacts/v1/books/{id}/export": {
@@ -254,6 +273,23 @@ export interface paths {
         put?: never;
         /** @description Adds every contact of a .vcf file in vCard 2.1, 3.0 or 4.0 to an address book, or none. The file has at most 64 MiB and 10,000 contacts of at most 1 MiB. Sending it again adds nothing, so an Idempotency-Key has no effect */
         post: operations["importContacts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/contacts/v1/books/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Brings back an address book that the caller deleted in the last 30 days, with its contacts, their names and revisions */
+        post: operations["restoreContactBook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4045,6 +4081,13 @@ export interface components {
             /** @description 1 to 60 characters. Not Private or Household, which say who sees those calendars. */
             name: string;
         };
+        /** @description An event that now ends before a day from which on another one goes on. */
+        CalendarEndedEvent: {
+            /** @description Its new revision, to send in `If-Match`. */
+            etag: string;
+            /** @description The event's global ID. */
+            id: string;
+        };
         /** @description An event as it is stored, and as a form shows it. */
         CalendarEvent: {
             /** @description The revision to send in `If-Match`. */
@@ -4057,6 +4100,13 @@ export interface components {
         };
         /** @description What to change about an event. What is left out stays as it is. */
         CalendarEventChange: {
+            /**
+             * @description This day and all following ones, beside `recurrence_id`. The event then ends before that
+             *     day, and a new event with its own ID goes on from there. Its reminders and its days that
+             *     were changed one by one go along. On the first day it is the whole event.
+             * @default false
+             */
+            and_following?: boolean;
             /**
              * @description Allows a new start or repeat although days that were changed, left out or added
              *     one by one are lost.
@@ -4239,6 +4289,11 @@ export interface components {
             end: string;
             /** @description The revision to send in `If-Match`. */
             etag: string;
+            /**
+             * @description Whether the series starts with this day. From there on, `and_following` is the whole
+             *     event.
+             */
+            first: boolean;
             /** @description The event's global ID. All days of a series share it. */
             id: string;
             place: string | null;
@@ -4304,6 +4359,8 @@ export interface components {
         };
         /** @description An event after a change. */
         CalendarSavedEvent: {
+            /** @description The event that ended, when this one is new and has its following days. */
+            ended?: components["schemas"]["CalendarEndedEvent"];
             /** @description The new revision, to send in `If-Match`. */
             etag: string;
             event: components["schemas"]["CalendarEventFields"];
@@ -4441,15 +4498,28 @@ export interface components {
         };
         /** @description An address book that the caller can read. */
         ContactBook: {
+            /**
+             * Format: int64
+             * @description How many contacts are in it.
+             */
+            contacts: number;
             /** @description The book's global ID, to name it in other requests. */
             id: string;
             kind: components["schemas"]["ContactBookKind"];
+            name: string;
+            /** @description Only for a deleted book: until when it can be restored (RFC 3339). */
+            restorable_until?: string | null;
         };
         /**
          * @description Who an address book is for.
          * @enum {string}
          */
         ContactBookKind: "shared" | "private" | "added";
+        /** @description What an added address book is called. */
+        ContactBookName: {
+            /** @description 1 to 60 characters. Not Private or Household, which say who sees those books. */
+            name: string;
+        };
         /** @description The address books that the caller can read. */
         ContactBooks: {
             items: components["schemas"]["ContactBook"][];
@@ -4972,6 +5042,11 @@ export interface components {
             parent: string;
             /** @description Require a fresh creation in the caller's private Home. */
             private_home_only?: boolean;
+            /**
+             * @description Write nothing when the folder has a file of that name with these bytes that the caller may
+             *     view. The answer is `200` with that file, also for a hash the caller uploaded nothing of.
+             */
+            skip_same?: boolean;
         };
         /** @description The body of `POST /folders`: either `{parent, name}` or `{space, path, ensure}`. */
         FilesNewFolder: {
@@ -8113,6 +8188,8 @@ export interface operations {
     getCalendarEvent: {
         parameters: {
             query?: {
+                /** @description The day in recurrence_id and all following ones. On the first day, the whole event */
+                and_following?: boolean;
                 /** @description One day of a repeating event, by the recurrence_id that the list of occurrences has for it. The whole event when left out */
                 recurrence_id?: string;
             };
@@ -8234,6 +8311,8 @@ export interface operations {
     deleteCalendarEvent: {
         parameters: {
             query?: {
+                /** @description The day in recurrence_id and all following ones. On the first day, the whole event */
+                and_following?: boolean;
                 /** @description One day of a repeating event, by the recurrence_id that the list of occurrences has for it. The whole event when left out */
                 recurrence_id?: string;
             };
@@ -8315,7 +8394,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The event, or the day, after the change. The quoted ETag identifies this revision */
+            /** @description The event, or the day, after the change. The quoted ETag identifies this revision. With and_following it is that of the event in the path, and the answer has both */
             200: {
                 headers: {
                     ETag?: string;
@@ -8495,7 +8574,10 @@ export interface operations {
     };
     listContactBooks: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description True for only the address books that the caller deleted in the last 30 days */
+                deleted?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -8522,6 +8604,195 @@ export interface operations {
             };
             /** @description Missing scope or permission */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createContactBook: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactBookName"];
+            };
+        };
+        responses: {
+            /** @description The address book */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactBook"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteContactBook: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The address book's module-local UUID, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    renameContactBook: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The address book's module-local UUID, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactBookName"];
+            };
+        };
+        responses: {
+            /** @description The address book */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactBook"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8618,6 +8889,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ContactImport"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    restoreContactBook: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The address book's module-local UUID, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The address book */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactBook"];
                 };
             };
             /** @description Missing or invalid credentials */
@@ -9235,7 +9568,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description With `on_conflict` `replace`, the file with its new content */
+            /** @description With `on_conflict` `replace`, the file with its new content. With `skip_same`, the file that was there */
             200: {
                 headers: {
                     [name: string]: unknown;

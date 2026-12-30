@@ -225,6 +225,12 @@ Until event delivery is available, a visible tab SHALL also check the space ten 
 - **WHEN** a shared upload triggers a listing and the server temporarily returns 503
 - **THEN** the window retries and displays the upload when the server recovers
 
+#### Scenario: Session ended while a folder is open
+
+- **WHEN** the session ended or the server was restored and the next `/changes` request returns HTTP 401 `urn:stube:problem:unauthenticated`
+- **THEN** the window lists the folder again and replaces the previous listing with the sign-in problem
+- **AND** an unsaved local note stays available
+
 #### Scenario: Private upload during a shared folder visit
 
 - **WHEN** another member uploads to their private home while the caller views a shared space

@@ -2,18 +2,31 @@
 import { texts } from "../texts/index.ts";
 import type { IconName } from "@stube/tokens/icons";
 import type { Manifest, ManifestModule } from "../boot/types.ts";
+import { qualify, type Windows } from "../context/windows.ts";
 import { iconOf, nameOf } from "../dock/dock.ts";
 
 export interface LauncherApp {
-  /** A module id, or `system:<app>`. */
+  /** A module id, a `system:<app>` id, or a validated global dynamic app id. */
   readonly id: string;
   readonly name: string;
   readonly icon: IconName;
-  /** Null for a system app. */
+  /** Null for a system app; the declaring module for a dynamic app. */
   readonly module: ManifestModule | null;
+  /** A module-relative route, only for a dynamic app. */
+  readonly route?: string | undefined;
 }
 
 export type SystemApp = "search" | "settings" | "admin";
+
+/** Static and discovered launcher apps together, without duplicate IDs. */
+export function withDynamicApps(
+  apps: readonly LauncherApp[],
+  dynamic: readonly LauncherApp[],
+): LauncherApp[] {
+  return [
+    ...new Map([...apps, ...dynamic].map((app) => [app.id, app])).values(),
+  ];
+}
 
 export const SYSTEM_ICONS: Record<SystemApp, IconName> = {
   search: "search",
@@ -54,4 +67,30 @@ export function filterApps(
     ...apps.filter((app) => at(app) === 0),
     ...apps.filter((app) => at(app) > 0),
   ];
+}
+
+/**
+ * Opens an app, keeping a dynamic app's validated global id in its module route. An existing
+ * window of the declaring module is navigated and focused before a new one is opened.
+ */
+export function openLauncherApp(
+  windows: Pick<Windows, "entries" | "navigate" | "focus" | "open">,
+  app: LauncherApp,
+): void {
+  const module = app.module;
+  if (!module) return;
+  if (app.route === undefined) {
+    windows.open(module);
+    return;
+  }
+  const existing = windows
+    .entries()
+    .filter((entry) => entry.module.id === module.id);
+  const target = existing[existing.length - 1];
+  if (target) {
+    windows.navigate(target.id, app.route);
+    windows.focus(target.id);
+    return;
+  }
+  windows.open(module, { route: qualify(module.id, app.route) });
 }

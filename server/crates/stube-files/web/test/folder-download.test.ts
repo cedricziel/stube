@@ -57,10 +57,14 @@ async function detailsFor(
   return { ui, saved, opened, ctx };
 }
 
-it("leaves_directory_export_to_browsers_with_a_picker", async () => {
+it("browsers_with_a_folder_picker_offer_the_export_first_and_the_zip_below", async () => {
   vi.stubGlobal("showDirectoryPicker", vi.fn());
   const { ui } = await detailsFor(new Response("PK"));
-  expect(ui.queryByRole("button", { name: "Download ZIP" })).toBeNull();
+  const exported = ui.getByRole("button", { name: "Export folder…" });
+  const zip = ui.getByRole("button", { name: "Download ZIP" });
+  expect(
+    exported.compareDocumentPosition(zip) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
 });
 
 async function download(response: Response) {

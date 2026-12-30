@@ -560,6 +560,13 @@ done
 # So does saving an address book as a file.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/contacts/v1/books/0190aa00-0000-7000-8000-000000000001/export" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# Listing, adding, renaming, deleting and restoring an address book need one too.
+book=0190aa00-0000-7000-8000-000000000001
+for call in 'GET books' 'POST books' "PATCH books/$book" "DELETE books/$book" "POST books/$book/restore"; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X "${call% *}" -H 'content-type: application/json' \
+    "http://127.0.0.1:$port/api/contacts/v1/${call#* }" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
 # Exporting a table needs a signed-in reader before any ZIP bytes are streamed.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/tables/v1/tables/0190aa00-0000-7000-8000-000000000001/export" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
@@ -575,7 +582,7 @@ echo "verify: ok"
 
 For supplier, date and amount of a file, run `cargo test -p stube-files --test paperwork` and `cargo test -p stube --test paperwork` against the throwaway test database.
 
-For Contacts changes, run `cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change --test contacts_private --test contacts_import --test contacts_export` against the throwaway test database. This checks both address books alongside CardDAV, including guest denial and a private contact that nobody else finds.
+For Contacts changes, run `cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change --test contacts_private --test contacts_import --test contacts_export --test contacts_added` against the throwaway test database. This checks both address books alongside CardDAV, including guest denial and a private contact that nobody else finds.
 
 ## Verify Flutter iOS builds
 
@@ -667,6 +674,13 @@ This test makes a notebook with the API, writes into it with an assistant, and w
 make web && cargo build -p stube
 STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 python3 scripts/live-server.py target/debug/stube -- \
   pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/notes-live.test.ts
+```
+
+Moving notes in and out follows `docs/notes-in-and-out.md` in Chromium: upload a synthetic export, use it as a notebook, and take it out as a ZIP with the same files and dates. Run `make web` and `cargo build -p stube` first. `GUIDE_SHOTS=<folder>` draws the guide's pictures.
+
+```sh
+STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
+  pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/notes-in-and-out-live.test.ts
 ```
 
 ## Keep this current

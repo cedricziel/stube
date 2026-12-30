@@ -154,5 +154,5 @@ About 150 lines. A person taps 15:00 on Thursday and types a title.
 About 150 lines of guide and results.
 
 - [x] 15.1 Measure a week over 12 calendars with 20,000 synthetic events in all. It answers within 3 seconds, or says that it is incomplete. Measure the list of these calendars too, and an import of 20,000 events: other changes of access in the household wait for it. The results are in `design.md` under "Measured".
-- [ ] 15.2 With synthetic data on two phones, web and Hub: go through the proof in the proposal. On each phone also change a name and a colour, try to add a calendar and write to a "can see" one. Record versions and results in #1829 and #2453.
+- [ ] 15.2 Follow the [checklist](https://github.com/cedricziel/stube/issues/1829#issuecomment-8200630367) of the device trial. With synthetic data on two phones, web and Hub: go through the proof in the proposal. On each phone also change a name and a colour, try to add a calendar and write to a "can see" one. Record versions and results in #1829 and #2453.
 - [x] 15.3 Run `make check`, the `verify` skill and applicable CI.

@@ -236,7 +236,7 @@
 
 <section class="card">
   <h3 class="type-heading">{t.serverFolders.title}</h3>
-  <p class="type-meta muted">
+  <p class="type-body muted">
     {t.serverFolders.intro}
   </p>
   {#if !managing}
@@ -246,7 +246,7 @@
   {:else}
     <Loaded {load}>
       {#if mounts.length === 0}
-        <p class="type-meta">
+        <p class="type-body muted">
           {roots.length > 0 ? t.serverFolders.noneYet : t.serverFolders.none}
         </p>
       {:else}

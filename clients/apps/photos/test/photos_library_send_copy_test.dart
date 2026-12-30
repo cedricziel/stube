@@ -563,7 +563,10 @@ void main() {
           find.textContaining('sends the original file, unchanged'),
           findsOneWidget,
         );
-        expect(find.text(photosRemoveMetadataQuestion), findsNothing);
+        expect(
+          find.text(const EnglishSendCopyWords().sendCleaned),
+          findsNothing,
+        );
         expect(originalRequests(), 0);
       },
     );
@@ -597,7 +600,10 @@ void main() {
           reason: 'the button can be scrolled into view',
         );
         expect(tester.takeException(), isNull, reason: 'nothing overflows');
-        expect(find.text(photosRemoveMetadataQuestion), findsOneWidget);
+        expect(
+          find.text(const EnglishSendCopyWords().sendCleaned),
+          findsOneWidget,
+        );
       },
     );
 
@@ -610,7 +616,10 @@ void main() {
         await tester.tap(remove);
         await tester.pump();
 
-        expect(find.text(photosRemoveMetadataQuestion), findsOneWidget);
+        expect(
+          find.text(const EnglishSendCopyWords().sendCleaned),
+          findsOneWidget,
+        );
         expect(find.text('Preview'), findsNothing);
         for (final word in [
           'where and when it was taken',
@@ -627,7 +636,7 @@ void main() {
           'colour profile',
           'nothing is sent',
         ]) {
-          expect(photosRemoveMetadataQuestion, contains(word));
+          expect(const EnglishSendCopyWords().sendCleaned, contains(word));
         }
         expect(originalRequests(), 0);
         expect(sharer.shared, isEmpty);
@@ -754,7 +763,10 @@ void main() {
 
     Future<void> untilSaved(WidgetTester tester) => settleOrFail(
       tester,
-      done: () => find.text(photosSavedMessage).evaluate().isNotEmpty,
+      done: () => find
+          .text(const EnglishSendCopyWords().saved(SavedMotion.none))
+          .evaluate()
+          .isNotEmpty,
       what: 'the save to be reported',
     );
 
@@ -805,7 +817,10 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('photos-send-copy-dismiss')));
       await tester.pump();
-      expect(find.text(photosSavedMessage), findsNothing);
+      expect(
+        find.text(const EnglishSendCopyWords().saved(SavedMotion.none)),
+        findsNothing,
+      );
     });
 
     testWidgets('save_to_device_again_says_it_adds_another_copy', (
@@ -852,7 +867,10 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('Nothing was saved'), findsOneWidget);
-      expect(find.text(photosSavedMessage), findsNothing);
+      expect(
+        find.text(const EnglishSendCopyWords().saved(SavedMotion.none)),
+        findsNothing,
+      );
       expect(Directory('${root.path}/stube-send-copy').listSync(), isEmpty);
       expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
     });
@@ -959,7 +977,10 @@ void main() {
       );
 
       expect(saver.saved, isEmpty);
-      expect(find.text(photosSavedMessage), findsNothing);
+      expect(
+        find.text(const EnglishSendCopyWords().saved(SavedMotion.none)),
+        findsNothing,
+      );
     });
   });
 }

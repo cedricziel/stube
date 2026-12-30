@@ -1,8 +1,7 @@
 //! Principal, home and address book discovery.
 
 use super::{
-    Books, CONTENT_TYPE, Folder, HOUSEHOLD, IntoResponse, PRIVATE, Place, Request, Response,
-    Status, VCARD, resource,
+    Books, CONTENT_TYPE, Folder, HOME, IntoResponse, ME, Request, Response, Status, VCARD, resource,
 };
 use stube_dav::{
     Depth, Multistatus, PropFindMode, PropName, PropStat, Property, Response as Entry, parse_depth,
@@ -10,8 +9,6 @@ use stube_dav::{
 };
 use stube_sdk::AccountId;
 
-const HOME: &str = "/dav/contacts/";
-const ME: &str = "/dav/contacts/me/";
 pub(super) const CARD: &str = "urn:ietf:params:xml:ns:carddav";
 
 pub(super) fn options() -> Response {
@@ -44,32 +41,27 @@ fn asks_ctag(mode: &PropFindMode) -> bool {
     matches!(mode, PropFindMode::Prop(names) if names.contains(&ctag_name()))
 }
 
-/// The book at `path`, with its tag when the phone asks for it.
+/// A book, with its tag when the phone asks for it.
 async fn book(
     books: &mut Books,
-    place: Place,
-    path: &str,
+    folder: &Folder,
     account: Option<AccountId>,
     mode: &PropFindMode,
 ) -> Result<Entry, Response> {
-    let mut props = collection(path);
+    let mut props = collection(books.name(folder.place), BOOK);
+    props.extend(limits());
     if asks_ctag(mode) {
-        let tag = books.ctag(place, account).await;
+        let tag = books.ctag(folder.place, account).await;
         let tag = tag.map_err(|p| p.status().into_response())?;
         props.push(Property::text(ctag_name(), tag));
     }
-    Ok(entry(path, props, mode))
+    Ok(entry(&folder.path, props, mode))
 }
 
-fn collection(path: &str) -> Vec<Property> {
-    let book = r#"<D:collection/><C:addressbook xmlns:C="urn:ietf:params:xml:ns:carddav"/>"#;
-    let (name, kind) = match path {
-        HOUSEHOLD => ("Household", book),
-        PRIVATE => ("Private", book),
-        ME => ("Me", "<D:principal/>"),
-        _ => ("Contacts", "<D:collection/>"),
-    };
-    let mut props = vec![
+const BOOK: &str = r#"<D:collection/><C:addressbook xmlns:C="urn:ietf:params:xml:ns:carddav"/>"#;
+
+fn collection(name: &str, kind: &str) -> Vec<Property> {
+    vec![
         Property::xml(PropName::dav("resourcetype"), kind),
         Property::text(PropName::dav("displayname"), name),
         Property::xml(
@@ -80,16 +72,25 @@ fn collection(path: &str) -> Vec<Property> {
             PropName::new(CARD, "addressbook-home-set"),
             format!("<D:href>{HOME}</D:href>"),
         ),
-    ];
-    if matches!(path, HOUSEHOLD | PRIVATE) {
-        props.push(Property::xml(PropName::dav("supported-report-set"), r#"<D:supported-report><D:report><C:addressbook-multiget xmlns:C="urn:ietf:params:xml:ns:carddav"/></D:report></D:supported-report>"#));
-        props.push(Property::xml(PropName::new(CARD,"supported-address-data"),r#"<C:address-data-type xmlns:C="urn:ietf:params:xml:ns:carddav" content-type="text/vcard" version="3.0"/>"#));
-        props.push(Property::text(
+    ]
+}
+
+/// What a phone may ask of a book and send to it.
+fn limits() -> [Property; 3] {
+    [
+        Property::xml(
+            PropName::dav("supported-report-set"),
+            r#"<D:supported-report><D:report><C:addressbook-multiget xmlns:C="urn:ietf:params:xml:ns:carddav"/></D:report></D:supported-report>"#,
+        ),
+        Property::xml(
+            PropName::new(CARD, "supported-address-data"),
+            r#"<C:address-data-type xmlns:C="urn:ietf:params:xml:ns:carddav" content-type="text/vcard" version="3.0"/>"#,
+        ),
+        Property::text(
             PropName::new(CARD, "max-resource-size"),
             crate::MAX_CARD_BYTES.to_string(),
-        ));
-    }
-    props
+        ),
+    ]
 }
 
 pub(super) fn card_props(id: uuid::Uuid) -> Vec<Property> {
@@ -152,13 +153,17 @@ pub(super) async fn find(
     }
     let path = req.uri.path();
     let mut result = Multistatus::new();
-    match path {
-        HOME | ME | HOUSEHOLD | PRIVATE => result.push(match &folder {
-            Some(folder) => book(books, folder.place, path, account, &mode).await?,
-            None => entry(path, collection(path), &mode),
-        }),
-        _ => {
-            let (folder, href) = resource(folder, path)?;
+    match &folder {
+        Some(folder) if folder.path == path => {
+            result.push(book(books, folder, account, &mode).await?);
+        }
+        None if path == ME => result.push(entry(path, collection("Me", "<D:principal/>"), &mode)),
+        None => {
+            let home = collection("Contacts", "<D:collection/>");
+            result.push(entry(path, home, &mode));
+        }
+        Some(_) => {
+            let (folder, href) = resource(folder.as_ref(), path)?;
             let (id, _) = books
                 .get(folder.place, href)
                 .await
@@ -180,10 +185,9 @@ pub(super) async fn find(
         }
     }
     if depth == Depth::One && path == HOME {
-        for (path, place) in [(HOUSEHOLD, books.shared), (PRIVATE, books.private)] {
-            if let Some(place) = place {
-                result.push(book(books, place, path, account, &mode).await?);
-            }
+        let places: Vec<_> = books.places().collect();
+        for place in places {
+            result.push(book(books, &Folder::new(place), account, &mode).await?);
         }
     }
     Ok(xml(&result))

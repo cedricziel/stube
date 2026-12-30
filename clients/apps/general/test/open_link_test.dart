@@ -1995,6 +1995,8 @@ void main() {
       expect(said(), contains('Nur den Link verwenden'));
       expect(find.byTooltip('Link leeren'), findsOneWidget);
       await paste(tester, folderLink);
+      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Öffnen'));
+      await tester.pump();
       await tester.tap(find.widgetWithText(FilledButton, 'Öffnen'));
       await settle(tester, done: () => find.text(denied).evaluate().isNotEmpty);
       expect(find.text(denied), findsOneWidget);

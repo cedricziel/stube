@@ -3,7 +3,7 @@
 // implicit in the host call context, so a WASM module cannot read on behalf of anyone
 // else. Every read is authorized by the host before the owning module's
 // `open-content` export runs, so that export never checks permissions.
-package stube:core@1.47.0;
+package stube:core@1.48.0;
 
 interface content-types {
   use wasi:io/streams@0.2.0.{input-stream};
@@ -29,6 +29,9 @@ interface content-types {
   }
   // An RFC 9457 problem, e.g. `urn:stube:problem:not-found` with status 404.
   record problem { type-uri: string, status: u16, detail: option<string> }
+  // Who a read is for: someone with an account who waits, the holder of a share link, or a
+  // job or event. A source refuses a case it does not know if it serves readers differently.
+  enum content-reader { account, link, background }
   // `unknown`: keep what depends on the object and ask again. `trashed`: it can come back.
   // `gone`: it does not exist; the only answer that allows deleting what depends on it.
   enum presence { unknown, present, trashed, gone }
@@ -49,7 +52,9 @@ interface content {                  // host import; needs the `blobs` capabilit
 }
 
 interface content-source {           // guest export of a module contributing a source
-  use content-types.{byte-range, content-read, presence, problem};
+  use content-types.{byte-range, content-read, content-reader, presence, problem};
   open-content: func(object: string, range: byte-range) -> result<content-read, problem>;
+  // What the host calls; a component without it gets `open-content`.
+  open-content-for: func(object: string, range: byte-range, reader: content-reader) -> result<content-read, problem>;
   source-presence: func(objects: list<string>) -> result<list<presence>, problem>;
 }

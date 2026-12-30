@@ -583,7 +583,7 @@ mod tests {
     use std::sync::Arc;
 
     use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
-    use stube_sdk::{AccountId, Principal};
+    use stube_sdk::{AccountId, HouseholdTx, Principal};
     use uuid::Uuid;
 
     use crate::engine::Engine;
@@ -607,6 +607,19 @@ mod tests {
 
     fn id(p: &Principal) -> AccountId {
         p.account_id().unwrap()
+    }
+
+    /// The answers for a principal, of an engine that has to read them.
+    async fn uncached(
+        tx: &mut HouseholdTx,
+        who: &Principal,
+        permission: &str,
+        objects: &[ObjectRef],
+    ) -> Vec<bool> {
+        Engine::without_cache(Arc::new(test_schema()))
+            .check_batch(tx, who, permission, objects)
+            .await
+            .unwrap()
     }
 
     /// Every rewrite of the test schema, asked for each member and permission, must answer
@@ -711,11 +724,72 @@ mod tests {
                         .await
                         .unwrap();
                     assert_eq!(batch, one_by_one, "{permission}");
+                    let of_principal = uncached(&mut tx, who, permission, objects).await;
+                    assert_eq!(of_principal, one_by_one, "{permission}");
                     granted += batch.iter().filter(|granted| **granted).count();
                 }
             }
         }
         assert!(granted > 20, "the graph grants something: {granted}");
+    }
+
+    /// How often the transaction looked into the tuples.
+    async fn scans(tx: &mut HouseholdTx) -> i64 {
+        sqlx::query_scalar(
+            "SELECT seq_scan + coalesce(idx_scan, 0) FROM pg_stat_xact_user_tables \
+             WHERE schemaname = 'core' AND relname = 'authz_tuples'",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_batch_of_a_principal_reads_all_objects_at_once() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let member = fx.member(h, "member").await;
+        let (shared, private) = (folder(), folder());
+        let notes: Vec<ObjectRef> = (0..500).map(|_| note()).collect();
+        let mut keys = vec![TupleKey::new(shared.clone(), "viewer", account(&member))];
+        keys.extend(notes.iter().enumerate().map(|(n, note)| {
+            let parent = if n % 5 == 0 { &shared } else { &private };
+            TupleKey::new(note.clone(), "folder", subject(parent))
+        }));
+        let writes: Vec<TupleWrite> = keys.into_iter().map(TupleWrite::permanent).collect();
+        let mut tx = fx.tx(h).await;
+        for writes in writes.chunks(100) {
+            crate::write::write(&mut tx, &test_schema(), &user(h, "admin"), writes, &[])
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+        // Folders between the notes: the answers keep the order asked for.
+        let mut objects = notes;
+        objects.insert(3, shared);
+        objects.insert(7, private);
+        let engine = Engine::without_cache(Arc::new(test_schema()));
+        let mut tx = fx.tx(h).await;
+        let before = scans(&mut tx).await;
+
+        let granted = engine
+            .check_batch(&mut tx, &member, "view", &objects)
+            .await
+            .unwrap();
+
+        let scans = scans(&mut tx).await - before;
+        assert!(scans < 100, "{scans} looks into the tuples");
+        let mut one_by_one = Vec::new();
+        for object in &objects {
+            one_by_one.push(
+                engine
+                    .check(&mut tx, &member, "view", object)
+                    .await
+                    .unwrap(),
+            );
+        }
+        assert_eq!(granted, one_by_one);
+        assert_eq!(granted.iter().filter(|granted| **granted).count(), 101);
     }
 
     #[tokio::test]

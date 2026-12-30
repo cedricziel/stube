@@ -22,7 +22,8 @@ export interface Following {
 /**
  * Follows a space from `since` and gives each page of changes to `update`, which brings the window
  * in line with it. Calls `reload`, which answers the space's state after it, when `update` answers
- * false, when the state expired (410) or when the shell asks for a resync. It catches up once on subscribing. One catch-up runs at a time;
+ * false, when the state expired (410), access ended (403, 404 or 401) or when the shell asks for a
+ * resync. It catches up once on subscribing. One catch-up runs at a time;
  * events meanwhile fold into one more. A failed catch-up is tried again after `retryDelay`, so the
  * listing recovers without waiting for another change.
  */
@@ -68,6 +69,7 @@ export function followSpace(
         error instanceof ProblemError &&
         (error.type === "urn:stube:problem:cannot-calculate-changes" ||
           error.status === 403 ||
+          error.status === 401 ||
           error.status === 404)
       ))
         throw error;

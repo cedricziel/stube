@@ -19,6 +19,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/german_screen.dart';
 import 'support/home.dart';
 import 'support/household_server.dart';
 import 'support/webview_platform.dart';
@@ -50,7 +51,9 @@ void main() {
     server = HouseholdServer()
       ..key = key
       ..browser = browser
-      ..modules[homeId] = [navModule('calendar', 'Calendar')]
+      ..modules[homeId] = [
+        navModule('calendar', 'Calendar', german: 'Kalender'),
+      ]
       ..extraManifestModules.add({
         'id': 'calendar',
         'version': '0.1.0',
@@ -117,7 +120,11 @@ void main() {
   }
 
   /// Opens the hosted Calendar.
-  Future<void> openCalendar(WidgetTester tester, {double textScale = 1}) async {
+  Future<void> openCalendar(
+    WidgetTester tester, {
+    double textScale = 1,
+    StubeLanguage language = StubeLanguage.english,
+  }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -127,7 +134,11 @@ void main() {
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(textScaler: TextScaler.linear(textScale)),
-          child: child!,
+          child: StubeLanguageScope(
+            language: language,
+            chosen: language,
+            child: child!,
+          ),
         ),
         home: ModuleShell(
           session: session,
@@ -162,17 +173,21 @@ void main() {
     post('ready', {'route': '/'}, id: 2);
     await settle(
       tester,
-      done: () => find.textContaining('Opening Calendar').evaluate().isEmpty,
+      done: () => find.byType(StubeLoading).evaluate().isEmpty,
     );
   }
 
   /// Opens the page the button in Calendar leads to.
-  Future<void> connect(WidgetTester tester, {double textScale = 1}) async {
-    await openCalendar(tester, textScale: textScale);
+  Future<void> connect(
+    WidgetTester tester, {
+    double textScale = 1,
+    StubeLanguage language = StubeLanguage.english,
+  }) async {
+    await openCalendar(tester, textScale: textScale, language: language);
     await ask(tester, 'system:settings', '/app-passwords?connect=calendar');
     await settleOrFail(
       tester,
-      done: () => find.text('Username').evaluate().isNotEmpty,
+      done: () => find.byType(SelectableText).evaluate().isNotEmpty,
       what: 'the phone setup',
     );
     await tester.pumpAndSettle();
@@ -504,6 +519,59 @@ void main() {
     expect(server.appPasswords.map((row) => row['id']), ['2', '3', '4']);
   });
 
+  for (final (language, scale) in [
+    (StubeLanguage.german, 1.0),
+    (StubeLanguage.germanFormal, 2.0),
+  ]) {
+    void check(WidgetTester tester) =>
+        expectGerman(tester, formal: language == StubeLanguage.germanFormal);
+
+    testWidgets('connecting_a_phone_is_in_${language.name}', (tester) async {
+      server.appPasswords.add(
+        appPassword('5', 'Shared phone', 'calendar', others: ['contacts']),
+      );
+      await connect(tester, textScale: scale, language: language);
+      check(tester);
+      expect(find.text('Handy mit „Kalender“ verbinden'), findsOneWidget);
+      expect(find.text('Nie verwendet'), findsOneWidget);
+      expect(find.textContaining('Zuletzt verwendet am '), findsOneWidget);
+      expect(find.textContaining('Öffnet auch Kontakte'), findsOneWidget);
+      for (final system in ['iPhone', 'Android', 'Mac']) {
+        await tap(tester, find.text(system));
+        check(tester);
+      }
+      await tap(tester, find.byTooltip('Serveradresse kopieren'));
+      expect(find.text('Serveradresse kopiert'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+
+      await tap(tester, find.text('Trennen').last);
+      check(tester);
+      await tap(tester, find.text('Handy trennen'));
+      expect(
+        find.text('Shared phone kann sich nicht mehr anmelden.'),
+        findsOneWidget,
+      );
+      check(tester);
+
+      // A sign-in that was not finished, then one that was.
+      browser.answer = FakeBrowser.close;
+      await tap(tester, find.text('App-Passwort erstellen'));
+      await tester.enterText(find.byType(TextField), 'Neues Handy');
+      await tester.pump();
+      check(tester);
+      await tap(tester, find.text('Erstellen'));
+      expect(find.textContaining('nicht abgeschlossen'), findsOneWidget);
+      check(tester);
+      browser.answer = FakeBrowser.approve;
+      await tap(tester, find.text('Erstellen'));
+      expect(find.text(secret), findsOneWidget);
+      check(tester);
+      await tap(tester, find.text('Fertig'));
+      check(tester);
+    });
+  }
+
   group('set up this device', () {
     late List<Uri> opened;
     late bool opens;
@@ -525,6 +593,7 @@ void main() {
     Future<void> setUpDevice(
       WidgetTester tester, {
       double textScale = 1,
+      StubeLanguage language = StubeLanguage.english,
     }) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
@@ -535,7 +604,11 @@ void main() {
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context)
                 .copyWith(textScaler: TextScaler.linear(textScale)),
-            child: child!,
+            child: StubeLanguageScope(
+              language: language,
+              chosen: language,
+              child: child!,
+            ),
           ),
           home: ConnectPhonePage(
             appName: 'Calendar',
@@ -561,15 +634,50 @@ void main() {
       );
       await settleOrFail(
         tester,
-        done: () => find.text('Username').evaluate().isNotEmpty,
+        done: () => find.byType(SelectableText).evaluate().isNotEmpty,
         what: 'the phone setup',
       );
-      await tap(tester, find.text('Set up this device'));
+      await tap(
+        tester,
+        find.text(
+          language == StubeLanguage.english
+              ? 'Set up this device'
+              : 'Dieses Gerät einrichten',
+        ),
+      );
       await settleOrFail(
         tester,
-        done: () => find.text('Device name').evaluate().isNotEmpty,
+        done: () => find.byType(TextField).evaluate().isNotEmpty,
         what: 'the form',
       );
+    }
+
+    for (final (language, scale) in [
+      (StubeLanguage.german, 1.0),
+      (StubeLanguage.germanFormal, 2.0),
+    ]) {
+      void check(WidgetTester tester) =>
+          expectGerman(tester, formal: language == StubeLanguage.germanFormal);
+
+      testWidgets('the_setup_is_in_${language.name}', (tester) async {
+        server.appPasswords.add(appPassword('6', 'iPhone', 'calendar'));
+        await setUpDevice(tester, textScale: scale, language: language);
+        check(tester);
+        expect(find.text('Kalender'), findsOneWidget);
+        expect(find.text('Kontakte'), findsOneWidget);
+        expect(find.textContaining('iPhone ist schon verbunden.'), findsOne);
+        await tap(tester, find.text('Kalender'));
+        expect(find.textContaining('Verbindung namens iPhone'), findsOne);
+        check(tester);
+        opens = false;
+        await tap(tester, find.text('Weiter'));
+        expect(find.textContaining('Browser konnte nicht'), findsOneWidget);
+        check(tester);
+        opens = true;
+        await tap(tester, find.text('Weiter'));
+        expect(find.textContaining('geht im Browser weiter'), findsOneWidget);
+        check(tester);
+      }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
     }
 
     testWidgets('opens_the_setup_in_the_browser', (tester) async {
