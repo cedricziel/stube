@@ -769,6 +769,13 @@
       "AlbumCredit": {
         "description": "An album reference embedded in track responses.",
         "properties": {
+          "artwork": {
+            "description": "The cover for `GET /artwork/{id}`, when there is one this caller may see.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "description": "Stable global album ID.",
             "type": "string"
@@ -787,6 +794,13 @@
       "AlbumDetail": {
         "description": "A caller-visible album with tracks grouped by disc.",
         "properties": {
+          "artwork": {
+            "description": "The cover for `GET /artwork/{id}`, when there is one this caller may see.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "compilation": {
             "description": "Whether tracks were assembled as a compilation.",
             "type": "boolean"
@@ -861,6 +875,13 @@
       "AlbumSummary": {
         "description": "One album in a paginated album response.",
         "properties": {
+          "artwork": {
+            "description": "The cover for `GET /artwork/{id}`, when there is one this caller may see.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "compilation": {
             "description": "Whether tracks were assembled as a compilation.",
             "type": "boolean"
@@ -1054,6 +1075,13 @@
       "ArtistAlbum": {
         "description": "An album associated with a caller-visible artist.",
         "properties": {
+          "artwork": {
+            "description": "The cover for `GET /artwork/{id}`, when there is one this caller may see.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "description": "Stable global album ID.",
             "type": "string"
@@ -1123,6 +1151,13 @@
             },
             "type": "array"
           },
+          "artwork": {
+            "description": "The picture for `GET /artwork/{id}`: the artist's own or the cover of their newest album,\nof those this caller may see.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "description": "Stable global artist ID.",
             "type": "string"
@@ -1177,6 +1212,13 @@
             "description": "Number of this caller's visible albums credited to the artist as album artist.",
             "minimum": 0,
             "type": "integer"
+          },
+          "artwork": {
+            "description": "The picture for `GET /artwork/{id}`: the artist's own or the cover of their newest album,\nof those this caller may see.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "id": {
             "description": "Stable global artist ID.",

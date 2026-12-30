@@ -2,12 +2,15 @@
 
 /// An album reference embedded in track responses.
 public struct AlbumCredit: Decodable, Sendable {
+    /// The cover for `GET /artwork/{id}`, when there is one this caller may see.
+    public let artwork: String?
     /// Stable global album ID.
     public let id: String
     /// Album title.
     public let title: String
 
     enum CodingKeys: String, CodingKey {
+        case artwork = "artwork"
         case id = "id"
         case title = "title"
     }

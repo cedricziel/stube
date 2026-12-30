@@ -3742,6 +3742,8 @@ export interface components {
         };
         /** @description An album reference embedded in track responses. */
         AlbumCredit: {
+            /** @description The cover for `GET /artwork/{id}`, when there is one this caller may see. */
+            artwork?: string | null;
             /** @description Stable global album ID. */
             id: string;
             /** @description Album title. */
@@ -3749,6 +3751,8 @@ export interface components {
         };
         /** @description A caller-visible album with tracks grouped by disc. */
         AlbumDetail: {
+            /** @description The cover for `GET /artwork/{id}`, when there is one this caller may see. */
+            artwork?: string | null;
             /** @description Whether tracks were assembled as a compilation. */
             compilation: boolean;
             /** @description Visible tracks grouped by disc number. */
@@ -3779,6 +3783,8 @@ export interface components {
         };
         /** @description One album in a paginated album response. */
         AlbumSummary: {
+            /** @description The cover for `GET /artwork/{id}`, when there is one this caller may see. */
+            artwork?: string | null;
             /** @description Whether tracks were assembled as a compilation. */
             compilation: boolean;
             /**
@@ -3849,6 +3855,8 @@ export interface components {
         };
         /** @description An album associated with a caller-visible artist. */
         ArtistAlbum: {
+            /** @description The cover for `GET /artwork/{id}`, when there is one this caller may see. */
+            artwork?: string | null;
             /** @description Stable global album ID. */
             id: string;
             /** @description Album title. */
@@ -3876,6 +3884,11 @@ export interface components {
             albums: components["schemas"]["ArtistAlbum"][];
             /** @description Albums where the artist is credited on a track but is not an album artist. */
             appears_on: components["schemas"]["ArtistAlbum"][];
+            /**
+             * @description The picture for `GET /artwork/{id}`: the artist's own or the cover of their newest album,
+             *     of those this caller may see.
+             */
+            artwork?: string | null;
             /** @description Stable global artist ID. */
             id: string;
             /** @description Artist display name. */
@@ -3894,6 +3907,11 @@ export interface components {
         ArtistSummary: {
             /** @description Number of this caller's visible albums credited to the artist as album artist. */
             album_count: number;
+            /**
+             * @description The picture for `GET /artwork/{id}`: the artist's own or the cover of their newest album,
+             *     of those this caller may see.
+             */
+            artwork?: string | null;
             /** @description Stable global artist ID. */
             id: string;
             /** @description Artist display name. */
