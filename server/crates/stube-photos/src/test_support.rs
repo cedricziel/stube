@@ -58,11 +58,16 @@ pub(crate) async fn migrated() -> TestDb {
 
 /// Applies what Photos needs and its own migrations.
 pub(crate) async fn migrate(db: &Db) -> Result<(), MigrateError> {
+    migrate_to(db, crate::migrations::MIGRATIONS.len()).await
+}
+
+/// Like [`migrate`], with only the first `count` migrations of Photos.
+pub(crate) async fn migrate_to(db: &Db, count: usize) -> Result<(), MigrateError> {
     let sources = [
         stube_db::core_migrations(),
         stube_identity::migrations(),
         stube_authz::migrations(),
-        MigrationSource::module(crate::MODULE_ID, crate::migrations::MIGRATIONS),
+        MigrationSource::module(crate::MODULE_ID, &crate::migrations::MIGRATIONS[..count]),
     ];
     stube_db::migrate::migrate(db, &sources).await?;
     Ok(())

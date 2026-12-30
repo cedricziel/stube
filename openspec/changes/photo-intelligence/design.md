@@ -231,11 +231,19 @@ The first release creates three of these tables in one migration (0021): `ml_hou
 - `ml_household_state`: `semantic_on boolean NOT NULL DEFAULT false` (what the job last acted on), `library_after uuid` instead of `backfill_after`, and `library_read_at timestamptz`, the mark that the first reading is complete.
 - `ml_asset_state`: `from_library boolean NOT NULL DEFAULT false`, which orders the work and marks the photos the first reading waits for. `clip_needed` becomes false when a photo failed for good, with its error kept.
 
-`ml_asset_embeddings` needs no pgvector: it is only read again for a reindex and has no vector index, so `real[]` keeps the exact values. pgvector may lie in `core` (search-and-activity migration 0001), and a module's migrations and transactions look only in `m_photos, public`. The face tables below use `vector` and an index; a module cannot count on finding pgvector in `public`, so their migration has to solve that.
+`ml_asset_embeddings` needs no pgvector: it is only read again for a reindex and has no vector index, so `real[]` keeps the exact values. pgvector may lie in `core` (search-and-activity migration 0001), and a module's migrations and transactions look only in `m_photos, public`. The faces do the same (D8).
 
-`ml_asset_refresh` is not created: the vector and the search document are written in one transaction (D10).
+The faces come in migration 0022: `ml_persons`, `ml_faces`, `ml_face_rejections` and `ml_face_suppressions`, and the columns for faces in the first two tables. The migration differs from the SQL below in these points:
 
-Rollback of that migration: the tables hold derived data only, so restoring the backup from before the update loses nothing that is not read again. All tables follow core-foundation D5: `household_id uuid NOT NULL`, `core.enable_tenant_isolation`, primary keys leading with `household_id`.
+- `ml_faces.embedding` is `real[]`, without a vector index (D8).
+- `ml_persons` has no `face_count`. Deleting a photo deletes its faces by foreign key, which would leave a stored count wrong, and a count of all faces tells of photos the reader may not see. Faces are counted when needed, through `ml_faces_person`.
+- The foreign key from a face to its person has no `ON DELETE` action. `SET NULL` would break the check that only a pending face has no person, so whoever deletes a person first deletes or releases the faces.
+- `ml_asset_state` has `face_error` beside `last_error`, so that finding the faces does not clear why the photo could not be read for search, and a second index for due faces in the same order. `faces_needed` becomes false when a photo failed for good, with `face_error` kept, as `clip_needed` does.
+- `ml_household_state` has no `faces_changed_at`, which nothing reads, and no cursor for adding the library's faces; the task that adds them (19.1) decides whether `library_after` serves. `ml_recluster_runs`, `ml_recluster_memory` and `ml_imported_regions` come with the tasks that use them (18.1, 18.2, 13.3).
+
+`ml_asset_refresh` is in neither migration and comes with task 12.2: in the first release the vector and the search document are written in one transaction (D10).
+
+Rollback of 0021: its tables hold derived data only, so restoring the backup from before the update loses nothing that is not read again. After 0022, a restore also loses the names, manual assignments, rejections and suppressions made since the backup. All tables follow core-foundation D5: `household_id uuid NOT NULL`, `core.enable_tenant_isolation`, primary keys leading with `household_id`.
 
 ```sql
 -- 0003  ml_tables.sql
@@ -278,12 +286,10 @@ CREATE TABLE ml_persons (
   id           uuid NOT NULL,                 -- UUIDv7; global ID stube:photos:person:<id>
   name         text CHECK (name IS NULL OR length(btrim(name)) BETWEEN 1 AND 100),
   hidden       boolean NOT NULL DEFAULT false,
-  face_count   integer NOT NULL DEFAULT 0,    -- maintained in the same transactions as face moves
   revision     bigint NOT NULL DEFAULT 1,
   created_at   timestamptz NOT NULL DEFAULT now(),
   updated_at   timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (household_id, id));
-CREATE INDEX ml_persons_list ON ml_persons (household_id, hidden, face_count DESC, id);
 
 CREATE TABLE ml_faces (
   household_id   uuid NOT NULL,
@@ -295,21 +301,17 @@ CREATE TABLE ml_faces (
   landmarks      real[] NOT NULL CHECK (array_length(landmarks, 1) = 10),
   score          real NOT NULL,
   quality        real NOT NULL,
-  embedding      vector NOT NULL,
+  embedding      real[] NOT NULL,             -- dimension checked in Rust against the catalog
   person_id      uuid,
   assignment     text NOT NULL CHECK (assignment IN ('pending','auto','manual')),
   created_at     timestamptz NOT NULL DEFAULT now(),
   updated_at     timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (household_id, id),
-  FOREIGN KEY (household_id, person_id) REFERENCES ml_persons ON DELETE SET NULL (person_id),
+  FOREIGN KEY (household_id, person_id) REFERENCES ml_persons,
   CHECK ((person_id IS NULL) = (assignment = 'pending')));
 CREATE INDEX ml_faces_asset   ON ml_faces (household_id, asset_id);
 CREATE INDEX ml_faces_person  ON ml_faces (household_id, person_id, quality DESC, id) WHERE person_id IS NOT NULL;
 CREATE INDEX ml_faces_pending ON ml_faces (household_id, model_key, id) WHERE assignment = 'pending';
-CREATE INDEX ml_faces_hnsw_sface ON ml_faces USING hnsw ((embedding::vector(128)) vector_cosine_ops)
-  WITH (m = 16, ef_construction = 64) WHERE model_key = 'faces-yunet-sface@1';
-CREATE INDEX ml_faces_hnsw_auraface ON ml_faces USING hnsw ((embedding::vector(512)) vector_cosine_ops)
-  WITH (m = 16, ef_construction = 64) WHERE model_key = 'faces-yunet-auraface@1';
 
 CREATE TABLE ml_face_rejections (            -- "this face is not that person"
   household_id uuid NOT NULL, face_id uuid NOT NULL, person_id uuid NOT NULL,
@@ -354,13 +356,13 @@ CREATE TABLE ml_recluster_memory (           -- former person of each auto face 
 SELECT core.enable_tenant_isolation('ml_recluster_memory');
 ```
 
-`ml_asset_state` and `ml_asset_embeddings` have `FOREIGN KEY (household_id, asset_id) REFERENCES assets ON DELETE CASCADE`, like the other tables of Photos that belong to an asset, and so will the face tables that carry an `asset_id`. A vector says what a photo shows, so it goes with the photo in every way a photo is deleted, and a batch that writes after its photo was deleted cannot leave one behind. No orphan sweep is needed. A new face model later adds one partial HNSW index in a new migration; the catalog test fails when a `face` model has no matching index name.
+`ml_asset_state` and `ml_asset_embeddings` have `FOREIGN KEY (household_id, asset_id) REFERENCES assets ON DELETE CASCADE`, like the other tables of Photos that belong to an asset, and so have the face tables that carry an `asset_id`. A vector says what a photo shows, so it goes with the photo in every way a photo is deleted, and a batch that writes after its photo was deleted cannot leave one behind. No orphan sweep is needed.
 
 Migration and rollback: forward-only, schema-only (core-foundation D6). Rollback is restoring the pre-upgrade backup and the previous binary. Everything in these tables except names, manual assignments, rejections and suppressions is derived and rebuilt by the jobs after a restore to an older state.
 
 ### D8. pgvector index choice and sizing
 
-Two vector stores: image embeddings for search live in `core.search_embeddings` (search-and-activity D2: one partial HNSW index per space, exact scan per household up to `exact_scan_max` = 50,000 vectors, HNSW with iterative scans above). `m_photos.ml_asset_embeddings` is the module's source of truth for reindex (`DocumentSource` must supply embeddings without re-running models) and has no ANN index. Face embeddings live only in `ml_faces` with the per-model HNSW indexes above.
+Two vector stores: image embeddings for search live in `core.search_embeddings` (search-and-activity D2: one partial HNSW index per space, exact scan per household up to `exact_scan_max` = 50,000 vectors, HNSW with iterative scans above). `m_photos.ml_asset_embeddings` is the module's source of truth for reindex (`DocumentSource` must supply embeddings without re-running models) and has no ANN index. Face embeddings live only in `ml_faces`, as `real[]` without a vector index.
 
 HNSW over IVFFlat [S14]:
 
@@ -368,7 +370,7 @@ HNSW over IVFFlat [S14]:
 - HNSW has the better speed-recall trade-off; its costs are build time and memory. Builds only happen on restore or `REINDEX`, and pgvector ≥ 0.7 builds in parallel.
 - Multi-tenant filtering: rows of all households share an index and RLS filters by household after the graph search. pgvector 0.8 iterative index scans (`hnsw.iterative_scan = relaxed_order`, `hnsw.max_scan_tuples`) keep scanning until enough rows pass the filter, which IVFFlat supports less well (probes must be raised blindly).
 
-Face neighbour queries (D13) use an exact scan when the household has at most `face_exact_scan_max` (default 50,000) faces of the model (a 128-dim exact scan over 50k rows is ~25 MB and ~20 ms), forcing the plan with `SET LOCAL enable_indexscan = off` for that statement like search does, and HNSW with `SET LOCAL hnsw.ef_search = 100`, `hnsw.iterative_scan = relaxed_order`, `hnsw.max_scan_tuples = 100000` above.
+Face neighbours (D13) are compared exactly, in the server. For each batch of 500 pending faces the job reads the household's faces of the same model in pages and keeps the nearest ones, so memory stays at one page whatever the size of the library. A household with 200,000 photos has about 300,000 faces; with SFace (128 numbers) that is about 150 MB of numbers (twice that on the connection) and up to 19 billion multiplications for one batch: an estimate of seconds, for one new face as for 500, in a background job. Task 21.1 measures it. An index would save those seconds, but needs pgvector where a module can reach it, and a server that has it in `core` would not start. If the measurement misses the targets of D16, a run keeps the numbers of the household's faces in memory instead of reading them for each batch.
 
 Sizing for one household with ~200k photos (estimates for planning, measured in task 21.2):
 
@@ -377,10 +379,10 @@ Sizing for one household with ~200k photos (estimates for planning, measured in 
 | `search_embeddings`, default space (vector 512) | 200k | 2 KiB | ~420 MB | ~480 MB (vectors copied into the graph + ~2·m neighbour ids on layer 0) |
 | `search_embeddings`, SigLIP 2 space (vector 768) | 200k | 3 KiB | ~620 MB | ~700 MB |
 | `ml_asset_embeddings` (`real[]` 512 / 768) | 200k | 2 / 3 KiB | ~420 / 620 MB | none |
-| `ml_faces`, SFace (128) at ~1.5 faces per photo | 300k | ~0.7 KiB incl. box and landmarks | ~210 MB | ~200 MB |
-| `ml_faces`, AuraFace (512) | 300k | ~2.2 KiB | ~660 MB | ~700 MB |
+| `ml_faces`, SFace (128) at ~1.5 faces per photo | 300k | ~0.7 KiB incl. box and landmarks | ~210 MB | none |
+| `ml_faces`, AuraFace (512) | 300k | ~2.2 KiB | ~660 MB | none |
 
-Default profile total for such a household: ~1.7 GB on disk. Search latency needs the active space's HNSW index mostly in memory; distribution should size `shared_buffers` ≥ 1 GB and `maintenance_work_mem` ≥ 512 MB (an HNSW build is much faster when the graph fits in `maintenance_work_mem`, which pgvector warns about beyond ~100k tuples at the default [S14]). Storing search vectors as `halfvec` would halve the first two rows; that is a search-and-activity decision (cross-change needs).
+Default profile total for such a household: ~1.5 GB on disk. Search latency needs the active space's HNSW index mostly in memory; distribution should size `shared_buffers` ≥ 1 GB and `maintenance_work_mem` ≥ 512 MB (an HNSW build is much faster when the graph fits in `maintenance_work_mem`, which pgvector warns about beyond ~100k tuples at the default [S14]). Storing search vectors as `halfvec` would halve the first two rows; that is a search-and-activity decision (cross-change needs).
 
 ### D9. Embedding pipeline and model versions
 
@@ -395,9 +397,9 @@ photos.ml-process loop:  previews being made? → stop, the next kick asks again
 
 1. **State rows.** `preview_ready()` runs inside Photos' derive transaction after the preview is stored. It upserts `ml_asset_state` with the asset's revision; when the revision differs from the stored one it sets `clip_needed` (if `wants.embedding`) and `faces_needed` (if `wants.faces`), resets failures and sets `next_attempt_at = now()`. Photos' trait passes no `Jobs` handle, so `preview_ready()` only writes the row; the recurring `photos.ml-kick` (`* * * * *`, per household) enqueues `photos.ml-process` (`dedup_key = "process"`) when a due row exists and no process job is pending, which keeps the ≤ 2-minute latency. No asset event data is read. Existing photos are covered by the same `photos.ml-kick`, which pages Photos' assets through `PhotosStore::assets_page`, newest first, and inserts missing rows with `from_library`. It adds the next 1,000 only when fewer than 1,000 library rows are due. When the last page is added and no library row is due any more, it sets `library_read_at`. A separate reconcile job is not needed until faces and model changes are.
 2. **Give way.** Before each claim the job asks whether previews are being made in the household: a photo is waiting for its preview (`state = 'pending'`, not in the trash) and either it changed in the last 10 minutes or some photo became ready in the last 2 minutes. If so, the job ends without a claim and the next kick starts it again. The second half keeps a long backup first even when its photos have waited for an hour; the first half keeps a photo that can never be read from stopping the reading for ever.
-3. **Claim (tx 1).** `SELECT … FROM ml_asset_state WHERE (clip_needed OR faces_needed) AND next_attempt_at <= now() AND (claimed_until IS NULL OR claimed_until < now()) ORDER BY next_attempt_at, asset_id LIMIT 16 FOR UPDATE SKIP LOCKED`, with rows that are not `from_library` first; set `claimed_until = now() + 5 min`, `claim_token = <new>`. Commit.
+3. **Claim (tx 1).** `SELECT … FROM ml_asset_state WHERE (clip_needed OR faces_needed) AND next_attempt_at <= now() AND (claimed_until IS NULL OR claimed_until < now()) ORDER BY next_attempt_at, asset_id LIMIT 16 FOR UPDATE SKIP LOCKED`, with rows that are not `from_library` first; with faces this is one query for each of the two flags, because each has its own index; set `claimed_until = now() + 5 min`, `claim_token = <new>`. Commit.
 4. **Inference (no transaction).** Read each preview through `PhotosStore::preview(scope, asset)` (the job scope comes from `JobCtx::scope()`); a missing preview marks the row `preview-missing` until the next `preview_ready()`. A photo in the trash has no preview either, and its restore calls no `preview_ready()`, so reconcile makes a `preview-missing` row due again when its photo is ready and out of the trash. Before the first batch of a job, `GET /v1/info` checks that the worker serves the configured keys with the catalog's SHA-256 values, and `GET /readyz` that it has loaded them, because the worker names its models before it has them; a mismatch returns `Retry { code: "ml-model-mismatch", after: 10 min }` and sets the status to `degraded`. Then one `image-embeddings` call (if any row needs CLIP) and one `faces` call (if any needs faces) for the batch.
-5. **Write (tx 2).** For each row whose `claim_token` still matches and whose asset revision is unchanged (else: leave it needed, the newer event already re-flagged it): upsert the embedding for the active key and delete other keys' rows for the asset; write faces (D11); clear the flags; submit the photo's search document with the vector through `Search::refresh` (D1). The transaction first reads `ml_household_state.semantic_on` with `FOR SHARE` and drops the results when it is false, so a batch that was running when the search was switched off leaves nothing behind. Rows with per-image errors increment the failure counter and set `next_attempt_at` with exponential backoff (1 min · 4ⁿ); at 5 failures the flag stays set but `next_attempt_at` is `infinity` and the asset counts as failed.
+5. **Write (tx 2).** For each row whose `claim_token` still matches and whose asset revision is unchanged (else: leave it needed, the newer event already re-flagged it): upsert the embedding for the active key and delete other keys' rows for the asset; write faces (D11); clear the flags; submit the photo's search document with the vector through `Search::refresh` (D1). The transaction first reads `ml_household_state.semantic_on` with `FOR SHARE` and drops the results when it is false, so a batch that was running when the search was switched off leaves nothing behind. Rows with per-image errors increment the failure counter and set `next_attempt_at` with exponential backoff (1 min · 4ⁿ); at 5 failures the flag of that kind of work becomes false, its error stays and the asset counts as failed. The other kind goes on.
 6. **Loop and yield.** After a batch of library photos the handler rests as long as the batch took. It repeats steps 2 to 5 until no row is due, `cancelled()` fires, or 4 minutes have passed; then it re-enqueues itself if rows remain (dedup), and completes. Fair queuing between households comes from the job system.
 
 Outcomes: worker unreachable or 5xx → `Retry { code: "ml-unavailable" }` with the job system's backoff, no failure counted; 503 `overloaded` → `Retry` after `Retry-After`; `model-unavailable` → `Retry { code: "ml-model-unavailable", after: 10 min }`.
@@ -416,7 +418,7 @@ Outcomes: worker unreachable or 5xx → `Retry { code: "ml-unavailable" }` with 
 
 ### D11. Face pipeline
 
-- **Detection write.** In D9 step 4, for an asset with `faces_needed`: discard detections overlapping a suppression of the asset (IoU ≥ 0.5) and detections below `min_score` or `min_size_px`; then match new detections against the asset's existing faces (any model) by IoU ≥ 0.5 (Hungarian matching on IoU); matched new faces inherit `person_id`, `assignment` and rejections; an unmatched new face that overlaps an imported region of the asset (IoU ≥ 0.5, `ml_imported_regions`) is assigned `manual` to the household's person with that name, created (with `created`) if none exists; other unmatched new faces are `pending`; old faces are deleted (their persons' `face_count` adjusted). If any face is pending afterwards, enqueue `photos.faces-cluster` (dedup `"cluster"`).
+- **Detection write.** In D9 step 4, for an asset with `faces_needed`: discard detections overlapping a suppression of the asset (IoU ≥ 0.5) and detections below `min_score` or `min_size_px`; then match new detections against the asset's existing faces (any model) by IoU ≥ 0.5 (Hungarian matching on IoU); matched new faces inherit `person_id`, `assignment` and rejections; an unmatched new face that overlaps an imported region of the asset (IoU ≥ 0.5, `ml_imported_regions`) is assigned `manual` to the household's person with that name, created (with `created`) if none exists; other unmatched new faces are `pending`; old faces are deleted. Boxes are parts of the upright picture, so a turned photo moves them: when the revision changed, the old faces and suppressions are compared in all four quarter turns, and the one turn in which most of them match applies to the whole photo (none on a tie). If any face is pending afterwards, enqueue `photos.faces-cluster` (dedup `"cluster"`).
 - **Opt-out race.** Step 4 re-reads `ml_household_state.faces_enabled` with `FOR SHARE` in the write transaction; the reconcile job sets it to `false` when the setting turns off, and `DELETE /faces` refuses while the setting is on, so a batch either commits before the switch or discards its faces.
 - **Model change.** Same carry-over by IoU, which is why persons survive a face model switch. Clustering compares only faces of the same `model_key`; a person may temporarily hold faces of both models, and assignment to such a person uses its faces of the new model only.
 - **Thumbnails.** `GET /faces/{id}/thumbnail` reads the asset preview through `PhotosStore::preview`, crops the box expanded by 30 % to a square, resizes to 160 or 320 px and encodes WebP (quality 80). Nothing is stored; an in-process LRU (64 MiB) keyed by `(household, face, revision, size)` avoids re-decoding during scrolling.
@@ -431,7 +433,7 @@ c.add(AuthzTypeDef::new("person")
     .visibility("view"));                                  // not shareable: no share roles
 ```
 
-Persons are household objects with no tuples. On top of `view`, every read applies the **visible-face rule**: a person is shown only if one of its faces is on an asset the caller may `view` on `photos/asset`. Implementation follows search's two modes: if `list_objects(p, "view", "photos/asset")` yields ≤ 20,000 assets, the visible set is joined in SQL (`asset_id = ANY($visible)`); above that (callers who see nearly everything), each listed person's faces are checked with `PhotosStore::visible_assets` (which applies Photos' own asset rules) in quality order, 32 at a time, up to 256 per person, and a person with no visible face among them is skipped. `person_assets(tx, p, person)` uses the same rule: `not-found` unless `p` has person `view` and the person is visible, else the visible asset IDs, so Photos' `person=` filter needs no access to `ml_faces`. Ordering uses only faces the caller may view, so it is no oracle for faces on hidden assets: in pre-filter mode persons are ordered by the count of their faces whose `asset_id` is in the visible set (computed in the same SQL), descending, then ID; in post-filter mode (more than 20,000 visible assets, where a full visible count is too expensive) they are ordered by name, unnamed last, then ID. `face_count` (all faces) is used only when `list_objects` reports that the caller sees every asset, where both are equal. No count is returned, and the sealed cursor carries the visible ordering key.
+Persons are household objects with no tuples. On top of `view`, every read applies the **visible-face rule**: a person is shown only if one of its faces is on an asset the caller may `view` on `photos/asset`. Implementation follows search's two modes: if `list_objects(p, "view", "photos/asset")` yields ≤ 20,000 assets, the visible set is joined in SQL (`asset_id = ANY($visible)`); above that (callers who see nearly everything), each listed person's faces are checked with `PhotosStore::visible_assets` (which applies Photos' own asset rules) in quality order, 32 at a time, up to 256 per person, and a person with no visible face among them is skipped. `person_assets(tx, p, person)` uses the same rule: `not-found` unless `p` has person `view` and the person is visible, else the visible asset IDs, so Photos' `person=` filter needs no access to `ml_faces`. Ordering uses only faces the caller may view, so it is no oracle for faces on hidden assets: in pre-filter mode persons are ordered by the count of their faces whose `asset_id` is in the visible set (computed in the same SQL), descending, then ID; in post-filter mode (more than 20,000 visible assets, where a full visible count is too expensive) they are ordered by name, unnamed last, then ID. Only when `list_objects` reports that the caller sees every asset are all faces counted, where both are equal. No count is returned, and the sealed cursor carries the visible ordering key.
 
 `ObjectResolver` for `photos/person`: title = name or "Unnamed person", icon `person`, deep link `/photos/person/{id}`, applying the visible-face rule. `ClientSurface` route `/photos/person/{id}` and the people UI are Photos'. Status: there is no intelligence endpoint; the `intelligence` section of Photos' `GET /api/photos/v1/status` (and `photos_status`) is filled by `PhotoIntelligence::status` (D18), with counts only for principals holding household `manage`.
 
@@ -464,21 +466,21 @@ Merge details: the target takes the first named source's name only if it has non
 
 Incremental job `photos.faces-cluster` (queue `ml`, dedup `"cluster"`, one household at a time), per model, deterministic (all orderings by face ID):
 
-1. **Assign.** For each pending face (batches of 500), query its k = 10 nearest assigned faces of the same model (exact or HNSW, D8). Let P be the person with the most neighbours within `assign_distance`. Assign the face to P (`auto`) if P has ≥ 2 such neighbours, or P has fewer than 3 faces in total and the nearest neighbour is P's within `assign_distance`, and P is not in the face's rejections. Hidden persons participate (so their faces do not form new persons).
+1. **Assign.** For each face that is new since the last run (batches of 500), and for older pending faces only against faces assigned since then, so that strangers who stay pending do not cost a pass for each upload, find its k = 10 nearest assigned faces of the same model (D8). Let P be the person with the most neighbours within `assign_distance`. Assign the face to P (`auto`) if P has ≥ 2 such neighbours, or P has fewer than 3 faces in total and the nearest neighbour is P's within `assign_distance`, and P is not in the face's rejections. Hidden persons participate (so their faces do not form new persons).
 2. **Seed.** Among faces still pending with `quality ≥ min_quality`, run DBSCAN with ε = `cluster_distance` and `min_pts = min_faces`, using the same neighbour query restricted to pending faces. Each cluster becomes a new unnamed person (`dev.stube.photos.person.created`); border points of a cluster join it; noise stays pending.
-3. **Counts and covers.** `face_count` is updated in the same transaction; the person's cover is computed at read time (D12).
+3. **Counts and covers.** Both are computed at read time (D12).
 
-Each step commits per batch of 500 faces, so a long run makes progress and can be cancelled. Cost per pending face: one neighbour query (≤ 20 ms with HNSW at 300k faces) plus constant work.
+Each step commits per batch of 500 faces, so a long run makes progress and can be cancelled. Cost: one pass over the household's faces per run or batch of 500 (D8).
 
-Re-cluster run (`photos.faces-recluster`, queue `ml`): sets the run `running`; in batches, sets every `auto` face to `pending` and records its former person in `ml_recluster_memory` (cleared when the run ends); deletes unnamed persons without manual faces (no events yet); runs steps 1 and 2; then for each new person, if more than half of its faces formerly belonged to one dissolved person, the new person takes that person's ID (so links and facets stay valid). Events: `deleted` for dissolved IDs not reused, `created` for genuinely new ones, `updated` for kept ones whose faces changed. Search refresh for all affected assets. The run ends `completed`, or `failed` with an error code after max attempts.
+Re-cluster run (`photos.faces-recluster`, queue `ml`): sets the run `running`; in batches, sets every `auto` face to `pending` and records its former person in `ml_recluster_memory` (cleared when the run ends); dissolves unnamed persons without manual faces (no events yet), but keeps their rows and rejections until the run ends; runs steps 1 and 2; then for each new person, if more than half of its faces formerly belonged to one dissolved person, the new person takes that person's ID (so links and facets stay valid), without the faces that were rejected for that ID. Events: `deleted` for dissolved IDs not reused, `created` for genuinely new ones, `updated` for kept ones whose faces changed. Search refresh for all affected assets. The run ends `completed`, or `failed` with an error code after max attempts.
 
 ### D14. Privacy, opt-in and opt-out, deletion and portability
 
-- **Switching the search off.** `photos.ml-kick` runs every minute in every household, also on a server without a worker, and compares `semantic_search` with `ml_household_state.semantic_on`. Newly off: it sets `semantic_on = false`, which stops reading and makes a running batch drop its results, and enqueues `photos.ml-forget`. That job deletes 200 vectors at a time and submits their search documents without a vector in the same transaction, then the state rows, then the mark. Newly on: it sets `semantic_on = true`, and the first reading starts from the beginning. If somebody switches it on while the deletion runs, the deletion ends first. No vector is left in Photos after 10 minutes for 20,000 photos, a figure task 19.5 measures.
+- **Switching the search off.** `photos.ml-kick` runs every minute in every household, also on a server without a worker, and compares `semantic_search` with `ml_household_state.semantic_on`. Newly off: it sets `semantic_on = false`, which stops reading and makes a running batch drop its results, and enqueues `photos.ml-forget`. That job deletes 200 vectors at a time and submits their search documents without a vector in the same transaction, then the state rows that no face work uses (the others only lose their part of the search), then the mark. Newly on: it sets `semantic_on = true`, and the first reading starts from the beginning. If somebody switches it on while the deletion runs, the deletion ends first. No vector is left in Photos after 10 minutes for 20,000 photos, a figure task 19.5 measures.
 - **Opt-in setting.** Household setting `face_recognition` (boolean, default `false`) in photos' `SettingsSchema` (cross-change needs). Core settings emit no event, so with faces the recurring job `photos.ml-reconcile` (`*/5 * * * *`, per household, queue `default`) compares the setting (read through `PhotosStore::settings`) and the configured models with `ml_household_state` and acts: newly on → set `faces_needed` for all state rows (batches of 5,000) and enqueue processing; newly off → set `faces_enabled = false` and clear `faces_needed`, so no image reaches a face model any more. This bounds both directions to ≤ 10 minutes (5-minute cadence plus processing). Turning off keeps the data; deleting it is the explicit opt-out below. The same job creates missing `ml_asset_state` rows from photos' assets (keyset in `backfill_after`).
 - **Opt-out: `DELETE /api/photos/v1/faces`** (REST only, household `manage`, 409 `faces-enabled` while the setting is on) enqueues `photos.faces-purge` (dedup `"faces-purge"`), which deletes in batches of 1,000 rows per transaction: faces (cascading rejections), persons (with `dev.stube.photos.person.deleted` each and search removal), and queues search refreshes for affected assets. Suppressions are kept: they hold four numbers per face and an asset ID, no biometric data, and they keep a deleted person from returning after a later opt-in.
 - **Per-person delete** deletes faces and the person in one transaction (persons have ≤ a few thousand faces; larger ones are deleted in the request transaction anyway because the statement timeout is raised to 60 s for this route) and writes one suppression per face.
-- **Asset deletion.** Photos calls `asset_deleted(tx, asset)` in the transaction that deletes the asset. The foreign keys of D7 delete the asset's embeddings, state, faces and imported regions with it, and its search document, which holds a copy of the vector, is removed in the same transaction. With faces, `asset_deleted()` also decrements counts, deletes unnamed persons left with no faces (with events) and keeps named ones (a name is user data; an empty named person can be deleted by an admin). Suppressions of the asset are deleted too.
+- **Asset deletion.** Photos calls `asset_deleted(tx, asset)` in the transaction that deletes the asset. The foreign keys of D7 delete the asset's embeddings, state, faces and imported regions with it, and its search document, which holds a copy of the vector, is removed in the same transaction. With faces, `asset_deleted()` also deletes unnamed persons left with no faces (with events) and keeps named ones (a name is user data; an empty named person can be deleted by an admin). Suppressions of the asset are deleted too.
 - **Module purge and household deletion.** All `ml_*` tables are `m_photos` tables; photos' purge (default purge or its `PurgeHook`) deletes them, and household deletion removes them with the rest of `m_photos`. Search removes its own rows on `module.purged`.
 - **Derived data and export.** Embeddings, faces, boxes and suppressions are never returned by an endpoint as vectors and never exported. Person names and the face regions of named persons are user-entered data; Photos' sidecar writer and exporter read them through `named_regions(tx, asset)` and write them as MWG Regions (`mwg-rs:Regions`, type `Face`, `mwg-rs:Name`) so they survive leaving Stube in a format digiKam, Lightroom and others read. The opposite direction: named regions Photos parses from XMP during extraction arrive through `imported_regions(tx, asset, regions)`, which replaces the asset's rows in `ml_imported_regions`; they are matched to detected faces in D11 and deleted by `DELETE /faces`. No embedding, model or vector file lands on disk outside the database and the worker's model directory.
 - **Worker.** Stateless: holds images only for one batch, writes nothing, logs no content (ml-worker spec). Models never leave the model directory.
@@ -512,7 +514,7 @@ Reference hardware: 4-core x86-64 low-power CPU (Intel N100 class, AVX2), 16 GB 
 | new photo searchable after preview exists, idle queue | ≤ 2 min |
 | text query embedding (worker, warm) | p95 ≤ 100 ms |
 | hybrid photo search, household with 200k photos (shared with search-and-activity) | p95 ≤ 400 ms |
-| incremental clustering, 300k faces in household | ≤ 20 ms per pending face |
+| incremental clustering, 300k faces in household | ≤ 10 s per run of up to 500 new faces |
 | re-cluster, 300k faces | ≤ 2 h |
 | person list page (50) at 200k photos | p95 ≤ 150 ms (pre-filter mode) |
 | worker resident memory, default profile, all loaded | ≤ 1.5 GiB |
@@ -576,7 +578,6 @@ This change amends search-and-activity's query path in `stube-search` (reconcili
 | `ml_timeout` | `60s` | per worker call (1 s to 10 min) |
 | `clip_model` | `clip-xlmr-b32` | `clip-xlmr-b32` or `none` until group 11; then any catalog id of task `image-text` |
 | `face_model` | `faces-yunet-sface` | catalog id of task `face`, or `none` (then the household setting has no effect) |
-| `face_exact_scan_max` | 50000 | ≥ 0 |
 | `min_faces` | 3 | 2 to 20 |
 
 ### Problem types
@@ -623,7 +624,7 @@ From **core-foundation**: the reservation of module id `ml-worker` (and so the n
 - [Preprocessing or tokeniser drift from the reference implementation silently degrades search] → golden vectors in CI (D17).
 - [Self-hosted model artefacts on GitHub releases could disappear or be replaced] → immutable release assets, SHA-256 pinned in the binary, offline seeding supported; upstream sources and export script published for reproduction.
 - [A NAS with 4 GB RAM cannot hold Postgres, Stube and the worker] → `clip_model`/`face_model = "none"` and a worker that is simply not installed; the default profile is limited to 1.5 GB; distribution's app question defaults to "off" below 8 GB RAM.
-- [Shared HNSW across households with post-filtering may lose recall for tiny households] → exact scan up to 50k vectors per household (search and faces), iterative scans above.
+- [Shared HNSW across households with post-filtering may lose recall for tiny households] → exact scan up to 50k vectors per household, iterative scans above; faces have no index and are compared exactly.
 - [Visible-face rule costs a `list_objects` or `visible_assets` call per person listing] → same pre-filter/post-filter bounds as search; the list is cached per request only.
 - [Face data of people who never consented (guests in photos)] → opt-in per household, per-person delete with suppression, complete opt-out purge; documented in the admin help text.
 - [A malicious or buggy household member could rename persons offensively] → names are `edit` for members by design (family use); activity is not recorded for renames in the MVP (Open Questions).
@@ -632,7 +633,7 @@ From **core-foundation**: the reservation of module id `ml-worker` (and so the n
 ## Migration Plan
 
 1. Land the worker (groups 1 to 7) at any time; it is unused until photos is configured with `ml_url`.
-2. One migration of `m_photos` creates the three tables of the first release; the tables for faces come later (forward-only, schema-only).
+2. One migration of `m_photos` (0021) creates the three tables of the first release, and another (0022) the tables and columns for faces (forward-only, schema-only).
 3. On first start with a worker, `photos.ml-kick` adds the library's photos and they are read within the limits of D0; no manual step. Face recognition stays off until a household opts in.
 4. Model switch: change `clip_model`/`face_model`, run `stube-ml fetch-models` for the new profile, restart both; re-processing runs in the background.
 5. Rollback: restore the pre-upgrade backup and start the previous binaries (core-foundation D6). The previous binary refuses a database whose `m_photos` migrations it does not know, so a rollback always goes through the backup, as for every change. Stopping the worker or setting both models to `none` disables the feature without a rollback.
