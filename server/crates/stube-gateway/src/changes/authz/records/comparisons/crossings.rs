@@ -160,3 +160,67 @@ async fn disabled_binding_rejects_delayed_registration() {
     let expected = fixture.expected_binding(&other, 3);
     assert_eq!(fixture.bound().await, expected);
 }
+
+#[tokio::test]
+async fn active_source_deletion_retains_binding_generation() {
+    let fixture = Fixture::new().await.with_comparisons();
+    let source = fixture.source.clone();
+    fixture.bind(&source, 1).await;
+    let admin = &fixture.house.admin;
+    let store = &fixture.store;
+    let other = store.create(admin, None, "Other").await.unwrap();
+    let (second, _) = seed(store, admin, other.id).await;
+    fixture.bind(&second, 2).await;
+    store
+        .delete(admin, None, other.id, second.row.uuid(), 1)
+        .await
+        .unwrap();
+    let mut tx = fixture.house.tx().await;
+    for sql in [
+        "DELETE FROM core.record_fields WHERE module = 'tables' AND collection_id = $1",
+        "DELETE FROM core.record_collections WHERE module = 'tables' AND id = $1",
+    ] {
+        sqlx::query(sql)
+            .bind(other.id)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    assert_invalid(fixture.try_bind(&source, 1).await);
+    fixture.bind(&source, 3).await;
+    let expected = fixture.expected_binding(&source, 3);
+    assert_eq!(fixture.bound().await, expected);
+}
+
+#[tokio::test]
+async fn full_row_rejects_foreign_and_unknown_bindings_but_allows_exact_retry() {
+    let fixture = Fixture::new().await.with_comparisons();
+    let source = fixture.source.clone();
+    fixture.bind(&source, 1).await;
+    let admin = &fixture.house.admin;
+    let store = &fixture.store;
+    for _ in 1..16 {
+        let binding = Uuid::now_v7();
+        store
+            .bind_comparison(admin, &source, binding, 1)
+            .await
+            .unwrap();
+    }
+    let bob = fixture.house.bob.account_id().unwrap();
+    let granted = store.grant(admin, None, fixture.table, 4, bob, Some(Role::Reader));
+    assert_eq!(granted.await.unwrap().revision, 5);
+    let before = fixture.bound().await;
+    assert_eq!(before, fixture.expected_binding(&source, 1));
+    let actor = &fixture.house.bob;
+    let binding = fixture.binding;
+    let takeover = store.bind_comparison(actor, &source, binding, 2).await;
+    let unknown = store
+        .bind_comparison(actor, &source, Uuid::now_v7(), 2)
+        .await;
+    assert_invalid(takeover);
+    assert_invalid(unknown);
+    assert_eq!(fixture.bound().await, before);
+    fixture.bind(&source, 1).await;
+    assert_eq!(fixture.bound().await, before);
+}
