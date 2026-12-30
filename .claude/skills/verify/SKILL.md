@@ -178,6 +178,11 @@ assert doc["paths"]["/api/tables/v1/tables/{id}/members/{account}"]["put"]["oper
 assert doc["paths"]["/api/tables/v1/tables/{id}/members/{account}"]["delete"]["operationId"] == "revokeTable"
 account_param = next(p for p in doc["paths"]["/api/tables/v1/tables/{id}/members/{account}"]["put"]["parameters"] if p["name"] == "account")
 assert "UUID" in account_param["description"] and "stube:core:account:" in account_param["description"], account_param
+export = doc["paths"]["/api/tables/v1/tables/{id}/export"]["get"]
+assert export["operationId"] == "readTable", export
+id_param = next(p for p in export["parameters"] if p["name"] == "id")
+assert "UUID" in id_param["description"], id_param
+assert export["responses"]["200"]["content"]["application/zip"]["schema"]["format"] == "binary", export
 assert doc["paths"]["/api/tasks/v1/lists"]["get"]["operationId"] == "listTaskLists"
 assert doc["paths"]["/api/tasks/v1/lists"]["post"]["operationId"] == "createTaskList"
 assert doc["paths"]["/api/tasks/v1/lists/{id}"]["put"]["operationId"] == "renameTaskList"
@@ -554,6 +559,9 @@ for call in 'GET notebooks' 'POST notebooks' "DELETE notebooks/$note" "GET noteb
 done
 # So does saving an address book as a file.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/contacts/v1/books/0190aa00-0000-7000-8000-000000000001/export" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
+# Exporting a table needs a signed-in reader before any ZIP bytes are streamed.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/tables/v1/tables/0190aa00-0000-7000-8000-000000000001/export" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
 # Importing a contacts file needs one too.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'content-type: text/vcard' -d 'BEGIN:VCARD' "http://127.0.0.1:$port/api/contacts/v1/books/0190aa00-0000-7000-8000-000000000001/import" | grep -q '^401$'

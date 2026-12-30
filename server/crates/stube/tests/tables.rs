@@ -695,3 +695,354 @@ async fn revocation_blocks_replay() {
     assert_eq!(listed["items"], json!([]));
     f.stop().await;
 }
+
+fn response_body(mut bytes: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    loop {
+        let end = bytes.windows(2).position(|pair| pair == b"\r\n").unwrap();
+        let line = std::str::from_utf8(&bytes[..end]).unwrap();
+        let size = usize::from_str_radix(line.split(';').next().unwrap(), 16).unwrap();
+        bytes = &bytes[end + 2..];
+        if size == 0 {
+            return body;
+        }
+        body.extend_from_slice(&bytes[..size]);
+        bytes = &bytes[size + 2..];
+    }
+}
+
+fn rest_archive(reply: &Reply) -> Vec<u8> {
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    assert_eq!(
+        reply.headers.get("content-type").map(String::as_str),
+        Some("application/zip"),
+        "{}",
+        reply.text
+    );
+    if reply.headers.contains_key("transfer-encoding") {
+        response_body(&reply.bytes)
+    } else {
+        reply.bytes.clone()
+    }
+}
+
+fn read_archive(bytes: &[u8]) -> (Value, Vec<Value>) {
+    use std::io::Read as _;
+
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut names: Vec<String> = (0..zip.len())
+        .map(|index| zip.by_index(index).unwrap().name().unwrap().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["rows.jsonl", "schema.json"]);
+    let mut schema_bytes = Vec::new();
+    zip.by_name("schema.json")
+        .unwrap()
+        .read_to_end(&mut schema_bytes)
+        .unwrap();
+    let schema = serde_json::from_slice(&schema_bytes).unwrap();
+    let mut rows_text = String::new();
+    zip.by_name("rows.jsonl")
+        .unwrap()
+        .read_to_string(&mut rows_text)
+        .unwrap();
+    let rows = rows_text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    (schema, rows)
+}
+
+fn resource(f: &Fixture, token: &str, uri: &str) -> Reply {
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "resources/read",
+        "params": {
+            "uri": uri,
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+            },
+        },
+    })
+    .to_string();
+    parity::request(
+        &f.addr,
+        "POST",
+        "/mcp",
+        &[
+            ("Authorization".to_owned(), format!("Bearer {token}")),
+            ("Content-Type".to_owned(), "application/json".to_owned()),
+            (
+                "Accept".to_owned(),
+                "application/json, text/event-stream".to_owned(),
+            ),
+            ("MCP-Protocol-Version".to_owned(), "2026-07-28".to_owned()),
+            ("Mcp-Method".to_owned(), "resources/read".to_owned()),
+            ("Mcp-Name".to_owned(), uri.to_owned()),
+            ("Content-Length".to_owned(), body.len().to_string()),
+        ],
+        Some(&body),
+    )
+}
+
+fn resource_archive(f: &Fixture, token: &str, uri: &str) -> Vec<u8> {
+    use base64::Engine as _;
+
+    let reply = resource(f, token, uri);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    let content = &reply.body["result"]["contents"][0];
+    assert_eq!(content["uri"].as_str(), Some(uri), "{}", reply.text);
+    assert_eq!(
+        content["mimeType"].as_str(),
+        Some("application/zip"),
+        "{}",
+        reply.text
+    );
+    let blob = content["blob"]
+        .as_str()
+        .unwrap_or_else(|| panic!("resource is not a blob: {}", reply.text));
+    base64::engine::general_purpose::STANDARD
+        .decode(blob)
+        .unwrap()
+}
+
+fn resource_not_found(reply: &Reply, rest: &Value) -> Value {
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    assert_eq!(reply.body["error"]["code"], -32602, "{}", reply.text);
+    assert_eq!(reply.body["error"]["data"], *rest, "{}", reply.text);
+    assert_eq!(reply.body["error"]["data"]["status"], 404, "{}", reply.text);
+    assert_eq!(
+        reply.body["error"]["data"]["type"], NOT_FOUND,
+        "{}",
+        reply.text
+    );
+    reply.body["error"].clone()
+}
+
+fn collection_uri(id: &str) -> String {
+    format!("stube:tables:collection:{id}")
+}
+
+fn export_link(member: &Member<'_>, id: &str) -> String {
+    let reply = member
+        .f
+        .mcp_call(&member.agent, "tables_read", &json!({"id": id}));
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    assert!(reply.body["result"]["isError"] != true, "{}", reply.text);
+    let uri = reply.structured()["uri"]
+        .as_str()
+        .unwrap_or_else(|| panic!("tables_read has no resource link: {}", reply.text));
+    assert_eq!(uri, collection_uri(id), "{}", reply.text);
+    uri.to_owned()
+}
+
+fn export_errors(member: &Member<'_>, id: &str) -> Value {
+    let rest = member
+        .f
+        .rest(&member.user, "GET", &format!("{ROOT}/{id}/export"), None);
+    let tool = member
+        .f
+        .mcp_call(&member.agent, "tables_read", &json!({"id": id}));
+    hidden_problem(&(rest, tool))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn export_archive_parity() {
+    let f = setup().await;
+    enable(&f).await;
+    let owner = Member::new(&f, f.account);
+    let (id, location, price) = inventory(&owner);
+    let table = owner.get(&id);
+    let added = owner.write(
+        "tables_add_field",
+        json!({"id":id,"revision":table["revision"],"name":"Purchased","kind":"date"}),
+        false,
+    );
+    let with_boolean = owner.write(
+        "tables_add_field",
+        json!({"id":id,"revision":added["revision"],"name":"Insured","kind":"boolean"}),
+        false,
+    );
+    let purchased = with_boolean["fields"][2]["id"].as_str().unwrap().to_owned();
+    let insured = with_boolean["fields"][3]["id"].as_str().unwrap().to_owned();
+    let cells = json!({
+        (location.as_str()): {"kind":"text","value":"Garage"},
+        (price.as_str()): {"kind":"decimal","value":"12.30"},
+        (purchased.as_str()): {"kind":"date","value":"2024-02-29"},
+        (insured.as_str()): {"kind":"boolean","value":false},
+    });
+    let row = owner.write("tables_add_row", json!({"id":id,"cells":cells}), false);
+    let renamed = owner.write(
+        "tables_rename_field",
+        json!({"id":id,"revision":with_boolean["revision"],"field":price,"name":"Cost"}),
+        false,
+    );
+    let account = f.new_member().await;
+    f.approve_account(account).await;
+    let reader = Member::new(&f, account);
+    let revision = renamed["revision"].as_i64().unwrap();
+    let shared = owner.change(true, false, (&id, account, revision), Some("reader"));
+    assert_eq!(shared["revision"].as_i64().unwrap(), revision + 1);
+
+    let rest = f.rest(&reader.user, "GET", &format!("{ROOT}/{id}/export"), None);
+    let (schema, rows) = read_archive(&rest_archive(&rest));
+    assert_eq!(schema["version"], 1);
+    assert_eq!(schema["id"].as_str(), Some(id.as_str()));
+    assert_eq!(schema["title"], "Inventory");
+    assert_eq!(schema["revision"].as_i64(), Some(revision + 1));
+    assert_eq!(schema["fields"], renamed["fields"]);
+    let expected = json!({
+        (location.as_str()): "Garage",
+        (price.as_str()): "12.30",
+        (purchased.as_str()): "2024-02-29",
+        (insured.as_str()): false,
+    });
+    assert_eq!(
+        rows,
+        vec![json!({
+            "id": row["id"],
+            "revision": row["revision"],
+            "cells": expected,
+        })]
+    );
+
+    let link = export_link(&reader, &id);
+    let (mirror_schema, mirror_rows) = read_archive(&resource_archive(&f, &reader.agent, &link));
+    assert_eq!(mirror_schema, schema);
+    assert_eq!(mirror_rows, rows);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn revoked_resource_link_is_denied() {
+    let f = setup().await;
+    enable(&f).await;
+    let owner = Member::new(&f, f.account);
+    let (id, location, _) = inventory(&owner);
+    let cells = json!({(location.as_str()):{"kind":"text","value":"Garage"}});
+    owner.write("tables_add_row", json!({"id":id,"cells":cells}), false);
+    let account = f.new_member().await;
+    f.approve_account(account).await;
+    let member = Member::new(&f, account);
+    let missing_id = Uuid::now_v7().to_string();
+    let initial = owner.get(&id)["revision"].as_i64().unwrap();
+
+    let missing_export = export_errors(&member, &missing_id);
+    assert_eq!(export_errors(&member, &id), missing_export);
+
+    let link = export_link(&owner, &id);
+    let (owner_schema, _) = read_archive(&resource_archive(&f, &owner.agent, &link));
+    assert_eq!(owner_schema["id"].as_str(), Some(id.as_str()));
+    let missing_rest = missing_export["rest"].clone();
+    let missing_link = collection_uri(&missing_id);
+    let missing_resource =
+        resource_not_found(&resource(&f, &member.agent, &missing_link), &missing_rest);
+    assert_eq!(
+        resource_not_found(&resource(&f, &member.agent, &link), &missing_rest),
+        missing_resource
+    );
+
+    let shared = owner.change(true, false, (&id, account, initial), Some("reader"));
+    assert_eq!(shared["revision"].as_i64().unwrap(), initial + 1);
+    let link = export_link(&member, &id);
+    let (member_schema, _) = read_archive(&resource_archive(&f, &member.agent, &link));
+    assert_eq!(member_schema["id"].as_str(), Some(id.as_str()));
+    let rest = f.rest(&member.user, "GET", &format!("{ROOT}/{id}/export"), None);
+    let (rest_schema, _) = read_archive(&rest_archive(&rest));
+    assert_eq!(rest_schema["id"].as_str(), Some(id.as_str()));
+
+    let revoked = owner.change(false, false, (&id, account, initial + 1), None);
+    assert_eq!(revoked["revision"].as_i64().unwrap(), initial + 2);
+    assert_eq!(export_errors(&member, &id), missing_export);
+    assert_eq!(
+        resource_not_found(&resource(&f, &member.agent, &link), &missing_rest),
+        missing_resource
+    );
+    let listed = member.read(ROOT, "tables_list", &json!({}));
+    assert_eq!(listed["items"], json!([]));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn oversized_mcp_resource_directs_to_rest_export() {
+    const ROWS: usize = 17;
+    const TEXT: usize = 63 * 1024;
+    let f = setup().await;
+    enable(&f).await;
+    let owner = Member::new(&f, f.account);
+    let table = owner.write("tables_create", json!({"title":"Large"}), false);
+    let id = table["id"].as_str().unwrap();
+    let mut fields = Vec::new();
+    let mut revision = table["revision"].clone();
+    for index in 0..4 {
+        let added = owner.write(
+            "tables_add_field",
+            json!({
+                "id": id,
+                "revision": &revision,
+                "name": format!("Text {index}"),
+                "kind": "text",
+            }),
+            false,
+        );
+        fields.push(added["fields"][index]["id"].as_str().unwrap().to_owned());
+        revision = added["revision"].clone();
+    }
+    let text = "x".repeat(TEXT);
+    let cells: serde_json::Map<String, Value> = fields
+        .iter()
+        .map(|field| (field.clone(), json!({"kind":"text","value":text.as_str()})))
+        .collect();
+    let flat: serde_json::Map<String, Value> = fields
+        .iter()
+        .map(|field| (field.clone(), json!(text.as_str())))
+        .collect();
+    let flat = Value::Object(flat);
+    let cells = Value::Object(cells);
+    let mut created = Vec::new();
+    for _ in 0..ROWS {
+        let row = owner.f.rest_with_idempotency(
+            &owner.user,
+            "POST",
+            &format!("{ROOT}/{id}/rows"),
+            Some(json!({"cells": &cells})),
+            &Uuid::now_v7().to_string(),
+        );
+        assert_eq!(row.status, 200, "{}", row.text);
+        created.push(row.body["id"].clone());
+    }
+    let mut expected: Vec<Value> = created
+        .into_iter()
+        .map(|row| json!({"id":row,"revision":1,"cells":flat.clone()}))
+        .collect();
+    expected.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+
+    let link = export_link(&owner, id);
+    let reply = resource(&f, &owner.agent, &link);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    assert_eq!(reply.body["error"]["code"], -32602, "{}", reply.text);
+    let data = &reply.body["error"]["data"];
+    assert_eq!(
+        data["type"], "urn:stube:problem:payload-too-large",
+        "{}",
+        reply.text
+    );
+    assert_eq!(data["status"], 413, "{}", reply.text);
+    assert_eq!(data["title"], "Payload too large", "{}", reply.text);
+    assert_eq!(
+        data["detail"],
+        json!(format!("Download via /api/tables/v1/tables/{id}/export")),
+        "{}",
+        reply.text
+    );
+
+    let rest = owner
+        .f
+        .rest(&owner.user, "GET", &format!("{ROOT}/{id}/export"), None);
+    let (schema, rows) = read_archive(&rest_archive(&rest));
+    assert_eq!(schema["id"].as_str(), Some(id));
+    assert_eq!(rows, expected);
+    f.stop().await;
+}
