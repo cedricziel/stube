@@ -646,8 +646,14 @@ async fn a_bill_with_the_longest_text_is_still_found() {
     f.stop().await;
 }
 
-/// The values of the test below, as they could be written somewhere.
-const SECRETS: [&str; 4] = ["Xylophonbau", "1987-05-19", "7712345", "77123.45"];
+/// The values of the test below, as they could be written somewhere. They are long enough that no
+/// random ID or folder name holds one by chance.
+const SECRETS: [&str; 4] = [
+    "Xylophonbau",
+    "1987-05-19",
+    "7712345678901",
+    "77123456789.01",
+];
 
 /// The tables of the core and of Files with a row that holds one of `values`, as text or bytes.
 async fn tables_holding(pool: &sqlx::PgPool, values: &[&str]) -> Vec<String> {
@@ -701,11 +707,11 @@ async fn the_log_and_events_hold_no_value() {
     let f = fixture().await;
     let (owner, _, id) = bill_in_a_folder(&f);
     let secret = json!({"supplier": "Xylophonbau", "document_date": "1987-05-19",
-                        "amount_minor": 7_712_345, "currency": "EUR"});
+                        "amount_minor": 7_712_345_678_901_i64, "currency": "EUR"});
     let saved = save(&f, &owner, id, &secret);
     wait_for_hit(&f, &owner, "Xylophonbau", id).await;
     let mut wrong = secret.clone();
-    wrong["currency"] = json!("QQZ");
+    wrong["currency"] = json!("QQZ-no-money");
     let etag = saved["etag"].as_str().unwrap();
     assert_eq!(put(&f, &owner, id, etag, &wrong).status, 400);
     assert_eq!(put(&f, &owner, id, "\"1\"", &secret).status, 412);
@@ -748,5 +754,11 @@ async fn the_log_and_events_hold_no_value() {
     assert!(changed.contains("paperwork"), "{changed}");
     f.stop().await;
 
-    log.holds_none_of(&["xylophonbau", "1987-05-19", "7712345", "77123.45", "qqz"]);
+    log.holds_none_of(&[
+        "xylophonbau",
+        "1987-05-19",
+        "7712345678901",
+        "77123456789.01",
+        "qqz-no-money",
+    ]);
 }
