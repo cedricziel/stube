@@ -44,6 +44,13 @@ Shopping SHALL offer household lists by stable ID, show the selected list's curr
 - **WHEN** a weekly page returns HTTP 403 `urn:stube:problem:forbidden` or HTTP 404 `urn:stube:problem:not-found`
 - **THEN** discard partial results and show the list as unavailable. Never display weekly rows offline.
 
+#### Scenario: Check and undo from a shared list
+
+- **WHEN** a member taps a one-time item in To do or Done
+- **THEN** Hub verifies shared list membership and the displayed item revision, then submits the requested checked state with an idempotency key.
+- **AND** the Watch moves the row only after confirmation, disables offline changes and offers a same-key retry for an unchanged item after an uncertain result.
+- **AND** a conflict refreshes the list without replaying the change. Weekly tasks remain separate from this action.
+
 #### Scenario: Shop together
 
 - **WHEN** a member adds milk and another adds bread on the web to the same renamed list
@@ -128,10 +135,3 @@ The Watch SHALL display its own marketing version and build number at the bottom
 - **WHEN** a shared list includes open items, weekly tasks and checked items
 - **THEN** open items appear first, followed by weekly tasks in due-date order and checked items last. Each weekly row shows its due date.
 - **AND** switching lists never shows another list's rows while waiting. Offline access is limited to the already open list.
-
-#### Scenario: Check and undo from a shared list
-
-- **WHEN** a member taps a one-time item in To do or Done
-- **THEN** Hub verifies shared list membership and the displayed item revision, then submits the requested checked state with an idempotency key.
-- **AND** the Watch moves the row only after confirmation, disables offline changes and offers a same-key retry for an unchanged item after an uncertain result.
-- **AND** a conflict refreshes the list without replaying the change. Weekly tasks remain separate from this action.
