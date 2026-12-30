@@ -131,7 +131,7 @@ fn changes(f: &Fixture, who: &Person, book: &str, card: &(String, String)) -> Ve
         ),
         (
             "import_cards",
-            json!({"book": book, "vcard": PHONE_A, "dry_run": true}),
+            json!({"book": book, "file": PHONE_A, "dry_run": true}),
         ),
     ] {
         answers.push(who.tool(f, tool, &args));
