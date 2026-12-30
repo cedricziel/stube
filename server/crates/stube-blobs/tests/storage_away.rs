@@ -201,6 +201,21 @@ async fn a_new_server_marks_its_storage() {
     assert!(server.marker().is_file());
 }
 
+/// A household that has stored nothing yet must be able to start, whatever happened to its
+/// storage: there is nothing to compare it with, and nothing to lose.
+#[tokio::test]
+async fn a_server_without_files_starts_on_an_empty_storage() {
+    let mut server = Server::new().await;
+    server.store.check_storage().await.unwrap();
+    let id = std::fs::read(server.marker()).unwrap();
+    std::fs::remove_file(server.marker()).unwrap();
+
+    server.restart().await;
+    server.put("first").await.unwrap();
+
+    assert_eq!(std::fs::read(server.marker()).unwrap(), id);
+}
+
 #[tokio::test]
 async fn a_server_from_before_the_marker_goes_on_after_the_update() {
     let mut server = Server::new().await;
