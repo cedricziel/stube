@@ -11,10 +11,12 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use async_zip::base::read::seek::ZipFileReader;
 use common::{
     FakeBlobs, RecordedJobs, app_with_tokens, context_with_recorders, home, household, link_to,
     member, migrated, send,
 };
+use futures_lite::io::{AsyncReadExt as _, Cursor};
 use http::{HeaderMap, Method, StatusCode, header};
 use stube_db::testing::TestDb;
 use stube_files::external;
@@ -226,12 +228,7 @@ impl World {
     async fn link(&self, node: Uuid) -> Principal {
         let id = Uuid::now_v7();
         link_to(self.db.db(), &self.owner, id, node).await;
-        Principal::mint_link(
-            GlobalId::from_parts("core", "link", id).unwrap(),
-            self.household,
-            Jti::new("link"),
-            ["files:read"].into_iter().collect(),
-        )
+        share_link(self, id)
     }
 
     /// The scans of one folder asked for since `before`.
@@ -260,6 +257,15 @@ impl stube_sdk::mcp::ToolCallCtx for ToolCaller<'_> {
 
 fn file_id(node: Uuid) -> GlobalId {
     GlobalId::from_parts("files", "file", node).unwrap()
+}
+
+fn share_link(world: &World, id: Uuid) -> Principal {
+    Principal::mint_link(
+        GlobalId::from_parts("core", "link", id).unwrap(),
+        world.household,
+        Jti::new("link"),
+        ["files:read"].into_iter().collect(),
+    )
 }
 
 fn item(node: Uuid) -> String {
@@ -727,4 +733,95 @@ async fn attaching_opening_and_detaching_change_nothing_on_the_disk() {
     world.detach().await;
     world.detached().await;
     assert_eq!(state_of(&world.path), world.untouched, "after detaching");
+}
+
+/// The folder the mount appears as.
+async fn mounted_as(world: &World) -> Uuid {
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    let folder = sqlx::query_scalar("SELECT folder_id FROM m_files.mounts WHERE id = $1")
+        .bind(world.mount)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    folder
+}
+
+/// The entries of the ZIP of the folder the mount is in, as `person` gets it.
+async fn archive(world: &World, person: &Principal) -> Vec<(String, Vec<u8>)> {
+    let folder = mounted_as(world).await;
+    let path = format!("/api/files/v1/folders/{folder}/archive");
+    let (status, _, body) = world.send_as(person, Method::GET, &path, &[]).await;
+    if status != StatusCode::OK {
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        return Vec::new();
+    }
+    let mut zip = ZipFileReader::new(Cursor::new(body)).await.unwrap();
+    let count = zip.file().entries().len();
+    let mut entries = Vec::new();
+    for index in 0..count {
+        let mut reader = zip.reader_with_entry(index).await.unwrap();
+        let name = reader.entry().filename().as_str().unwrap().to_owned();
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await.unwrap();
+        entries.push((name, bytes));
+    }
+    entries
+}
+
+fn entry<'a>(entries: &'a [(String, Vec<u8>)], name: &str) -> Option<&'a [u8]> {
+    entries
+        .iter()
+        .find(|(found, _)| found == name)
+        .map(|(_, bytes)| bytes.as_slice())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_reads_external_file_via_opener() {
+    let world = World::new().await;
+    // The archive holds what is on the disk now.
+    std::fs::write(world.path.join("album/song.txt"), b"longer song").unwrap();
+
+    let entries = archive(&world, &world.owner).await;
+
+    assert_eq!(entry(&entries, "album/song.txt"), Some(&b"longer song"[..]));
+    assert_eq!(entry(&entries, "_stube-skipped.txt"), None);
+    for stranger in world.strangers().await {
+        assert_eq!(archive(&world, &stranger).await, Vec::new());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_lists_external_open_failures() {
+    let world = World::new().await;
+    let song = world.path.join("album/song.txt");
+    let outside = world.path.with_file_name("outside.txt");
+    std::fs::rename(&song, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &song).unwrap();
+    let left_out = Some(&b"album/song.txt\n"[..]);
+
+    let entries = archive(&world, &world.owner).await;
+    assert_eq!(entry(&entries, "album/song.txt"), None);
+    assert_eq!(entry(&entries, "_stube-skipped.txt"), left_out);
+
+    std::fs::rename(&world.path, world.path.with_file_name("gone")).unwrap();
+    let entries = archive(&world, &world.owner).await;
+    assert_eq!(entry(&entries, "_stube-skipped.txt"), left_out);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_links_archive_leaves_mounted_files_out() {
+    let world = World::new().await;
+    let folder = mounted_as(&world).await;
+    let id = Uuid::now_v7();
+    common::link_to_folder(world.db.db(), &world.owner, id, folder).await;
+    let link = share_link(&world, id);
+
+    let entries = archive(&world, &link).await;
+
+    assert_eq!(entry(&entries, "album/song.txt"), None);
+    assert_eq!(
+        entry(&entries, "_stube-skipped.txt"),
+        Some(&b"album/song.txt\n"[..])
+    );
 }
