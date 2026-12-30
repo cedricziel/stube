@@ -207,3 +207,9 @@ Requires: client-architecture group 24 ("Drag and drop and Send to"); client-arc
 ## 30. Restored tracks in search
 
 - [x] 30.1 Publish `track.trashed` instead of `track.deleted` when a file goes to the trash, and `track.deleted` when it is deleted for good, trashed or not (D5); prove with `ingest::tests::trash_hides_track_keeps_annotations_and_entries`, `ingest::tests::restore_brings_back_same_id_and_stars`, `ingest::tests::delete_at_the_known_version_removes_the_track`, and with the step `a_restored_song_is_found_again` of `music_link_uploads::files_from_an_upload_link_change_only_the_albums_they_came_with`.
+
+## 31. Files that changed while Music was off
+
+Requires: files group 45 ("Whether an object still exists").
+
+- [x] 31.1 Ask Files about the file of every track and folder image after Music was off (D5, migration 0006); prove with `catch_up::tests::only_a_file_that_is_gone_deletes_its_track`, `a_track_files_cannot_answer_for_is_kept`, `a_track_that_fails_does_not_hold_up_the_others`, `a_trashed_file_hides_its_track_and_deletes_nothing`, `a_picture_that_is_no_cover_stays_hidden_while_its_file_exists` and `what_a_run_hid_shows_again_when_its_file_was_restored_meanwhile`, and with the owner and another member in the step `music_catches_up_with_files_changed_while_it_was_off` of `music_link_uploads::files_from_an_upload_link_change_only_the_albums_they_came_with`.
