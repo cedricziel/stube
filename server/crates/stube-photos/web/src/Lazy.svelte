@@ -1,6 +1,7 @@
 <script lang="ts" generics="Part extends object | string">
   import { untrack, type Snippet } from "svelte";
   import { Button, Spinner } from "@stube/ui";
+  import { photosTexts } from "./texts/index.ts";
 
   /**
    * A part fetched when it is first wanted. The fetch fails after a server update or without a
@@ -30,6 +31,7 @@
     children: Snippet<[Part]>;
   } = $props();
 
+  const texts = photosTexts();
   let come: { part: Part } | undefined = $state.raw(
     untrack(() => (loaded ? { part: loaded } : undefined)),
   );
@@ -57,20 +59,17 @@
 {#if come}
   {@render children(come.part)}
 {:else if status === "loading"}
-  <div class="state"><Spinner label="Loading" /></div>
+  <div class="state"><Spinner label={texts.lazy.loading} /></div>
 {:else if status === "failed"}
   <div class="state" role="alert">
     {#if reload}
-      <p>This part could not be loaded. Reload the page and try again.</p>
-      <Button onclick={onreload}>Reload</Button>
+      <p>{texts.lazy.failed}</p>
+      <Button onclick={onreload}>{texts.lazy.reload}</Button>
     {:else}
-      <p>
-        This part could not be loaded, and your files are not uploaded yet.
-        Reload the page, then add them again.
-      </p>
+      <p>{texts.lazy.uploadsFailed}</p>
     {/if}
     {#if onback}<Button variant="quiet" onclick={onback}>
-        Back to Albums
+        {texts.lazy.backToAlbums}
       </Button>{/if}
   </div>
 {/if}

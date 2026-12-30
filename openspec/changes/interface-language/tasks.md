@@ -93,7 +93,16 @@ screen in German.
 
 ## 7. Photos and Music on the web in German
 
-- [ ] 7.1 Start with "opens the timeline in German" and "plays an album in German". Translate both modules.
+Photos comes in parts, and no window shows German until 7.1g, so that none mixes two languages.
+
+- [x] 7.1a Start with `names_the_places_in_the_sidebar_as_the_phone_does`. The catalogue of Photos, its sidebar, tabs and empty views.
+- [ ] 7.1b The timeline, selection and downloads.
+- [ ] 7.1c The viewer and the details of a photo.
+- [ ] 7.1d The list of albums and one album.
+- [ ] 7.1e The link window and Shared links.
+- [ ] 7.1f Adding photos, import and export, phone backups and mounted folders.
+- [ ] 7.1g Start with "opens the timeline in German". Switch German on in Photos.
+- [ ] 7.2 Start with "plays an album in German". Translate Music.
 
 ## 8. Calendar, Contacts and Tasks in German
 
