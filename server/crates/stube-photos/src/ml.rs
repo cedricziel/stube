@@ -105,18 +105,22 @@ impl Worker {
         }
     }
 
-    /// Whether the worker has exactly the files the vectors of this model are made with.
+    /// Whether the worker has exactly the files the vectors of this model are made with, in any
+    /// order. Its settings can name the model twice; then this holds for each mention.
     fn is_served(&self, info: &Info) -> bool {
-        info.api_version == API_VERSION
-            && info.models.iter().any(|served| {
-                served.key == self.model.key
-                    && self.model.files.iter().all(|file| {
-                        let same = |known: &stube_ml_proto::wire::FileDigest| {
-                            known.name == file.name && known.sha256 == file.sha256
-                        };
-                        served.files.iter().any(same)
-                    })
+        let mut known: Vec<_> = (self.model.files.iter())
+            .map(|f| (&f.name, &f.sha256))
+            .collect();
+        known.sort_unstable();
+        let mut named = (info.models.iter())
+            .filter(|served| served.key == self.model.key)
+            .map(|served| {
+                let mut files: Vec<_> = served.files.iter().map(|f| (&f.name, &f.sha256)).collect();
+                files.sort_unstable();
+                files == known
             })
+            .peekable();
+        info.api_version == API_VERSION && named.peek().is_some() && named.all(|same| same)
     }
 }
 
@@ -204,9 +208,24 @@ mod tests {
 
     #[tokio::test]
     async fn other_model_version_is_degraded() {
-        let changes: [fn(&mut Info); 4] = [
+        let changes: [fn(&mut Info); 7] = [
             |info| info.models[0].key = "clip-xlmr-b32@2".parse().unwrap(),
             |info| info.models[0].files[0].sha256 = "0".repeat(64),
+            |info| {
+                let mut extra = info.models[0].files[0].clone();
+                extra.name = "extra.onnx".to_owned();
+                info.models[0].files.push(extra);
+            },
+            |info| {
+                let mut conflicting = info.models[0].files[0].clone();
+                conflicting.sha256 = "0".repeat(64);
+                info.models[0].files.push(conflicting);
+            },
+            |info| {
+                let mut conflicting = info.models[0].clone();
+                conflicting.files[0].sha256 = "0".repeat(64);
+                info.models.push(conflicting);
+            },
             |info| info.models.clear(),
             |info| info.api_version += 1,
         ];
@@ -215,6 +234,23 @@ mod tests {
             fake.change_info(change);
             assert_eq!(worker.state().await, WorkerState::Degraded);
         }
+    }
+
+    #[tokio::test]
+    async fn a_worker_set_to_the_model_twice_is_ready() {
+        let (fake, worker) = fake().await;
+        fake.change_info(|info| info.models.push(info.models[0].clone()));
+        assert_eq!(worker.state().await, WorkerState::Ready);
+    }
+
+    #[tokio::test]
+    async fn the_order_of_the_files_does_not_matter() {
+        let (fake, worker) = fake().await;
+        fake.change_info(|info| {
+            assert!(info.models[0].files.len() > 1);
+            info.models[0].files.reverse();
+        });
+        assert_eq!(worker.state().await, WorkerState::Ready);
     }
 
     #[tokio::test]

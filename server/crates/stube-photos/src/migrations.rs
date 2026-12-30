@@ -114,10 +114,11 @@ pub const MIGRATIONS: &[Migration] = &[
 
 #[cfg(test)]
 mod tests {
-    use sqlx::AssertSqlSafe;
+    use sqlx::{AssertSqlSafe, Connection, PgConnection};
+    use stube_db::testing::TestDb;
     use uuid::Uuid;
 
-    use crate::test_support::{begin, household, migrated};
+    use crate::test_support::{begin, household, migrate, migrated};
 
     /// Every table the migrations create; the RLS test writes one row into each.
     const TABLES: [&str; 20] = [
@@ -203,7 +204,7 @@ mod tests {
             "INSERT INTO m_photos.ml_asset_state (household_id, asset_id, asset_revision) \
              VALUES (core.current_household(), $1, 1)",
             "INSERT INTO m_photos.ml_asset_embeddings (household_id, asset_id, model_key, \
-             asset_revision, embedding) VALUES (core.current_household(), $1, 'm@1', 1, '[1,2]')",
+             asset_revision, embedding) VALUES (core.current_household(), $1, 'm@1', 1, '{1,2}')",
         ] {
             sqlx::query(statement)
                 .bind(asset)
@@ -238,6 +239,23 @@ mod tests {
             }
             tx.commit().await.unwrap();
         }
+    }
+
+    /// A superuser may install pgvector in `core`, where the module's transactions do not look.
+    #[tokio::test]
+    async fn photos_needs_no_pgvector_on_its_path() {
+        let test_db = TestDb::migrated().await.unwrap();
+        let mut admin = PgConnection::connect(test_db.admin_url()).await.unwrap();
+        sqlx::query("ALTER EXTENSION vector SET SCHEMA core")
+            .execute(&mut admin)
+            .await
+            .unwrap();
+        let db = test_db.db();
+
+        migrate(db).await.unwrap();
+
+        let home = household(db, "A").await;
+        fill(db, home).await;
     }
 
     #[tokio::test]
@@ -279,7 +297,7 @@ mod tests {
             "INSERT INTO m_photos.ml_asset_state (household_id, asset_id, asset_revision) \
              VALUES (core.current_household(), $1, 1)",
             "INSERT INTO m_photos.ml_asset_embeddings (household_id, asset_id, model_key, \
-             asset_revision, embedding) VALUES (core.current_household(), $1, 'm@1', 1, '[1,2]')",
+             asset_revision, embedding) VALUES (core.current_household(), $1, 'm@1', 1, '{1,2}')",
         ] {
             sqlx::query(statement)
                 .bind(asset)
@@ -331,7 +349,7 @@ mod tests {
             for statement in [
                 "INSERT INTO m_photos.ml_asset_embeddings (household_id, asset_id, model_key, \
                  asset_revision, embedding) \
-                 VALUES (core.current_household(), $1, 'm@1', 1, '[1,2]')",
+                 VALUES (core.current_household(), $1, 'm@1', 1, '{1,2}')",
                 "INSERT INTO m_photos.ml_asset_state (household_id, asset_id, asset_revision) \
                  VALUES (core.current_household(), $1, 1)",
             ] {

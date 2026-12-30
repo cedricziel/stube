@@ -1,5 +1,5 @@
 -- photos migration 21: what the photo worker has read, for finding photos by what they show
--- (photo-intelligence design D7). `halfvec` comes with the vector extension of the search.
+-- (photo-intelligence design D7).
 -- Schema only. Rollback: an older binary refuses a database with a migration it does not know.
 -- Go back by restoring the backup made before the update with the previous image. Every row is
 -- derived from the photos and is made again after the next update.
@@ -41,8 +41,9 @@ CREATE TABLE ml_asset_embeddings (
   asset_id       uuid NOT NULL,
   model_key      text NOT NULL,
   asset_revision bigint NOT NULL,
-  -- The code checks the dimension against the model.
-  embedding      halfvec NOT NULL,
+  -- The code checks the dimension against the model. Not a pgvector type: the extension may lie
+  -- in `core`, where a module does not look, and nothing searches this table.
+  embedding      real[] NOT NULL,
   created_at     timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (household_id, asset_id, model_key),
   FOREIGN KEY (household_id, asset_id) REFERENCES assets ON DELETE CASCADE

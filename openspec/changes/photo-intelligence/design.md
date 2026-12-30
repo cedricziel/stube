@@ -231,14 +231,14 @@ The first release creates three of these tables in one migration (0021): `ml_hou
 - `ml_household_state`: `semantic_on boolean NOT NULL DEFAULT false` (what the job last acted on), `library_after uuid` instead of `backfill_after`, and `library_read_at timestamptz`, the mark that the first reading is complete.
 - `ml_asset_state`: `from_library boolean NOT NULL DEFAULT false`, which orders the work and marks the photos the first reading waits for. `clip_needed` becomes false when a photo failed for good, with its error kept.
 
+`ml_asset_embeddings` needs no pgvector: it is only read again for a reindex and has no vector index, so `real[]` keeps the exact values. pgvector may lie in `core` (search-and-activity migration 0001), and a module's migrations and transactions look only in `m_photos, public`. The face tables below use `vector` and an index; a module cannot count on finding pgvector in `public`, so their migration has to solve that.
+
 `ml_asset_refresh` is not created: the vector and the search document are written in one transaction (D10).
 
 Rollback of that migration: the tables hold derived data only, so restoring the backup from before the update loses nothing that is not read again. All tables follow core-foundation D5: `household_id uuid NOT NULL`, `core.enable_tenant_isolation`, primary keys leading with `household_id`.
 
 ```sql
 -- 0003  ml_tables.sql
-CREATE EXTENSION IF NOT EXISTS vector;   -- no-op: search-and-activity requires pgvector >= 0.8
-
 CREATE TABLE ml_household_state (            -- reconcile bookkeeping (D14)
   household_id    uuid PRIMARY KEY,
   clip_model      text,                       -- active key last reconciled, NULL = none
@@ -269,7 +269,7 @@ CREATE TABLE ml_asset_embeddings (
   asset_id       uuid NOT NULL,
   model_key      text NOT NULL,
   asset_revision bigint NOT NULL,
-  embedding      halfvec NOT NULL,            -- dimension checked in Rust against the catalog
+  embedding      real[] NOT NULL,             -- dimension checked in Rust against the catalog
   created_at     timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (household_id, asset_id, model_key));
 
@@ -376,11 +376,11 @@ Sizing for one household with ~200k photos (estimates for planning, measured in 
 | --- | --- | --- | --- | --- |
 | `search_embeddings`, default space (vector 512) | 200k | 2 KiB | ~420 MB | ~480 MB (vectors copied into the graph + ~2·m neighbour ids on layer 0) |
 | `search_embeddings`, SigLIP 2 space (vector 768) | 200k | 3 KiB | ~620 MB | ~700 MB |
-| `ml_asset_embeddings` (halfvec 512 / 768) | 200k | 1 / 1.5 KiB | ~220 / 320 MB | none |
+| `ml_asset_embeddings` (`real[]` 512 / 768) | 200k | 2 / 3 KiB | ~420 / 620 MB | none |
 | `ml_faces`, SFace (128) at ~1.5 faces per photo | 300k | ~0.7 KiB incl. box and landmarks | ~210 MB | ~200 MB |
 | `ml_faces`, AuraFace (512) | 300k | ~2.2 KiB | ~660 MB | ~700 MB |
 
-Default profile total for such a household: ~1.5 GB on disk. Search latency needs the active space's HNSW index mostly in memory; distribution should size `shared_buffers` ≥ 1 GB and `maintenance_work_mem` ≥ 512 MB (an HNSW build is much faster when the graph fits in `maintenance_work_mem`, which pgvector warns about beyond ~100k tuples at the default [S14]). Storing search vectors as `halfvec` would halve the first two rows; that is a search-and-activity decision (cross-change needs).
+Default profile total for such a household: ~1.7 GB on disk. Search latency needs the active space's HNSW index mostly in memory; distribution should size `shared_buffers` ≥ 1 GB and `maintenance_work_mem` ≥ 512 MB (an HNSW build is much faster when the graph fits in `maintenance_work_mem`, which pgvector warns about beyond ~100k tuples at the default [S14]). Storing search vectors as `halfvec` would halve the first two rows; that is a search-and-activity decision (cross-change needs).
 
 ### D9. Embedding pipeline and model versions
 
