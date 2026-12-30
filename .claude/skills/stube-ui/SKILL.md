@@ -78,6 +78,7 @@ Native audio and video use `ctx.api.mediaUrl(path)` for the existing same-origin
 A view link (`session.kind === "link"`) signs requests in the page, which a media element's own are not. There, play from `ctx.api.streamUrl?.(path)` (web contract 1.5) when it answers an address, and keep the bounded read otherwise. Use it for playback only: save a file with `ctx.api.fetch`. The share page serves those addresses from its media worker (client-architecture D27); hosts whose `mediaUrl` already authorizes leave `streamUrl` out.
 
 A module UI that sends files uses `@stube/upload` (`createUpload`, `appendAll`, `hashInWorker`), never its own copy and never another module's.
+Text that only the browser has goes through `@stube/kept`, so that the sign-out question can count and delete it.
 For a retry with a saved idempotency key, use `startUpload` and check its `completion` before sending bytes again.
 
 A view link mounts the module on the share page with `ctx.session.kind === "link"`, the linked object as `ctx.intent` and no account or household. Check it and offer read-only views of that object. Only `ctx.api.fetch` carries the link's token: a `mediaUrl` on a media element or a download anchor answers 401, so read the bytes with `fetch`. The page allows no frames. A file on a mounted folder (`origin: "external"`) cannot be read through a link; say so instead of offering a download.
