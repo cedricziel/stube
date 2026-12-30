@@ -1909,6 +1909,14 @@ impl SearchService {
         .execute(tx.conn())
         .await
         .map_err(storage)?;
+        // The drain skips rows of modules the household disabled, so they stay queued. The
+        // enqueue comes before the row: it takes a lock until the transaction ends, and a
+        // rebuild submits a whole page with it. In the other order, a change that holds its
+        // row and waits for the lock deadlocks with a page that reaches the same object.
+        self.jobs
+            .enqueue(tx, drain_request())
+            .await
+            .map_err(|error| SearchError::Storage(error.to_string()))?;
         sqlx::query(
             "INSERT INTO core.search_pending AS p \
                (household_id, object_id, kind, revision, op, refresh, doc, \
@@ -1966,12 +1974,7 @@ impl SearchService {
             .await
             .map_err(storage)?;
         }
-        // The drain skips rows of modules the household disabled, so they stay queued.
-        self.jobs
-            .enqueue(tx, drain_request())
-            .await
-            .map(|_| ())
-            .map_err(|error| SearchError::Storage(error.to_string()))
+        Ok(())
     }
 
     /// Applies the household's queue until it is empty, or for one turn: the rest is left
@@ -3004,6 +3007,32 @@ mod tests {
             result
         }
 
+        /// Waits until a transaction in this database waits for an advisory lock.
+        async fn waits_for_an_advisory_lock(&self) {
+            let waiting = async {
+                loop {
+                    let mut tx = self.db().instance_tx().await.unwrap();
+                    let waits: bool = sqlx::query_scalar(
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks l \
+                           JOIN pg_database d ON d.oid = l.database \
+                         WHERE d.datname = current_database() AND l.locktype = 'advisory' \
+                           AND NOT l.granted)",
+                    )
+                    .fetch_one(tx.conn())
+                    .await
+                    .unwrap();
+                    tx.commit().await.unwrap();
+                    if waits {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(20), waiting)
+                .await
+                .expect("nothing waited for the lock");
+        }
+
         /// The queued rows as `(revision, op, refresh)`.
         async fn pending(&self) -> Vec<(i64, String, bool)> {
             let mut tx = self.begin().await;
@@ -3273,6 +3302,40 @@ mod tests {
         assert_eq!(fixture.document(known).await.unwrap().1, "known");
         fixture.drain().await;
         assert_eq!(fixture.document(known).await.unwrap().1, "rebuilt");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_change_and_a_page_of_a_rebuild_with_the_same_document_do_not_deadlock() {
+        let fixture = Fixture::new().await;
+        let both = Uuid::now_v7();
+        let mut page = fixture.begin().await;
+        let first = note(Uuid::now_v7(), 1, "rebuilt");
+        fixture
+            .service
+            .submit(&mut page, first, true)
+            .await
+            .unwrap();
+
+        let mut change = fixture.begin().await;
+        let service = Arc::clone(&fixture.service);
+        let changing = tokio::spawn(async move {
+            let document = note(both, 1, "changed");
+            service.submit(&mut change, document, false).await?;
+            change.commit().await.unwrap();
+            Ok::<_, SearchError>(())
+        });
+        fixture.waits_for_an_advisory_lock().await;
+        let second = note(both, 1, "rebuilt");
+        fixture
+            .service
+            .submit(&mut page, second, true)
+            .await
+            .unwrap();
+        page.commit().await.unwrap();
+
+        changing.await.unwrap().unwrap();
+        fixture.drain().await;
+        assert_eq!(fixture.document(both).await.unwrap().1, "changed");
     }
 
     #[tokio::test]
