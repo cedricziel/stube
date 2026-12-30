@@ -463,6 +463,11 @@ it("owner creates and revokes a request across folders", async () => {
   });
   await click("Upload");
   await click("File requests");
+  await waitFor(() => {
+    expect(document.querySelector("dialog[open]")?.textContent).toContain(
+      "Each file can be up to 100 MB.",
+    );
+  });
   await click("Create upload link");
   await waitFor(() => {
     expect(created).toMatchObject({

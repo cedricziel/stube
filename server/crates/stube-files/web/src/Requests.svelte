@@ -129,7 +129,7 @@
     {:else if folder}
       <p>
         Anyone with this link can send files to <strong>{label}</strong>. They
-        cannot see or download files. Each file can be up to 1 MiB.
+        cannot see or download files. Each file can be up to 100 MB.
       </p>
       <Select
         label="Expires after"
