@@ -1543,7 +1543,7 @@ void main() {
   testWidgets('hub_review_binds_account_household_and_album', (tester) async {
     await review(tester);
     for (final value in [
-      session.server.origin.origin,
+      'Server\n${shownAddress(session.server.origin)}',
       subject,
       homeId,
       'Holiday',

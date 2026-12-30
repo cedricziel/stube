@@ -17,6 +17,8 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
 
+final shownHome = home.replaceFirst('https://', '');
+
 void main() {
   late Phone phone;
 
@@ -402,7 +404,7 @@ void main() {
         // The server list keeps the address but drops the sign-in setup it cannot trust, so the
         // server is saved and cannot be checked: not "isn't saved".
         expect(
-          text("Couldn't check $home right now. Try again."),
+          text("Couldn't check $shownHome right now. Try again."),
           findsOneWidget,
         );
         expect(button('Try again'), findsOneWidget);

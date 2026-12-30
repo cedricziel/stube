@@ -8,6 +8,8 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
 
+final shownHome = home.replaceFirst('https://', '');
+
 void main() {
   late Directory locks;
 
@@ -70,7 +72,7 @@ void main() {
     expect(find.text('Photos'), findsOneWidget);
     expect(find.text('Signed in as Alex'), findsOneWidget);
     expect(find.textContaining('Family server'), findsOneWidget);
-    expect(find.textContaining(home), findsOneWidget);
+    expect(find.textContaining(shownHome), findsOneWidget);
     expect(find.text('Photo backup'), findsOneWidget);
     expect(find.text('Not available yet'), findsOneWidget);
     expect(find.text('opaque-account'), findsNothing);
@@ -84,7 +86,7 @@ void main() {
 
     expect(find.text('Signed in'), findsOneWidget);
     expect(find.textContaining('Family server'), findsOneWidget);
-    expect(find.textContaining(home), findsOneWidget);
+    expect(find.textContaining(shownHome), findsOneWidget);
     expect(find.text('opaque-account'), findsNothing);
     expect(find.text('opaque-household'), findsNothing);
     expect(find.textContaining('household:'), findsNothing);
@@ -103,7 +105,7 @@ void main() {
     });
     await pump(tester, session(restoredRecord: record));
 
-    expect(find.textContaining('https://home.example.org'), findsOneWidget);
+    expect(find.textContaining('home.example.org'), findsOneWidget);
     final widgetText = find
         .byType(Text)
         .evaluate()

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show setEquals;
 
 import 'album_library_source.dart';
+import 'backup_ledger.dart';
 import 'library_source.dart';
 import 'shared_album_library_source.dart';
 import 'since_library_source.dart';
@@ -34,6 +35,20 @@ LibrarySource coveredLibrary(
   }
   return since == null ? picked : SinceLibrarySource(picked, since);
 }
+
+/// Whether a whole listing of what a backup covers would have had the item of [row] if the phone
+/// still held it, so that its absence means it is gone. With [sharedUnlisted] a shared album
+/// could not be listed, which says nothing about the person's own items.
+bool listingWouldHave(
+  AssetRow row, {
+  required bool includeVideos,
+  DateTime? since,
+  bool sharedUnlisted = false,
+}) =>
+    !(sharedUnlisted && row.sharedAlbumIds != null) &&
+    (includeVideos ||
+        (row.resource != 'video' && row.resource != 'paired_video')) &&
+    isOnOrAfter(since, row.takenAt ?? row.modifiedAt);
 
 /// The local ids of the assets of [albums] and of [sharedAlbums] in [source]: what a run may
 /// send. A shared album that cannot be read adds nothing, so its items wait.

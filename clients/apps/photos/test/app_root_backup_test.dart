@@ -178,6 +178,8 @@ class _Opens {
   }
 }
 
+final _shownSecondServer = _secondServer.replaceFirst('https://', '');
+
 void main() {
   /// Leaves a page, and Settings too when the page was opened from there.
   Future<void> backToLibrary(WidgetTester tester) async {
@@ -685,9 +687,7 @@ void main() {
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
     await tester.tap(
-      find.byKey(
-        const ValueKey<String>('photos-account:Bea on $_secondServer'),
-      ),
+      find.byKey(ValueKey<String>('photos-account:Bea on $_shownSecondServer')),
     );
     await settle(
       tester,
@@ -877,7 +877,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(
-            const ValueKey<String>('photos-account:Bea on $_secondServer'),
+            ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
           ),
         );
         await settle(
@@ -1285,7 +1285,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(
-          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+          ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
         ),
       );
       await settle(

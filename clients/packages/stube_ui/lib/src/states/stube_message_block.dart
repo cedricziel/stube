@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../account/shown_address.dart';
 import '../stube_icon.dart';
 import '../theme/tokens.dart';
 
@@ -14,6 +15,7 @@ class StubeMessageBlock extends StatelessWidget {
   const StubeMessageBlock.info({
     required this.message,
     this.plain = false,
+    this.address = false,
     super.key,
   }) : icon = 'info',
        isError = false;
@@ -22,6 +24,7 @@ class StubeMessageBlock extends StatelessWidget {
   const StubeMessageBlock.error({
     required this.message,
     this.plain = false,
+    this.address = false,
     super.key,
   }) : icon = 'error',
        isError = true;
@@ -34,6 +37,9 @@ class StubeMessageBlock extends StatelessWidget {
 
   /// Whether the message says something went wrong.
   final bool isError;
+
+  /// Whether the words may name a server, so a long address breaks at its dots.
+  final bool address;
 
   /// Whether the words are in the normal body weight, for more than a sentence or two.
   final bool plain;
@@ -50,15 +56,17 @@ class StubeMessageBlock extends StatelessWidget {
       children: <Widget>[
         StubeIcon(icon, size: tokens.iconSm, color: color),
         SizedBox(width: tokens.space2),
-        Expanded(
-          child: Text(
-            message,
-            style:
-                (plain ? theme.textTheme.bodyLarge : theme.textTheme.bodyMedium)
-                    ?.copyWith(color: color),
-          ),
-        ),
+        Expanded(child: _words(theme, color)),
       ],
     );
+  }
+
+  Widget _words(ThemeData theme, Color color) {
+    final style =
+        (plain ? theme.textTheme.bodyLarge : theme.textTheme.bodyMedium)
+            ?.copyWith(color: color);
+    return address
+        ? AddressText(message, style: style)
+        : Text(message, style: style);
   }
 }

@@ -125,6 +125,8 @@ Iterable<String> sharedNames(WidgetTester tester) => tester
     .items
     .map((item) => item.name);
 
+final _shownSecondServer = _secondServer.replaceFirst('https://', '');
+
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
@@ -1218,7 +1220,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(
-          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+          ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
         ),
       );
       await until(
@@ -1536,7 +1538,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(
-            const ValueKey<String>('photos-account:Bea on $_secondServer'),
+            ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
           ),
         );
         await until(
@@ -1562,7 +1564,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(
-          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+          ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
         ),
       );
       await until(
@@ -2307,7 +2309,7 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(
             find.byKey(
-              const ValueKey<String>('photos-account:Bea on $_secondServer'),
+              ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
             ),
           );
           await until(
@@ -2367,7 +2369,7 @@ void main() {
       await openMenu(tester);
       await tester.tap(
         find.byKey(
-          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+          ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
         ),
       );
       await until(

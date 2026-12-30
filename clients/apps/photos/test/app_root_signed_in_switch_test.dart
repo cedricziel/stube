@@ -367,7 +367,8 @@ void main() {
     expect(started.isCompleted, isTrue);
   }
 
-  String label(String who, [String origin = home]) => '$who on $origin';
+  String label(String who, [String origin = home]) =>
+      '$who on ${origin.replaceFirst('https://', '')}';
 
   Finder accountRow(String label) =>
       find.byKey(ValueKey<String>('photos-account:$label'));
