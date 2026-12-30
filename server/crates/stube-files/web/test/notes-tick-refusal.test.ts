@@ -326,3 +326,336 @@ for (const kind of ["space", "connection"] as const)
       alert: null,
     });
   }, 120_000);
+
+
+async function switchTo(
+  ui: ReturnType<typeof openNotes>["ui"],
+  name: string,
+): Promise<HTMLElement> {
+  fireEvent.click(ui.getByRole("treeitem", { name }));
+  await pass(100);
+  return ui.findByRole("textbox", { name: `Text of ${name}` });
+}
+
+type Handle = (
+  server: NotesServer,
+  method: string,
+  path: string,
+  init: RequestInit | undefined,
+  go: () => Promise<Response>,
+) => Promise<Response>;
+
+async function pageOn(handle?: Handle) {
+  const server = filled();
+  server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text: base, version: 1 });
+  if (handle) {
+    const { api } = server;
+    server.api = {
+      ...api,
+      fetch: (path, init = {}) =>
+        handle(
+          server,
+          (init.method ?? "GET").toUpperCase(),
+          path,
+          init,
+          () => api.fetch(path, init),
+        ),
+    };
+  }
+  const app = openNotes(server, notePath(GARDEN));
+  cleanup.push(() => app.unmount());
+  const area = await app.ui.findByRole("textbox", { name: "Text of Garden" });
+  await pass(1000);
+  return { ...app, server, area };
+}
+
+type DestroyMode = "before" | "held";
+type DestroyResult = "saved" | "denied" | "offline";
+async function destroyCase(mode: DestroyMode, result: DestroyResult, status = 403) {
+  const server = filled();
+  server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text: base, version: 1 });
+  let down = true;
+  let put = 0;
+  let held = 0;
+  let free = (): void => undefined;
+  const wait = new Promise<void>((resolve) => {
+    free = resolve;
+  });
+  const { api } = server;
+  server.api = {
+    ...api,
+    fetch: async (path, init = {}) => {
+      const isPut = (init.method ?? "GET").toUpperCase() === "PUT" && path.endsWith("/content");
+      if (!isPut) return api.fetch(path, init);
+      put += 1;
+      if (result === "saved") {
+        if (put === 1) {
+          const response = await api.fetch(path, init);
+          if (mode === "held") {
+            held += 1;
+            await wait;
+          }
+          return response;
+        }
+        if (put === 2) return denied(status);
+      } else {
+        if (mode === "held" && put === 1) {
+          held += 1;
+          await wait;
+        }
+        if (result === "denied") return denied(status);
+        if (down) throw new TypeError("Failed to fetch");
+      }
+      return api.fetch(path, init);
+    },
+  };
+  const app = openNotes(server, notePath(GARDEN));
+  cleanup.push(() => app.unmount());
+  const area = await app.ui.findByRole("textbox", { name: "Text of Garden" });
+  await pass(1000);
+  if (result === "saved") {
+    const file = server.files.get(GARDEN);
+    if (file) {
+      file.text = their;
+      file.version = 2;
+    }
+  }
+  fireEvent.click(app.ui.getByRole("checkbox", { name: /Milk/ }));
+  await pass(300);
+  write(area, textOf(area).replace("Two", "Two MINE"));
+  if (mode === "held") expect(await until(() => held > 0)).toBe(true);
+  await switchTo(app.ui, "Backpack repair");
+  if (mode === "held") free();
+  await settle();
+  return { ...app, server, puts: put, recover: () => { down = false; } };
+}
+
+const destroyMatrix = [403, 404].flatMap((status) =>
+  (["before", "held"] as const).map((mode) => [status, mode] as const),
+);
+
+it.each(destroyMatrix)(
+  "destroy_%i_%s_after_a_refused_tick_saves_typed_text_and_joins_theirs",
+  async (status, mode) => {
+    const { server, ui, puts } = await destroyCase(mode, "saved", status);
+    const expected = ticked(their).replace("Two", "Two MINE");
+    expect([
+      gardenFiles(server),
+      server.files.get(GARDEN)?.version,
+      puts,
+      textOf(await switchTo(ui, "Garden")),
+    ]).toEqual([[["Garden.md", expected]], 3, 4, expected]);
+  },
+);
+
+it.each(destroyMatrix)(
+  "destroy_%i_%s_under_denial_keeps_the_draft_and_says_unsaved",
+  async (status, mode) => {
+    const { server, ui, puts, calls } = await destroyCase(mode, "denied", status);
+    const draft = ticked(base).replace("Two", "Two MINE");
+    const message = `Garden: ${reason(status)} Nothing was saved. Your text is still here.`;
+    expect([gardenFiles(server), puts, calls.toast.at(-1)?.message]).toEqual([
+      [["Garden.md", base]],
+      2,
+      message,
+    ]);
+    const area = await switchTo(ui, "Garden");
+    expect(textOf(area)).toBe(draft);
+    await settle();
+    expect([textOf(area), ui.getByRole("alert").querySelector("p")?.textContent]).toEqual([
+      draft,
+      message.slice("Garden: ".length),
+    ]);
+  },
+);
+
+it.each(["before", "held"] as const)(
+  "destroy_%s_without_an_answer_recovers_once_without_a_duplicate",
+  async (mode) => {
+    const { server, ui, puts, calls, recover } = await destroyCase(mode, "offline");
+    const draft = ticked(base).replace("Two", "Two MINE");
+    expect([puts, gardenFiles(server), calls.toast.at(-1)?.message]).toEqual([
+      3,
+      [["Garden.md", base]],
+      "Garden: Stube didn't confirm the save. Your text is still here. Choose Save note to try again.",
+    ]);
+    recover();
+    const area = await switchTo(ui, "Garden");
+    expect(textOf(area)).toBe(draft);
+    await settle();
+    expect([
+      textOf(area),
+      gardenFiles(server),
+      server.files.get(GARDEN)?.version,
+    ]).toEqual([draft, [["Garden.md", draft]], 2]);
+    const attempts = puts;
+    await pass(120_000);
+    await settle();
+    expect([puts, server.files.get(GARDEN)?.version]).toEqual([attempts, 2]);
+  },
+  120_000,
+);
+
+it.each([403, 404] as const)(
+  "destroy_while_a_quiet_keep_saves_preserves_latest_typing_%i",
+  async (status) => {
+    const server = filled();
+    server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text: base, version: 1 });
+    let put = 0;
+    let held = 0;
+    let free = (): void => undefined;
+    const wait = new Promise<void>((resolve) => {
+      free = resolve;
+    });
+    const { api } = server;
+    server.api = {
+      ...api,
+      fetch: async (path, init = {}) => {
+        if ((init.method ?? "GET").toUpperCase() === "PUT" && path.endsWith("/content")) {
+          put += 1;
+          if (put === 1) {
+            held += 1;
+            await wait;
+            return denied(status);
+          }
+        }
+        return api.fetch(path, init);
+      },
+    };
+    const app = openNotes(server, notePath(GARDEN));
+    cleanup.push(() => app.unmount());
+    const area = await app.ui.findByRole("textbox", { name: "Text of Garden" });
+    await pass(1000);
+    fireEvent.click(app.ui.getByRole("checkbox", { name: /Milk/ }));
+    await pass(300);
+    write(area, textOf(area).replace("Two", "Two MINE"));
+    await pass(5500);
+    expect(held).toBe(1);
+    write(area, textOf(area).replace("Middle", "Middle MINE"));
+    await switchTo(app.ui, "Backpack repair");
+    free();
+    await settle();
+    const expected = ticked(base)
+      .replace("Two", "Two MINE")
+      .replace("Middle", "Middle MINE");
+    expect([
+      gardenFiles(server),
+      server.files.get(GARDEN)?.version,
+      textOf(await switchTo(app.ui, "Garden")),
+    ]).toEqual([[["Garden.md", expected]], 3, expected]);
+    const attempts = put;
+    await pass(120_000);
+    await settle();
+    expect(put).toBe(attempts);
+  },
+  120_000,
+);
+
+it("v4b_lost_read_after_412_saves_typed_text_by_itself", async () => {
+  let reads = 0;
+  const { ui, area, server, el } = await pageOn(async (_server, method, path, _init, go) => {
+    const response = await go();
+    if (method === "GET" && path.endsWith("/content") && ++reads === 2) {
+      throw new TypeError("Failed to fetch");
+    }
+    return response;
+  });
+  const file = server.files.get(GARDEN);
+  if (file) {
+    file.text = their;
+    file.version = 2;
+  }
+  fireEvent.click(ui.getByRole("checkbox", { name: /Milk/ }));
+  await pass(300);
+  write(area, textOf(area).replace("Two", "Two MINE"));
+  await settle();
+  expect([gardenFiles(server)[0]?.[1], el.querySelector(".said")?.textContent]).toEqual([
+    ticked(their).replace("Two", "Two MINE"),
+    "Saved",
+  ]);
+});
+
+it("v5_keeps_changing_during_the_tick_saves_typed_text_by_itself", async () => {
+  let twists = 0;
+  const { ui, area, server, el } = await pageOn(async (server, method, path, _init, go) => {
+    if (method === "PUT" && path.endsWith("/content") && twists++ < 4) {
+      const file = server.files.get(GARDEN);
+      if (file) file.version += 1;
+    }
+    return go();
+  });
+  const file = server.files.get(GARDEN);
+  if (file) {
+    file.text = their;
+    file.version = 2;
+  }
+  fireEvent.click(ui.getByRole("checkbox", { name: /Milk/ }));
+  await pass(300);
+  write(area, textOf(area).replace("Two", "Two MINE"));
+  await settle();
+  expect([gardenFiles(server)[0]?.[1], el.querySelector(".said")?.textContent]).toEqual([
+    ticked(their).replace("Two", "Two MINE"),
+    "Saved",
+  ]);
+});
+
+it("v6_successful_tick_clears_old_refusal_for_later_typing", async () => {
+  let refused = true;
+  const { ui, area, server, el } = await pageOn(async (_server, method, path, _init, go) => {
+    if (method === "PUT" && path.endsWith("/content") && refused) {
+      refused = false;
+      return denied(403);
+    }
+    return go();
+  });
+  const milk = () => ui.getByRole("checkbox", { name: /Milk/ });
+  fireEvent.click(milk());
+  await pass(300);
+  write(area, textOf(area).replace("Two", "Two MINE"));
+  await settle();
+  expect(el.querySelector(".said")?.textContent).toBe("Not saved");
+  write(area, base);
+  await pass(200);
+  fireEvent.click(milk());
+  await settle();
+  expect([ui.queryByRole("alert"), gardenFiles(server)]).toEqual([
+    null,
+    [["Garden.md", ticked(base)]],
+  ]);
+  write(area, textOf(area).replace("Two", "Two MINE"));
+  await settle();
+  expect([el.querySelector(".said")?.textContent, gardenFiles(server)]).toEqual([
+    "Saved",
+    [["Garden.md", ticked(base).replace("Two", "Two MINE")]],
+  ]);
+});
+
+it("v7_typed_and_taken_back_with_a_refused_tick_uses_the_tick_toast", async () => {
+  let refused = true;
+  const { ui, area, server, el, calls } = await pageOn(async (_server, method, path, _init, go) => {
+    if (method === "PUT" && path.endsWith("/content") && refused) {
+      refused = false;
+      return denied(403);
+    }
+    return go();
+  });
+  fireEvent.click(ui.getByRole("checkbox", { name: /Milk/ }));
+  await pass(300);
+  write(area, textOf(area).replace("Two", "Two MINE"));
+  await pass(300);
+  write(area, base);
+  await settle();
+  expect([
+    textOf(area),
+    gardenFiles(server),
+    el.querySelector(".said")?.textContent,
+    ui.queryByRole("alert"),
+    calls.toast.at(-1)?.message,
+  ]).toEqual([
+    base,
+    [["Garden.md", base]],
+    "",
+    null,
+    `${reason(403)} Your tick was not saved.`,
+  ]);
+});

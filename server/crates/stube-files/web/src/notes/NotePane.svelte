@@ -539,14 +539,26 @@
             if (other !== undefined) text = now.text;
             if (!gone) onsaved();
           }
+          if (other === undefined) {
+            // The server took a save, so what an earlier one was refused for is over.
+            offline = later = alone = false;
+            failure = "";
+          }
           if (!gone && other === undefined && text !== now.text) pace.typed();
         },
         back: (before, trouble) => {
+          // Typed and taken back: there is no text of one's own to keep.
+          if (text === before) own = false;
           if (!own) {
             text = before;
             return;
           }
           if (!trouble || gone) return;
+          if (trouble.kind === "changed") {
+            // Nothing was refused. The save of the text joins their change or keeps both.
+            pace.typed();
+            return;
+          }
           loud = true;
           if (trouble.kind === "unsure") {
             offline = true;
@@ -588,6 +600,7 @@
   /** Puts what was typed into the file. True when nothing is left to save. */
   async function keep(quiet = false): Promise<boolean> {
     if (!changed) return true;
+    const noteId = id;
     pace.saving();
     loud = !quiet || offline || failure !== "";
     const sent = text;
@@ -606,14 +619,15 @@
     };
     if (ticks?.waiting) {
       // Two saves of one version would make the second a conflict.
-      desk.hold(id, { ...draft, base });
+      desk.hold(noteId, { ...draft, base });
       const trouble = await ticks.flush();
-      if (trouble) {
+      // Somebody who leaves gets one try for the text itself, and is told what became of it.
+      if (trouble && trouble.kind !== "changed" && !gone) {
         saving = false;
         return false;
       }
     }
-    const report = await desk.save(id, { ...draft, base }).finally(() => {
+    const report = await desk.save(noteId, { ...draft, base }).finally(() => {
       saving = false;
     });
     offline = report.unsure === true;
