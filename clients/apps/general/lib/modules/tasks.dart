@@ -6,6 +6,8 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/stube_module.dart' as host;
 import 'package:stube_ui/stube_ui.dart';
 
+import '../texts/hub_texts.dart';
+import '../texts/tasks_texts.dart';
 import 'module_status_page.dart';
 import 'task_lines.dart';
 
@@ -51,6 +53,8 @@ typedef _Undo = ({String text, String label, String deletion, String? list});
 enum _Edit { create, rename }
 
 class _TasksState extends State<_Tasks> {
+  /// Kept, so an answer that arrives after the page closed can still be worded.
+  late TasksTexts says;
   final listName = TextEditingController();
   List<_ListInfo> lists = [];
   bool originalApi = false;
@@ -73,6 +77,10 @@ class _TasksState extends State<_Tasks> {
 
   /// Whether only this person sees the list: the private one, or one they added.
   bool isOwn(_ListInfo list) => isFixed(list) || list.kind == 'added';
+
+  /// What the list is called on the screen.
+  String nameOf(_ListInfo list) =>
+      says.listName(list.name, private: isFixed(list));
 
   /// The private list keeps its name and stays.
   bool isFixed(_ListInfo list) => list.kind == 'private';
@@ -133,6 +141,7 @@ class _TasksState extends State<_Tasks> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    says = HubTexts.ofScreen(context).tasksTexts;
     final shown = TickerMode.valuesOf(context).enabled;
     if (shown && !visible) unawaited(refresh());
     visible = shown;
@@ -212,7 +221,7 @@ class _TasksState extends State<_Tasks> {
       endTask();
       dropRows();
       retry = null;
-      notice = 'That list was removed.';
+      notice = says.listGone;
     }
     lists = available;
     // An older server ignores the question and answers with the lists in use.
@@ -236,7 +245,7 @@ class _TasksState extends State<_Tasks> {
     if (path == null) return;
     wanted = null;
     if (retry != null) {
-      notice = 'Retry the unconfirmed change first.';
+      notice = says.retryFirst;
       return;
     }
     final target = available
@@ -247,7 +256,7 @@ class _TasksState extends State<_Tasks> {
         )
         .firstOrNull;
     if (target == null) {
-      notice = 'That list was removed.';
+      notice = says.listGone;
     } else if (target.id != selected) {
       selected = target.id;
       clearDraft();
@@ -345,14 +354,14 @@ class _TasksState extends State<_Tasks> {
       if (edited != null && !rows.contains(idOf(edited))) {
         endTask();
         // An unconfirmed change may be what removed it, and says so itself.
-        if (retry == null) notice = 'That task was already removed.';
+        if (retry == null) notice = says.taskGone;
       }
     } catch (e) {
       if (!mounted) return;
       // A list deleted between two reads is stale, not lost access.
       if (deny(e, missing: discovering || originalApi)) return;
       if (shopping == null) {
-        notice = 'Could not refresh tasks.';
+        notice = says.notRefreshed;
       } else {
         stale = true;
       }
@@ -439,9 +448,7 @@ class _TasksState extends State<_Tasks> {
         clearDraft();
         endEdit();
         endTask();
-        await refresh(
-          message: 'Retry expired. Check the list before trying again.',
-        );
+        await refresh(message: says.retryExpired);
         return;
       }
       String? message;
@@ -470,25 +477,24 @@ class _TasksState extends State<_Tasks> {
         }
         // A server that does not know a path may answer 405.
         if (e is StubeProblem && const {404, 405}.contains(e.status)) {
-          message = gone ?? 'That task was already removed.';
+          message = gone ?? says.taskGone;
           endTask();
           endEdit();
         } else if (e is StubeProblem &&
             e.type == 'urn:stube:problem:tasks:list-not-empty') {
-          message = 'This list still has tasks. Delete or clear them, then try again.';
+          message = says.listNotEmpty;
           endEdit();
         } else if (e is StubeProblem && e.status == 400) {
-          message =
-              (edit == null ? null : reasonOf(e)) ??
-              'Check the details and try again.';
+          final reason = edit == null ? null : reasonOf(e);
+          message = reason == null
+              ? says.checkDetails
+              : says.nameRefused(reason);
         } else if (e is StubeProblem && e.status == 507) {
-          message =
-              'You have 20 lists of your own, which is the most that one '
-              'person can have. A deleted one counts for 30 days.';
+          message = says.tooManyLists;
         } else {
           conflicted = e is StubeProblem && e.status == 409;
           retry = save;
-          message = 'Change unconfirmed.';
+          message = says.unconfirmed;
         }
       }
       busy = false;
@@ -520,8 +526,7 @@ class _TasksState extends State<_Tasks> {
         if (keep && latest != null) {
           notice = null;
           task = latest;
-          changed =
-              'Someone else changed this task. It is now ${described(latest)}.';
+          changed = says.taskChanged(described(latest));
         } else if (keep && nowList != null) {
           notice = null;
           original = nowList;
@@ -529,7 +534,7 @@ class _TasksState extends State<_Tasks> {
         } else {
           endTask();
           if (list != null) endEdit();
-          notice = 'The list changed. Check it again.';
+          notice = says.listChanged;
         }
       });
     }
@@ -544,13 +549,15 @@ class _TasksState extends State<_Tasks> {
         _ => null,
       };
 
-  String listChanged(_ListInfo list) =>
-      'Someone else changed this list. It is now “${list.name}”.';
+  String listChanged(_ListInfo list) => says.listRenamed(list.name);
 
   String described(Object row) => row is ShoppingItem
-      ? '“${row.label}”${row.checked ? ', completed' : ''}'
-      : '“${(row as WeeklyChore).title}”, '
-            '${mine ? '' : '${names[row.assignee] ?? 'Unassigned'}, '}${row.dueOn}';
+      ? says.describeTask(row.label, done: row.checked)
+      : says.describeWeekly(
+          (row as WeeklyChore).title,
+          mine ? null : names[row.assignee] ?? says.unassigned,
+          row.dueOn,
+        );
 
   void endTask() {
     changed = null;
@@ -591,13 +598,7 @@ class _TasksState extends State<_Tasks> {
     final date = taskDue?.toIso8601String().substring(0, 10);
     final weeklyTask = row is WeeklyChore;
     if (name.isEmpty || weeklyTask && (date == null || taskAssignee == null)) {
-      setState(
-        () => notice = weeklyTask
-            ? mine
-                  ? 'Enter a task and date.'
-                  : 'Enter a task, date and assignee.'
-            : 'Enter a task.',
-      );
+      setState(() => notice = says.enterTask(weekly: weeklyTask, who: !mine));
       return;
     }
     write(
@@ -649,10 +650,10 @@ class _TasksState extends State<_Tasks> {
     }, chore: chore);
   }
 
-  String checkWord(ShoppingItem item) => item.checked ? 'Undo' : 'Done';
+  String checkWord(ShoppingItem item) => says.check(done: item.checked);
   String completeWord(WeeklyChore chore) =>
-      chore.assignee != null ? 'Complete' : 'Complete and take over';
-  String get editListWord => corrections ? 'Edit list' : 'Rename';
+      says.complete(takeOver: chore.assignee == null);
+  String get editListWord => says.editList(renameOnly: !corrections);
 
   /// One form at a time: nothing else changes while a task is open.
   bool get idle => !busy && retry == null && task == null;
@@ -672,8 +673,9 @@ class _TasksState extends State<_Tasks> {
 
   /// Gives a task its menu, which offers what its row and its form do.
   Widget taskMenu(Object row, Widget child) => StubeItemMenu(
-    label:
-        'Actions for ${row is ShoppingItem ? row.label : (row as WeeklyChore).title}',
+    label: says.actionsFor(
+      row is ShoppingItem ? row.label : (row as WeeklyChore).title,
+    ),
     hold: true,
     controls: true,
     actions: () => [
@@ -683,9 +685,9 @@ class _TasksState extends State<_Tasks> {
         else if (row is WeeklyChore)
           action(completeWord(row), () => complete(row)),
         if (corrections) ...[
-          action('Edit', () => beginTask(row)),
-          if (canMove) action('Move to …', () => unawaited(moveTask(row))),
-          action('Delete', () => deleteTask(row), destructive: true),
+          action(says.edit(), () => beginTask(row)),
+          if (canMove) action(says.moveTo, () => unawaited(moveTask(row))),
+          action(says.delete, () => deleteTask(row), destructive: true),
         ],
       ],
     ],
@@ -694,14 +696,14 @@ class _TasksState extends State<_Tasks> {
 
   /// Gives the open list its menu. The private one keeps its name, so it has none.
   Widget listMenu(_ListInfo? list, Widget child) => StubeItemMenu(
-    label: 'Actions for ${list?.name ?? ''}',
+    label: says.actionsFor(list == null ? '' : nameOf(list)),
     hold: true,
     controls: true,
     actions: () => [
       if (idle && list != null && !isFixed(list)) ...[
         action(editListWord, () => beginEdit(_Edit.rename)),
         if (list.deletable == true)
-          action('Delete list', () => removeList(list), destructive: true),
+          action(says.deleteList, () => removeList(list), destructive: true),
       ],
     ],
     child: child,
@@ -716,7 +718,7 @@ class _TasksState extends State<_Tasks> {
       query: {'revision': '${revisionOf(row)}'},
       item: row is ShoppingItem ? row : null,
       chore: row is WeeklyChore ? row : null,
-      done: removed('Deleted “$name”.', 'Undo delete'),
+      done: removed(says.deletedTask(name), says.undoDelete),
     );
   }
 
@@ -735,22 +737,22 @@ class _TasksState extends State<_Tasks> {
                   (taskName.text != row.title ||
                       due != row.dueOn ||
                       taskAssignee != row.assignee))) {
-      setState(() => notice = 'Save your changes before you move it.');
+      setState(() => notice = says.saveBeforeMove);
       return;
     }
     final to = await showStubeChoiceSheet<_ListInfo, _ListInfo>(
       context: context,
-      title: 'Move to …',
+      title: says.moveTo,
       choices: [
         ...lists.where(isOwn),
         ...lists.where((row) => !isOwn(row)),
       ].where((list) => list.id != selected).toList(),
-      labelOf: (list) => list.name,
+      labelOf: nameOf,
       row: (context, list) => ListTile(
         leading: isOwn(list)
-            ? const StubeIcon('lock', semanticLabel: 'Only you')
-            : const StubeIcon('household', semanticLabel: 'Household'),
-        title: Text(list.name),
+            ? StubeIcon('lock', semanticLabel: says.onlyYou)
+            : StubeIcon('household', semanticLabel: says.household),
+        title: Text(nameOf(list)),
         onTap: () => Navigator.pop(context, list),
       ),
     );
@@ -766,25 +768,21 @@ class _TasksState extends State<_Tasks> {
       final agreed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: Text('Move “$name” to ${to.name}?'),
+          title: Text(says.moveQuestion(name, nameOf(to))),
           content: Text(
             [
-              if (isOwn(to))
-                'Only you will see it. It disappears for the others.'
-              else if (mine)
-                'Everyone in this household except guests will see and can '
-                    'change it.',
-              if (becomesMine) 'It becomes your task.',
+              if (isOwn(to)) says.moveHides else if (mine) says.moveShows,
+              if (becomesMine) says.becomesYours,
             ].join(' '),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
+              child: Text(says.cancel),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: Text('Move to ${to.name}'),
+              child: Text(says.moveConfirm(nameOf(to))),
             ),
           ],
         ),
@@ -796,10 +794,10 @@ class _TasksState extends State<_Tasks> {
       {'list_id': to.id, 'revision': revisionOf(row)},
       item: row is ShoppingItem ? row : null,
       chore: row is WeeklyChore ? row : null,
-      gone: 'That task or list was removed.',
+      gone: says.taskOrListGone,
       done: (_) {
         endTask();
-        return 'Moved “$name” to ${to.name}.';
+        return says.moved(name, nameOf(to));
       },
     );
   }
@@ -808,15 +806,12 @@ class _TasksState extends State<_Tasks> {
     write(
       'shopping/clear-completed',
       {'list_id': ?selected},
-      gone: 'That list was removed.',
+      gone: says.listGone,
       done: (result) {
         // Others may have changed the list since this screen read it.
         final count = (result! as Map<String, dynamic>)['count'] as int;
-        if (count == 0) return 'There was nothing left to clear.';
-        final tasks = count == 1 ? 'task' : 'tasks';
-        return removed('Cleared $count completed $tasks.', 'Undo clear')(
-          result,
-        );
+        if (count == 0) return says.nothingToClear;
+        return removed(says.cleared(count), says.undoClear)(result);
       },
     );
   }
@@ -824,24 +819,19 @@ class _TasksState extends State<_Tasks> {
   /// An added list goes with its tasks, so the person agrees first.
   Future<void> removeList(_ListInfo list) async {
     if (isOwn(list)) {
-      final tasks = list.tasks == 0
-          ? 'This deletes the list. It has no tasks.'
-          : 'This deletes the list with its ${countOf(list)}.';
       final agreed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: Text('Delete “${list.name}”?'),
-          content: Text(
-            '$tasks You can restore it for 30 days under Deleted lists.',
-          ),
+          title: Text(says.deleteListQuestion(list.name)),
+          content: Text(says.deleteListEffect(list.tasks)),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
+              child: Text(says.cancel),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Delete list'),
+              child: Text(says.deleteList),
             ),
           ],
         ),
@@ -851,40 +841,45 @@ class _TasksState extends State<_Tasks> {
     deleteList(list);
   }
 
-  String countOf(_ListInfo list) =>
-      list.tasks == 1 ? '1 task' : '${list.tasks} tasks';
-
   Future<void> restoreList() async {
     final list = await showStubeChoiceSheet<_ListInfo, _ListInfo>(
       context: context,
-      title: 'Deleted lists',
+      title: says.deletedLists,
       choices: deleted,
-      labelOf: (list) => list.name,
-      row: (context, list) => ListTile(
+      labelOf: nameOf,
+      row: (context, list) => _ActionTile(
         title: Text(list.name),
         subtitle: inDeviceLocale(
           Builder(
             builder: (context) => Text(
-              '${countOf(list)}, until '
-              '${MaterialLocalizations.of(context).formatShortDate(list.until!.toLocal())}',
+              says.restorable(
+                list.tasks,
+                MaterialLocalizations.of(context)
+                    .formatShortDate(list.until!.toLocal()),
+              ),
             ),
           ),
         ),
-        trailing: TextButton(
-          onPressed: () => Navigator.pop(context, list),
-          child: Text('Restore', semanticsLabel: 'Restore ${list.name}'),
-        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, list),
+            child: Text(
+              says.restore(),
+              semanticsLabel: says.restore(list.name),
+            ),
+          ),
+        ],
       ),
     );
     if (list == null || !mounted) return;
     write(
       'lists/${list.id}/restore',
       null,
-      gone: '“${list.name}” cannot be restored any more.',
+      gone: says.notRestorable(list.name),
       done: (_) {
         clearDraft();
         selected = list.id;
-        return 'Restored the list “${list.name}”.';
+        return says.restored(list.name);
       },
     );
   }
@@ -896,13 +891,12 @@ class _TasksState extends State<_Tasks> {
       method: 'delete',
       list: list,
       query: {'revision': '${list.revision}'},
-      gone: 'That list was already removed.',
+      gone: says.listAlreadyGone,
       done: (_) {
         endEdit();
         clearDraft();
         selected = null;
-        return 'Deleted the list “${list.name}”.'
-            '${isOwn(list) ? ' You can restore it under Deleted lists.' : ''}';
+        return says.listDeleted(list.name, restorable: isOwn(list));
       },
     );
   }
@@ -930,7 +924,7 @@ class _TasksState extends State<_Tasks> {
   void saveName() {
     final name = listName.text.trim();
     if (name.isEmpty || name.runes.length > 80) {
-      setState(() => notice = 'Enter a list name of 1–80 characters.');
+      setState(() => notice = says.enterListName);
       return;
     }
     final row = original;
@@ -947,20 +941,18 @@ class _TasksState extends State<_Tasks> {
       edit: editing,
       list: row,
       keep: true,
-      gone: 'That list was already removed.',
+      gone: says.listAlreadyGone,
     );
   }
 
   void addMany() {
     final tasks = pastedTasks(label.text);
-    if (tasks.isEmpty || pastedRefusal(tasks) != null) return;
+    if (tasks.isEmpty || pastedRefusal(says, tasks) != null) return;
     write(
       'shopping/batch',
       {'labels': tasks, 'list_id': ?selected},
       add: true,
-      gone:
-          'Nothing was added. The list was removed, or this server needs an '
-          'update.',
+      gone: says.nothingAdded,
     );
   }
 
@@ -969,13 +961,7 @@ class _TasksState extends State<_Tasks> {
     final assignee = mine ? widget.ctx.session.accountId : this.assignee;
     final date = due?.toIso8601String().substring(0, 10);
     if (text.isEmpty || weekly && (assignee == null || date == null)) {
-      setState(
-        () => notice = weekly
-            ? mine
-                  ? 'Enter a task and date.'
-                  : 'Enter a task, date and assignee.'
-            : 'Enter a task.',
-      );
+      setState(() => notice = says.enterTask(weekly: weekly, who: !mine));
       return;
     }
     if (weekly) {
@@ -990,15 +976,20 @@ class _TasksState extends State<_Tasks> {
     }
   }
 
-  // Hub's words are English; the date and its picker follow the device.
+  // A date and its picker follow the device: its region, or its language on an English page.
   Widget inDeviceLocale(Widget child) => Builder(
     builder: (context) {
       final device = View.of(context).platformDispatcher.locale;
+      final page = StubeTranslated.languageOf(this.context);
+      final follows =
+          page == StubeLanguage.english ||
+          device.languageCode == page.locale.languageCode;
       return Localizations.override(
         context: context,
-        locale: GlobalMaterialLocalizations.delegate.isSupported(device)
+        locale:
+            follows && GlobalMaterialLocalizations.delegate.isSupported(device)
             ? device
-            : const Locale('en'),
+            : page.locale,
         delegates: GlobalMaterialLocalizations.delegates,
         child: child,
       );
@@ -1020,19 +1011,20 @@ class _TasksState extends State<_Tasks> {
   }
 
   Widget dateButton(
-    String label,
-    String empty,
     DateTime? value,
-    VoidCallback? onPressed,
-  ) => inDeviceLocale(
+    VoidCallback? onPressed, {
+    bool first = false,
+  }) => inDeviceLocale(
     Builder(
       builder: (context) => OutlinedButton(
         onPressed: onPressed,
         child: Text(
-          value == null
-              ? empty
-              : '$label: '
-                    '${MaterialLocalizations.of(context).formatFullDate(value)}',
+          says.dueDate(
+            value == null
+                ? null
+                : MaterialLocalizations.of(context).formatFullDate(value),
+            first: first,
+          ),
         ),
       ),
     ),
@@ -1052,7 +1044,7 @@ class _TasksState extends State<_Tasks> {
         DropdownButton<String>(
           icon: const StubeIcon('chevron-down'),
           value: value,
-          hint: const Text('Assigned to'),
+          hint: Text(says.assignedTo),
           isExpanded: true,
           items: [
             for (final m in names.entries)
@@ -1068,7 +1060,7 @@ class _TasksState extends State<_Tasks> {
   /// The lists by who sees them, or all together from a server that has no private one.
   List<DropdownMenuItem<String>> listChoices() {
     DropdownMenuItem<String> choice(_ListInfo row) =>
-        DropdownMenuItem(value: row.id, child: Text(row.name));
+        DropdownMenuItem(value: row.id, child: Text(nameOf(row)));
     DropdownMenuItem<String> heading(String text) => DropdownMenuItem(
       enabled: false,
       child: Semantics(
@@ -1079,10 +1071,9 @@ class _TasksState extends State<_Tasks> {
     final own = lists.where(isOwn);
     final shared = lists.where((row) => !isOwn(row));
     return [
-      if (own.isNotEmpty) heading('Only you'),
+      if (own.isNotEmpty) heading(says.onlyYou),
       ...own.map(choice),
-      if (own.isNotEmpty && shared.isNotEmpty)
-        heading('Shared with the household'),
+      if (own.isNotEmpty && shared.isNotEmpty) heading(says.sharedLists),
       ...shared.map(choice),
     ];
   }
@@ -1096,14 +1087,7 @@ class _TasksState extends State<_Tasks> {
         children: [
           StubeIcon(only ? 'lock' : 'household'),
           SizedBox(width: tokens.space2),
-          Expanded(
-            child: Text(
-              only
-                  ? 'Only you can see and edit the tasks in this list.'
-                  : 'Everyone in this household except guests can see and edit '
-                        'this list.',
-            ),
-          ),
+          Expanded(child: Text(says.audience(onlyYou: only))),
         ],
       ),
     );
@@ -1116,7 +1100,7 @@ class _TasksState extends State<_Tasks> {
       Semantics(
         header: true,
         child: Text(
-          'Who sees it',
+          says.whoSeesIt,
           style: Theme.of(context).textTheme.titleSmall,
         ),
       ),
@@ -1128,15 +1112,13 @@ class _TasksState extends State<_Tasks> {
             RadioListTile<bool>(
               value: true,
               enabled: enabled,
-              title: const Text('Only you'),
+              title: Text(says.onlyYou),
             ),
             RadioListTile<bool>(
               value: false,
               enabled: enabled,
-              title: const Text('Everyone in your household'),
-              subtitle: const Text(
-                'Except guests. They can also change the tasks and the list.',
-              ),
+              title: Text(says.everyone),
+              subtitle: Text(says.everyoneMeaning),
             ),
           ],
         ),
@@ -1155,12 +1137,10 @@ class _TasksState extends State<_Tasks> {
         controller: taskName,
         enabled: enabled,
         autofocus: true,
-        decoration: const InputDecoration(labelText: 'Name'),
+        decoration: InputDecoration(labelText: says.name),
       ),
       if (task is WeeklyChore) ...[
         dateButton(
-          'Due date',
-          'Choose due date',
           taskDue,
           enabled
               ? () => unawaited(pickDue(taskDue, (day) => taskDue = day))
@@ -1177,12 +1157,12 @@ class _TasksState extends State<_Tasks> {
         children: [
           TextButton(
             onPressed: enabled ? () => deleteTask(task!) : null,
-            child: const Text('Delete'),
+            child: Text(says.delete),
           ),
           if (canMove)
             TextButton(
               onPressed: enabled ? () => unawaited(moveTask(task!)) : null,
-              child: const Text('Move to …'),
+              child: Text(says.moveTo),
             ),
           TextButton(
             // Retry would still send what a closed form showed.
@@ -1192,11 +1172,11 @@ class _TasksState extends State<_Tasks> {
                     notice = null;
                   })
                 : null,
-            child: const Text('Cancel'),
+            child: Text(says.cancel),
           ),
           FilledButton(
             onPressed: enabled ? saveTask : null,
-            child: const Text('Save'),
+            child: Text(says.save),
           ),
         ],
       ),
@@ -1206,14 +1186,14 @@ class _TasksState extends State<_Tasks> {
   @override
   Widget build(BuildContext context) {
     if (denied) {
-      return const ModuleStatusPage(
-        title: 'Tasks unavailable',
-        description: 'Check your household access or sign in again.',
+      return ModuleStatusPage(
+        title: says.unavailable,
+        description: says.unavailableMeaning,
       );
     }
     final items = shopping;
     if (items == null && busy) {
-      return const StubeLoading(label: 'Loading tasks…');
+      return StubeLoading(label: says.loading);
     }
     final enabled = !busy && retry == null;
     final idle = this.idle;
@@ -1221,10 +1201,10 @@ class _TasksState extends State<_Tasks> {
     final chosen = lists.where((row) => row.id == selected).firstOrNull;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final lines = many ? pastedTasks(label.text) : const <String>[];
-    final refusal = pastedRefusal(lines);
+    final refusal = pastedRefusal(says, lines);
     Widget more(Object row, String name) => IconButton(
       icon: const StubeIcon('more'),
-      tooltip: 'Edit $name',
+      tooltip: says.edit(name),
       onPressed: idle ? () => beginTask(row) : null,
     );
     bool open(String id) => task != null && idOf(task!) == id;
@@ -1234,18 +1214,15 @@ class _TasksState extends State<_Tasks> {
         ? taskForm(enabled)
         : taskMenu(
             item,
-            ListTile(
+            _ActionTile(
               title: Text(item.label),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextButton(
-                    onPressed: idle ? () => check(item) : null,
-                    child: Text(checkWord(item)),
-                  ),
-                  if (corrections) more(item, item.label),
-                ],
-              ),
+              actions: [
+                TextButton(
+                  onPressed: idle ? () => check(item) : null,
+                  child: Text(checkWord(item)),
+                ),
+                if (corrections) more(item, item.label),
+              ],
             ),
           );
 
@@ -1281,7 +1258,7 @@ class _TasksState extends State<_Tasks> {
               if (lists.any((list) => !isOwn(list)))
                 TextButton(
                   onPressed: idle ? () => beginEdit(_Edit.create) : null,
-                  child: const Text('New list'),
+                  child: Text(says.newList),
                 ),
               if (chosen == null || !isFixed(chosen))
                 TextButton(
@@ -1291,12 +1268,12 @@ class _TasksState extends State<_Tasks> {
               if (deleted.isNotEmpty)
                 TextButton(
                   onPressed: idle ? () => unawaited(restoreList()) : null,
-                  child: const Text('Deleted lists'),
+                  child: Text(says.deletedLists),
                 ),
             ],
             TextButton(
               onPressed: busy ? null : refresh,
-              child: const Text('Refresh'),
+              child: Text(says.refresh),
             ),
           ],
         ),
@@ -1311,7 +1288,7 @@ class _TasksState extends State<_Tasks> {
             controller: listName,
             enabled: enabled,
             autofocus: true,
-            decoration: const InputDecoration(labelText: 'List name'),
+            decoration: InputDecoration(labelText: says.listNameLabel),
             onSubmitted: enabled ? (_) => saveName() : null,
           ),
           if (adds && editing == _Edit.create) whoSeesIt(tokens, enabled),
@@ -1320,7 +1297,7 @@ class _TasksState extends State<_Tasks> {
               if (editing == _Edit.rename && chosen?.deletable == true)
                 TextButton(
                   onPressed: enabled ? () => removeList(chosen!) : null,
-                  child: const Text('Delete list'),
+                  child: Text(says.deleteList),
                 ),
               TextButton(
                 onPressed: enabled
@@ -1329,11 +1306,11 @@ class _TasksState extends State<_Tasks> {
                         notice = null;
                       })
                     : null,
-                child: const Text('Cancel'),
+                child: Text(says.cancel),
               ),
               FilledButton(
                 onPressed: enabled ? saveName : null,
-                child: Text(editing == _Edit.create ? 'Create' : 'Save'),
+                child: Text(editing == _Edit.create ? says.create : says.save),
               ),
             ],
           ),
@@ -1353,7 +1330,7 @@ class _TasksState extends State<_Tasks> {
               if (!many && !originalApi) const PastedTasksFormatter(),
             ],
             decoration: InputDecoration(
-              labelText: many ? 'Tasks, one on each line' : 'Task',
+              labelText: says.task(many: many),
               errorText: refusal,
               errorMaxLines: 3,
             ),
@@ -1372,7 +1349,7 @@ class _TasksState extends State<_Tasks> {
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: ChoiceChip(
-                label: const Text('Repeat weekly'),
+                label: Text(says.repeatWeekly),
                 selected: weekly,
                 onSelected: enabled
                     ? (value) => setState(() => weekly = value)
@@ -1381,12 +1358,11 @@ class _TasksState extends State<_Tasks> {
             ),
           if (weekly && !many) ...[
             dateButton(
-              'First due date',
-              'Choose first due date',
               due,
               enabled
                   ? () => unawaited(pickDue(due, (day) => due = day))
                   : null,
+              first: true,
             ),
             if (!mine)
               assigneePicker(
@@ -1402,23 +1378,18 @@ class _TasksState extends State<_Tasks> {
               children: [
                 TextButton(
                   onPressed: enabled ? () => setState(clearDraft) : null,
-                  child: const Text('Cancel'),
+                  child: Text(says.cancel),
                 ),
                 FilledButton(
                   onPressed: idle && lines.isNotEmpty && refusal == null
                       ? addMany
                       : null,
-                  child: Text(
-                    'Add ${lines.length} ${lines.length == 1 ? 'task' : 'tasks'}',
-                  ),
+                  child: Text(says.add(lines.length)),
                 ),
               ],
             )
           else
-            FilledButton(
-              onPressed: idle ? add : null,
-              child: const Text('Add'),
-            ),
+            FilledButton(onPressed: idle ? add : null, child: Text(says.add())),
           for (final item in items)
             if (!completed(item)) itemTile(item),
           for (final chore in chores)
@@ -1434,8 +1405,8 @@ class _TasksState extends State<_Tasks> {
                       title: Text(chore.title),
                       subtitle: Text(
                         mine
-                            ? chore.dueOn
-                            : '${names[chore.assignee] ?? "Unassigned"} · ${chore.dueOn}',
+                            ? says.day(chore.dueOn)
+                            : '${names[chore.assignee] ?? says.unassigned} · ${says.day(chore.dueOn)}',
                       ),
                       trailing: corrections ? more(chore, chore.title) : null,
                     ),
@@ -1461,14 +1432,14 @@ class _TasksState extends State<_Tasks> {
                   Semantics(
                     header: true,
                     child: Text(
-                      'Completed',
+                      says.completed,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
                   if (corrections)
                     TextButton(
                       onPressed: idle ? clearCompleted : null,
-                      child: const Text('Clear completed'),
+                      child: Text(says.clearCompleted),
                     ),
                 ],
               ),
@@ -1486,7 +1457,7 @@ class _TasksState extends State<_Tasks> {
         SizedBox(
           height: tokens.space1,
           child: busy
-              ? const LinearProgressIndicator(semanticsLabel: 'Updating tasks')
+              ? LinearProgressIndicator(semanticsLabel: says.updating)
               : null,
         ),
         if (stale || notice != null || retry != null || undoable != null)
@@ -1498,10 +1469,7 @@ class _TasksState extends State<_Tasks> {
                 if (stale)
                   Semantics(
                     liveRegion: true,
-                    child: const StubeMessageBlock.error(
-                      message:
-                          'Could not refresh. These tasks may be out of date.',
-                    ),
+                    child: StubeMessageBlock.error(message: says.stale),
                   ),
                 if (notice != null)
                   Semantics(liveRegion: true, child: Text(notice!)),
@@ -1516,7 +1484,7 @@ class _TasksState extends State<_Tasks> {
                             ? () => write(
                                 'deletions/${undoable.deletion}/restore',
                                 null,
-                                gone: 'Undo is no longer possible.',
+                                gone: says.undoGone,
                               )
                             : null,
                         child: Text(undoable.label),
@@ -1526,13 +1494,48 @@ class _TasksState extends State<_Tasks> {
                 if (stale || retry != null)
                   FilledButton(
                     onPressed: retry ?? (busy ? null : refresh),
-                    child: const Text('Retry'),
+                    child: Text(says.retry),
                   ),
               ],
             ),
           ),
         Expanded(child: list),
       ],
+    );
+  }
+}
+
+/// A row whose actions move below its words at large text sizes, where they
+/// would leave the words no room.
+class _ActionTile extends StatelessWidget {
+  const _ActionTile({
+    required this.title,
+    required this.actions,
+    this.subtitle,
+  });
+
+  final Widget title;
+  final Widget? subtitle;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.textScalerOf(context).scale(1) >= 1.5) {
+      return ListTile(
+        title: title,
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ?subtitle,
+            Wrap(children: actions),
+          ],
+        ),
+      );
+    }
+    return ListTile(
+      title: title,
+      subtitle: subtitle,
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: actions),
     );
   }
 }

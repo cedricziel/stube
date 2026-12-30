@@ -13,6 +13,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/german_screen.dart';
 import 'support/household_server.dart';
 
 const sam = 'stube:core:account:sam';
@@ -167,24 +168,7 @@ void main() {
   ]) {
     testWidgets('the_members_page_is_in_${language.name}', (tester) async {
       final formal = language == StubeLanguage.germanFormal;
-      final english = RegExp(
-        r'\b(the|your|you|and|is|are|not|to|from|for|again|this|now|member|sign|used|expires|remove|cancel)\b',
-        caseSensitive: false,
-      );
-      final informal = RegExp(
-        r'\b(du|dein\w*|dir|dich|versuche|prüfe|verwende|gib|melde|schick|sieh)\b',
-        caseSensitive: false,
-      );
-      void allGerman() {
-        final texts = tester
-            .widgetList<RichText>(find.byType(RichText))
-            .map((text) => text.text.toPlainText())
-            .where((text) => !text.startsWith('@'))
-            .toList();
-        expect(texts, isNotEmpty);
-        expect(texts.where(english.hasMatch), isEmpty);
-        if (formal) expect(texts.where(informal.hasMatch), isEmpty);
-      }
+      void allGerman() => expectGerman(tester, formal: formal);
 
       Future<void> press(Finder finder) async {
         await tap(tester, finder);
