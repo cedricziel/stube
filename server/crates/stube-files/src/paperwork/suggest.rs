@@ -27,36 +27,48 @@ const MAX_SENDER_LINE: usize = 200;
 /// after `today` is no date of a letter.
 pub(super) fn suggest(text: &str, known: &[String], today: Date) -> Paperwork {
     let lines = lines(text);
-    let first_page = lines.split(|line| *line == GAP).next().unwrap_or_default();
+    let first: Vec<_> = filled(first_part(text)).collect();
     let (amount_minor, currency) = amount(&lines).unzip();
     Paperwork {
-        supplier: supplier(first_page, known),
-        document_date: day(first_page, today),
+        supplier: supplier(&first, known),
+        document_date: day(&first, today),
         amount_minor,
         currency: currency.map(str::to_owned),
     }
 }
 
-/// The lines that hold something, of both ends of `text`. A line that the cut goes through is
-/// left out, so half a number or a total without its label is never read.
+/// The lines that hold something, of both ends of `text`.
 fn lines(text: &str) -> Vec<&str> {
-    fn filled(part: &str) -> impl Iterator<Item = &str> {
-        part.lines().map(str::trim).filter(|line| !line.is_empty())
-    }
     if text.len() <= 2 * PART {
         return filled(text).collect();
     }
-    let cut = |mut at: usize| {
-        while !text.is_char_boundary(at) {
-            at -= 1;
-        }
-        text.split_at(at)
-    };
-    let head = cut(PART).0;
-    let tail = cut(text.len() - PART).1;
-    let head = head.rfind('\n').map_or("", |end| &head[..end]);
+    let tail = cut(text, text.len() - PART).1;
     let tail = tail.find('\n').map_or("", |start| &tail[start..]);
-    filled(head).chain([GAP]).chain(filled(tail)).collect()
+    filled(first_part(text))
+        .chain([GAP])
+        .chain(filled(tail))
+        .collect()
+}
+
+fn filled(part: &str) -> impl Iterator<Item = &str> {
+    part.lines().map(str::trim).filter(|line| !line.is_empty())
+}
+
+/// The start of `text`. A line that the cut goes through is left out, here and in [`lines`], so
+/// half a number or a total without its label is never read.
+fn first_part(text: &str) -> &str {
+    if text.len() <= PART {
+        return text;
+    }
+    let head = cut(text, PART).0;
+    head.rfind('\n').map_or("", |end| &head[..end])
+}
+
+fn cut(text: &str, mut at: usize) -> (&str, &str) {
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    text.split_at(at)
 }
 
 /// Where a word that begins with `start` begins in `line`, both in lower case.
@@ -113,9 +125,10 @@ fn agreed<T: Copy + PartialEq>(
             on(line, rest)
         } else {
             // In columns that were read one after the other, the next value belongs to
-            // another label.
+            // another label. A lone number is the page.
             let column = lines
                 .get(at + 2)
+                .filter(|next| next.contains(|c: char| !c.is_ascii_digit()))
                 .is_some_and(|next| !matches!(alone(next), Said::Nothing))
                 || at.checked_sub(1).is_some_and(|before| {
                     let before = lines[before];
@@ -252,7 +265,7 @@ fn amount(lines: &[&str]) -> Option<Money> {
                 }
                 match amounts(line)[..] {
                     [Some(money)] => Said::Value(money),
-                    [] if !names_money(line) => Said::Nothing,
+                    [] if !names_money(line) && !only_number(line) => Said::Nothing,
                     _ => Said::Unsure,
                 }
             },
@@ -269,7 +282,8 @@ fn amount(lines: &[&str]) -> Option<Money> {
     None
 }
 
-/// Whether another line speaks against `total`: a part that is paid already, or a larger total.
+/// Whether another line speaks against `total`: a part that is paid already, or a total that is
+/// larger or not sure.
 /// A smaller one is often the sum before tax.
 fn contested(lines: &[&str], total: Money) -> bool {
     lines.iter().any(|line| {
@@ -280,8 +294,7 @@ fn contested(lines: &[&str], total: Money) -> bool {
                 .is_some_and(|rest| {
                     amounts(rest)
                         .into_iter()
-                        .flatten()
-                        .any(|(minor, _)| minor.abs() > total.0.abs())
+                        .any(|money| money.is_none_or(|(minor, _)| minor.abs() > total.0.abs()))
                 })
     })
 }
@@ -293,7 +306,7 @@ fn total_in(line: &str, rest: &str) -> Said<Money> {
     };
     found.dedup();
     match found[..] {
-        [] if names_money(rest) => Said::Unsure,
+        [] if names_money(rest) || starts_with_number(rest) => Said::Unsure,
         [] => Said::Nothing,
         [money] => Said::Value(money),
         // Net, tax and total in one line, or a total with the tax in it.
@@ -308,7 +321,8 @@ fn total_in(line: &str, rest: &str) -> Said<Money> {
                         .iter()
                         .all(|(part, other)| *other == code && (*part < 0) == (minor < 0))
                         && (sum == minor.checked_mul(2)
-                            || has_any(&line.to_lowercase(), &INCLUDED)) =>
+                            || (has_any(&line.to_lowercase(), &INCLUDED)
+                                && !TOTALS.iter().any(|labels| after(rest, labels).is_some()))) =>
                 {
                     Said::Value((minor, code))
                 }
@@ -328,6 +342,29 @@ fn names_money(text: &str) -> bool {
             word.contains(['.', ','])
                 && (minor(word, 2).is_some() || word.trim_matches(['0', '.', ',']).is_empty())
         })
+}
+
+/// Whether `word` is a number and nothing else, such as `0` or `1,234`, and no date.
+fn is_number(word: &str) -> bool {
+    word.chars()
+        .all(|c| c.is_ascii_digit() || SEPARATORS.contains(&c))
+        && in_figures(word).is_none()
+}
+
+fn only_number(line: &str) -> bool {
+    let mut words = words(line);
+    words.next().is_some_and(is_number) && words.next().is_none()
+}
+
+/// Whether a number without a currency follows a label: a sum, unless it begins a date or counts
+/// days.
+fn starts_with_number(rest: &str) -> bool {
+    let start: Vec<_> = words(rest).take(3).collect();
+    start.first().is_some_and(|word| is_number(word))
+        && in_words(&start).is_none()
+        && !start
+            .get(1)
+            .is_some_and(|unit| has_any(&unit.to_lowercase(), &["tag", "day", "woche", "week"]))
 }
 
 /// Every amount in `line` that has its currency beside it, `None` for one that cannot be read
@@ -363,6 +400,13 @@ fn is_dash(c: char) -> bool {
 }
 
 fn beside_currency(before: &str, behind: &str) -> bool {
+    // "90,1O €": a misread digit between the number and its currency.
+    let behind = behind
+        .char_indices()
+        .take(LONGEST_CURRENCY + 1)
+        .find(|(_, c)| !c.is_alphanumeric())
+        .filter(|(at, _)| code(&behind[..*at]).is_none())
+        .map_or(behind, |(at, _)| &behind[at..]);
     let sign = |c: char| is_gap(c) || is_dash(c);
     !behind.trim_start().starts_with('%')
         && (currency_at_start(behind.trim_start_matches(sign)).is_some()
@@ -589,7 +633,7 @@ const WRITTEN: [&str; 10] = [
 const DATED: [&str; 2] = ["datum", "date"];
 
 /// A line with one of these holds another day.
-const OTHER_DAY: [&str; 38] = [
+const OTHER_DAY: [&str; 39] = [
     "abrechnung",
     "am",
     "appointment",
@@ -628,6 +672,7 @@ const OTHER_DAY: [&str; 38] = [
     "your",
     "zahlbar",
     "zeitraum",
+    "zum",
 ];
 
 const MONTHS: [(&[&str], Month); 12] = [
@@ -656,10 +701,7 @@ fn day(lines: &[&str], today: Date) -> Option<Date> {
     // Somewhere the next day has begun already.
     let latest = today.next_day().unwrap_or(today);
     let fits = |day: &Date| *day <= latest && day.year() >= 1950;
-    let alone = |line: &str| match days(line)[..] {
-        [day] if words(line).count() <= 3 => day.into(),
-        _ => Said::Nothing,
-    };
+    let alone = |line: &str| only_day(line, 3).map_or(Said::Nothing, Said::from);
     let labels: [(Label, &[&str]); 2] = [(written, &WRITTEN), (dated, &DATED)];
     for (label, names) in labels {
         let on = |_: &str, rest: &str| labelled(rest, names);
@@ -675,10 +717,8 @@ fn day(lines: &[&str], today: Date) -> Option<Date> {
     let mut top = lines
         .iter()
         .take(DATE_LINES)
-        .filter_map(|line| match days(line)[..] {
-            [day] if words(line).count() <= 6 && !other_day(&line.to_lowercase()) => Some(day),
-            _ => None,
-        });
+        .filter(|line| !other_day(&line.to_lowercase()))
+        .filter_map(|line| only_day(line, 6));
     let Written::Day(day) = top.next()? else {
         return None;
     };
@@ -736,7 +776,7 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|word| !word.is_empty())
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Written {
     Day(Date),
     /// It has two readings, such as 03/04/2026.
@@ -750,6 +790,20 @@ impl From<Written> for Said<Date> {
             Written::Twice => Self::Unsure,
         }
     }
+}
+
+/// The day in a line of at most `most` words. Different days are none that is sure.
+fn only_day(line: &str, most: usize) -> Option<Written> {
+    if words(line).count() > most {
+        return None;
+    }
+    let days = days(line);
+    let first = *days.first()?;
+    Some(if days.iter().all(|day| *day == first) {
+        first
+    } else {
+        Written::Twice
+    })
 }
 
 fn days(text: &str) -> Vec<Written> {

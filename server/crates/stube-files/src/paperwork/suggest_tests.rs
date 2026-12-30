@@ -130,6 +130,52 @@ const LETTERS: [(&str, &str, Values<'static>); 10] = [
     ),
 ];
 
+/// Written after the rules, to see what the strict ones cost.
+const MORE_LETTERS: [(&str, &str, Values<'static>); 3] = [
+    (
+        "a phone bill with monthly items",
+        "Beispiel Telefon GmbH · Funkweg 9 · 12345 Musterstadt\nFamilie Muster\nGartenweg 5\n\
+         12345 Musterstadt\nIhre Rechnung für November 2026\nKundennummer 5550123\n\
+         Rechnungsnummer 2026-11-778\nRechnungsdatum 02.12.2026\n\
+         Monatlicher Grundpreis 01.11.2026 - 30.11.2026 29,95 €\nMonatliche Miete Router 4,99 €\n\
+         Verbindungen 1,26 €\nSumme netto 30,42 €\nUmsatzsteuer 19 % 5,78 €\n\
+         Rechnungsbetrag 36,20 €\n\
+         Den Betrag buchen wir am 10.12.2026 von Ihrem Konto ab.\n",
+        (
+            Some("Beispiel Telefon GmbH"),
+            Some("2026-12-02"),
+            Some((3620, "EUR")),
+        ),
+    ),
+    (
+        "a bill with a down payment and the rest to pay",
+        "Tischlerei Muster GmbH\nHolzweg 3, 12345 Musterstadt\nFrau Erika Muster\n\
+         Rechnung Nr. 118\nDatum: 20.11.2026\nLieferung und Einbau vom 16.11.2026\n\
+         Einbauschrank 1 Stück 2.100,00 €\nMontage 6 Std. 400,00 €\nNettobetrag 2.500,00 €\n\
+         19 % MwSt. 475,00 €\nGesamtbetrag 2.975,00 €\n\
+         abzüglich Anzahlung vom 01.10.2026 1.000,00 €\nNoch zu zahlen 1.975,00 €\n\
+         Zahlbar innerhalb von 14 Tagen ohne Abzug.\n",
+        (
+            Some("Tischlerei Muster GmbH"),
+            Some("2026-11-20"),
+            Some((197_500, "EUR")),
+        ),
+    ),
+    (
+        "an insurance letter with a yearly and a monthly sum",
+        "Muster Versicherung AG\nPostfach 1000, 12345 Musterstadt\nHerrn Max Muster\n\
+         Musterstadt, 25.11.2026\nIhre Hausratversicherung Nr. 77-1234\n\
+         Sehr geehrter Herr Muster,\nIhr Beitrag ändert sich zum 01.01.2027.\n\
+         Jahresbeitrag inkl. Versicherungsteuer 312,60 €\nMonatlicher Beitrag 26,05 €\n\
+         Der Versicherungsschutz bleibt gleich.\n",
+        (
+            Some("Muster Versicherung AG"),
+            Some("2026-11-25"),
+            Some((31_260, "EUR")),
+        ),
+    ),
+];
+
 fn guess(text: &str) -> Paperwork {
     let (year, month, day) = TODAY;
     let today = Date::from_calendar_date(year, month, day).unwrap();
@@ -157,12 +203,12 @@ fn the_total_wins_over_other_amounts() {
     );
 }
 
-/// A wrong value costs more than a missing one, so none may be wrong.
-#[test]
-fn ten_letters_give_no_wrong_value() {
+/// How many values are right, and which ones are missing or wrong.
+fn compare(letters: &[(&str, &str, Values<'_>)]) -> (usize, Vec<String>, Vec<String>) {
     let (mut right, mut missing, mut wrong) = (0, Vec::new(), Vec::new());
-    for (name, text, (supplier, date, money)) in LETTERS {
+    for (name, text, (supplier, date, money)) in letters {
         let found = guess(text);
+        let money_found = found.amount_minor.zip(found.currency);
         let pairs = [
             ("sender", found.supplier, supplier.map(str::to_owned)),
             (
@@ -172,31 +218,46 @@ fn ten_letters_give_no_wrong_value() {
             ),
             (
                 "amount",
-                found
-                    .amount_minor
-                    .zip(found.currency)
-                    .map(|(minor, code)| format!("{minor} {code}")),
+                money_found.map(|(minor, code)| format!("{minor} {code}")),
                 money.map(|(minor, code)| format!("{minor} {code}")),
             ),
         ];
         for (field, found, want) in pairs {
-            if found == want {
-                right += 1;
-            } else if found.is_none() {
-                missing.push((name, field));
-            } else {
-                wrong.push((name, field, found));
+            match found {
+                found if found == want => right += 1,
+                None => missing.push(format!("{field} of {name}")),
+                Some(found) => wrong.push(format!("{field} of {name}: {found}")),
             }
         }
     }
-    assert_eq!(wrong, []);
+    (right, missing, wrong)
+}
+
+/// A wrong value costs more than a missing one, so none may be wrong.
+#[test]
+fn ten_letters_give_no_wrong_value() {
+    let (right, missing, wrong) = compare(&LETTERS);
+    assert_eq!(wrong, [""; 0]);
     let scan = LETTERS[4].0;
     let columns = LETTERS[9].0;
     assert_eq!(
         missing,
-        [(scan, "amount"), (columns, "date"), (columns, "amount"),]
+        [
+            format!("amount of {scan}"),
+            format!("date of {columns}"),
+            format!("amount of {columns}"),
+        ]
     );
     assert_eq!(right, 27);
+}
+
+#[test]
+fn three_more_letters_give_no_wrong_value() {
+    let (right, missing, wrong) = compare(&MORE_LETTERS);
+    assert_eq!(wrong, [""; 0]);
+    // Nothing says whether the yearly or the monthly sum is meant.
+    assert_eq!(missing, [format!("amount of {}", MORE_LETTERS[2].0)]);
+    assert_eq!(right, 8);
 }
 
 #[test]
@@ -221,10 +282,21 @@ fn an_amount_is_read_as_it_is_written() {
         ("Gesamtbetrag ........84,20 €", 8420),
         ("Gesamtbetrag . . . . 84 €", 8400),
         ("Rechnung 12, Gesamtbetrag 84,20 €", 8420),
+        // Numbers that are no money.
         ("Zu zahlen bis 17.11.2026\nGesamtbetrag 84,20 €", 8420),
+        ("Zu zahlen 17.11.2026\nGesamtbetrag 84,20 €", 8420),
+        ("Zu zahlen 17. November 2026\nGesamtbetrag 84,20 €", 8420),
+        (
+            "Zu zahlen innerhalb von 14 Tagen\nGesamtbetrag 84,20 €",
+            8420,
+        ),
+        ("Zu zahlen 14 Tage netto\nGesamtbetrag 84,20 €", 8420),
+        ("Zu zahlen\n14 Tage\nGesamtbetrag 84,20 €", 8420),
+        ("Rechnungsbetrag\n84,20 €\n1", 8420),
         ("Gesamtbetrag 84,20- €", -8420),
         ("Total EUR 84,20-", -8420),
         ("Summe 70,76 €\nGesamtbetrag 84,20 €", 8420),
+        ("Gesamtbetrag für 100kWh 84,20 €", 8420),
         ("Gesamtbetrag 84,20 € - zahlbar sofort", 8420),
         (
             "Gesamtbetrag 84,20 €\nAnzahlung 50,00 €\nZu zahlen 34,20 €",
@@ -285,6 +357,12 @@ fn a_doubtful_amount_is_not_suggested() {
         "Amount due\n0.00 GBP\nInvoice total 100.00 GBP",
         "Amount due 0.00\nInvoice total 100.00 GBP",
         "Amount due 50.00\nInvoice total 100.00 GBP",
+        "Amount due 0\nInvoice total 100.00 GBP",
+        "Amount due\n0\nInvoice total 100.00 GBP",
+        "Amount due: 1,234\nInvoice total 100.00 GBP",
+        "Zu zahlen 50\nGesamtbetrag 84,20 €",
+        "Zu zahlen\n50\nGesamtbetrag 84,20 €",
+        "Zu zahlen: 0,- bis 17.11.2026\nGesamtbetrag 84,20 €",
         "Total incl. -10.00 GBP 90.00 GBP",
         // Other signs between the thousands.
         "Total EUR 1\u{202f}234,56",
@@ -305,6 +383,11 @@ fn a_doubtful_amount_is_not_suggested() {
         // One of two numbers cannot be read.
         "Gesamtbetrag 84,20 € oder 1 234,56 €",
         "Gesamtbetrag 84,20 € 90,1O €",
+        "Invoice total 90,1O GBP or 84.20 GBP",
+        "Invoice total 84.20 GBP or 90,1O GBP",
+        "Invoice total 84.20 GBP\nTotal 1 234.56 GBP",
+        "Invoice total incl. VAT 84.20 GBP; Invoice total incl. VAT 90.10 GBP",
+        "Total amount incl. VAT 84.20 GBP, total 90.10 GBP",
         // Two totals, and a part that is paid already.
         "Gesamtbetrag 84,20 €\nTotal 90,10 €",
         "Gutschrift\nGesamtbetrag 84,20 €\nTotal 90,10 €",
@@ -330,6 +413,7 @@ fn the_invoice_date_wins_over_other_dates() {
         "Date: 3rd November 2026",
         "Invoice date: 03.11.2026 Due date: 17.11.2026",
         "Invoice date / Rechnungsdatum: 03.11.2026",
+        "Date:\n03.11.2026 / 2026-11-03",
         "Musterstadt, den 3. November 2026\nIhr Termin am 05.12.2026",
         "Nov 3, 2026",
     ] {
@@ -349,6 +433,8 @@ fn a_doubtful_date_is_not_suggested() {
         "Rechnungsdatum\n03/04/2026\nDatum 03.11.2026",
         "Invoice date: 03/04/26\nDate: 03.11.2026",
         "Rechnungsdatum 31.02.2026\nMusterstadt, 3. November 2026",
+        "Date:\n03.11.2026 / 04.11.2026\n05.11.2026",
+        "03.11.2026 / 04.11.2026\n05.11.2026",
         "Musterstadt, 3. November 2026\nMusterdorf, 4. November 2026",
         "Lieferdatum\nRechnungsdatum\n01.10.2026\n03.11.2026",
         "Geburtsdatum 04.05.1980",
@@ -425,6 +511,38 @@ fn a_long_text_is_read_at_both_ends() {
     assert_eq!(amount(&middle), None);
     let one_line = format!("Gesamtbetrag 84,20 € {}", "ä".repeat(40_000));
     assert_eq!(amount(&one_line), None);
+}
+
+/// Also when the whole text is short enough to look for the total in all of it.
+#[test]
+fn sender_and_date_come_from_the_first_part() {
+    let known = "Stadtwerke Süd\nRechnungsdatum 03.11.2026\n";
+    // One line, so that the eight lines of the letterhead reach over the limit.
+    let letter = |before: usize| {
+        let text = format!(
+            "{}\n{known}{}\nGesamtbetrag 84,20 €\n",
+            "x".repeat(before),
+            "x".repeat(4_000)
+        );
+        assert!(text.len() < 2 * super::PART);
+        guess(&text)
+    };
+    let inside = letter(super::PART - known.len() - 2);
+    assert_eq!(inside.supplier.as_deref(), Some("Stadtwerke Süd"));
+    let written = inside.document_date.map(|day| day.to_string());
+    assert_eq!(written.as_deref(), Some("2026-11-03"));
+    let outside = letter(super::PART);
+    assert_eq!((outside.supplier, outside.document_date), (None, None));
+    // The limit goes through the year.
+    let through = letter(super::PART - known.len() + 2);
+    assert_eq!(through.document_date, None);
+    for found in [
+        inside.amount_minor,
+        outside.amount_minor,
+        through.amount_minor,
+    ] {
+        assert_eq!(found, Some(8420));
+    }
 }
 
 /// Text from strangers: signs of several bytes, endless numbers and labels without a value.
