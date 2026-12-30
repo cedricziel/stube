@@ -126,6 +126,12 @@ class PhotosSearchController extends ChangeNotifier {
   /// opposite. A Retry, Enter and a loss of confirmation ask again.
   var _photosEnabled = false;
 
+  /// Whether photos were still being read at the last search; null until the server said it.
+  bool? _reading;
+
+  /// Whether photos are still being read, so that the results can miss some.
+  bool get stillReading => _reading ?? false;
+
   /// What a call made now belongs to; a call whose value changed is dropped.
   ///
   /// It changes when the results on screen change: a new search that clears them, the typed
@@ -517,6 +523,7 @@ class PhotosSearchController extends ChangeNotifier {
             ? PhotosSearchPhase.disabled
             : PhotosSearchPhase.noMatches;
       }
+      unawaited(_askReading());
     } on PhotosSearchFailure catch (failure) {
       if (_stale(token)) return;
       _inFlight = null;
@@ -535,6 +542,22 @@ class PhotosSearchController extends ChangeNotifier {
       }
     }
     _settled();
+  }
+
+  /// Asks whether photos are still being read, after each search until the server says that they
+  /// are not: the first reading does not start again. The results are complete without the
+  /// answer, so a failure shows nothing and the next search asks again.
+  Future<void> _askReading() async {
+    if (_reading == false) return;
+    final bool reading;
+    try {
+      reading = await client.stillReading();
+    } on Object {
+      return;
+    }
+    if (_disposed || reading == _reading) return;
+    _reading = reading;
+    notifyListeners();
   }
 
   /// A typed query the server asked to wait for: nothing is shown, the results stay, and the

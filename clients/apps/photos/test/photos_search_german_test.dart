@@ -131,6 +131,24 @@ void main() {
       expect(tester.takeException(), isNull);
     }
 
+    testWidgets('photos_that_are_still_read_in_${language.name}', (
+      tester,
+    ) async {
+      final rig = await open(tester);
+      final line = GermanSearchWords(formal: formal).stillReading;
+      rig.status = (_) async => searchStatus(reading: true);
+      await rig.submit('Hund');
+      expect(find.text(line), findsOneWidget);
+      checkScreen(tester);
+
+      rig.answer = (request) async => request.url.path == '/api/v1/search'
+          ? searchPage(0, 0)
+          : searchModules(photosEnabled: true);
+      await rig.submit('Katze');
+      expect(find.text(line), findsOneWidget);
+      checkScreen(tester);
+    });
+
     testWidgets('the_search_is_in_${language.name}', (tester) async {
       final rig = await open(tester, albums: true);
       rig

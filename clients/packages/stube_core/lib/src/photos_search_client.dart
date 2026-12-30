@@ -457,6 +457,30 @@ class PhotosSearchClient {
         : PhotosSearchEmptiness.disabled;
   }
 
+  /// Whether the household's photos are still being read for the first time, so that a search by
+  /// what a photo shows can miss some.
+  ///
+  /// False on a server without the route. Any other failure is thrown.
+  Future<bool> stillReading() async {
+    final session = _session;
+    if (session == null || !canSearch) throw const PhotosSearchUnavailable();
+    final generation = searchGeneration();
+    bool isFresh() => searchGeneration() == generation;
+    _checkCurrent(isFresh);
+    final PhotosStatus status;
+    try {
+      status = await _api(session, isFresh, () => canSearch).status();
+    } on StubeProblem catch (problem) {
+      if (problem.status != 404) throw _failure(problem, isFresh);
+      _checkCurrent(isFresh);
+      return false;
+    } on Object catch (error) {
+      throw _failure(error, isFresh);
+    }
+    _checkCurrent(isFresh);
+    return status.intelligence?.semantic.reading ?? false;
+  }
+
   _PhotosApi _api(
     AccountSession session,
     bool Function() isFresh,
@@ -567,9 +591,9 @@ class PhotosSearchClient {
   }
 }
 
-/// The two requests of a Photos search, over the generated runtime client.
+/// The requests of a Photos search, over the generated runtime client.
 ///
-/// They are the generated `CoreApi.search` and `listHouseholdModules` calls, written out so the
+/// [search] and [modules] are the generated `CoreApi` calls, written out so the
 /// decode of a 200 body can be told apart from everything else that can throw around it: a body
 /// that parses as JSON but has the wrong shape throws a [TypeError] out of the generated
 /// `fromJson`, and only that is turned into a generic [PhotosSearchFailure]. A transport, auth or
@@ -590,7 +614,6 @@ final class _PhotosApi {
     query: {
       'query': query,
       'type': type,
-      'mode': 'lexical',
       'cursor': cursor,
       'limit': limit?.toString(),
     },
@@ -604,6 +627,8 @@ final class _PhotosApi {
         decode: (json) => _decoded(json, (map) => ModulesPage.fromJson(map)),
         abortTrigger: abortTrigger,
       );
+
+  Future<PhotosStatus> status() => PhotosApi(_client).getPhotosStatus();
 
   static T _decoded<T>(Object? json, T Function(Map<String, dynamic>) decode) {
     try {
