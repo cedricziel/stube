@@ -649,6 +649,20 @@ export async function versions(
   return data;
 }
 
+/** What an earlier save says; null when it cannot be shown as text. */
+export async function versionText(
+  api: ApiAccess,
+  id: string,
+  version: number,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const { data } = await clientOf(api).GET("/api/files/v1/files/{id}/versions/{version}/text", {
+    params: { path: { id: pathId(id), version: String(version) } },
+    signal,
+  });
+  return data.text ?? null;
+}
+
 export async function restoreVersion(
   api: ApiAccess,
   id: string,

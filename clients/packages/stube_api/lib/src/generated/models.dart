@@ -11352,6 +11352,22 @@ enum UpdateOutcome {
   String toJson() => wire;
 }
 
+class VersionText {
+  const VersionText({this.text, required this.version});
+
+  factory VersionText.fromJson(Map<String, dynamic> json) => VersionText(
+    text: json['text'] == null ? null : json['text'] as String,
+    version: json['version'] as int,
+  );
+
+  final String? text;
+  final int version;
+  Map<String, dynamic> toJson() => {
+    if (text != null) 'text': text!,
+    'version': version,
+  };
+}
+
 class WeeklyChore {
   const WeeklyChore({
     required this.assignee,

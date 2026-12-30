@@ -1,7 +1,7 @@
 <script lang="ts">
   import { SvelteSet } from "svelte/reactivity";
   import { Checkbox, Icon } from "@stube/ui";
-  import type { PathLink } from "./address.ts";
+  import { type PathLink, lastOf } from "./address.ts";
   import type { NoteLink } from "./note-marks.ts";
   import { itemWords } from "./note-parts.ts";
   import type { Ticks } from "./note-tick.ts";
@@ -20,6 +20,7 @@
     picture,
     ticks,
     titled = false,
+    named = false,
   }: {
     tree: readonly NotePart[];
     /** Opens what a link inside the notebook names; without it, such a link is only its words. */
@@ -34,6 +35,8 @@
     ticks?: Pick<Ticks, "of" | "set"> | undefined;
     /** The first heading or paragraph is the title of the page. */
     titled?: boolean;
+    /** Says the name of the file where a picture is not drawn, so that nobody misses it. */
+    named?: boolean;
   } = $props();
 
   const title = $derived(titled ? tree.find(({ is }) => /^(?:h\d|p)$/.test(is)) : undefined);
@@ -68,7 +71,7 @@
 </script>
 
 <!-- A hidden, a missing and a broken picture all are only their words. -->
-{#snippet image(src: string | undefined, words: string, width?: string)}
+{#snippet image(src: string | undefined, words: string, file: string, width?: string)}
   {#if src !== undefined && !broken.has(src)}
     <img
       {src}
@@ -79,7 +82,7 @@
         broken.add(src);
       }}
     />
-  {:else}{words}{/if}
+  {:else if named}<span class="named"><Icon name="photos" size="sm" /> {lastOf(file)}</span>{:else}{words}{/if}
 {/snippet}
 
 {#snippet show(parts: readonly NotePart[])}
@@ -95,9 +98,10 @@
         rel="noopener noreferrer"
         >{@render show(part.parts)}{#if part.target}<span class="target">{` (${part.target})`}</span
           >{/if}</a
-      >{:else if part.is === "picture"}{@render image(picture?.({ path: part.path }), part.words)}{:else if part.is === "note" && part.link.embed}{@const width = /^\d{1,4}$/.exec(part.link.text ?? "")?.[0]}{@render image(
+      >{:else if part.is === "picture"}{@render image(picture?.({ path: part.path }), part.words, part.path)}{:else if part.is === "note" && part.link.embed}{@const width = /^\d{1,4}$/.exec(part.link.text ?? "")?.[0]}{@render image(
         picture?.({ name: part.link.name }),
         width ? part.link.name : words(part.link),
+        part.link.name,
         width,
       )}{:else if part.is === "note"}{#if onfollow}{@const missing =
           known !== undefined && !known(part.link)}<button
@@ -284,6 +288,9 @@
     border-radius: var(--radius-xs);
     outline: none;
     box-shadow: var(--focus-ring);
+  }
+  .named {
+    color: var(--ink-muted);
   }
   .target {
     color: var(--ink-muted);
