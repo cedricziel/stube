@@ -114,7 +114,7 @@ The sheet SHALL name the account, its server and its household, and offer an opt
 
 ### Requirement: The sheet leads with where the items go
 
-The sheet SHALL show the choice "Add to" before what is shared, and SHALL say the items in one line with their number and total size, with small pictures of them where the phone can show them. A progress bar SHALL show only while something is still being prepared. A file SHALL be named only when something is wrong with it.
+The sheet SHALL show the choice "Add to" before what is shared, and SHALL say the items in one line with their number and total size, with small pictures of them where the phone can show them. A progress bar SHALL show only while something is still being prepared. A file SHALL be named only when something is wrong with it. The chosen place SHALL carry a check mark, and the sheet SHALL be in the person's language.
 
 #### Scenario: Everything is ready
 
@@ -125,6 +125,11 @@ The sheet SHALL show the choice "Add to" before what is shared, and SHALL say th
 
 - **WHEN** one of the shared items cannot be read
 - **THEN** the sheet names that item as left out
+
+#### Scenario: German
+
+- **WHEN** the person's language is German with "du" or "Sie"
+- **THEN** every word of the sheet and of its preparing view is German in that form
 
 ### Requirement: Imports are private unless the person chooses an album, and sharing is never silent
 

@@ -550,10 +550,9 @@ void main() {
   });
 
   group('in German', () {
-    Widget german(StubeLanguage language, Widget child) => StubeLanguageScope(
-      language: language,
-      child: StubeTranslated(child: child),
-    );
+    // The app has the scope above its navigator; the sheet marks itself.
+    Widget german(StubeLanguage language, Widget child) =>
+        StubeLanguageScope(language: language, child: child);
 
     for (final (language, ask) in [
       (StubeLanguage.german, 'Wähle'),
@@ -606,6 +605,21 @@ void main() {
           ),
           reason: words,
         );
+      });
+
+      testWidgets('fits_a_small_phone_at_large_text ${language.tag}', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(320, 700);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpWidget(german(language, sheet()));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await tester.tap(confirm);
+        expect(confirmed, hasLength(1));
       });
 
       testWidgets('asks_for_the_account ${language.tag}', (tester) async {

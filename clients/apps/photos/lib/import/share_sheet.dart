@@ -6,6 +6,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import '../byte_size.dart';
 import '../device_word.dart';
+import '../texts/share_words.dart';
 import 'album_guard.dart';
 import 'album_picker.dart';
 import 'destination_rules.dart';
@@ -105,7 +106,15 @@ final class ShareItem {
 final class ShareProblem {
   /// [words] to show, for failure number [revision]; [retry] says whether Add
   /// may be pressed again.
-  const ShareProblem(this.words, {required this.revision, this.retry = true});
+  const ShareProblem(
+    this.words, {
+    required this.revision,
+    this.retry = true,
+    this.worded,
+  });
+
+  /// [words] in the sheet's language, where they are one of the app's own.
+  final String Function(ShareWords says)? worded;
 
   /// Counts the failures of one decision: it changes on every one.
   final int revision;
@@ -141,7 +150,7 @@ final class ShareConfirmation {
   final bool cellular;
 }
 
-/// What the confirmation sheet is called.
+/// What the confirmation sheet is called, in English.
 const shareSheetTitle = 'Add to Stube Photos';
 
 /// The confirmation sheet of a share (task 3.2, design D5, D7, D10, D11).
@@ -251,6 +260,8 @@ class ShareConfirmationSheet extends StatefulWidget {
 }
 
 class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
+  ShareWords get _says => ShareWords.inLanguage(StubeLanguageScope.of(context));
+
   ShareAccount? _account;
   int _generation = 0;
   DestinationOffer? _offer;
@@ -381,79 +392,86 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final account = _account;
     final signedIn = widget.accounts.isNotEmpty;
-    return PopScope(
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) _dismiss();
-      },
-      child: StubeSheet(
-        title: shareSheetTitle,
-        children: <Widget>[
-          Flexible(
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  if (!signedIn)
-                    Padding(
-                      padding: EdgeInsets.all(tokens.space4),
-                      child: const StubeMessageBlock.info(
-                        message: 'Sign in to Stube Photos first.',
-                      ),
-                    )
-                  else ...<Widget>[
-                    _accounts(),
-                    if (account == null)
+    final says = _says;
+    return StubeTranslated(
+      child: PopScope(
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) _dismiss();
+        },
+        child: StubeSheet(
+          title: says.title,
+          children: <Widget>[
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    if (!signedIn)
                       Padding(
                         padding: EdgeInsets.all(tokens.space4),
-                        child: const StubeMessageBlock.info(
-                          message: 'Choose the account to add these to.',
+                        child: StubeMessageBlock.info(
+                          message: says.signInFirst,
                         ),
                       )
                     else ...<Widget>[
-                      ..._notices(tokens),
-                      _destinations(tokens),
-                      if (!widget.networkAllowed) _mobileData(tokens),
+                      _accounts(),
+                      if (account == null)
+                        Padding(
+                          padding: EdgeInsets.all(tokens.space4),
+                          child: StubeMessageBlock.info(
+                            message: says.chooseAccount,
+                          ),
+                        )
+                      else ...<Widget>[
+                        ..._notices(tokens),
+                        _destinations(tokens),
+                        if (!widget.networkAllowed) _mobileData(tokens),
+                      ],
                     ],
+                  ],
+                ),
+              ),
+            ),
+            if (widget.busy)
+              StubeLoading(label: says.adding)
+            else if (widget.problem case final problem?)
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+                child: Semantics(
+                  liveRegion: true,
+                  child: StubeMessageBlock.error(
+                    message: problem.worded?.call(says) ?? problem.words,
+                  ),
+                ),
+              ),
+            if (account != null && widget.items.isNotEmpty) _summary(tokens),
+            Padding(
+              padding: EdgeInsets.all(tokens.space4),
+              // Side by side, or stacked where the words are too long for that.
+              child: OverflowBar(
+                alignment: MainAxisAlignment.end,
+                overflowAlignment: OverflowBarAlignment.end,
+                spacing: tokens.space2,
+                children: <Widget>[
+                  TextButton(
+                    key: const ValueKey('share-dismiss'),
+                    style: touchTarget(),
+                    onPressed: _dismiss,
+                    child: Text(signedIn ? says.cancel : says.close),
+                  ),
+                  if (signedIn) ...<Widget>[
+                    FilledButton(
+                      key: const ValueKey('share-confirm'),
+                      style: touchTarget(),
+                      onPressed: _canConfirm ? _confirm : null,
+                      child: Text(says.add),
+                    ),
                   ],
                 ],
               ),
             ),
-          ),
-          if (widget.busy)
-            const StubeLoading(label: 'Adding')
-          else if (widget.problem case final problem?)
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-              child: Semantics(
-                liveRegion: true,
-                child: StubeMessageBlock.error(message: problem.words),
-              ),
-            ),
-          if (account != null && widget.items.isNotEmpty) _summary(tokens),
-          Padding(
-            padding: EdgeInsets.all(tokens.space4),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                TextButton(
-                  key: const ValueKey('share-dismiss'),
-                  style: touchTarget(),
-                  onPressed: _dismiss,
-                  child: Text(signedIn ? 'Cancel' : 'Close'),
-                ),
-                if (signedIn) ...<Widget>[
-                  SizedBox(width: tokens.space2),
-                  FilledButton(
-                    key: const ValueKey('share-confirm'),
-                    style: touchTarget(),
-                    onPressed: _canConfirm ? _confirm : null,
-                    child: const Text('Add'),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -466,11 +484,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
           ListTile(
             key: ValueKey(a.identity),
             title: Text(a.label),
-            subtitle: Text(
-              a.householdName == null
-                  ? '${a.serverName} · Current household'
-                  : '${a.serverName} · Household ${a.householdName}',
-            ),
+            subtitle: Text(_says.where(a.serverName, a.householdName)),
             selected: widget.accounts.length > 1 && a.identity == selected,
             onTap: a.identity == selected
                 ? null
@@ -483,117 +497,54 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
   // What was left out, before the list: the list can be a hundred rows long and Add is always in
   // view, so a notice below it is not seen by a person who taps Add.
   List<Widget> _notices(StubeTokens tokens) => <Widget>[
-    if (widget.leftOut.isNotEmpty)
+    for (final note in _noteTexts)
       Padding(
         padding: EdgeInsets.all(tokens.space4),
-        child: StubeMessageBlock.info(message: _leftOutText),
-      ),
-    if (widget.unidentified.isNotEmpty)
-      Padding(
-        padding: EdgeInsets.all(tokens.space4),
-        child: StubeMessageBlock.info(message: _unidentifiedText),
-      ),
-    if (widget.unreadable.isNotEmpty)
-      Padding(
-        padding: EdgeInsets.all(tokens.space4),
-        child: StubeMessageBlock.info(
-          message: _named(
-            widget.unreadable,
-            'could not be read and was left out',
-            'could not be read and were left out',
-          ),
-        ),
-      ),
-    if (widget.tooSlow.isNotEmpty)
-      Padding(
-        padding: EdgeInsets.all(tokens.space4),
-        child: StubeMessageBlock.info(
-          message: _named(
-            widget.tooSlow,
-            'took too long to open and was left out',
-            'took too long to open and were left out',
-          ),
-        ),
-      ),
-    if (widget.noSpace.isNotEmpty)
-      Padding(
-        padding: EdgeInsets.all(tokens.space4),
-        child: StubeMessageBlock.info(message: _noSpaceText),
-      ),
-    if (widget.overSize.isNotEmpty)
-      Padding(
-        padding: EdgeInsets.all(tokens.space4),
-        child: StubeMessageBlock.info(
-          message: _named(
-            widget.overSize,
-            'is over the size limit for one share and was left out',
-            'are over the size limit for one share and were left out',
-          ),
-        ),
-      ),
-    if (widget.overCap > 0)
-      Padding(
-        padding: EdgeInsets.all(tokens.space4),
-        child: StubeMessageBlock.info(message: _overCapText),
+        child: StubeMessageBlock.info(message: note),
       ),
   ];
 
-  String get _overCapText {
-    final n = widget.overCap;
-    return n == 1
-        ? '1 more item is over the limit for one share and was left out.'
-        : '$n more items are over the limit for one share and were left out.';
-  }
+  List<String> get _noteTexts {
+    final says = _says;
+    // The first few names: a share of many items that all failed would otherwise push the
+    // choice out of the sheet.
+    String listed(List<String> names) {
+      const shown = 5;
+      return names.length <= shown
+          ? names.join(', ')
+          : says.andMore(names.take(shown).join(', '), names.length - shown);
+    }
 
-  // The first few names: a share of many items that all failed would otherwise push the list out
-  // of the sheet.
-  static String _listed(List<String> names) {
-    const shown = 5;
-    if (names.length <= shown) return names.join(', ');
-    return '${names.take(shown).join(', ')} and ${names.length - shown} more';
-  }
+    String? named(List<String> names, String Function(int, String) say) =>
+        names.isEmpty ? null : say(names.length, listed(names));
 
-  static String _named(List<String> names, String one, String many) {
-    final list = _listed(names);
-    return names.length == 1
-        ? '1 item $one: $list'
-        : '${names.length} items $many: $list';
-  }
-
-  String get _noSpaceText {
-    final names = _listed(widget.noSpace);
-    return widget.noSpace.length == 1
-        ? 'Not enough space on this ${deviceWord()} for 1 item: $names'
-        : 'Not enough space on this ${deviceWord()} for ${widget.noSpace.length} items: $names';
-  }
-
-  String get _unidentifiedText {
-    final n = widget.unidentified.length;
-    final names = _listed(widget.unidentified);
-    return n == 1
-        ? '1 item could not be identified and was left out: $names'
-        : '$n items could not be identified and were left out: $names';
-  }
-
-  String get _leftOutText {
-    final n = widget.leftOut.length;
-    final names = _listed(widget.leftOut);
-    return n == 1
-        ? '1 item is not a photo or video and was left out: $names'
-        : '$n items are not photos or videos and were left out: $names';
+    return <String?>[
+      named(widget.leftOut, says.notMedia),
+      named(widget.unidentified, says.unidentified),
+      named(widget.unreadable, says.unreadable),
+      named(widget.tooSlow, says.tooSlow),
+      named(
+        widget.noSpace,
+        (count, names) => says.noSpace(count, names, deviceWord()),
+      ),
+      named(widget.overSize, says.overSize),
+      if (widget.overCap > 0) says.overCap(widget.overCap),
+    ].nonNulls.toList();
   }
 
   Widget _destinations(StubeTokens tokens) {
     final offer = _offer;
     final destination = _destination;
+    final says = _says;
+    final library = destination is PrivateDestination;
     return StubeSettingsGroup(
-      title: 'Add to',
+      title: says.addTo,
       children: <Widget>[
-        ListTile(
+        DestinationTile(
           key: const ValueKey('share-private'),
-          title: const Text('Library only'),
-          subtitle: const Text('Added to your library, in no album.'),
-          selected: destination is PrivateDestination,
+          title: says.libraryOnly,
+          note: says.libraryOnlyNote,
+          chosen: library,
           onTap: () => _choose(const PrivateDestination()),
         ),
         AlbumPicker(
@@ -611,8 +562,8 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
   Widget _mobileData(StubeTokens tokens) => SwitchListTile(
     key: const ValueKey('share-cellular'),
     contentPadding: EdgeInsets.symmetric(horizontal: tokens.space4),
-    title: const Text('Upload over mobile data for this share'),
-    subtitle: const Text('Without it the upload waits for an allowed network.'),
+    title: Text(_says.mobileData),
+    subtitle: Text(_says.mobileDataNote),
     value: _cellular,
     onChanged: (v) => setState(() => _cellular = v),
   );
@@ -631,7 +582,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
         const Divider(height: 1),
         if (!_staged)
           StubeProgressRow(
-            label: 'Preparing',
+            label: _says.preparing,
             done: widget.items.fold(0, (sum, item) => sum + item.copied),
             total: total,
           ),
@@ -642,9 +593,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(
-                '${count == 1 ? '1 item' : '$count items'}, ${byteSize(total)}',
-              ),
+              Text(_says.summary(count, byteSize(total))),
               if (pictures) ...<Widget>[
                 SizedBox(height: tokens.space2),
                 _SharePictures(items: widget.items),

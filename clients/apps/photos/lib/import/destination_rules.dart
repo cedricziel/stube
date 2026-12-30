@@ -187,11 +187,15 @@ final class DestinationOffer {
 
   final AlbumAudiences? _audiences;
 
-  /// The warning of [chosen] with the names of who sees it, or null when the plain
-  /// [AudienceWarning] has to do. Only an album the list reports as shared is asked about.
+  /// The names of who sees [chosen], or null when the plain [AudienceWarning] has to do.
+  /// Only an album the list reports as shared is asked about.
+  Future<String?> sharedNames(AlbumDestination chosen) async =>
+      chosen.shared ? await _audiences?.audience(chosen.albumId) : null;
+
+  /// The English warning of [chosen] with the names of who sees it, or null as for
+  /// [sharedNames].
   Future<String?> namedWarning(AlbumDestination chosen) async {
-    if (!chosen.shared) return null;
-    final names = await _audiences?.audience(chosen.albumId);
+    final names = await sharedNames(chosen);
     return names == null
         ? null
         : AudienceWarning.sharedWith(

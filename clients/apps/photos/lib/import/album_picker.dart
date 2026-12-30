@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../texts/share_words.dart';
 import 'album_guard.dart';
 import 'destination_rules.dart';
 
@@ -50,34 +51,28 @@ class AlbumPicker extends StatelessWidget {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final offer = this.offer;
     final destination = this.destination;
+    final says = ShareWords.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        if (offer == null && !broken)
-          const StubeLoading(label: 'Reading your albums'),
+        if (offer == null && !broken) StubeLoading(label: says.readingAlbums),
         if (broken || offer?.listState == AlbumListState.unavailable)
           Padding(
             padding: EdgeInsets.all(tokens.space4),
-            child: const StubeMessageBlock.error(
-              message: "Albums can't be listed right now.",
-            ),
+            child: StubeMessageBlock.error(message: says.albumsUnavailable),
           ),
         if (offer?.listState == AlbumListState.denied)
           Padding(
             padding: EdgeInsets.all(tokens.space4),
-            child: const StubeMessageBlock.info(
-              message: "Albums can't be listed for this account.",
-            ),
+            child: StubeMessageBlock.info(message: says.albumsDenied),
           ),
         for (final listing in offer?.albums ?? const <AlbumListing>[])
           if (listing.id != without) ...<Widget>[
-            ListTile(
+            DestinationTile(
               key: ValueKey('share-album-${listing.id}'),
-              title: Text(listing.name ?? 'Album'),
-              subtitle: listing.role == 'owner'
-                  ? null
-                  : const Text('Shared with you'),
-              selected: destination.albumId == listing.id,
+              title: listing.name ?? says.unnamedAlbum,
+              note: listing.role == 'owner' ? null : says.sharedWithYou,
+              chosen: destination.albumId == listing.id,
               onTap: () => onChoose(offer!.choose(listing.id)!),
             ),
             if (destination is AlbumDestination &&
@@ -98,7 +93,7 @@ class AlbumPicker extends StatelessWidget {
                         key: const ValueKey('share-ack'),
                         contentPadding: EdgeInsets.zero,
                         controlAffinity: ListTileControlAffinity.leading,
-                        title: const Text('I understand'),
+                        title: Text(says.understood),
                         value: acknowledged,
                         onChanged: (v) => onAcknowledged(v ?? false),
                       ),
@@ -108,6 +103,52 @@ class AlbumPicker extends StatelessWidget {
               ),
           ],
       ],
+    );
+  }
+}
+
+/// A place the items can go: its name, a quieter note, and a check mark when it is chosen.
+class DestinationTile extends StatelessWidget {
+  /// The row of [title].
+  const DestinationTile({
+    required this.title,
+    required this.chosen,
+    required this.onTap,
+    this.note,
+    super.key,
+  });
+
+  /// The place's name.
+  final String title;
+
+  /// What more there is to say about it.
+  final String? note;
+
+  /// Whether the items go there.
+  final bool chosen;
+
+  /// The row was tapped.
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final note = this.note;
+    return ListTile(
+      title: Text(title, style: theme.textTheme.titleMedium),
+      subtitle: note == null
+          ? null
+          : Text(
+              note,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+      trailing: chosen
+          ? const StubeIcon('check', key: ValueKey('share-chosen'))
+          : null,
+      selected: chosen,
+      onTap: onTap,
     );
   }
 }
@@ -173,13 +214,23 @@ class AudienceMessage extends StatefulWidget {
 }
 
 class _AudienceMessageState extends State<AudienceMessage> {
-  late final _named = widget.offer.namedWarning(widget.destination);
+  late final _names = widget.offer.sharedNames(widget.destination);
 
   @override
-  Widget build(BuildContext context) => FutureBuilder(
-    future: _named,
-    builder: (context, named) => StubeMessageBlock.info(
-      message: named.data ?? widget.destination.warning.text,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final says = ShareWords.of(context);
+    final destination = widget.destination;
+    final theirs = destination.albumRole == 'contributor';
+    return FutureBuilder(
+      future: _names,
+      builder: (context, names) => StubeMessageBlock.info(
+        message: switch (names.data) {
+          final named? => says.audienceNamed(named, theirs: theirs),
+          null when destination.warning.level == AudienceLevel.unverified =>
+            says.audienceUnknown,
+          null => says.audienceShared(theirs: theirs),
+        },
+      ),
+    );
+  }
 }
