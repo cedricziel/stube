@@ -90,7 +90,7 @@ test("shows counts and reasons before importing", async () => {
     /Private.*Only you see these contacts/s,
   );
   expect(radios[1]?.closest(".row")?.textContent).toMatch(
-    /Household.*Everyone in your household except guests will see/s,
+    /Household.*Everyone in your household except guests can see and change/s,
   );
   await sound(container);
 

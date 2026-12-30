@@ -4,6 +4,7 @@
   import { untrack } from "svelte";
   import {
     clientOf,
+    isMine,
     local,
     within,
     type Book,
@@ -63,8 +64,8 @@
   request={save}
   title={book ? `Rename “${book.name}”` : "New address book"}
   description={book
-    ? "Its contacts stay as they are."
-    : "Only you see this address book and the contacts in it. It also appears on your connected phones."}
+    ? `Its contacts stay as they are.${isMine(book) ? "" : " Everyone who sees it gets the new name."}`
+    : "Only you see this address book and the contacts in it, until you share it. It also appears on your connected phones."}
   action={book ? "Save" : "Add address book"}
   lost={{
     out: "You are signed out, so nothing can be saved here. Reload the page and sign in again.",
