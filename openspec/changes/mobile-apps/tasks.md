@@ -701,3 +701,9 @@ Requires: photos-album-leave-household group 1
 
 - [x] 67.1 Share link from the viewer: the sheet, its rules and words; prove with failing tests `photos_library_link_test.dart` and `sharing_client_test.dart::a_link_is_asked_for_made_listed_and_ended`.
 - [x] 67.2 Shared links at the foot of My albums, and the page that ends them; prove with failing tests `photos_shared_links_test.dart` and `sharing_client_test.dart::the_links_to_photos_come_newest_first`.
+
+## 68. Photos app: backup is offered after the first sign-in (scope `app-photos`)
+
+Replaces the gate of 17.1b, which showed an injected flow to every signed-in session until it was skipped in that run. Production passed no ports then; it now offers the step with the ports of the Backup screen (`PhotosBackup.ports`).
+
+- [x] 68.1 After a sign-in, offer the setup page in the person's language, with "Not now", until the account answers it ("Not now" or a backup set up); never for an account that was on the phone at app start without being offered it, or has a backup there. Failing tests `a_step_the_app_was_killed_on_is_shown_again`, `the_system_back_is_no_answer`, `a_backup_set_up_from_the_step_is_an_answer`, `the_iphone_is_not_told_about_photo_places`, `the_first_sign_in_offers_backup_once`, `a_session_from_before_is_never_offered_it`, `an_account_with_a_backup_is_not_offered_it`, `the_step_is_in_german` and `production_offers_it` in `clients/apps/photos/test/app_root_backup_onboarding_test.dart`.

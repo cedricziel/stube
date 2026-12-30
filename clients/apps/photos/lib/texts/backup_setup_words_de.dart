@@ -23,9 +23,6 @@ class GermanBackupSetupWords extends BackupSetupWords {
   String get _yours => _say('Deine', 'Ihre');
 
   @override
-  String get skip => 'Vorerst überspringen';
-
-  @override
   String get notNow => 'Nicht jetzt';
 
   @override

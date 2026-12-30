@@ -36,7 +36,7 @@ References: mobile-apps group 17 ("Photos app: onboarding (scope `app-photos`)")
 
 Requires: authorization group 11 ("Share links: create, list, revoke")
 
-- [ ] 5.1 Offer single-asset links only; albums are owner-only (photos D11), so no member or invitation UI; check: a test that the album screen has no sharing control while no `in_album` tuples exist.
+- [ ] 5.1 Share albums with household members (`photos-album-contributors`) and a single photo by link; no invitations by address; check: a test that Share album lists household members and takes no address.
 - [x] 5.2 Share has no board of its own: the approved web link window and the approved phone plan are the design, and the pictures in the phone pull request are the reference (amended; was "commission a board for share before it is built"); check: those pictures.
 
 ## 6. Photos web (scope `ui`)

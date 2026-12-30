@@ -306,6 +306,30 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** the suggested device name is the name of an earlier backup folder that was found
 - **THEN** the form suggests it with the next free number; and when a chosen name is taken all the same, the name field says so in a whole sentence at any text size and is scrolled into view, and the folder of that name is neither used nor changed
 
+### Requirement: Backup setup is offered after the first sign-in
+
+After a sign-in in Photos, the app SHALL offer backup setup before the library, with "Not now", until that account on that phone answers it, by "Not now" or by setting a backup up. It SHALL NOT offer it to an account that was on the phone at app start and was never offered it, or that has a backup there. It SHALL ask for the photo permission only after the person allows access under its explanation.
+
+#### Scenario: The first sign-in offers backup
+
+- **WHEN** a person signs in for the first time on a phone and chooses "Not now"
+- **THEN** the library is shown, nothing is registered and no permission is asked, and neither a restart nor signing in again offers the step, so an update of the app shows it to nobody who answered
+
+#### Scenario: The app goes while the step shows
+
+- **WHEN** the system ends the app, or the person leaves it with the system's Back, before the step is answered
+- **THEN** the next start offers the step again
+
+#### Scenario: A session from before the update
+
+- **WHEN** the app starts with an account that was signed in before, also if that sign-in later ends and the person signs in again
+- **THEN** the step is not offered
+
+#### Scenario: Backup is already set up
+
+- **WHEN** a person signs in to an account whose backup is set up on this phone, or whose setup there cannot be told
+- **THEN** the step is not offered
+
 ### Requirement: Timeline
 
 The timeline SHALL list the household's visible photos and videos newest first, grouped by month of capture, from the photos module's timeline buckets revalidated by ETag, in a virtualised grid with 3, 5 or 7 columns chosen by pinching, and SHALL load thumbnails lazily with caching.
