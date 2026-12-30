@@ -237,6 +237,49 @@ void main() {
     expect(focused(), isTrue);
   });
 
+  testWidgets('selecting_below_the_chips_moves_no_photo_at_large_text', (
+    tester,
+  ) async {
+    await open(tester, size: const Size(320, 640), textScale: 2);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final tile = find.byType(StubeMediaTile).hitTestable().first;
+    final id = tester.widget<StubeMediaTile>(tile).item.id;
+    final same = find.byWidgetPredicate(
+      (w) => w is StubeMediaTile && w.item.id == id,
+    );
+    // Where the photo is in the list's window: the selection bar above it is
+    // the same at any text size.
+    double place() =>
+        tester.getTopLeft(same).dy -
+        tester.getTopLeft(find.byType(CustomScrollView)).dy;
+    final before = place();
+    await tester.longPress(same);
+    await settle(tester);
+    expect(find.byType(StubeSelectionBar), findsOneWidget);
+    expect(place(), before);
+    expect(
+      tester
+          .widgetList<ChoiceChip>(find.byType(ChoiceChip, skipOffstage: false))
+          .map((chip) => chip.onSelected),
+      everyElement(isNull),
+    );
+
+    await tester.tap(
+      find
+          .descendant(
+            of: find.byType(StubeSelectionBar),
+            matching: find.byType(IconButton),
+          )
+          .first,
+    );
+    await settle(tester);
+    expect(find.byType(StubeSelectionBar), findsNothing);
+    expect(place(), before);
+  });
+
   testWidgets('the_chips_stay_put_at_the_usual_text_size', (tester) async {
     await open(tester, size: const Size(390, 500));
     final top = tester.getTopLeft(chip('All'));

@@ -1962,6 +1962,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
               onClose: _closeSelection,
             ),
           Expanded(
+            // Both neighbours change as a selection starts; without a key the
+            // list would be built afresh and lose the person's place.
+            key: const ValueKey('photos-library-list'),
             child: MediaQuery.removePadding(
               context: context,
               // The bars above and below keep clear of the system's.
@@ -2369,7 +2372,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
     return KeyedSubtree(
       key: _chipsKey,
-      child: _selectionHasBars
+      // At large text they are part of the list, switched off while selecting:
+      // taking them away would move every photo under the finger.
+      child: _selectionHasBars && !stubeLargeText(context)
           ? const SizedBox.shrink()
           : PhotosLibraryFilterChips(
               selected: filter.value,
