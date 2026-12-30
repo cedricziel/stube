@@ -110,8 +110,8 @@ class GermanAlbumShareWords extends AlbumShareWords {
       'Schon gespeicherte Kopien bleiben ihnen.';
   @override
   String get accessEnds =>
-      'Der Zugriff auf das Album endet. Was darüber hinzugefügt wurde, ist auch für andere nicht mehr zu sehen. '
-      'Schon gespeicherte Kopien bleiben erhalten.';
+      'Wer keinen Zugriff mehr hat, sieht das Album nicht mehr. Fotos, die diese Personen hinzugefügt haben, sehen auch die anderen nicht mehr. '
+      'Schon gespeicherte Kopien bleiben ihnen.';
 
   @override
   String canSee(String? name, {required bool add}) =>
