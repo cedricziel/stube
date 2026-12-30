@@ -11,29 +11,29 @@ A new table is private to you until you share it. Tables stores plain typed valu
 
 ## Create a table and typed columns
 
-1. Select **New table**, enter **Table name**. For the example use **Household inventory**. On the web select **Create table**. In Hub the form appears inline and you also select **Create table**. **Only you see a table until you share it.**
-2. A new table has no columns. Select **Add column**, enter **Column name** and choose **Type** from **Text**, **Decimal**, **Date** or **Boolean**. On the web select **Add** in the **Add column** dialog. In Hub choose the type chip and select **Add**.
+1. Select **New table**, enter **Table name**. For the example use **Household inventory**. On the web the form opens in a dialog; in Hub it appears inline. Select **Create table**. **Only you see a table until you share it.**
+2. A new table has no columns. Select **Add column**, enter **Column name** and choose **Text**, **Decimal**, **Date** or **Boolean**. On the web the **Add column** dialog has a **Type** list and an **Add** button; in Hub the editor appears inline with type chips and **Add**.
 3. Add columns before entering rows. For the example use **Name** as **Text**, **Price** as **Decimal**, **Bought** as **Date**, **Insured** as **Boolean** and **Location** as **Text**.
 
-A column keeps its type after it is created. To manage columns on a populated table select **Columns**, then **Add column** or **Rename** beside a column. Enter **Column name** and select **Save**. Existing values stay with the column. On an empty table the web and Hub show **Add column** and **Rename table** without **Columns**. To change the table name select **Rename table**, enter **Table name** and select **Save**. Only the owner sees these controls.
+A column keeps its type after it is created. When a table has columns, both clients put its column controls behind **Columns**. On the web **Rename table** stays in the header; in Hub it is inside **Columns**. On an empty table there is no **Columns** toggle: the web shows its **Columns** section open with **Add column** and **Rename table** in the header, while Hub shows **Add column** and **Rename table** directly. Select **Add column** and use **Add** to add a column; select **Rename** beside a column and use **Save** to rename it. Existing values stay with the column. To change the table name select **Rename table**, enter **Table name** and select **Save**. Only the owner sees these controls.
 
 ## Add a drill and maintain rows
 
-1. Select **New row**. The web opens a **New row** dialog and Hub shows a row editor under **New row**.
+1. Select **New row**. The web opens a **New row** dialog; Hub opens a **New row** editor in place of the grid.
 2. Fill the fields by their column labels. A **Boolean** column is a checkbox on the web and **Blank**, **Yes** or **No** in Hub. For the example enter **Name** Drill, **Price** 12.30, **Bought** 2027-01-05, **Location** Garage and tick **Insured** on the web or choose **Yes** in Hub.
 3. Select **Add row**. Price keeps the exact decimal text 12.30.
 
-To change a row select **Open** on the web (its accessible name is **Open row Drill**) or tap the row in Hub. The editor is **Row details**. Change fields and select **Save**. Clear a text, date or decimal field to blank its cell. To delete a row select **Delete row**, then **Delete** to confirm or **Keep row** to keep it. Deleting cannot be undone.
+To change a row select **Open** on the web (its accessible name is **Open row Drill**) or select the row in Hub. The editor is **Row details**. Change fields and select **Save**. Clear a text, date or decimal field to blank its cell. To delete a row select **Delete row**, then **Delete** to confirm or **Keep row** to keep it. Deleting cannot be undone.
 
-To see changes from another person select **Refresh** or return to the window. On the web the grid shows columns in order. In Hub a narrow screen leads each row with its first filled value and lists the other values beneath it.
+To see changes from another person select **Refresh** or return to the window. On the web the grid shows columns in order; in a narrow window it keeps the first column and lists the other values beneath each row. In Hub a narrow screen leads each row with its first filled value and lists the other values beneath it.
 
 ## Share, change a role or revoke access
 
 Only the owner sees **Share**. Select **Share** to open **Share “Household inventory”**.
 
-- To add someone on the web choose a member under **Person** and a role under **Access**, then select **Share**. In Hub choose the person and role chips, then select **Share**.
+- To add someone on the web choose a member under **Person** and a role under **Access**, then select **Share**. In Hub choose the person and role chips, then select **Share**. A confirmed change closes **Share** in Hub; open it again to see the updated access.
 - **Reader** can see and export the table. **Editor** can also add, change and delete rows. Only the owner can change the table name, columns or sharing.
-- To change a role choose the new role under **Access for Robin** on the web or tap the role chip for that person in Hub.
+- To change a role choose the new role under **Access for Robin** on the web or tap **Reader** or **Editor** beside Robin in Hub.
 - To revoke access select **Remove access for Robin** on the web or the X beside Robin in Hub. When nobody else has access the dialog says **Only you can see this table.** Select **Done** on the web or **Close** in Hub.
 
 If sharing fails to refresh, the dialog hides stale grants and Hub says who has access is unconfirmed. A refresh failure does not mean the table is private. Select **Reload** to read the table and sharing again. Reload only re-reads, it does not repeat the change.
@@ -46,9 +46,9 @@ On the web choose a column under **Filter column**, enter **Filter value** and w
 
 On the web select a column heading to sort by it. Select the heading again to reverse. In a narrow window use **Sort by** and **Sort direction**. **Default order** is the original row order.
 
-In Hub select **Filter**, choose a column chip, enter **Value** and select **Apply**. **Boolean** filters take true or false. Select **Clear filter** to remove it. Select **Sort**, choose **Default order** or a column, then **Ascending** or **Descending**, and select **Apply**.
+In Hub select **Filter**, choose a column chip, enter **Value** and select **Apply**. **Boolean** filters take true or false. After applying, select **Clear filter** to remove it. Select **Sort**, choose **Default order** or a column, then **Ascending** or **Descending**, and select **Apply**.
 
-Filtering and sorting apply on the server. The grid loads 50 rows at a time. In Hub select **Load more** for the next page. On the web more rows load as you scroll.
+Filtering and sorting apply on the server. The grid loads 50 rows at a time. More rows load as you scroll; Hub also shows **Load more**.
 
 ## Recover from a conflict or lost reply
 
@@ -57,7 +57,7 @@ If someone else changed the same row, table or sharing first, Tables keeps your 
 - On the web a stale row save says **Someone else changed this row** and offers **Reload**. Your typed values stay in the form. After **Reload**, fields you did not change show the saved values and a field that also changed shows a note such as **Now “Hammer” in the saved row.** Select **Save** again to apply your version, or **Cancel** to discard it.
 - A stale delete or column save on the web also offers **Reload** and keeps your input for review before acting again.
 - A stale share change refreshes the table and grants, shows the latest sharing settings and says **Someone else changed this table.** Then try again.
-- In Hub a stale row or schema change keeps your typing and offers **Reload latest**. Choosing **Reload latest** loads the latest saved table or row, so enter your change again if it was not kept. Then select **Save**, or **Cancel** to close.
+- In Hub a stale row or schema change keeps your typing and offers **Reload latest**. Choosing **Reload latest** loads the latest saved table or row, so enter your change again if it was not kept. Then try the change again with **Add**, **Save** or **Delete row**, or select **Cancel**.
 
 If the web cannot confirm a change, the dialog offers **Try again** and repeats the same change with the same retry key while keeping your fields. If it says a change is too old to repeat, check the table, rows or sharing before saving again because it may have worked. If Hub says it could not save, close the form, select **Refresh** and check the grid before trying again because the save may have reached the server.
 
@@ -87,7 +87,7 @@ pnpm exec vitest run --project tables
 (cd clients/apps/general && flutter test test/tables_hub_test.dart)
 ```
 
-The live proof passed together against two synthetic members on a disposable server. `scripts/live-server.py` enrols Alex, enables Tables through the household admin route, signs Alex back in for a session with Tables scopes and then invites Robin. After `make web && cargo build -p stube`, run from the repository root.
+The two-member live proof passed separately against a disposable server. `scripts/live-server.py` enrols Alex, enables Tables through the household admin route, signs Alex back in for a session with Tables scopes and then invites Robin. After `make web && cargo build -p stube`, run from the repository root.
 
 ```sh
 STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 STUBE_LIVE_TABLES=1 \
@@ -96,6 +96,6 @@ STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 STUBE_LIVE_TABLES=1 \
   clients/packages/stube_module/web/e2e/tables-live.test.ts
 ```
 
-`tables-live.test.ts` renders the real web shell in Playwright Chromium at 1100 × 900 as the owner and spawns `flutter test test/tables_live_test.dart` in `clients/apps/general` with `STUBE_TABLES_HUB_SIGNALS`. That Dart test mounts the native `TablesModule` in a 390 × 844 Flutter widget test with a `HubNativeContext` and Robin's Hub token. It is not the full Hub app or a wide layout, and it is not a device or a simulator. The run covers the shared schema and rows, REST and MCP parity, editor and reader denials and revocation. It does not cover retries, conflict recovery, scope denial, a successful ZIP download, the OS save sheet, full app accessibility or large streaming exports. Those cases are in the separate focused tests named in `openspec/changes/household-tables/design.md`. `make check` and CI were not recorded here.
+`tables-live.test.ts` renders the real web shell in Playwright Chromium at 1100 × 900 as the owner and spawns `flutter test test/tables_live_test.dart` in `clients/apps/general` with `STUBE_TABLES_HUB_SIGNALS`. That Dart test mounts the native `TablesModule` in a 390 × 844 Flutter widget test with a `HubNativeContext` and Robin's Hub token. It is not the full Hub app or a wide layout, and it is not a device or a simulator. The run covers the shared schema and rows, REST and MCP parity, editor and reader denials and revocation. It does not cover retries, conflict recovery, scope denial, a successful ZIP download, the OS save sheet, full app accessibility or large streaming exports. Retries, conflicts, scope denial and web ZIP saves are covered by the focused tests named in `openspec/changes/household-tables/design.md`; the OS save sheet, full accessibility and visual review, and large streaming exports remain unproven by these checks. Server checks, the `verify` skill, full `make check` and CI results belong in PR evidence and are not claimed here.
 
 <!-- /contributors -->
