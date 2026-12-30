@@ -222,6 +222,9 @@ class EnglishBackupRulesWords extends BackupRulesWords {
       'Automatic backup has not finished since $day.';
 
   @override
+  String get openBackup => 'Open Backup';
+
+  @override
   String lastTry(String reason) => 'Last try: $reason';
 
   @override

@@ -807,6 +807,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
           onPressed: () => _openOver(
             name: 'photos.backup.reports',
             title: (_) => _words.page.phoneBackups,
+            translated: true,
             body: (_) =>
                 PhoneReports(read: read, now: widget.now, localId: _deviceId),
           ),

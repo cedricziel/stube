@@ -251,6 +251,9 @@ class GermanBackupRulesWords extends BackupRulesWords {
       'Die automatische Sicherung ist seit dem $day nicht fertig geworden.';
 
   @override
+  String get openBackup => 'Sicherung öffnen';
+
+  @override
   String lastTry(String reason) => 'Letzter Versuch: $reason';
 
   @override
