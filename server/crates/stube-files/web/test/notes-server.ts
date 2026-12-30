@@ -40,6 +40,8 @@ export function notesServer() {
     most: 200,
     /** The notes that hold a tag. */
     tags: new Map<string, string[]>(),
+    /** What the last move back listed. */
+    undone: [] as { id: string; version: number }[],
     /** What was deleted, as it was. */
     trash: new Map<string, Stored>(),
     /** The keys of the requests that delete and bring back. */
@@ -283,6 +285,41 @@ export function notesServer() {
         not_changed: kept,
         links_checked: server.whole && body.change_links !== false,
         too_many_links: false,
+      });
+    }
+    if (method === "POST" && url.pathname.endsWith("/note-move")) {
+      const file = files.get(id);
+      if (!file) return gone();
+      const body = JSON.parse(init.body as string) as {
+        parent: string;
+        dry_run?: boolean;
+        change_links?: boolean;
+        undo?: { id: string; version: number }[];
+      };
+      const checked = server.whole && body.change_links !== false;
+      const from = checked ? (server.linked.get(id) ?? []) : [];
+      const many = from.length > server.most;
+      if (many && !body.dry_run)
+        return problem(409, "urn:stube:problem:files:too-many-links", "Too many notes link to this note");
+      const stay = many ? from : from.filter((one) => server.kept.has(one));
+      const changed = from.filter((one) => !stay.includes(one));
+      if (!body.dry_run) {
+        file.parent = body.parent;
+        server.undone = body.undo ?? [];
+        for (const one of changed) {
+          const other = files.get(one);
+          if (other) other.version += 1;
+        }
+      }
+      return Response.json({
+        id,
+        parent: body.parent,
+        changed: changed.length,
+        not_changed: stay.length,
+        kept: stay.map((one) => ({ id: one, name: files.get(one)?.name })),
+        changes: body.dry_run ? [] : changed.map((one) => ({ id: one, version: files.get(one)?.version })),
+        links_checked: checked,
+        too_many_links: many,
       });
     }
     const content = /^\/api\/files\/v1\/files\/([\w-]+)\/content$/.exec(

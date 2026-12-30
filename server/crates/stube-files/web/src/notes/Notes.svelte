@@ -28,6 +28,9 @@
   import type { NoteLink } from "../note-marks.ts";
   import Books from "./Books.svelte";
   import Deleted from "./Deleted.svelte";
+  import Move from "./Move.svelte";
+  import type { MovedNote } from "./moved.ts";
+  import MovedBack from "./MovedBack.svelte";
   import { Desk, type Draft } from "./desk.ts";
   import Folders from "./Folders.svelte";
   import NotePane from "./NotePane.svelte";
@@ -282,6 +285,7 @@
     if (sent.id !== one.id) sent = { id: one.id, key: newKey() };
     try {
       await trashNode(ctx.api, one.id, ctx.signal, sent.key);
+      moved = undefined;
       deleted = { note: one, book: from };
     } catch (error) {
       if (ctx.signal.aborted) return;
@@ -314,6 +318,24 @@
     ctx.navigate(
       fillRoute(ROUTES[0] ?? "", { book: one.book, note: one.note.id }),
     );
+  }
+
+  /** The note the person chooses a folder for. */
+  let moving = $state.raw<Entry>();
+  let asking = $state(false);
+  /** The note moved last, until it is back or the person closes the line about it. */
+  let moved = $state.raw<MovedNote>();
+  function placed(one: MovedNote): void {
+    deleted = undefined;
+    moved = one;
+    if (loaded === one.book) void read(one.book);
+  }
+
+  let page: { settle: () => Promise<boolean> } | undefined = $state();
+  /** Saves all that was typed, on the page and in notes left before. */
+  async function settle(): Promise<boolean> {
+    const here = (await page?.settle()) ?? true;
+    return (await desk.saveAll()) && here;
   }
 
   const newPane = (): string => `new:${String((count += 1))}`;
@@ -566,6 +588,7 @@
         {#if pane && (fresh !== undefined || entry !== undefined) && !entryGone}
           {#key pane}
             <NotePane
+              bind:this={page}
               {ctx}
               {desk}
               id={pane}
@@ -588,6 +611,10 @@
               lost={lost || !home}
               canEdit={home?.can_edit ?? false}
               onsaved={saved}
+              onmove={(one: Entry) => {
+                moving = one;
+                asking = true;
+              }}
               ondelete={remove}
               onclose={() => {
                 fresh = undefined;
@@ -645,8 +672,38 @@
         />
       {/key}
     {/if}
+    {#if moved}
+      {#key moved}
+        <MovedBack
+          {ctx}
+          {settle}
+          {moved}
+          onback={() => {
+            const book = moved?.book;
+            moved = undefined;
+            if (book !== undefined && loaded === book) void read(book);
+          }}
+          onclose={() => {
+            moved = undefined;
+          }}
+        />
+      {/key}
+    {/if}
   {/if}
 </div>
+
+{#if moving && current && book}
+  {#key moving}
+    <Move
+      {ctx}
+      note={moving}
+      {book}
+      tree={current}
+      bind:open={asking}
+      onmoved={placed}
+    />
+  {/key}
+{/if}
 
 {#if finding && current}
   <OpenNote bind:open={finding} tree={current} onopen={show} />
