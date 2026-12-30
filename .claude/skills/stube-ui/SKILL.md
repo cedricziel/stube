@@ -292,6 +292,10 @@ Contacts runs the same bundle in the shell and Hub. The route names the open con
 
 `ContactForm.svelte` changes a contact on its own route (`/contact/<book>/<name>/edit`, `/new`), and `form.ts` holds its rules without a page. It sends only the fields that differ from what it loaded, a list with the ids of the entries that stay, and the loaded revision. While a save is unconfirmed the form is locked and sends the same request again. What a person typed outlives a conflict, a lost connection and a 401; only 403, 404 and the end of the session close it. `Root.svelte` owns the form, the question before a deletion and every route change, so that Back never hides a running deletion. `photo.ts` draws a chosen picture again as a JPEG of at most 512 pixels, which also drops its metadata, and shows it from a `data:` address, which the policies of the shell and Hub both allow.
 
+## Household tables
+
+The Tables web bundle in `server/crates/stube-tables/web` uses the generated client and shared `Table` for the typed grid. Discovery lives at `/` and selects `/table/<local UUID>` through `ctx.navigate` and route changes; `TableView.svelte` receives the authorized detail and owns owner actions, including later publication. Use labeled typed row dialogs, cursor paging, `If-Match` on every edit and delete, and clear cached rows, detail and dialogs on denial or unmount. Run `pnpm exec vitest run --project tables`.
+
 ## Household shopping
 
 The Tasks web window uses the shell session. Show one list at a time with quick and weekly tasks together. Select by stable list ID and preserve the original Shopping and Chores links after renames. Show confirmed rows only, refresh on return and after writes, preserve the key on retry, and discard data on denial or session end. Run `pnpm exec vitest run --project tasks` for the phone-width checks.
