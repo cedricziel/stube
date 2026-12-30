@@ -674,3 +674,4 @@ Requires: photos-album-leave-household group 1
 
 - [x] 63.1 Let buttons follow the words at large text, give wrapped button labels room, and head the photo access page like the others. Failing tests in `clients/packages/stube_ui/test/large_text_test.dart` and `clients/apps/photos/test/large_text_test.dart`.
 - [x] 63.2 Name the server on the sign-in step without `https://` and break it only at dots. Failing test `a server that was just found` in `clients/packages/stube_ui/test/large_text_test.dart`.
+- [x] 63.5 Give the photo date its own line below the viewer's bar at large text. Failing test `the_date_is_no_smaller_than_the_position_at_large_text` in `clients/apps/photos/test/photos_library_still_navigation_chrome_test.dart`.

@@ -11,6 +11,7 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
+import 'support/bundled_font.dart';
 import 'support/library_session.dart';
 import 'support/vertical_scrollable.dart';
 
@@ -314,9 +315,17 @@ void main() {
   ) async {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    final rig = await _Rig.open(tester, size: const Size(320, 640), shows: true);
+    final rig = await _Rig.open(
+      tester,
+      size: const Size(320, 640),
+      shows: true,
+    );
 
-    final date = tester.getRect(find.text('Sun, Apr 5'));
+    // The test font's square letters would not fit any date.
+    await tester.runAsync(loadBundledFont);
+    await tester.pumpAndSettle();
+
+    final date = tester.getRect(find.text('Apr 5, 2026'));
     final position = tester.getRect(
       find.byKey(const ValueKey('photos-library-still-position')),
     );

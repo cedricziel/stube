@@ -938,6 +938,11 @@ The app SHALL open one still selected from album contents in the Library's full-
 - **WHEN** an album photo opens in Hub or Photos
 - **THEN** the title shows the local capture date and time from the album entry without converting time zones or requesting photo details, and changes with the photo
 
+#### Scenario: The photo date with large text
+
+- **WHEN** a photo is open on a phone with text at twice the size
+- **THEN** the date and time have their own line below the bar, so the bar's buttons do not shrink them below the position under the photo
+
 #### Scenario: Back retains loaded album contents
 
 - **WHEN** the person activates Back from a still preview
