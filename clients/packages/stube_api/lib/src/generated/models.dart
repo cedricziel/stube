@@ -3662,6 +3662,22 @@ class CurrentSave {
   };
 }
 
+class DeletedTableRow {
+  const DeletedTableRow({required this.id, required this.revision, this.etag});
+
+  factory DeletedTableRow.fromJson(Map<String, dynamic> json) =>
+      DeletedTableRow(
+        id: json['id'] as String,
+        revision: json['revision'] as int,
+        etag: json['etag'] == null ? null : json['etag'] as String,
+      );
+
+  final String id;
+  final int revision;
+  final String? etag;
+  Map<String, dynamic> toJson() => {'id': id, 'revision': revision};
+}
+
 class DeletedTaskList {
   const DeletedTaskList({required this.id});
 
@@ -7007,6 +7023,22 @@ class NewTableField {
   Map<String, dynamic> toJson() => {'kind': kind.toJson(), 'name': name};
 }
 
+class NewTableRow {
+  const NewTableRow({required this.cells});
+
+  factory NewTableRow.fromJson(Map<String, dynamic> json) => NewTableRow(
+    cells: (json['cells'] as Map<String, dynamic>).map(
+      (key, item) =>
+          MapEntry(key, TableCell.fromJson(item as Map<String, dynamic>)),
+    ),
+  );
+
+  final Map<String, TableCell> cells;
+  Map<String, dynamic> toJson() => {
+    'cells': cells.map((key, item) => MapEntry(key, item.toJson())),
+  };
+}
+
 /// The notes that link to a note.
 class NoteLinks {
   const NoteLinks({required this.linkedFrom, required this.truncated});
@@ -9968,6 +10000,89 @@ class SyncedLyric {
   Map<String, dynamic> toJson() => {'start_ms': startMs, 'text': text};
 }
 
+sealed class TableCell {
+  const TableCell();
+
+  factory TableCell.fromJson(Object? json) {
+    if (json is! Map<String, dynamic>) {
+      throw FormatException('Expected an object of TableCell');
+    }
+    final tag = json['kind'];
+    return switch (tag) {
+      'text' => TableCellText.fromJson(json),
+      'decimal' => TableCellDecimal.fromJson(json),
+      'date' => TableCellDate.fromJson(json),
+      'boolean' => TableCellBoolean.fromJson(json),
+      _ => throw FormatException('Unknown TableCell kind $tag'),
+    };
+  }
+
+  /// The discriminant of this variant.
+  String get kind;
+
+  Map<String, dynamic> toJson();
+}
+
+final class TableCellText extends TableCell {
+  const TableCellText({required this.value});
+
+  factory TableCellText.fromJson(Map<String, dynamic> json) =>
+      TableCellText(value: json['value'] as String);
+
+  final String value;
+
+  @override
+  String get kind => 'text';
+
+  @override
+  Map<String, dynamic> toJson() => {'kind': 'text', 'value': value};
+}
+
+final class TableCellDecimal extends TableCell {
+  const TableCellDecimal({required this.value});
+
+  factory TableCellDecimal.fromJson(Map<String, dynamic> json) =>
+      TableCellDecimal(value: json['value'] as String);
+
+  final String value;
+
+  @override
+  String get kind => 'decimal';
+
+  @override
+  Map<String, dynamic> toJson() => {'kind': 'decimal', 'value': value};
+}
+
+final class TableCellDate extends TableCell {
+  const TableCellDate({required this.value});
+
+  factory TableCellDate.fromJson(Map<String, dynamic> json) =>
+      TableCellDate(value: json['value'] as String);
+
+  final String value;
+
+  @override
+  String get kind => 'date';
+
+  @override
+  Map<String, dynamic> toJson() => {'kind': 'date', 'value': value};
+}
+
+final class TableCellBoolean extends TableCell {
+  const TableCellBoolean({required this.value});
+
+  factory TableCellBoolean.fromJson(Map<String, dynamic> json) =>
+      TableCellBoolean(value: json['value'] as bool);
+
+  final bool value;
+
+  @override
+  String get kind => 'boolean';
+
+  @override
+  Map<String, dynamic> toJson() => {'kind': 'boolean', 'value': value};
+}
+
 class TableField {
   const TableField({required this.id, required this.kind, required this.name});
 
@@ -10018,6 +10133,24 @@ class TableFieldName {
   Map<String, dynamic> toJson() => {'name': name};
 }
 
+class TablePatch {
+  const TablePatch({required this.cells});
+
+  factory TablePatch.fromJson(Map<String, dynamic> json) => TablePatch(
+    cells: (json['cells'] as Map<String, dynamic>).map(
+      (key, item) => MapEntry(
+        key,
+        item == null ? null : TableCell.fromJson(item as Map<String, dynamic>),
+      ),
+    ),
+  );
+
+  final Map<String, TableCell?> cells;
+  Map<String, dynamic> toJson() => {
+    'cells': cells.map((key, item) => MapEntry(key, item?.toJson())),
+  };
+}
+
 enum TableRole {
   owner('owner'),
   editor('editor'),
@@ -10036,6 +10169,55 @@ enum TableRole {
 
   /// Encodes the wire value.
   String toJson() => wire;
+}
+
+class TableRow {
+  const TableRow({
+    required this.cells,
+    required this.id,
+    required this.revision,
+    this.etag,
+  });
+
+  factory TableRow.fromJson(Map<String, dynamic> json) => TableRow(
+    cells: (json['cells'] as Map<String, dynamic>).map(
+      (key, item) =>
+          MapEntry(key, TableCell.fromJson(item as Map<String, dynamic>)),
+    ),
+    id: json['id'] as String,
+    revision: json['revision'] as int,
+    etag: json['etag'] == null ? null : json['etag'] as String,
+  );
+
+  final Map<String, TableCell> cells;
+  final String id;
+  final int revision;
+  final String? etag;
+  Map<String, dynamic> toJson() => {
+    'cells': cells.map((key, item) => MapEntry(key, item.toJson())),
+    'id': id,
+    'revision': revision,
+  };
+}
+
+class TableRowPage {
+  const TableRowPage({required this.items, required this.nextCursor});
+
+  factory TableRowPage.fromJson(Map<String, dynamic> json) => TableRowPage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => TableRow.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<TableRow> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor,
+  };
 }
 
 class TableTitle {

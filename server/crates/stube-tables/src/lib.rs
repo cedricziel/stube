@@ -23,6 +23,9 @@ use uuid::Uuid;
 
 pub mod apps;
 mod routes;
+mod rows;
+use std::collections::BTreeMap;
+use stube_sdk::records::Value as Cell;
 
 /// Optional household Tables module.
 #[derive(Debug, Default)]
@@ -89,6 +92,29 @@ struct Title {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     List {},
+    ListRows {
+        id: Uuid,
+        filters: rows::Filters,
+    },
+    GetRow {
+        id: Uuid,
+        row: Uuid,
+    },
+    AddRow {
+        id: Uuid,
+        cells: BTreeMap<Uuid, Cell>,
+    },
+    EditRow {
+        id: Uuid,
+        row: Uuid,
+        revision: i64,
+        cells: BTreeMap<Uuid, Option<Cell>>,
+    },
+    DeleteRow {
+        id: Uuid,
+        row: Uuid,
+        revision: i64,
+    },
     Get {
         id: Uuid,
     },
@@ -113,6 +139,15 @@ enum Request {
 }
 
 fn parse(action: &str, args: Value) -> Result<Request, Problem> {
+    if action == "list_rows" {
+        let mut filters = args;
+        let id = filters
+            .as_object_mut()
+            .and_then(|fields| fields.remove("id"))
+            .ok_or_else(|| Problem::core(CoreProblem::Validation))?;
+        return serde_json::from_value(json!({"list_rows":{"id":id,"filters":filters}}))
+            .map_err(|_| Problem::core(CoreProblem::Validation));
+    }
     serde_json::from_value(Value::Object(
         [(action.to_owned(), args)].into_iter().collect(),
     ))
@@ -128,9 +163,20 @@ async fn execute(
     let records = ctx.records().map_err(|e| Problem::internal(&e))?;
     let ticket = match replay {
         Some(ToolReplay::Stored(value)) => {
-            let saved: Collection =
-                serde_json::from_value(value.clone()).map_err(|e| Problem::internal(&e))?;
-            if records.open(actor, saved.id).await?.role != Role::Owner {
+            let allowed = match request {
+                Request::AddRow { id, .. }
+                | Request::EditRow { id, .. }
+                | Request::DeleteRow { id, .. } => matches!(
+                    records.open(actor, id).await?.role,
+                    Role::Owner | Role::Editor
+                ),
+                _ => {
+                    let saved: Collection =
+                        serde_json::from_value(value.clone()).map_err(|e| Problem::internal(&e))?;
+                    records.open(actor, saved.id).await?.role == Role::Owner
+                }
+            };
+            if !allowed {
                 return Err(Problem::core(CoreProblem::Forbidden));
             }
             return Ok(value.clone());
@@ -139,6 +185,30 @@ async fn execute(
         None => None,
     };
     let table = match request {
+        Request::ListRows { id, filters } => {
+            return Ok(json!(records.query(actor, id, filters.query()?).await?));
+        }
+        Request::GetRow { id, row } => return Ok(json!(records.get(actor, id, row).await?)),
+        Request::AddRow { id, cells } => {
+            return Ok(json!(records.insert(actor, ticket, id, cells).await?));
+        }
+        Request::EditRow {
+            id,
+            row,
+            revision,
+            cells,
+        } => {
+            return Ok(json!(
+                records
+                    .patch(actor, ticket, id, row, revision, cells)
+                    .await?
+            ));
+        }
+        Request::DeleteRow { id, row, revision } => {
+            return Ok(json!(
+                records.delete(actor, ticket, id, row, revision).await?
+            ));
+        }
         Request::List {} => return Ok(json!({"items": records.list(actor).await?})),
         Request::Get { id } => records.open(actor, id).await?,
         Request::Create(input) => records.create(actor, ticket, &input.title).await?,
@@ -215,38 +285,22 @@ async fn alter(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
     (Extension(action), headers): (Extension<&'static str>, HeaderMap),
-    path: Result<
-        Path<std::collections::BTreeMap<String, Uuid>>,
-        axum::extract::rejection::PathRejection,
-    >,
+    path: Result<Path<BTreeMap<String, Uuid>>, axum::extract::rejection::PathRejection>,
     ticket: Option<Extension<IdempotencyCompletion>>,
     saved: Option<Extension<StoredResponse>>,
     Json(mut args): Json<serde_json::Map<String, Value>>,
 ) -> Result<Response, Problem> {
     let Path(ids) = path.map_err(|_| Problem::core(CoreProblem::NotFound))?;
-    let mut tags = headers.get_all(IF_MATCH).iter();
-    let revision = tags
-        .next()
-        .and_then(stube_sdk::ETag::parse)
-        .as_ref()
-        .map(stube_sdk::ETag::opaque)
-        .map(|s| {
-            stube_sdk::ETAG_CODINGS
-                .iter()
-                .find_map(|coding| s.strip_suffix(coding)?.strip_suffix('-'))
-                .unwrap_or(s)
-        })
-        .and_then(|s| s.parse::<i64>().ok().filter(|n| n.to_string() == s))
-        .filter(|_| tags.next().is_none())
-        .ok_or_else(|| Problem::core(CoreProblem::PreconditionFailed))?;
-    if ["id", "field", "revision"]
+    if ["id", "field", "row", "revision"]
         .iter()
         .any(|key| args.contains_key(*key))
     {
         return Err(Problem::core(CoreProblem::Validation));
     }
     args.extend(ids.into_iter().map(|(key, id)| (key, json!(id))));
-    args.insert("revision".into(), json!(revision));
+    if action != "add_row" {
+        args.insert("revision".into(), json!(revision(&headers)?));
+    }
     let request = parse(action, Value::Object(args))?;
     rest(&ctx, &p, request, ticket, saved).await
 }
@@ -272,4 +326,66 @@ async fn rest(
         response.extensions_mut().insert(stored);
     }
     Ok(response)
+}
+
+fn revision(headers: &HeaderMap) -> Result<i64, Problem> {
+    let mut tags = headers.get_all(IF_MATCH).iter();
+    tags.next()
+        .and_then(stube_sdk::ETag::parse)
+        .as_ref()
+        .map(stube_sdk::ETag::opaque)
+        .map(|s| {
+            stube_sdk::ETAG_CODINGS
+                .iter()
+                .find_map(|coding| s.strip_suffix(coding)?.strip_suffix('-'))
+                .unwrap_or(s)
+        })
+        .and_then(|s| s.parse::<i64>().ok().filter(|n| n.to_string() == s))
+        .filter(|_| tags.next().is_none())
+        .ok_or_else(|| Problem::core(CoreProblem::PreconditionFailed))
+}
+async fn list_rows(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Result<Path<Uuid>, axum::extract::rejection::PathRejection>,
+    query: Result<axum::extract::Query<rows::Filters>, axum::extract::rejection::QueryRejection>,
+) -> Result<Json<Value>, Problem> {
+    let Path(id) = path.map_err(|_| Problem::core(CoreProblem::NotFound))?;
+    let axum::extract::Query(filters) =
+        query.map_err(|_| Problem::core(CoreProblem::Validation))?;
+    execute(&ctx, &p, Request::ListRows { id, filters }, None)
+        .await
+        .map(Json)
+}
+
+async fn get_row(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Result<Path<(Uuid, Uuid)>, axum::extract::rejection::PathRejection>,
+) -> Result<Response, Problem> {
+    let Path((id, row)) = path.map_err(|_| Problem::core(CoreProblem::NotFound))?;
+    rest(&ctx, &p, Request::GetRow { id, row }, None, None).await
+}
+
+async fn delete_row(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Result<Path<(Uuid, Uuid)>, axum::extract::rejection::PathRejection>,
+    headers: HeaderMap,
+    ticket: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+) -> Result<Response, Problem> {
+    let Path((id, row)) = path.map_err(|_| Problem::core(CoreProblem::NotFound))?;
+    rest(
+        &ctx,
+        &p,
+        Request::DeleteRow {
+            id,
+            row,
+            revision: revision(&headers)?,
+        },
+        ticket,
+        saved,
+    )
+    .await
 }
