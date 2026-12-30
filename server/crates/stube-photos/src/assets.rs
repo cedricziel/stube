@@ -16,6 +16,8 @@ use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+pub(crate) mod link;
+
 use crate::http::{check_hidden_access, config};
 use crate::motion;
 
@@ -28,7 +30,7 @@ pub(crate) struct PhotosAsset {
     kind: String,
     media_type: String,
     size: i64,
-    /// The file's name; shown to every reader, as the shared object's name.
+    /// The file's name, or one made from the capture time for a reader without the file.
     file_name: String,
     /// `pending`, `ready` or `failed`.
     state: String,
@@ -51,12 +53,10 @@ pub(crate) struct PhotosAsset {
     /// True when `GET /assets/{id}/motion` would serve this caller the Live Photo's clip.
     has_motion: bool,
     sources: PhotosAssetSources,
-    /// The caller's own flags; all false for a caller without an account.
+    /// The caller's own flags.
     account_state: PhotosAssetAccountState,
-    /// Absent for share-link principals.
     #[serde(skip_serializing_if = "Option::is_none")]
     location: Option<PhotosAssetLocation>,
-    /// Absent for share-link principals.
     #[serde(skip_serializing_if = "Option::is_none")]
     place: Option<PhotosAssetPlace>,
     /// Files identity of the bytes; only for callers who hold `library` on the asset.
@@ -383,27 +383,28 @@ pub(crate) async fn get_asset(
     id: Uuid,
     include_hidden: bool,
 ) -> Result<PhotosAsset, Problem> {
+    // A link has its own answer, [`link::get_link_asset`].
+    if principal.kind() == PrincipalKind::Link {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
     let (mut tx, row) = visible_asset(ctx, scope, principal, id, include_hidden).await?;
-    // Links see no location until an album can allow it (task 13, `link_show_location`).
-    let is_link = principal.kind() == PrincipalKind::Link;
-    let library = !is_link
-        && ctx
-            .authz()?
-            .check(
-                &mut tx,
-                principal,
-                "library",
-                &ObjectRef::new("photos/asset", id),
-            )
-            .await?;
-    let has_motion = !is_link && can_play_motion(ctx, &mut tx, principal, id, &row).await?;
+    let library = ctx
+        .authz()?
+        .check(
+            &mut tx,
+            principal,
+            "library",
+            &ObjectRef::new("photos/asset", id),
+        )
+        .await?;
+    let has_motion = can_play_motion(ctx, &mut tx, principal, id, &row).await?;
     let seen_by_others = if library && row.at_home {
         Some(seen_by_others(ctx.authz()?, &mut tx, principal, id).await?)
     } else {
         None
     };
     tx.commit().await?;
-    let mut asset = view(id, row, is_link, library, has_motion)?;
+    let mut asset = view(id, row, library, has_motion)?;
     asset.seen_by_others = seen_by_others;
     Ok(asset)
 }
@@ -520,37 +521,31 @@ pub(crate) fn plain_extension(file_name: &str) -> Option<&str> {
     .then_some(extension)
 }
 
-fn view(
-    id: Uuid,
-    row: AssetRow,
-    is_link: bool,
-    library: bool,
-    has_motion: bool,
-) -> Result<PhotosAsset, Problem> {
+fn view(id: Uuid, row: AssetRow, library: bool, has_motion: bool) -> Result<PhotosAsset, Problem> {
     let global = |module, kind, id| {
         stube_sdk::GlobalId::from_parts(module, kind, id)
             .map(|global| global.to_string())
             .map_err(|error| Problem::internal(&error))
     };
     let location = match (row.latitude, row.longitude) {
-        (Some(latitude), Some(longitude)) if !is_link => Some(PhotosAssetLocation {
+        (Some(latitude), Some(longitude)) => Some(PhotosAssetLocation {
             latitude,
             longitude,
             altitude: row.altitude,
         }),
         _ => None,
     };
-    let place = (!is_link
-        && (row.place_city.is_some() || row.place_region.is_some() || row.place_country.is_some()))
-    .then_some(PhotosAssetPlace {
-        country_name: row
-            .place_country
-            .as_ref()
-            .and_then(|_| crate::place::country_name(row.place_geoname)),
-        city: row.place_city,
-        region: row.place_region,
-        country: row.place_country,
-    });
+    let place =
+        (row.place_city.is_some() || row.place_region.is_some() || row.place_country.is_some())
+            .then_some(PhotosAssetPlace {
+                country_name: row
+                    .place_country
+                    .as_ref()
+                    .and_then(|_| crate::place::country_name(row.place_geoname)),
+                city: row.place_city,
+                region: row.place_region,
+                country: row.place_country,
+            });
     let file_path = library.then(|| {
         if row.folder_path.is_empty() {
             row.file_name.clone()
@@ -565,8 +560,8 @@ fn view(
     } else {
         None
     };
-    // A link is someone the owner hands the one file to; an album viewer is not told its name.
-    let file_name = if library || is_link {
+    // Whoever does not have the file, an album viewer for one, is not told its name.
+    let file_name = if library {
         row.file_name
     } else {
         download_name(row.taken_local, &row.file_name)
@@ -606,7 +601,7 @@ fn view(
         sources: PhotosAssetSources {
             taken: row.taken_source,
             description: row.description_source,
-            location: row.location_source.filter(|_| !is_link),
+            location: row.location_source,
         },
         account_state: PhotosAssetAccountState {
             favourite: row.favourite,
@@ -663,7 +658,6 @@ mod tests {
     }
 
     const FILES_FIELDS: [&str; 3] = ["source", "file_path", "folder_path"];
-    const PLACE_FIELDS: [&str; 2] = ["location", "place"];
 
     /// An asset of `owner`'s with a location, a camera and a place.
     async fn located_asset(db: &stube_db::Db, home: HouseholdId, owner: &Principal) -> Uuid {
@@ -954,7 +948,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn link_principal_gets_no_location_or_files_metadata() {
+    async fn link_principal_gets_only_what_the_picture_needs() {
         let db = migrated().await;
         let home = household(db.db(), "Asset link").await;
         let owner = member(db.db(), home, "owner").await;
@@ -964,11 +958,8 @@ mod tests {
         let (status, _, body) = read(&gateway_app(db.db(), link), id, "").await;
 
         assert_eq!(status, http::StatusCode::OK, "{body}");
-        assert_absent(&body, &PLACE_FIELDS);
-        assert_absent(&body["sources"], &["location"]);
-        assert_absent(&body, &FILES_FIELDS);
-        assert_eq!(body["camera"]["make"], "Pixel");
-        assert_eq!(body["file_name"], "a.jpg");
+        let fields: Vec<&String> = body.as_object().unwrap().keys().collect();
+        assert_eq!(fields, ["height", "id", "kind", "state", "width"], "{body}");
     }
 
     #[tokio::test]
@@ -993,7 +984,7 @@ mod tests {
         let (_, _, as_link) = read(&gateway_app(db.db(), link), still, "").await;
         let (_, _, as_owner) = read(&gateway_app(db.db(), owner), still, "").await;
 
-        assert_eq!(as_link["has_motion"], false, "{as_link}");
+        assert!(as_link.get("has_motion").is_none(), "{as_link}");
         assert_eq!(as_owner["has_motion"], true, "{as_owner}");
     }
 
@@ -1013,22 +1004,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn asset_viewer_share_gets_no_source_file_or_path() {
+    async fn album_viewer_gets_no_source_file_or_path() {
         let db = migrated().await;
         let home = household(db.db(), "Asset share").await;
         let owner = member(db.db(), home, "owner").await;
         let sharee = member(db.db(), home, "member").await;
         let id = located_asset(db.db(), home, &owner).await;
         let mut tx = begin(db.db(), home).await;
-        let grant = TupleWrite::permanent(TupleKey::new(
-            ObjectRef::new("photos/asset", id),
-            "viewer",
-            account(&sharee),
-        ));
-        engine()
-            .write(&mut tx, &owner, &[grant], &[])
-            .await
-            .unwrap();
+        let view = crate::test_support::through_album(id, &sharee);
+        engine().write(&mut tx, &owner, &view, &[]).await.unwrap();
         tx.commit().await.unwrap();
 
         let (status, _, body) = read(&gateway_app(db.db(), sharee), id, "").await;
@@ -1095,14 +1079,7 @@ mod tests {
         let owner = member(db.db(), home, "member").await;
         let friend = member(db.db(), home, "member").await;
         let app = gateway_app(db.db(), owner.clone());
-        for share in [
-            "nobody",
-            "file",
-            "own album",
-            "their album",
-            "asset",
-            "link",
-        ] {
+        for share in ["nobody", "file", "own album", "their album", "link"] {
             let (id, file) = asset_at_home(db.db(), home, &owner).await;
             let (_, _, before) = read(&app, id, "").await;
             assert_eq!(before["seen_by_others"], false, "{share}: {before}");
@@ -1135,7 +1112,6 @@ mod tests {
                     tuples
                 }
                 "their album" => in_album(&friend),
-                "asset" => vec![(object.clone(), "viewer", account(&friend))],
                 _ => Vec::new(),
             };
             let sharee = if share == "link" {

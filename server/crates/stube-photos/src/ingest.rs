@@ -5813,6 +5813,48 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn deleting_a_photos_file_revokes_its_share_link() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let pair = seed_live_pair(db, home).await;
+        let link = Uuid::now_v7();
+        let mut tx = db.instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+             token_hash, expires_at, created_by) VALUES ($1, $2, 'photos/asset', $3, 'viewer', \
+             $4, now() + interval '1 day', $1)",
+        )
+        .bind(link)
+        .bind(home)
+        .bind(pair.still)
+        .bind(vec![7_u8; 32])
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let handler = gated_handler(false, Arc::new(JobsRecorder::default()));
+
+        let event = file_event(
+            home,
+            &pair.still_file,
+            "image/heic",
+            "managed",
+            FILE_DELETED,
+        );
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = db.instance_tx().await.unwrap();
+        let revoked: bool =
+            sqlx::query_scalar("SELECT revoked_at IS NOT NULL FROM core.share_links WHERE id = $1")
+                .bind(link)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert!(revoked);
+    }
+
+    #[tokio::test]
     async fn file_events_enqueue_no_pairing_while_the_gate_is_off() {
         let test_db = migrated().await;
         let db = test_db.db();

@@ -117,6 +117,8 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `Toolbar`     | A row of controls that is one tab stop, with arrow keys inside.                                                    |
 | `ListView`    | A virtualised list with single or multiple selection; one tab stop; can be a drag source.                          |
 | `GridView`    | The same as `ListView` laid out as a grid of tiles.                                                                |
+| `CoverGrid`   | Albums as tiles with a cover, a title and one line; each tile is a button, `onmenu` offers its actions.             |
+| `Cover`       | One square cover or its placeholder, as wide as the element around it.                                             |
 | `Breadcrumbs` | The path to the current location; the last item has `aria-current="page"`.                                         |
 | `ProgressBar` | Determinate or indeterminate progress with a label.                                                                |
 | `UploadPanel` | Uploads in progress as rows with progress, errors, Retry and Cancel; the pause button only for a queue with pause, "Clear list" once nothing is active; `collapsible` keeps it to one line that opens on a failure. |

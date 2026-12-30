@@ -31,7 +31,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::assets::{self, PhotosAsset};
+use crate::assets;
 use crate::config::PhotosConfig;
 use crate::lookup::{self, PhotosLookupRequest, PhotosLookupResult};
 use crate::motion;
@@ -348,11 +348,15 @@ async fn asset_route(
     principal: HouseholdPrincipal,
     Path(id): Path<Uuid>,
     Query(query): Query<AssetQuery>,
-) -> Result<Json<PhotosAsset>, Problem> {
+) -> Result<Response, Problem> {
     let scope = TxScope::from_principal(&principal)?;
-    assets::get_asset(&ctx, &scope, &principal, id, query.include_hidden)
-        .await
-        .map(Json)
+    let hidden = query.include_hidden;
+    Ok(if principal.kind() == PrincipalKind::Link {
+        Json(assets::link::get_link_asset(&ctx, &scope, &principal, id, hidden).await?)
+            .into_response()
+    } else {
+        Json(assets::get_asset(&ctx, &scope, &principal, id, hidden).await?).into_response()
+    })
 }
 
 fn thumbnail_operation() -> stube_sdk::openapi::openapi::path::Operation {
@@ -596,6 +600,7 @@ async fn thumbnail_route(
         .await
         .map_err(|_| derivative_unavailable())?;
     let media_type = media_type(&selected.format);
+    let link = principal.kind() == PrincipalKind::Link;
     let mut response = Response::new(axum::body::Body::from_stream(blob.body));
     *response.status_mut() = StatusCode::OK;
     response
@@ -620,7 +625,21 @@ async fn thumbnail_route(
     response
         .headers_mut()
         .insert(header::VARY, HeaderValue::from_static("Accept"));
+    if link {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_DISPOSITION, link_disposition(media_type));
+    }
     Ok(response)
+}
+
+/// The name a link visitor's download gets: nothing of the owner's file name.
+fn link_disposition(media_type: &str) -> HeaderValue {
+    HeaderValue::from_static(match media_type {
+        "image/webp" => "inline; filename=\"photo.webp\"",
+        "image/avif" => "inline; filename=\"photo.avif\"",
+        _ => "inline; filename=\"photo.jpg\"",
+    })
 }
 
 /// `GET /assets/{id}/motion`: the clip paired with a Live Photo still.
@@ -3259,18 +3278,14 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn asset_viewer_share_downloads_without_file_access() {
+    async fn album_viewer_downloads_without_file_access() {
         let db = migrated().await;
         let home = household(db.db(), "Original share").await;
         let owner = member(db.db(), home, "owner").await;
         let guest = member(db.db(), home, "member").await;
         let (id, file) = original_photo(db.db(), home, &owner).await;
         let mut tx = begin(db.db(), home).await;
-        let share = [TupleWrite::permanent(TupleKey::new(
-            ObjectRef::new("photos/asset", id),
-            "viewer",
-            account(&guest),
-        ))];
+        let share = crate::test_support::through_album(id, &guest);
         engine().write(&mut tx, &owner, &share, &[]).await.unwrap();
         assert!(
             !engine()

@@ -997,6 +997,190 @@ pub(crate) mod tests {
         );
     }
 
+    /// `jpeg` with everything a camera and a person write into a photo, each value holding
+    /// `SECRET`: description, camera, author and position in EXIF, then XMP and a comment.
+    fn with_private_metadata(jpeg: &[u8]) -> Vec<u8> {
+        let texts: [(u16, &str); 4] = [
+            (0x010E, "SECRETCAPTION\0"),
+            (0x010F, "SECRETMAKE\0"),
+            (0x0110, "SECRETCAMERA\0"),
+            (0x013B, "SECRETAUTHOR\0"),
+        ];
+        let entry = |tag: u16, kind: u16, count: u32, value: u32| {
+            [
+                &tag.to_le_bytes()[..],
+                &kind.to_le_bytes(),
+                &count.to_le_bytes(),
+                &value.to_le_bytes(),
+            ]
+            .concat()
+        };
+        // The header, then IFD0 with its entries, its texts and the GPS directory.
+        let entries = texts.len() + 1;
+        let mut at = u32::try_from(8 + 2 + entries * 12 + 4).unwrap();
+        let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+        tiff.extend(u16::try_from(entries).unwrap().to_le_bytes());
+        for (tag, text) in texts {
+            let length = u32::try_from(text.len()).unwrap();
+            tiff.extend(entry(tag, 2, length, at));
+            at += length;
+        }
+        tiff.extend(entry(0x8825, 4, 1, at));
+        tiff.extend(0_u32.to_le_bytes());
+        for (_, text) in texts {
+            tiff.extend(text.as_bytes());
+        }
+        tiff.extend(2_u16.to_le_bytes());
+        tiff.extend(entry(1, 2, 2, u32::from(b'N')));
+        tiff.extend(entry(2, 5, 3, at + 2 + 2 * 12 + 4));
+        tiff.extend(0_u32.to_le_bytes());
+        for degrees in [48_u32, 8, 12] {
+            tiff.extend(degrees.to_le_bytes());
+            tiff.extend(1_u32.to_le_bytes());
+        }
+        let segment = |marker: u8, body: &[u8]| {
+            let length = u16::try_from(body.len() + 2).unwrap();
+            [&[0xFF, marker][..], &length.to_be_bytes(), body].concat()
+        };
+        let mut out = jpeg[..2].to_vec();
+        out.extend(segment(0xE1, &[&b"Exif\0\0"[..], &tiff].concat()));
+        out.extend(segment(
+            0xE1,
+            b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta>SECRETXMP</x:xmpmeta>",
+        ));
+        out.extend(segment(0xFE, b"SECRETCOMMENT"));
+        out.extend(&jpeg[2..]);
+        out
+    }
+
+    /// Which of the marks of [`with_private_metadata`] `bytes` hold, and whether an EXIF or XMP
+    /// block is there at all, which is where the position would be.
+    fn private_marks(bytes: &[u8]) -> Vec<&'static str> {
+        [
+            "SECRETCAPTION",
+            "SECRETMAKE",
+            "SECRETCAMERA",
+            "SECRETAUTHOR",
+            "SECRETXMP",
+            "SECRETCOMMENT",
+            "Exif",
+            "EXIF",
+            "xmpmeta",
+        ]
+        .into_iter()
+        .filter(|mark| {
+            bytes
+                .windows(mark.len())
+                .any(|window| window == mark.as_bytes())
+        })
+        .collect()
+    }
+
+    /// What a share link serves is a derivative and nothing else, so none of them may hold
+    /// anything the original says about the photo.
+    #[tokio::test]
+    #[ignore = "requires the disposable Linux media toolchain; run with --include-ignored"]
+    async fn derive_worker_leaves_no_private_metadata_in_any_derivative() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        // Larger than a thumbnail, so thumbnail and preview are two pictures and two blobs.
+        let picture = RgbImage::from_fn(640, 480, |x, y| {
+            image::Rgb([x, y, x + y].map(|value| value.to_le_bytes()[0]))
+        });
+        let mut jpeg = Vec::new();
+        picture
+            .write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg)
+            .unwrap();
+        let original = with_private_metadata(&jpeg);
+        // The control: the marks are in the original, and the search for them finds them.
+        assert_eq!(
+            private_marks(&original),
+            [
+                "SECRETCAPTION",
+                "SECRETMAKE",
+                "SECRETCAMERA",
+                "SECRETAUTHOR",
+                "SECRETXMP",
+                "SECRETCOMMENT",
+                "Exif",
+                "xmpmeta",
+            ]
+        );
+        let (asset, _) = insert_asset(
+            db,
+            home,
+            Some("etag-v1"),
+            "image/jpeg",
+            "IMG_1.jpg",
+            original.len(),
+        )
+        .await;
+        let mut tx = crate::test_support::begin(db, home).await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET width = 640, height = 480 WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let blobs = Arc::new(MemoryBlobs::default());
+        // Every format a derivative can be stored in.
+        let mut config = crate::test_support::pairing_off();
+        config["derivatives"] = json!({"extra_formats": ["avif", "webp", "jpeg"]});
+        let ctx = context_with_config(
+            config,
+            db,
+            Arc::new(FixtureContent {
+                bytes: original,
+                etag: "etag-v1".to_owned(),
+                media_type: "image/jpeg".to_owned(),
+                offline: false,
+                sidecars: vec![],
+            }),
+            Arc::new(stube_testkit::fakes::AllModulesOn),
+            Arc::new(JobsRecorder::default()),
+            Arc::new(EventRecorder::default()),
+            Arc::<MemoryBlobs>::clone(&blobs),
+        );
+        let job = JobCtx::new(
+            JobId::new(),
+            "photos.derive",
+            Some(home),
+            1,
+            Arc::new(JobControl),
+        );
+        let payload = json!({"asset": asset, "content_version": 1}).to_string();
+
+        let outcome = registered_derive_handler(ctx).run(job, payload).await;
+
+        assert_eq!(outcome, JobOutcome::Done);
+        let stored: Vec<_> = blobs.0.lock().unwrap().values().cloned().collect();
+        // A thumbnail and a preview, each as WebP, JPEG and AVIF.
+        assert_eq!(stored.len(), 6);
+        for bytes in &stored {
+            let kind = bytes.get(..12).unwrap_or_default();
+            assert_eq!(private_marks(bytes), [""; 0], "{kind:?}");
+        }
+        // By its first bytes: libvips strips a JPEG's JFIF block with the rest.
+        let count = |at: usize, mark: &[u8]| {
+            stored
+                .iter()
+                .filter(|bytes| bytes.get(at..at + mark.len()) == Some(mark))
+                .count()
+        };
+        assert_eq!(
+            (
+                count(8, b"WEBP"),
+                count(0, &[0xFF, 0xD8, 0xFF]),
+                count(4, b"ftypavif")
+            ),
+            (2, 2, 2)
+        );
+    }
+
     async fn assert_pending_photo_thumbnail(
         ctx: &ModuleCtx,
         db: &stube_db::Db,
