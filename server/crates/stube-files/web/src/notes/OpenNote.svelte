@@ -184,7 +184,7 @@
         </div>
       {/if}
     </div>
-    <div class="said" class:empty={!said}>
+    <div class="said" class:silent={!said}>
       <p role="status">{said}</p>
       {#if inText === "failed"}
         <Button
@@ -281,12 +281,16 @@
     color: var(--ink);
     font-weight: 700;
   }
-  .said:not(.empty) {
+  /* Never hidden, or a screen reader misses the first thing it says. */
+  .said {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    padding: var(--space-4);
+    padding: 0 var(--space-4);
     color: var(--ink-muted);
+  }
+  .said:not(.silent) {
+    padding-block: var(--space-4);
   }
 </style>
