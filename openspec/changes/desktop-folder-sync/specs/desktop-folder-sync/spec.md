@@ -77,12 +77,18 @@ The Linux app SHALL let a member connect over HTTPS using the existing system br
 
 ### Requirement: Recover from temporary network failures
 
-For network interruptions while syncing with a valid token, the Linux command and window SHALL share one narrow temporary-failure rule. A pass that ends with a transport failure, TLS handshake break, timeout, or HTTP 408, 429 or 5xx SHALL preserve the pairing and pending drafts and retry on the next scheduled check.
+For network interruptions while syncing with a valid token, the Linux command and window SHALL share one narrow temporary-failure rule. A pass that ends with a transport failure, TLS handshake break, timeout, or HTTP 408, 429 or 5xx SHALL preserve the pairing and pending drafts and retry on the next scheduled check. Non-upload Files requests without progress for 60 seconds SHALL abort as temporary failures; uploads keep their existing transfer deadlines.
 
 #### Scenario: Handshake break or timeout while running
 
 - **WHEN** a check with a valid token ends with a TLS handshake failure or a timeout
 - **THEN** the command and window keep the pairing and pending drafts and check again on the next scheduled pass
+
+#### Scenario: Server stops answering
+
+- **WHEN** a non-upload Files request makes no progress for 60 seconds, including while waiting for headers, body or a TLS handshake
+- **THEN** the client stops waiting, closes the connection when the transport can abort it, reports a temporary failure, keeps pending drafts and request keys, and retries or reuses them on the next scheduled check
+- **AND** when response headers already reported HTTP 401 `urn:stube:problem:unauthenticated`, 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`, a stalled body remains that terminal denial without reporting success or retrying
 
 #### Scenario: Network returns
 
