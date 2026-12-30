@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_root.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart' show shownAddress;
 
 import 'support/app_fixture.dart';
 import 'support/identity_fixture.dart';
@@ -409,7 +410,10 @@ void main() {
       );
       await settle(tester);
       final state = tester.state<AppRootState>(find.byType(AppRoot));
-      expect(find.text('Sign in to $home'), findsOneWidget);
+      expect(
+        find.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+        findsOneWidget,
+      );
       expect(state.discovery!.snapshot.status, DiscoveryStatus.idle);
       expect(net.discovery, isEmpty, reason: 'nobody is signed in');
 
@@ -531,7 +535,11 @@ void main() {
         find.widgetWithText(FilledButton, 'Try again'),
         'Use $_moved',
       );
-      await tap(tester, find.text('Use $_moved'), 'Sign in to $_moved');
+      await tap(
+        tester,
+        find.text('Use $_moved'),
+        'Sign in to ${shownAddress(Uri.parse(_moved))}',
+      );
     }
 
     Future<void> signIn(WidgetTester tester) async {

@@ -68,6 +68,11 @@ Every interactive `stube_ui` component SHALL have a semantics label, a touch tar
 - **THEN** no text is cut short or broken inside a word, the page scrolls, buttons that do not fit below the words follow them in the same scroll, and a label that wraps keeps room inside its button
 - **AND** an open keyboard keeps a form's buttons above it
 
+#### Scenario: A server address on the sign-in step
+
+- **WHEN** the sign-in step names its server
+- **THEN** the address is shown without `https://`, keeps `http://`, and when it is wider than its line it breaks after a dot, while a screen reader hears it whole
+
 ### Requirement: Primary workflows support touch, keyboard, and pointer
 
 Primary workflows SHALL expose visible action controls for touch, keyboard, and pointer input. Across resize, keyboard focus SHALL stay visible on the same control or move to the corresponding visible control. Screen readers SHALL announce selection changes and relevant playback state.

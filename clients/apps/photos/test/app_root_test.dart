@@ -140,7 +140,10 @@ void main() {
 
       await pumpApp(tester);
 
-      expect(text('Sign in to $home'), findsOneWidget);
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(home))}'),
+        findsOneWidget,
+      );
       expect(text('You were signed out. Sign in again.'), findsOneWidget);
       expect(button('Sign in'), findsOneWidget);
       expect(text('Find your Stube'), findsNothing);
@@ -148,7 +151,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byElementPredicate((e) => e == focus),
-          matching: text('Sign in to $home'),
+          matching: text('Sign in to ${shownAddress(Uri.parse(home))}'),
         ),
         findsOneWidget,
         reason: 'focus starts on the heading',

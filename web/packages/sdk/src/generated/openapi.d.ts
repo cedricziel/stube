@@ -825,7 +825,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Supplier, date and amount that a person wrote for a file, for whoever may view it. The ETag is the one of the file. */
+        /** @description Supplier, date and amount that a person wrote for a file, for whoever may view it. The ETag is the one of the file. While none is saved, `suggested` holds guesses from the words in the file for a caller who may save them: ask a person before you do. */
         get: operations["getPaperwork"];
         /** @description Marks a file as paperwork and replaces its supplier, date and amount; a value left out is cleared. The amount is a whole number of the smallest unit of the currency, and needs one. The file, its content version and its checksum stay. */
         put: operations["setPaperwork"];
@@ -4942,6 +4942,7 @@ export interface components {
             /** @description The file's quoted version, for `If-Match`. */
             etag: string;
             paperwork?: components["schemas"]["Paperwork"] | null;
+            suggested?: components["schemas"]["Paperwork"] | null;
         };
         /** @description What changed in a space since a state: a `ChangeSet` for the API document. */
         FilesChanges: {

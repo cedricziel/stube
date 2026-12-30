@@ -32,8 +32,9 @@ void main() {
   Future<void> show(
     WidgetTester tester,
     PhotosNativeModule module,
-    NativeModuleContext ctx,
-  ) async {
+    NativeModuleContext ctx, {
+    StubeLanguage language = StubeLanguage.english,
+  }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -41,7 +42,12 @@ void main() {
       MaterialApp(
         theme: StubeTheme.light(),
         home: Scaffold(
-          body: Builder(builder: (context) => module.build(context, ctx)),
+          body: StubeLanguageScope(
+            language: language,
+            child: StubeUntranslated(
+              child: Builder(builder: (context) => module.build(context, ctx)),
+            ),
+          ),
         ),
       ),
     );
@@ -99,6 +105,15 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('the_library_is_in_german_inside_hub', (tester) async {
+    final photos = await module(tester);
+    await show(tester, photos, FakeContext(), language: StubeLanguage.german);
+    await settle(tester);
+
+    expect(find.widgetWithText(TextButton, 'Alben'), findsOneWidget);
+    expect(find.text('1 Objekt'), findsOneWidget);
   });
 
   testWidgets('a_context_of_another_household_loads_nothing', (tester) async {

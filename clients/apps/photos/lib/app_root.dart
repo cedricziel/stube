@@ -3132,9 +3132,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
                         key: const ValueKey<String>('photos-library-reauth'),
                         app: photosOAuthApp,
                         server: expected.server,
-                        title: StubeTexts.of(dialogContext).signInTo(
-                          '${canonicalOrigin(expected.server.origin)}',
-                        ),
+                        title: StubeTexts.of(dialogContext)
+                            .signInTo(shownAddress(expected.server.origin)),
                         sessions: services.sessions,
                         browser: widget.browser,
                         httpClient: widget.httpClient,
@@ -3786,53 +3785,58 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       );
     }
     final filter = chosen.$2;
-    return PhotosLibraryScreen(
-      session: session,
-      filter: filter,
-      offline: library.offline,
-      createLoader: (activeSession) {
-        // A loader reads one filter for as long as it lives.
-        final shown = filter.value;
-        return PhotosLibraryMonthLoader(
-          readBuckets: () => library.listTimelineBuckets(filter: shown),
-          readMonth: (key) => library.getTimelineBucket(key, filter: shown),
-          isSessionCurrent: () =>
-              identical(activeSession, session) && _isActiveSession(session),
-          refreshGeneration: () => _libraryRequestGenerationFor(session),
-        );
-      },
-      isSessionActive: _isActiveSession,
-      createThumbnailLoader: (activeSession, _) => PhotosLibraryThumbnailLoader(
-        accountKey: activeSession.record.accountId,
-        fetch:
-            ({
-              required assetId,
-              required thumbV,
-              required transfer,
-              required canSendRequest,
-            }) => library.getAssetThumbnail(
-              assetId: assetId,
-              thumbV: thumbV,
-              transfer: transfer,
-              canSendRequest: canSendRequest,
+    return StubeTranslated(
+      child: PhotosLibraryScreen(
+        session: session,
+        filter: filter,
+        offline: library.offline,
+        createLoader: (activeSession) {
+          // A loader reads one filter for as long as it lives.
+          final shown = filter.value;
+          return PhotosLibraryMonthLoader(
+            readBuckets: () => library.listTimelineBuckets(filter: shown),
+            readMonth: (key) => library.getTimelineBucket(key, filter: shown),
+            isSessionCurrent: () =>
+                identical(activeSession, session) && _isActiveSession(session),
+            refreshGeneration: () => _libraryRequestGenerationFor(session),
+          );
+        },
+        isSessionActive: _isActiveSession,
+        createThumbnailLoader: (activeSession, _) =>
+            PhotosLibraryThumbnailLoader(
+              accountKey: activeSession.record.accountId,
+              fetch:
+                  ({
+                    required assetId,
+                    required thumbV,
+                    required transfer,
+                    required canSendRequest,
+                  }) => library.getAssetThumbnail(
+                    assetId: assetId,
+                    thumbV: thumbV,
+                    transfer: transfer,
+                    canSendRequest: canSendRequest,
+                  ),
+              now: widget.now,
             ),
+        sendCopy: _sendCopy,
+        createPreviewClient: _previewClientFor(activeSession),
         now: widget.now,
+        readSucceeded: _searchScopeOf(session)?.libraryRead,
+        refreshRequest: _libraryRefreshRequestFor(session),
+        currentRefreshRequest: () => _libraryRefreshRequestFor(session),
+        newPhotosRequest: _newPhotosRequest,
+        onRefreshStarted: () => _beginLibraryRefresh(session),
+        onDestinationVisibilityChanged: (visible) =>
+            _libraryDestinationVisibilityChanged(session, visible),
+        onReauthenticate: () => unawaited(_reauthenticateLibrary(session)),
+        onOpenBackup: _backupAllowed
+            ? () => _openBackup(
+                session,
+                onLeft: () => _onLibraryReturned(session),
+              )
+            : null,
       ),
-      sendCopy: _sendCopy,
-      createPreviewClient: _previewClientFor(activeSession),
-      now: widget.now,
-      readSucceeded: _searchScopeOf(session)?.libraryRead,
-      refreshRequest: _libraryRefreshRequestFor(session),
-      currentRefreshRequest: () => _libraryRefreshRequestFor(session),
-      newPhotosRequest: _newPhotosRequest,
-      onRefreshStarted: () => _beginLibraryRefresh(session),
-      onDestinationVisibilityChanged: (visible) =>
-          _libraryDestinationVisibilityChanged(session, visible),
-      onReauthenticate: () => unawaited(_reauthenticateLibrary(session)),
-      onOpenBackup: _backupAllowed
-          ? () =>
-                _openBackup(session, onLeft: () => _onLibraryReturned(session))
-          : null,
     );
   }
 
@@ -4365,8 +4369,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           body: _panel(
             services!,
             page.server,
-            StubeTexts.of(context)
-                .signInTo('${canonicalOrigin(page.server.origin)}'),
+            StubeTexts.of(context).signInTo(shownAddress(page.server.origin)),
             page.notice,
             () => _useAnotherAddress(page),
             declineLabel: page.pending == null

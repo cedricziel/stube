@@ -11,12 +11,18 @@ publish.workspace = true
 [package.metadata.stube]
 kind = "helper"
 
+[features]
+# `FakeWorker`, for the tests of the module that uses the worker.
+testing = ["dep:axum", "dep:tokio"]
+
 [dependencies]
+axum = { workspace = true, default-features = false, features = ["http1", "json", "multipart", "tokio"], optional = true }
 reqwest = { workspace = true, default-features = false, features = ["json", "multipart", "rustls-no-provider"] }
 rustls = { workspace = true, default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror = { workspace = true }
+tokio = { workspace = true, features = ["net", "rt"], optional = true }
 toml = { workspace = true }
 url = { workspace = true }
 

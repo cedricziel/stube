@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart' show shownAddress;
 
 import 'support/app_fixture.dart';
 
@@ -221,7 +222,10 @@ void main() {
 
       await pump(tester, result);
 
-      expect(text('Sign in to $_second'), findsOneWidget);
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_second))}'),
+        findsOneWidget,
+      );
       expect(button(openBea), findsOneWidget);
       expect(
         button(openAlex),
@@ -275,7 +279,10 @@ void main() {
         ),
       );
 
-      expect(text('Sign in to $_second'), findsOneWidget);
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_second))}'),
+        findsOneWidget,
+      );
       expect(button(openBea), findsOneWidget);
       expect(accountData(), data);
       expect(stored()['account'], dan.accountKey);

@@ -143,7 +143,11 @@ Files SHALL list the files with these values that the person can view, on the we
 
 ### Requirement: Suggestions are optional and local
 
-Files SHALL suggest supplier, date and amount only from text that the household's server has read, SHALL use no other service, and SHALL save nothing until a person confirms. Everything SHALL work without suggestions.
+Files SHALL suggest supplier, date and amount only from text that the household's server has read, SHALL use no other service, and SHALL save nothing until a person confirms. It SHALL suggest only while the file has none of these values, and only to people who may change them. It SHALL suggest nothing for a value that the text gives in two ways. Everything SHALL work without suggestions.
+
+#### Scenario: A letter with two readings
+- **WHEN** a letter holds an amount, a total or a date that can be read in two ways
+- **THEN** that value is not suggested, and the others still are
 
 #### Scenario: Confirm or correct
 
@@ -152,8 +156,8 @@ Files SHALL suggest supplier, date and amount only from text that the household'
 
 #### Scenario: Saved values win
 
-- **WHEN** a value was saved before
-- **THEN** no suggestion replaces it
+- **WHEN** one of the values was saved before
+- **THEN** nothing is suggested, and a field that was left empty stays empty
 
 #### Scenario: Someone else's supplier
 
@@ -164,6 +168,11 @@ Files SHALL suggest supplier, date and amount only from text that the household'
 
 - **WHEN** a member without `view` asks for suggestions
 - **THEN** the answer is 404 `urn:stube:problem:not-found`
+
+#### Scenario: Only looking
+
+- **WHEN** a member who may view the letter but not change it asks
+- **THEN** the answer has no suggestion
 
 #### Scenario: Reading is off
 

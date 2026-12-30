@@ -88,17 +88,23 @@ The search document of the file gets the supplier, the date as `2026-11-03` and 
 
 ### D6. Suggestions are rules, on the server, and never saved alone
 
-`GET …/paperwork` also answers `suggested`, made at that moment from the text that is already stored:
+`GET …/paperwork` of one file also answers `suggested`, made at that moment from the text that is already stored: the words of a PDF or an office document, else those read from a scan. Lists, `stat` and search make none. In doubt a rule gives nothing, because a wrong value costs more than a missing one:
 
-- **amount:** the number after words such as "Gesamtbetrag", "zu zahlen", "Rechnungsbetrag", "total" or "amount due", else none
-- **date:** the date after "Rechnungsdatum", "Datum" or "date", else the first full date in the first part of the text, never a date in the future
-- **supplier:** a supplier that this person can already see on other paperwork and that is in the text, else the first line that has letters and is no address or date
+- **amount:** the number with its currency after words for a total, such as "zu zahlen", "Gesamtbetrag", "Rechnungsbetrag", "amount due" or "total". What is left to pay wins over the total. Lines about net, tax, a subtotal or a discount do not count. A credit note gives an amount below zero. A lone `$` is read as USD. Two totals that differ give none.
+- **date:** the date after "Rechnungsdatum", "invoice date", "Datum" or "date", else the only full date that stands nearly alone near the top. A date in the future gives none, and neither does one with two readings, such as 03/04/2026.
+- **supplier:** a supplier that this person can already see on other paperwork and that stands in the first eight lines, else the first of these lines that names an organisation, such as "GmbH", "Ltd" or "Praxis".
 
-The form shows them in the fields with the word "Suggested" and keeps **Save** as the only way to store them. A field that has a saved value is never replaced. When reading is off, or the text is not there yet, the form is empty and works the same.
+**Only the two ends of a text are read**, 8 KiB each, about two full pages: the sender and the date stand on the first page, the total there or on the last. So the sender and the date are looked for in the first part only. A line that the cut goes through is left out. Every rule passes over this part a fixed number of times, because the text comes from strangers.
 
-The supplier list comes from files that the caller can view, so a suggestion never tells what somebody else has. Suggestions need `view`, as search does. They are not stored, logged or counted by value.
+**What can be read in two ways gives nothing.** An amount that is not sure makes its whole line doubtful. A part that is paid already, or a second and larger total, leaves the amount empty unless a line says what is left to pay. Two different dates leave the date empty.
 
-`files-search-scans` says today that no route returns the stored text. Group 4 changes this to: no route returns the stored text, except at most three short values for the form, to people who can view the file.
+**Only a letter without any value gets suggestions.** Once a person saved one value, the others stay as they are: a field that somebody emptied on purpose must not fill itself again. Only people who may change the values get them, because nobody else can save them. The form opens when the person asks for it, and shows them in the fields with the word "Suggested". **Save** is the only way to store them. When reading is off, or the text is not there yet, the form is empty and works the same. **Add paperwork** has none, because a letter is read after it was uploaded.
+
+**Senders of others.** The server takes the 500 files with a supplier that changed last, asks for `view` on all of them in one batch, and reads the suppliers of the allowed ones only. So the answer never holds what somebody else noted, and neither does a file in the trash give a sender. Beyond 500 files a sender may be missing.
+
+Suggestions are not stored, logged or counted by value.
+
+`files-search-scans` said that no route returns the stored text. That stays, except for at most three short values for the form, to people who may change the file.
 
 A model would find more. It would also need memory, be wrong in ways that are hard to see, and is not needed, because the person confirms anyway.
 

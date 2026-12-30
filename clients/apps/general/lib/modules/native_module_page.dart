@@ -82,7 +82,7 @@ class _NativeModulePageState extends State<NativeModulePage> {
 
   HubTexts get _says => HubTexts.ofScreen(context);
 
-  // Of the apps inside Hub, only Tasks is translated so far.
+  // Of the apps inside Hub, only Tasks is translated so far. Photos marks its own translated pages.
   Widget _inItsLanguage(Widget page) =>
       widget.module.id == 'tasks' ? page : StubeUntranslated(child: page);
 

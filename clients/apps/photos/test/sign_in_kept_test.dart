@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart' show writeSelectionFile;
 
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart' show shownAddress;
 
 import 'support/app_fixture.dart';
 import 'support/consent_fixture.dart';
@@ -50,7 +51,7 @@ void main() {
 
         expect(c.signInEnabled(tester), isFalse);
         for (final button in [
-          c.textButton("Don't follow $home"),
+          c.textButton("Don't follow ${shownAddress(Uri.parse(home))}"),
           c.textButton('Use a different address'),
           around(c.openDan()),
         ]) {
@@ -59,7 +60,10 @@ void main() {
         }
         await tester.tap(c.signIn(), warnIfMissed: false);
         await tester.pump();
-        expect(c.text('Sign in to $home'), findsOneWidget);
+        expect(
+          c.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+          findsOneWidget,
+        );
         expect(c.selectionFile.readAsStringSync(), selection);
         expect(c.browser.opened, hasLength(1));
 
@@ -153,7 +157,7 @@ void main() {
       );
       await tester.binding.handlePopRoute();
       await tester.pump();
-      expect(c.text(home), findsOneWidget);
+      expect(c.text(shownAddress(Uri.parse(home))), findsOneWidget);
 
       gate.complete();
       await settle(tester, done: () => signedInAs('Alex'));
@@ -271,7 +275,10 @@ void main() {
         c.phone.secrets.values.remove(refreshTokenKey(c.carlKey));
         c.select(account: c.carlKey.toString());
         await c.pumpApp(tester);
-        expect(c.text('Sign in to $home'), findsOneWidget);
+        expect(
+          c.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+          findsOneWidget,
+        );
         final selection = c.selectionFile.readAsStringSync();
         final gate = await c.keeping(tester);
 
@@ -282,7 +289,10 @@ void main() {
         await c.pumpApp(tester);
 
         expect(c.selectionFile.readAsStringSync(), selection);
-        expect(c.text('Sign in to $home'), findsOneWidget);
+        expect(
+          c.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+          findsOneWidget,
+        );
         expect(c.textContaining('Open Dan'), findsOneWidget);
         expect(c.textContaining('Open Alex'), findsOneWidget);
         expect(find.byTooltip('Account'), findsNothing);
@@ -304,7 +314,10 @@ void main() {
       );
       c.phone.secrets.values.remove(refreshTokenKey(c.carlKey));
       await c.pumpApp(tester);
-      expect(c.text('Sign in to $home'), findsOneWidget);
+      expect(
+        c.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+        findsOneWidget,
+      );
       final gate = await c.keeping(tester);
 
       await c.close(tester);

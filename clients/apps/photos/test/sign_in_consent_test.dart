@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_ui/stube_ui.dart' show shownAddress;
 
 import 'support/app_fixture.dart';
 import 'support/consent_fixture.dart';
@@ -70,7 +71,10 @@ void main() {
             await tester.tap(backButton());
           }
           await tester.pump();
-          expect(c.text('Sign in to $home'), findsOneWidget);
+          expect(
+            c.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+            findsOneWidget,
+          );
           expect(c.signInEnabled(tester), isTrue);
           final selection = c.selectionFile.readAsStringSync();
           final kept = c.kept();
@@ -85,7 +89,10 @@ void main() {
           );
           expect(c.selectionFile.readAsStringSync(), selection);
           expect(c.kept(), kept);
-          expect(c.text('Sign in to $home'), findsOneWidget);
+          expect(
+            c.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+            findsOneWidget,
+          );
 
           await c.finish(tester, second);
           await settle(tester, done: () => signedInAs('Alex'));
@@ -119,7 +126,9 @@ void main() {
           ),
           (
             'Dont_follow',
-            (t, c) => t.tap(c.textButton("Don't follow $home")),
+            (t, c) => t.tap(
+              c.textButton("Don't follow ${shownAddress(Uri.parse(home))}"),
+            ),
             'Signed in as Dan',
             (c) => {'account': null, 'pendingServer': null},
           ),
@@ -171,7 +180,9 @@ void main() {
         final selection = c.selectionFile.readAsStringSync();
         final gate = await c.startFlow(tester);
 
-        await tester.tap(c.textButton("Don't follow $home"));
+        await tester.tap(
+          c.textButton("Don't follow ${shownAddress(Uri.parse(home))}"),
+        );
         await settle(
           tester,
           done: () => c
@@ -214,7 +225,10 @@ void main() {
           await tester.pump();
           await c.finish(tester, gate);
 
-          expect(c.text('Sign in to $home'), findsOneWidget);
+          expect(
+            c.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+            findsOneWidget,
+          );
           expect(c.sessions.adopted, isEmpty);
           expect(c.kept(), before);
           expect(c.selectionFile.readAsStringSync(), selection);

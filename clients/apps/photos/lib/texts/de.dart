@@ -1,3 +1,5 @@
+import 'package:stube_ui/stube_ui.dart' show shownAddress;
+
 import '../account_selection.dart' show SignOutRecoveryStatus;
 import 'backup_words.dart';
 import 'backup_words_de.dart';
@@ -115,7 +117,7 @@ class GermanPhotosTexts extends PhotosTexts {
   @override
   String get followsServer => 'Du hast den Wechsel zu diesem Server gewählt.';
   @override
-  String dontFollow(Uri server) => 'Nicht zu $server wechseln';
+  String dontFollow(Uri server) => 'Nicht zu ${shownAddress(server)} wechseln';
   @override
   String get choiceNotSaved =>
       'Deine Auswahl konnte auf diesem Gerät nicht gespeichert werden. Versuche es noch einmal.';

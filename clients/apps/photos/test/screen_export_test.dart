@@ -512,7 +512,10 @@ void main() {
         );
         break;
       case 'connected-sign-in':
-        expect(find.text('Sign in to $home'), findsOneWidget);
+        expect(
+          find.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+          findsOneWidget,
+        );
         expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
         break;
       case 'albums-tab':

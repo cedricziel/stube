@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart' show shownAddress;
 
 import 'support/app_fixture.dart';
 
@@ -164,7 +165,10 @@ void main() {
           ),
         );
 
-        expect(text('Sign in to $home'), findsOneWidget);
+        expect(
+          text('Sign in to ${shownAddress(Uri.parse(home))}'),
+          findsOneWidget,
+        );
         expect(text('You were signed out. Sign in again.'), findsOneWidget);
         expect(find.bySemanticsLabel('Account, Alex'), findsNothing);
         expect(accountData(), before);
@@ -216,10 +220,16 @@ void main() {
         final before = selectionFile().readAsStringSync();
 
         await pump(tester, result, servers: servers);
-        expect(text('Sign in to $_second'), findsOneWidget);
+        expect(
+          text('Sign in to ${shownAddress(Uri.parse(_second))}'),
+          findsOneWidget,
+        );
 
         await pump(tester, result, servers: servers);
-        expect(text('Sign in to $_second'), findsOneWidget);
+        expect(
+          text('Sign in to ${shownAddress(Uri.parse(_second))}'),
+          findsOneWidget,
+        );
         expect(selectionFile().readAsStringSync(), before);
       },
     );
@@ -295,7 +305,10 @@ void main() {
             findsOneWidget,
             reason: 'tiers, not the pending step',
           );
-          expect(text('Sign in to $_second'), findsNothing);
+          expect(
+            text('Sign in to ${shownAddress(Uri.parse(_second))}'),
+            findsNothing,
+          );
 
           expect(selectionFile().readAsStringSync(), unselected);
           expect(before, isNot(unselected));
@@ -320,7 +333,10 @@ void main() {
         await pump(tester, RestoreResult(signedOut: [_record(_oldSubject)]));
 
         expect(text('You were signed out. Sign in again.'), findsOneWidget);
-        expect(text('Sign in to $home'), findsOneWidget);
+        expect(
+          text('Sign in to ${shownAddress(Uri.parse(home))}'),
+          findsOneWidget,
+        );
       },
     );
 

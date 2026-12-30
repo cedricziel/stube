@@ -259,11 +259,11 @@ void main() {
 
     await launch(
       tester,
-      waitFor: find.text('Sign in to https://home.example.org'),
+      waitFor: find.text('Sign in to home.example.org'),
       what: 'the sign-in page',
     );
 
-    expect(find.text('Sign in to https://home.example.org'), findsOneWidget);
+    expect(find.text('Sign in to home.example.org'), findsOneWidget);
     expect(find.text('Sign in again to continue.'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
     expect(phone.files(), before, reason: 'the record and folder are kept');
@@ -411,10 +411,8 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Abmelden'));
     await settleOrFail(
       tester,
-      done: () => find
-          .text('Sign in to https://home.example.org')
-          .evaluate()
-          .isNotEmpty,
+      done: () =>
+          find.text('Sign in to home.example.org').evaluate().isNotEmpty,
       what: "the sign-in page in the phone's language",
     );
     expect(
@@ -492,7 +490,7 @@ void main() {
 
     await launch(
       tester,
-      waitFor: find.text('Bei https://home.example.org anmelden'),
+      waitFor: find.text('Bei home.example.org anmelden'),
       what: 'the German sign-in page',
     );
 
