@@ -1,4 +1,5 @@
 // Household published links in Hub: resolve /app/<global id>, recheck grants and refresh.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -31,6 +32,8 @@ class _LinkServer extends TablesServer {
   final apps = <String, Map<String, Object?>>{};
   final appCalls = <_AppCall>[];
   final requestLog = <({String method, String path, String account})>[];
+  Completer<void>? holdTableList;
+  int? failNextAppLookupStatus;
   var _seq = 0;
 
   String _newUuid() =>
@@ -77,6 +80,8 @@ class _LinkServer extends TablesServer {
     super.clearLog();
     appCalls.clear();
     requestLog.clear();
+    holdTableList = null;
+    failNextAppLookupStatus = null;
   }
 
   @override
@@ -89,7 +94,15 @@ class _LinkServer extends TablesServer {
       account: account ?? '',
     ));
     if (!path.startsWith('/api/tables/v1/apps')) {
-      return super.send(request);
+      final response = await super.send(request);
+      if (request.method == 'GET' && path == '/api/tables/v1/tables') {
+        final hold = holdTableList;
+        if (hold != null) {
+          holdTableList = null;
+          await hold.future;
+        }
+      }
+      return response;
     }
     if (account == null) {
       unauthorized.add('${request.method} $path');
@@ -156,6 +169,13 @@ class _LinkServer extends TablesServer {
     }
 
     final local = tail.single;
+    if (request.method == 'GET') {
+      final status = failNextAppLookupStatus;
+      if (status != null) {
+        failNextAppLookupStatus = null;
+        return _problem(status, status == 503 ? 'unavailable' : 'not-found');
+      }
+    }
     final found = apps[local];
     if (found == null) return _problem(404, 'not-found');
     final role = _role(found['table_id']! as String, account);
@@ -538,6 +558,104 @@ void main() {
     );
     expect(server.appCalls, isEmpty);
     expect(server.tableReads, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_published_link_retries_same_app_after_grant_restored', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    final app = await _publishApi(server, seed);
+    final localApp = _local(app.id);
+    server.clearLog();
+
+    final signed = await real(
+      tester,
+      () => signInTo(
+        phone,
+        server,
+        account: TablesServer.memberAccount,
+        moreScopes: const ['tables:read', 'tables:write'],
+      ),
+    );
+    await openLink(tester, session: signed.session, path: '/app/${app.id}');
+    await settleOrFail(
+      tester,
+      done: () => find.byType(StubeProblemView).evaluate().isNotEmpty,
+      what: 'denied app link problem',
+    );
+    expect(
+      find.textContaining(RegExp('not.?found', caseSensitive: false)),
+      findsWidgets,
+    );
+    expect(_appDetailReads(server, localApp), 1);
+
+    await _share(server, seed.tableId, TableGrantRole.editor);
+    final readsBefore = _appDetailReads(server, localApp);
+    expect(find.text('Retry'), findsOneWidget);
+    await tester.tap(find.text('Retry'));
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Drill').evaluate().isNotEmpty ||
+          find.text('New table').evaluate().isNotEmpty,
+      what: 'retried original app grid or table list',
+    );
+    expect(_appDetailReads(server, localApp), greaterThan(readsBefore));
+    expect(find.text('Drill'), findsOneWidget);
+    expect(find.text('New table'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_published_link_late_list_keeps_failed_app_route', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    await _share(server, seed.tableId, TableGrantRole.editor);
+    final app = await _publishApi(server, seed);
+    final localApp = _local(app.id);
+    server.clearLog();
+
+    final signed = await real(
+      tester,
+      () => signInTo(
+        phone,
+        server,
+        account: TablesServer.memberAccount,
+        moreScopes: const ['tables:read', 'tables:write'],
+      ),
+    );
+    final hold = Completer<void>();
+    server.holdTableList = hold;
+    server.failNextAppLookupStatus = 503;
+    await openLink(tester, session: signed.session, path: '/app/${app.id}');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.byType(StubeProblemView).evaluate().isNotEmpty &&
+          find.text('Retry').evaluate().isNotEmpty &&
+          server.requestLog.any(
+            (r) => r.method == 'GET' && r.path == '/api/tables/v1/tables',
+          ),
+      what: 'failed app lookup while list is held',
+    );
+    expect(_appDetailReads(server, localApp), 1);
+
+    hold.complete();
+    await settle(tester);
+    expect(find.byType(StubeProblemView), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.text('New table'), findsNothing);
+    expect(find.text('Drill'), findsNothing);
+
+    await tester.tap(find.text('Retry'));
+    await settleOrFail(
+      tester,
+      done: () => find.text('Drill').evaluate().isNotEmpty,
+      what: 'original grid after retrying failed app lookup',
+    );
+    expect(_appDetailReads(server, localApp), 2);
+    expect(find.text('New table'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }
