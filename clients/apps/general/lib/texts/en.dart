@@ -1,11 +1,14 @@
 import '../files_link.dart';
 import 'hub_texts.dart';
+import 'members_texts.dart';
 
 /// Hub in English.
 class EnglishHubTexts extends HubTexts {
   /// Creates the texts.
   const EnglishHubTexts();
 
+  @override
+  MembersTexts get members => const EnglishMembersTexts();
   @override
   String get welcome =>
       "Your family's files and apps, kept on your own server at home.";

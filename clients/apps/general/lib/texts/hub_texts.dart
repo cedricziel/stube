@@ -4,6 +4,7 @@ import 'package:stube_ui/stube_ui.dart';
 import '../files_link.dart';
 import 'de.dart';
 import 'en.dart';
+import 'members_texts.dart';
 
 /// What Hub says itself; the shared screens have their own in `StubeTexts` (interface-language
 /// design D5). So far the pages before signing in and the account page are translated.
@@ -30,6 +31,9 @@ abstract class HubTexts {
     StubeLanguage.german => const GermanHubTexts(),
     StubeLanguage.germanFormal => const FormalGermanHubTexts(),
   };
+
+  /// The words of the page "Household members".
+  MembersTexts get members;
 
   /// What the app is for, on the first page.
   String get welcome;

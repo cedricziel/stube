@@ -1053,15 +1053,17 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                 onAuthenticationFailure: _endSession,
               ),
             )
-          : HouseholdMembersPage(
-              household: household,
-              stepUp: widget.stepUp,
-              onLeft: () => _leftHousehold(session, household.name),
-              client: HouseholdMembersClient(
-                session: session,
-                httpClient: widget.httpClient,
-                isCurrent: current,
-                onAuthenticationFailure: _endSession,
+          : StubeTranslated(
+              child: HouseholdMembersPage(
+                household: household,
+                stepUp: widget.stepUp,
+                onLeft: () => _leftHousehold(session, household.name),
+                client: HouseholdMembersClient(
+                  session: session,
+                  httpClient: widget.httpClient,
+                  isCurrent: current,
+                  onAuthenticationFailure: _endSession,
+                ),
               ),
             ),
     );
