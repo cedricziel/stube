@@ -60,7 +60,8 @@ void main() {
     (tester) async {
       await show(tester, held(since: DateTime(2026, 4, 20, 17, 58)));
 
-      expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
+      // "Wi-Fi" does not break at its hyphen at large text.
+      expect(find.text('Waiting for Wi-\u2060Fi'), findsOneWidget);
       expect(find.text('Paused at 5:58 PM'), findsOneWidget);
       expect(find.text('Goes on by itself on Wi-Fi'), findsOneWidget);
       expect(
@@ -77,10 +78,33 @@ void main() {
       );
       expect(mark, findsOneWidget);
       // The mark stands above the words, at their left edge.
-      final title = tester.getTopLeft(find.text('Waiting for Wi-Fi'));
+      final title = tester.getTopLeft(find.text('Waiting for Wi-\u2060Fi'));
       expect(tester.getBottomLeft(mark).dy, lessThan(title.dy));
     },
   );
+
+  testWidgets('a_held_backup_calls_them_objekte_in_german', (tester) async {
+    status.value = held();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: StubeLanguageScope(
+          language: StubeLanguage.german,
+          child: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () {},
+            notRecorded: 0,
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      find.textContaining('412 von 1327 Objekten sind bei Stube gesichert.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Element'), findsNothing);
+  });
 
   testWidgets('a_pause_the_app_did_not_see_begin_names_no_time', (
     tester,
@@ -878,7 +902,7 @@ void main() {
           ended: true,
         ),
       );
-      expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
+      expect(find.text('Waiting for Wi-\u2060Fi'), findsOneWidget);
       expect(find.text('Goes on by itself on Wi-Fi'), findsOneWidget);
       expect(press, findsNothing);
     });
@@ -1363,6 +1387,31 @@ void main() {
       expect(find.bySemanticsLabel('Waiting for backup'), findsNWidgets(3));
       expect(find.bySemanticsLabel('Backed up'), findsNWidgets(2));
       handle.dispose();
+    });
+
+    testWidgets('the_start_time_follows_the_phones_clock_setting', (
+      tester,
+    ) async {
+      status.value = PhotosBackupStatus(
+        phase: PhotosBackupPhase.backingUp,
+        progress: PhotosBackupProgress(
+          doneItems: 286,
+          totalItems: 1327,
+          startedAt: DateTime(2026, 12, 19, 17, 45),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+            child: child!,
+          ),
+          home: PhotosBackupStatusScreen(status: status, onRetryFailed: () {}),
+        ),
+      );
+
+      expect(find.text('started 17:45'), findsOneWidget);
     });
 
     testWidgets('while_the_library_is_read_nothing_is_counted', (tester) async {
@@ -2518,7 +2567,7 @@ void main() {
           ),
         );
 
-        expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
+        expect(find.text('Waiting for Wi-\u2060Fi'), findsOneWidget);
         expect(find.text('Backup is waiting'), findsNothing);
         expect(find.text(next), findsOneWidget);
         expect(find.text('IMG_1000.HEIC'), findsOneWidget);
@@ -2536,7 +2585,7 @@ void main() {
         ),
       );
 
-      expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
+      expect(find.text('Waiting for Wi-\u2060Fi'), findsOneWidget);
       expect(
         find.text(
           '5 items aren’t backed up yet, so keep them on this phone until '
@@ -2621,7 +2670,12 @@ void main() {
           reason: '$hold',
         );
         expect(
-          find.text(hold.reasonOn(defaultTargetPlatform)),
+          // The headline keeps "Wi-Fi" on one line.
+          find.text(
+            hold
+                .reasonOn(defaultTargetPlatform)
+                .replaceAll('Wi-Fi', 'Wi-\u2060Fi'),
+          ),
           findsOneWidget,
           reason: '$hold',
         );

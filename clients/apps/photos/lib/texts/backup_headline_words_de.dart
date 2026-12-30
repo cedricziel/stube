@@ -245,7 +245,7 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
 
   @override
   String savedOnStube(int saved, int total, int waiting, String device) =>
-      '$saved von ${total == 1 ? '1 Element' : '$total Elementen'} '
+      '$saved von ${total == 1 ? '1 Objekt' : '$total Objekten'} '
       '${saved == 1 ? 'ist' : 'sind'} bei Stube gesichert. '
       '$waiting ${waiting == 1 ? 'liegt' : 'liegen'} vorerst nur auf diesem '
       '${_noun(device)}. ${_say('Behalte', 'Behalten Sie')} '
