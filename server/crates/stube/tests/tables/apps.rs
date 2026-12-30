@@ -1,4 +1,4 @@
-use super::{Member, enable, setup};
+use super::{Member, enable, forbidden, hidden_problem, setup};
 use serde_json::{Value, json};
 use stube_sdk::scope::TxSource as _;
 use uuid::Uuid;
@@ -205,50 +205,84 @@ async fn disabled_or_unreadable_app_is_missing() {
     let f = setup().await;
     enable(&f).await;
     let owner = Member::new(&f, f.account);
-    let unknown = Uuid::now_v7().to_string();
-    let input = publication(&owner.write("tables_create", json!({"title":"Tools"}), false));
+    let table = owner.write("tables_create", json!({"title":"Tools"}), false);
+    let table_id = table["id"].as_str().unwrap();
+    let input = publication(&table);
     let created = f.rest(&owner.user, "POST", APPS, Some(input.clone()));
     assert_eq!(created.status, 200, "{}", created.text);
     let id = local_id(&created.body);
+    let link = format!("{APPS}/{id}");
     let other = f.new_member().await;
     f.approve_account(other).await;
     let member = Member::new(&f, other);
-    let hidden = |candidate: &str| {
-        let path = format!("{APPS}/{candidate}");
-        let mut problems = Vec::new();
-        for (verb, action) in [
-            ("GET", "tables_get_app"),
-            ("DELETE", "tables_unpublish_app"),
-        ] {
-            let rest = f.rest(&member.user, verb, &path, None);
-            let mut args = json!({"id":candidate});
-            if action == "tables_unpublish_app" {
-                args["idempotency_key"] = json!(Uuid::now_v7());
-            }
-            let call = f.mcp_call(&member.agent, action, &args);
-            assert_eq!(rest.status, 404);
-            assert_eq!(rest.problem(), "urn:stube:problem:not-found");
-            assert_eq!(call.tool_problem()["status"], 404);
-            assert_eq!(call.tool_problem()["type"], rest.problem());
-            problems.push((rest.body, call.tool_problem().clone()));
-        }
-        problems
+    let entry = json!({"id":created.body["id"],"name":"Home Inventory","icon":"files"});
+    let listing = json!({"items":[entry.clone()]});
+    let hidden = |table: &str, app: &str| {
+        let mut body = input.clone();
+        body["table_id"] = json!(table);
+        let app_path = format!("{APPS}/{app}");
+        let publish = (
+            f.rest(&member.user, "POST", APPS, Some(body.clone())),
+            f.mcp_call(&member.agent, "tables_publish_app", &body),
+        );
+        let get = (
+            f.rest(&member.user, "GET", &app_path, None),
+            f.mcp_call(&member.agent, "tables_get_app", &json!({"id": app})),
+        );
+        let delete = (
+            f.rest(&member.user, "DELETE", &app_path, None),
+            f.mcp_call(
+                &member.agent,
+                "tables_unpublish_app",
+                &json!({"id": app, "idempotency_key": Uuid::now_v7()}),
+            ),
+        );
+        json!({
+            "publish": hidden_problem(&publish),
+            "get": hidden_problem(&get),
+            "delete": hidden_problem(&delete),
+        })
     };
+    let missing = hidden(&Uuid::now_v7().to_string(), &Uuid::now_v7().to_string());
+    assert_eq!(hidden(table_id, id), missing);
     assert_eq!(
-        member.read(APPS, "tables_list_apps", &json!({}))["items"],
-        json!([])
+        member.read(APPS, "tables_list_apps", &json!({})),
+        json!({"items":[]})
     );
-    assert_eq!(hidden(id), hidden(&unknown));
+
+    let mut revision = table["revision"].as_i64().unwrap();
+    for role in ["reader", "editor"] {
+        let updated = owner.change(true, false, (table_id, other, revision), Some(role));
+        revision = updated["revision"].as_i64().unwrap();
+        assert_eq!(
+            member.read(&link, "tables_get_app", &json!({"id":id})),
+            created.body
+        );
+        assert_eq!(member.read(APPS, "tables_list_apps", &json!({})), listing);
+        forbidden(&(
+            f.rest(&member.user, "POST", APPS, Some(input.clone())),
+            f.mcp_call(&member.agent, "tables_publish_app", &input),
+        ));
+        forbidden(&(
+            f.rest(&member.user, "DELETE", &link, None),
+            f.mcp_call(
+                &member.agent,
+                "tables_unpublish_app",
+                &json!({"id":id,"idempotency_key":Uuid::now_v7()}),
+            ),
+        ));
+    }
+    owner.change(false, false, (table_id, other, revision), None);
+    assert_eq!(hidden(table_id, id), missing);
     assert_eq!(
-        f.rest(&member.user, "POST", APPS, Some(input.clone()))
-            .status,
-        404
+        member.read(APPS, "tables_list_apps", &json!({})),
+        json!({"items":[]})
     );
     assert_eq!(
-        f.mcp_call(&member.agent, "tables_publish_app", &input)
-            .tool_problem()["status"],
-        404
+        owner.read(&link, "tables_get_app", &json!({"id":id})),
+        created.body
     );
+    assert_eq!(owner.read(APPS, "tables_list_apps", &json!({})), listing);
     f.stop().await;
 }
 
