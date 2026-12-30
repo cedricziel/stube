@@ -131,9 +131,9 @@ pub(super) async fn call(
 
 /// The book that a move goes to and who sees it, if the caller may change that book.
 pub(super) async fn destination(ctx: &ModuleCtx, p: &Principal, args: &Value) -> Option<String> {
-    let books = Books::open(ctx, p, true).await.ok()?;
+    let mut books = Books::open(ctx, p, true).await.ok()?;
     let place = books.named(args["to"].as_str()?).ok()?;
-    let words = books.words(place);
+    let words = books.words(place).await.ok()?;
     books.commit().await.ok()?;
     Some(words)
 }
@@ -143,7 +143,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
     let named = |name: &str| json!({"application/json":{"schema":{"$ref":format!("#/components/schemas/{name}")}}});
     let operation = serde_json::from_value(json!({
         "operationId":"moveContact","tags":["contacts"],
-        "description":"Moves a contact to another address book of the caller. It gets a new name, and the old one answers 404 for everyone. In the shared book every member of the household except guests sees it. In the private book only the caller does",
+        "description":"Moves a contact to another address book of the caller. It gets a new name, and the old one answers 404 for everyone. Who sees that book then sees the contact",
         "parameters":[details::name(), books::parameter(),
             {"in":"header","required":true,"name":"If-Match","schema":{"type":"string"},
              "description":"The quoted revision that the caller has seen"}],

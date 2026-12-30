@@ -67,6 +67,7 @@ class PullRequestJobs(unittest.TestCase):
             "server/crates/stube-photos/src/derive/sandbox.rs": "rust architecture api machete image decoder-tests",
             "server/crates/stube-photos/src/extract.rs": "rust architecture api machete image decoder-tests",
             "server/crates/stube-image-size/src/webp.rs": "rust architecture api machete image decoder-tests",
+            "server/crates/stube-thumbnails/src/job/tests.rs": "rust architecture api machete image decoder-tests",
             "server/crates/stube-thumbnails/testdata/gps.jpg": "rust architecture api machete image decoder-tests",
             "server/crates/stube-files/src/pdf_text.rs": "rust architecture api machete image decoder-tests",
             "server/crates/stube-files/tests/pdf_text.rs": "rust machete decoder-tests",

@@ -76,9 +76,6 @@ export async function openDeepLink(
     else if (latest && !windows.holdsInput(latest.id)) {
       windows.focus(latest.id);
       windows.returnTo(latest.id, own);
-    } else if (latest && !module.bundle.windows.multi) {
-      windows.focus(latest.id);
-      toasts.show(texts().opening.finishFirst);
     } else windows.open(module, { route: own });
   }
 }

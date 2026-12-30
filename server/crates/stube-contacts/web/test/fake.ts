@@ -100,6 +100,10 @@ export const added = "stube:contacts:added:2222";
 /** The route of a contact in the shared book. */
 export const route = (href: string, end = "") => `/contact/0000/${href}${end}`;
 
+/** An address book, where what is left out is as in one that nobody shared. */
+export type Shelf = Omit<Book, "can_change" | "seen_by"> &
+  Partial<Pick<Book, "can_change" | "seen_by">>;
+
 /** The address books as the server keeps them. The keys are names, unique across both here. */
 export class Fake {
   readonly cards = new Map<string, Card>();
@@ -109,12 +113,14 @@ export class Fake {
     body: unknown;
     key: string | null;
   }[] = [];
-  books: Book[] = [
+  books: Shelf[] = [
     { id: shared, kind: "shared", name: "Household", contacts: 0 },
     { id: own, kind: "private", name: "Private", contacts: 0 },
   ];
   /** The address books that can be restored. */
-  readonly deleted: Book[] = [];
+  readonly deleted: Shelf[] = [];
+  /** Answers for the core, whose shares and members are none otherwise. */
+  core?: (path: string, method: string, body: unknown) => Response | undefined;
   /** Answers the next requests in its place. */
   readonly next: (() => Response | Promise<Response>)[] = [];
   /** Every answer from now on. */
@@ -156,6 +162,15 @@ export class Fake {
     return card;
   }
 
+  private listed = (book: Shelf): Book => ({
+    can_change: true,
+    seen_by: book.kind === "shared" ? "household" : "you",
+    ...(book.kind === "added"
+      ? { owner: this.ctx.session.accountId ?? "" }
+      : {}),
+    ...book,
+  });
+
   row({ book, href, revision, contact }: Card): Row {
     const { name, phones, emails, company, has_photo } = contact;
     const numbers = phones.map((phone) => phone.value);
@@ -178,12 +193,20 @@ export class Fake {
     const method = init.method ?? "GET";
     if (method === "GET" && url.pathname.endsWith("/books") && !this.refuses)
       return Response.json({
-        items: url.searchParams.has("deleted") ? this.deleted : this.books,
+        items: (url.searchParams.has("deleted")
+          ? this.deleted
+          : this.books
+        ).map(this.listed),
       });
     const body =
       typeof init.body === "string"
         ? (JSON.parse(init.body) as unknown)
         : (init.body ?? null);
+    if (url.pathname.startsWith("/api/v1/"))
+      return (
+        this.core?.(path, method, body) ??
+        Response.json({ items: [], next_cursor: null })
+      );
     const key = new Headers(init.headers).get("Idempotency-Key");
     this.requests.push({ method, url: path, body, key });
     init.signal?.throwIfAborted();
@@ -218,7 +241,7 @@ export class Fake {
 
   private changeBook(method: string, id: string | undefined, body: unknown) {
     const { name } = (body ?? {}) as { name: string };
-    const at = (books: Book[]) =>
+    const at = (books: Shelf[]) =>
       books.findIndex((book) => book.id.endsWith(":" + String(id)));
     if (method === "DELETE") {
       const [book] = this.books.splice(at(this.books), 1);
@@ -229,16 +252,16 @@ export class Fake {
     if (method === "POST") {
       const [back] = id ? this.deleted.splice(at(this.deleted), 1) : [];
       if (id && !back) return problem(404);
-      const book: Book = back
+      const book: Shelf = back
         ? { id: back.id, kind: back.kind, name: back.name, contacts: back.contacts }
         : { id: added, kind: "added", name, contacts: 0 };
       this.books.push(book);
-      return Response.json(book, { status: id ? 200 : 201 });
+      return Response.json(this.listed(book), { status: id ? 200 : 201 });
     }
     const book = this.books[at(this.books)];
     if (!book) return problem(404);
     book.name = name;
-    return Response.json(book);
+    return Response.json(this.listed(book));
   }
 
   private move(name: string, from: string, body: unknown) {

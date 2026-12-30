@@ -389,16 +389,8 @@ class _AlbumShareViewState extends State<AlbumShareView> {
             onBack: widget.onBack,
           ),
           children: [
-            if (_sharing != null)
-              Padding(
-                padding: inset,
-                child: Text(
-                  says.intro(adding: _adding),
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
+            // At large text it follows the people, so that they are on screen.
+            if (sharing != null && !stubeLargeText(context)) _intro(sharing),
             if (_notice case final notice?
                 when _failedRow == null || sharing == null)
               _message(notice(says), error: _failed),
@@ -451,11 +443,29 @@ class _AlbumShareViewState extends State<AlbumShareView> {
                     : null,
                 child: Text(AlbumWords.of(context).reload),
               ),
+            if (sharing != null && stubeLargeText(context)) ...[
+              if (sharing.shares.isNotEmpty) _notShown(sharing),
+              _intro(sharing),
+            ],
           ],
         ),
       ),
     );
   }
+
+  Widget _intro(_Sharing sharing) => Padding(
+    padding: _inset,
+    child: Text(
+      _says.intro(adding: sharing.adding),
+      style: Theme.of(context).textTheme.bodyMedium
+          ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+    ),
+  );
+
+  Widget _notShown(_Sharing sharing) => Padding(
+    padding: _inset,
+    child: StubeMessageBlock.info(message: _says.notShown(sharing.notShown)),
+  );
 
   AlbumShareWords get _says => AlbumShareWords.of(context);
 
@@ -515,13 +525,8 @@ class _AlbumShareViewState extends State<AlbumShareView> {
             ),
         ],
       ),
-      if (sharing.shares.isNotEmpty)
-        Padding(
-          padding: _inset,
-          child: StubeMessageBlock.info(
-            message: _says.notShown(sharing.notShown),
-          ),
-        ),
+      if (sharing.shares.isNotEmpty && !stubeLargeText(context))
+        _notShown(sharing),
       if ((_backup == _BackupCheck.clear || _backup == _BackupCheck.fills) &&
           (offerEveryone || (offerPeople && others.isNotEmpty)))
         StubeSettingsGroup(

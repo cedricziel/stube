@@ -11,6 +11,9 @@ import {
 } from "../../../../../../web/packages/ui/test/browser/touch.ts";
 import { pathId } from "../../src/api.ts";
 import { mount } from "../../src/index.ts";
+// The app loads this when a place is first shown, which on a busy machine can outlast the
+// wait for its rows.
+import "../../src/PlaceList.svelte";
 import {
   HOME,
   SPACES,

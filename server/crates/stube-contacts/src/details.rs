@@ -144,7 +144,9 @@ pub(crate) async fn name_of(
     let place = books.asked(book).ok()?;
     let (_, source) = books.get(place, href).await.ok()??;
     let name = Card::parse(&source)?.summary().name;
-    Some((books.words(place), name)).filter(|(_, name)| name.contains(char::is_alphanumeric))
+    let words = books.words(place).await.ok()?;
+    books.commit().await.ok()?;
+    Some((words, name)).filter(|(_, name)| name.contains(char::is_alphanumeric))
 }
 
 /// The answer to a change, in the same form.

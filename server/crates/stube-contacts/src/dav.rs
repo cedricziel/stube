@@ -60,8 +60,8 @@ impl Folder {
                 .and_then(|path| path.split_once('/'));
             let (id, _) = inside.ok_or(Status::NOT_FOUND)?;
             let added = |place: &Place| place.kind() == ContactBookKind::Added;
-            let place = books.numbered(id).ok().filter(added);
-            place.ok_or(Status::NOT_FOUND)?
+            let place = books.numbered(id).map_err(|p| p.status())?;
+            Some(place).filter(added).ok_or(Status::NOT_FOUND)?
         };
         Ok(Some(Self::new(place)))
     }

@@ -13,6 +13,7 @@ const dist = process.env["CALENDAR_DIST"] ?? join(root, "server/crates/stube-cal
 const zone = "Europe/Berlin";
 const calendar = (n: number) => `stube:calendar:calendar:0190aa00-0000-7000-8000-00000000000${String(n)}`;
 const [HOUSEHOLD, PRIVATE] = [calendar(1), calendar(2)];
+const BIRTHDAYS = "stube:calendar:birthdays:0190aa00-0000-7000-8000-000000000006";
 const CLUB = "stube:calendar:added:0190aa00-0000-7000-8000-000000000003";
 
 /** Title, day in March 2027, start and end, or none for an all-day event with its number of days. */
@@ -64,6 +65,23 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       too_often: false,
     };
   }).sort((a, b) => a.start.localeCompare(b.start));
+  // Two people with a birthday, for a picture of their own.
+  const birthdays = [["Kim Example", null], ["Robin Example", 40]].map(([title, age], n) => ({
+    id: `stube:contacts:card:0190aa00-0000-7000-8000-00000000004${String(n)}`,
+    calendar: BIRTHDAYS,
+    etag: '"tag"',
+    title,
+    place: null,
+    start: "2027-03-17",
+    end: "2027-03-18",
+    all_day: true,
+    repeats: true,
+    first: false,
+    changed: false,
+    recurrence_id: "2027-03-17",
+    too_often: false,
+    birthday: { age },
+  }));
   const training = (time: string) => ({ date_time: `2027-03-03T${time}:00`, time_zone: zone });
   const football = {
     etag: '"tag"',
@@ -99,6 +117,7 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
         theme: { scheme, contrast: "normal", reducedMotion: true },
       },
     }).html;
+    let contacts = false;
     const backend = await startBackend({
       hostPage,
       api: ({ path }) => {
@@ -109,7 +128,7 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
         if (path.startsWith("/api/calendar/v1/occurrences"))
           return {
             body: {
-              items: items.filter((item) => item.end > (query.get("from") ?? "") && item.start < (query.get("to") ?? "")),
+              items: [...(contacts ? birthdays : []), ...items].filter((item) => item.end > (query.get("from") ?? "") && item.start < (query.get("to") ?? "")),
               next_cursor: null,
               incomplete: false,
             },
@@ -130,6 +149,9 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
                 { id: HOUSEHOLD, kind: "shared", hidden: false, can_change: true, seen_by: "household", name: "Household", colour: "blue", events: 7 },
                 { id: PRIVATE, kind: "private", hidden: false, can_change: true, seen_by: "you", name: "Private", colour: "teal", events: 2 },
                 { id: CLUB, kind: "added", hidden: false, owner: "stube:core:account:0190c1c2-0000-7000-8000-000000000001", can_change: true, seen_by: "you", name: "Chess club", colour: "red", events: 3 },
+                ...(contacts
+                  ? [{ id: BIRTHDAYS, kind: "private", hidden: false, can_change: false, seen_by: "you", name: "Birthdays", colour: "pink", events: 2, birthdays: true }]
+                  : []),
               ],
             },
           };
@@ -168,6 +190,27 @@ test.runIf(shots && existsSync(join(SHELL_DIST, "importmap.json")))("renders the
       await page.getByText("Month", { exact: true }).click();
       await page.getByRole("button", { name: /March 17, 2027, today, 4 events/ }).waitFor();
       await shoot("month");
+      const refresh = async () => {
+        if (!wide) await page.getByRole("button", { name: "More actions" }).click();
+        await page.getByRole(wide ? "button" : "menuitem", { name: "Refresh" }).click();
+      };
+      contacts = true;
+      await refresh();
+      await page.getByRole("list").getByText("Birthday, turns 40").waitFor();
+      await shoot("birthdays");
+      if (!wide) {
+        await page.getByRole("button", { name: "Calendars", exact: true }).click();
+        await page.getByText("From Contacts").waitFor();
+        await shoot("birthdays-list");
+        await page.getByRole("button", { name: "Close" }).last().click();
+      }
+      await page.getByText("Week", { exact: true }).click();
+      await page.getByRole("button", { name: /^Robin Example, Birthday/ }).waitFor();
+      await shoot("birthdays-week");
+      await page.getByText("Month", { exact: true }).click();
+      contacts = false;
+      await refresh();
+      await page.getByRole("button", { name: /March 17, 2027, today, 4 events/ }).waitFor();
       // At the side of a wide window, and a panel in a narrow one.
       const list = async () => {
         if (!wide) await page.getByRole("button", { name: "Calendars", exact: true }).click();

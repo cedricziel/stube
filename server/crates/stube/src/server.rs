@@ -780,6 +780,7 @@ pub(crate) fn registry_with_core(
     registry.provide(Capability::Authz);
     registry.provide(Capability::Blobs);
     registry.provide(Capability::Thumbnails);
+    registry.provide(Capability::Dates);
     registry.provide(Capability::Records);
     registry.provide(Capability::Actions);
     registry.provide(Capability::Events);

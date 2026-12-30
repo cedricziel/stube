@@ -55,6 +55,20 @@ Lets a person without an account open a share link: a chrome-less page at `/s/` 
 - **WHEN** a visitor opens a file or folder inside the shared folder
 - **THEN** the page's header keeps the name of the shared folder
 
+### Requirement: The share page speaks the language of what it shows
+
+The page's own words and its `lang` SHALL follow the language of the content it shows: German or English for a shared photo, English around English-only content. Before the content is known (opening, password, ended or unknown link) they SHALL follow the browser's language, with English for any language but German. The page SHALL NOT say that a photo can be downloaded, since the link may turn out to be over.
+
+#### Scenario: German visitor of a shared photo
+
+- **WHEN** a browser set to German opens a photo link
+- **THEN** the whole page is in German and its `lang` is `de`
+
+#### Scenario: German visitor of English content
+
+- **WHEN** a browser set to German opens a link to a Files folder
+- **THEN** the page asks for the password or says that the link does not work in German, and shows the open folder with English words and `lang` `en`
+
 ### Requirement: Link credentials stay in memory
 
 The link token, the access token and any password SHALL be held in page memory only, never in cookies, Web Storage, IndexedDB or the URL; the page SHALL redeem again before the access token expires and SHALL unmount the module when that fails.

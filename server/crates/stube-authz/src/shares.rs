@@ -506,7 +506,7 @@ impl ToolType {
     fn of(object: &ObjectRef) -> Option<Self> {
         match object.type_name.as_str() {
             "files/file" | "files/folder" => Some(Self::Accounts),
-            "calendar/added" | "tasks/added" => Some(Self::AccountsAndMembers),
+            "calendar/added" | "contacts/added" | "tasks/added" => Some(Self::AccountsAndMembers),
             _ => None,
         }
     }
@@ -1647,6 +1647,8 @@ pub(crate) mod tests {
             ("files/folder", true, false),
             ("calendar/added", true, true),
             ("calendar/calendar", false, false),
+            ("contacts/added", true, true),
+            ("contacts/book", false, false),
             ("tasks/added", true, true),
             ("tasks/list", false, false),
             ("photos/album", false, false),

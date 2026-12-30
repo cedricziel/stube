@@ -322,7 +322,7 @@ impl ContributionValidator for ContentSourceValidator {
     }
 }
 
-fn is_own_type(module: &str, object_type: &str) -> bool {
+pub(crate) fn is_own_type(module: &str, object_type: &str) -> bool {
     object_type
         .split_once('/')
         .is_some_and(|(owner, ty)| owner == module && is_valid_type_name(ty))

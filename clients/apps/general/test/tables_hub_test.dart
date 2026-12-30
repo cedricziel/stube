@@ -307,6 +307,18 @@ void main() {
     expect(households.modulesRequests(), greaterThan(0));
   }
 
+  Future<void> tapShown(WidgetTester tester, Finder target) async {
+    // A focused field scrolls itself into view. Taps do not land while that
+    // runs, so let it end before scrolling to the target.
+    for (var frame = 0; frame < 4; frame++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.ensureVisible(target);
+    await tester.pump();
+    await tester.tap(target);
+    await settle(tester);
+  }
+
   Future<void> tapText(
     WidgetTester tester,
     String text, {
@@ -314,11 +326,7 @@ void main() {
   }) async {
     final finder = find.text(text);
     expect(finder, findsWidgets, reason: 'missing text: $text');
-    final target = last ? finder.last : finder.first;
-    await tester.ensureVisible(target);
-    await tester.pump();
-    await tester.tap(target);
-    await settle(tester);
+    await tapShown(tester, last ? finder.last : finder.first);
   }
 
   Future<void> openGrid(
@@ -508,6 +516,32 @@ void main() {
     expect(query, containsPair('descending', 'true'));
     expect(find.text('Drill'), findsOneWidget);
   });
+
+  for (final size in const [Size(390, 844), Size(320, 640)]) {
+    testWidgets('hub_column_save_can_be_scrolled_to_above_the_keyboard $size', (
+      tester,
+    ) async {
+      final seed = await _seedInventory(server);
+      await openHub(tester, size: size);
+      await openGrid(tester, seed);
+      await tapText(tester, 'Columns');
+      final rename = find.bySemanticsLabel('Rename Name');
+      await tester.ensureVisible(rename);
+      await tester.tap(rename);
+      await settle(tester);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 336);
+      await tester.enterText(field('Column name'), 'Item');
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final save = find.widgetWithText(FilledButton, 'Save').hitTestable();
+      for (var i = 0; i < 20 && save.evaluate().isEmpty; i++) {
+        await tester.drag(find.byType(ListView).last, const Offset(0, -60));
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+      expect(save, findsOneWidget);
+      expect(tester.getRect(save).bottom, lessThanOrEqualTo(size.height - 336));
+    });
+  }
 
   testWidgets('hub_columns_disclosure_keeps_schema_out_of_the_grid', (
     tester,
@@ -2129,14 +2163,12 @@ void main() {
     await tester.enterText(field('Column name'), 'Draft column');
 
     final sameName = find.bySemanticsLabel('Rename Name');
-    await tester.ensureVisible(sameName);
-    await tester.tap(sameName);
+    await tapShown(tester, sameName);
     await settle(tester);
     expect(find.widgetWithText(TextField, 'Draft column'), findsOneWidget);
 
     final renamePrice = find.bySemanticsLabel('Rename Price');
-    await tester.ensureVisible(renamePrice);
-    await tester.tap(renamePrice);
+    await tapShown(tester, renamePrice);
     await settle(tester);
     expect(find.widgetWithText(TextField, 'Price'), findsOneWidget);
     expect(find.widgetWithText(TextField, 'Draft column'), findsNothing);
