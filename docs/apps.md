@@ -4,6 +4,10 @@ A family starts a list of tools in Tables. One person adds purchase dates and pr
 
 This is a product direction. The [roadmap](roadmap.md#build-and-share-household-apps) separates proposed work from later experiments. The first demonstration ends when the second person edits the original inventory through the launcher.
 
+## Open a published app link on the web
+
+Opening an authenticated web link to a published table resolves the app through Tables and opens its original grid with your current role. The link is checked again when the window regains focus or visibility; a revoked or removed link shows **Not found** and clears the open rows. Readers stay read-only, while editors and owners keep their existing actions. Direct table links keep working when only the app link is removed.
+
 ## What follows the data
 
 | Concept | What it owns | What survives a change |

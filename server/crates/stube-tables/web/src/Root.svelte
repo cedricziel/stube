@@ -15,11 +15,18 @@
   import {
     clientOf,
     isDenied,
+    local,
     newKey,
     problemFrom,
     type Table,
   } from "./client.ts";
-  import { roleLabel, tableIdFromPath } from "./model.ts";
+  import {
+    isAppId,
+    isTableId,
+    roleLabel,
+    routeOf,
+    type Target,
+  } from "./model.ts";
   import TableView from "./TableView.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -27,8 +34,8 @@
 
   let tables = $state.raw<Table[]>();
   let selected = $state.raw<Table>();
-  let routeId = $state<string | null>(
-    untrack(() => tableIdFromPath(ctx.route.path) ?? null),
+  let target = $state.raw<Target>(
+    untrack(() => routeOf(ctx.route.path) ?? { kind: "list" }),
   );
   let problem = $state.raw<ProblemError>();
   let loading = $state(false);
@@ -43,6 +50,23 @@
   let alive = true;
   let generation = 0;
   let sync = 0;
+
+  function sameTarget(a: Target, b: Target): boolean {
+    if (a.kind !== b.kind) return false;
+    if (a.kind === "list" || b.kind === "list") return true;
+    return a.id === b.id;
+  }
+
+  function stopped(current: number): boolean {
+    return !alive || current !== generation || ctx.signal.aborted;
+  }
+
+  function notFound(): ProblemError {
+    return new ProblemError(
+      { type: "urn:stube:problem:not-found", title: "Not found" },
+      new Response(null, { status: 404 }),
+    );
+  }
 
   function clear() {
     generation++;
@@ -78,7 +102,7 @@
     failed = "";
     busy = false;
     pendingCreate = undefined;
-    routeId = null;
+    target = { kind: "list" };
     if (ctx.route.path !== "/") {
       ctx.navigate("/", { replace: true });
     }
@@ -95,11 +119,11 @@
       const { data } = await client.GET("/api/tables/v1/tables", {
         signal: ctx.signal,
       });
-      if (!alive || current !== generation || ctx.signal.aborted) return;
+      if (stopped(current)) return;
       tables = data.items;
-      if (routeId === null) problem = undefined;
+      if (target.kind === "list") problem = undefined;
     } catch (error) {
-      if (!alive || current !== generation || ctx.signal.aborted) return;
+      if (stopped(current)) return;
       const next = problemFrom(error, "Could not load tables");
       if (isDenied(next)) resetTo(next);
       else if (quiet && tables !== undefined)
@@ -110,7 +134,10 @@
     }
   }
 
-  async function openTable(id: string, quiet = false) {
+  async function openTarget(
+    next: { kind: "table" | "app"; id: string },
+    quiet = false,
+  ) {
     const current = ++generation;
     if (!quiet) {
       problem = undefined;
@@ -119,11 +146,28 @@
       loadingDetail = true;
     }
     try {
+      let tableId = next.id;
+      if (next.kind === "app") {
+        const { data } = await client.GET("/api/tables/v1/apps/{id}", {
+          params: { path: { id: local(next.id) } },
+          signal: ctx.signal,
+        });
+        if (stopped(current)) return;
+        if (
+          !isAppId(data.id) ||
+          data.id !== next.id ||
+          !isTableId(data.table_id)
+        ) {
+          resetTo(notFound());
+          return;
+        }
+        tableId = data.table_id;
+      }
       const { data } = await client.GET("/api/tables/v1/tables/{id}", {
-        params: { path: { id } },
+        params: { path: { id: local(tableId) } },
         signal: ctx.signal,
       });
-      if (!alive || current !== generation || ctx.signal.aborted) return;
+      if (stopped(current)) return;
       selected = data;
       problem = undefined;
       if (quiet) refreshKey += 1;
@@ -134,21 +178,26 @@
             ? tables.map((table) => (table.id === data.id ? data : table))
             : [data, ...tables];
     } catch (error) {
-      if (!alive || current !== generation || ctx.signal.aborted) return;
-      const next = problemFrom(error, "Could not load the table");
-      if (isDenied(next)) resetTo(next);
+      if (stopped(current)) return;
+      const failure = problemFrom(
+        error,
+        next.kind === "app"
+          ? "Could not open the app"
+          : "Could not load the table",
+      );
+      if (isDenied(failure)) resetTo(failure);
       else if (quiet && selected !== undefined)
-        ctx.toast(next.title, { kind: "error" });
-      else problem = next;
+        ctx.toast(failure.title, { kind: "error" });
+      else problem = failure;
     } finally {
       if (alive && current === generation) loadingDetail = false;
     }
   }
 
   function follow(path: string) {
-    const parsed = tableIdFromPath(path);
+    const parsed = routeOf(path);
     if (parsed === undefined) {
-      routeId = null;
+      target = { kind: "list" };
       selected = undefined;
       problem = undefined;
       loadingDetail = false;
@@ -158,26 +207,25 @@
       void refreshList();
       return;
     }
-    const id = parsed;
-    if (id === routeId) return;
-    routeId = id;
+    if (sameTarget(parsed, target)) return;
+    target = parsed;
     creating = false;
     pendingCreate = undefined;
     problem = undefined;
-    if (id === null) {
+    if (parsed.kind === "list") {
       selected = undefined;
       loadingDetail = false;
       void refreshList();
       return;
     }
     selected = undefined;
-    void openTable(id);
+    void openTarget(parsed);
   }
 
   function retry() {
     problem = undefined;
-    if (routeId !== null) void openTable(routeId);
-    else void refreshList();
+    if (target.kind === "list") void refreshList();
+    else void openTarget(target);
   }
 
   async function resync() {
@@ -185,8 +233,8 @@
     const mine = ++sync;
     refreshing = true;
     try {
-      if (routeId === null) await refreshList(true);
-      else await openTable(routeId, true);
+      if (target.kind === "list") await refreshList(true);
+      else await openTarget(target, true);
     } finally {
       if (mine === sync) refreshing = false;
     }
@@ -299,15 +347,15 @@
       if (!document.hidden) void resync();
     };
     document.addEventListener("visibilitychange", onVisibility);
-    const id = tableIdFromPath(ctx.route.path);
-    if (id === undefined) {
-      routeId = null;
+    const initial = routeOf(ctx.route.path);
+    if (initial === undefined) {
+      target = { kind: "list" };
       ctx.navigate("/", { replace: true });
       void refreshList();
     } else {
-      routeId = id;
-      if (id === null) void refreshList();
-      else void openTable(id);
+      target = initial;
+      if (initial.kind === "list") void refreshList();
+      else void openTarget(initial);
     }
     return () => {
       alive = false;
@@ -339,7 +387,7 @@
     <div class="center"><Spinner label="Loading tables" /></div>
   {:else if problem}
     <ProblemView {problem} onretry={retry} />
-  {:else if routeId !== null}
+  {:else if target.kind !== "list"}
     <div class="center"><Spinner label="Loading table" /></div>
   {:else}
     <header class="head">
