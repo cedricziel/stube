@@ -2,6 +2,8 @@ import '../photos_backup_status.dart';
 import 'backup_headline_words.dart';
 import 'backup_list_words.dart';
 import 'backup_page_words.dart';
+import 'backup_rules_words.dart';
+import 'backup_rules_words_en.dart';
 
 /// What kind of item a row of the Backup screen is about.
 enum BackupItemKind {
@@ -53,6 +55,9 @@ abstract class BackupWords {
   /// The words around the lists.
   BackupPageWords get page;
 
+  /// The words under the lists.
+  BackupRulesWords get rules;
+
   /// What [hold] says, or null for [hold]'s own English words. [device] is what the person
   /// calls their device, [android] whether it is one without iCloud, [automatic] whether the
   /// phone also backs up by itself, and [short] asks for a row's short label.
@@ -98,6 +103,9 @@ class EnglishBackupWords extends BackupWords {
 
   @override
   BackupPageWords get page => const EnglishBackupPageWords();
+
+  @override
+  BackupRulesWords get rules => const EnglishBackupRulesWords();
 
   @override
   String? hold(

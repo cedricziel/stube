@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/photos_backup_status.dart';
+import 'package:photos/texts/backup_rules_words_de.dart';
 import 'package:photos/texts/backup_words.dart';
 import 'package:photos/texts/backup_words_de.dart';
 
@@ -115,6 +117,14 @@ void main() {
       PhotosBackupHold.serverBusy.messageOn(TargetPlatform.iOS, words: words),
       'Wartet: Stube ist ausgelastet, es wird erneut versucht',
     );
+  });
+
+  test('the_rules_under_the_lists_read_in_german', () {
+    const words = GermanBackupRulesWords(formal: true);
+
+    expect(words.cellular(CellularUse.never), 'Nur WLAN');
+    expect(words.items(2, '2'), '2 Objekte');
+    expect(words.deviceDecides('phone'), startsWith('Ihr Gerät entscheidet'));
   });
 
   test('android_names_no_icloud', () {

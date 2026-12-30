@@ -661,3 +661,4 @@ Requires: photos-album-leave-household group 1
 - [x] 62.6 Word the Backup screen's top card in the app's language. Failing test `the_top_card_speaks_the_apps_language` in `clients/apps/photos/test/photos_backup_status_screen_test.dart`.
 - [x] 62.7 Word the lists, the check after a restore and the large view in the app's language. Failing test `the_lists_and_the_large_view_speak_the_apps_language` in `clients/apps/photos/test/photos_backup_status_screen_test.dart`.
 - [x] 62.8 Word the Backup screen's buttons and notices in the app's language. Failing test `a_page_without_backup_speaks_the_apps_language` in `clients/apps/photos/test/photos_backup_page_test.dart`.
+- [x] 62.9 Word the backup rules, the album choice, the automatic switch and the overdue notice in the app's language. Failing test `the_rules_under_the_lists_read_in_german` in `clients/apps/photos/test/backup_words_test.dart`.

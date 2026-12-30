@@ -786,6 +786,15 @@ When an edited photo or video of the library has no edited version to copy, and 
 - **WHEN** the folder already holds the original
 - **THEN** it is recognised and not uploaded again
 
+### Requirement: The Backup screen speaks the app's language
+
+The Backup screen SHALL be worded in the app's language, German with "du" or "Sie", including its lists, buttons, notices and rules. In German the phone's backup is "Sicherung" and a server's copy "Backup".
+
+#### Scenario: A German phone
+
+- **WHEN** the app's language is German
+- **THEN** no sentence of the Backup screen is English
+
 ### Requirement: A listed item can be recognised
 
 Each item the Backup screen lists SHALL show its picture when the phone has one. Tapping it SHALL open a view titled "Photo" or "Video" with that picture, one line of date, time, a video's length and size where known without fetching, then why it is listed, its step and error code. The view SHALL NOT wait for a larger picture: it replaces the small one if it arrives within about 10 seconds, with no spinner.
