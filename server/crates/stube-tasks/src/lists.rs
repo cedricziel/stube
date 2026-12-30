@@ -149,6 +149,25 @@ async fn one(store: &mut Store, id: Uuid) -> Result<List, Problem> {
     Ok(row.into())
 }
 
+/// Makes the household's first two lists, when nobody has opened Tasks yet.
+pub(super) async fn originals(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), Problem> {
+    let created: Vec<Uuid> = sqlx::query_scalar(
+        "INSERT INTO lists(household_id,id,name,legacy)
+         VALUES ($1,$2,'Shopping','shopping'),($1,$3,'Chores','chores')
+         ON CONFLICT (household_id,legacy) DO NOTHING RETURNING id",
+    )
+    .bind(tx.household())
+    .bind(Uuid::now_v7())
+    .bind(Uuid::now_v7())
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    for id in created {
+        search::sync(ctx, tx, Indexed::List, id).await?;
+    }
+    Ok(())
+}
+
 pub(super) async fn page(
     ctx: &ModuleCtx,
     p: &Principal,
@@ -177,20 +196,7 @@ pub(super) async fn page(
     let shared = store.household && !which.deleted;
     let tx = &mut store.tx;
     if request.cursor.is_none() && shared {
-        let created: Vec<Uuid> = sqlx::query_scalar(
-            "INSERT INTO lists(household_id,id,name,legacy)
-            VALUES ($1,$2,'Shopping','shopping'),($1,$3,'Chores','chores')
-            ON CONFLICT (household_id,legacy) DO NOTHING RETURNING id",
-        )
-        .bind(tx.household())
-        .bind(Uuid::now_v7())
-        .bind(Uuid::now_v7())
-        .fetch_all(tx.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?;
-        for id in created {
-            search::sync(ctx, tx, Indexed::List, id).await?;
-        }
+        originals(ctx, tx).await?;
     }
     let limit = request.limit();
     let columns = columns();
