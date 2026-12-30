@@ -21,7 +21,9 @@ use std::task::{Context, Poll};
 
 use bytes::Bytes;
 use futures_util::StreamExt as _;
-use stube_zip_stream::{Archive, Names, finish, stream, write_body, write_empty, write_text};
+use stube_zip_stream::{
+    Archive, Names, finish, stream, write_body, write_empty, write_stream, write_text,
+};
 use support::{DESCRIPTOR, Kept, LOCAL, extra_fields, local, parse};
 use time::{Date, Month, OffsetDateTime, Time, UtcOffset};
 use tokio::io::AsyncWrite;
@@ -403,6 +405,90 @@ async fn a_body_longer_than_its_small_size_stops_the_stream() {
         .expect("the archive must not finish");
 
     assert!(error.to_string().contains("4 GiB"), "{error}");
+}
+
+#[tokio::test]
+async fn an_unknown_length_entry_is_readable_and_uses_zip64() {
+    const ROW: &[u8] = b"{\"id\":1}\n";
+    let body = futures_util::stream::iter([Ok::<_, io::Error>(Bytes::from_static(ROW))]);
+    let bytes = collect(stream(move |mut zip| async move {
+        write_stream(&mut zip, "rows.jsonl", at(), body).await?;
+        finish(zip).await
+    }))
+    .await;
+    let saved = bytes.clone();
+    let kept = Kept::whole(bytes);
+
+    let parsed = parse(&kept);
+    let entry = &parsed.entries[0];
+    assert_eq!(entry.name, "rows.jsonl");
+    assert_eq!(entry.size, ROW.len() as u64);
+    assert_eq!(entry.crc, crc32fast::hash(ROW));
+    assert_eq!(entry.needed, 45);
+    assert!(entry.zip64.is_none());
+    let header = local(&kept, 0);
+    assert_eq!(header.needed, 45);
+    assert_eq!(
+        (header.compressed32, header.size32),
+        (0xFFFF_FFFF, 0xFFFF_FFFF)
+    );
+    let fields = extra_fields(&header.extra);
+    assert_eq!(fields[&1], vec![0; 16]);
+    let after = header.data + entry.size;
+    assert_eq!(kept.u32(after), DESCRIPTOR);
+    assert_eq!(kept.u64(after + 8), entry.size);
+    assert_eq!(kept.u64(after + 16), entry.size);
+    assert_eq!(kept.at(header.data, ROW.len()), ROW);
+
+    if tool("unzip", "-v") {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("archive.zip");
+        std::fs::write(&zip, saved).unwrap();
+        let run = Command::new("unzip").arg("-tq").arg(&zip).output().unwrap();
+        assert!(
+            run.status.success(),
+            "unzip -t: {}",
+            String::from_utf8_lossy(&run.stdout)
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_length_stream_that_fails_leaves_no_final_zip() {
+    let body = futures_util::stream::iter([
+        Ok::<_, io::Error>(Bytes::from_static(b"first\n")),
+        Err(io::Error::other("rows failed")),
+    ]);
+    let mut stream = Box::pin(stream(move |mut zip| async move {
+        write_stream(&mut zip, "rows.jsonl", at(), body).await?;
+        finish(zip).await
+    }));
+    let mut partial = Vec::new();
+    let mut error = None;
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(chunk) => partial.extend_from_slice(&chunk),
+            Err(failure) => {
+                error = Some(failure);
+                break;
+            }
+        }
+    }
+
+    assert!(error.is_some(), "a failed producer must end the stream");
+    assert!(!partial.is_empty());
+    assert!(
+        !partial
+            .windows(4)
+            .any(|bytes| u32::from_le_bytes(bytes.try_into().unwrap()) == support::END),
+        "a failed archive must not carry an end record"
+    );
+    assert!(
+        !partial
+            .windows(4)
+            .any(|bytes| u32::from_le_bytes(bytes.try_into().unwrap()) == support::CENTRAL),
+        "a failed archive must not carry a central directory"
+    );
 }
 
 #[tokio::test]
