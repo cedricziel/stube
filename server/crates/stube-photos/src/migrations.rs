@@ -105,17 +105,23 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "file-catch-up",
         sql: include_str!("../migrations/0020_file_catch_up.sql"),
     },
+    Migration {
+        version: 21,
+        name: "photo-reading",
+        sql: include_str!("../migrations/0021_photo_reading.sql"),
+    },
 ];
 
 #[cfg(test)]
 mod tests {
-    use sqlx::AssertSqlSafe;
+    use sqlx::{AssertSqlSafe, Connection, PgConnection};
+    use stube_db::testing::TestDb;
     use uuid::Uuid;
 
-    use crate::test_support::{begin, household, migrated};
+    use crate::test_support::{begin, household, migrate, migrated};
 
     /// Every table the migrations create; the RLS test writes one row into each.
-    const TABLES: [&str; 17] = [
+    const TABLES: [&str; 20] = [
         "m_photos.assets",
         "m_photos.asset_overrides",
         "m_photos.asset_account_state",
@@ -133,6 +139,9 @@ mod tests {
         "m_photos.album_visits",
         "m_photos.phone_backups",
         "m_photos.file_catch_up",
+        "m_photos.ml_household_state",
+        "m_photos.ml_asset_state",
+        "m_photos.ml_asset_embeddings",
     ];
 
     /// Inserts an asset for `file_id`; returns its id or the database error.
@@ -190,6 +199,12 @@ mod tests {
              VALUES (core.current_household(), $1, $1, 1, false, 1, 2, 3, 4, 5)",
             "INSERT INTO m_photos.album_visits (household_id, account_id, album_id, looked_at) \
              VALUES (core.current_household(), $1, $1, now())",
+            "INSERT INTO m_photos.ml_household_state (household_id, library_after) \
+             VALUES (core.current_household(), $1)",
+            "INSERT INTO m_photos.ml_asset_state (household_id, asset_id, asset_revision) \
+             VALUES (core.current_household(), $1, 1)",
+            "INSERT INTO m_photos.ml_asset_embeddings (household_id, asset_id, model_key, \
+             asset_revision, embedding) VALUES (core.current_household(), $1, 'm@1', 1, '{1,2}')",
         ] {
             sqlx::query(statement)
                 .bind(asset)
@@ -226,6 +241,23 @@ mod tests {
         }
     }
 
+    /// A superuser may install pgvector in `core`, where the module's transactions do not look.
+    #[tokio::test]
+    async fn photos_needs_no_pgvector_on_its_path() {
+        let test_db = TestDb::migrated().await.unwrap();
+        let mut admin = PgConnection::connect(test_db.admin_url()).await.unwrap();
+        sqlx::query("ALTER EXTENSION vector SET SCHEMA core")
+            .execute(&mut admin)
+            .await
+            .unwrap();
+        let db = test_db.db();
+
+        migrate(db).await.unwrap();
+
+        let home = household(db, "A").await;
+        fill(db, home).await;
+    }
+
     #[tokio::test]
     async fn two_people_can_hold_the_same_photo_in_an_album() {
         let test_db = migrated().await;
@@ -253,6 +285,88 @@ mod tests {
             .execute(tx.conn())
             .await
             .unwrap();
+        }
+    }
+
+    /// Writes what the photo worker's reading leaves for `asset`.
+    async fn insert_reading(
+        tx: &mut stube_sdk::HouseholdTx,
+        asset: Uuid,
+    ) -> Result<(), sqlx::Error> {
+        for statement in [
+            "INSERT INTO m_photos.ml_asset_state (household_id, asset_id, asset_revision) \
+             VALUES (core.current_household(), $1, 1)",
+            "INSERT INTO m_photos.ml_asset_embeddings (household_id, asset_id, model_key, \
+             asset_revision, embedding) VALUES (core.current_household(), $1, 'm@1', 1, '{1,2}')",
+        ] {
+            sqlx::query(statement)
+                .bind(asset)
+                .execute(tx.conn())
+                .await?;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_deleted_photo_takes_its_vector_and_state_along() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let deleted = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();
+        let kept = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();
+        for asset in [deleted, kept] {
+            insert_reading(&mut tx, asset).await.unwrap();
+        }
+
+        sqlx::query("DELETE FROM m_photos.assets WHERE id = $1")
+            .bind(deleted)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+
+        for table in ["ml_asset_state", "ml_asset_embeddings"] {
+            let left: Vec<Uuid> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT asset_id FROM m_photos.{table}"
+            )))
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+            assert_eq!(left, [kept], "{table}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_photo_that_does_not_exist_gets_no_vector() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let (a, b) = (household(db, "A").await, household(db, "B").await);
+        let mut tx = begin(db, a).await;
+        let foreign = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();
+        tx.commit().await.unwrap();
+
+        for asset in [Uuid::now_v7(), foreign] {
+            for statement in [
+                "INSERT INTO m_photos.ml_asset_embeddings (household_id, asset_id, model_key, \
+                 asset_revision, embedding) \
+                 VALUES (core.current_household(), $1, 'm@1', 1, '{1,2}')",
+                "INSERT INTO m_photos.ml_asset_state (household_id, asset_id, asset_revision) \
+                 VALUES (core.current_household(), $1, 1)",
+            ] {
+                let mut tx = begin(db, b).await;
+                let error = sqlx::query(statement)
+                    .bind(asset)
+                    .execute(tx.conn())
+                    .await
+                    .unwrap_err();
+                let kind = error
+                    .as_database_error()
+                    .map(sqlx::error::DatabaseError::kind);
+                assert!(
+                    matches!(kind, Some(sqlx::error::ErrorKind::ForeignKeyViolation)),
+                    "{error}"
+                );
+            }
         }
     }
 

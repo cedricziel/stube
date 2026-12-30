@@ -5747,6 +5747,7 @@ dependencies = [
 name = "stube-ml-proto"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "reqwest",
  "rustls",
  "serde",
@@ -5869,6 +5870,7 @@ dependencies = [
  "stube-geo",
  "stube-identity",
  "stube-image-size",
+ "stube-ml-proto",
  "stube-sandbox",
  "stube-sdk",
  "stube-testkit",
