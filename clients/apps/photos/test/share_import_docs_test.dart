@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/import/share_sheet.dart';
+import 'package:photos/texts/share_words.dart';
 
 void main() {
   final root = '../../..';
@@ -23,15 +24,10 @@ void main() {
   );
 
   test('share_guide_uses_the_words_the_sheet_and_the_queue_use', () {
-    final sheet = File('lib/import/share_sheet.dart').readAsStringSync();
+    const sheet = EnglishShareWords();
     expect(text, contains(shareSheetTitle));
-    for (final words in [
-      'Library only',
-      'Upload over mobile data for this share',
-    ]) {
-      expect(sheet, contains(words), reason: 'the app no longer says "$words"');
-      expect(text, contains(words));
-    }
+    expect(text, contains(sheet.libraryOnly));
+    expect(text, contains(sheet.mobileData));
     expect(
       File('lib/import/import_mobile_data.dart').readAsStringSync(),
       contains('Use mobile data for this share'),
