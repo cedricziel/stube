@@ -336,7 +336,7 @@ async fn an_empty_marker_made_by_hand_accepts_a_new_storage() {
     server.restart().await;
     let hash = server.put("holiday").await.unwrap();
 
-    assert!(!std::fs::read(server.marker()).unwrap().is_empty());
+    assert_ne!(std::fs::read(server.marker()).unwrap(), b"");
     // What the old storage held is lost, not away for a moment.
     assert_eq!(server.read(&old).await, Err(BlobError::Corrupted));
     assert_eq!(server.read(&hash).await.as_deref(), Ok(&b"holiday"[..]));
