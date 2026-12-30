@@ -2,6 +2,8 @@ import 'package:flutter/widgets.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'texts/viewer_words.dart';
+
 /// Why an album, photo, video or clip isn't shown.
 class PhotosLinkProblem extends StatelessWidget {
   /// Creates the view for [problem].
@@ -27,15 +29,45 @@ class PhotosLinkProblem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final says = ViewerWords.of(context);
     // The server answers a missing item and one this account can't see alike.
     if (problem.status == 404 || problem.status == 403) {
       return StubeEmptyState(
-        title: 'Not found',
-        description:
-            "This $thing isn't available in this household. It may have been "
-            'deleted, or belong to someone else.',
+        title: says.notFound,
+        description: says.notFoundWhy(thing),
       );
     }
-    return StubeProblemView(problem: problem, onRetry: onRetry, now: now);
+    return ViewerProblemView(problem: problem, onRetry: onRetry, now: now);
   }
+}
+
+/// A [StubeProblemView] that words the app's own [ViewerProblem]s in the language of the page.
+class ViewerProblemView extends StatelessWidget {
+  /// Creates the view for [problem].
+  const ViewerProblemView({
+    required this.problem,
+    required this.onRetry,
+    this.now = DateTime.now,
+    super.key,
+  });
+
+  /// What failed.
+  final StubeProblem problem;
+
+  /// Tries it again.
+  final VoidCallback onRetry;
+
+  /// The clock a wait is counted by.
+  final DateTime Function() now;
+
+  @override
+  Widget build(BuildContext context) => StubeProblemView(
+    problem: problem,
+    words: switch (problem) {
+      final ViewerProblem own => ViewerWords.of(context).problem(own),
+      _ => null,
+    },
+    onRetry: onRetry,
+    now: now,
+  );
 }

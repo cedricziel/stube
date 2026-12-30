@@ -71,7 +71,7 @@ screen in German.
 
 - [x] 5.1a Start with `the_shared_photos_page_is_in_german` and `the_removal_is_asked_and_answered_in_german`. Translate "Shared photos" in Photos, with its files and questions, and the removal of unfinished imports.
 - [x] 5.1b Start with `the_sheet_for_several_photos_is_in_german`. Translate the sheet that shares several photos, in Photos and Hub.
-- [ ] 5.1c Start with `the_viewer_is_in_german`. Translate the photo viewer with its details, the video page, and the panel that saves or sends a copy.
+- [x] 5.1c Start with `the_viewer_is_in_german`. Translate the photo viewer with its details, the video page, and the panel that saves or sends a copy. Beside the library's grid the viewer keeps the language of the grid, and "Add to album" stays in English until 5.1d.
 - [ ] 5.1d Photos: library, albums, search and backup status, with `stube_photos`.
 - [x] 5.2a Start with `the_list_of_apps_is_in_german` and `a_page_that_cannot_open_says_so_in_german`. Translate the list of apps in Hub and the pages that show an app loading, failing or opening in the browser.
 - [x] 5.2b Start with `the_list_is_in_german` and `the_search_is_in_german`. Translate Hub's notifications, search and the page when the apps cannot be read, and the shared view of a problem. What a notification says comes from the server and stays in English.

@@ -6,6 +6,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'device_word.dart';
 import 'photos_send_copy.dart';
+import 'texts/send_copy_words.dart';
 
 /// Where a send of one copy stands.
 enum PhotosSendCopyPhase {
@@ -31,83 +32,6 @@ enum PhotosCopyAction {
   /// Add the copy to this device's photo library.
   save,
 }
-
-/// The words for a copy that did not leave or land, or null when nothing is to be said.
-String? photosSendCopyFailureMessage(
-  PhotosSendCopyStatus status, {
-  bool preview = false,
-  PhotosCopyAction action = PhotosCopyAction.send,
-  bool video = false,
-}) {
-  final nothing = action == PhotosCopyAction.send
-      ? 'Nothing was shared.'
-      : 'Nothing was saved.';
-  final what = action == PhotosCopyAction.send ? 'send as a copy' : 'save';
-  final kind = video ? 'video' : 'photo';
-  return switch (status) {
-    PhotosSendCopyStatus.metadataNotRemoved =>
-      'Metadata could not be removed from this photo, so nothing was shared. '
-          'This works for supported JPEG photos only: other formats, and photos '
-          'with a motion clip, a depth map, an HDR gain map or an unusual '
-          'colour profile, cannot be rewritten safely. Turn off "Remove '
-          'metadata" to send the original instead.',
-    PhotosSendCopyStatus.unsupported when video =>
-      "Your ${deviceWord()} can't store this kind of video. Send a copy instead.",
-    PhotosSendCopyStatus.tooLarge when video =>
-      'This video is too large to ${action == PhotosCopyAction.save ? 'save' : 'send'} '
-          'here. Open Stube in a browser to '
-          'download it.',
-    PhotosSendCopyStatus.tooLarge =>
-      'This $kind is too large to $what. $nothing',
-    PhotosSendCopyStatus.unavailable =>
-      preview
-          ? 'The preview is not available right now. $nothing'
-          : 'The original is not available right now. $nothing',
-    PhotosSendCopyStatus.failed =>
-      'The copy could not be prepared. $nothing Try again.',
-    PhotosSendCopyStatus.permissionDenied =>
-      'Photos is not allowed to add to your library. $nothing Allow it in '
-          'Settings, then try again.',
-    PhotosSendCopyStatus.noSpace =>
-      'There is not enough space on this ${deviceWord()}. $nothing',
-    PhotosSendCopyStatus.unconfirmed when action == PhotosCopyAction.save =>
-      'Your ${deviceWord()} did not say whether the $kind was saved. Check your Photos '
-          'library before you try again.',
-    PhotosSendCopyStatus.unsupported =>
-      'This ${deviceWord()} cannot store this kind of $kind. $nothing',
-    _ => null,
-  };
-}
-
-/// What a copy without metadata contains and what it does not hide, shown before it is made.
-const photosRemoveMetadataQuestion =
-    'This sends a copy of the photo with its metadata removed, instead of '
-    'the original. Removed: where and when it was taken, who took it, the '
-    'camera and its settings, and any caption or rating. Kept: the picture '
-    'itself, unchanged, and its orientation. Anything you can see in the '
-    'picture, such as places, signs or people, stays visible. This works for '
-    'supported JPEG photos only. Other formats, such as HEIC, are not '
-    'supported, and many phone photos carry a motion clip, a depth map or an '
-    'HDR gain map, or an unusual colour profile, which the app cannot rewrite '
-    'safely. For any of these nothing is sent. Nothing is sent until you pick '
-    'an app or a person in the next step.';
-
-/// The words for a copy that landed on the device.
-const photosSavedMessage = 'Saved to your Photos library, unchanged.';
-
-/// The words for a photo that landed with its motion as one Live Photo.
-const photosSavedLivePhotoMessage =
-    'Saved to your Photos library as a Live Photo, unchanged.';
-
-/// The words for a photo that landed with its motion as a video beside it, on a device that
-/// keeps no Live Photos.
-const photosSavedWithVideoMessage =
-    'Saved to your Photos library, unchanged: the photo and, beside it, its '
-    'motion as a video.';
-
-/// The words for a photo that landed without its motion clip.
-const photosSavedWithoutMotionMessage =
-    'The photo was saved to your Photos library, but without its motion.';
 
 /// One viewer's "Send copy": the person's agreement, the fetch and its cancellation.
 ///
@@ -145,8 +69,8 @@ class PhotosSendCopyController extends ChangeNotifier {
   var _hasMotion = false;
   var _video = false;
   var _refused = false;
-  String? _failure;
-  String? _notice;
+  String? Function(SendCopyWords says)? _failure;
+  String Function(SendCopyWords says)? _notice;
   ThumbnailTransfer? _transfer;
   var _disposed = false;
   var _committing = false;
@@ -161,10 +85,16 @@ class PhotosSendCopyController extends ChangeNotifier {
   PhotosSendCopyPhase get phase => _phase;
 
   /// Why the last send ended without a copy leaving, if it did.
-  String? get failure => _failure;
+  String? get failure => failureIn(const EnglishSendCopyWords());
+
+  /// [failure] in the language of [says].
+  String? failureIn(SendCopyWords says) => _failure?.call(says);
 
   /// What the last save said, when it landed.
-  String? get notice => _notice;
+  String? get notice => noticeIn(const EnglishSendCopyWords());
+
+  /// [notice] in the language of [says].
+  String? noticeIn(SendCopyWords says) => _notice?.call(says);
 
   /// What the question and the progress are about.
   PhotosCopyAction get action => _action;
@@ -341,18 +271,24 @@ class PhotosSendCopyController extends ChangeNotifier {
     _refused =
         result.status == PhotosSendCopyStatus.unavailable ||
         result.status == PhotosSendCopyStatus.signInRequired;
-    _failure = photosSendCopyFailureMessage(
+    final (action, preview, video) = (_action, _preview, _video);
+    _failure = (says) => says.failure(
       result.status,
-      action: _action,
-      preview: _preview,
-      video: _video,
+      deviceWord(),
+      action: action,
+      preview: preview,
+      video: video,
     );
     _notice = switch (result.status) {
-      PhotosSendCopyStatus.saved when withMotion => photosSavedLivePhotoMessage,
-      PhotosSendCopyStatus.saved => photosSavedMessage,
-      PhotosSendCopyStatus.savedWithVideo => photosSavedWithVideoMessage,
-      PhotosSendCopyStatus.savedWithoutMotion =>
-        photosSavedWithoutMotionMessage,
+      PhotosSendCopyStatus.saved => (says) => says.saved(
+        withMotion ? SavedMotion.livePhoto : SavedMotion.none,
+      ),
+      PhotosSendCopyStatus.savedWithVideo => (says) => says.saved(
+        SavedMotion.video,
+      ),
+      PhotosSendCopyStatus.savedWithoutMotion => (
+        says,
+      ) => says.savedWithoutMotion,
       _ => null,
     };
     notifyListeners();
@@ -391,17 +327,15 @@ class PhotosSendCopyPanel extends StatelessWidget {
     listenable: controller,
     builder: (context, _) {
       final tokens = Theme.of(context).extension<StubeTokens>()!;
-      final failure = controller.failure;
-      final notice = controller.notice;
+      final says = SendCopyWords.of(context);
+      final failure = controller.failureIn(says);
+      final notice = controller.noticeIn(says);
       final content = switch (controller.phase) {
-        PhotosSendCopyPhase.confirming => _question(tokens),
-        PhotosSendCopyPhase.preparing => _progress(tokens),
-        PhotosSendCopyPhase.committing => _committingNow(tokens),
-        PhotosSendCopyPhase.idle when failure != null => _failed(
-          tokens,
-          failure,
-        ),
-        PhotosSendCopyPhase.idle when notice != null => _saved(notice),
+        PhotosSendCopyPhase.confirming => _question(says, tokens),
+        PhotosSendCopyPhase.preparing => _progress(says, tokens),
+        PhotosSendCopyPhase.committing => _committingNow(says, tokens),
+        PhotosSendCopyPhase.idle when failure != null => _failed(says, failure),
+        PhotosSendCopyPhase.idle when notice != null => _saved(says, notice),
         PhotosSendCopyPhase.idle => null,
       };
       if (content == null) return const SizedBox.shrink();
@@ -420,39 +354,26 @@ class PhotosSendCopyPanel extends StatelessWidget {
     },
   );
 
-  /// What a save adds and where, then what the file can tell: two sentences.
-  String _saveText(String kind) {
-    final what = controller.savedBefore
-        ? 'another copy of the original'
-        : 'the original';
-    final motion = !controller.hasMotion
-        ? ''
-        : controller.service.saver?.pairsLivePhotos ?? false
-        ? ' with its motion as a Live Photo,'
-        : ' and its motion as a video,';
-    return 'Adds $what, unchanged,$motion to your Photos library on this '
-        '${deviceWord()}. It can include where and when the $kind was taken.';
+  String _questionText(SendCopyWords says) {
+    final video = controller.video;
+    if (controller.action == PhotosCopyAction.save) {
+      return says.save(
+        deviceWord(),
+        video: video,
+        again: controller.savedBefore,
+        motion: !controller.hasMotion
+            ? SavedMotion.none
+            : controller.service.saver?.pairsLivePhotos ?? false
+            ? SavedMotion.livePhoto
+            : SavedMotion.video,
+      );
+    }
+    if (!video && controller.preview) return says.sendPreview;
+    if (!video && controller.removeMetadata) return says.sendCleaned;
+    return says.sendOriginal(video: video);
   }
 
-  String get _questionText => controller.video
-      ? _videoQuestion
-      : controller.action == PhotosCopyAction.save
-      ? _saveText('photo')
-      : controller.preview
-      ? 'This sends a screen-sized copy. It may include metadata. Nothing is sent until you pick an app or a person in the next step.'
-      : controller.removeMetadata
-      ? photosRemoveMetadataQuestion
-      : 'This sends the original file, unchanged. It can include where '
-            'and when the photo was taken. Nothing is sent until you pick '
-            'an app or a person in the next step.';
-
-  String get _videoQuestion => controller.action == PhotosCopyAction.save
-      ? _saveText('video')
-      : 'This sends the original file, unchanged. It can include where and '
-            'when the video was taken. Nothing is sent until you pick an app '
-            'or a person in the next step.';
-
-  Widget _question(StubeTokens tokens) => Column(
+  Widget _question(SendCopyWords says, StubeTokens tokens) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -460,9 +381,9 @@ class PhotosSendCopyPanel extends StatelessWidget {
           !controller.removeMetadata &&
           !controller.video) ...[
         SegmentedButton<bool>(
-          segments: const [
-            ButtonSegment(value: false, label: Text('Original')),
-            ButtonSegment(value: true, label: Text('Preview')),
+          segments: [
+            ButtonSegment(value: false, label: Text(says.original)),
+            ButtonSegment(value: true, label: Text(says.preview)),
           ],
           selected: {controller.preview},
           onSelectionChanged: (choice) =>
@@ -470,13 +391,13 @@ class PhotosSendCopyPanel extends StatelessWidget {
         ),
         SizedBox(height: tokens.space3),
       ],
-      StubeMessageBlock.info(message: _questionText),
+      StubeMessageBlock.info(message: _questionText(says)),
       if (controller.action == PhotosCopyAction.send &&
           !controller.preview &&
           !controller.video)
         StubeSwitchTile(
           key: const ValueKey('photos-send-copy-remove-metadata'),
-          title: 'Remove metadata (JPEG only)',
+          title: says.removeMetadata,
           value: controller.removeMetadata,
           onChanged: controller.setRemoveMetadata,
         ),
@@ -489,7 +410,7 @@ class PhotosSendCopyPanel extends StatelessWidget {
           TextButton(
             key: const ValueKey('photos-send-copy-back'),
             onPressed: controller.dismiss,
-            child: const Text('Cancel'),
+            child: Text(says.cancel),
           ),
           FilledButton(
             key: const ValueKey('photos-send-copy-confirm'),
@@ -498,9 +419,9 @@ class PhotosSendCopyPanel extends StatelessWidget {
             child: Text(
               controller.action == PhotosCopyAction.save
                   ? (controller.savedBefore
-                        ? 'Save again'
-                        : 'Save to ${deviceWord()}')
-                  : 'Choose where to send',
+                        ? says.saveAgain
+                        : says.saveTo(deviceWord()))
+                  : says.chooseWhere,
             ),
           ),
         ],
@@ -508,57 +429,51 @@ class PhotosSendCopyPanel extends StatelessWidget {
     ],
   );
 
-  Widget _progress(StubeTokens tokens) => Row(
+  Widget _progress(SendCopyWords says, StubeTokens tokens) => Row(
     children: [
       SizedBox.square(
         dimension: tokens.iconSm,
         child: const CircularProgressIndicator(strokeWidth: 2),
       ),
       SizedBox(width: tokens.space3),
-      Expanded(
-        child: Text(
-          controller.preview
-              ? 'Preparing a preview'
-              : 'Preparing a copy of the original',
-        ),
-      ),
+      Expanded(child: Text(says.preparing(preview: controller.preview))),
       TextButton(
         key: const ValueKey('photos-send-copy-cancel'),
         onPressed: controller.cancel,
-        child: const Text('Cancel'),
+        child: Text(says.cancel),
       ),
     ],
   );
 
-  Widget _committingNow(StubeTokens tokens) => Row(
+  Widget _committingNow(SendCopyWords says, StubeTokens tokens) => Row(
     children: [
       SizedBox.square(
         dimension: tokens.iconSm,
         child: const CircularProgressIndicator(strokeWidth: 2),
       ),
       SizedBox(width: tokens.space3),
-      const Expanded(child: Text('Saving to your Photos library')),
+      Expanded(child: Text(says.saving)),
     ],
   );
 
-  Widget _saved(String message) => Row(
+  Widget _saved(SendCopyWords says, String message) => Row(
     children: [
       Expanded(child: StubeMessageBlock.info(message: message)),
       TextButton(
         key: const ValueKey('photos-send-copy-dismiss'),
         onPressed: controller.dismiss,
-        child: const Text('Dismiss'),
+        child: Text(says.dismiss),
       ),
     ],
   );
 
-  Widget _failed(StubeTokens tokens, String message) => Row(
+  Widget _failed(SendCopyWords says, String message) => Row(
     children: [
       Expanded(child: StubeMessageBlock.error(message: message)),
       TextButton(
         key: const ValueKey('photos-send-copy-dismiss'),
         onPressed: controller.dismiss,
-        child: const Text('Dismiss'),
+        child: Text(says.dismiss),
       ),
     ],
   );
