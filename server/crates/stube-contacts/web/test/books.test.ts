@@ -235,12 +235,57 @@ test("forgets a hidden book that is not there any more", async () => {
   expect(lastHidden(fake.ctx.session)).toEqual([]);
 });
 
+test("says how many contacts go and that they can come back, and restores a book", async () => {
+  const { fake, container, view, press, menu, choose, dialog } = await start();
+  await choose(/Ada/);
+  await view.findByText("Ski hut");
+  await press("Back to contacts");
+  await press("All 3 address books");
+  await press("More for Sailing club");
+  await fireEvent.click(await view.findByRole("menuitem", { name: "Delete" }));
+  const asked = await dialog();
+  asked.getByText(
+    "This deletes the address book with its 2 contacts, also on your phones. You can restore it for 30 days under More actions, Deleted address books.",
+  );
+  await sound(container);
+  await press("Delete address book");
+  await waitFor(() => {
+    expect(rows(view)).toHaveLength(2);
+  });
+  expect(fake.ctx.calls.toast[0]?.message).toBe("Sailing club deleted");
+  await menu("Deleted address books");
+  await (await dialog()).findByText(/^2 contacts, until .*2027/);
+  await sound(container);
+  await press("Restore Sailing club");
+  await waitFor(() => {
+    expect(rows(view)).toHaveLength(3);
+  });
+  expect(fake.requests.filter(({ method }) => method !== "GET").map(({ method, url }) => `${method} ${url}`)).toEqual([
+    "DELETE /api/contacts/v1/books/2222",
+    "POST /api/contacts/v1/books/2222/restore",
+  ]);
+});
+
+test("the page of a contact closes with its book", async () => {
+  const { fake, view, press, choose } = await start(1000);
+  await choose(/Ada/);
+  await view.findByText("Ski hut");
+  await press("All 3 address books");
+  await press("More for Sailing club");
+  await fireEvent.click(await view.findByRole("menuitem", { name: "Delete" }));
+  await press("Delete address book");
+  await waitFor(() => {
+    expect(fake.ctx.route.path).toBe("/");
+  });
+  expect(view.queryByText("Ski hut")).toBeNull();
+});
+
 test("renames a book, but not the two that everyone has", async () => {
   const { fake, view, press, type } = await start();
   await press("All 3 address books");
   await press("More for Private");
   await view.findByRole("menuitem", { name: "Save Private as a file" });
-  expect(view.queryByRole("menuitem", { name: "Rename" })).toBeNull();
+  expect(view.queryByRole("menuitem", { name: /Rename|Delete/ })).toBeNull();
   await fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   await press("More for Sailing club");
   await fireEvent.click(await view.findByRole("menuitem", { name: "Rename" }));
