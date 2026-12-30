@@ -24,6 +24,7 @@ class _ExportPanel extends StatefulWidget {
 }
 
 class _ExportPanelState extends State<_ExportPanel> {
+  late _TablesCopy _copy = widget.copy;
   bool _busy = false;
   String? _failed;
   String? _notice;
@@ -33,6 +34,12 @@ class _ExportPanelState extends State<_ExportPanel> {
 
   bool _active(int run) =>
       !_disposed && mounted && run == _run && widget.isCurrent();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _copy = _TablesCopy.of(StubeLanguageScope.of(context).tag);
+  }
 
   @override
   void dispose() {
@@ -47,7 +54,7 @@ class _ExportPanelState extends State<_ExportPanel> {
     if (_busy || _disposed || !widget.isCurrent()) return;
     final dialog = widget.dialog;
     if (dialog == null) {
-      setState(() => _failed = widget.copy.exportUnavailable);
+      setState(() => _failed = _copy.exportUnavailable);
       return;
     }
     final run = ++_run;
@@ -58,7 +65,7 @@ class _ExportPanelState extends State<_ExportPanel> {
     });
     Directory? scratch;
     IOSink? sink;
-    StreamSubscription<List<int>>? subscription;
+    StreamIterator<List<int>>? iterator;
     String? failure;
     StubeProblem? lost;
     String? notice;
@@ -73,33 +80,18 @@ class _ExportPanelState extends State<_ExportPanel> {
         '${_archiveName(widget.table.title)}',
       );
       sink = file.openWrite();
-      final done = Completer<void>();
-      void cancel() {
-        unawaited(subscription?.cancel().catchError((Object _) {}));
-        if (!done.isCompleted) done.complete();
+      final chunks = iterator = StreamIterator<List<int>>(stream);
+      _cancelActive = () =>
+          unawaited(chunks.cancel().catchError((Object _) {}));
+      while (await chunks.moveNext()) {
+        if (!_active(run)) return;
+        sink.add(chunks.current);
+        await sink.flush();
+        if (!_active(run)) return;
       }
-
-      _cancelActive = cancel;
-      subscription = stream.listen(
-        (chunk) {
-          if (!_active(run)) {
-            cancel();
-            return;
-          }
-          sink?.add(chunk);
-        },
-        onError: (Object error, StackTrace stack) {
-          if (!done.isCompleted) done.completeError(error, stack);
-        },
-        onDone: () {
-          if (!done.isCompleted) done.complete();
-        },
-        cancelOnError: true,
-      );
-      await done.future;
+      iterator = null;
       _cancelActive = null;
       if (!_active(run)) return;
-      await sink.flush();
       await sink.close();
       sink = null;
       if (!_active(run)) return;
@@ -109,7 +101,7 @@ class _ExportPanelState extends State<_ExportPanel> {
       if (!_active(run)) return;
       saved = await dialog.save(sourcePath: file.path);
       if (!_active(run)) return;
-      if (!saved) notice = widget.copy.saveCancelled;
+      if (!saved) notice = _copy.saveCancelled;
     } on StubeProblem catch (e) {
       if (!_active(run)) return;
       if (_isDenied(e)) {
@@ -118,14 +110,18 @@ class _ExportPanelState extends State<_ExportPanel> {
         failure = _problemText(e);
       }
     } on FormatException catch (_) {
-      if (_active(run)) failure = widget.copy.exportEmpty;
+      if (_active(run)) failure = _copy.exportEmpty;
     } on Object {
-      if (_active(run)) failure = widget.copy.couldNotExport;
+      if (_active(run)) failure = _copy.couldNotExport;
     } finally {
       _cancelActive = null;
-      final activeSub = subscription;
-      if (activeSub != null) {
-        unawaited(activeSub.cancel().catchError((Object _) {}));
+      final openIterator = iterator;
+      if (openIterator != null) {
+        try {
+          await openIterator.cancel();
+        } on Object {
+          // The read already failed; cleanup still removes the scratch.
+        }
       }
       final openSink = sink;
       if (openSink != null) {
@@ -170,7 +166,7 @@ class _ExportPanelState extends State<_ExportPanel> {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final theme = Theme.of(context);
-    final copy = widget.copy;
+    final copy = _copy;
     return AlertDialog(
       scrollable: true,
       title: Text(copy.exportTitle(widget.table.title)),

@@ -46,6 +46,11 @@ class TablesServer extends NativeServer {
   /// The next export emits a prefix, then fails; the retry succeeds.
   bool failExportAfterBytes = false;
 
+  /// The next export emits a prefix and stays open until its listener cancels.
+  bool holdExport = false;
+  bool exportListened = false;
+  bool exportCancelled = false;
+
   /// Holds the next row patch after it was accepted and before it is applied.
   Completer<void>? holdRowPatch;
 
@@ -81,6 +86,9 @@ class TablesServer extends NativeServer {
     failedMemberReads = 0;
     failMemberReadAfterGrant = false;
     _failNextMemberRead = false;
+    holdExport = false;
+    exportListened = false;
+    exportCancelled = false;
   }
 
   String? _accountOf(http.BaseRequest request) {
@@ -318,10 +326,18 @@ class TablesServer extends NativeServer {
 
     if (tail.length == 2 && tail[1] == 'export' && request.method == 'GET') {
       exportReads.add(id);
+      final hold = holdExport;
+      holdExport = false;
       final fail = failExportAfterBytes;
       failExportAfterBytes = false;
       return http.StreamedResponse(
-        fail
+        hold
+            ? Stream<List<int>>.multi((controller) {
+                exportListened = true;
+                controller.add(NativeServer.zip.sublist(0, 4));
+                controller.onCancel = () => exportCancelled = true;
+              })
+            : fail
             ? Stream<List<int>>.multi((controller) {
                 controller.add(NativeServer.zip.sublist(0, 4));
                 controller.addError(http.ClientException('connection lost'));

@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/app_root.dart' show generalOAuthApp;
 import 'package:general/modules/module_shell.dart';
@@ -13,10 +14,12 @@ import 'package:material_ui/material_ui.dart' hide TableRow;
 import 'package:stube_api/stube_api.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/platform_save_dialog.dart';
+import 'package:stube_module/stube_module.dart' show SaveDialog;
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/german_screen.dart';
 import 'support/household_server.dart';
 import 'support/native_server.dart';
 import 'tables_fixture.dart';
@@ -88,6 +91,29 @@ Future<_Seed> _seedInventory(TablesServer server) async {
   );
 }
 
+class _BlockedExportDialog implements SaveDialog {
+  _BlockedExportDialog(this.cache);
+
+  final Directory cache;
+  int dialogs = 0;
+  final scratches = <Directory>[];
+
+  @override
+  Future<Directory> createScratchDirectory() async {
+    final dir = await cache.createTemp('stube-save-');
+    scratches.add(dir);
+    await Directory('${dir.path}${Platform.pathSeparator}Inventory.zip')
+        .create();
+    return dir;
+  }
+
+  @override
+  Future<bool> save({required String sourcePath}) async {
+    dialogs++;
+    return true;
+  }
+}
+
 void main() {
   late Phone phone;
   late ServerRegistry registry;
@@ -152,15 +178,32 @@ void main() {
     WidgetTester tester, {
     AccountSessions? usingSessions,
     AccountSession? asSession,
-    PlatformSaveDialog? picker,
+    SaveDialog? picker,
     Size size = const Size(390, 844),
+    StubeLanguage language = StubeLanguage.english,
+    ValueListenable<StubeLanguage>? languageListenable,
+    bool dark = false,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
-        theme: StubeTheme.light(),
+        theme: dark ? StubeTheme.dark() : StubeTheme.light(),
+        builder: (context, child) {
+          Widget inLanguage(StubeLanguage choice) => StubeLanguageScope(
+            language: choice,
+            chosen: choice,
+            child: child!,
+          );
+          final choice = languageListenable;
+          return choice == null
+              ? inLanguage(language)
+              : ValueListenableBuilder<StubeLanguage>(
+                  valueListenable: choice,
+                  builder: (_, value, _) => inLanguage(value),
+                );
+        },
         home: ModuleShell(
           session: asSession ?? session,
           sessions: usingSessions ?? sessions,
@@ -195,11 +238,21 @@ void main() {
     await settle(tester);
   }
 
-  Future<void> openGrid(WidgetTester tester, _Seed seed) async {
-    final nav = find.descendant(
+  Future<void> openGrid(
+    WidgetTester tester,
+    _Seed seed, {
+    String navLabel = 'Tables',
+  }) async {
+    final bar = find.descendant(
       of: find.byType(NavigationBar),
-      matching: find.text('Tables'),
+      matching: find.text(navLabel),
     );
+    final nav = bar.evaluate().isNotEmpty
+        ? bar
+        : find.descendant(
+            of: find.byType(NavigationRail),
+            matching: find.text(navLabel),
+          );
     expect(nav, findsOneWidget);
     await tester.tap(nav);
     await settleOrFail(
@@ -771,6 +824,166 @@ void main() {
     expect(tester.widget<TextField>(field('Name')).enabled, isFalse);
     expect(find.widgetWithText(TextField, 'Cordless drill'), findsOneWidget);
     expect(server.unauthorized, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('hub_tables_screen_and_semantics_follow_language', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    final language = ValueNotifier(StubeLanguage.german);
+    addTearDown(language.dispose);
+    final semantics = tester.ensureSemantics();
+    await openHub(
+      tester,
+      languageListenable: language,
+      size: const Size(390, 1200),
+    );
+    await openGrid(tester, seed, navLabel: 'Tabellen');
+    expectGerman(tester);
+    expect(find.text('Aktualisieren'), findsOneWidget);
+    expect(find.text('Neue Zeile'), findsOneWidget);
+    expect(find.text('Spalten'), findsOneWidget);
+    expect(find.bySemanticsLabel('Name umbenennen'), findsOneWidget);
+    expect(find.bySemanticsLabel('Rename Name'), findsNothing);
+    expect(
+      Localizations.localeOf(tester.element(find.text('Aktualisieren')))
+          .languageCode,
+      'de',
+    );
+    expect(
+      tester
+          .getSemantics(find.text('Aktualisieren'))
+          .getSemanticsData()
+          .locale
+          ?.languageCode,
+      'de',
+    );
+    expect(
+      tester
+          .getSemantics(find.text('Drill'))
+          .getSemanticsData()
+          .locale
+          ?.languageCode,
+      'de',
+    );
+
+    language.value = StubeLanguage.english;
+    await tester.pumpAndSettle();
+    expect(find.text('Refresh'), findsOneWidget);
+    expect(find.text('Aktualisieren'), findsNothing);
+    expect(find.bySemanticsLabel('Rename Name'), findsOneWidget);
+    expect(find.bySemanticsLabel('Name umbenennen'), findsNothing);
+    expect(
+      Localizations.localeOf(tester.element(find.text('Refresh'))).languageCode,
+      'en',
+    );
+    expect(
+      tester
+          .getSemantics(find.text('Refresh'))
+          .getSemanticsData()
+          .locale
+          ?.languageCode,
+      'en',
+    );
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+  });
+
+  for (final (name, dark, size) in [
+    ('day_compact', false, const Size(390, 844)),
+    ('evening_compact', true, const Size(390, 844)),
+    ('day_wide', false, const Size(1024, 768)),
+    ('evening_wide', true, const Size(1024, 768)),
+  ]) {
+    testWidgets('hub_tables_grid_is_accessible_$name', (tester) async {
+      final seed = await _seedInventory(server);
+      final semantics = tester.ensureSemantics();
+      await openHub(tester, dark: dark, size: size);
+      await openGrid(tester, seed);
+      expect(find.text('Drill'), findsOneWidget);
+      expect(find.text('Saw'), findsOneWidget);
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    });
+  }
+
+  testWidgets('hub_export_cancel_cleans_scratch_and_retries', (tester) async {
+    final seed = await _seedInventory(server);
+    final saved = <({String name, List<int> bytes})>[];
+    final picker = PlatformSaveDialog(
+      cacheDirectory: () async => phone.root,
+      showDialog: (params) async {
+        final source = params.sourceFilePath!;
+        saved.add((
+          name: source.split(Platform.pathSeparator).last,
+          bytes: File(source).readAsBytesSync(),
+        ));
+        return 'saved';
+      },
+    );
+    Iterable<Directory> scratches() =>
+        phone.root.listSync().whereType<Directory>().where(
+          (entry) => entry.path
+              .split(Platform.pathSeparator)
+              .last
+              .startsWith('stube-save-'),
+        );
+    await openHub(tester, picker: picker);
+    await openGrid(tester, seed);
+    server.holdExport = true;
+    await tapText(tester, 'Export');
+    await tapText(tester, 'Export', last: true);
+    await settleOrFail(
+      tester,
+      done: () => server.exportListened,
+      what: 'held export stream',
+    );
+    await tapText(tester, 'Cancel');
+    await settleOrFail(
+      tester,
+      done: () => server.exportCancelled && scratches().isEmpty,
+      what: 'export cancellation cleanup',
+    );
+    expect(saved, isEmpty);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tapText(tester, 'Export');
+    await tapText(tester, 'Export', last: true);
+    await settleOrFail(
+      tester,
+      done: () => saved.isNotEmpty,
+      what: 'retried export after cancel',
+    );
+    expect(saved.single.bytes, NativeServer.zip);
+    expect(saved.single.name, endsWith('.zip'));
+    expect(scratches(), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_export_early_sink_failure_cleans_scratch', (tester) async {
+    final seed = await _seedInventory(server);
+    final dialog = _BlockedExportDialog(phone.root);
+    await openHub(tester, picker: dialog);
+    await openGrid(tester, seed);
+    server.holdExport = true;
+    await tapText(tester, 'Export');
+    await tapText(tester, 'Export', last: true);
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.textContaining('Could not save').evaluate().isNotEmpty &&
+          server.exportCancelled,
+      what: 'early sink failure',
+      timeout: const Duration(seconds: 5),
+    );
+    expect(dialog.dialogs, 0);
+    expect(dialog.scratches, hasLength(1));
+    expect(dialog.scratches.single.existsSync(), isFalse);
+    expect(find.textContaining('Could not save'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -29,6 +29,7 @@ class _SharePanel extends StatefulWidget {
 
 class _SharePanelState extends State<_SharePanel> {
   late HouseholdTable _base = widget.table;
+  late _TablesCopy _copy = widget.copy;
   List<TableMember>? _grants;
   bool _grantsLoading = true;
   String? _grantsProblem;
@@ -46,6 +47,12 @@ class _SharePanelState extends State<_SharePanel> {
   bool _alive() => mounted && widget.isCurrent();
 
   bool _active(int run) => _alive() && run == _grantsRun;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _copy = _TablesCopy.of(StubeLanguageScope.of(context).tag);
+  }
 
   @override
   void initState() {
@@ -94,7 +101,7 @@ class _SharePanelState extends State<_SharePanel> {
       if (!_active(run)) return;
       setState(() {
         _grants = null;
-        _grantsProblem = widget.copy.couldNotLoadSharing;
+        _grantsProblem = _copy.couldNotLoadSharing;
       });
     } finally {
       if (_active(run)) setState(() => _grantsLoading = false);
@@ -127,7 +134,7 @@ class _SharePanelState extends State<_SharePanel> {
       if (!_alive() || run != _rosterRun) return;
       setState(() {
         _roster = null;
-        _rosterProblem = widget.copy.couldNotLoadMembers;
+        _rosterProblem = _copy.couldNotLoadMembers;
       });
     } finally {
       if (_alive() && run == _rosterRun) {
@@ -170,7 +177,7 @@ class _SharePanelState extends State<_SharePanel> {
         _grantsProblem = null;
         _stale = true;
         _grantsLoading = false;
-        _failed = widget.copy.sharingNotRefreshed;
+        _failed = _copy.sharingNotRefreshed;
       });
       return false;
     } on Object {
@@ -180,7 +187,7 @@ class _SharePanelState extends State<_SharePanel> {
         _grantsProblem = null;
         _stale = true;
         _grantsLoading = false;
-        _failed = widget.copy.sharingNotRefreshed;
+        _failed = _copy.sharingNotRefreshed;
       });
       return false;
     }
@@ -232,14 +239,14 @@ class _SharePanelState extends State<_SharePanel> {
       if (e.status == 412) {
         final ok = await _refreshAuthorized();
         if (ok && _alive()) {
-          setState(() => _failed = widget.copy.sharingChanged);
+          setState(() => _failed = _copy.sharingChanged);
         }
         return;
       }
       setState(() => _failed = _problemText(e));
     } on Object {
       if (!_alive()) return;
-      setState(() => _failed = widget.copy.sharingFailed);
+      setState(() => _failed = _copy.sharingFailed);
     } finally {
       if (_alive()) setState(() => _busy = false);
     }
@@ -267,7 +274,7 @@ class _SharePanelState extends State<_SharePanel> {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final theme = Theme.of(context);
-    final copy = widget.copy;
+    final copy = _copy;
     final grants = _grants;
     return AlertDialog(
       scrollable: true,

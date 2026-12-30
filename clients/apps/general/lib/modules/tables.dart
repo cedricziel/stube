@@ -144,7 +144,7 @@ class _Tables extends StatefulWidget {
 
 class _TablesState extends State<_Tables> {
   TablesApi get _api => TablesApi(widget.ctx.api);
-  late final _TablesCopy _copy = _TablesCopy.of(widget.ctx.session.locale);
+  late _TablesCopy _copy = _TablesCopy.of(widget.ctx.session.locale);
 
   late final StreamSubscription<host.ModuleRoute> _routes;
   late final AppLifecycleListener _lifecycle;
@@ -216,6 +216,7 @@ class _TablesState extends State<_Tables> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _copy = _TablesCopy.of(StubeLanguageScope.of(context).tag);
     final shown = TickerMode.valuesOf(context).enabled;
     if (shown && !_visible) {
       _visible = true;
@@ -726,21 +727,23 @@ class _TablesState extends State<_Tables> {
     route = DialogRoute<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _SharePanel(
-        api: _api,
-        client: widget.ctx.api,
-        copy: _copy,
-        table: table,
-        accountId: widget.ctx.session.accountId,
-        isCurrent: () =>
-            _alive() &&
-            _shareOpen &&
-            _routeTableId != null &&
-            _table?.id == table.id &&
-            _table?.role == TableRole.owner,
-        onUpdated: _tableRefreshed,
-        onLost: _lose,
-        onClose: _closeShare,
+      builder: (_) => StubeTranslated(
+        child: _SharePanel(
+          api: _api,
+          client: widget.ctx.api,
+          copy: _copy,
+          table: table,
+          accountId: widget.ctx.session.accountId,
+          isCurrent: () =>
+              _alive() &&
+              _shareOpen &&
+              _routeTableId != null &&
+              _table?.id == table.id &&
+              _table?.role == TableRole.owner,
+          onUpdated: _tableRefreshed,
+          onLost: _lose,
+          onClose: _closeShare,
+        ),
       ),
     );
     _shareRoute = route;
@@ -772,18 +775,20 @@ class _TablesState extends State<_Tables> {
     route = DialogRoute<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _ExportPanel(
-        api: _api,
-        copy: _copy,
-        table: table,
-        dialog: widget.saveDialog,
-        isCurrent: () =>
-            _alive() &&
-            _exportOpen &&
-            _routeTableId != null &&
-            _table?.id == table.id,
-        onLost: _lose,
-        onClose: _closeExport,
+      builder: (_) => StubeTranslated(
+        child: _ExportPanel(
+          api: _api,
+          copy: _copy,
+          table: table,
+          dialog: widget.saveDialog,
+          isCurrent: () =>
+              _alive() &&
+              _exportOpen &&
+              _routeTableId != null &&
+              _table?.id == table.id,
+          onLost: _lose,
+          onClose: _closeExport,
+        ),
       ),
     );
     _exportRoute = route;
@@ -1427,18 +1432,18 @@ class _TablesState extends State<_Tables> {
                           ),
                           borderRadius: BorderRadius.circular(tokens.radiusSm),
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
+                        child: Wrap(
+                          spacing: tokens.space1,
+                          runSpacing: tokens.space1,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(field.name, style: theme.textTheme.labelLarge),
-                            SizedBox(width: tokens.space1),
                             Text(
                               copy.kind(field.kind.wire),
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: theme.colorScheme.onSurfaceVariant,
                               ),
                             ),
-                            SizedBox(width: tokens.space1),
                             TextButton(
                               onPressed: () => _openSchema(
                                 _SchemaMode.renameField,
