@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { type Attempt, forget, hashOf, Kept, keptBy, type KeptText } from "../../src/notes/kept.ts";
+import { forget, unsaved } from "@stube/kept";
+import { type Attempt, hashOf, Kept, type KeptText } from "../../src/notes/kept.ts";
 
 const anna = { kind: "user", accountId: "anna", householdId: "home" } as const;
 const ben = { ...anna, accountId: "ben" };
@@ -22,25 +23,40 @@ const attempt = (words: string): Attempt => ({
 });
 
 const open: Kept[] = [];
-async function window(who: Parameters<typeof Kept.open>[0] = anna, signal = new AbortController().signal): Promise<Kept> {
+async function window(
+  who: Parameters<typeof Kept.open>[0] = anna,
+  signal = new AbortController().signal,
+): Promise<Kept> {
   const kept = await Kept.open(who, signal);
   if (!kept) throw new Error("Nothing is kept here");
   open.push(kept);
   return kept;
 }
-const texts = async (kept: Kept): Promise<string[]> => (await kept.take()).map((one) => one.text.text).sort();
+const here = async (who: Parameters<typeof unsaved>[0]): Promise<number> =>
+  (await unsaved(who)).here;
+const texts = async (kept: Kept): Promise<string[]> =>
+  (await kept.take()).map((one) => one.text.text).sort();
 
 /** Everything in the database, as it lies there. */
-async function stored(): Promise<{ keys: { id: string; key: CryptoKey }[]; rows: Record<string, unknown>[] }> {
+async function stored(): Promise<{
+  keys: { id: string; key: CryptoKey }[];
+  rows: Record<string, unknown>[];
+}> {
   const db = await new Promise<IDBDatabase>((done, failed) => {
     const request = indexedDB.open("stube-notes");
-    request.onsuccess = () => { done(request.result); };
-    request.onerror = () => { failed(request.error ?? new Error("failed")); };
+    request.onsuccess = () => {
+      done(request.result);
+    };
+    request.onerror = () => {
+      failed(request.error ?? new Error("failed"));
+    };
   });
   const read = (store: string): Promise<never[]> =>
     new Promise((done) => {
       const request = db.transaction(store).objectStore(store).getAll();
-      request.onsuccess = () => { done(request.result as never[]); };
+      request.onsuccess = () => {
+        done(request.result as never[]);
+      };
     });
   const [keys, rows] = [await read("keys"), await read("texts")];
   db.close();
@@ -49,17 +65,23 @@ async function stored(): Promise<{ keys: { id: string; key: CryptoKey }[]; rows:
 const change = async (work: (rows: IDBObjectStore) => void): Promise<void> => {
   const db = await new Promise<IDBDatabase>((done) => {
     const request = indexedDB.open("stube-notes");
-    request.onsuccess = () => { done(request.result); };
+    request.onsuccess = () => {
+      done(request.result);
+    };
   });
   const tx = db.transaction("texts", "readwrite");
   work(tx.objectStore("texts"));
-  await new Promise((done) => { tx.oncomplete = done; });
+  await new Promise((done) => {
+    tx.oncomplete = done;
+  });
   db.close();
 };
 
 let said: ReturnType<typeof vi.spyOn>[] = [];
 beforeEach(() => {
-  said = (["log", "info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(console, level));
+  said = (["log", "info", "warn", "error", "debug"] as const).map((level) =>
+    vi.spyOn(console, level),
+  );
 });
 afterEach(async () => {
   for (const level of said) expect(level).not.toHaveBeenCalled();
@@ -70,7 +92,10 @@ afterEach(async () => {
 
 it("the_text_returns_once_its_window_is_gone", async () => {
   const first = await window();
-  const kept = text("Milk", { base: { file: "f", etag: "", hash: await hashOf("Bread") }, attempt: attempt("Mil") });
+  const kept = text("Milk", {
+    base: { file: "f", etag: "", hash: await hashOf("Bread") },
+    attempt: attempt("Mil"),
+  });
   expect(await first.put("one", kept)).toBe(true);
   await first.close();
   expect(await (await window()).take()).toEqual([{ id: "one", text: kept }]);
@@ -85,7 +110,11 @@ it("the_key_cannot_be_read_out_and_nothing_readable_lies_there", async () => {
     await expect(crypto.subtle.exportKey("raw", key)).rejects.toThrow();
   }
   const lies = rows.map((row) =>
-    Object.values(row).map((value) => (typeof value === "string" ? value : new TextDecoder().decode(value as ArrayBuffer))).join(" "),
+    Object.values(row)
+      .map((value) =>
+        typeof value === "string" ? value : new TextDecoder().decode(value as ArrayBuffer),
+      )
+      .join(" "),
   );
   expect(lies).toHaveLength(1);
   expect(lies.join()).not.toMatch(/SECRET|anna|home/);
@@ -96,11 +125,25 @@ it("another_account_or_household_finds_nothing", async () => {
   await kept.put("one", text("Milk"));
   await kept.close();
   for (const who of [ben, elsewhere]) {
-    expect(await keptBy(who)).toBe(0);
+    expect(await here(who)).toBe(0);
     expect(await texts(await window(who))).toEqual([]);
   }
-  expect(await keptBy(anna)).toBe(1);
+  expect(await here(anna)).toBe(1);
   expect(await texts(await window())).toEqual(["Milk"]);
+});
+
+it("two_texts_of_one_note_count_once_and_other_households_apart", async () => {
+  const kept = await window();
+  await kept.put("one", text("Milk"));
+  await kept.put("two", text("Eggs"));
+  await kept.put("three", text("Tea", { note: "another" }));
+  await (await window(elsewhere)).put("four", text("Wood"));
+  await (await window(ben)).put("five", text("Nails"));
+  expect(await unsaved(anna)).toEqual({ here: 2, elsewhere: 1 });
+  expect(await unsaved(elsewhere)).toEqual({ here: 1, elsewhere: 2 });
+  expect(await forget(anna)).toBe(true);
+  expect(await unsaved(elsewhere)).toEqual({ here: 0, elsewhere: 0 });
+  expect(await unsaved(ben)).toEqual({ here: 1, elsewhere: 0 });
 });
 
 it("a_guest_of_a_link_keeps_nothing", async () => {
@@ -125,7 +168,12 @@ it("newer_text_outlives_an_older_answer", async () => {
   await kept.confirm("one", "Mil");
   await kept.close();
   const [left] = await (await window()).take();
-  expect(left?.text).toMatchObject({ text: "Milk and eggs", base, parent: "p", name: "List.md" });
+  expect(left?.text).toMatchObject({
+    text: "Milk and eggs",
+    base,
+    parent: "p",
+    name: "List.md",
+  });
   expect(left?.text.attempt).toBeUndefined();
 });
 
@@ -194,13 +242,13 @@ it("signing_out_deletes_and_nothing_comes_after_it", async () => {
   await mine.put("one", text("Milk"));
   await theirs.put("two", text("Eggs"));
   expect(await forget(anna)).toBe(true);
-  expect(await keptBy(anna)).toBe(0);
+  expect(await here(anna)).toBe(0);
   // A window that is still open, before and after the person signs in again.
   expect(await mine.put("one", text("Milk and more"))).toBe(false);
   await window();
   expect(await mine.put("one", text("Milk and more"))).toBe(false);
-  expect(await keptBy(anna)).toBe(0);
-  expect(await keptBy(ben)).toBe(1);
+  expect(await here(anna)).toBe(0);
+  expect(await here(ben)).toBe(1);
 });
 
 it("a_session_that_ended_keeps_the_text_and_adds_none", async () => {
@@ -218,7 +266,9 @@ it("a_text_moved_to_another_place_is_not_opened", async () => {
   await kept.put("one", text("Milk"));
   await kept.close();
   const [row] = (await stored()).rows;
-  await change((rows) => { rows.put({ ...row, id: "two" }); });
+  await change((rows) => {
+    rows.put({ ...row, id: "two" });
+  });
   expect(await (await window()).take()).toMatchObject([{ id: "one" }]);
 });
 
@@ -227,7 +277,7 @@ it("refused_storage_is_told", async () => {
     throw new DOMException("SECRET", "SecurityError");
   });
   expect(await Kept.open(anna, new AbortController().signal)).toBeUndefined();
-  expect(await keptBy(anna)).toBe(0);
+  expect(await here(anna)).toBe(0);
   opening.mockRestore();
 
   const kept = await window();

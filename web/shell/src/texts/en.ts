@@ -129,6 +129,14 @@ export const en = {
     question: (action: string) => `${action}?`,
     otherTabs:
       "Other Stube tabs in this browser will restart. Save any unsaved work in those tabs before continuing.",
+    unsaved: (count: number) =>
+      `Text in ${count === 1 ? "1 note" : `${String(count)} notes`} is only on this device. Signing out deletes it.`,
+    unsavedElsewhere: (count: number) =>
+      `${count === 1 ? "1 note is" : `${String(count)} notes are`} in another household. Switch there first to save the text.`,
+    saveFirst: "Save first",
+    signOutAndDelete: "Sign out and delete",
+    notDeleted:
+      "You are signed out, but the unsaved text could not be deleted. Clear this browser's data for this address.",
   },
   launcher: {
     field: "Search apps and household content",
