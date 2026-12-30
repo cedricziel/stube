@@ -151,15 +151,19 @@ async fn run_until_cancelled(
         artist_albums.entry(artist_id).or_default();
     }
     let mut albums_to_persist = Vec::with_capacity(albums.len());
+    // Their pictures stay as they are.
+    let mut skipped = Vec::new();
     let mut failed_artist_ids = BTreeSet::new();
     let mut retry_pending = false;
     for album in albums {
         if album.leading_tracks().any(|track| track.mounted) {
             // Its pictures would be read again at every refresh, from a disk others use.
+            skipped.push(album.id);
             continue;
         }
         if album.leading_tracks().any(|track| track.waiting) {
-            // The pictures stay as they are. The index job asks for this one again.
+            // The index job asks for this one again.
+            skipped.push(album.id);
             failed_artist_ids.extend(album.artist_ids.iter().copied());
             continue;
         }
@@ -170,13 +174,15 @@ async fn run_until_cancelled(
         };
         let Ok(selected) = selected else {
             retry_pending = true;
+            skipped.push(album.id);
             failed_artist_ids.extend(album.artist_ids.iter().copied());
             continue;
         };
+        retry_pending |= selected.incomplete();
         let has_artwork = selected.selected.is_some();
         let staged = selected.selected.map(SelectedImage::into_staged);
         add_album_artists(&mut artist_albums, &album, has_artwork);
-        albums_to_persist.push((album, staged, selected.folder_candidates));
+        albums_to_persist.push((album, staged, selected.folders));
     }
     artist_albums.retain(|artist_id, _| !failed_artist_ids.contains(artist_id));
     keep_leading_albums(&mut artist_albums, &household_artists);
@@ -211,7 +217,7 @@ async fn run_until_cancelled(
         () = &mut cancelled => return cancellation_requested(),
         () = std::future::ready(()) => {}
     }
-    match commit_artwork(tx).await {
+    match commit_artwork(tx, &skipped).await {
         JobOutcome::Done if retry_pending => retry("source-unavailable"),
         outcome => outcome,
     }
@@ -345,6 +351,7 @@ struct PreparedEmbeddedImage {
     template: Option<Arc<ArtworkTemplate>>,
 }
 
+#[derive(Clone)]
 struct StagedImage {
     source: Candidate,
     version: i64,
@@ -591,7 +598,26 @@ enum SelectedImage {
 
 struct AlbumImageSelection {
     selected: Option<SelectedImage>,
-    folder_candidates: Option<Vec<FolderSnapshot>>,
+    /// Absent when a song gives the picture.
+    folders: Option<FolderCovers>,
+}
+
+impl AlbumImageSelection {
+    fn incomplete(&self) -> bool {
+        self.folders
+            .as_ref()
+            .is_some_and(|folders| !folders.unread.is_empty())
+    }
+}
+
+/// The images in the folders of an album, best first.
+#[derive(Default)]
+struct FolderCovers {
+    candidates: Vec<FolderSnapshot>,
+    /// The first readable one of each folder; the first of all is the one of the household.
+    best: Vec<StagedImage>,
+    /// The images of folders that could not be read this time, which keep what they have.
+    unread: Vec<Uuid>,
 }
 
 enum ArtistArtwork {
@@ -650,7 +676,7 @@ async fn select_album_image(
                 cache.remember_selected(&image.template);
                 return Ok(AlbumImageSelection {
                     selected: Some(SelectedImage::Embedded(image)),
-                    folder_candidates: None,
+                    folders: None,
                 });
             }
             fallback = Some(image);
@@ -661,23 +687,59 @@ async fn select_album_image(
         cache.remember_selected(&fallback.template);
         return Ok(AlbumImageSelection {
             selected: Some(SelectedImage::Embedded(fallback)),
-            folder_candidates: None,
+            folders: None,
         });
     }
-    let folders = load_album_images(ctx, scope, album).await?;
-    for folder in &folders {
-        if let Some(image) = read_folder_image(ctx, scope, folder, &mut selection).await? {
-            let selected = stage_image(ctx, scope, image, cache).await?;
-            cache.remember_selected(&selected.template);
-            return Ok(AlbumImageSelection {
-                selected: Some(SelectedImage::Folder(selected)),
-                folder_candidates: Some(folders),
-            });
-        }
-    }
+    let folders = select_folder_covers(ctx, scope, album, &mut selection, cache).await?;
     Ok(AlbumImageSelection {
-        selected: None,
-        folder_candidates: Some(folders),
+        selected: folders.best.first().cloned().map(SelectedImage::Folder),
+        folders: Some(folders),
+    })
+}
+
+async fn select_folder_covers(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    album: &AlbumSnapshot,
+    selection: &mut Option<tokio::sync::OwnedSemaphorePermit>,
+    cache: &mut ArtworkTemplateCache,
+) -> Result<FolderCovers, JobOutcome> {
+    let candidates = load_album_images(ctx, scope, album).await?;
+    let (mut best, mut unread) = (Vec::new(), Vec::new());
+    let mut done = BTreeSet::new();
+    for image in &candidates {
+        let folder = (image.space_id, image.folder_path.as_str());
+        if done.contains(&folder) {
+            continue;
+        }
+        let read = async {
+            match read_folder_image(ctx, scope, image, selection).await? {
+                Some(read) => stage_image(ctx, scope, read, cache).await.map(Some),
+                None => Ok(None),
+            }
+        };
+        match read.await {
+            Ok(Some(staged)) => {
+                cache.remember_selected(&staged.template);
+                best.push(staged);
+            }
+            Ok(None) => continue,
+            // Without the picture of the household, the album stays as it is.
+            Err(outcome) if best.is_empty() => return Err(outcome),
+            Err(_) => unread.extend(
+                candidates
+                    .iter()
+                    .filter(|other| (other.space_id, other.folder_path.as_str()) == folder)
+                    .map(|other| other.file_id),
+            ),
+        }
+        done.insert(folder);
+    }
+    drop(done);
+    Ok(FolderCovers {
+        candidates,
+        best,
+        unread,
     })
 }
 
@@ -1090,11 +1152,15 @@ fn artist_folder_matches(folder: &FolderSnapshot, albums: &[ArtistAlbum]) -> boo
     })
 }
 
-type AlbumArtworkSnapshot = (
-    AlbumSnapshot,
-    Option<StagedImage>,
-    Option<Vec<FolderSnapshot>>,
-);
+type AlbumArtworkSnapshot = (AlbumSnapshot, Option<StagedImage>, Option<FolderCovers>);
+
+/// The best image of each folder of `albums`, with its album.
+fn folder_covers(albums: &[AlbumArtworkSnapshot]) -> impl Iterator<Item = (Uuid, &StagedImage)> {
+    albums.iter().flat_map(|(album, _, folders)| {
+        let best = folders.iter().flat_map(|folders| &folders.best);
+        best.map(|image| (album.id, image))
+    })
+}
 
 fn selected_images_by_hash<'a>(
     albums: &'a [AlbumArtworkSnapshot],
@@ -1110,6 +1176,9 @@ fn selected_images_by_hash<'a>(
         if let Some(ArtistArtwork::Folder(image)) = artist.artwork.as_ref() {
             prefer_selected_image(&mut images, image);
         }
+    }
+    for (_, image) in folder_covers(albums) {
+        prefer_selected_image(&mut images, image);
     }
     images
 }
@@ -1155,6 +1224,9 @@ async fn retained_original_artwork(
            SELECT 1 FROM m_music.albums WHERE household_id=core.current_household() \
              AND artwork_id=$1 AND id <> ALL($2::uuid[]) \
            UNION ALL \
+           SELECT 1 FROM m_music.album_covers WHERE household_id=core.current_household() \
+             AND artwork_id=$1 AND album_id <> ALL($2::uuid[]) \
+           UNION ALL \
            SELECT 1 FROM m_music.artists WHERE household_id=core.current_household() \
              AND artwork_id=$1 AND id <> ALL($3::uuid[]) \
            UNION ALL \
@@ -1179,7 +1251,7 @@ async fn persist_artwork(
     artists: Vec<ArtistArtworkSnapshot>,
 ) -> JobOutcome {
     match prepare_artwork(ctx, scope, albums, artists).await {
-        Ok(tx) => commit_artwork(tx).await,
+        Ok(tx) => commit_artwork(tx, &[]).await,
         Err(outcome) => outcome,
     }
 }
@@ -1195,10 +1267,11 @@ async fn prepare_artwork(
     };
     validate_album_snapshots(&mut tx, &albums).await?;
     validate_artist_snapshots(&mut tx, &artists).await?;
-    for (_, selected, _) in &albums {
-        if let Some(image) = selected
-            && !source_is_current(&mut tx, &image.source, image.version, image.space_id).await
-        {
+    let chosen = albums
+        .iter()
+        .filter_map(|(_, selected, _)| selected.as_ref());
+    for image in chosen.chain(folder_covers(&albums).map(|(_, image)| image)) {
+        if !source_is_current(&mut tx, &image.source, image.version, image.space_id).await {
             return Err(retry("library-changed"));
         }
     }
@@ -1233,7 +1306,7 @@ async fn prepare_artwork(
         }
     }
     let mut album_artwork = HashMap::<Uuid, Option<Uuid>>::new();
-    for (album, selected, _) in &albums {
+    for (album, selected, folders) in &albums {
         let artwork_id = selected.as_ref().and_then(|image| {
             artwork_by_hash
                 .get(image.template.content_hash.as_str())
@@ -1241,10 +1314,16 @@ async fn prepare_artwork(
         });
         album_artwork.insert(album.id, artwork_id);
         if sqlx::query(
-            "UPDATE m_music.albums SET artwork_id=$1 WHERE household_id=core.current_household() AND id=$2",
+            "UPDATE m_music.albums SET artwork_id=$1,cover_source=$3 \
+             WHERE household_id=core.current_household() AND id=$2",
         )
         .bind(artwork_id)
         .bind(album.id)
+        .bind(if folders.is_some() {
+            "folder"
+        } else {
+            "embedded"
+        })
         .execute(tx.conn())
         .await
         .is_err()
@@ -1252,6 +1331,7 @@ async fn prepare_artwork(
             return Err(retry("database-unavailable"));
         }
     }
+    store_folder_covers(&mut tx, &albums, &refreshed_albums, &artwork_by_hash).await?;
     for artist in &artists {
         let artist_id = artist.artist_id;
         let artwork_id = if let Some(image) = artist.artwork.as_ref() {
@@ -1280,8 +1360,30 @@ async fn prepare_artwork(
     Ok(tx)
 }
 
-async fn commit_artwork(tx: HouseholdTx) -> JobOutcome {
-    if tx.commit().await.is_err() {
+async fn store_folder_covers(
+    tx: &mut HouseholdTx,
+    albums: &[AlbumArtworkSnapshot],
+    refreshed: &[Uuid],
+    artwork_by_hash: &HashMap<&str, Uuid>,
+) -> Result<(), JobOutcome> {
+    let covers = folder_covers(albums)
+        .filter_map(|(album, image)| {
+            let artwork = artwork_by_hash.get(image.template.content_hash.as_str())?;
+            Some((album, candidate_file_id(&image.source), *artwork))
+        })
+        .collect::<Vec<_>>();
+    let unread = albums
+        .iter()
+        .filter_map(|(_, _, folders)| folders.as_ref())
+        .flat_map(|folders| folders.unread.iter().copied())
+        .collect::<Vec<_>>();
+    crate::covers::replace(tx, refreshed, &covers, &unread)
+        .await
+        .map_err(|_| retry("database-unavailable"))
+}
+
+async fn commit_artwork(mut tx: HouseholdTx, skipped: &[Uuid]) -> JobOutcome {
+    if crate::covers::keep(&mut tx, skipped).await.is_err() || tx.commit().await.is_err() {
         return retry("database-unavailable");
     }
     JobOutcome::Done
@@ -1296,8 +1398,12 @@ async fn validate_album_snapshots(
         .execute(tx.conn())
         .await
         .map_err(|_| retry("database-unavailable"))?;
-    for (album, _, folder_candidates) in albums {
-        if let Some(expected) = folder_candidates {
+    for (album, _, folders) in albums {
+        if let Some(FolderCovers {
+            candidates: expected,
+            ..
+        }) = folders
+        {
             let current = fetch_album_images(tx.conn(), album)
                 .await
                 .map_err(|_| retry("database-unavailable"))?;
@@ -1381,6 +1487,7 @@ async fn cleanup_unused_artwork(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result
     let Ok(unused) = sqlx::query_scalar::<_, Uuid>(
         "SELECT a.id FROM m_music.artwork a WHERE a.household_id=core.current_household() \
          AND NOT EXISTS(SELECT 1 FROM m_music.albums al WHERE al.household_id=a.household_id AND al.artwork_id=a.id) \
+         AND NOT EXISTS(SELECT 1 FROM m_music.album_covers c WHERE c.household_id=a.household_id AND c.artwork_id=a.id) \
          AND NOT EXISTS(SELECT 1 FROM m_music.artists ar WHERE ar.household_id=a.household_id AND ar.artwork_id=a.id) \
          AND NOT EXISTS(SELECT 1 FROM m_music.tracks t WHERE t.household_id=a.household_id AND t.artwork_id=a.id) \
          AND a.error_code IS NULL",
@@ -3017,7 +3124,7 @@ pub(crate) mod tests {
         assert_eq!((processed.width, processed.height), (1, 2));
     }
 
-    fn png(width: u32, height: u32) -> Vec<u8> {
+    pub(crate) fn png(width: u32, height: u32) -> Vec<u8> {
         let image = image::DynamicImage::new_rgb8(width, height);
         let mut cursor = Cursor::new(Vec::new());
         image
@@ -3173,8 +3280,11 @@ pub(crate) mod tests {
         }
 
         pub(crate) async fn image(&self, folder: &str, name: &str, from: Origin, width: u32) {
-            let bytes = png(width, 1);
-            let file = self.files.managed(self.household, &bytes);
+            self.file(folder, name, from, &png(width, 1)).await;
+        }
+
+        pub(crate) async fn file(&self, folder: &str, name: &str, from: Origin, bytes: &[u8]) {
+            let file = self.files.managed(self.household, bytes);
             let (role, priority) = classify_folder_image(name).unwrap();
             let mut tx = common::begin(self.db.db(), self.household).await;
             sqlx::query(
@@ -3222,6 +3332,13 @@ pub(crate) mod tests {
             .unwrap();
             tx.commit().await.unwrap();
             (albums.into_iter().collect(), band)
+        }
+
+        /// Runs the artwork job alone, while no other test decodes a picture.
+        pub(crate) async fn redraw(&self) -> JobOutcome {
+            let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;
+            let scope = TxScope::for_job(self.household, ARTWORK_JOB);
+            run(&self.world.music, &scope, ArtworkPayload::default()).await
         }
 
         /// Makes the pictures while no other test decodes one; the width of the one of `Band`.
@@ -3413,7 +3530,7 @@ pub(crate) mod tests {
                 .await
                 .unwrap();
             let staged = chosen.selected.map(SelectedImage::into_staged);
-            read.push((album, staged, chosen.folder_candidates));
+            read.push((album, staged, chosen.folders));
         }
 
         let mut event = common::begin(library.db.db(), library.household).await;
