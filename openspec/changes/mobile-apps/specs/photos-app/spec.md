@@ -949,6 +949,11 @@ The app SHALL open one still selected from album contents in the Library's full-
 - **WHEN** a photo is open on a phone with text at twice the size
 - **THEN** the date and time have their own line below the bar, so the bar's buttons do not shrink them below the position under the photo
 
+#### Scenario: An album that cannot be read
+
+- **WHEN** an album's photos cannot be read and the person still may see the album
+- **THEN** the page says the photos couldn't be loaded, why, and offers Try again: to check the connection when no server answered, the server's reason when it gave one, and otherwise to try again in a moment
+
 #### Scenario: Back retains loaded album contents
 
 - **WHEN** the person activates Back from a still preview
