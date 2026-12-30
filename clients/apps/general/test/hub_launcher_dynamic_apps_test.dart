@@ -718,4 +718,83 @@ void main() {
     );
     expect(find.text('Stale App'), findsNothing);
   });
+
+  testWidgets('hub_failed_switch_reloads_the_retained_household_apps', (
+    tester,
+  ) async {
+    client.onApps = (_, _) async => _apps([_appEntry('Home Inventory')]);
+    await open(tester);
+    expect(find.text('Home Inventory'), findsOneWidget);
+    expect(server.modulesRequests(), 1);
+    expect(client.calls, [homeId]);
+
+    server.exchangeRefusal = (status: 503, error: 'temporarily_unavailable');
+    await tester.tap(find.byTooltip('Switch household'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cabin').last);
+    await settle(
+      tester,
+      done: () =>
+          find.textContaining("Couldn't switch to Cabin").evaluate().isNotEmpty,
+    );
+    await waitUntil(
+      tester,
+      () =>
+          server.modulesRequests() >= 2 &&
+          client.calls.length >= 2 &&
+          find.text('Home Inventory').evaluate().isNotEmpty,
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+
+    expect(server.modulesRequests(), 2);
+    expect(client.calls, [homeId, homeId]);
+    expect(find.text('Home Inventory'), findsOneWidget);
+    expect(inBar('Files'), findsOneWidget);
+  });
+
+  testWidgets('hub_private_launch_browser_failure_then_ordinary_tables_root', (
+    tester,
+  ) async {
+    server.extraManifestModules.add(_tablesManifestModule());
+    client = _AppsServer(NativeServer(server));
+    client.onApps = (_, _) async => _apps([_appEntry('Home Inventory')]);
+    final launched = <Uri>[];
+    await open(
+      tester,
+      nativeModules: {'tables': _tablesNativeFactory(contract: '^2')},
+      openInBrowser: (url) async {
+        launched.add(url);
+        return true;
+      },
+    );
+
+    expect(find.text('Home Inventory'), findsOneWidget);
+    await tester.tap(find.text('Home Inventory'));
+    await waitUntil(
+      tester,
+      () => find.text("Tables couldn't be opened").evaluate().isNotEmpty,
+    );
+    await tester.pump();
+
+    expect(launched, isEmpty);
+    expect(find.text('Open in browser'), findsNothing);
+    expect(find.byType(ModuleBrowserAction), findsNothing);
+
+    await tester.tap(inBar('Home'));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('home-tile-tables')));
+    await waitUntil(
+      tester,
+      () => find.text('Open in browser').evaluate().isNotEmpty,
+    );
+    await tester.tap(find.text('Open in browser'));
+    await waitUntil(tester, () => launched.isNotEmpty);
+
+    expect(launched, hasLength(1));
+    expect(launched.single.path, '/app/tables');
+    expect(launched.single.toString(), isNot(contains('stube:tables:app:')));
+  });
 }
