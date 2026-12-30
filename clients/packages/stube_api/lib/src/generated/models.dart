@@ -8652,6 +8652,40 @@ class PhotosLeftBehindPage {
   };
 }
 
+/// What `GET /assets/{id}` answers a share link instead of `PhotosAsset`: enough to show the
+/// picture and nothing else, so a new field there never reaches a link.
+class PhotosLinkAsset {
+  const PhotosLinkAsset({
+    this.height,
+    required this.id,
+    required this.kind,
+    required this.state,
+    this.width,
+  });
+
+  factory PhotosLinkAsset.fromJson(Map<String, dynamic> json) =>
+      PhotosLinkAsset(
+        height: json['height'] == null ? null : json['height'] as int,
+        id: json['id'] as String,
+        kind: json['kind'] as String,
+        state: json['state'] as String,
+        width: json['width'] == null ? null : json['width'] as int,
+      );
+
+  final int? height;
+  final String id;
+  final String kind;
+  final String state;
+  final int? width;
+  Map<String, dynamic> toJson() => {
+    if (height != null) 'height': height!,
+    'id': id,
+    'kind': kind,
+    'state': state,
+    if (width != null) 'width': width!,
+  };
+}
+
 /// The hashes a device asks about.
 class PhotosLookupRequest {
   const PhotosLookupRequest({required this.blake3});
