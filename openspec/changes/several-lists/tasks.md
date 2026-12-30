@@ -64,7 +64,7 @@ assistant can add "Club", and its contacts are on the phone.
 
 - [x] 7.1 Start with `default_books_ignore_added_ones` and `existing_contacts_keep_book_and_etag`. Add the migration and the view, and take `Books` from two places to any number.
 - [ ] 7.2 Start with `create_book_parity`, `retried_creation_makes_one_book`, `added_book_is_unknown_to_others` over REST, MCP, CardDAV, import, export and `resolve`, `phone_finds_added_books_with_names`, `moved_contact_stays_on_the_phone`, `foreign_deleted_and_unknown_books_answer_alike` and `phone_cannot_rename_or_add_a_book`. Add creating, renaming, deleting and restoring, their tools and the addresses in one pull request.
-- [ ] 7.3 Start with `account_export_holds_my_added_books` and `household_export_leaves_added_books_out`.
+- [x] 7.3 Start with `account_export_holds_my_added_books` and `household_export_leaves_added_books_out`.
 
 ## 8. Address books on web and in Hub
 
