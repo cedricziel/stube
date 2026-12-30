@@ -32,6 +32,8 @@ class _Scripted extends AccountSessions {
   }
 }
 
+final shownHome = home.replaceFirst('https://', '');
+
 void main() {
   late Phone phone;
   late List<String> logged;
@@ -133,7 +135,7 @@ void main() {
     await elapse(tester);
 
     expect(text('You were signed out. Sign in again.'), findsOneWidget);
-    expect(button('Open Alex on $home'), findsOneWidget);
+    expect(button('Open Alex on $shownHome'), findsOneWidget);
     expect(scripted.restores, restores, reason: 'no restore on the way back');
     expect(selectionFile().readAsStringSync(), before);
     semantics.dispose();

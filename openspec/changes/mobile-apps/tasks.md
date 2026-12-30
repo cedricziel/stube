@@ -675,3 +675,4 @@ Requires: photos-album-leave-household group 1
 
 - [x] 63.1 Let buttons follow the words at large text, give wrapped button labels room, and head the photo access page like the others. Failing tests in `clients/packages/stube_ui/test/large_text_test.dart` and `clients/apps/photos/test/large_text_test.dart`.
 - [x] 63.2 Name the server on the sign-in step without `https://` and break it only at dots. Failing test `a server that was just found` in `clients/packages/stube_ui/test/large_text_test.dart`.
+- [x] 63.3 Spell the server the same way everywhere else: the moved and failed server sentences, the switch question, the saved servers, account rows and Settings. Failing tests in `clients/packages/stube_ui/test/shown_addresses_test.dart` and `clients/apps/photos/test/shown_addresses_test.dart`.

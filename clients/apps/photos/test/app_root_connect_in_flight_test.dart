@@ -70,6 +70,8 @@ http.Client _network(
         );
 });
 
+final _shownSecond = _second.replaceFirst('https://', '');
+
 void main() {
   late Phone phone;
 
@@ -294,7 +296,9 @@ void main() {
         'https://typed.example',
         reason: 'going back is not a change of person',
       );
-      await tester.tap(button('Open Alex (already signed in on $_second)'));
+      await tester.tap(
+        button('Open Alex (already signed in on $_shownSecond)'),
+      );
       await elapse(tester);
 
       expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
