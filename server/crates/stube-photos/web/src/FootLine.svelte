@@ -25,8 +25,8 @@ chevron says that it opens something; without it the line reads as a footnote. -
     border-radius: var(--radius-md);
     background: none;
     color: var(--ink);
-    font: var(--type-label);
-    letter-spacing: var(--type-label-tracking);
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
     text-align: start;
     cursor: pointer;
   }
