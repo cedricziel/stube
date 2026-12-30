@@ -132,7 +132,7 @@ abstract class BackupPageWords {
   String get signIn;
 
   /// The button that opens the system settings.
-  String get openSettings;
+  String get settingsButton;
 
   /// The screen is kept on.
   String get screenStaysOn;
@@ -312,7 +312,7 @@ class EnglishBackupPageWords extends BackupPageWords {
   String get signIn => 'Sign in';
 
   @override
-  String get openSettings => 'Open Settings';
+  String get settingsButton => 'Open Settings';
 
   @override
   String get screenStaysOn =>

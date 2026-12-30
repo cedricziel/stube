@@ -226,7 +226,7 @@ class GermanBackupPageWords extends BackupPageWords {
   String get signIn => 'Anmelden';
 
   @override
-  String get openSettings => 'Einstellungen öffnen';
+  String get settingsButton => 'Einstellungen öffnen';
 
   @override
   String get screenStaysOn =>
