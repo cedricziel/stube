@@ -277,7 +277,7 @@ async fn replay_allowed(
         }
         Request::ListApps {} | Request::GetApp { .. } => false,
         Request::Read { id } => {
-            records.open(actor, *id).await?;
+            export_link(records, actor, *id).await?;
             true
         }
         _ => {
@@ -286,6 +286,15 @@ async fn replay_allowed(
             records.open(actor, collection.id).await?.role == Role::Owner
         }
     })
+}
+
+async fn export_link(
+    records: &dyn Records,
+    actor: &Principal,
+    id: Uuid,
+) -> Result<String, Problem> {
+    records.open(actor, id).await?;
+    Ok(format!("stube:tables:collection:{id}"))
 }
 
 async fn dispatch(
@@ -302,10 +311,7 @@ async fn dispatch(
         }
         Request::ListMembers { id } => json!({"items": records.grants(actor, id).await?}),
         Request::Get { id } => json!(records.open(actor, id).await?),
-        Request::Read { id } => {
-            records.open(actor, id).await?;
-            json!({"uri": format!("stube:tables:collection:{id}")})
-        }
+        Request::Read { id } => json!({"uri": export_link(records, actor, id).await?}),
         Request::GetRow { id, row } => json!(records.get(actor, id, row).await?),
         Request::AddRow { id, cells } => json!(records.insert(actor, ticket, id, cells).await?),
         Request::EditRow {

@@ -800,9 +800,12 @@ fn resource_archive(f: &Fixture, token: &str, uri: &str) -> Vec<u8> {
         "{}",
         reply.text
     );
-    let blob = content["blob"]
-        .as_str()
-        .unwrap_or_else(|| panic!("resource is not a blob: {}", reply.text));
+    assert!(
+        content["blob"].is_string(),
+        "resource is not a blob: {}",
+        reply.text
+    );
+    let blob = content["blob"].as_str().unwrap();
     base64::engine::general_purpose::STANDARD
         .decode(blob)
         .unwrap()
@@ -831,9 +834,12 @@ fn export_link(member: &Member<'_>, id: &str) -> String {
         .mcp_call(&member.agent, "tables_read", &json!({"id": id}));
     assert_eq!(reply.status, 200, "{}", reply.text);
     assert!(reply.body["result"]["isError"] != true, "{}", reply.text);
-    let uri = reply.structured()["uri"]
-        .as_str()
-        .unwrap_or_else(|| panic!("tables_read has no resource link: {}", reply.text));
+    assert!(
+        reply.structured()["uri"].is_string(),
+        "tables_read has no resource link: {}",
+        reply.text
+    );
+    let uri = reply.structured()["uri"].as_str().unwrap();
     assert_eq!(uri, collection_uri(id), "{}", reply.text);
     uri.to_owned()
 }
