@@ -127,6 +127,9 @@ pub(super) struct List {
     /// Only for an added one: whose it is. Missing once that account is gone.
     #[serde(skip_serializing_if = "Option::is_none")]
     owner: Option<String>,
+    /// Only for one without an owner, and only when true: the caller can become its owner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    can_take_over: Option<bool>,
     /// The others who see it. Only with `People`, and only for who can change it, because they
     /// publish there.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -201,6 +204,12 @@ impl Store {
         };
         let can_change = deleted.is_none() && self.writes && self.changes(Some(id));
         let named = can_change && seen_by == SeenBy::People;
+        let abandoned = |row: &added::Row| row.id == id && row.owner.is_none();
+        let takes = self.added.iter().any(abandoned) && {
+            let caller = self.caller.uuid();
+            let refusal = ADDED.take_over_refusal(ctx, &mut self.tx, id, caller);
+            refusal.await?.is_none()
+        };
         let added = deleted.or_else(|| self.added.iter().find(|row| row.id == id));
         let until = deleted.and_then(added::Row::kept_until);
         let until = until.map(|until| until.format(&Rfc3339)).transpose();
@@ -220,6 +229,7 @@ impl Store {
             can_change,
             seen_by,
             owner: added.and_then(|row| row.owner).map(person),
+            can_take_over: takes.then_some(true),
             people: named.then(|| others.into_iter().map(person).collect()),
             tasks,
             restorable_until: until.map_err(|e| Problem::internal(&e))?,
@@ -526,6 +536,64 @@ pub(super) async fn restore(
         store.adopt(row);
     }
     one(ctx, store, id).await
+}
+
+/// Makes the caller the owner of a list whose owner is gone. What was deleted before they could
+/// see it stays unknown to them.
+pub(super) async fn take_over(
+    ctx: &ModuleCtx,
+    p: &Principal,
+    store: &mut Store,
+    id: Uuid,
+) -> Result<List, Problem> {
+    store.known(id)?;
+    if !store.is_added(id) {
+        let error = FieldError::new(
+            "",
+            "Nobody can take over Private or a list of the household.",
+        );
+        return Err(Problem::validation([error]));
+    }
+    let taken = ADDED.take_over(ctx, &mut store.tx, p, id).await;
+    taken.map_err(|problem| match problem.status() {
+        StatusCode::CONFLICT => problem.with_detail("This list has an owner."),
+        StatusCode::FORBIDDEN => {
+            problem.with_detail("Only someone who can change this list can take it over.")
+        }
+        StatusCode::INSUFFICIENT_STORAGE => problem.with_detail(
+            "You have as many lists as one person can have. A deleted one counts until it is gone for good.",
+        ),
+        _ => problem,
+    })?;
+    sqlx::query("UPDATE lists SET taken_over_at=now() WHERE id=$1")
+        .bind(id)
+        .execute(store.tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+    raise_revision(&mut store.tx, id).await?;
+    store.owns(id);
+    one(ctx, store, id).await
+}
+
+/// What a person is asked before an assistant makes them the owner of a list. The name that
+/// somebody chose comes last.
+pub(super) async fn take_over_question(ctx: &ModuleCtx, p: &Principal, args: &Value) -> String {
+    let known = async {
+        let id = args["id"].as_str()?.parse().ok()?;
+        let mut store = Store::open(ctx, p).await.ok()?;
+        store.known(id).ok()?;
+        let list = one(ctx, &mut store, id).await.ok()?;
+        let (_, seen) = store.seen(ctx, id).await.ok()?;
+        store.into_transaction().commit().await.ok()?;
+        let name = crate::moves::short(&list.name, 40);
+        Some(match list.kind {
+            "added" => format!("Added list, {seen} ({name})"),
+            "private" => "Private".to_owned(),
+            _ => format!("List of the household ({name})"),
+        })
+    };
+    let words = known.await.unwrap_or_else(|| "Unknown list".to_owned());
+    format!("As owner you can share and delete it: {words}")
 }
 
 async fn raise_revision(tx: &mut HouseholdTx, id: Uuid) -> Result<(), Problem> {

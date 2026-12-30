@@ -3,7 +3,7 @@ use std::sync::Arc;
 use stube_sdk::{
     AccountId, Authz, BoxFuture, Capability, GlobalId, Jti, ModuleCtx, ObjectResolver, Principal,
     PrincipalKind, Problem, Role, SharedMetrics,
-    authz::ObjectRef,
+    authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite},
     ctx::{ModuleCtxBuilder, ModuleMetrics},
     exports::{ExportSink, ExportTarget, Exporter, FileWriter},
 };
