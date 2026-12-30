@@ -533,8 +533,9 @@ for path in shopping chores; do
     "http://127.0.0.1:$port/api/tasks/v1/$path/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
-# Deleting, clearing, undoing, restoring, moving and adding many need one too.
+# Deleting, seeing what was deleted, clearing, undoing, restoring, moving and adding many need one too.
 for call in 'DELETE shopping/0190aa00-0000-7000-8000-000000000001?revision=1' \
+  'GET lists/0190aa00-0000-7000-8000-000000000001/deletions' \
   'DELETE chores/0190aa00-0000-7000-8000-000000000001?revision=1' \
   'DELETE lists/0190aa00-0000-7000-8000-000000000001?revision=1' \
   'POST lists/0190aa00-0000-7000-8000-000000000001/restore' \

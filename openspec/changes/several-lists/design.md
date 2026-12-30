@@ -171,6 +171,12 @@ both accounts on a phone in one step. `/.well-known/caldav` stays with Calendar.
   depend only on whether its password may write.
 - A phone deletes as the web does, for 30 days. If it uses a name or UID of a deleted task
   again, the deleted one gets a new ID, so an undo brings it back beside the new one.
+- A phone that moves a task may delete it here and add it there. The deletion is then left out of
+  "Recently deleted" while a task with its UID is in a list that the person can use. Lists of
+  others are not looked at, so nobody learns of them: whoever cannot use the new list sees the
+  task as deleted and can bring back what they had. When it is deleted there too, each list
+  shows its own. Added again to the same list, the version before is shown, because its text can
+  differ. Several tasks deleted together stay one row until all of them live elsewhere.
 - A moved task is a new file with a new UID, its notes and its alarms. Its `RELATED-TO` lines
   go, so that no link in a shared list names a private task. A parent or child that stays keeps
   its line, which then names nothing, and phones show it as a task of its own.

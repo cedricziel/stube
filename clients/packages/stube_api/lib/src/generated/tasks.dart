@@ -160,6 +160,28 @@ class TasksApi {
     item: (json) => ShoppingItem.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listTaskDeletions
+  Future<RecentDeletionPage> listTaskDeletions({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.get<RecentDeletionPage>(
+    '/api/tasks/v1/lists/${id}/deletions',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    decode: (json) => RecentDeletionPage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listTaskDeletions, all pages.
+  Stream<RecentDeletion> listTaskDeletionsAll({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/tasks/v1/lists/${id}/deletions',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    item: (json) => RecentDeletion.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listTaskLists
   Future<TaskListPage> listTaskLists({
     String? cursor,

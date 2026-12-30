@@ -812,6 +812,7 @@ impl Fixture {
                     "tasks_undo_delete".to_owned(),
                     "tasks_delete_list".to_owned(),
                     "tasks_restore_list".to_owned(),
+                    "tasks_list_deletions".to_owned(),
                     "tasks_move_item".to_owned(),
                     "tasks_move_chore".to_owned(),
                     "files_create_folder".to_owned(),

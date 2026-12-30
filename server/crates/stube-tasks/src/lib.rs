@@ -25,6 +25,7 @@ mod deletions;
 mod lists;
 mod moves;
 pub mod phone;
+mod recent;
 mod search;
 pub mod shopping;
 mod store;

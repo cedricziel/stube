@@ -234,6 +234,16 @@ const tasksApp = moduleHost("tasks");
 const tasks: Api = ({ path }) => {
   const { pathname, searchParams } = new URL(path, "http://stube.test");
   if (searchParams.has("deleted")) return page_([]);
+  if (pathname.endsWith("/deletions"))
+    return page_([
+      { id: "2", names: ["Book the campsite"], count: 1, restorable_until: "2027-01-29T10:00:00Z" },
+      {
+        id: "1",
+        names: ["Buy tent pegs", "Renew the passport", "Fix the bike"],
+        count: 4,
+        restorable_until: "2027-01-24T10:00:00Z",
+      },
+    ]);
   if (pathname.endsWith("/lists"))
     return page_([
       { id: "shopping", name: "Shopping", legacy: "shopping", revision: 1, kind: "shared" },
@@ -575,6 +585,18 @@ describe("the screens the guides show", () => {
       await page.getByRole("menuitem", { name: "Private" }).click();
       await page.getByRole("dialog").getByText("Only you will see it.").waitFor();
       await save(page, "tasks/move.png");
+    } finally {
+      await close();
+    }
+  });
+
+  it("household-tasks.md: what was deleted from a list", async () => {
+    const { page, close } = await openModule(tasksApp.page, tasks, { ...WIDE, height: 480 });
+    try {
+      await page.getByRole("button", { name: "Summer trip" }).click();
+      await page.getByRole("button", { name: "Recently deleted" }).click();
+      await page.getByRole("button", { name: "Restore 4 completed tasks" }).waitFor();
+      await save(page, "tasks/recently-deleted.png");
     } finally {
       await close();
     }

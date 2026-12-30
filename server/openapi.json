@@ -9245,6 +9245,59 @@
         ],
         "type": "object"
       },
+      "RecentDeletion": {
+        "properties": {
+          "count": {
+            "description": "Number of tasks that it removed.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "The deletion ID that brings it back.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "names": {
+            "description": "The names of up to three of its tasks.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "restorable_until": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "names",
+          "count",
+          "restorable_until"
+        ],
+        "type": "object"
+      },
+      "RecentDeletionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecentDeletion"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
       "RecoveryAudit": {
         "additionalProperties": false,
         "properties": {
@@ -27140,6 +27193,95 @@
           {
             "oidc": [
               "tasks:write"
+            ]
+          }
+        ],
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/api/tasks/v1/lists/{id}/deletions": {
+      "get": {
+        "operationId": "listTaskDeletions",
+        "parameters": [
+          {
+            "description": "Module-local task list UUID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecentDeletionPage"
+                }
+              }
+            },
+            "description": "What was deleted from the list in the last 30 days, the newest first"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "description": "Unknown or deleted list"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "tasks:read"
             ]
           }
         ],
