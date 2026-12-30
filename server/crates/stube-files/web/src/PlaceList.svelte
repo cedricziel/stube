@@ -141,6 +141,9 @@
   const trashMenuItems = $derived.by((): MenuItem[] => {
     const targets = askedEntries;
     if (targets.length === 0) return [];
+    const failedTargets = targets.filter(
+      (entry) => may[entry.id] === "failed",
+    );
     if (targets.every(canRestore))
       return [
         {
@@ -150,6 +153,18 @@
           disabled: busy,
           onselect: () => {
             void restore(targets);
+          },
+        },
+      ];
+    if (failedTargets.length > 0)
+      return [
+        {
+          id: "retry",
+          label: "Try again",
+          disabled: busy,
+          onselect: () => {
+            retryPermission(failedTargets);
+            check(failedTargets);
           },
         },
       ];
@@ -164,18 +179,6 @@
           label: "Checking…",
           disabled: true,
           onselect: () => undefined,
-        },
-      ];
-    if (targets.some((entry) => may[entry.id] === "failed"))
-      return [
-        {
-          id: "retry",
-          label: "Try again",
-          disabled: busy,
-          onselect: () => {
-            retryPermission(targets);
-            check(targets);
-          },
         },
       ];
     const deniedCount = targets.filter(

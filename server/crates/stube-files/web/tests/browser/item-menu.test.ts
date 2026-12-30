@@ -606,6 +606,68 @@ describe("The menu of an item in a place", () => {
     await userEvent.keyboard("{Escape}");
   });
 
+  it("offers_try_again_from_the_menu_while_a_sibling_lookup_is_pending", async () => {
+    let letterTries = 0;
+    let planTries = 0;
+    let finishPlan: ((response: Response) => void) | undefined;
+    await open({
+      route: "/trash/sp_home",
+      api: {
+        [trashRoute]: listingPage([trashItem(LETTER), trashItem(PLAN)]),
+        "POST /api/v1/authz/check": async (request: Request) => {
+          const body = (await request.json()) as { object: string };
+          if (body.object === LETTER.id) {
+            letterTries += 1;
+            return letterTries === 1
+              ? problem(503, "urn:stube:problem:unavailable", "Not now")
+              : Response.json({ allowed: true });
+          }
+          planTries += 1;
+          return new Promise<Response>((resolve) => {
+            finishPlan = resolve;
+          });
+        },
+        [restoreKey(LETTER)]: () =>
+          Response.json({ ...LETTER, parent: folderId(3) }),
+        [restoreKey(PLAN)]: () =>
+          Response.json({ ...PLAN, parent: folderId(3) }),
+      },
+    });
+    await select("letter.txt", "plan.md");
+    await waitFor(() => {
+      expect(letterTries).toBe(1);
+      expect(planTries).toBe(1);
+      expect(finishPlan).toBeDefined();
+    });
+    await rightClick("letter.txt");
+    await waitFor(() => {
+      expect(menu()).not.toBeNull();
+      expect(offered()).toEqual(["Try again"]);
+    });
+    expect(letterTries).toBe(1);
+    expect(planTries).toBe(1);
+    await choose("Try again");
+    await waitFor(() => {
+      expect(letterTries).toBe(2);
+    });
+    expect(planTries).toBe(1);
+    finishPlan?.(Response.json({ allowed: true }));
+    await waitFor(() => {
+      expect(
+        [...document.querySelectorAll("button")].some(
+          (button) => button.textContent.trim() === "Restore",
+        ),
+      ).toBe(true);
+    });
+    await rightClick("letter.txt");
+    await waitFor(() => {
+      expect(offered()).toEqual(["Restore"]);
+      expect(menu()?.getAttribute("aria-label")).toBe("Actions for 2 items");
+    });
+    expect(letterTries).toBe(2);
+    expect(planTries).toBe(1);
+  });
+
   it("closes_the_menu_on_escape_before_a_slow_reply_and_keeps_keyboard_focus", async () => {
     let answer: ((response: Response) => void) | undefined;
     await open({
