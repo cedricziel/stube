@@ -146,6 +146,20 @@ On `dev.stube.files.folder.moved` and on `dev.stube.files.folder.updated` whose 
 - **WHEN** a trashed audio file is deleted permanently and Files publishes `deleted` with the version it was trashed with
 - **THEN** the track, its playlist entries and its annotations are removed and `dev.stube.music.track.deleted` is emitted
 
+### Requirement: Music catches up after it was off
+
+After Music was off for a household, it SHALL take over the deletions and the trash state of the files it missed. It SHALL delete a track only when Files answers that the file is gone.
+
+#### Scenario: Files changed while Music was off
+
+- **WHEN** a household turns Music off, deletes one audio file for good, moves another to the trash and restores a third from it, and turns Music on again
+- **THEN** the first track is deleted as after `file.deleted`, the second is hidden for the owner and for a member the folder is shared with, in the library and in search, and the third is back for both; a later restore of the second brings it back with its playlist entries and annotations
+
+#### Scenario: Files cannot answer
+
+- **WHEN** Files fails, does not know, or the file is on a mount that is offline
+- **THEN** the track keeps its playlist entries and annotations, and Music asks again later
+
 ### Requirement: Tags are read from the common formats
 
 The index job SHALL read ID3v2.3 and ID3v2.4 tags, Vorbis comments (FLAC, Ogg Vorbis, Opus), MP4 metadata atoms and FLAC metadata blocks, with APE and ID3v1 as fallbacks, and SHALL map them to the track fields of the design's field table, including MusicBrainz ids, multi-value artists, compilation flags, ReplayGain and embedded lyrics.

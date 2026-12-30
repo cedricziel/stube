@@ -20,7 +20,7 @@ use stube_db::{Db, ModuleTxSource};
 use stube_gateway::SealedCursors;
 use stube_sdk::authz::{AuthzTypeDef, ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::blobs::ByteRange;
-use stube_sdk::content::{ContentMeta, ContentRead, ContentSource};
+use stube_sdk::content::{ContentMeta, ContentRead, ContentSource, Presence};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::events::{EventError, EventId, Events, NewEvent};
 use stube_sdk::household_modules::HouseholdModules;
@@ -195,9 +195,18 @@ pub enum Stored {
 pub struct Files(
     Arc<std::sync::Mutex<std::collections::BTreeMap<(HouseholdId, uuid::Uuid), Stored>>>,
     Arc<std::sync::atomic::AtomicU64>,
+    Arc<std::sync::Mutex<std::collections::BTreeMap<uuid::Uuid, Presence>>>,
 );
 
 impl Files {
+    /// What Files answers when asked whether `file` still exists; `Unknown` until then.
+    pub fn says(&self, file: uuid::Uuid, presence: Presence) {
+        self.2
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(file, presence);
+    }
+
     /// Adds a managed file holding `bytes`.
     #[must_use]
     pub fn managed(&self, household: HouseholdId, bytes: &[u8]) -> GlobalId {
@@ -283,6 +292,24 @@ struct Source(Files);
 impl ContentSource for Source {
     fn object_type(&self) -> &'static str {
         "files/file"
+    }
+
+    fn presence<'a>(
+        &'a self,
+        _: &'a ModuleCtx,
+        _: &'a TxScope,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<Presence>, Problem>> {
+        let said = self
+            .0
+            .2
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let answers = ids
+            .iter()
+            .map(|id| said.get(&id.uuid()).copied().unwrap_or_default())
+            .collect();
+        Box::pin(async move { Ok(answers) })
     }
 
     fn open<'a>(

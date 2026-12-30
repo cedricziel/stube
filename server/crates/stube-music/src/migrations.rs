@@ -30,6 +30,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "link-uploads",
         sql: include_str!("../migrations/0005_link_uploads.sql"),
     },
+    Migration {
+        version: 6,
+        name: "file-catch-up",
+        sql: include_str!("../migrations/0006_file_catch_up.sql"),
+    },
 ];
 
 #[cfg(test)]
@@ -86,5 +91,12 @@ mod tests {
 
         assert_eq!(tables.len(), 12, "{tables:?}");
         assert_eq!(isolated_tables(&sql), tables);
+        for later in &MIGRATIONS[1..] {
+            let sql = without_comments(later.sql);
+            for table in created_tables(&sql) {
+                let isolated = format!("core.enable_tenant_isolation('{table}')");
+                assert!(sql.contains(&isolated), "{table}");
+            }
+        }
     }
 }

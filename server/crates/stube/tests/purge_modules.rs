@@ -174,6 +174,8 @@ INSERT INTO plays (household_id, id, account_id, track_id, played_at, meta)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000029',
         '00000000-0000-7000-8000-000000000005', '00000000-0000-7000-8000-000000000025', now(),
         '{}');
+INSERT INTO file_catch_up (household_id, run)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-00000000002a');
 INSERT INTO play_queues (household_id, account_id, track_ids)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000005',
         ARRAY['00000000-0000-7000-8000-000000000025'::uuid]);
