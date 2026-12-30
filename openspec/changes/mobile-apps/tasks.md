@@ -702,3 +702,8 @@ Requires: photos-album-leave-household group 1
 Replaces the gate of 17.1b, which showed an injected flow to every signed-in session until it was skipped in that run. Production passed no ports then; it now offers the step with the ports of the Backup screen (`PhotosBackup.ports`).
 
 - [x] 68.1 After a sign-in, offer the setup page in the person's language, with "Not now", until the account answers it ("Not now" or a backup set up); never for an account that was on the phone at app start without being offered it, or has a backup there. Failing tests `a_step_the_app_was_killed_on_is_shown_again`, `the_system_back_is_no_answer`, `a_backup_set_up_from_the_step_is_an_answer`, `the_iphone_is_not_told_about_photo_places`, `the_first_sign_in_offers_backup_once`, `a_session_from_before_is_never_offered_it`, `an_account_with_a_backup_is_not_offered_it`, `the_step_is_in_german` and `production_offers_it` in `clients/apps/photos/test/app_root_backup_onboarding_test.dart`.
+
+## 69. Photos app: the Backup page at a glance (scope `app-photos`)
+
+- [x] 69.1 The photo access page shows what each answer to the system question means as rows before it asks, with Android's location warning as a fourth row on Android only. Failing tests `access_choices_are_three_rows_before_the_system_question` in `clients/apps/photos/test/photos_backup_onboarding_test.dart`, `every_reason_says_sie_when_asked_to` in `clients/apps/photos/test/photos_backup_setup_german_test.dart` and `access_rows_are_whole_on_a_narrow_phone` in `clients/apps/photos/test/large_text_test.dart`.
+
