@@ -519,8 +519,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// The `notes` module's context, over a migrated database with household `H`.
-    async fn notes_ctx() -> (TestDb, stube_sdk::HouseholdId, stube_sdk::ModuleCtx) {
+    /// Services over a migrated database with household `H`.
+    async fn notes_services() -> (TestDb, stube_sdk::HouseholdId, super::SharedServices) {
         let test_db = TestDb::new().await.unwrap();
         let db = test_db.db().clone();
         migrate(
@@ -612,8 +612,45 @@ pub(crate) mod tests {
             scratch: Arc::new(crate::scratch::ScratchRoot::empty()),
         };
 
+        (test_db, h, services)
+    }
+
+    /// The `notes` module's context, over a migrated database with household `H`.
+    async fn notes_ctx() -> (TestDb, stube_sdk::HouseholdId, stube_sdk::ModuleCtx) {
+        let (test_db, h, services) = notes_services().await;
         let ctx = super::module_ctx(&Notes.manifest(), serde_json::Value::Null, &services).unwrap();
         (test_db, h, ctx)
+    }
+
+    #[tokio::test]
+    async fn module_ctx_retains_opted_in_comparison_store() {
+        const RECORDS: &[Capability] = &[Capability::Records];
+        const COMPARISONS: &[Capability] = &[Capability::RecordComparisons];
+        const BOTH: &[Capability] = &[Capability::Records, Capability::RecordComparisons];
+        let (_db, _household, services) = notes_services().await;
+
+        for (capabilities, keeps_comparison_store, exposes_records) in [
+            (BOTH, true, true),
+            (RECORDS, false, true),
+            (COMPARISONS, false, false),
+        ] {
+            let manifest = Manifest::new("notes", "0.1.0")
+                .contract("^1")
+                .capabilities(capabilities);
+            let ctx = super::module_ctx(&manifest, serde_json::Value::Null, &services).unwrap();
+
+            assert_eq!(
+                ctx.service::<stube_db::records::RecordStore>(Capability::RecordComparisons)
+                    .is_ok(),
+                keeps_comparison_store,
+                "record-comparisons service for {capabilities:?}"
+            );
+            assert_eq!(
+                ctx.records().is_ok(),
+                exposes_records,
+                "records accessor for {capabilities:?}"
+            );
+        }
     }
 
     #[tokio::test]
