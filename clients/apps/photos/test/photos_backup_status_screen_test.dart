@@ -190,6 +190,51 @@ void main() {
     expect(find.textContaining('Geben Sie Speicher frei'), findsOneWidget);
   });
 
+  testWidgets('the_lists_and_the_large_view_speak_the_apps_language', (
+    tester,
+  ) async {
+    status.value = PhotosBackupStatus(
+      phase: PhotosBackupPhase.idle,
+      waitingCount: 1,
+      waiting: const [
+        PhotosBackupWaitingItem(
+          id: 'A/L0/001|video',
+          name: 'Row name',
+          hold: PhotosBackupHold.originalCloud,
+        ),
+      ],
+      tooLargeCount: 1,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        // Around the screen only, as where one signed-in page words itself.
+        home: StubeLanguageScope(
+          language: StubeLanguage.german,
+          child: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () {},
+            now: () => _now,
+            pictures: _Pictures(Future.value()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Zu groß für Stube · 1'), findsOneWidget);
+    expect(find.text('Wartet · 1'), findsOneWidget);
+
+    await tester.tap(find.text('Row name'));
+    await tester.pumpAndSettle();
+    Finder inDialog(Finder finder) =>
+        find.descendant(of: find.byType(Dialog), matching: finder);
+    expect(inDialog(find.textContaining('3. Juni 2026')), findsOneWidget);
+    expect(
+      inDialog(find.textContaining('iCloud hat es nicht')),
+      findsOneWidget,
+    );
+  });
+
   LinearProgressIndicator ring(WidgetTester tester) => tester
       .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
 
