@@ -501,9 +501,15 @@
     if (read === text) parts = next;
   }
 
+  /** Drops ticks bound to an earlier file version, as when the page moves to a copy. */
+  function forgetTicks(): void {
+    ticks = undefined;
+    desk.follow(id, undefined);
+  }
+
   /** Saves the ticks made in this version of the note. */
   function follow(read: string): void {
-    ticks = undefined;
+    forgetTicks();
     if (!entry || !canEdit || base?.text !== read) return;
     const now: Ticks = new Ticks(
       ctx.api,
@@ -613,6 +619,7 @@
     }
     if (from && other && !written.base && text !== sent) {
       // The version of the other note is not known: the next save reads that note first.
+      forgetTicks();
       base = { file: other.id, etag: "", text: sent };
       if (!gone) pace.typed();
       onsaved(gone ? undefined : other);
@@ -633,6 +640,7 @@
     said = "Saved";
     if (other && !written.base) {
       // The file is there, but not its version. Reading it finds that, unless more was typed.
+      forgetTicks();
       if (text !== sent) {
         onsaved();
         return false;
@@ -663,8 +671,8 @@
     if (shown === undefined) {
       // Typed next to their change. The next save finds that out, and keeps both.
       // A new note has no older version: none is named, so the save reads the file first.
+      forgetTicks();
       base = { ...(base ?? { file: next.file, etag: "" }), text: sent };
-      follow(sent);
       pace.typed();
       return;
     }

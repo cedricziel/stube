@@ -531,6 +531,59 @@ describe("Continuing after a lost reply", () => {
     expectFile(server, "Beans in July\n\nWater twice daily", 3);
   });
 
+  it("a_new_unreadable_copy_keeps_its_identity", async () => {
+    const server = fresh("Beans in May\n\nWater daily");
+    let creates = 0;
+    intercept(server, async (method, path, _init, go) => {
+      const response = await go();
+      if (isNew(method, path) && creates++ < 2) {
+        const name = creates === 1 ? "Garden (1).md" : "Garden (1) (1).md";
+        const copy = [...server.files.values()].find((one) => one.name === name);
+        if (copy) {
+          copy.text =
+            creates === 1
+              ? "Beans in June THEIRS\n\nWater daily"
+              : "Beans in August\n\nWater daily\n\nB THEIRS";
+          copy.version += 1;
+        }
+      }
+      return response;
+    });
+    const desk = newDesk(server);
+    garden(server, "Beans in July\n\nWater daily", 2);
+    const first = await desk.save(GARDEN, draft("Beans in June\n\nWater daily"));
+    const firstCopy = [...server.files.entries()].find(
+      ([, one]) => one.name === "Garden (1).md",
+    )?.[0];
+    expect(first.written).toMatchObject({ copy: firstCopy, name: "Garden (1).md" });
+    expect(first.written?.base).toBeUndefined();
+    const second = await desk.save(GARDEN, draft("Beans in August\n\nWater daily"));
+    const secondCopy = [...server.files.entries()].find(
+      ([, one]) => one.name === "Garden (1) (1).md",
+    )?.[0];
+    expect(second.written).toMatchObject({
+      copy: secondCopy,
+      name: "Garden (1) (1).md",
+    });
+    expect(second.written?.base).toBeUndefined();
+    const third = await desk.save(GARDEN, draft("Beans in September\n\nWater daily"));
+    expect(third.written).toMatchObject({
+      copy: secondCopy,
+      name: "Garden (1) (1).md",
+      parent: BOOK,
+      base: { text: "Beans in September\n\nWater daily\n\nB THEIRS" },
+    });
+    expect(at(server, firstCopy ?? "")).toMatchObject({
+      text: "Beans in June THEIRS\n\nWater daily",
+      version: 2,
+    });
+    expect(at(server, secondCopy ?? "")).toMatchObject({
+      text: "Beans in September\n\nWater daily\n\nB THEIRS",
+      version: 3,
+    });
+    expect(server.files.size).toBe(5);
+  });
+
   it("a_later_conflict_keeps_its_new_copy", async () => {
     const server = fresh();
     const firstCopy = fileId(503);
@@ -986,6 +1039,75 @@ describe("Lost notes in the page", () => {
       ["Garden (1).md", joined],
       ["Garden.md", base.replace("One", "One THEIRS")],
     ]);
+    expect(server.files.size).toBe(4);
+  });
+
+  it("clears_old_ticks_when_switching_to_a_changed_copy", async () => {
+    const base = "- [ ] Milk\n\nOne\n\nTwo\n\nMiddle\n\nTail";
+    const sent = base.replace("One", "One MINE");
+    const copyEdit = sent.replace("Tail", "Tail THEIRS");
+    const newer = sent.replace("Two", "Two MINE");
+    const ticked = base.replace("[ ]", "[x]");
+    const joined = ticked.replace("Tail", "Tail THEIRS");
+    const server = fresh(base);
+    let free = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      free = resolve;
+    });
+    let creates = 0;
+    let reached = (): void => undefined;
+    const copied = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    let emptyPut = 0;
+    intercept(server, async (method, path, init, go) => {
+      if (isPut(method, path) && !new Headers(init?.headers).get("if-match"))
+        emptyPut += 1;
+      const response = await go();
+      if (isNew(method, path) && creates++ === 0) {
+        const copy = [...server.files.values()].find(
+          ({ name }) => name === "Garden (1).md",
+        );
+        if (copy) {
+          copy.text = copyEdit;
+          copy.version = 2;
+        }
+        reached();
+        await gate;
+      }
+      return response;
+    });
+    const { area, ui } = await page(server);
+    garden(server, base.replace("One", "One THEIRS"), 2);
+    write(area, sent);
+    await pass(PAUSE_MS + 200);
+    await copied;
+    write(area, newer);
+    free();
+    for (
+      let i = 0;
+      i < 100 &&
+      !ui.queryByText("Garden (1)", { selector: ".file" });
+      i++
+    ) {
+      await pass(10);
+      await Promise.resolve();
+    }
+    expect(ui.getByText("Garden (1)", { selector: ".file" })).toBeTruthy();
+    write(area, base);
+    fireEvent.click(ui.getByRole("checkbox", { name: /Milk/ }));
+    await settle();
+    expect(emptyPut).toBe(0);
+    expect(at(server)).toMatchObject({
+      text: base.replace("One", "One THEIRS"),
+      version: 2,
+    });
+    expect(
+      [...server.files.values()]
+        .filter(({ name }) => name.startsWith("Garden ("))
+        .map(({ name, text }) => [name, text]),
+    ).toEqual([["Garden (1).md", joined]]);
+    expect(textOf(area)).toBe(joined);
     expect(server.files.size).toBe(4);
   });
 

@@ -123,9 +123,10 @@ export class Desk {
     return this.#drafts.size > 0 || [...this.#ticks.values()].some((one) => one.waiting);
   }
 
-  /** Lets the window wait for the ticks of a note. */
-  follow(id: string, ticks: Ticks): void {
-    this.#ticks.set(id, ticks);
+  /** Lets the window wait for the ticks of a note; undefined forgets them. */
+  follow(id: string, ticks: Ticks | undefined): void {
+    if (ticks) this.#ticks.set(id, ticks);
+    else this.#ticks.delete(id);
   }
 
   /** Remembers a text without sending it. */
@@ -232,13 +233,22 @@ export class Desk {
         )
       )
         return result;
-      const file = result.written.copy ?? target.copy?.id ?? base?.file ?? confirmed?.file;
+      const nextCopy = result.written.copy
+        ? { id: result.written.copy, parent: result.written.parent ?? target.parent }
+        : target.copy;
+      const file = nextCopy?.id ?? base?.file ?? confirmed?.file;
       if (file)
         this.#states.set(
           id,
-          slot(target.pane, undefined, target.parent, result.written.name, target.copy, target.within, {
-            confirmed: { file, text: sent.text },
-          }),
+          slot(
+            target.pane,
+            undefined,
+            nextCopy ? (result.written.parent ?? target.parent) : target.parent,
+            result.written.name,
+            nextCopy,
+            target.within,
+            { confirmed: { file, text: sent.text } },
+          ),
         );
       return result;
     }
