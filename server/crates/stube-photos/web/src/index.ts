@@ -6,6 +6,7 @@ import {
 } from "@stube/sdk";
 import { mount as mountComponent, unmount } from "svelte";
 import LinkPhoto from "./LinkPhoto.svelte";
+import { LINK_SHARE } from "./link-share.ts";
 import { linkTexts } from "./link-texts.ts";
 import Root from "./Root.svelte";
 
@@ -23,6 +24,7 @@ export function mount(element: HTMLElement, ctx: ModuleContext): MountHandle {
   const app = mountComponent(link ? LinkPhoto : Root, {
     target: element,
     props: { ctx },
+    context: new Map([[LINK_SHARE, ctx]]),
   });
   return { unmount: () => unmount(app) };
 }
