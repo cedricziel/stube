@@ -37,13 +37,17 @@ const BUDGET: Duration = Duration::from_secs(240);
 /// Whether the household `h` wants its photos read and no preview is being made. One is when a
 /// photo or video waits for it and either changed in the last 10 minutes or some preview was
 /// finished in the last 2. So a long backup goes first, and a photo that never gets a preview
-/// does not stop the reading for ever.
+/// does not stop the reading for ever. Photos in mounted folders do not count: thousands of them
+/// can wait for days, and new uploads would not be found in all that time.
 const FREE: &str = "h.semantic_on AND NOT EXISTS ( \
     SELECT FROM m_photos.assets a \
     WHERE a.household_id = h.household_id AND a.state = 'pending' AND a.trashed_at IS NULL \
+      AND a.origin = 'managed' \
       AND (a.updated_at > now() - interval '10 minutes' OR EXISTS ( \
         SELECT FROM m_photos.derivatives d \
-        WHERE d.household_id = h.household_id AND d.created_at > now() - interval '2 minutes')))";
+        JOIN m_photos.assets made ON made.household_id = d.household_id AND made.id = d.asset_id \
+        WHERE d.household_id = h.household_id AND made.origin = 'managed' \
+          AND d.created_at > now() - interval '2 minutes')))";
 
 /// How long to wait for a worker that lacks the model.
 const MODEL_WAIT: Duration = Duration::from_secs(600);
