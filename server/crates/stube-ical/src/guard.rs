@@ -41,8 +41,18 @@ impl Steps {
         let left = self.left.checked_sub(steps);
         self.left = left.unwrap_or(self.left);
         self.exceeded |= left.is_none();
+        #[cfg(test)]
+        if left.is_some() {
+            FOLLOWED.set(FOLLOWED.get().saturating_add(steps));
+        }
         left.is_some()
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The steps that this test let the library take.
+    pub(crate) static FOLLOWED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// A changed day is one day. The library would follow a rule that it carries, and show

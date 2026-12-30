@@ -1,6 +1,7 @@
 use super::*;
+use crate::guard::FOLLOWED;
 use jiff::Timestamp;
-use std::{fmt::Write as _, fs, path::Path, time::Instant};
+use std::{fmt::Write as _, fs, path::Path};
 
 const SAMPLES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -275,20 +276,22 @@ fn times_are_shown_by_the_clocks_of_the_window() {
 #[test]
 fn refuses_to_expand_a_rule_with_too_many_steps() {
     let window = spring();
-    let began = Instant::now();
+    FOLLOWED.set(0);
     for rule in [
+        // First, because the library would get to the end of this one without the limit.
+        "FREQ=HOURLY;BYSECOND=0,1,2,3,4,5,6,7,8,9",
         "FREQ=SECONDLY",
         "FREQ=MINUTELY",
         "FREQ=SECONDLY;COUNT=4000000000",
         "FREQ=SECONDLY;INTERVAL=7;BYMONTH=2;BYMONTHDAY=30",
         "FREQ=MINUTELY;BYMONTH=2;BYMONTHDAY=30",
-        "FREQ=HOURLY;BYSECOND=0,1,2,3,4,5,6,7,8,9",
     ] {
         let days = occurrences(
             &event(&format!("DTSTART:19700101T000000Z\nRRULE:{rule}")),
             &window,
         )
         .unwrap();
+        assert!(FOLLOWED.get() <= 50_000, "{rule} {}", FOLLOWED.get());
         assert_eq!(days.len(), 1, "{rule}");
         assert!(days[0].too_often && days[0].repeats, "{rule}");
         assert_eq!(shown(days[0].start), "1970-01-01T00:00:00Z", "{rule}");
@@ -308,7 +311,8 @@ fn refuses_to_expand_a_rule_with_too_many_steps() {
         "BEGIN:VEVENT\r\nUID:one\r\nRECURRENCE-ID;RANGE=THISANDFUTURE:20270202T000000Z\r\nDTSTART:99990101T000000Z\r\nEND:VEVENT\r\nEND:VCALENDAR",
     );
     assert!(occurrences(&far, &window).unwrap()[0].too_often);
-    assert!(began.elapsed().as_millis() < 1_000, "{:?}", began.elapsed());
+    // All of them together, as most are refused before the library follows them.
+    assert!(FOLLOWED.get() <= 50_000, "{}", FOLLOWED.get());
 }
 
 #[test]
@@ -455,10 +459,11 @@ fn one_event_costs_no_more_than_one_limit() {
         ("one zone", zone_of(2_800), true),
     ] {
         assert!(Resource::parse(&source).is_some(), "{name}");
-        let began = Instant::now();
+        // Counted, because a clock also measures how busy the machine is.
+        FOLLOWED.set(0);
         let days = occurrences(&source, &window).unwrap();
-        let took = began.elapsed();
-        assert!(took.as_millis() < 1_000, "{name} {took:?}");
+        let followed = FOLLOWED.get();
+        assert!(followed <= 50_000, "{name} {followed}");
         // Always shown, so that a person can find and delete it.
         assert_eq!(days.len(), 1, "{name}");
         assert_eq!(days[0].too_often, too_often, "{name}");
