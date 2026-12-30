@@ -115,13 +115,13 @@ async fn waiting_request_gets_the_access_of_now() {
                     done.execute(members.conn()).await.unwrap();
                 }
             }
-            let (answer, ()) = in_time(async {
+            let (answer, ()) = in_time(Box::pin(async {
                 tokio::join!(save(&ctx, &bert, club, way), async {
                     someone_waits(&db).await;
                     sharing.commit().await.unwrap();
                     members.commit().await.unwrap();
                 })
-            })
+            }))
             .await;
             assert_eq!(answer, status, "{change:?} {way:?}");
         }
@@ -164,8 +164,10 @@ async fn nothing_is_saved_after_a_share_ended() {
         });
         ended
     };
-    let (_, then) =
-        in_time(async { tokio::join!(save(&ctx, &bert, club, Way::Rest), owner) }).await;
+    let (_, then) = in_time(Box::pin(async {
+        tokio::join!(save(&ctx, &bert, club, Way::Rest), owner)
+    }))
+    .await;
     assert_eq!(all(&ctx, home, CLUB_EVENTS).await.len(), then);
 }
 
@@ -208,14 +210,14 @@ async fn two_that_change_access_at_once_both_succeed() {
             json!({"calendar": format!("stube:calendar:added:{club}"), "ical": ical, "dry_run": false})
         };
         let name = json!({"name": format!("New {round}")});
-        let done = in_time(async {
+        let done = in_time(Box::pin(async {
             tokio::join!(
                 module.call_tool(&anna, "import_events", import(clubs[0])),
                 module.call_tool(&bert, "import_events", import(clubs[1])),
                 module.call_tool(&anna, "create_calendar", name.clone()),
                 module.call_tool(&anna, "create_calendar", name.clone()),
             )
-        })
+        }))
         .await;
         for done in [done.0, done.1, done.2, done.3] {
             done.unwrap();
