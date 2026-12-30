@@ -2,7 +2,8 @@
 //! to anyone without an initial access token (the `oidc-provider` spec).
 //!
 //! Registered clients are `dynamic` (shown as unverified). Only the
-//! `authorization_code`, `refresh_token` and device grants are accepted;
+//! `authorization_code` and `refresh_token` grants are accepted; the device
+//! grant is for first-party clients (`token::device`), and
 //! `client_credentials`, token exchange, `jwks_uri`/`jwks` and any
 //! authentication method besides `none` and `client_secret_basic` are
 //! refused with `invalid_client_metadata`. Every attempt counts towards
@@ -27,8 +28,8 @@ use crate::authn::ip::ClientIpConfig;
 use crate::authn::throttle::{Bucket, Throttle, ThrottleError, ip_key};
 use crate::clock::Clock;
 use crate::oauth::clients::{
-    AUTH_CLIENT_SECRET_BASIC, AUTH_NONE, Clients, GRANT_AUTHORIZATION_CODE, GRANT_DEVICE_CODE,
-    GRANT_REFRESH_TOKEN, NewDynamicClient,
+    AUTH_CLIENT_SECRET_BASIC, AUTH_NONE, Clients, GRANT_AUTHORIZATION_CODE, GRANT_REFRESH_TOKEN,
+    NewDynamicClient,
 };
 use crate::oauth::no_store;
 use crate::oauth::redirect;
@@ -228,11 +229,7 @@ fn response_types(grant_types: &[String]) -> Vec<&'static str> {
 }
 
 /// The grants a client may register.
-const REGISTRABLE_GRANTS: [&str; 3] = [
-    GRANT_AUTHORIZATION_CODE,
-    GRANT_REFRESH_TOKEN,
-    GRANT_DEVICE_CODE,
-];
+const REGISTRABLE_GRANTS: [&str; 2] = [GRANT_AUTHORIZATION_CODE, GRANT_REFRESH_TOKEN];
 
 impl Request {
     /// Drops the grants this server does not offer. For metadata written for
@@ -276,11 +273,8 @@ pub(crate) fn validate(request: Request) -> Result<NewDynamicClient, Refusal> {
             grant_types.push(grant);
         }
     }
-    let code_flow = grant_types.iter().any(|g| g == GRANT_AUTHORIZATION_CODE);
-    if !code_flow && !grant_types.iter().any(|g| g == GRANT_DEVICE_CODE) {
-        return Err(metadata(
-            "grant_types must include authorization_code or the device grant",
-        ));
+    if !grant_types.iter().any(|g| g == GRANT_AUTHORIZATION_CODE) {
+        return Err(metadata("grant_types must include authorization_code"));
     }
     if let Some(requested) = request.response_types {
         let allowed = response_types(&grant_types);
@@ -302,7 +296,7 @@ pub(crate) fn validate(request: Request) -> Result<NewDynamicClient, Refusal> {
         })?,
     };
     let redirect_uris = request.redirect_uris.unwrap_or_default();
-    if code_flow && redirect_uris.is_empty() {
+    if redirect_uris.is_empty() {
         return Err(redirect_refusal(
             "the authorization_code grant needs redirect_uris",
         ));

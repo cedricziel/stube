@@ -9,6 +9,8 @@
 //! redirect `<public_url>/bff/callback`, and with no secret anyone could
 //! present, because it obtains tokens only in process through
 //! [`crate::web::WebTokenService`]; over HTTP it is `invalid_client`.
+//! `stube-tv` is the TV app, public too: it signs in with a device code, has
+//! no redirects and cannot switch households.
 //! `stube-cli` names the tokens the `stube` binary mints offline
 //! and has no redirects and no grants. First-party clients are rewritten at
 //! every start and cannot be deleted. Which redirects are claimed is part
@@ -31,6 +33,8 @@ pub const APP_CLIENT_ID: &str = "stube-app";
 pub const WEB_CLIENT_ID: &str = "stube-web";
 /// The path of `stube-web`'s redirect, on the instance's own origin.
 pub const WEB_CALLBACK_PATH: &str = "/bff/callback";
+/// The TV app's client ID.
+pub const TV_CLIENT_ID: &str = "stube-tv";
 /// The command-line client ID.
 pub const CLI_CLIENT_ID: &str = "stube-cli";
 /// The path of `stube-app`'s claimed redirect, on the app-link host.
@@ -218,7 +222,7 @@ struct Seed {
     own_callback: bool,
 }
 
-const FIRST_PARTY: [Seed; 3] = [
+const FIRST_PARTY: [Seed; 4] = [
     Seed {
         id: APP_CLIENT_ID,
         name: "Stube",
@@ -255,6 +259,15 @@ const FIRST_PARTY: [Seed; 3] = [
         ],
         auth_method: AUTH_CLIENT_SECRET_BASIC,
         own_callback: true,
+    },
+    Seed {
+        id: TV_CLIENT_ID,
+        name: "Stube TV",
+        redirect_uris: &[],
+        claimed: &[],
+        grant_types: &[GRANT_DEVICE_CODE, GRANT_REFRESH_TOKEN],
+        auth_method: AUTH_NONE,
+        own_callback: false,
     },
     Seed {
         id: CLI_CLIENT_ID,

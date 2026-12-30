@@ -1,7 +1,7 @@
 //! The token endpoint (`POST /oauth/token`, the `oidc-provider` spec) with
 //! the `authorization_code` and `refresh_token` grants, client
-//! authentication, `/oauth/userinfo`, and revocation and introspection
-//! (`revocation`).
+//! authentication, `/oauth/userinfo`, the device grant (`device`), and
+//! revocation and introspection (`revocation`).
 //!
 //! Every grant runs in one instance transaction that consumes what it is
 //! given (the code, or the presented refresh token) before anything is
@@ -51,6 +51,7 @@ use crate::tokens::jwt::{ACCESS_TYP, AccessGrant, ID_TYP, TOKEN_LIFETIME, TokenK
 use crate::tokens::keys::{KeyAlg, KeyError, SigningKeys};
 use crate::tokens::verify::{Checked, Resource, SKEW, TokenVerifiers};
 
+pub mod device;
 mod exchange;
 mod handoff;
 mod revocation;

@@ -11,6 +11,7 @@
 pub mod api;
 pub mod authenticator;
 pub mod consent;
+pub mod device;
 pub mod oauth;
 pub mod qr;
 pub mod upstream;
@@ -259,6 +260,11 @@ impl Fixture {
     /// `/oauth/token` and `/oauth/userinfo` for `https://home.example`, with
     /// signing keys created.
     pub async fn token_endpoint(&self) -> axum::Router {
+        self.token_service().await.router()
+    }
+
+    /// What [`Self::token_endpoint`] serves.
+    pub async fn token_service(&self) -> stube_identity::oauth::token::TokenEndpoint {
         let keys = self.signing_keys();
         keys.rotate().await.unwrap();
         stube_identity::oauth::token::TokenEndpoint::with_consent_extensions(
@@ -269,7 +275,6 @@ impl Fixture {
             self.clock.clone(),
             self.consent.clone(),
         )
-        .router()
     }
 
     /// Identity's bearer token verifier for `resource` at

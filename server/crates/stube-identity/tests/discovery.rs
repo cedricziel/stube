@@ -90,7 +90,6 @@ async fn metadata_lists_s256_only_and_no_implicit() {
         for grant in [
             "authorization_code",
             "refresh_token",
-            "urn:ietf:params:oauth:grant-type:device_code",
             "urn:ietf:params:oauth:grant-type:token-exchange",
             "client_credentials",
         ] {
@@ -100,6 +99,9 @@ async fn metadata_lists_s256_only_and_no_implicit() {
             !grants.contains(&"implicit") && !grants.contains(&"password"),
             "{uri}"
         );
+        // Until people have a page to answer on.
+        assert!(!grants.iter().any(|g| g.ends_with("device_code")), "{uri}");
+        assert!(doc.get("device_authorization_endpoint").is_none(), "{uri}");
         assert_eq!(doc["client_id_metadata_document_supported"], true);
         assert_eq!(doc["authorization_response_iss_parameter_supported"], true);
         for (key, path) in [
@@ -109,10 +111,6 @@ async fn metadata_lists_s256_only_and_no_implicit() {
             ("registration_endpoint", "/oauth/register"),
             ("revocation_endpoint", "/oauth/revoke"),
             ("introspection_endpoint", "/oauth/introspect"),
-            (
-                "device_authorization_endpoint",
-                "/oauth/device_authorization",
-            ),
         ] {
             assert_eq!(
                 doc[key],

@@ -8,12 +8,21 @@ Defines the tokens Stube issues and accepts: household-bound JWT access tokens, 
 
 ### Requirement: Access token format
 
-Access tokens SHALL be RFC 9068 JWTs with header `typ: at+jwt`, `alg: EdDSA` and `kid`, lifetime 10 minutes, and claims `iss`, `sub` (account global ID), `aud` (resource), `exp`, `iat`, `jti` (UUIDv7), `client_id`, `scope`, `hh` (household global ID, absent only on `instance:admin` tokens), `kind` (`user`, `agent`, `service` or `link`), `sid` (refresh family or browser session ID), and `auth_time` for interactive grants. No other private claims are issued.
+Access tokens SHALL be RFC 9068 JWTs with header `typ: at+jwt`, `alg: EdDSA` and `kid`, lifetime 10 minutes, and claims `iss`, `sub` (account global ID), `aud` (resource), `exp`, `iat`, `jti` (UUIDv7), `client_id`, `scope`, `hh` (household global ID, absent only on `instance:admin` tokens), `kind` (`user`, `agent`, `service` or `link`), `sid` (refresh family or browser session ID), and `auth_time` for interactive grants. No other private claims are issued, except on a device's sign-in.
 
 #### Scenario: Decoded access token
 
 - **WHEN** a client decodes an access token issued through the authorization code flow for household H
 - **THEN** it finds `typ` `at+jwt`, `hh` = `stube:core:household:<H>`, `exp` - `iat` = 600 and a `kid` listed in the JWKS
+
+### Requirement: Device sign-in is not a recent sign-in
+
+The access token of a sign-in approved for a device SHALL carry `amr` = `["device"]`, a value of Stube's own, and the approving sign-in's `auth_time`. The server SHALL NOT count that time as a recent sign-in.
+
+#### Scenario: Device token and step-up
+
+- **WHEN** a request with a device's token needs a recent sign-in, straight after the approval, after a refresh or after a token exchange
+- **THEN** the response is 401 with problem type `urn:stube:problem:step-up-required`
 
 ### Requirement: Token kind
 
