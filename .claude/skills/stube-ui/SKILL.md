@@ -282,6 +282,7 @@ A new event starts in the first of `calendars()`, the private one, and `audience
 A search result opens `/event/<id>?day=<day>`. The day is by the clocks of the event, so `locate` in `Root.svelte` also looks at the days beside it, then `visit` keeps the view that was used last (the week when a work week leaves the day out, which is not stored) and `mark` marks, scrolls to and focuses the event. Hub builds that path from the checked ID and day with `eventPath`, never from the link itself.
 Moving is a question of its own (`Move.svelte`, on `Confirm.svelte` as `Delete.svelte` is) that says who gains or loses sight. Never move with a save.
 `DeleteCalendar.svelte` says how many events go, and `Deleted.svelte` lists what can come back for 30 days. Both are open while `refresh()` waits.
+"This and all following days" is the third choice wherever this day and all days are two: `daysOf` in `api.ts` names the days of a request, and `continues` in `item-actions.ts` hides it on the first day of a series.
 The same form changes an event: it sends only the fields that differ from what it loaded, with the `etag` it loaded. Keep every
 byte question on the server. A 409 with `changed_days` asks before days are lost, and a 412 loads the newer event.
 What a person typed outlives a conflict, a lost connection and a 401; only 403, 404 and the end of the session close the form. The form has its
