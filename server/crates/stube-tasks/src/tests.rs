@@ -325,7 +325,7 @@ async fn existing_lists_and_tasks_are_unchanged() {
         let rows: Value = sqlx::query_scalar(
             "SELECT jsonb_build_array(
                (SELECT jsonb_agg(to_jsonb(l)-'account_id'-'added'-'left_at' ORDER BY id) FROM lists l),
-               (SELECT jsonb_agg(i ORDER BY id) FROM shopping_items i))",
+               (SELECT jsonb_agg(to_jsonb(i)-'deletion_seen_by' ORDER BY id) FROM shopping_items i))",
         )
         .fetch_one(tx.conn())
         .await
