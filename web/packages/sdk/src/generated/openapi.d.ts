@@ -1906,6 +1906,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tasks/v1/lists/{id}/deletions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listTaskDeletions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks/v1/lists/{id}/restore": {
         parameters: {
             query?: never;
@@ -6816,6 +6832,26 @@ export interface components {
              * @description The quota in bytes, zero or more.
              */
             limit_bytes: number;
+        };
+        RecentDeletion: {
+            /**
+             * Format: int64
+             * @description Number of tasks that it removed.
+             */
+            count: number;
+            /**
+             * Format: uuid
+             * @description The deletion ID that brings it back.
+             */
+            id: string;
+            /** @description The names of up to three of its tasks. */
+            names: string[];
+            /** Format: date-time */
+            restorable_until: string;
+        };
+        RecentDeletionPage: {
+            items: components["schemas"]["RecentDeletion"][];
+            next_cursor: string | null;
         };
         RecoveryAudit: {
             items: components["schemas"]["RecoveryEntry"][];
@@ -18362,6 +18398,66 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTaskDeletions: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Module-local task list UUID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was deleted from the list in the last 30 days, the newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecentDeletionPage"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown or deleted list */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Rate limit exceeded */
             429: {

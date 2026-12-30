@@ -9253,6 +9253,58 @@ class QuotaLimit {
   Map<String, dynamic> toJson() => {'limit_bytes': limitBytes};
 }
 
+class RecentDeletion {
+  const RecentDeletion({
+    required this.count,
+    required this.id,
+    required this.names,
+    required this.restorableUntil,
+  });
+
+  factory RecentDeletion.fromJson(Map<String, dynamic> json) => RecentDeletion(
+    count: json['count'] as int,
+    id: json['id'] as String,
+    names: (json['names'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    restorableUntil: DateTime.parse(json['restorable_until'] as String),
+  );
+
+  final int count;
+  final String id;
+  final List<String> names;
+  final DateTime restorableUntil;
+  Map<String, dynamic> toJson() => {
+    'count': count,
+    'id': id,
+    'names': names.map((item) => item).toList(),
+    'restorable_until': restorableUntil.toUtc().toIso8601String(),
+  };
+}
+
+class RecentDeletionPage {
+  const RecentDeletionPage({required this.items, required this.nextCursor});
+
+  factory RecentDeletionPage.fromJson(Map<String, dynamic> json) =>
+      RecentDeletionPage(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => RecentDeletion.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<RecentDeletion> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor,
+  };
+}
+
 class RecoveryAudit {
   const RecoveryAudit({required this.items, required this.nextCursor});
 
