@@ -274,9 +274,9 @@ export const de: Texts = {
         "Schalte „Erinnerungen“ ein. Dort erscheinen deine Listen mit den Namen, die sie in Stube haben. Lehne ab, wenn der Mac etwas zusammenführen oder hochladen will.",
       ],
       android: [
-        "Installiere eine App, die CalDAV synchronisiert, und eine Aufgaben-App, die mit ihr zusammenarbeitet.",
-        "Füge in der ersten App ein Konto mit Serveradresse, Benutzername und App-Passwort hinzu.",
-        "Wähle deine Listen aus und lass die App synchronisieren. Sie erscheinen dann in der Aufgaben-App.",
+        "Installiere die Apps DAVx5 und Tasks.org. DAVx5 synchronisiert deine Listen, und Tasks.org zeigt sie an.",
+        "Füge in DAVx5 ein Konto mit Serveradresse, Benutzername und App-Passwort hinzu.",
+        "Wähle deine Listen aus und lass DAVx5 synchronisieren. Sie erscheinen dann in Tasks.org.",
       ],
     },
     use: (app, account) =>

@@ -133,9 +133,7 @@ describe("Settings: connect a phone", () => {
     await user.click(screen.getByRole("tab", { name: "Mac" }));
     expect(screen.getByText(/Turn on Reminders/)).toBeTruthy();
     await user.click(screen.getByRole("tab", { name: "Android" }));
-    expect(
-      screen.getByText(/an app for tasks that works with it/),
-    ).toBeTruthy();
+    expect(screen.getByText(/the apps DAVx5 and Tasks\.org/)).toBeTruthy();
     // Its lists have names of their own.
     expect(screen.queryByText(/Private|Calendar|events/)).toBeNull();
     expect(await axeViolations(el)).toEqual([]);

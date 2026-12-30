@@ -260,9 +260,9 @@ export const en = {
         "Turn on Reminders. Your lists appear there with the names they have in Stube. Decline any offer to merge or upload.",
       ],
       android: [
-        "Install an app that syncs CalDAV and an app for tasks that works with it.",
-        "In the first app, add an account with the server address, username and app password.",
-        "Select your lists and let the app sync. They then appear in the app for tasks.",
+        "Install the apps DAVx5 and Tasks.org. DAVx5 syncs your lists, and Tasks.org shows them.",
+        "In DAVx5, add an account with the server address, username and app password.",
+        "Select your lists and let DAVx5 sync. They then appear in Tasks.org.",
       ],
     },
     use: (app: string, account: Account) =>

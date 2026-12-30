@@ -70,7 +70,7 @@ Household search finds list names, item names and chore names. Select a result t
 
 ## Use your lists in the app for reminders
 
-Your lists can also be in **Reminders** on an iPhone, iPad or Mac, or in an app for tasks on Android. Tick off, add and change tasks there or in Stube. Every list that you can use in Stube is there with the same name. Your server needs HTTPS.
+Your lists can also be in **Reminders** on an iPhone, iPad or Mac, or in the app Tasks.org on Android. Tick off, add and change tasks there or in Stube. Every list that you can use in Stube is there with the same name. Your server needs HTTPS.
 
 No one has tried this on a real device yet. The words on your device can differ.
 
@@ -78,7 +78,7 @@ No one has tried this on a real device yet. The words on your device can differ.
 2. Check the device name and the apps. Every app that is on in your household is selected, and each one gets its own account on the device.
 3. Follow the next page. [Set up an iPhone, iPad or Mac](household-contacts.md#set-up-an-iphone-ipad-or-mac) explains the steps on Apple devices.
 
-On Android, install **DAVx5** and an app for tasks that works with it. The page then has one button for Calendar and Contacts and one for Tasks, because DAVx5 finds one calendar address in each account. Use one after the other, and give the second account another name. In the account for Tasks, select your lists under CalDAV and nothing under CardDAV. Otherwise you see your contacts twice.
+On Android, install **DAVx5** and **Tasks.org**. DAVx5 syncs your lists, and Tasks.org shows them. If they do not appear there, open the settings of DAVx5 and choose Tasks.org under **Tasks app**. The page then has one button for Calendar and Contacts and one for Tasks, because DAVx5 finds one calendar address in each account. Use one after the other, and give the second account another name. In the account for Tasks, select your lists under CalDAV and nothing under CardDAV. Otherwise you see your contacts twice.
 
 If Stube already set up the device without Tasks:
 
@@ -92,7 +92,7 @@ To connect by hand:
 3. Add the account on the device.
    - **iPhone:** open **Settings → Apps → Reminders → Reminders Accounts → Add Account → Other → Add CalDAV Account**. Turn on **Reminders** for it.
    - **Mac:** open **System Settings → Internet Accounts → Add Account → Add Other Account → CalDAV account**. If the Mac asks for an account type, choose **Manual**. Turn on **Reminders** for it.
-   - **Android:** add the account in an app that syncs CalDAV.
+   - **Android:** install **DAVx5** and **Tasks.org**, then add the account in DAVx5 and select your lists.
 4. Stop if the device asks to merge or upload its own reminders.
 
 You cannot add, rename or delete a list on the device. Do that in Stube. **Connected phones** on the same page lists the devices, and **Disconnect** ends the connection of one.

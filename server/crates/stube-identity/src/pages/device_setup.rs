@@ -171,6 +171,8 @@ pub(super) async fn details(State(pages): State<Pages>, request: Request) -> Res
             "username": account.username,
             "device": account.device,
             "apps": account.apps.iter().map(|app| &app.name).collect::<Vec<_>>(),
+            // Those that Android shows only in a further app.
+            "own": account.apps.iter().filter(|app| !app.found).map(|app| &app.name).collect::<Vec<_>>(),
         }))
         .into_response(),
         Err(refused) => refused.json(),

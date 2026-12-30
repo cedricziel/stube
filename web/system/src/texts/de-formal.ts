@@ -154,9 +154,9 @@ export const deFormal: Texts = {
         "Schalten Sie „Erinnerungen“ ein. Dort erscheinen Ihre Listen mit den Namen, die sie in Stube haben. Lehnen Sie ab, wenn der Mac etwas zusammenführen oder hochladen will.",
       ],
       android: [
-        "Installieren Sie eine App, die CalDAV synchronisiert, und eine Aufgaben-App, die mit ihr zusammenarbeitet.",
-        "Fügen Sie in der ersten App ein Konto mit Serveradresse, Benutzername und App-Passwort hinzu.",
-        "Wählen Sie Ihre Listen aus und lassen Sie die App synchronisieren. Sie erscheinen dann in der Aufgaben-App.",
+        "Installieren Sie die Apps DAVx5 und Tasks.org. DAVx5 synchronisiert Ihre Listen, und Tasks.org zeigt sie an.",
+        "Fügen Sie in DAVx5 ein Konto mit Serveradresse, Benutzername und App-Passwort hinzu.",
+        "Wählen Sie Ihre Listen aus und lassen Sie DAVx5 synchronisieren. Sie erscheinen dann in Tasks.org.",
       ],
     },
     use: (app, account) =>

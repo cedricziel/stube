@@ -341,6 +341,7 @@ async fn one_link_finds_both_apps() {
     let android = Android::new(&f, &["calendar", "contacts"]);
 
     assert!(android.page.contains("DAVx5"));
+    assert!(!android.page.contains("Tasks.org"));
     assert_eq!(android.paths, ["/"]);
     for (service, principal, (_, _, collections)) in [
         ("caldav", "/dav/calendar/me/", ACCOUNTS[0]),
@@ -374,6 +375,11 @@ async fn a_second_link_finds_the_tasks() {
             .contains("Open DAVx5 for Calendar and Contacts")
     );
     assert!(android.page.contains("Open DAVx5 for Tasks"));
+    assert!(
+        android
+            .page
+            .contains("They appear in the app <b>Tasks.org</b>")
+    );
     assert!(android.page.contains("opens Calendar, Contacts and Tasks"));
     let found = android.ask(&f, TASKS);
     assert_eq!(found.status, 207, "{}", found.text);

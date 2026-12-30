@@ -183,6 +183,22 @@ describe("Device setup page", () => {
     vi.restoreAllMocks();
   });
 
+  it("names the app that shows the lists, only with Tasks", async () => {
+    const step = () => document.getElementById("setup-own");
+    open(`#${TOKEN}`, () => Response.json({ ...details, own: ["Tasks"] }));
+    await screen.findByText("Example family");
+    expect(step()?.hidden).toBe(false);
+    expect(step()?.textContent).toBe(
+      "For Tasks, also install Tasks.org. DAVx5 syncs your lists, and Tasks.org shows them.",
+    );
+    document.body.replaceChildren();
+    open(`#${TOKEN}`, () =>
+      Response.json({ ...details, apps: ["Calendar"], own: [] }),
+    );
+    await screen.findByText("Example family");
+    expect(step()?.hidden).toBe(true);
+  });
+
   it("asks for the Android link with its own button", async () => {
     open(`#${TOKEN}`, () => Response.json(details));
     await screen.findByText("Example family");
