@@ -973,7 +973,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       return false;
     }
     final module = _modules.value?.where((m) => m.id == id).firstOrNull;
-    final app = module == null ? null : moduleDestination(module);
+    final app = module == null
+        ? null
+        : moduleDestination(
+            module,
+            language: StubeLanguageScope.tagOf(context),
+          );
     return app != null && _openAccountPage(phone: app);
   }
 
@@ -1032,25 +1037,29 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
               unconfirmed: confirmed == null,
             )
           : phone != null
-          ? ConnectPhonePage(
-              appName: phone.name,
-              stepUp: widget.stepUp,
-              client: AppPasswordsClient(
-                session: session,
-                household: home!,
-                app: phone.id,
-                httpClient: widget.httpClient,
-                isCurrent: () => current() && _isCurrentHousehold(home),
-                onAuthenticationFailure: _endSession,
+          ? StubeTranslated(
+              child: ConnectPhonePage(
+                appName: phone.name,
+                stepUp: widget.stepUp,
+                client: AppPasswordsClient(
+                  session: session,
+                  household: home!,
+                  app: phone.id,
+                  httpClient: widget.httpClient,
+                  isCurrent: () => current() && _isCurrentHousehold(home),
+                  onAuthenticationFailure: _endSession,
+                ),
               ),
             )
           : household == null
-          ? SessionsPage(
-              client: MySessionsClient(
-                session: session,
-                httpClient: widget.httpClient,
-                isCurrent: current,
-                onAuthenticationFailure: _endSession,
+          ? StubeTranslated(
+              child: SessionsPage(
+                client: MySessionsClient(
+                  session: session,
+                  httpClient: widget.httpClient,
+                  isCurrent: current,
+                  onAuthenticationFailure: _endSession,
+                ),
               ),
             )
           : StubeTranslated(

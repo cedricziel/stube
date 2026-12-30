@@ -119,7 +119,8 @@ abstract class MembersTexts {
   String confirmSignOut({required bool again});
 
   /// Why a fresh sign-in for [house] did not count.
-  String stepUp(StepUpProblem problem, {required String house});
+  /// Without a [house] it is the one in use.
+  String stepUp(StepUpProblem problem, {String? house});
 
   /// The heading of the open invitations.
   String get invitations;
@@ -328,18 +329,17 @@ class EnglishMembersTexts extends MembersTexts {
   String confirmSignOut({required bool again}) =>
       again ? 'Retry sign-out' : 'Sign out';
   @override
-  String stepUp(StepUpProblem problem, {required String house}) =>
-      switch (problem) {
-        StepUpProblem.cancelled => 'You did not finish signing in.',
-        StepUpProblem.denied =>
-          'This sign-in was not approved. Use your own account for $house.',
-        StepUpProblem.otherAccount => 'Someone else signed in, so that sign-in was not used. You are still signed in with your own account.',
-        StepUpProblem.otherHousehold =>
-          'That sign-in was for another household, so it was not used.',
-        StepUpProblem.abandoned => 'Your household or sign-in changed.',
-        StepUpProblem.failed =>
-          'Signing in again did not work. Check your connection and try again.',
-      };
+  String stepUp(StepUpProblem problem, {String? house}) => switch (problem) {
+    StepUpProblem.cancelled => 'You did not finish signing in.',
+    StepUpProblem.denied =>
+      'This sign-in was not approved. Use your own account for ${house ?? 'this household'}.',
+    StepUpProblem.otherAccount => 'Someone else signed in, so that sign-in was not used. You are still signed in with your own account.',
+    StepUpProblem.otherHousehold =>
+      'That sign-in was for another household, so it was not used.',
+    StepUpProblem.abandoned => 'Your household or sign-in changed.',
+    StepUpProblem.failed =>
+      'Signing in again did not work. Check your connection and try again.',
+  };
   @override
   String get invitations => 'Pending invitations';
   @override

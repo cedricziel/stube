@@ -1,0 +1,240 @@
+import 'package:stube_core/stube_core.dart' show StepUpProblem;
+
+import 'devices_texts.dart';
+import 'members_texts_de.dart';
+
+/// German, with "du" or, when [formal], with "Sie".
+class GermanDevicesTexts extends DevicesTexts {
+  /// Creates the texts.
+  const GermanDevicesTexts({this.formal = false});
+
+  /// Whether the person is addressed with "Sie".
+  final bool formal;
+
+  String _say(String informal, String polite) => formal ? polite : informal;
+
+  String get _again =>
+      _say('Versuche es noch einmal.', 'Versuchen Sie es noch einmal.');
+
+  @override
+  String app(String id) => switch (id) {
+    'calendar' => 'Kalender',
+    'contacts' => 'Kontakte',
+    'files' => 'Dateien',
+    'music' => 'Musik',
+    'photos' => 'Fotos',
+    'tasks' => 'Aufgaben',
+    _ => const EnglishDevicesTexts().app(id),
+  };
+  @override
+  String get loading => 'Wird geladen';
+  @override
+  String get tryAgain => 'Noch einmal versuchen';
+  @override
+  String get cancel => 'Abbrechen';
+  @override
+  String get done => 'Fertig';
+  @override
+  String stepUp(StepUpProblem problem) =>
+      GermanMembersTexts(formal: formal).stepUp(problem);
+  @override
+  String get waitingForSignIn =>
+      _say('Hub wartet auf deine Anmeldung', 'Hub wartet auf Ihre Anmeldung');
+  @override
+  String connectTitle(String app) => 'Handy mit „$app“ verbinden';
+  @override
+  String get phoneNotLoaded =>
+      '${_say('Was dein Handy braucht', 'Was Ihr Handy braucht')}, konnte nicht geladen werden.';
+  @override
+  String get noAnswer => 'Es kam keine Antwort. $_again';
+  @override
+  String get notConfirmed => 'Der Server hat das nicht bestätigt. $_again';
+  @override
+  String disconnected(String name) => '$name kann sich nicht mehr anmelden.';
+  @override
+  String get neverUsed => 'Nie verwendet';
+  @override
+  String lastUsed(String when) => 'Zuletzt verwendet am $when';
+  @override
+  String get reachable =>
+      'Das Handy muss diese Adresse erreichen können, auch unterwegs.';
+  @override
+  String unreachable({required bool secure}) =>
+      'Ein Handy kann diese Adresse nicht verwenden, weil sie ${secure ? 'nur auf dem Server selbst funktioniert' : 'nicht mit https beginnt'}. '
+      'Wer diesen Server betreibt, kann sie ändern.';
+
+  // "Private" and "Household" are what the server calls the two collections on the device. The
+  // other quoted names are Apple's own.
+  @override
+  List<String> steps(PhoneSystem system, String app, String account) {
+    final contacts = account == 'CardDAV';
+    final check = _say(
+      'Speichere auf dem Gerät einen Testkontakt und sieh dann in Stube nach, ob er in „Private“ oder in „Household“ steht.',
+      'Speichern Sie auf dem Gerät einen Testkontakt und sehen Sie dann in Stube nach, ob er in „Private“ oder in „Household“ steht.',
+    );
+    final own = contacts ? 'Kontakte' : 'Termine';
+    final apple = [
+      _say(
+        'Verwende in „$app“ den Eintrag „Private“ für deine eigenen $own und „Household“ für gemeinsame. Lehne ab, wenn das Gerät etwas zusammenführen oder hochladen will.',
+        'Verwenden Sie in „$app“ den Eintrag „Private“ für Ihre eigenen $own und „Household“ für gemeinsame. Lehnen Sie ab, wenn das Gerät etwas zusammenführen oder hochladen will.',
+      ),
+      if (contacts)
+        '$check ${_say('Wenn du das ändern willst, wähle', 'Wenn Sie das ändern wollen, wählen Sie')} in den Einstellungen von „$app“ einen anderen Standardaccount.',
+    ];
+    return switch (system) {
+      PhoneSystem.android => [
+        _say(
+          'Installiere aus deinem App-Store eine App, die $account synchronisiert.',
+          'Installieren Sie aus Ihrem App-Store eine App, die $account synchronisiert.',
+        ),
+        '${_say('Füge', 'Fügen Sie')} in dieser App ein Konto mit Serveradresse, Benutzername und App-Passwort hinzu.',
+        _say(
+          'Wähle „Private“ und „Household“ aus und lass die App synchronisieren. Beide erscheinen dann in der App „$app“ auf deinem Handy.',
+          'Wählen Sie „Private“ und „Household“ aus und lassen Sie die App synchronisieren. Beide erscheinen dann in der App „$app“ auf Ihrem Handy.',
+        ),
+        if (contacts) check,
+      ],
+      PhoneSystem.mac => [
+        '${_say('Öffne', 'Öffnen Sie')} auf dem Mac die Systemeinstellungen und dort „Internetaccounts“.',
+        '${_say('Klicke', 'Klicken Sie')} auf „Account hinzufügen“, dann auf „Anderen Account hinzufügen“ und auf „$account-Account“.',
+        '${_say('Gib', 'Geben Sie')} Benutzername, App-Passwort und Serveradresse ein. Wenn der Mac nach dem Accounttyp fragt, ${_say('wähle', 'wählen Sie')} „Manuell“.',
+        ...apple,
+      ],
+      PhoneSystem.iphone => [
+        '${_say('Öffne', 'Öffnen Sie')} auf dem iPhone „Einstellungen“, dann „Apps“, „$app“ und „${contacts ? 'Kontakteaccounts' : 'Kalender-Accounts'}“.',
+        '${_say('Tippe', 'Tippen Sie')} auf „Account hinzufügen“, dann auf „Anderen Account hinzufügen“ und auf „${contacts ? 'CardDAV-Account hinzufügen' : 'CalDAV-Account'}“.',
+        '${_say('Gib Serveradresse, Benutzername und App-Passwort ein und sichere', 'Geben Sie Serveradresse, Benutzername und App-Passwort ein und sichern Sie')} den Account.',
+        ...apple,
+      ],
+    };
+  }
+
+  @override
+  String androidNeeds(String account) =>
+      'Android kann $account nicht von selbst und braucht dafür eine zusätzliche App.';
+  @override
+  String alsoOpens(String apps) => 'Öffnet auch $apps';
+  @override
+  String disconnect([String? name]) =>
+      name == null ? 'Trennen' : '$name trennen';
+  @override
+  String disconnectQuestion(String name, String apps) =>
+      '$name trennen? Das Gerät synchronisiert dann nicht mehr. Was es schon geladen hat, kann darauf bleiben.'
+      '${apps.isEmpty ? '' : ' Es öffnet dann auch $apps nicht mehr.'}';
+  @override
+  String get disconnecting => 'Wird getrennt';
+  @override
+  String get disconnectPhone => 'Handy trennen';
+  @override
+  String get setUpAdvice => _say(
+    '„Dieses Gerät einrichten“ bringt deine Kalender und Kontakte in die Apps, die schon darauf sind. Du tippst weder Adresse noch Passwort ein. Für Fotos und Dateien gibt es eigene Apps von Stube.',
+    '„Dieses Gerät einrichten“ bringt Ihre Kalender und Kontakte in die Apps, die schon darauf sind. Sie tippen weder Adresse noch Passwort ein. Für Fotos und Dateien gibt es eigene Apps von Stube.',
+  );
+  @override
+  String get setUpContinues => _say(
+    'Die Einrichtung geht im Browser weiter. Folge den Schritten dort.',
+    'Die Einrichtung geht im Browser weiter. Folgen Sie den Schritten dort.',
+  );
+  @override
+  String get byHand => 'Von Hand verbinden';
+  @override
+  String get byHandAdvice => _say(
+    'Erstelle ein App-Passwort für das Handy. Gib es dort dann mit diesen Werten ein.',
+    'Erstellen Sie ein App-Passwort für das Handy. Geben Sie es dort dann mit diesen Werten ein.',
+  );
+  @override
+  String get passwordOnce =>
+      'Das App-Passwort ist nur jetzt zu sehen. ${_say('Gib', 'Geben Sie')} es mit den anderen Werten auf dem Handy ein.';
+  @override
+  String get server => 'Serveradresse';
+  @override
+  String get username => 'Benutzername';
+  @override
+  String get password => 'App-Passwort';
+  @override
+  String get phones => 'Verbundene Handys';
+  @override
+  String get noPhones => 'Noch kein Handy verbunden.';
+  @override
+  String unconfirmed(String name) =>
+      'Der Server hat das App-Passwort für $name nicht bestätigt. Vielleicht gibt es jetzt eines, das niemand verwendet. Wenn es in dieser Liste steht, '
+      '${_say('wähle „Trennen“ und erstelle', 'wählen Sie „Trennen“ und erstellen Sie')} ein neues.';
+  @override
+  String get createPassword => 'App-Passwort erstellen';
+  @override
+  String get creatingPassword => 'App-Passwort wird erstellt';
+  @override
+  String get slow => _say(
+    'Es gibt noch keine Antwort. Du kannst warten oder abbrechen. Wenn du abbrichst, gibt es vielleicht ein App-Passwort, das niemand verwendet. Du kannst es hier trennen.',
+    'Es gibt noch keine Antwort. Sie können warten oder abbrechen. Wenn Sie abbrechen, gibt es vielleicht ein App-Passwort, das niemand verwendet. Sie können es hier trennen.',
+  );
+  @override
+  String get stopWaiting => 'Nicht länger warten';
+  @override
+  String get phoneName => 'Name des Handys';
+  @override
+  String get create => 'Erstellen';
+  @override
+  String get setUpTitle => 'Dieses Gerät einrichten';
+  @override
+  String get setUpNotLoaded =>
+      'Was dieses Gerät verwenden kann, konnte nicht geladen werden.';
+  @override
+  String get browserNotOpened =>
+      'Der Browser konnte nicht geöffnet werden. $_again';
+  @override
+  String get setUpNotStarted =>
+      'Die Einrichtung konnte nicht beginnen. $_again';
+  @override
+  String setUpHow({required bool android}) => android
+      ? 'Android braucht dafür eine zusätzliche App. ${_say('Installiere', 'Installieren Sie')} zuerst die App DAVx5. Die Einrichtung geht dann im Browser weiter. Die Seite dort öffnet DAVx5, und alles ist schon eingetragen.'
+      : 'Die Einrichtung geht im Standardbrowser weiter. Das muss Safari sein. Auf der Seite dort ${_say('bekommst du eine Datei für dieses Gerät und siehst, wie du sie installierst', 'bekommen Sie eine Datei für dieses Gerät und sehen, wie Sie sie installieren')}.';
+  @override
+  String get removeOld => _say(
+    'Hast du Kalender oder Kontakte früher schon von Hand auf diesem Gerät eingerichtet? Dann entferne diese Accounts dort zuerst. Sonst siehst du alles doppelt.',
+    'Haben Sie Kalender oder Kontakte früher schon von Hand auf diesem Gerät eingerichtet? Dann entfernen Sie diese Accounts dort zuerst. Sonst sehen Sie alles doppelt.',
+  );
+  @override
+  String get deviceName => 'Name des Geräts';
+  @override
+  String replaces(String name) =>
+      '$name ist schon verbunden. Die neue Verbindung ersetzt die alte, sobald das Gerät sie verwendet. Für ein anderes Gerät ${_say('gib', 'geben Sie')} einen anderen Namen ein.';
+  @override
+  String keeps(String name) => _say(
+    'Eine Verbindung namens $name öffnet eine App, die du hier nicht ausgewählt hast, und bleibt deshalb bestehen. Du kannst sie in der Liste der verbundenen Handys trennen.',
+    'Eine Verbindung namens $name öffnet eine App, die Sie hier nicht ausgewählt haben, und bleibt deshalb bestehen. Sie können sie in der Liste der verbundenen Handys trennen.',
+  );
+  @override
+  String get openingSetUp => 'Die Einrichtung wird geöffnet';
+  @override
+  String goOn({required bool replaces}) =>
+      replaces ? 'Ersetzen und weiter' : 'Weiter';
+  @override
+  String get sessions => 'Sitzungen und Geräte';
+  @override
+  String get checkingSessions => 'Sitzungen werden geprüft';
+  @override
+  String get sessionsDenied => _say(
+    'Kein Zugriff. Prüfe dein Konto und lade neu.',
+    'Kein Zugriff. Prüfen Sie Ihr Konto und laden Sie neu.',
+  );
+  @override
+  String get sessionsNotLoaded =>
+      '${_say('Deine', 'Ihre')} Sitzungen konnten nicht geprüft werden. ${_say('Lade neu, um zu sehen, welche noch angemeldet sind.', 'Laden Sie neu, um zu sehen, welche noch angemeldet sind.')}';
+  @override
+  String get noSessions => 'Keine aktiven Sitzungen gefunden.';
+  @override
+  String get thisDevice => 'Dieses Gerät';
+  @override
+  String signedIn(String when) => 'Angemeldet am $when';
+  @override
+  String get signOut => 'Abmelden';
+  @override
+  String signOutOf(String client, String when) =>
+      '$client abmelden, angemeldet am $when';
+  @override
+  String confirmSignOut([String? what]) =>
+      what == null ? 'Jetzt abmelden' : 'Bestätigen: $what';
+  @override
+  String get reload => 'Neu laden';
+}

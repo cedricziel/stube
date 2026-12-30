@@ -9,8 +9,8 @@
 //! # WIT
 //!
 //! `wit/content.wit` maps the [`Content`] service to the host interface `content` and
-//! [`ContentSource::open`] to the guest export `open-content`; [`Content::presence`] is
-//! `object-presence` and [`ContentSource::presence`] `source-presence`.
+//! [`ContentSource::open`] to the guest export `open-content`, [`ContentSource::open_for`] to
+//! `open-content-for`; [`Content::presence`] is `object-presence` and [`ContentSource::presence`] `source-presence`.
 
 use std::fmt;
 use std::ops::Range;
@@ -25,8 +25,9 @@ use crate::contributions::{
 };
 use crate::ctx::ModuleCtx;
 use crate::ids::{GlobalId, HouseholdId};
+use crate::principal::PrincipalKind;
 use crate::problem::Problem;
-use crate::scope::TxScope;
+use crate::scope::{Actor, TxScope};
 
 /// What a reader learns about an object's content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,6 +181,32 @@ pub enum Presence {
     Gone,
 }
 
+/// Who a content read is for, as the host tells [`ContentSource::open_for`]. It says how to
+/// serve the read, not whether: the host has already authorized it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ContentReader {
+    /// A caller with an account who waits for the bytes: a person, or an agent or service
+    /// that acts for one.
+    Account,
+    /// Someone who holds a share link.
+    Link,
+    /// A job or an event of a module. Nobody waits for it.
+    Background,
+}
+
+impl ContentReader {
+    /// The reader that `actor` is.
+    #[must_use]
+    pub fn of(actor: &Actor) -> Self {
+        match actor {
+            Actor::Principal(principal) if principal.kind() == PrincipalKind::Link => Self::Link,
+            Actor::Principal(_) => Self::Account,
+            Actor::Job(_) | Actor::Event(_) => Self::Background,
+        }
+    }
+}
+
 /// Opens the content of one object type of the contributing module, e.g. `files/file`.
 /// Contributed as `Box<dyn ContentSource>`; one source per type across all modules.
 pub trait ContentSource: Send + Sync {
@@ -197,6 +224,20 @@ pub trait ContentSource: Send + Sync {
         id: &'a GlobalId,
         range: ByteRange,
     ) -> BoxFuture<'a, Result<ContentRead, Problem>>;
+
+    /// [`open`](Self::open) for `reader`; the host calls this one. A source that serves all
+    /// readers alike keeps the default. A source that refuses some readers must refuse a
+    /// reader it does not know as well, and `open`, which does not say who reads.
+    fn open_for<'a>(
+        &'a self,
+        ctx: &'a ModuleCtx,
+        scope: &'a TxScope,
+        id: &'a GlobalId,
+        range: ByteRange,
+        _reader: ContentReader,
+    ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
+        self.open(ctx, scope, id, range)
+    }
 
     /// Whether each of `ids` still exists, in their order. Runs like [`open`](Self::open).
     /// Answer [`Presence::Gone`] only from the source's own records, never because
@@ -358,6 +399,8 @@ mod tests {
             "open-content: func(object: string, range: byte-range)",
             "record content-source { object-type: string }",
             "body: input-stream",
+            "enum content-reader { account, link, background }",
+            "open-content-for: func(object: string, range: byte-range, reader: content-reader)",
             "enum presence { unknown, present, trashed, gone }",
             "source-presence: func(objects: list<string>) -> result<list<presence>, problem>",
             "object-presence: func(objects: list<string>) -> result<list<presence>, problem>",

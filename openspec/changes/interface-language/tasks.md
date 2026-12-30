@@ -78,6 +78,8 @@ screen in German.
 - [x] 5.2c Start with `the_page_for_a_link_is_in_german`. Translate opening a link in Hub, also when it comes from a notification or another app.
 - [x] 5.2d Start with `the_members_page_is_in_german`. Translate the members of a household and the invitations in Hub.
 - [x] 5.2e Start with `the_tasks_are_in_german`. Translate the tasks in Hub.
+- [x] 5.2f Start with `connecting_a_phone_is_in_german`, `the_setup_is_in_german` and `the_sign_ins_are_in_german`. Translate connecting a phone, setting up this device and the list of sign-ins in Hub, with the words of the web settings.
+- [ ] 5.2g Translate the guest page, the checked copy of a folder and files shared into Hub.
 - [ ] 5.3 Hub on the Mac: folder sync, menus and windows of its own.
 
 ## 6. Files in German
