@@ -653,6 +653,68 @@ void keepAliveTests() {
     expect(find.text('Taps 1'), findsOneWidget);
   });
 
+  testWidgets('a_kept_page_survives_a_change_of_the_language', (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final counts = ValueNotifier(2);
+    addTearDown(counts.dispose);
+    Future<void> show(StubeLanguage language, List<String> labels) =>
+        tester.pumpWidget(
+          app(
+            StubeLanguageScope(
+              language: language,
+              child: StubeTranslated(
+                child: StubeScaffold(
+                  destinations: [
+                    for (final (index, label) in labels.indexed)
+                      StubeDestination(
+                        id: '$index',
+                        label: label,
+                        icon: 'grid',
+                        keepAlive: index == 0,
+                        newCount: index == 4 ? counts : null,
+                        page: index == 0
+                            ? const StubeUntranslated(child: _Counter())
+                            : Text('Page $index'),
+                      ),
+                  ],
+                  onSelected: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+    await show(StubeLanguage.english, ['Files', 'B', 'C', 'D', 'Settings']);
+    await tester.tap(find.text('Taps 0'));
+    await tester.pump();
+
+    await show(StubeLanguage.german, [
+      'Dateien',
+      'B',
+      'C',
+      'D',
+      'Einstellungen',
+    ]);
+    await tester.pump();
+
+    expect(find.text('Taps 1'), findsOneWidget);
+    expect(
+      StubeTranslated.languageOf(tester.element(find.byType(_Counter))),
+      StubeLanguage.english,
+    );
+    expect(
+      Localizations.localeOf(tester.element(find.byType(_Counter)))
+          .languageCode,
+      'en',
+    );
+    expect(find.bySemanticsLabel(RegExp('2 neu')), findsOneWidget);
+    await tester.tap(find.text('Mehr'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alle Apps'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'Einstellungen'), findsOneWidget);
+  });
+
   testWidgets('a_destination_that_is_not_kept_is_dropped_when_left', (
     tester,
   ) async {

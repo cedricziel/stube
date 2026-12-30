@@ -1,6 +1,9 @@
-# Publishes ghcr.io/cedricziel/stube:edge (and :sha-<commit>) after CI passes on
+# Publishes ghcr.io/cedricziel/stube and stube-ml as :edge and :sha-<commit> after CI passes on
 # main, so a demo host can track main. Releases are published by release-please.yml.
 name: edge
+# `ml-changes` reads the published commit from here. The run's own `head_sha` is the newest commit
+# on main when the run started, which can be a later one.
+run-name: edge ${{ github.event.workflow_run.head_sha }}
 
 on:
   workflow_run:
@@ -25,6 +28,67 @@ jobs:
       contents: read
       packages: write
     uses: ./.github/workflows/images.yml
+    with:
+      push: true
+      platforms: '["linux/amd64", "linux/arm64"]'
+      ref: ${{ github.event.workflow_run.head_sha }}
+      tags: edge sha-${{ github.event.workflow_run.head_sha }}
+
+  # The photo worker's image is built only when something that goes into it changed since the
+  # commit that the last successful run published. Otherwise that commit's image gets the tags of
+  # this one. What an image says about itself is not asked: the code it was built from wrote that.
+  ml-changes:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    outputs:
+      build: ${{ steps.select.outputs.build }}
+    env:
+      IMAGE: ghcr.io/cedricziel/stube-ml
+      REVISION: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.REVISION }}
+          # The published commit can be any earlier one.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # With `pipefail`: a decision that fails must fail the job.
+        shell: bash
+        run: |
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/edge.yml/runs?branch=main&status=success&per_page=1") || runs=
+          published=$(python3 scripts/ml_image.py "$REVISION" <<<"$runs")
+          digest=
+          if [ -n "$published" ]; then
+            digest=$(docker buildx imagetools inspect "$IMAGE:sha-$published" --format '{{json .Manifest}}' | jq -r .digest) || digest=
+          fi
+          if [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then build=false; else build=true digest=; fi
+          printf 'build=%s\ndigest=%s\n' "$build" "$digest" | tee -a "$GITHUB_OUTPUT"
+      - if: steps.select.outputs.build == 'false'
+        env:
+          DIGEST: ${{ steps.select.outputs.digest }}
+        run: docker buildx imagetools create --tag "$IMAGE:edge" --tag "$IMAGE:sha-$REVISION" "$IMAGE@$DIGEST"
+
+  ml-image:
+    needs: ml-changes
+    if: needs.ml-changes.outputs.build == 'true'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/ml-image.yml
     with:
       push: true
       platforms: '["linux/amd64", "linux/arm64"]'

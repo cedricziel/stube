@@ -23,6 +23,18 @@ class TablesApi {
     decode: (json) => HouseholdTable.fromJson(json as Map<String, dynamic>),
   );
 
+  /// addTableRow
+  Future<TableRow> addTableRow({
+    required String id,
+    String? ifMatch,
+    required NewTableRow body,
+  }) => _client.post<TableRow>(
+    '/api/tables/v1/tables/${id}/rows',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => TableRow.fromJson(json as Map<String, dynamic>),
+  );
+
   /// createTable
   Future<HouseholdTable> createTable({
     String? ifMatch,
@@ -34,12 +46,91 @@ class TablesApi {
     decode: (json) => HouseholdTable.fromJson(json as Map<String, dynamic>),
   );
 
+  /// deleteTableRow
+  Future<DeletedTableRow> deleteTableRow({
+    required String id,
+    required String row,
+    String? ifMatch,
+  }) => _client.delete<DeletedTableRow>(
+    '/api/tables/v1/tables/${id}/rows/${row}',
+    ifMatch: ifMatch,
+    decode: (json) => DeletedTableRow.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// editTableRow
+  Future<TableRow> editTableRow({
+    required String id,
+    required String row,
+    String? ifMatch,
+    required TablePatch body,
+  }) => _client.patch<TableRow>(
+    '/api/tables/v1/tables/${id}/rows/${row}',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => TableRow.fromJson(json as Map<String, dynamic>),
+  );
+
   /// getTable
   Future<HouseholdTable> getTable({required String id}) =>
       _client.get<HouseholdTable>(
         '/api/tables/v1/tables/${id}',
         decode: (json) => HouseholdTable.fromJson(json as Map<String, dynamic>),
       );
+
+  /// getTableRow
+  Future<TableRow> getTableRow({required String id, required String row}) =>
+      _client.get<TableRow>(
+        '/api/tables/v1/tables/${id}/rows/${row}',
+        decode: (json) => TableRow.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listTableRows
+  Future<TableRowPage> listTableRows({
+    required String id,
+    String? filterField,
+    String? filterKind,
+    String? filterValue,
+    String? sortField,
+    bool? descending,
+    int? limit,
+    String? cursor,
+  }) => _client.get<TableRowPage>(
+    '/api/tables/v1/tables/${id}/rows',
+    query: {
+      'filter_field': filterField?.toString(),
+      'filter_kind': filterKind?.toString(),
+      'filter_value': filterValue?.toString(),
+      'sort_field': sortField?.toString(),
+      'descending': descending?.toString(),
+      'limit': limit?.toString(),
+      'cursor': cursor?.toString(),
+    },
+    decode: (json) => TableRowPage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listTableRows, all pages.
+  Stream<TableRow> listTableRowsAll({
+    required String id,
+    String? filterField,
+    String? filterKind,
+    String? filterValue,
+    String? sortField,
+    bool? descending,
+    int? limit,
+    String? cursor,
+  }) => _client.pages(
+    '/api/tables/v1/tables/${id}/rows',
+    query: {
+      'filter_field': filterField?.toString(),
+      'filter_kind': filterKind?.toString(),
+      'filter_value': filterValue?.toString(),
+      'sort_field': sortField?.toString(),
+      'descending': descending?.toString(),
+      'limit': limit?.toString(),
+      'cursor': cursor?.toString(),
+    },
+    item: (json) => TableRow.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listTables
   Future<HouseholdTablePage> listTables() => _client.get<HouseholdTablePage>(

@@ -738,6 +738,121 @@ An item whose original the phone does not hand out SHALL be skipped, SHALL be na
 - **WHEN** access is limited, a shared album could not be listed, videos are left out and the item is a video, the item is from before the start day, or a continued backup is not finished yet
 - **THEN** the item keeps waiting
 
+### Requirement: An item that cannot be read says why
+
+An item that waits because its bytes were not handed out SHALL say which of these it was, with the step that helps: no network, a phone without room, iCloud did not deliver, or the edited version was not handed out. Otherwise the app SHALL NOT claim a reason. It SHALL show the system's error domain and code when it has them, also for iCloud, or a code of its own. It SHALL NOT keep or show the system's message, a file name, an identifier or a path.
+
+#### Scenario: A known reason is said
+
+- **WHEN** an iPhone refuses an item for lack of a network or of room
+- **THEN** its row says so and what to do
+
+#### Scenario: An unknown reason shows the system's code
+
+- **WHEN** the system fails with a code the app has no words for
+- **THEN** the row shows the domain and the code, and nothing of the message
+
+### Requirement: An edit with no rendered version does not keep the original from being backed up
+
+When an edited photo or video of the library has no edited version to copy, and nothing else failed, the app SHALL back up its original and SHALL say on the Backup screen that it is backed up without the edit. It SHALL NOT count the edit as backed up, SHALL try the edit again on later runs without sending the original again, and SHALL send it like a later edit once it can be read. An edit that exists but was not delivered SHALL wait instead.
+
+#### Scenario: Nothing is fetched only to be rejected
+
+- **WHEN** a later run meets an item that still has no rendered version
+- **THEN** nothing of it is exported
+
+#### Scenario: The item leaves the backup
+
+- **WHEN** a whole run no longer finds the item, deleted or not in the chosen albums
+- **THEN** it is no longer listed, and is listed again if a later run finds it
+
+#### Scenario: No rendered version
+
+- **WHEN** an edited video has no rendered version
+- **THEN** its original is backed up and listed as backed up without the edit
+
+#### Scenario: The render did not arrive
+
+- **WHEN** the rendered version exists but could not be fetched
+- **THEN** nothing is sent, and the item waits with its reason
+
+#### Scenario: The edit works later
+
+- **WHEN** a later run can read the edit
+- **THEN** it is uploaded as a new file beside the original, and the item is no longer listed
+
+#### Scenario: After a reinstall
+
+- **WHEN** the folder already holds the original
+- **THEN** it is recognised and not uploaded again
+
+### Requirement: A stuck item can be passed over by the person
+
+After three attempts, an item whose original or edit cannot be fetched or read SHALL offer "Leave out", and, for a photo or video of the person's own library with no linked file whose edit does not arrive, "Back up the original". A left out item SHALL be listed as left out, never counted as backed up or as waiting, and SHALL offer to be included again. The app SHALL decide neither by itself. A chosen original SHALL be listed as backed up without the edit.
+
+#### Scenario: Not before it is stuck
+
+- **WHEN** an item has been tried fewer than three times
+- **THEN** its row offers neither
+
+#### Scenario: Left out
+
+- **WHEN** the person leaves a stuck item out
+- **THEN** later runs send nothing of it, even after it changes, and it is listed under "Left out"
+
+#### Scenario: A left out item is not on the phone
+
+- **WHEN** a whole run no longer finds it, deleted or not in the chosen albums
+- **THEN** it is neither listed nor counted, and is left out again if a later run finds it
+
+#### Scenario: Included again
+
+- **WHEN** the person includes it again
+- **THEN** the next run tries it afresh
+
+#### Scenario: The original is chosen
+
+- **WHEN** the person chooses "Back up the original"
+- **THEN** the original is uploaded and the edit is tried again on later runs
+
+#### Scenario: The original cannot be read either
+
+- **WHEN** a chosen original fails three times
+- **THEN** its row says why and offers "Leave out"
+
+#### Scenario: An edit that never arrives
+
+- **WHEN** an item backed up without its edit has one that could not be fetched
+- **THEN** it is asked for again at most once a day, and on "Back up now"
+
+#### Scenario: Only left out items remain
+
+- **WHEN** everything else is backed up
+- **THEN** the screen says "Backed up, 1 item left out", and the pill and Settings say the backup is done
+
+### Requirement: The Backup screen speaks the app's language
+
+The Backup screen SHALL be worded in the app's language, German with "du" or "Sie", including its lists, buttons, notices and rules. In German the phone's backup is "Sicherung" and a server's copy "Backup".
+
+#### Scenario: A German phone
+
+- **WHEN** the app's language is German
+- **THEN** no sentence of the Backup screen is English
+
+### Requirement: A listed item can be recognised
+
+Each item the Backup screen lists SHALL show its picture when the phone has one. Tapping it SHALL open a view titled "Photo" or "Video" with that picture, one line of date, time, a video's length and size where known without fetching, then why it is listed, its step and error code. The view SHALL NOT wait for a larger picture: it replaces the small one if it arrives within about 10 seconds, with no spinner.
+
+#### Scenario: Finding the item
+
+- **WHEN** the person taps a listed video
+- **THEN** it opens with its date, time, length, size and the row's reason, and closes again
+
+#### Scenario: The large picture never arrives
+
+- **WHEN** the item is in iCloud only and no large picture is delivered
+- **THEN** the facts and the small picture stay, and nothing keeps spinning
+
 ### Requirement: Backup settings can be changed and backup turned off
 
 The Backup screen SHALL let the person change the album choice, the network rule, the charger rule and whether videos are included on a set-up phone, and the backup settings SHALL let them turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again, which SHALL bring automatic backup back if it was on before. Neither SHALL delete anything on the server or on the phone.

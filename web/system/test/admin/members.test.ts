@@ -133,6 +133,7 @@ describe("Admin: members", () => {
     openAdmin({
       route: "/members",
       api: {
+        "GET /api/v1/household": { id: "h", name: "Home" },
         "GET /api/v1/household/members": members,
         [`PATCH /api/v1/household/members/${ADA}`]: problem(
           409,

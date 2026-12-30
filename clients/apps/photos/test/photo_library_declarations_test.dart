@@ -153,6 +153,24 @@ void main() {
     expect(reason, contains('does not read your library'));
   });
 
+  test('info_plist_reasons_are_all_in_german_too', () {
+    final plist = _read('ios/Runner/Info.plist');
+    final german = _read('ios/Runner/de.lproj/InfoPlist.strings');
+    Iterable<String?> keys(String text, String pattern) =>
+        RegExp(pattern).allMatches(text).map((match) => match.group(1));
+
+    expect(
+      keys(german, r'(?:^|\n)(NS\w+) = "[^"]+";'),
+      unorderedEquals(keys(plist, r'<key>(NS\w+UsageDescription)</key>')),
+    );
+    // The phone does not say whether a person chose "du" or "Sie".
+    expect(
+      german.split('\n').skip(1).join('\n'),
+      isNot(matches(RegExp(r'\b(du|dir|dich|dein\w*|Ihr\w*|Ihnen)\b'))),
+    );
+    expect(plist, contains('<string>de</string>'));
+  });
+
   test('save_to_device_native_code_is_all_or_nothing_and_add_only', () {
     final swift = _read('ios/Runner/PhotoLibrarySaver.swift');
     final kotlin = _read(

@@ -1,0 +1,3 @@
+/* Why the app asks. Without "du" or "Sie": the phone does not say which one a person chose. */
+NSPhotoLibraryUsageDescription = "Stube Photos liest Fotos und Videos, um sie in Stube zu sichern. Dabei wird nichts geändert oder gelöscht.";
+NSPhotoLibraryAddUsageDescription = "Stube Photos legt ausgewählte Fotos und Videos aus Stube in der Mediathek ab. Die Mediathek wird dafür nicht gelesen.";

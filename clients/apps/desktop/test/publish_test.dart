@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -9,6 +10,30 @@ import 'package:test/test.dart';
 import '../bin/stube.dart';
 import 'login_test.dart' show folder;
 import 'pair_test.dart' show id, owner;
+
+final class _StallingTransport extends http.BaseClient {
+  _StallingTransport(this._inner, this._stalled);
+  final http.Client _inner;
+  final bool Function() _stalled;
+  final _sources = <StreamController<List<int>>>[];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (_stalled() && request.url.path.endsWith('/content')) {
+      final source = StreamController<List<int>>()..add(utf8.encode('bi'));
+      _sources.add(source);
+      return Future.value(http.StreamedResponse(source.stream, 200));
+    }
+    return _inner.send(request);
+  }
+
+  @override
+  void close() {
+    for (final source in _sources) {
+      if (!source.isClosed) unawaited(source.close());
+    }
+  }
+}
 
 void main() {
   late Directory home;
@@ -24,7 +49,10 @@ void main() {
   var limited = false;
   var busy = false;
   var rateLimited = false;
+  var handshake = false;
   var race = false;
+  var stallUpload = false;
+  var stallDownload = false;
   var version = 1;
   var body = 'train';
   String hash(String content) => digest(utf8.encode(content));
@@ -53,11 +81,20 @@ void main() {
     checks = 0;
     refusal = null;
     second = false;
-    busy = rateLimited = race = false;
+    busy = rateLimited = handshake = race = false;
+    stallUpload = stallDownload = false;
     body = 'train';
-    client = StubeClient(
-      baseUrl: Uri.https('home.example'),
-      httpClient: MockClient((request) async {
+    final hold = Completer<void>();
+    addTearDown(() {
+      if (!hold.isCompleted) hold.complete();
+    });
+    final stalled = _StallingTransport(
+      MockClient((request) async {
+        if (handshake) {
+          throw const HandshakeException(
+            'Connection terminated during handshake',
+          );
+        }
         if (limited) return http.Response('{}', 429);
         if (request.url.path.endsWith('/check')) {
           checks++;
@@ -92,6 +129,7 @@ void main() {
             version++;
             versions[key] = body;
           }
+          if (stallUpload) await hold.future;
           if (lost) throw http.ClientException('lost');
           return json(node());
         }
@@ -112,6 +150,17 @@ void main() {
           'next_cursor': null,
         });
       }),
+      () => stallDownload,
+    );
+    addTearDown(stalled.close);
+    client = StubeClient(
+      baseUrl: Uri.https('home.example'),
+      httpClient: BoundClient(
+        stalled,
+        () async => ('token', 'home'),
+        'home',
+        stall: const Duration(milliseconds: 300),
+      ),
     );
     pair = Pair(home, client, owner);
     await pair.start(folder);
@@ -263,5 +312,93 @@ void main() {
     limited = false;
     await watchOnce(pair);
     expect(body, 'bus');
+  });
+
+  test('stalled_publish_keeps_pending_and_reuses_key', () async {
+    stallUpload = true;
+    await watchOnce(pair);
+    expect(requests, hasLength(1));
+    expect(version, 2);
+    expect(body, 'bus');
+    final quoted = requests.single.headers['idempotency-key']!;
+    final key = quoted.substring(1, quoted.length - 1);
+    Map<String, dynamic> pending() {
+      final journal = jsonDecode(
+        File('${home.path}/pair.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      return ((journal['entries'] as Map<String, dynamic>)['Trip.txt']
+              as Map<String, dynamic>)['pending']
+          as Map<String, dynamic>;
+    }
+
+    final saved = pending();
+    expect(
+      [saved['key'], saved['bytes'], saved['match']],
+      [key, base64Encode(utf8.encode('bus')), '"1"'],
+    );
+    expect(draft.readAsStringSync(), 'bus');
+    stallUpload = false;
+    await watchOnce(pair);
+    expect(requests, hasLength(2));
+    expect(requests.map((r) => r.headers['idempotency-key']).toSet(), {quoted});
+    expect(version, 2);
+    final done = jsonDecode(
+      File('${home.path}/pair.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    expect(
+      ((done['entries'] as Map<String, dynamic>)['Trip.txt']
+          as Map<String, dynamic>)['pending'],
+      isNull,
+    );
+  }, timeout: const Timeout(Duration(seconds: 5)));
+
+  test('stalled_download_installs_nothing', () async {
+    draft.writeAsStringSync('train');
+    body = 'bike';
+    version++;
+    stallDownload = true;
+    await watchOnce(pair);
+    expect(draft.readAsStringSync(), 'train');
+    stallDownload = false;
+    await watchOnce(pair);
+    expect(draft.readAsStringSync(), 'bike');
+  }, timeout: const Timeout(Duration(seconds: 5)));
+
+  test('command_retries_handshake_and_reuses_pending_upload', () async {
+    lost = true;
+    await expectLater(pair.check(), throwsA(isA<http.ClientException>()));
+    lost = false;
+    Map<String, dynamic> pending() {
+      final journal = jsonDecode(
+        File('${home.path}/pair.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      return ((journal['entries'] as Map<String, dynamic>)['Trip.txt']
+              as Map<String, dynamic>)['pending']
+          as Map<String, dynamic>;
+    }
+
+    final key = pending()['key'] as String;
+    final bytes = pending()['bytes'] as String;
+    handshake = true;
+    await watchOnce(pair);
+    expect(pending()['key'], key);
+    expect(pending()['bytes'], bytes);
+    expect(draft.readAsStringSync(), 'bus');
+    handshake = false;
+    await watchOnce(pair);
+    expect(
+      requests.map((r) => r.headers['idempotency-key']).toSet(),
+      hasLength(1),
+    );
+    expect(version, 2);
+    expect(body, 'bus');
+    final done = jsonDecode(
+      File('${home.path}/pair.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    expect(
+      ((done['entries'] as Map<String, dynamic>)['Trip.txt']
+          as Map<String, dynamic>)['pending'],
+      isNull,
+    );
   });
 }

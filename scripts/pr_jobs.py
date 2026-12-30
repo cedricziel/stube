@@ -54,13 +54,18 @@ def decodes(path: str) -> bool:
 
 
 def embeds(path: str) -> bool:
-    """Whether a change can alter what the photo worker's published model answers. Not part of
-    `ALL`: a push to main does not run it, the weekly schedule of `ml-models.yml` does."""
+    """Whether a change can alter the photo worker's image or what its published model answers.
+    Not part of `ALL`: after a push to main `edge.yml` asks this about every change since the
+    published image (`ml_image.py`), and the weekly schedule of `ml-models.yml` checks the answers."""
     if path.endswith(".md"):
         return False
     return path.startswith("server/crates/stube-ml") or path in {
+        ".github/workflows/ml-image.yml",
         ".github/workflows/ml-models.yml",
+        "deploy/tests/ml_image_test.sh",
         "Cargo.lock",
+        "Cargo.toml",
+        "rust-toolchain.toml",
     }
 
 
@@ -69,7 +74,7 @@ def affected(path: str) -> set[str]:
         jobs_for(path)
         | ({"restore-drill"} if drills(path) else set())
         | ({"decoder-tests"} if decodes(path) else set())
-        | ({"ml-models"} if embeds(path) else set())
+        | ({"ml-models", "ml-image"} if embeds(path) else set())
     )
 
 

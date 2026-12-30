@@ -1,10 +1,15 @@
 import '../account_selection.dart' show SignOutRecoveryStatus;
+import 'backup_words.dart';
+import 'backup_words_de.dart';
 import 'photos_texts.dart';
 
 /// Photos in German with "du".
 class GermanPhotosTexts extends PhotosTexts {
   /// Creates the texts.
   const GermanPhotosTexts();
+
+  @override
+  BackupWords get backupWords => const GermanBackupWords();
 
   @override
   String get welcome =>
@@ -195,12 +200,6 @@ class GermanPhotosTexts extends PhotosTexts {
   String get about => 'Info';
 
   @override
-  String get licences => 'Lizenzen';
-
-  @override
-  String get licencesValue => 'Open-Source-Software und Schriften';
-
-  @override
   String get server => 'Server';
 
   @override
@@ -270,9 +269,6 @@ class GermanPhotosTexts extends PhotosTexts {
       : '$count Objekte sind noch nicht gesichert. Beim Abmelden werden sie nicht gelöscht, und solange du abgemeldet bist, wird nichts gesichert.';
 
   @override
-  String get backupSettings => 'Sicherungseinstellungen';
-
-  @override
   String get shareNewPhotosQuestion => 'Auch neue Fotos teilen?';
 
   @override
@@ -280,29 +276,8 @@ class GermanPhotosTexts extends PhotosTexts {
       'Stube konnte nicht prüfen, ob dabei ein geteiltes Album gefüllt wird. Neue Fotos in einem geteilten Album werden automatisch geteilt, mit dem darin gespeicherten Standort.';
 
   @override
-  String get yourHousehold => 'deinem Haushalt';
-
-  @override
-  String people(int count) => count == 1 ? '1 Person' : '$count Personen';
-
-  @override
-  String albumSharedWith(String album, String audience) =>
-      '„$album“ wird mit $audience geteilt.';
-
-  @override
   String get newPhoneAlbumPhotosShared =>
       'Neue Fotos aus den Alben dieses Geräts werden automatisch geteilt, mit dem darin gespeicherten Standort.';
-
-  @override
-  String get newAlbumPhotosShared =>
-      'Neue Fotos aus diesen Alben werden automatisch geteilt, mit dem darin gespeicherten Standort.';
-
-  @override
-  String get sharingUnchecked =>
-      'Stube konnte nicht prüfen, ob diese Alben geteilt sind.';
-
-  @override
-  String get turnOn => 'Einschalten';
 
   @override
   String get turnOff => 'Ausschalten';
@@ -315,30 +290,10 @@ class GermanPhotosTexts extends PhotosTexts {
       'Von diesem Gerät wird nichts Neues mehr gesichert. Was in Stube und auf diesem Gerät ist, bleibt.';
 
   @override
-  String get settingsUnreadable =>
-      'Deine Sicherungseinstellungen konnten nicht gelesen werden.';
-
-  @override
   String get readingSettings => 'Sicherungseinstellungen werden gelesen';
 
   @override
   String get saved => 'Gespeichert.';
-
-  @override
-  String get mayStillFinish =>
-      'Was schon gesendet wird, kann noch fertig werden.';
-
-  @override
-  String get saveFailed =>
-      'Das konnte nicht gespeichert werden. Versuche es noch einmal.';
-
-  @override
-  String get scheduleFailed =>
-      'Dieses Gerät konnte die automatische Sicherung nicht planen. Starte die Sicherung bis dahin von Hand. Stube Photos versucht es beim nächsten Start noch einmal.';
-
-  @override
-  String get cancelScheduleFailed =>
-      'Dieses Gerät konnte geplante Arbeit nicht absagen. Stube Photos versucht es beim nächsten Start noch einmal.';
 
   @override
   String get backupOff =>
@@ -368,6 +323,9 @@ class GermanPhotosTexts extends PhotosTexts {
 class FormalGermanPhotosTexts extends GermanPhotosTexts {
   /// Creates the texts.
   const FormalGermanPhotosTexts();
+
+  @override
+  BackupWords get backupWords => const GermanBackupWords(formal: true);
 
   @override
   String get welcome =>
@@ -499,19 +457,4 @@ class FormalGermanPhotosTexts extends GermanPhotosTexts {
   String signOutWaiting(int count) => count == 1
       ? '1 Objekt ist noch nicht gesichert. Beim Abmelden wird es nicht gelöscht, und solange Sie abgemeldet sind, wird nichts gesichert.'
       : '$count Objekte sind noch nicht gesichert. Beim Abmelden werden sie nicht gelöscht, und solange Sie abgemeldet sind, wird nichts gesichert.';
-
-  @override
-  String get yourHousehold => 'Ihrem Haushalt';
-
-  @override
-  String get settingsUnreadable =>
-      'Ihre Sicherungseinstellungen konnten nicht gelesen werden.';
-
-  @override
-  String get saveFailed =>
-      'Das konnte nicht gespeichert werden. Versuchen Sie es noch einmal.';
-
-  @override
-  String get scheduleFailed =>
-      'Dieses Gerät konnte die automatische Sicherung nicht planen. Starten Sie die Sicherung bis dahin von Hand. Stube Photos versucht es beim nächsten Start noch einmal.';
 }

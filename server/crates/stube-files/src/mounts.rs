@@ -23,6 +23,7 @@ use stube_sdk::jobs::JobError;
 use stube_sdk::jobs::{
     EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload, RecurringJob,
 };
+use stube_sdk::mcp::ToolReplay;
 use stube_sdk::openapi::openapi::header::Header;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::request_body::RequestBody;
@@ -37,7 +38,7 @@ use stube_sdk::{
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::config::{FilesConfig, MountConfig};
+use crate::config::{FilesConfig, MountConfig, Presence};
 use crate::events::{self, Verb};
 use crate::names::Name;
 use crate::offered::{
@@ -45,7 +46,7 @@ use crate::offered::{
     spec, withheld,
 };
 use crate::root_look::read_root;
-use crate::tree::{Chain, Kind, OnConflict, Resolved, global_id, resolve_name};
+use crate::tree::{Chain, Kind, OnConflict, Resolved, global_id, lock_nodes, resolve_name};
 
 /// The module id, which every problem type and relation belongs to.
 const MODULE: &str = crate::MODULE_ID;
@@ -193,10 +194,11 @@ pub(crate) async fn require_manage(ctx: &ModuleCtx, principal: &Principal) -> Re
     managed_household(ctx, principal).await.map(drop)
 }
 
-/// The UUID of a `stube:files:mount:<uuid>` attachment ID.
+/// The UUID of a `stube:files:mount:<uuid>` attachment ID, in its canonical spelling only:
+/// the question before a tool call names the mount of no other one.
 pub(crate) fn mount_uuid(id: &str) -> Option<Uuid> {
-    id.strip_prefix("stube:files:mount:")
-        .and_then(|raw| Uuid::parse_str(raw).ok())
+    let id: GlobalId = id.parse().ok()?;
+    (id.module() == crate::MODULE_ID && id.type_name() == "mount").then(|| id.uuid())
 }
 
 /// The household `principal`'s token is bound to, once `core/household#manage` holds;
@@ -342,8 +344,8 @@ pub struct AdminMount {
     pub admin_households: Vec<String>,
     /// Configured and admin-set together; `["*"]` admits everyone.
     pub effective_households: Vec<String>,
-    /// `present` or `missing`, as the configured path was when the module started; an
-    /// added folder's is as it is now.
+    /// `present`, `missing` or `unreadable`, as the configured path was when the module
+    /// started; an added folder's is as it is now.
     pub state_at_startup: String,
     /// Whether the folder overlaps one the server keeps its own data in, so that it is
     /// never opened and stays unavailable for every household.
@@ -417,11 +419,6 @@ pub(crate) async fn admin_mount_of(
         None => Some(MountProblem::Missing),
     };
     let path = spec.map_or_else(|| PathBuf::from(&folder.path), |spec| spec.path);
-    let state = if look == Some(MountProblem::Missing) {
-        "missing"
-    } else {
-        "present"
-    };
     Ok(Some(AdminMount {
         id: id.to_owned(),
         path: path.to_string_lossy().into_owned(),
@@ -429,7 +426,7 @@ pub(crate) async fn admin_mount_of(
         configured_households: Vec::new(),
         effective_households: effective_households(&[], admin.as_ref()),
         admin_households: admin.unwrap_or_default(),
-        state_at_startup: state.to_owned(),
+        state_at_startup: presence(look).as_str().to_owned(),
         overlaps_server_folders: look == Some(MountProblem::ServerFolder),
         label: folder.label,
         added: Some(AdminAdded {
@@ -440,33 +437,30 @@ pub(crate) async fn admin_mount_of(
     }))
 }
 
-/// Whether each configured path existed when the module started, by path. The admin
-/// listing reports the state startup validation saw, so a dataset mounted afterwards does
-/// not hide that it was missing then (files design D25).
-static PRESENCE: Mutex<Option<BTreeMap<PathBuf, &'static str>>> = Mutex::new(None);
+/// What was at each configured path when the module started. The admin listing reports the
+/// state startup validation saw, so a dataset mounted afterwards does not hide that it was
+/// missing then (files design D25).
+static PRESENCE: Mutex<BTreeMap<PathBuf, Presence>> = Mutex::new(BTreeMap::new());
 
-/// Records whether each configured path exists now, as startup does once.
-pub fn record_presence(config: &FilesConfig) {
+/// Records what startup found at each configured path.
+pub fn record_presence(paths: BTreeMap<PathBuf, Presence>) {
     let mut presence = PRESENCE.lock().unwrap_or_else(PoisonError::into_inner);
-    let presence = presence.get_or_insert_with(BTreeMap::new);
-    for mount in config.external_mounts.values() {
-        let state = if mount.path.is_dir() {
-            "present"
-        } else {
-            "missing"
-        };
-        presence.insert(mount.path.clone(), state);
-    }
+    presence.extend(paths);
 }
 
-/// The state of `path` when [`record_presence`] last saw it, or now when it was never
-/// recorded (a context built without a startup).
-fn startup_state(path: &FsPath) -> &'static str {
+/// What [`record_presence`] last recorded for `path`.
+fn at_startup(path: &FsPath) -> Option<Presence> {
     let presence = PRESENCE.lock().unwrap_or_else(PoisonError::into_inner);
-    presence
-        .as_ref()
-        .and_then(|presence| presence.get(path).copied())
-        .unwrap_or(if path.is_dir() { "present" } else { "missing" })
+    presence.get(path).copied()
+}
+
+/// What a look at a mount's root says about its path.
+const fn presence(problem: Option<MountProblem>) -> Presence {
+    match problem {
+        Some(MountProblem::Missing) => Presence::Missing,
+        Some(MountProblem::Unreadable) => Presence::Unreadable,
+        _ => Presence::Present,
+    }
 }
 
 /// Whether the folder of `mount` overlaps one the server keeps its own data in.
@@ -481,6 +475,9 @@ async fn admin_mount(
     mount: &MountConfig,
     admin: Option<&Vec<String>>,
 ) -> AdminMount {
+    let look = read_root(ctx, mount).await.err();
+    // Not recorded in a context built without a startup.
+    let state = at_startup(&mount.path).unwrap_or_else(|| presence(look));
     AdminMount {
         id: id.to_owned(),
         path: mount.path.to_string_lossy().into_owned(),
@@ -488,8 +485,8 @@ async fn admin_mount(
         configured_households: mount.households.clone(),
         admin_households: admin.cloned().unwrap_or_default(),
         effective_households: effective_households(&mount.households, admin),
-        state_at_startup: startup_state(&mount.path).to_owned(),
-        overlaps_server_folders: overlaps(ctx, mount).await,
+        state_at_startup: state.as_str().to_owned(),
+        overlaps_server_folders: look == Some(MountProblem::ServerFolder),
         label: id.to_owned(),
         added: None,
     }
@@ -760,6 +757,16 @@ pub async fn attach(
     principal: &Principal,
     request: AttachRequest,
 ) -> Result<MountItem, Problem> {
+    attach_once(ctx, principal, request, None).await
+}
+
+/// [`attach`], keeping the result for a repeated tool call.
+pub(crate) async fn attach_once(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    request: AttachRequest,
+    replay: Option<&ToolReplay>,
+) -> Result<MountItem, Problem> {
     let household = managed_household(ctx, principal).await?;
     let config_id = request.config_id.trim().to_owned();
     let mount = allowed_spec(ctx, household, &config_id)
@@ -770,6 +777,7 @@ pub async fn attach(
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
     let item = attach_in(ctx, &mut tx, principal, parent, name, &config_id, &mount).await?;
+    keep(&mut tx, replay, &item).await?;
     tx.commit().await?;
     // Armed after the commit: a rollback must not leave a watcher on a root no attachment
     // points at. A failure here must not fail the request — the attachment and its first
@@ -778,6 +786,19 @@ pub async fn attach(
         tracing::warn!(problem = %error.type_uri(), "arming the mount watchers after attach failed");
     }
     Ok(item)
+}
+
+/// Stores `result` in `tx` for the call that `replay` may repeat.
+async fn keep(
+    tx: &mut HouseholdTx,
+    replay: Option<&ToolReplay>,
+    result: &impl Serialize,
+) -> Result<(), Problem> {
+    let Some(replay) = replay else {
+        return Ok(());
+    };
+    let value = serde_json::to_value(result).map_err(|error| Problem::internal(&error))?;
+    replay.complete(tx, &value).await
 }
 
 /// [`attach`] in `tx`.
@@ -984,6 +1005,16 @@ pub async fn detach(
     principal: &Principal,
     id: &str,
 ) -> Result<DetachAccepted, Problem> {
+    detach_once(ctx, principal, id, None).await
+}
+
+/// [`detach`], keeping the result for a repeated tool call.
+pub(crate) async fn detach_once(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: &str,
+    replay: Option<&ToolReplay>,
+) -> Result<DetachAccepted, Problem> {
     require_manage(ctx, principal).await?;
     let mount = mount_uuid(id).ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     let scope = TxScope::from_principal(principal)?;
@@ -1018,10 +1049,12 @@ pub async fn detach(
         )
         .await
         .map_err(JobError::into_problem)?;
-    tx.commit().await?;
-    Ok(DetachAccepted {
+    let accepted = DetachAccepted {
         job: job.to_string(),
-    })
+    };
+    keep(&mut tx, replay, &accepted).await?;
+    tx.commit().await?;
+    Ok(accepted)
 }
 
 /// `DELETE /mounts/{id}`.
@@ -1111,8 +1144,9 @@ pub async fn detach_step(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid) -> Resul
         tx.commit().await?;
         return Ok(true);
     }
+    let ids: Vec<Uuid> = rows.iter().map(|(id, ..)| *id).collect();
+    lock_nodes(&mut tx, &ids).await?;
     let authz = ctx.authz()?;
-    let mut ids = Vec::with_capacity(rows.len());
     let mut changes: BTreeMap<Uuid, Vec<(GlobalId, ChangeKind)>> = BTreeMap::new();
     for (id, kind, space) in rows {
         let kind = Kind::parse(&kind)?;
@@ -1134,7 +1168,6 @@ pub async fn detach_step(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid) -> Resul
                 .map_err(|error| Problem::internal(&error))?,
             ChangeKind::Destroyed,
         ));
-        ids.push(id);
     }
     sqlx::query(
         "DELETE FROM m_files.nodes \

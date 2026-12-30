@@ -24,6 +24,7 @@ pub(super) struct Texts {
     pub(super) recovery: Recovery,
     pub(super) passkey: Passkey,
     pub(super) proceed: Proceed,
+    pub(super) device: Device,
 }
 
 /// The title and the explanation of a page that says one thing.
@@ -164,6 +165,32 @@ pub(super) struct Proceed {
     pub(super) other_account: &'static str,
 }
 
+/// The pages on which a person allows a TV to sign in. The sentence around the names is
+/// in pieces, because the names are set in bold.
+#[derive(Debug)]
+pub(super) struct Device {
+    pub(super) title: &'static str,
+    pub(super) intro: &'static str,
+    pub(super) code: &'static str,
+    pub(super) is_this_the_code: &'static str,
+    pub(super) in_front_of_you: &'static str,
+    pub(super) wrong_code: &'static str,
+    pub(super) confirm: &'static str,
+    pub(super) asks_with: &'static str,
+    pub(super) as_account: &'static str,
+    pub(super) in_household: &'static str,
+    pub(super) sentence_end: &'static str,
+    pub(super) it_may: &'static str,
+    pub(super) photos: &'static str,
+    pub(super) music: &'static str,
+    pub(super) allow: &'static str,
+    pub(super) refuse: &'static str,
+    pub(super) allowed: Message,
+    pub(super) refused: Message,
+    pub(super) gone: Message,
+    pub(super) no_household: Message,
+}
+
 tokio::task_local! {
     static CURRENT: &'static Texts;
 }
@@ -233,7 +260,7 @@ mod tests {
 
     #[test]
     fn formal_german_never_says_du() {
-        const INFORMAL: [&str; 37] = [
+        const INFORMAL: [&str; 40] = [
             "du",
             "dich",
             "dir",
@@ -250,10 +277,13 @@ mod tests {
             "verlierst",
             "Bewahre",
             "Bitte",
+            "Erlaube",
             "Erstelle",
             "Füge",
             "Gib",
             "gib",
+            "hol",
+            "Hol",
             "Lade",
             "Lege",
             "lege",

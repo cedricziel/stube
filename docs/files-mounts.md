@@ -7,7 +7,7 @@ slug: mounted-folders
 
 A mounted folder is a folder that already exists on the server, such as a media disk. Files shows it beside your own files and never changes anything on the disk. Household owners and admins manage mounted folders on the web and in Stube Hub.
 
-Files lists and finds what is in a mounted folder. It cannot open or download those files yet.
+You can open and download the files in a mounted folder, in Files and from a network drive. A few things do not work yet: you cannot copy them to another folder or open them from a shared link, and a folder downloaded as a ZIP leaves them out and lists them in `_stube-skipped.txt`. Photos and Music do not read these files yet, so they show no previews or songs from them.
 
 ![The Mounts page: Media is attached with 1,204 items, the disk of Old scans is not connected, and Music archive can be attached](images/files/mounts.png)
 
@@ -79,7 +79,7 @@ path = "/srv/disk"
 2. Under **Folders on the server's disks**, select **Show folders** and confirm that it is you.
 3. Select **Add a folder…** and open the folder you want to show.
 4. Keep the name or type another one. Households see this name, not the place on the disk.
-5. Select **Add**, then choose the households that may use the folder.
+5. Select the button with the folder's name, such as **Add Films**. Then choose the households that may use the folder.
 
 ![Adding the folder Films from the disk](images/admin/mount-add.png)
 

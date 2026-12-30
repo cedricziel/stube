@@ -78,6 +78,7 @@ describe("Settings: households", () => {
       expect(dialog.getByText("Owner")).toBeTruthy();
       expect(dialog.queryByText(/grace@example/)).toBeNull();
       expect(dialog.queryByRole("combobox")).toBeNull();
+      expect(dialog.queryByRole("textbox")).toBeNull();
       expect(dialog.getAllByRole("button")).toHaveLength(1);
       expect(await axeViolations(el)).toEqual([]);
       await user.click(dialog.getByRole("button", { name: "Close" }));

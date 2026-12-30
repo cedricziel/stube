@@ -41,6 +41,7 @@ async fn inventory() -> (Household, RecordStore, Uuid, AccountId) {
         h.engine.clone(),
         Arc::new(h.changes.clone()),
         Arc::new(stube_jobs::events::ModuleEvents::records()),
+        Arc::new(crate::SealedCursors::new(sealer())),
     )
     .unwrap();
     let table = records.create(&h.admin, None, "Inventory").await.unwrap();
@@ -177,6 +178,7 @@ async fn second_module_cannot_open_inventory() {
         h.engine.clone(),
         Arc::new(h.changes.clone()),
         Arc::new(stube_jobs::events::ModuleEvents::records()),
+        Arc::new(crate::SealedCursors::new(sealer())),
     )
     .unwrap();
     hidden(&other, &h.admin, id).await;
@@ -215,3 +217,7 @@ async fn existing_private_inventory_survives_grant_rollout() {
 mod schema;
 
 mod rows;
+
+mod query;
+
+mod export;

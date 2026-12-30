@@ -1,3 +1,4 @@
+use crate::batch::{self, AddMany};
 use crate::chores::{self, Chore};
 use crate::deletions::{self, Kind};
 use crate::lists::{self, List, Selection};
@@ -94,6 +95,7 @@ pub(super) enum Write {
     Complete(Uuid, Completion),
     Assign(Assignment),
     Add(Add),
+    AddMany(AddMany),
     Check(Uuid, Check),
     RenameItem(Uuid, RenameItem),
     EditChore(Uuid, EditChore),
@@ -114,6 +116,7 @@ impl Write {
             "create_list" => return parse(args).map(Self::Create),
             "add_chore" => return parse(args).map(Self::Assign),
             "add_item" => return parse(args).map(Self::Add),
+            "add_items" => return parse(args).map(Self::AddMany),
             "clear_completed" => return parse(args).map(Self::Clear),
             _ => {}
         }
@@ -145,6 +148,7 @@ impl Write {
             Self::Rename(id, _) | Self::DeleteList(id, _) => Target::List(*id),
             Self::Assign(input) => Target::In(input.list_id),
             Self::Add(input) => Target::In(input.list_id),
+            Self::AddMany(input) => Target::In(input.list_id),
             Self::Clear(input) => Target::In(input.list_id),
             Self::Complete(id, _) | Self::EditChore(id, _) => Target::Task(Kind::Chore, *id),
             Self::Check(id, _) | Self::RenameItem(id, _) => Target::Task(Kind::Item, *id),
@@ -189,6 +193,13 @@ impl Write {
                 let item = store.add_item_to(&input.label, input.list_id).await?;
                 search::sync(ctx, &mut store.tx, Indexed::Item, item.id).await?;
                 json!(item)
+            }
+            Self::AddMany(input) => {
+                let added = batch::add(store, &input).await?;
+                for item in &added.items {
+                    search::sync(ctx, &mut store.tx, Indexed::Item, item.id).await?;
+                }
+                json!(added)
             }
             Self::Check(id, input) => {
                 json!(store.set_checked(id, input.checked, input.revision).await?)
@@ -252,7 +263,9 @@ pub(super) struct Add {
     label: String,
 }
 
-fn present_id<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Uuid>, D::Error> {
+pub(super) fn present_id<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<Uuid>, D::Error> {
     Uuid::deserialize(input).map(Some)
 }
 
@@ -314,7 +327,9 @@ pub(super) async fn write(
         return Ok(response);
     }
     let status = match input {
-        Write::Create(_) | Write::Add(_) | Write::Assign(_) => StatusCode::CREATED,
+        Write::Create(_) | Write::Add(_) | Write::AddMany(_) | Write::Assign(_) => {
+            StatusCode::CREATED
+        }
         Write::Rename(..)
         | Write::Check(..)
         | Write::Complete(..)
@@ -362,7 +377,7 @@ pub(super) async fn call(
             let page: Selection = serde_json::from_value(args).map_err(|e| invalid(&e))?;
             Ok(json!(chores::selected(ctx, p, &page).await?))
         }
-        "create_list" | "rename_list" | "add_item" | "set_checked" | "add_chore"
+        "create_list" | "rename_list" | "add_item" | "add_items" | "set_checked" | "add_chore"
         | "complete_chore" | "rename_item" | "edit_chore" | "delete_item" | "delete_chore"
         | "clear_completed" | "undo_delete" | "delete_list" | "move_item" | "move_chore" => {
             let input = Write::from_tool(action, args)?;
@@ -415,6 +430,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
     checked_routes(out, &item)?;
     chore_routes(out, &query)?;
     crate::corrections::contribute(out)?;
+    batch::contribute(out)?;
     let components: Components = serde_json::from_value(json!({"schemas":{
         "ShoppingItem":item,"ShoppingPage":list_schema,"AddShoppingItem":input
     }}))

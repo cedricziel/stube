@@ -8,9 +8,10 @@ import 'package:stube_ui/stube_ui.dart';
 import 'backup/library_source.dart' show LibraryAlbum;
 import 'device_word.dart';
 import 'photos_backup_album_choice.dart';
-import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_network_choice.dart';
 import 'photos_backup_settings_page.dart';
+import 'texts/backup_rules_words.dart';
+import 'texts/photos_texts.dart';
 
 /// Where a set-up backup saves to, when it runs and what it takes, on the Backup screen. Each change is saved
 /// as it is made.
@@ -128,13 +129,17 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
       _failed = failed;
       // Who sees the albums depends on which ones backup fills now.
       _askShared();
-      _said = failed
-          ? null
-          : settled
-          ? widget.settings.scheduleFailure?.call()?.message
-          : 'Something already being sent may still finish.';
+      _said = failed ? null : _after(settled);
     });
     widget.onChanged?.call();
+  }
+
+  // What is said after a change that was saved.
+  String? _after(bool settled) {
+    final words = PhotosTexts.of(context).backupWords.rules;
+    if (!settled) return words.mayStillFinish;
+    final failure = widget.settings.scheduleFailure?.call();
+    return failure == null ? null : words.scheduleFailed(failure, deviceWord());
   }
 
   // Selected albums with none picked is shown, and not saved.
@@ -183,27 +188,18 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
   ) async => list == null ? null : await list();
 
   // Nothing is switched on: says what backup takes until something is.
-  Widget _nothingOn(bool folders) {
-    final one = folders ? 'folder' : 'album';
+  Widget _nothingOn(bool folders, BackupRulesWords words) {
     // All photos is what is saved: it stays, and there is nothing to name.
     if (_saved?.albums == null) {
       return StubeMessageBlock.info(
-        message:
-            'Switch on at least one $one. Until then, backup stays as it was.',
+        message: words.switchOneOn(folders: folders),
       );
     }
     return FutureBuilder<String?>(
       future: _kept,
-      builder: (context, kept) {
-        final what = kept.data == null
-            ? 'your last selection'
-            : '“${kept.data}”';
-        return StubeMessageBlock.info(
-          message:
-              'Backup still uses $what until you switch on another $one, or '
-              'turn backup off in Backup settings.',
-        );
-      },
+      builder: (context, kept) => StubeMessageBlock.info(
+        message: words.stillUses(kept.data, folders: folders),
+      ),
     );
   }
 
@@ -220,16 +216,17 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
     }
     if (!mounted) return false;
     if (shared != null && shared.isEmpty) return true;
+    final words = PhotosTexts.of(context).backupWords.rules;
     final says = shared == null
-        ? 'Stube couldn’t check whether this fills a shared album. Your photos '
-              'and videos may be shared with others.\n'
-              'New ones in a shared album are shared automatically, with the '
-              'location they carry.'
+        ? words.couldNotCheckFill
         : [
             for (final album in shared)
-              'Photos in “${album.title}” will be shared with '
-                  '${sharedAlbumAudience(album)}.',
-            'New photos are shared automatically, with the location they carry.',
+              words.willBeShared(
+                album.title,
+                household: album.household,
+                people: album.people,
+              ),
+            words.newAreShared,
           ].join('\n');
     return await showDialog<bool>(
           context: context,
@@ -239,11 +236,11 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
             actions: <Widget>[
               TextButton(
                 onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancel'),
+                child: Text(words.cancel),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(context, true),
-                child: const Text('Turn on'),
+                child: Text(words.turnOn),
               ),
             ],
           ),
@@ -255,45 +252,45 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final choices = _choices;
+    final words = PhotosTexts.of(context).backupWords.rules;
     final folders = defaultTargetPlatform != TargetPlatform.iOS;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         if (widget.folder case final folder?)
           StubeSettingsGroup(
-            title: 'Saves to',
+            title: words.savesTo,
             children: <Widget>[
               // What was set up: a folder moved in Files since is not followed here.
-              ListTile(title: Text('Set up to save to Photos/$folder')),
+              ListTile(title: Text(words.setUpToSave(folder))),
             ],
           ),
         if (_unreadable) ...<Widget>[
           Padding(
             padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-            child: const StubeMessageBlock.error(
-              message: 'Your backup settings could not be read.',
-            ),
+            child: StubeMessageBlock.error(message: words.unreadable),
           ),
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: TextButton(
               key: const ValueKey('photos-backup-rules-read-again'),
               onPressed: _read,
-              child: const Text('Try again'),
+              child: Text(words.tryAgain),
             ),
           ),
         ] else if (choices != null) ...<Widget>[
           PhotosBackupNetworkChoice(
+            words: words,
             value: choices.cellular,
             onChanged: _saving
                 ? null
                 : (value) => _changeRules((c) => c.copyWith(cellular: value)),
           ),
           StubeSettingsGroup(
-            title: 'When to back up',
+            title: words.whenToBackUp,
             children: <Widget>[
               StubeSwitchTile(
-                title: 'Only while charging',
+                title: words.onlyWhileCharging,
                 value: choices.onlyWhileCharging,
                 onChanged: _saving
                     ? null
@@ -302,8 +299,8 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
                       ),
               ),
               StubeSwitchTile(
-                title: 'Include videos',
-                subtitle: 'Videos already backed up stay on Stube.',
+                title: words.includeVideos,
+                subtitle: words.videosStay,
                 value: choices.includeVideos,
                 onChanged: _saving
                     ? null
@@ -314,9 +311,8 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
           ),
           PhotosBackupAlbumChoice(
             albums: widget.settings.albums,
-            title: folders
-                ? 'Folders on this ${deviceWord()}'
-                : 'Albums on this ${deviceWord()}',
+            words: words,
+            title: words.onThisDevice(deviceWord(), folders: folders),
             folders: folders,
             switches: true,
             picked: choices.albums,
@@ -330,15 +326,14 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
                 : (shared) =>
                       unawaited(_pick(choices.copyWith(sharedAlbums: shared))),
           ),
-          if (_noAlbum(choices)) _nothingOn(folders),
+          if (_noAlbum(choices)) _nothingOn(folders, words),
           if (choices.phoneAlbumsOn)
-            if (_shared case final shared?) SharedPhoneAlbumsNotice(shared),
+            if (_shared case final shared?)
+              SharedPhoneAlbumsNotice(shared, words: words),
           Semantics(
             liveRegion: true,
             child: _failed
-                ? const StubeMessageBlock.error(
-                    message: 'That could not be saved. Try again.',
-                  )
+                ? StubeMessageBlock.error(message: words.notSaved)
                 : _said == null
                 ? const SizedBox.shrink()
                 : StubeMessageBlock.info(message: _said!),

@@ -4,12 +4,12 @@
     Button,
     Checkbox,
     Dialog,
+    formAboveKeyboard,
     MenuButton,
     Select,
     TextField,
     tooOldToRepeat,
     unanswered,
-    zoomedIn,
   } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
   import {
@@ -176,45 +176,23 @@
 
   /** The height of the line with Save. */
   let bar = $state(0);
-  /** How much of the page a keyboard covers. In Hub the page is smaller instead. */
-  let covered = $state(0);
-  /** What is left of the page. */
+  /** What a keyboard leaves of the page. */
   let room = $state(0);
   /** In a narrow window Save stays in view, unless large text makes it take the page. */
   const pinned = $derived(bar * 3 <= room);
 
-  async function measure() {
-    const page = form?.parentElement?.getBoundingClientRect();
-    if (!page) return;
-    const seen = window.visualViewport;
-    // A person who zooms in moves about in the page themselves.
-    const end =
-      seen && !zoomedIn(seen)
-        ? Math.min(page.bottom, seen.offsetTop + seen.height)
-        : page.bottom;
-    const before = room;
-    covered = Math.max(0, page.bottom - end);
-    room = end - page.top;
-    if (room >= before) return;
-    await tick();
-    const inside = form?.getRootNode() as Document | ShadowRoot | undefined;
-    const field = inside?.activeElement;
-    if (field && form?.contains(field)) field.scrollIntoView({ block: "nearest" });
-  }
   onMount(() => {
     const page = form?.parentElement;
     if (!page) return;
-    const again = () => void measure();
-    const size = new ResizeObserver(again);
+    const measure = () => (room = page.getBoundingClientRect().height);
+    // Before the one that brings the field into view, which depends on the line with Save.
+    const size = new ResizeObserver(measure);
     size.observe(page);
-    const seen = window.visualViewport;
-    seen?.addEventListener("resize", again);
-    seen?.addEventListener("scroll", again);
-    again();
+    measure();
+    const release = formAboveKeyboard(page);
     return () => {
       size.disconnect();
-      seen?.removeEventListener("resize", again);
-      seen?.removeEventListener("scroll", again);
+      release();
     };
   });
 
@@ -501,7 +479,6 @@
       target.scrollIntoView({ block: "nearest" });
   }}
   style:--bar="{bar}px"
-  style:--covered="{covered}px"
   onsubmit={(event) => {
     event.preventDefault();
     void save();
@@ -951,13 +928,10 @@
     border-top: 1px solid var(--line);
   }
   @container calendar (inline-size < 560px) {
-    .pinned {
-      padding-bottom: var(--covered);
-    }
     /* The page has a padding, which the line covers too. */
     .pinned .actions {
       position: sticky;
-      bottom: calc(var(--covered) - var(--space-4));
+      bottom: calc(-1 * var(--space-4));
       z-index: 1;
       margin: 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-4));
       padding: var(--space-3) var(--space-4);
@@ -966,9 +940,7 @@
     /* What has the focus is above the line. */
     .pinned > :global(:not(.actions)),
     .pinned > :global(:not(.actions) *) {
-      scroll-margin-block-end: calc(
-        var(--bar) + var(--covered) + var(--space-2)
-      );
+      scroll-margin-block-end: calc(var(--bar) + var(--space-2));
     }
   }
 </style>

@@ -20,7 +20,8 @@
 //!
 //! `lock_nodes` locks any set of files and folders like this.
 //!
-//! Some background paths do not follow this order yet (issue #2764).
+//! The scan of an attached folder locks that folder first, but not the entries in it (issue
+//! #2764).
 
 use std::collections::HashMap;
 use std::collections::HashSet;

@@ -101,6 +101,7 @@ void main() {
   Future<void> open(
     WidgetTester tester, {
     bool dark = false,
+    StubeLanguage? chosen,
     Future<HostPageAssets> Function()? loadHostPage,
     SaveDialog? saveDialog,
   }) async {
@@ -112,6 +113,11 @@ void main() {
         theme: StubeTheme.light(),
         darkTheme: StubeTheme.dark(),
         themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+        builder: (context, child) => StubeLanguageScope(
+          language: chosen ?? StubeLanguage.english,
+          chosen: chosen,
+          child: child!,
+        ),
         home: ModuleShell(
           session: session,
           sessions: sessions,
@@ -145,6 +151,23 @@ void main() {
   }
 
   HostController page() => platform.page;
+
+  /// The page of a mount that ended is gone, and nothing else can take its place.
+  Future<void> pageHasEnded(HostController gone) async {
+    expect(gone.shown, ModuleWebViewHandoff.blankPage);
+    for (final url in [
+      'about:blank',
+      'https://home.example.org/',
+      'https://home.example.org/app/files',
+      'https://example.com/',
+    ]) {
+      expect(
+        await gone.delegate.navigate(url),
+        NavigationDecision.prevent,
+        reason: url,
+      );
+    }
+  }
 
   /// What a page that is no longer the app's still posts reaches nobody.
   Future<void> lateMessageShowsNothing(
@@ -489,6 +512,26 @@ void main() {
     expect(platform.controllers, hasLength(1), reason: 'no second webview');
     expect(server.handoffs, [homeId], reason: 'no second web session');
     expect(page().pages.where((p) => p.baseUrl != null), hasLength(1));
+  });
+
+  testWidgets('files_tab_opens_in_the_chosen_language', (tester) async {
+    await open(tester, chosen: StubeLanguage.germanFormal);
+    await openFiles(tester);
+    await waitForPage(tester);
+
+    expect(page().pages.last.html, contains('"locale":"de-x-formal"'));
+  });
+
+  testWidgets('files_tab_keeps_the_phones_region_without_a_choice', (
+    tester,
+  ) async {
+    tester.platformDispatcher.localesTestValue = const [Locale('en', 'GB')];
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+    await open(tester);
+    await openFiles(tester);
+    await waitForPage(tester);
+
+    expect(page().pages.last.html, contains('"locale":"en-GB"'));
   });
 
   testWidgets('files_tab_follows_the_apps_theme', (tester) async {
@@ -836,7 +879,7 @@ void main() {
 
     expect(find.text(message), findsNothing);
     expect(signedOut, [null]);
-    expect(files.html.last, ModuleWebViewHandoff.blankPage);
+    await pageHasEnded(files);
     files.post(
       bridgeChannelName,
       jsonEncode({
@@ -919,7 +962,7 @@ void main() {
       await idle(tester);
 
       expect(find.text(message), findsNothing);
-      expect(old.html.last, ModuleWebViewHandoff.blankPage);
+      await pageHasEnded(old);
       await lateMessageShowsNothing(tester, old);
       expect(cookies.clears, 1, reason: 'the switch clears the store once');
 

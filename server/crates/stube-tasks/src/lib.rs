@@ -17,6 +17,7 @@ use stube_sdk::{
 use uuid::Uuid;
 
 mod api;
+mod batch;
 pub mod chores;
 mod corrections;
 mod deletions;

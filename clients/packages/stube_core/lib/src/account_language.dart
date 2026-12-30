@@ -50,11 +50,6 @@ class AccountLanguage {
     required bool Function() isCurrent,
     bool renew = true,
   }) async {
-    final auth = AccountSessionAuthHandler(
-      session,
-      isCurrent: isCurrent,
-      onAuthenticationFailure: (_) async {},
-    );
     // A start has no valid access token yet, and a request without one only earns a refusal.
     final tokens = session.tokens;
     final expiresAt = tokens.accessTokenExpiresAt;
@@ -65,21 +60,51 @@ class AccountLanguage {
     if (!held && (!renew || await tokens.accessTokenFor() == null)) {
       throw sessionRefreshUnavailable;
     }
-    final said = await CoreApi(
-      StubeClient(
-        baseUrl: session.server.origin,
-        httpClient: httpClient,
-        auth: auth,
-      ),
-    ).getMySession();
+    final said = await _api(isCurrent).getMySession();
     final language = said.language;
-    if (isCurrent() && language != saved()) {
-      if (language != null) {
-        await writeFileAtomically(_file, language);
-      } else {
-        await _file.delete();
-      }
-    }
+    if (isCurrent()) await _keep(language);
     return language;
+  }
+
+  /// Saves [language] for the account, null for the language of each device, and keeps it while
+  /// [isCurrent]. It throws and keeps what was known when the server does not take it.
+  Future<void> choose(
+    String? language, {
+    required bool Function() isCurrent,
+  }) async {
+    await _api(isCurrent).updateMe(
+      // Only this one field changes, so another device's edit of the account stays.
+      ifMatch: '*',
+      body: MeChange(
+        language: language == null ? const Patch.clear() : Patch.set(language),
+      ),
+    );
+    if (!isCurrent()) return;
+    try {
+      await _keep(language);
+    } on FileSystemException {
+      // The account has the choice; the next start asks for it.
+    }
+  }
+
+  CoreApi _api(bool Function() isCurrent) => CoreApi(
+    StubeClient(
+      baseUrl: session.server.origin,
+      httpClient: httpClient,
+      auth: AccountSessionAuthHandler(
+        session,
+        isCurrent: isCurrent,
+        onAuthenticationFailure: (_) async {},
+      ),
+    ),
+  );
+
+  Future<void> _keep(String? language) async {
+    if (language == saved()) return;
+    if (language != null) {
+      await writeFileAtomically(_file, language);
+    } else {
+      await _file.delete();
+    }
   }
 }

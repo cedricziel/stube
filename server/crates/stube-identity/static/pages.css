@@ -115,3 +115,16 @@ form button + button { width: 100%; margin-top: var(--space-2); }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-2) var(--space-4); margin: 0 0 var(--space-4); }
 .facts dt { color: var(--ink-muted); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
+/* The code on a TV, large enough to compare at arm's length. */
+.device-code { margin: 0 0 var(--space-3); font-family: var(--font-mono); font-size: 1.75rem; font-weight: 700; letter-spacing: 0.08em; text-align: center; }
+input.device-code { margin: 0; text-transform: uppercase; }
+/* A page that must fit a phone as a whole, so its question and buttons are seen together. */
+.compact { padding-block: var(--space-4); }
+.compact .brand { flex-direction: row; justify-content: center; margin-bottom: var(--space-2); }
+.compact .mark { width: var(--space-6); height: var(--space-6); }
+.compact .intro { margin-bottom: var(--space-3); }
+.compact .intro ~ p, .compact .scopes { margin-block: 0; }
+.compact fieldset { margin-block: var(--space-2); }
+.compact .warning { margin-block: var(--space-3); }
+.compact button.primary { margin-top: 0; }
+.question { margin: 0; font-weight: 600; text-align: center; }

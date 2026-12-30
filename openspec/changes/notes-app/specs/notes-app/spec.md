@@ -183,6 +183,40 @@ A note SHALL show a picture it names with `![[name]]` or by a relative address w
 - **WHEN** the picture does not exist or the reader may not view it
 - **THEN** its name is shown, in the same way for both
 
+#### Scenario: A photo few browsers can draw
+
+- **WHEN** a note names a HEIC picture of the notebook
+- **THEN** the note shows the preview the server makes of it
+
+### Requirement: Add a picture to a note
+
+A person who may edit a note SHALL be able to add pictures to it by pasting, dropping or choosing them. A picture SHALL go into the folder of the note through the resumable uploads of Files, and SHALL never replace a file. The note SHALL get its link only once the file is there.
+
+#### Scenario: A pasted screenshot
+
+- **WHEN** a member pastes a screenshot without a name into the note Garden
+- **THEN** its place in the note shows at once that it is uploading, then the picture, and the file is named after the note and the date
+
+#### Scenario: An upload fails
+
+- **WHEN** the server refuses a picture or the connection ends for good
+- **THEN** the note says why at that place, offers to remove it, and to try again unless that cannot help, and keeps the text around it
+
+#### Scenario: The note is left meanwhile
+
+- **WHEN** the member opens another note before the upload has ended
+- **THEN** the text is saved as always, and the link is added to the note once the picture is there, beside what anybody else changed
+
+#### Scenario: Several, and other files
+
+- **WHEN** the member adds several pictures and a PDF
+- **THEN** the pictures keep their order, and the member is told that the PDF was left out
+
+#### Scenario: Denied
+
+- **WHEN** a person who may only view the notebook opens the note
+- **THEN** it offers no way to add a picture, and the server answers `403` to one whose right ended meanwhile
+
 ### Requirement: A note for today
 
 Notes SHALL open the note for the person's local date with one action, and SHALL make it when something is first written in it.
@@ -196,6 +230,30 @@ Notes SHALL open the note for the person's local date with one action, and SHALL
 
 - **WHEN** the member may only view the notebook
 - **THEN** Today opens an existing note for the day and offers to write none
+
+### Requirement: Delete a note and take it back
+
+A person who may edit a note SHALL be able to delete it in Notes. The note SHALL go to the trash of Files with everything typed in it and with its versions. Notes SHALL offer to undo that in the same window, in every app that shows Notes, until the person closes the offer, deletes another note or leaves. Links to the note SHALL stay as they are written.
+
+#### Scenario: Delete and undo
+
+- **WHEN** a member types a line into the note Garden, deletes it at once and chooses Undo
+- **THEN** Garden is open again in its folder with that line, and the links to it work as before
+
+#### Scenario: Not saved
+
+- **WHEN** the text typed last cannot be saved, or a picture is not in the note yet
+- **THEN** the note is not deleted, and the member is told why
+
+#### Scenario: The place has changed
+
+- **WHEN** another note has the name by the time of Undo, or the folder is gone
+- **THEN** nothing is written over, and the member is told the new name, or to look for the note in Files
+
+#### Scenario: Denied
+
+- **WHEN** a person who may only view the notebook opens the note
+- **THEN** it offers no way to delete it, and the server answers `403` to one whose right ended meanwhile
 
 ### Requirement: Renaming keeps links working
 

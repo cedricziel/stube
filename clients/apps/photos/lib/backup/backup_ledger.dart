@@ -383,6 +383,12 @@ final class BackupLedger {
       } else if (row.modifiedAt == modifiedAt) {
         unchanged++;
         if (row.status == 'pending' || row.status == 'hashing') due.add(key);
+      } else if (row.status == 'skipped' &&
+          (row.lastProblem == leftOutByPerson ||
+              row.lastProblem == leftOutAway)) {
+        // An iPhone changes the date for a mere favorite: the choice stays.
+        await _update(key, AssetsCompanion(modifiedAt: Value(modifiedAt)));
+        unchanged++;
       } else {
         await _update(
           key,
@@ -468,15 +474,139 @@ final class BackupLedger {
     const AssetsCompanion(blake3: Value(null), size: Value(null)),
   );
 
+  /// The problem of a resource the person chose to leave out of the backup.
+  static const String leftOutByPerson = 'left-out-by-you';
+
+  /// [leftOutByPerson] while the last whole pass did not list the item: deleted, or no
+  /// longer chosen. It is neither listed nor counted while it is away.
+  static const String leftOutAway = 'left-out-away';
+
+  /// The problem of a resource whose person asked for its original instead of the edit,
+  /// followed by `.` and the reason it last waited, when there is one.
+  static const String originalChosen = 'original-chosen';
+
+  /// Whether a row with [problem] is to be sent as its original.
+  static bool isOriginalChosen(String? problem) =>
+      problem == originalChosen ||
+      (problem?.startsWith('$originalChosen.') ?? false);
+
+  /// Why a row with [problem] waited, without the choice of the original kept before it.
+  static String? waitReason(String? problem) => problem == originalChosen
+      ? null
+      : problem != null && isOriginalChosen(problem)
+      ? problem.substring(originalChosen.length + 1)
+      : problem;
+
+  // [reason] behind the choice, within the 64 characters of a code: the end of a long system
+  // error says more than its start.
+  static String _chosenWaiting(String? reason) {
+    if (reason == null) return originalChosen;
+    final whole = '$originalChosen.$reason';
+    if (whole.length <= 64) return whole;
+    final colon = whole.indexOf(':') + 1;
+    return whole.substring(0, colon) +
+        whole.substring(whole.length - (64 - colon));
+  }
+
+  // Waits that are about the item itself, not about the connection or the free space: each
+  // one is counted, so that after [maxAttempts] the person can be offered a way past it.
+  static const _itemWaits = {
+    'original-icloud',
+    'original-edit',
+    'original-unavailable',
+  };
+
+  static bool _isItemWait(String? problem) =>
+      _itemWaits.contains(problem?.split(':').first);
+
+  /// Leaves every part of [localId] that is not backed up out of the backup, until
+  /// [takeBack].
+  Future<void> leaveOut(String deviceId, String localId) => _tx(() async {
+    await _setParts(
+      deviceId,
+      localId,
+      (row) => row.status == 'pending' || row.status == 'hashing',
+      const AssetsCompanion(
+        status: Value('skipped'),
+        lastProblem: Value(leftOutByPerson),
+        retryNotBefore: Value(null),
+      ),
+    );
+  });
+
+  /// Puts what the person left out of [localId] back in the backup.
+  Future<void> takeBack(String deviceId, String localId) => _tx(() async {
+    await _setParts(
+      deviceId,
+      localId,
+      (row) =>
+          row.status == 'skipped' &&
+          (row.lastProblem == leftOutByPerson ||
+              row.lastProblem == leftOutAway),
+      const AssetsCompanion(
+        status: Value('pending'),
+        lastProblem: Value(null),
+        attempts: Value(0),
+      ),
+    );
+  });
+
+  /// Sends the untouched resource of a waiting row instead of its edit.
+  Future<void> chooseOriginal(AssetKey key) => _tx(() async {
+    final row = await _require(key);
+    if (row.status != 'pending' && row.status != 'hashing') return;
+    await _update(
+      key,
+      const AssetsCompanion(
+        lastProblem: Value(originalChosen),
+        attempts: Value(0),
+        retryNotBefore: Value(null),
+      ),
+    );
+  });
+
+  Future<void> _setParts(
+    String deviceId,
+    String localId,
+    bool Function(AssetRow row) which,
+    AssetsCompanion values,
+  ) async {
+    final rows =
+        await (_db.select(_db.assets)..where(
+              (a) => a.deviceId.equals(deviceId) & a.localId.equals(localId),
+            ))
+            .get();
+    for (final row in rows.where(which)) {
+      await _update(
+        AssetKey(
+          deviceId: deviceId,
+          localId: row.localId,
+          resource: row.resource,
+        ),
+        values,
+      );
+    }
+  }
+
   /// Says why a `hashing` row's original is waited for, or with null that there is no reason
-  /// of its own. A wait is no attempt, so nothing else changes; a row in any other state is
-  /// left alone.
+  /// of its own. A wait fails nothing; one about the item itself is counted. A choice of the
+  /// original is kept over it. A row in any other state is left alone.
   Future<void> noteWaiting(AssetKey key, String? problem) {
     final code = problem == null ? null : requireProblemCode(problem);
     return _tx(() async {
       final row = await _require(key);
       if (row.status != 'hashing') return;
-      await _update(key, AssetsCompanion(lastProblem: Value(code)));
+      await _update(
+        key,
+        AssetsCompanion(
+          lastProblem: Value(
+            isOriginalChosen(row.lastProblem) ? _chosenWaiting(code) : code,
+          ),
+          attempts: _isItemWait(code)
+              ? Value(row.attempts + 1)
+              : const Value.absent(),
+        ),
+      );
     });
   }
 
@@ -648,6 +778,7 @@ final class BackupLedger {
     AssetKey key, {
     required String blake3,
     required int size,
+    bool originalOnly = false,
   }) => _tx(() async {
     final row = await _require(key);
     if (row.status != 'hashing') {
@@ -655,7 +786,10 @@ final class BackupLedger {
     }
     final sameUpload = row.uploadBlake3 == blake3 && row.uploadSize == size;
     // Read at last: the upload has its full number of attempts.
-    final waited = row.lastProblem == sharedUnreadable;
+    final waited =
+        row.lastProblem == sharedUnreadable ||
+        isOriginalChosen(row.lastProblem) ||
+        _isItemWait(row.lastProblem);
     await _update(
       key,
       AssetsCompanion(
@@ -664,6 +798,7 @@ final class BackupLedger {
         retryNotBefore: waited ? const Value(null) : const Value.absent(),
         blake3: Value(blake3),
         size: Value(size),
+        originalOnly: Value(originalOnly),
         uploadUrl: sameUpload ? const Value.absent() : const Value(null),
         idemKey: sameUpload ? const Value.absent() : const Value(null),
         uploadBlake3: sameUpload ? const Value.absent() : const Value(null),
@@ -671,6 +806,100 @@ final class BackupLedger {
       ),
     );
   });
+
+  /// The problem of a `done` row without its edit whose item the last whole pass did not
+  /// list: deleted, or no longer chosen. It is not named while it is away.
+  static const String editOutOfBackup = 'edit-out-of-backup';
+
+  /// Sets or lifts [editOutOfBackup] on every `done` row without its edit, by what a whole
+  /// pass [listed].
+  Future<void> noteListedWithoutEdit(
+    String deviceId, {
+    required bool Function(AssetRow row) listed,
+  }) => _tx(() async {
+    final rows =
+        await (_db.select(_db.assets)..where(
+              (a) =>
+                  a.deviceId.equals(deviceId) &
+                  a.status.equals('done') &
+                  a.originalOnly.equals(true),
+            ))
+            .get();
+    for (final row in rows) {
+      final problem = listed(row) ? null : editOutOfBackup;
+      if (row.lastProblem == problem) continue;
+      await _update(
+        AssetKey(
+          deviceId: deviceId,
+          localId: row.localId,
+          resource: row.resource,
+        ),
+        AssetsCompanion(lastProblem: Value(problem)),
+      );
+    }
+  });
+
+  /// Sets [leftOutAway] on the rows left out whose item a whole pass did not list, and lifts
+  /// it from those it [listed] again.
+  Future<void> noteListedLeftOut(
+    String deviceId, {
+    required bool Function(AssetRow row) listed,
+  }) => _tx(() async {
+    final rows =
+        await (_db.select(_db.assets)..where(
+              (a) =>
+                  a.deviceId.equals(deviceId) &
+                  a.status.equals('skipped') &
+                  a.lastProblem.isIn(const [leftOutByPerson, leftOutAway]),
+            ))
+            .get();
+    for (final row in rows) {
+      final problem = listed(row) ? leftOutByPerson : leftOutAway;
+      if (row.lastProblem == problem) continue;
+      await _update(
+        AssetKey(
+          deviceId: deviceId,
+          localId: row.localId,
+          resource: row.resource,
+        ),
+        AssetsCompanion(lastProblem: Value(problem)),
+      );
+    }
+  });
+
+  /// The edit of a row backed up without it did not arrive: it is not asked for before [until].
+  Future<void> deferEdit(AssetKey key, DateTime until) => _tx(
+    () => _update(
+      key,
+      AssetsCompanion(
+        retryNotBefore: Value(until.toUtc().millisecondsSinceEpoch),
+      ),
+    ),
+  );
+
+  /// The edit of an item backed up without it can be read now: the `done` row goes back to
+  /// `hashing` with its Files link, to be hashed and sent like any later edit.
+  Future<void> reopenForEdit(AssetKey key) => _tx(() async {
+    final row = await _require(key);
+    if (row.status != 'done' || row.originalOnly != true) {
+      throw LedgerInvalidTransition(from: row.status, to: 'hashing');
+    }
+    await _update(
+      key,
+      const AssetsCompanion(
+        status: Value('hashing'),
+        blake3: Value(null),
+        size: Value(null),
+        attempts: Value(0),
+        lastProblem: Value(null),
+      ),
+    );
+  });
+
+  /// The edited version turned out to hold exactly what is linked: nothing is missing.
+  Future<void> editIncluded(AssetKey key) => _tx(
+    () => _update(key, const AssetsCompanion(originalOnly: Value(false))),
+  );
 
   /// `hashing` to `uploading`; the content must have been hashed.
   ///

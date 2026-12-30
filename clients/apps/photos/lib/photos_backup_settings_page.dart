@@ -6,8 +6,10 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/automatic_backup.dart';
 import 'backup/backup_policy.dart';
+import 'device_word.dart';
 import 'photos_backup_album_choice.dart';
-import 'texts/en.dart';
+import 'texts/backup_rules_words.dart';
+import 'texts/backup_rules_words_en.dart';
 import 'texts/photos_texts.dart';
 
 /// What a set-up phone backs up, and when.
@@ -94,12 +96,6 @@ final class PhotosBackupChoices {
 
 /// An album backup fills that others see: with the household, or with [people] people.
 typedef SharedPhoneAlbum = ({String title, int people, bool household});
-
-/// Who sees [album], as words after "with", in [says].
-String sharedAlbumAudience(
-  SharedPhoneAlbum album, [
-  PhotosTexts says = const EnglishPhotosTexts(),
-]) => album.household ? says.yourHousehold : says.people(album.people);
 
 /// What the settings of a set-up backup read and change.
 final class PhotosBackupSettings {
@@ -199,6 +195,8 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
 
   PhotosTexts get _says => PhotosTexts.of(context);
 
+  BackupRulesWords get _rules => _says.backupWords.rules;
+
   Future<void> _read() async {
     _askShared();
     setState(() {
@@ -273,13 +271,14 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
           ? says.sharingUnknown
           : [
               for (final album in shared)
-                says.albumSharedWith(
+                _rules.isShared(
                   album.title,
-                  sharedAlbumAudience(album, says),
+                  household: album.household,
+                  people: album.people,
                 ),
               says.newPhoneAlbumPhotosShared,
             ].join(' '),
-      confirm: says.turnOn,
+      confirm: _rules.turnOn,
     );
   }
 
@@ -325,7 +324,7 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            StubeMessageBlock.error(message: says.settingsUnreadable),
+            StubeMessageBlock.error(message: _rules.unreadable),
             TextButton(
               key: const ValueKey('photos-backup-settings-read-again'),
               onPressed: _read,
@@ -349,15 +348,14 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
         _Outcome.saved || _Outcome.late => StubeMessageBlock.info(
           message: [
             says.saved,
-            if (_outcome == _Outcome.late) says.mayStillFinish,
+            if (_outcome == _Outcome.late) _rules.mayStillFinish,
             ?switch (failure) {
               null => null,
-              ScheduleFailure.schedule => says.scheduleFailed,
-              ScheduleFailure.cancel => says.cancelScheduleFailed,
+              final failure => _rules.scheduleFailed(failure, deviceWord()),
             },
           ].join(' '),
         ),
-        _Outcome.failed => StubeMessageBlock.error(message: says.saveFailed),
+        _Outcome.failed => StubeMessageBlock.error(message: _rules.notSaved),
       },
     );
     if (saved.off) {
@@ -412,7 +410,7 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
                       SharedPhoneAlbumsNotice(
                         shared,
                         divided: true,
-                        says: says,
+                        words: _rules,
                       ),
                 ],
               ),
@@ -446,12 +444,12 @@ class SharedPhoneAlbumsNotice extends StatelessWidget {
   const SharedPhoneAlbumsNotice(
     this.shared, {
     this.divided = false,
-    this.says = const EnglishPhotosTexts(),
+    this.words = const EnglishBackupRulesWords(),
     super.key,
   });
 
-  /// The words; English beside a screen that is not translated yet.
-  final PhotosTexts says;
+  /// The words, in the screen's language.
+  final BackupRulesWords words;
 
   /// Whether a line sets it off from a row above it.
   final bool divided;
@@ -467,7 +465,7 @@ class SharedPhoneAlbumsNotice extends StatelessWidget {
       builder: (context, read) {
         final albums = read.data ?? const [];
         if (!read.hasError && albums.isEmpty) return const SizedBox.shrink();
-        final words = Padding(
+        final notice = Padding(
           padding:
               EdgeInsets.symmetric(horizontal: tokens.space4) +
               (divided
@@ -476,24 +474,25 @@ class SharedPhoneAlbumsNotice extends StatelessWidget {
           child: read.hasError
               ? StubeMessageBlock.error(
                   plain: true,
-                  message: says.sharingUnchecked,
+                  message: words.couldNotCheckShared,
                 )
               : StubeMessageBlock.info(
                   plain: true,
                   message: [
                     for (final album in albums)
-                      says.albumSharedWith(
+                      words.isShared(
                         album.title,
-                        sharedAlbumAudience(album, says),
+                        household: album.household,
+                        people: album.people,
                       ),
-                    says.newAlbumPhotosShared,
+                    words.newFromTheseAreShared,
                   ].join('\n'),
                 ),
         );
-        if (!divided) return words;
+        if (!divided) return notice;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[const Divider(height: 1), words],
+          children: <Widget>[const Divider(height: 1), notice],
         );
       },
     );

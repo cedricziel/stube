@@ -232,7 +232,7 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 
 ## 41. Read backup health in Hub Settings
 
-- [x] 41.1 Show the same report and guarded recovery guidance in Hub. Prove with `backup_health_in_settings` and `backup_health_is_private`. Run Flutter checks, verify and required CI.
+- [x] 41.1 Show the same report, including whether the last update had a copy, and guarded recovery guidance in Hub. Prove with `backup_health_in_settings`, `backup_health_is_private`, `backup_update_copy_status_in_english`, `backup_update_copy_status_in_german` and `backup_update_copy_status_in_germanFormal`. Run Flutter checks, verify and required CI.
 
 ## 42. Record only backups that passed inspection
 

@@ -21,8 +21,8 @@ Requires: manage-mounts group 1 ("A household admin manages mounted folders in F
 
 Requires: manage-mounts group 1 ("A household admin manages mounted folders in Files").
 
-- [ ] 3.1 The tools for list, attach, scan and detach give the REST result and refuse the same people; prove with parity cases through the real server.
-- [ ] 3.2 The server admin's routes carry a documented `ParityExemption`; prove with the parity check at startup.
+- [x] 3.1 The tools for list, attach, scan and detach give the REST result and refuse the same people; prove with `stube` `tests/files_mount_tools.rs` through the real server.
+- [x] 3.2 `src/mount_tools.rs` documents the `ParityExemption` of the server admin's routes and of a scan that confirms something. The type names a tool, so it cannot record a route.
 
 ## 4. A server admin adds and removes folders in the app
 
@@ -35,3 +35,4 @@ Each task is one PR, in this order. No folder can be picked in an app before 4.1
 - [x] 4.3 The core keeps `instance_audit` for server admins only, and instance settings take `If-Match`; prove that a household owner and admin get 403, that the server's role cannot change an entry, that an entry outlives its account, that a failed change leaves no entry, and that an old version answers 412.
 - [x] 4.4 A server admin adds, renames and removes folders over the API; prove each refusal (absolute path, `..`, hidden folder, link, other filesystem, top folder itself, server's own folder also when bound inside a top folder, limits), the denied callers, a folder swapped for a link between adding and opening, the audit entries, and that a newer restore makes the folder unavailable until it is confirmed.
 - [x] 4.5 Admin → Storage adds, renames, confirms and removes folders, with the guide and its picture; prove with `web/system/test/admin/mounts.test.ts`.
+- [x] 4.6 A disk that gives no answer does not stop the server from starting; prove with `src/config.rs::a_disk_that_gives_no_answer_only_warns` and `tests/mounts_admin.rs::a_disk_that_gave_no_answer_at_startup_says_so`.

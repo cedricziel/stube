@@ -11,11 +11,13 @@
     IconButton,
     Checkbox,
     Dialog,
+    formAboveKeyboard,
     itemMenu,
   } from "@stube/ui";
   import { completeWord, type Menus } from "./item-actions.ts";
   import ItemMenus from "./ItemMenus.svelte";
   import TaskEditor from "./TaskEditor.svelte";
+  import { pastedItems, refusal } from "./pasted.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
   type Schemas = components["schemas"];
@@ -127,12 +129,54 @@
     due = "";
     assignee = undefined;
     label = "";
+    many = undefined;
     stale = false;
     conflict = false;
     invalid = false;
   }
   let rows = $state<Row[]>();
   let label = $state("");
+  /** Several tasks pasted at once, one on each line. */
+  let many = $state<string>();
+  const items = $derived(many === undefined ? [] : pastedItems(many));
+  const tooMuch = $derived(refusal(items));
+  async function paste(event: ClipboardEvent) {
+    const text = event.clipboardData?.getData("text/plain") ?? "";
+    const found = pastedItems(text);
+    if (many !== undefined || found.length < 2) return;
+    event.preventDefault();
+    many = [...pastedItems(label), ...found].join("\n");
+    label = "";
+    weekly = false;
+    await tick();
+    root?.querySelector<HTMLElement>("[data-new] textarea")?.focus();
+  }
+  async function keepOne() {
+    many = undefined;
+    await tick();
+    root?.querySelector<HTMLElement>("[data-new] input")?.focus();
+  }
+  function addMany() {
+    if (blocked || !selected || !items.length || tooMuch) return;
+    const { signal } = ctx;
+    const body = { labels: items, list_id: selected.id };
+    send(
+      (header) =>
+        client.POST("/api/tasks/v1/shopping/batch", {
+          params: { header },
+          body,
+          signal,
+        }),
+      {
+        gone: "That list was removed.",
+        focus: "[data-new] input",
+        done: () => {
+          many = undefined;
+          return false;
+        },
+      },
+    );
+  }
   let denied = $state(false);
   let stale = $state(false);
   let conflict = $state(false);
@@ -319,6 +363,7 @@
     if (!text) return;
     const write = {
       gone: "That list was removed.",
+      focus: "[data-new] input",
       done: () => {
         weekly = false;
         label = "";
@@ -777,7 +822,11 @@
     if (!document.hidden) void refresh();
   }}
 />
-<section aria-label="Household tasks" bind:this={root}>
+<section
+  aria-label="Household tasks"
+  bind:this={root}
+  {@attach formAboveKeyboard}
+>
   {#if denied}
     <p role="alert">You no longer have access to this list.</p>
   {:else}
@@ -911,11 +960,36 @@
           </form>
         {:else if selected}
           <form
+            data-new
+            onpaste={(e) => void paste(e)}
             onsubmit={(e) => {
               e.preventDefault();
-              submit();
+              if (many === undefined) submit();
+              else addMany();
             }}
           >
+            {#if many !== undefined}
+              <div class="many">
+                <TextField
+                  label="Tasks, one on each line"
+                  rows={8}
+                  error={tooMuch}
+                  disabled={blocked}
+                  bind:value={many}
+                />
+              </div>
+              <Button disabled={blocked} onclick={() => void keepOne()}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={blocked || !items.length || !!tooMuch}
+              >
+                Add {items.length}
+                {items.length === 1 ? "task" : "tasks"}
+              </Button>
+            {:else}
             <div class="grow">
               <TextField
                 label="Task"
@@ -960,6 +1034,7 @@
                 {/if}
               {/if}
             </div>
+            {/if}
           </form>
         {:else if !reading && !stale}
           <p>Choose a list to see its tasks.</p>
@@ -1143,7 +1218,7 @@
 
 <style>
   section {
-    height: 100%;
+    height: calc(100% - var(--keyboard, 0px));
     container-type: inline-size;
     color: var(--ink);
     font: var(--type-body);
@@ -1227,6 +1302,9 @@
   .grow {
     flex: 1 1 9rem;
     min-width: 0;
+  }
+  .many {
+    flex-basis: 100%;
   }
   .details {
     flex-basis: 100%;

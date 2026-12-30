@@ -147,4 +147,25 @@ class GermanTexts extends StubeTexts {
   String get licenses => 'Lizenzen';
   @override
   String get licensesMeaning => 'Open-Source-Software und Schriften';
+  @override
+  String get language => 'Sprache';
+  @override
+  String get deviceLanguage => 'Wie auf diesem Gerät';
+  @override
+  String get deviceLanguageAdvice =>
+      'Jedes Gerät verwendet seine eigene Sprache.';
+  @override
+  String get currentLanguage => 'Aktuell';
+  @override
+  String get languageNotSaved =>
+      'Die Sprache konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es noch einmal.';
+
+  @override
+  String get more => 'Mehr';
+  @override
+  String get allApps => 'Alle Apps';
+  @override
+  String countNew(int count) => '$count neu';
+  @override
+  String moreThanNew(int count) => 'mehr als $count neu';
 }

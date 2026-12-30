@@ -739,6 +739,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) => StubeProgressTray(
+        label: HubTexts.of(context).tasksInProgress,
         rows: [
           for (final entry in store.entries)
             Row(
@@ -754,7 +755,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                 for (final module in modules)
                   if (module.id == entry.moduleId && module.id != _open)
                     IconButton(
-                      tooltip: 'Return to ${module.name}',
+                      tooltip: HubTexts.of(context).returnTo(module.name),
                       icon: const StubeIcon('chevron-right'),
                       onPressed: () {
                         if (!_isCurrentHousehold(store.householdId) ||
@@ -2032,10 +2033,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   void _loaded(List<ModuleItem> items) {
     _rememberHousehold();
+    final language = StubeLanguageScope.of(context).tag;
     final found = moduleDestinations(items);
     final before = _modules.value == null
         ? null
-        : moduleDestinations(_modules.value!);
+        : moduleDestinations(_modules.value!, language: language);
     var turnedOff = '';
     var open = _open;
     final wasOpen = _open;
@@ -2062,8 +2064,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       _open = open;
     });
     if (turnedOff.isNotEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('$turnedOff was turned off')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(HubTexts.of(context).turnedOff(turnedOff))),
+      );
     }
     _deliverShared();
     _deliverSharedFiles();
@@ -2120,7 +2123,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     }
     final items = _modules.value;
     if (items == null) return const Scaffold(body: StubeLoading());
-    final modules = moduleDestinations(items);
+    final modules = moduleDestinations(
+      items,
+      language: StubeLanguageScope.of(context).tag,
+    );
     final enabled = items.where((module) => module.enabled).length;
     final hostsFiles = _hostsFiles;
     final says = HubTexts.of(context);
@@ -2217,6 +2223,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             httpClient: widget.httpClient,
             onAuthenticationFailure: _endSession,
           ),
+          const StubeLanguageTile(icon: 'language'),
           const StubeLicensesTile(appName: 'Stube Hub'),
         ],
       ),
@@ -2258,7 +2265,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       actions: [
         ...bell,
         IconButton(
-          tooltip: 'Account and settings',
+          tooltip: says.accountAndSettings,
           onPressed: () => _selectDestination(_settingsId),
           icon: const StubeIcon('user'),
         ),
@@ -2278,19 +2285,23 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         if (searchable.isNotEmpty)
           HomeTile(
             id: 'search',
-            label: 'Search',
+            label: says.search,
             icon: 'search',
             onTap: _searchHousehold,
           ),
       ],
-      empty: modules.isEmpty
-          ? 'No apps are turned on for this household.'
-          : null,
+      empty: modules.isEmpty ? says.noApps : null,
     );
     final destinations = <StubeDestination>[
-      StubeDestination(label: 'Home', icon: 'household', page: home),
+      StubeDestination(
+        id: _homeId,
+        label: says.home,
+        icon: 'household',
+        page: home,
+      ),
       for (final module in modules)
         StubeDestination(
+          id: module.id,
           label: module.name,
           icon: module.icon,
           // A hosted module's webview stays mounted while another destination is open.
@@ -2302,64 +2313,74 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           page: native(module)
               ? covered || !visited(module)
                     ? const SizedBox.shrink()
-                    : NativeModulePage(
+                    : StubeUntranslated(
                         key: ValueKey<String>(module.id),
-                        mount: _nativeMountFor(module.id),
-                        module: byId[module.id]!,
-                        serverName: widget.session.server.info.name,
-                        serverOrigin: widget.session.server.origin,
-                        openInBrowser: _openModuleInBrowser,
-                        onSignInAgain: widget.onSignInAgain,
+                        child: NativeModulePage(
+                          mount: _nativeMountFor(module.id),
+                          module: byId[module.id]!,
+                          serverName: widget.session.server.info.name,
+                          serverOrigin: widget.session.server.origin,
+                          openInBrowser: _openModuleInBrowser,
+                          onSignInAgain: widget.onSignInAgain,
+                        ),
                       )
               : hosted(module)
               ? covered
                     ? const SizedBox.shrink()
-                    : HostedModulePage(
+                    : StubeUntranslated(
                         key: ValueKey<String>(module.id),
-                        mount: _mountFor(module.id),
-                        module: byId[module.id]!,
-                        serverName: widget.session.server.info.name,
-                        serverOrigin: widget.session.server.origin,
-                        openInBrowser: _openModuleInBrowser,
-                        holdsReadScope: () =>
-                            widget.session.tokens.hasScope('${module.id}:read'),
-                        onSignInAgain: widget.onSignInAgain,
+                        child: HostedModulePage(
+                          mount: _mountFor(module.id),
+                          module: byId[module.id]!,
+                          serverName: widget.session.server.info.name,
+                          serverOrigin: widget.session.server.origin,
+                          openInBrowser: _openModuleInBrowser,
+                          holdsReadScope: () => widget.session.tokens.hasScope(
+                            '${module.id}:read',
+                          ),
+                          onSignInAgain: widget.onSignInAgain,
+                        ),
                       )
-              : ModuleBrowserLanding(
+              : StubeUntranslated(
                   key: ValueKey<String>(module.id),
-                  module: byId[module.id]!,
-                  serverName: widget.session.server.info.name,
-                  serverOrigin: widget.session.server.origin,
-                  openInBrowser: _openModuleInBrowser,
+                  child: ModuleBrowserLanding(
+                    module: byId[module.id]!,
+                    serverName: widget.session.server.info.name,
+                    serverOrigin: widget.session.server.origin,
+                    openInBrowser: _openModuleInBrowser,
+                  ),
                 ),
         ),
       StubeDestination(
-        label: 'Settings',
+        id: _settingsId,
+        label: says.settings,
         icon: 'settings',
-        title: 'Settings',
+        title: says.settings,
         page: settings,
       ),
     ];
     final ids = [_homeId, for (final module in modules) module.id, _settingsId];
     final current = ids.indexOf(_open).clamp(0, ids.length - 1);
     return _coverDuringAccountChange(
-      StubeScaffold(
-        actions: [
-          // Home has a tile for it.
-          if (searchable.isNotEmpty)
-            IconButton(
-              tooltip: 'Search household',
-              onPressed: _searchHousehold,
-              icon: const StubeIcon('search'),
-            ),
-          ...bell,
-        ],
-        // Home draws its own top line.
-        showBar: ids[current] != _homeId,
-        destinations: destinations,
-        current: current,
-        onSelected: (index) => _selectDestination(ids[index]),
-        aboveNavigation: _progressTray(modules),
+      StubeTranslated(
+        child: StubeScaffold(
+          actions: [
+            // Home has a tile for it.
+            if (searchable.isNotEmpty)
+              IconButton(
+                tooltip: says.searchHousehold,
+                onPressed: _searchHousehold,
+                icon: const StubeIcon('search'),
+              ),
+            ...bell,
+          ],
+          // Home draws its own top line.
+          showBar: ids[current] != _homeId,
+          destinations: destinations,
+          current: current,
+          onSelected: (index) => _selectDestination(ids[index]),
+          aboveNavigation: _progressTray(modules),
+        ),
       ),
     );
   }
@@ -2401,8 +2422,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                 color: Theme.of(context).colorScheme.surface,
                 child: StubeLoading(
                   label: target == null
-                      ? 'Signing out…'
-                      : 'Switching to ${target.name}…',
+                      ? HubTexts.of(context).signingOut
+                      : HubTexts.of(context).switchingTo(target.name),
                 ),
               ),
             ),

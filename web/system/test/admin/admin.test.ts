@@ -33,17 +33,36 @@ describe("Admin", () => {
     expect(screen.queryByRole("navigation")).toBeNull();
   });
 
-  it("root_opens_overview", async () => {
+  it("root_opens_the_backups_for_who_runs_the_server", async () => {
     openAdmin({
-      api: { "GET /api/v1/household": { id: "h", name: "Home" } },
+      api: {
+        "GET /api/v1/me": { instance_admin: true },
+        "GET /api/v1/system/backup": { backup: null, alert: null },
+      },
     });
     expect(
-      await screen.findByRole("heading", { name: "Overview" }),
+      await screen.findByRole("heading", { level: 2, name: "Backups" }),
     ).toBeTruthy();
     expect(
       screen
-        .getByRole("link", { name: "Overview" })
+        .getByRole("link", { name: "Backups" })
         .getAttribute("aria-current"),
     ).toBe("page");
+    // Said once, not as the page's title and again above the text.
+    expect(screen.getAllByRole("heading", { name: "Backups" })).toHaveLength(1);
+  });
+
+  it("root_opens_members_for_an_owner_who_does_not_run_the_server", async () => {
+    openAdmin({
+      api: {
+        "GET /api/v1/me": { instance_admin: false },
+        "GET /api/v1/household": { id: "h", name: "Home" },
+        "GET /api/v1/household/members": members,
+      },
+    });
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Members" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Backups" })).toBeNull();
   });
 });

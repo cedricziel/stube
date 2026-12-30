@@ -183,6 +183,25 @@ void main() {
     expect(host.failureCode, isNull);
   });
 
+  test('the_next_page_starts_in_the_new_locale', () async {
+    final host = make()..locale = 'de';
+    await host.open();
+    await settle();
+    expect(page.pages.last.html, contains('"locale":"de"'));
+
+    host.locale = 'en-GB';
+    expect(page.pages.last.html, contains('"locale":"de"'));
+    post({
+      'id': 1,
+      'method': 'failed',
+      'args': {'code': 'whatever', 'message': 'x'},
+    });
+    await settle();
+    await host.retry();
+    await settle();
+    expect(page.pages.last.html, contains('"locale":"en-GB"'));
+  });
+
   test('page_reporting_ready_mounts_the_module', () async {
     final host = make();
     await mount(host);

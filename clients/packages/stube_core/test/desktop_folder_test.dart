@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:stube_api/stube_api.dart' show StubeClient;
 import 'package:stube_core/desktop_folder.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:test/test.dart';
@@ -149,14 +150,14 @@ void main() {
   });
 
   late DesktopFolder source;
-  late bool active, denied, stop, changed, hidden;
+  late bool active, denied, stop, changed, hidden, corrupt;
   late List<String> installed, reports;
   late int downloads;
   int? stopStatus;
   setUp(() {
     active = true;
     stopStatus = null;
-    hidden = denied = stop = changed = false;
+    hidden = denied = stop = changed = corrupt = false;
     installed = [];
     reports = [];
     downloads = 0;
@@ -179,6 +180,7 @@ void main() {
         if (path.endsWith('/content')) {
           downloads++;
           if (hidden && downloads == 2) return http.Response('{}', 404);
+          if (corrupt) return http.Response('oops', 200);
           if (stop) active = false;
           return http.Response('day', 200);
         }
@@ -275,5 +277,35 @@ void main() {
     changed = true;
     expect((await run()).verified, 0);
     expect(reports, ['conflict']);
+  });
+  test('mac_mismatch_installs_and_reports_nothing', () async {
+    corrupt = true;
+    await expectLater(run(), throwsA(isA<StateError>()));
+    expect(installed, ['ready']);
+    expect(downloads, 1);
+    expect(reports, isEmpty);
+  });
+  test('mismatch_reports_received_digest', () async {
+    final client = StubeClient(
+      baseUrl: Uri.https('example.org'),
+      httpClient: MockClient((_) async => http.Response('bad', 200)),
+    );
+    final node = FilesNode.parse({
+      'id': 'stube:files:file:00000000-0000-4000-8000-000000000003',
+      'kind': 'file',
+      'name': '3.txt',
+      'blake3': digest(utf8.encode('day')),
+    }, 'test');
+    await expectLater(
+      verifiedDownload(client, node),
+      throwsA(
+        allOf(
+          isA<StateError>(),
+          isA<DownloadMismatch>()
+              .having((e) => e.received, 'received', digest(utf8.encode('bad')))
+              .having((e) => e.message, 'message', 'Changed during download'),
+        ),
+      ),
+    );
   });
 }

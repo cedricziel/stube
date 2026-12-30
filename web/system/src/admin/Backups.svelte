@@ -12,7 +12,14 @@
   type Report = Schemas["BackupReport"];
   type LastUpdate = Schemas["LastUpdate"];
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let {
+    ctx,
+    heading = true,
+  }: {
+    ctx: ModuleContext;
+    /** False where the page's title already says it. */
+    heading?: boolean;
+  } = $props();
 
   let attempt = $state(0);
 
@@ -47,7 +54,7 @@
 {#await isInstanceAdmin(ctx) then admin}
   {#if admin}
     <section>
-      <h3 class="type-heading">{t.backups.title}</h3>
+      {#if heading}<h3 class="type-heading">{t.backups.title}</h3>{/if}
       {#key attempt}
         <Loaded {load}>
           {#snippet children({ backup, alert, last_update }: Report)}

@@ -136,6 +136,16 @@ describe("host page", () => {
     expect(shadow.contains(run.el!)).toBe(true);
   });
 
+  it("session_locale_is_the_one_the_app_passes", async () => {
+    const run = await mountFiles({ config: { locale: "de-x-formal" } });
+    expect(run.ctx.session.locale).toBe("de-x-formal");
+  });
+
+  it("session_locale_is_the_webviews_without_one", async () => {
+    const run = await mountFiles();
+    expect(run.ctx.session.locale).toBe(navigator.language);
+  });
+
   it("bridge_covers_module_context_members", async () => {
     const run = await mountFiles();
     assertHostConformance(run.ctx);

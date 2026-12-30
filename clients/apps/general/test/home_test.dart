@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:general/incoming_links.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/modules/native_modules.dart';
+import 'package:general/notifications/notifications_page.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -63,6 +64,7 @@ void main() {
     Size size = const Size(390, 844),
     double textScale = 1,
     ThemeData? theme,
+    StubeLanguage language = StubeLanguage.english,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -73,7 +75,7 @@ void main() {
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(textScaler: TextScaler.linear(textScale)),
-          child: child!,
+          child: StubeLanguageScope(language: language, child: child!),
         ),
         home: ModuleShell(
           session: session,
@@ -619,6 +621,108 @@ void main() {
     await resume(tester);
     expect(find.textContaining('Good evening'), findsOneWidget);
     expect(find.text('Saturday, March 21, 2026'), findsOneWidget);
+  });
+
+  testWidgets('home_and_the_navigation_are_in_german', (tester) async {
+    households.modules[homeId] = [
+      navModule('files', 'Files', icon: 'folder', german: 'Dateien'),
+      navModule('photos', 'Photos', icon: 'photos', german: 'Fotos'),
+      navModule('recipes', 'Recipes'),
+    ];
+    newPhotos();
+    hostFiles();
+    server.tripHits = [
+      hit(
+        file,
+        'Mietvertrag.pdf',
+        changed: now.subtract(const Duration(hours: 2)),
+        subtitle: 'Zuhause',
+      ),
+    ];
+    await open(tester, language: StubeLanguage.german);
+    await waitFor(tester, find.text('Mach weiter, wo du warst'));
+    await waitFor(tester, find.text('Neue Fotos von Sam Reed'));
+
+    List<String?> said() => [
+      for (final text in tester.widgetList<Text>(find.byType(Text))) text.data,
+    ];
+    expect(
+      said(),
+      unorderedEquals([
+        'Flat',
+        startsWith('Guten Morgen'),
+        'Freitag, 20. März 2026',
+        'Dateien',
+        'Fotos',
+        'Recipes',
+        'Suche',
+        'Neue Fotos von Sam Reed',
+        '+2',
+        '7 neu in Summer · vor 2 Std.',
+        'Album öffnen',
+        'Mach weiter, wo du warst',
+        'Mietvertrag.pdf',
+        startsWith('Geändert · vor 2 Std.'),
+        'Start',
+        'Dateien',
+        // The badge with the new photos.
+        '2',
+        'Fotos',
+        'Mehr',
+      ]),
+    );
+    expect(find.byTooltip('Konto und Einstellungen'), findsOneWidget);
+
+    await tester.tap(find.text('Mehr'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alle Apps'), findsOneWidget);
+    await tester.tap(find.widgetWithText(ListTile, 'Einstellungen'));
+    await settle(tester);
+    expect(find.widgetWithText(AppBar, 'Einstellungen'), findsOneWidget);
+    expect(find.byTooltip('Im Haushalt suchen'), findsOneWidget);
+  });
+
+  testWidgets('the_bell_counts_in_german', (tester) async {
+    final unread = ValueNotifier(0);
+    addTearDown(unread.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: StubeLanguageScope(
+          language: StubeLanguage.german,
+          child: Scaffold(
+            body: NotificationsBell(
+              unread: unread,
+              onPressed: () {},
+              onShownAgain: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    for (final (count, said) in [
+      (0, 'Benachrichtigungen'),
+      (3, 'Benachrichtigungen, 3 ungelesen'),
+      (100, 'Benachrichtigungen, mehr als 99 ungelesen'),
+    ]) {
+      unread.value = count;
+      await tester.pump();
+      expect(find.byTooltip(said), findsOneWidget);
+    }
+  });
+
+  testWidgets('home_fits_a_small_screen_with_large_german_text', (
+    tester,
+  ) async {
+    newPhotos();
+    await open(
+      tester,
+      size: const Size(320, 640),
+      textScale: 2,
+      language: StubeLanguage.germanFormal,
+    );
+    await waitFor(tester, find.text('Neue Fotos von Sam Reed'));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('the_newest_album_with_new_photos_is_shown', (tester) async {

@@ -12,6 +12,7 @@ import 'backup/run_progress.dart';
 import 'device_word.dart';
 import 'photos_backup_status.dart';
 import 'photos_backup_status_screen.dart' show photosBackupListLimit;
+import 'texts/backup_words.dart';
 
 /// Reads one device's backup status from its ledger and carries out "Retry failed" (mobile-apps
 /// 18.1b).
@@ -35,16 +36,20 @@ class PhotosBackupStatusController {
     required this._ledger,
     required this._deviceId,
     this.listLimit = photosBackupListLimit,
-    String Function(AssetRow row, [List<AssetRow>? parts])? describe,
+    this._describe,
+    this._words = _english,
     this._now = DateTime.now,
     this._sentConfirming,
     this._includeVideos,
     this.readEvery = const Duration(seconds: 2),
-  }) : _describe = describe ?? photosBackupItemName;
+  });
 
   final BackupLedger _ledger;
   final String _deviceId;
-  final String Function(AssetRow row, [List<AssetRow>? parts]) _describe;
+  final String Function(AssetRow row, [List<AssetRow>? parts])? _describe;
+
+  /// The language of names and reasons, asked at each read.
+  final BackupWords Function() _words;
   final DateTime Function() _now;
   final Future<int?> Function()? _sentConfirming;
 
@@ -199,6 +204,36 @@ class PhotosBackupStatusController {
     if (!keepOnFailure) _retryError = false;
     _ledgerStatus = next;
     _publish();
+  }
+
+  /// Leaves the item of the row [id] out of the backup, or with [back] takes it in again.
+  Future<void> leaveOut(String id, {bool back = false}) => _decide(id, (key) {
+    return back
+        ? _ledger.takeBack(key.deviceId, key.localId)
+        : _ledger.leaveOut(key.deviceId, key.localId);
+  });
+
+  /// Has the next run send the original of the row [id] instead of its edit.
+  Future<void> backUpOriginal(String id) => _decide(id, _ledger.chooseOriginal);
+
+  Future<void> _decide(
+    String id,
+    Future<void> Function(AssetKey key) act,
+  ) async {
+    if (_disposed) return;
+    final bar = id.lastIndexOf('|');
+    try {
+      await act(
+        AssetKey(
+          deviceId: _deviceId,
+          localId: id.substring(0, bar),
+          resource: id.substring(bar + 1),
+        ),
+      );
+    } on Object {
+      // The row stays as it is and can be pressed again.
+    }
+    await refresh();
   }
 
   /// Puts the failed items of this device back in the queue, once at a time, then reads again.
@@ -448,11 +483,12 @@ class PhotosBackupStatusController {
         for (final row in snapshot.failedRows)
           PhotosBackupFailedItem(
             id: _idOf(row),
-            name: _describe(row, parts(row)),
+            name: _name(row, parts(row)),
             reason: photosBackupItemFailure(
               row,
               parts(row),
               includeVideos: videos,
+              words: _words(),
             ),
           ),
       ],
@@ -460,8 +496,18 @@ class PhotosBackupStatusController {
       waiting: [
         for (final row in snapshot.openRows) _waitingItem(row, parts(row), now),
       ],
+      leftOutCount: snapshot.leftOutByPerson,
+      leftOut: [
+        for (final row in snapshot.leftOutByPersonRows)
+          _waitingItem(row, parts(row), now),
+      ],
       sentCount: sent,
       unreadSharedCount: snapshot.unreadShared,
+      withoutEditCount: snapshot.withoutEdit,
+      withoutEdit: [
+        for (final row in snapshot.withoutEditRows)
+          (id: _idOf(row), name: _name(row, parts(row))),
+      ],
       tooLargeCount: snapshot.tooLarge,
       tooLarge: [
         for (final row in snapshot.tooLargeRows)
@@ -469,11 +515,14 @@ class PhotosBackupStatusController {
             row,
             parts(row),
             now,
-            detail: photosBackupTooLargePart(row, parts(row)),
+            detail: photosBackupTooLargePart(row, parts(row), words: _words()),
           ),
       ],
     );
   }
+
+  String _name(AssetRow row, List<AssetRow> parts) =>
+      _describe?.call(row, parts) ?? photosBackupItemName(row, parts, _words());
 
   PhotosBackupWaitingItem _waitingItem(
     AssetRow row,
@@ -487,16 +536,35 @@ class PhotosBackupStatusController {
         : DateTime.fromMillisecondsSinceEpoch(until, isUtc: true);
     // A wait whose time has come is no wait: the item is ready for the next run.
     final active = wait != null && now.isBefore(wait);
+    final hold = row.lastProblem == BackupLedger.sharedUnreadable
+        // A shared item's wait is for iCloud, not for the server.
+        ? PhotosBackupHold.unreadableShared
+        : active
+        ? PhotosBackupHold.serverBusy
+        : _holdOf(row);
+    final stuck =
+        row.attempts >= BackupLedger.maxAttempts &&
+        const {
+          PhotosBackupHold.originalCloud,
+          PhotosBackupHold.originalEdit,
+          PhotosBackupHold.unreadableOriginal,
+          PhotosBackupHold.unreadableShared,
+        }.contains(hold);
     return PhotosBackupWaitingItem(
       id: _idOf(row),
-      name: _describe(row, parts),
-      detail: detail,
-      // A shared item's wait is for iCloud, not for the server.
-      hold: row.lastProblem == BackupLedger.sharedUnreadable
-          ? PhotosBackupHold.unreadableShared
-          : active
-          ? PhotosBackupHold.serverBusy
-          : _holdOf(row),
+      name: _name(row, parts),
+      canLeaveOut: stuck,
+      // Only where there is an edit to do without, of a photo or video of one's own.
+      canUseOriginal:
+          stuck &&
+          hold == PhotosBackupHold.originalEdit &&
+          !BackupLedger.isOriginalChosen(row.lastProblem) &&
+          // A linked file that is not the original would be refused.
+          row.fileId == null &&
+          row.sharedAlbumIds == null &&
+          (row.resource == 'photo' || row.resource == 'video'),
+      detail: detail ?? _systemErrorLine(row, _words()),
+      hold: hold,
       retryAt: active ? wait.toLocal() : null,
     );
   }
@@ -508,6 +576,8 @@ PhotosBackupHold _storageHold(StorageScope scope) => switch (scope) {
   StorageScope.instance => PhotosBackupHold.storageFullInstance,
   StorageScope.unknown => PhotosBackupHold.storageFull,
 };
+
+BackupWords _english() => const EnglishBackupWords();
 
 String _idOf(AssetRow row) => '${row.localId}|${row.resource}';
 
@@ -521,8 +591,17 @@ PhotosBackupHold _holdOf(AssetRow row) {
     if (row.lastProblem == OriginalWait.location.problem) {
       return PhotosBackupHold.waitingForLocation;
     }
-    if (row.lastProblem == OriginalWait.unreadable.problem) {
+    final why = BackupLedger.waitReason(row.lastProblem)?.split(':').first;
+    if (why == OriginalWait.unreadable.problem) {
       return PhotosBackupHold.unreadableOriginal;
+    }
+    for (final hold in const [
+      PhotosBackupHold.originalOffline,
+      PhotosBackupHold.originalPhoneFull,
+      PhotosBackupHold.originalCloud,
+      PhotosBackupHold.originalEdit,
+    ]) {
+      if (why == hold.code) return hold;
     }
   }
   return row.status == 'pending' && row.lastProblem != null
@@ -530,67 +609,69 @@ PhotosBackupHold _holdOf(AssetRow row) {
       : PhotosBackupHold.queued;
 }
 
+// The code kept after a reason that does not say enough by itself.
+String? _systemErrorLine(AssetRow row, BackupWords words) {
+  final problem = BackupLedger.waitReason(row.lastProblem);
+  if (problem == null || !problem.startsWith('original-')) return null;
+  final colon = problem.indexOf(':');
+  return colon < 0 ? null : words.errorCode(problem.substring(colon + 1));
+}
+
 /// What a list row calls the item of [parts] (else of [row] alone): its kind and the day it was
 /// taken (else last changed), because the ledger holds no file name for an item that was not
 /// sent yet.
-String photosBackupItemName(AssetRow row, [List<AssetRow>? parts]) {
+String photosBackupItemName(
+  AssetRow row, [
+  List<AssetRow>? parts,
+  BackupWords words = const EnglishBackupWords(),
+]) {
   final resources = {
     for (final part in parts ?? [row]) part.resource,
   };
   final kind = resources.contains('paired_video')
-      ? 'Live Photo'
+      ? BackupItemKind.livePhoto
       : resources.contains('photo')
-      ? 'Photo'
+      ? BackupItemKind.photo
       : resources.contains('video')
-      ? 'Video'
-      : 'Other version';
-  final day = DateTime.fromMillisecondsSinceEpoch(
-    row.takenAt ?? row.modifiedAt,
+      ? BackupItemKind.video
+      : BackupItemKind.other;
+  return words.itemName(
+    kind,
+    DateTime.fromMillisecondsSinceEpoch(row.takenAt ?? row.modifiedAt),
   );
-  String two(int n) => n.toString().padLeft(2, '0');
-  return '$kind, ${day.year}-${two(day.month)}-${two(day.day)}';
 }
 
 /// The words for a failed item's problem [code], naming what [resource] is. Only a fixed set
 /// of codes has words; any other code, and no code, gets a plain sentence, so a row never shows
-/// raw text.
+/// raw text. [part] names the one half of an item that failed, the video of a Live Photo say.
 String photosBackupFailureReason(
   String? code, {
   required String resource,
   TargetPlatform? platform,
-  String? part,
-}) {
-  // [part] names the one half of an item that failed, the video of a Live Photo say.
-  final kind = switch (resource) {
-    'video' => 'video',
-    'paired_video' => 'Live Photo',
-    _ => 'photo',
-  };
-  final it = part == null ? 'this $kind' : 'the $part';
-  final start = '${it[0].toUpperCase()}${it.substring(1)}';
-  return switch (code) {
-    // "Photos" is Apple's app: on Android it could be read as ours.
-    'read-failed' =>
-      (platform ?? defaultTargetPlatform) == TargetPlatform.android
-          ? 'Your ${deviceWord(platform)} couldn’t read $it. Check that '
-                'it opens on your ${deviceWord(platform)}, then retry.'
-          : 'Your ${deviceWord(platform)} couldn’t read $it. '
-                'Open it once in Photos, then retry.',
-    'source-changed' => '$start changed while it was being sent.',
-    'digest-mismatch' => '$start arrived damaged, so Stube did not keep it.',
-    'claim-lost' => 'Stube couldn’t finish saving $it.',
-    _ => '$start couldn’t be backed up.',
-  };
-}
+  BackupItemPart? part,
+  BackupWords words = const EnglishBackupWords(),
+}) => words.failure(
+  code,
+  part:
+      part ??
+      switch (resource) {
+        'video' => BackupItemPart.video,
+        'paired_video' => BackupItemPart.livePhoto,
+        _ => BackupItemPart.photo,
+      },
+  device: deviceWord(platform),
+  android: (platform ?? defaultTargetPlatform) == TargetPlatform.android,
+);
 
-/// What the parts of an item are called in a sentence about one of them; null where they are
-/// not told apart (a single part).
-({String photo, String other})? _halves(List<AssetRow> parts) {
+// The names of the two halves of an item kept as a pair; null for any other item.
+({BackupItemPart photo, BackupItemPart other})? _halves(List<AssetRow> parts) {
   final resources = {for (final part in parts) part.resource};
   if (!resources.contains('photo') || resources.length < 2) return null;
   return (
-    photo: 'photo',
-    other: resources.contains('paired_video') ? 'video part' : 'other version',
+    photo: BackupItemPart.stillHalf,
+    other: resources.contains('paired_video')
+        ? BackupItemPart.videoHalf
+        : BackupItemPart.otherHalf,
   );
 }
 
@@ -601,6 +682,7 @@ String photosBackupItemFailure(
   List<AssetRow> parts, {
   required bool includeVideos,
   TargetPlatform? platform,
+  BackupWords words = const EnglishBackupWords(),
 }) {
   final names = _halves(parts);
   final failed = [
@@ -615,6 +697,7 @@ String photosBackupItemFailure(
           ? 'paired_video'
           : parts.first.resource,
       platform: platform,
+      words: words,
     );
   }
   final still = row.resource == 'photo';
@@ -625,17 +708,22 @@ String photosBackupItemFailure(
     resource: row.resource,
     platform: platform,
     part: still ? names.photo : names.other,
+    words: words,
   );
   return switch (other.status) {
-    'done' => '$reason The $rest is on Stube.',
+    'done' => '$reason ${words.restOnStube(rest)}',
     'skipped' when other.lastProblem == PhotosBackupHold.tooLarge.code =>
-      '$reason The $rest is too large.',
+      '$reason ${words.restTooLarge(rest)}',
     _ => reason,
   };
 }
 
 /// For an item with one half too large and the other on Stube, which is which; null otherwise.
-String? photosBackupTooLargePart(AssetRow row, List<AssetRow> parts) {
+String? photosBackupTooLargePart(
+  AssetRow row,
+  List<AssetRow> parts, {
+  BackupWords words = const EnglishBackupWords(),
+}) {
   final names = _halves(parts);
   if (names == null) return null;
   final still = row.resource == 'photo';
@@ -644,5 +732,5 @@ String? photosBackupTooLargePart(AssetRow row, List<AssetRow> parts) {
   final (there, here) = still
       ? (names.other, names.photo)
       : (names.photo, names.other);
-  return 'The $there is on Stube. The $here is too large.';
+  return '${words.restOnStube(there)} ${words.restTooLarge(here)}';
 }

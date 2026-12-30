@@ -2,6 +2,7 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
+import { iPhone, touchScreen } from "../../../../../web/packages/ui/test/iphone.ts";
 import { club, Fake, newEvent, place } from "./fake.ts";
 
 beforeEach(() => {
@@ -11,11 +12,14 @@ afterEach(async () => {
   cleanup();
   vi.restoreAllMocks();
   vi.useRealTimers();
+  document.body.style.paddingBottom = "";
+  window.scrollTo(0, 0);
   await page.viewport(360, 740);
 });
 
 async function open(width: number, height: number) {
   await page.viewport(width, height);
+  touchScreen();
   const fake = new Fake();
   fake.calendars.push(place(club, "added", "Club", "red"));
   const view = fake.open();
@@ -36,6 +40,7 @@ const bar = (form: HTMLElement) => {
   );
   return parent(save);
 };
+
 /** What Tab reaches, in its order. */
 const stops = (form: HTMLElement) =>
   [
@@ -141,6 +146,52 @@ test("at 150 percent the keyboard leaves Save and the field in view", async () =
   seen.dispatchEvent(new Event("resize"));
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(box(save).bottom).toBeGreaterThan(200);
+});
+
+test.each([
+  ["100 percent", "Title", 750, 219, 50, 119],
+  ["100 percent", "Place", 750, 219, 50, 110],
+  ["150 percent", "Title", 500, 146, 33, 107],
+  ["150 percent", "Place", 500, 146, 33, 77],
+  // A move this large leaves less of the page in view than the keyboard does.
+  ["150 percent", "Title", 500, 130, 31, 109],
+])(
+  "on a phone held sideways at %s the keyboard leaves %s in view",
+  async (_, name, width, height, left, moved) => {
+    const { view } = await open(width, height);
+    const { keyboard } = await iPhone(view.container, 42);
+    const field = view.getByLabelText(name);
+    field.focus();
+    keyboard(left, moved);
+    // The room may be lower than the field.
+    const whole = Math.min(left, box(field).height) - 1;
+    await waitFor(() => {
+      const { top, bottom } = box(field);
+      expect(Math.min(bottom, left) - Math.max(top, 0)).toBeGreaterThanOrEqual(
+        whole,
+      );
+    });
+  },
+);
+
+test.each([
+  ["in the middle", 476, 66],
+  ["low", 397, 186],
+])("at 150 percent Save is in view after a tap %s", async (_, all, moved) => {
+  const { view, form } = await open(268, all);
+  const { keyboard } = await iPhone(view.container);
+  const where = view.getByLabelText("Place");
+  where.scrollIntoView({ block: "center" });
+  where.focus({ preventScroll: true });
+  keyboard(256, moved);
+  const save = view.getByRole("button", { name: "Save" });
+  await waitFor(() => {
+    expect(box(save).bottom).toBeLessThanOrEqual(256);
+  });
+  await waitFor(() => {
+    expect(box(where).bottom).toBeLessThanOrEqual(box(bar(form)).top);
+  });
+  expect(box(where).top).toBeGreaterThanOrEqual(0);
 });
 
 test("Save does not take the room of a very low page", async () => {

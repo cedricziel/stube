@@ -1,11 +1,14 @@
 //! The `[modules.files]` section (files design D14 and "Configuration").
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use stube_sdk::ModuleError;
+
+use crate::root_look::PATIENCE;
 
 /// The key prefix every error and warning names.
 const PREFIX: &str = "modules.files";
@@ -123,6 +126,39 @@ impl ProtectedPath {
     }
 }
 
+/// What was at a configured path when the server started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    /// A directory.
+    Present,
+    /// Nothing.
+    Missing,
+    /// The disk gave no answer in time.
+    Unreadable,
+}
+
+impl Presence {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Present => "present",
+            Self::Missing => "missing",
+            Self::Unreadable => "unreadable",
+        }
+    }
+}
+
+/// What [`FilesConfig::check`] found out about a section without unsafe mounts.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Checked {
+    /// What to log, each naming its key.
+    pub warnings: Vec<String>,
+    /// Each configured path.
+    pub paths: BTreeMap<PathBuf, Presence>,
+}
+
+/// Whether there is a directory at a path, or why it is no safe mount.
+type Found = Result<Presence, String>;
+
 /// The system directories no mount may overlap. The core's own directories (`server.data_dir`,
 /// `blobs.path`, `blobs.staging_dir`, the master key's directory) join them once the core
 /// hands them to modules (files design, "Cross-change needs", core-foundation).
@@ -152,15 +188,37 @@ impl FilesConfig {
         })
     }
 
+    /// The warnings of [`Self::check`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::check`].
+    pub fn validate(&self, protected: &[ProtectedPath]) -> Result<Vec<String>, ModuleError> {
+        Ok(self.check(protected)?.warnings)
+    }
+
     /// Checks every mount against the rules of design D14, with `protected` as the paths no
-    /// mount may overlap; returns the warnings. A mount path that does not exist only warns (the mount starts
-    /// `unavailable`).
+    /// mount may overlap. A path that does not exist, or whose disk gives no answer, only
+    /// warns (the mount starts `unavailable`). Blocks for `PATIENCE` at most.
     ///
     /// # Errors
     ///
     /// The first unsafe mount, naming its key.
-    pub fn validate(&self, protected: &[ProtectedPath]) -> Result<Vec<String>, ModuleError> {
-        let mut warnings = Vec::new();
+    pub fn check(&self, protected: &[ProtectedPath]) -> Result<Checked, ModuleError> {
+        let on_disk = {
+            let protected = protected.to_vec();
+            move |path: &Path| find(path, &protected)
+        };
+        self.check_with(protected, PATIENCE, on_disk)
+    }
+
+    fn check_with(
+        &self,
+        protected: &[ProtectedPath],
+        patience: Duration,
+        find: impl Fn(&Path) -> Found + Clone + Send + 'static,
+    ) -> Result<Checked, ModuleError> {
+        let mut paths = Vec::new();
         for (id, mount) in &self.external_mounts {
             let key = format!("{PREFIX}.external_mounts.{id}");
             if !valid_mount_id(id) {
@@ -184,9 +242,8 @@ impl FilesConfig {
                     "{key}.scan_interval: must be between {min} and {max}"
                 )));
             }
-            if let Some(warning) = check_path(&key, &mount.path, protected)? {
-                warnings.push(warning);
-            }
+            check_path(&key, &mount.path, protected)?;
+            paths.push((key, &mount.path));
         }
         for (id, top) in &self.mount_roots {
             let key = format!("{PREFIX}.mount_roots.{id}");
@@ -195,23 +252,68 @@ impl FilesConfig {
                     "{key}: ids of top folders match ^[a-z0-9][a-z0-9-]{{0,23}}$"
                 )));
             }
-            if let Some(warning) = check_path(&key, &top.path, protected)? {
-                warnings.push(warning);
-            }
+            check_path(&key, &top.path, protected)?;
+            paths.push((key, &top.path));
         }
-        Ok(warnings)
+        let found = find_all(paths.iter().map(|(_, path)| *path), patience, find);
+        let mut checked = Checked::default();
+        for (key, path) in paths {
+            let presence = match found.get(path) {
+                Some(Ok(presence)) => *presence,
+                Some(Err(reason)) => return Err(invalid_path(&key, reason)),
+                None => Presence::Unreadable,
+            };
+            let warning = match presence {
+                Presence::Present => None,
+                Presence::Missing => Some("does not exist; it stays unavailable until it appears"),
+                Presence::Unreadable => {
+                    Some("gives no answer; it stays unavailable until its disk answers")
+                }
+            };
+            if let Some(warning) = warning {
+                let path = path.display();
+                checked
+                    .warnings
+                    .push(format!("{key}.path: {path} {warning}"));
+            }
+            checked.paths.insert(path.clone(), presence);
+        }
+        Ok(checked)
     }
 }
 
-/// Checks that `path` is an absolute, canonical directory without symlink components that
-/// overlaps no `protected` path. A missing path only warns, once its longest existing
-/// prefix passes the same checks.
-fn check_path(
-    key: &str,
-    path: &Path,
-    protected: &[ProtectedPath],
-) -> Result<Option<String>, ModuleError> {
-    let invalid = |reason: &str| ModuleError(format!("{key}.path: {reason}"));
+/// What `find` says about each path that answers within `patience`, which all share. Each
+/// has its own thread, because a call on a hung disk may never return.
+fn find_all<'a>(
+    paths: impl Iterator<Item = &'a PathBuf>,
+    patience: Duration,
+    find: impl Fn(&Path) -> Found + Clone + Send + 'static,
+) -> BTreeMap<PathBuf, Found> {
+    let (tell, answers) = mpsc::channel();
+    for path in paths.cloned().collect::<BTreeSet<_>>() {
+        let (tell, find) = (tell.clone(), find.clone());
+        // Without a thread there is no answer, and the path counts as unreadable.
+        let _ = std::thread::Builder::new()
+            .name("mount-check".to_owned())
+            .spawn(move || {
+                let found = find(&path);
+                let _ = tell.send((path, found));
+            });
+    }
+    drop(tell);
+    let end = Instant::now() + patience;
+    let next = || answers.recv_timeout(end.saturating_duration_since(Instant::now()));
+    std::iter::from_fn(|| next().ok()).collect()
+}
+
+fn invalid_path(key: &str, reason: &str) -> ModuleError {
+    ModuleError(format!("{key}.path: {reason}"))
+}
+
+/// Checks what `path` itself says, without its disk: that it is absolute and canonical and
+/// overlaps no `protected` path.
+fn check_path(key: &str, path: &Path, protected: &[ProtectedPath]) -> Result<(), ModuleError> {
+    let invalid = |reason: &str| invalid_path(key, reason);
     if !path.is_absolute() {
         return Err(invalid("must be an absolute path"));
     }
@@ -225,6 +327,26 @@ fn check_path(
             "must be canonical: no `.`, `..`, repeated or trailing `/`",
         ));
     }
+    let overlapped = protected.iter().find(|other| overlap(path, &other.path));
+    overlapped.map_or(Ok(()), |other| Err(invalid(&overlaps(other))))
+}
+
+fn overlap(path: &Path, other: &Path) -> bool {
+    path.starts_with(other) || other.starts_with(path)
+}
+
+fn overlaps(other: &ProtectedPath) -> String {
+    format!(
+        "overlaps `{}` ({}); a mount must not equal, contain or lie inside it",
+        other.key,
+        other.path.display()
+    )
+}
+
+/// Asks the disk whether `path` is a directory without symlink components that overlaps no
+/// `protected` path. Of a missing path, the longest existing prefix has to pass the same
+/// checks.
+fn find(path: &Path, protected: &[ProtectedPath]) -> Found {
     // `symlink_metadata` sees a dangling symlink, which then fails to resolve below.
     let existing = path
         .ancestors()
@@ -232,34 +354,27 @@ fn check_path(
         .unwrap_or(path);
     let real = existing
         .canonicalize()
-        .map_err(|error| invalid(&format!("cannot be resolved: {error}")))?;
+        .map_err(|error| format!("cannot be resolved: {error}"))?;
     if real.as_os_str() != existing.as_os_str() {
-        return Err(invalid(&format!(
+        return Err(format!(
             "must not contain symlinks; {} resolves to {}",
             existing.display(),
             real.display()
-        )));
+        ));
     }
     if let Some(other) = protected.iter().find(|p| {
         let other = p.path.canonicalize().unwrap_or_else(|_| p.path.clone());
-        path.starts_with(&other) || other.starts_with(path)
+        overlap(path, &other)
     }) {
-        return Err(invalid(&format!(
-            "overlaps `{}` ({}); a mount must not equal, contain or lie inside it",
-            other.key,
-            other.path.display()
-        )));
+        return Err(overlaps(other));
     }
     if existing != path {
-        return Ok(Some(format!(
-            "{key}.path: {} does not exist; it stays unavailable until it appears",
-            path.display()
-        )));
+        return Ok(Presence::Missing);
     }
     if !path.is_dir() {
-        return Err(invalid("must be a directory"));
+        return Err("must be a directory".to_owned());
     }
-    Ok(None)
+    Ok(Presence::Present)
 }
 
 /// `["*"]`, or household UUIDs in the form household ids render in.
@@ -443,6 +558,78 @@ mod tests {
         std::fs::write(root.join("media.tar"), b"").unwrap();
         let config = mounts(&json!({"media": {"path": root.join("media.tar"), "read_only": true}}));
         assert!(error(&config, &[]).contains("must be a directory"));
+    }
+
+    /// Disks that answer nothing below `/hung` until the sender is dropped.
+    fn hung() -> (
+        mpsc::Sender<()>,
+        impl Fn(&Path) -> Found + Clone + Send + 'static,
+    ) {
+        let (release, held) = mpsc::channel::<()>();
+        let held = std::sync::Arc::new(std::sync::Mutex::new(held));
+        let find = move |path: &Path| {
+            if path.starts_with("/hung") {
+                let _ = held.lock().unwrap().recv();
+            }
+            Ok(Presence::Present)
+        };
+        (release, find)
+    }
+
+    #[test]
+    fn a_disk_that_gives_no_answer_only_warns() {
+        let (_release, find) = hung();
+        let config = FilesConfig::parse(&json!({
+            "external_mounts": {
+                "films": {"path": "/hung/films", "read_only": true},
+                "media": {"path": "/media", "read_only": true},
+                "music": {"path": "/hung/music", "read_only": true},
+            },
+            "mount_roots": {"disk": {"path": "/hung"}},
+        }))
+        .unwrap();
+        let patience = Duration::from_millis(300);
+        let started = Instant::now();
+
+        let checked = config.check_with(&[], patience, find).unwrap();
+
+        assert!(started.elapsed() < 2 * patience, "they share one wait");
+        let hung = ["/hung", "/hung/films", "/hung/music"].map(|p| (p, Presence::Unreadable));
+        let all = hung.into_iter().chain([("/media", Presence::Present)]);
+        assert_eq!(
+            checked.paths,
+            all.map(|(path, was)| (path.into(), was)).collect()
+        );
+        assert_eq!(
+            checked.warnings,
+            [
+                "external_mounts.films.path: /hung/films",
+                "external_mounts.music.path: /hung/music",
+                "mount_roots.disk.path: /hung",
+            ]
+            .map(|what| format!(
+                "modules.files.{what} gives no answer; it stays unavailable until its disk answers"
+            ))
+        );
+    }
+
+    #[test]
+    fn a_disk_that_gives_no_answer_excuses_no_unsafe_mount() {
+        let own = [ProtectedPath::new("blobs.path", "/hung/blobs")];
+        let wrong = [
+            (json!({"path": "/hung", "read_only": false}), "read_only"),
+            (
+                json!({"path": "/hung/../etc", "read_only": true}),
+                "canonical",
+            ),
+            (json!({"path": "/hung", "read_only": true}), "`blobs.path`"),
+        ];
+        for (mount, reason) in wrong {
+            let (_release, find) = hung();
+            let config = mounts(&json!({ "media": mount }));
+            let refused = config.check_with(&own, Duration::from_millis(50), find);
+            assert!(refused.unwrap_err().0.contains(reason), "{reason}");
+        }
     }
 
     #[test]

@@ -24,8 +24,20 @@ enum OriginalWait {
   /// Android would hand the image out without its location.
   location('location-access'),
 
-  /// The phone, or its cloud, did not hand it out.
+  /// The phone, or its cloud, did not hand it out, and did not say why.
   unreadable('original-unavailable'),
+
+  /// Fetching it needs a network the phone did not have.
+  offline('original-offline'),
+
+  /// The phone had no room to prepare it.
+  phoneFull('original-phone-full'),
+
+  /// iCloud did not deliver it.
+  cloud('original-icloud'),
+
+  /// The phone handed out another file than the edited version.
+  edit('original-edit'),
 
   /// The app did not ask for it: the network rule no longer allows the read.
   notAllowed(null);
@@ -36,15 +48,38 @@ enum OriginalWait {
   final String? problem;
 }
 
+/// Put before a resource's name to ask for the untouched resource of an edited item.
+const uneditedResource = 'unedited:';
+
 /// The store would not give the item's original bytes, so backing it up would
 /// store something other than what the person took (an image without its
 /// location metadata). Nothing was read.
 final class LibraryOriginalUnavailable implements Exception {
   /// The fixed-code refusal.
-  const LibraryOriginalUnavailable([this.reason = OriginalWait.unreadable]);
+  const LibraryOriginalUnavailable([
+    this.reason = OriginalWait.unreadable,
+    this.systemError,
+  ]) : noRender = false;
+
+  /// An edited item with no edited version to copy: its untouched resource can be asked for.
+  const LibraryOriginalUnavailable.noRender()
+    : reason = OriginalWait.edit,
+      systemError = null,
+      noRender = true;
+
+  /// Whether there is no edited version at all, rather than one that did not arrive.
+  final bool noRender;
 
   /// Why it waits.
   final OriginalWait reason;
+
+  /// The system's error domain and code, as `domain.code`, or a short code of the app's own,
+  /// when the reason alone does not say enough.
+  final String? systemError;
+
+  /// The row's problem code: the reason's, followed by [systemError] when there is one.
+  String? get problem =>
+      systemError == null ? reason.problem : '${reason.problem}:$systemError';
 
   @override
   String toString() => 'LibraryOriginalUnavailable';

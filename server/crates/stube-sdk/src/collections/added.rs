@@ -45,6 +45,53 @@ const KEPT_DAYS: i32 = 30;
 /// Columns that only the module knows, with their values.
 pub type Columns<'a> = &'a [(&'static str, &'a str)];
 
+/// Why [`valid_name`] refuses a name. The words for a person are the module's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum NameRefused {
+    /// It shows nothing, or is too long.
+    Length,
+    /// It has a character that is invisible or changes the direction of text.
+    Hidden,
+    /// It is Private or Household, which say who sees the collections that everyone has.
+    Reserved,
+}
+
+/// Whether `c` hides or reorders what stands around it. Joiners and variation selectors are
+/// checked apart, because an emoji can need them.
+fn hides_text(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200c}' | '\u{200e}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}'
+            | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// The name without spaces around it, when it says nothing false in a list or a question.
+/// `longest` counts characters.
+///
+/// # Errors
+/// Says why the name is refused.
+pub fn valid_name(name: &str, longest: usize) -> Result<String, NameRefused> {
+    let name = name.trim();
+    let shown: String = name
+        .chars()
+        .filter(|c| !matches!(c, '\u{200d}' | '\u{fe00}'..='\u{fe0f}'))
+        .collect();
+    let shown = shown.trim();
+    if shown.is_empty() || name.chars().count() > longest {
+        return Err(NameRefused::Length);
+    }
+    if name.chars().any(hides_text) {
+        return Err(NameRefused::Hidden);
+    }
+    if ["private", "household"].contains(&shown.to_lowercase().as_str()) {
+        return Err(NameRefused::Reserved);
+    }
+    Ok(name.to_owned())
+}
+
 /// A collection that the caller may use.
 #[derive(Debug, Clone, sqlx::FromRow)]
 #[non_exhaustive]

@@ -2,7 +2,7 @@
 use axum::{
     Extension,
     http::Method,
-    routing::{get, patch, post},
+    routing::{delete, get, patch, post},
 };
 use serde_json::{Value, json};
 use stube_sdk::{
@@ -15,6 +15,8 @@ use stube_sdk::{
 const ROOT: &str = "/tables";
 const TABLE: &str = "/tables/{id}";
 const FIELDS: &str = "/tables/{id}/fields";
+const ROWS: &str = "/tables/{id}/rows";
+const ROW: &str = "/tables/{id}/rows/{row}";
 const FIELD: &str = "/tables/{id}/fields/{field}";
 
 fn reference(name: &str) -> Value {
@@ -29,7 +31,24 @@ fn schemas() -> Value {
     let table = json!({"type":"object","required":["id","title","revision","role","fields"],"properties":{
         "id":uuid,"title":name,"revision":{"type":"integer","format":"int64"},
         "role":reference("TableRole"),"fields":{"type":"array","items":reference("TableField")}}});
+    let variants = ["text", "decimal", "date", "boolean"].map(|kind| {
+        let data_type = if kind == "boolean" {
+            "boolean"
+        } else {
+            "string"
+        };
+        json!({"type":"object","required":["kind","value"],"properties":{
+            "kind":{"type":"string","enum":[kind]},"value":{"type":data_type}}})
+    });
+    let cells = json!({"type":"object","additionalProperties":reference("TableCell")});
+    let revision = json!({"type":"integer","format":"int64"});
     json!({
+        "TableCell":{"oneOf":variants},
+        "TableRow":{"type":"object","required":["id","revision","cells"],"properties":{"id":uuid,"revision":revision,"cells":cells}},
+        "DeletedTableRow":{"type":"object","required":["id","revision"],"properties":{"id":uuid,"revision":revision}},
+        "NewTableRow":{"type":"object","additionalProperties":false,"required":["cells"],"properties":{"cells":cells}},
+        "TablePatch":{"type":"object","additionalProperties":false,"required":["cells"],"properties":{"cells":{"type":"object","additionalProperties":{"oneOf":[{"type":"null"},reference("TableCell")]}}}},
+        "TableRowPage":{"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":reference("TableRow")},"next_cursor":{"type":["string","null"]}}},
         "TableRole":{"type":"string","enum":["owner","editor","reader"]},
         "TableFieldKind":kind,"TableField":field,"HouseholdTable":table,
         "HouseholdTablePage":{"type":"object","required":["items"],"properties":{"items":{"type":"array","items":reference("HouseholdTable")}}},
@@ -53,6 +72,9 @@ fn tool_schema(schema: &Value, definitions: &Value) -> Value {
                 .map(|(k, v)| (k.clone(), tool_schema(v, definitions)))
                 .collect(),
         ),
+        Value::Array(values) => {
+            Value::Array(values.iter().map(|v| tool_schema(v, definitions)).collect())
+        }
         _ => schema.clone(),
     }
 }
@@ -66,6 +88,56 @@ type Endpoint = (
     axum::routing::MethodRouter<stube_sdk::ModuleCtx>,
     Option<&'static str>,
 );
+
+fn row_endpoints() -> [Endpoint; 5] {
+    [
+        (
+            "list_rows",
+            "listTableRows",
+            "Filter and order table rows",
+            Method::GET,
+            ROWS,
+            get(super::list_rows),
+            None,
+        ),
+        (
+            "get_row",
+            "getTableRow",
+            "Read one table row",
+            Method::GET,
+            ROW,
+            get(super::get_row),
+            None,
+        ),
+        (
+            "add_row",
+            "addTableRow",
+            "Add a table row",
+            Method::POST,
+            ROWS,
+            post(super::alter),
+            Some("NewTableRow"),
+        ),
+        (
+            "edit_row",
+            "editTableRow",
+            "Edit supplied cells or clear them with null",
+            Method::PATCH,
+            ROW,
+            patch(super::alter),
+            Some("TablePatch"),
+        ),
+        (
+            "delete_row",
+            "deleteTableRow",
+            "Delete a table row",
+            Method::DELETE,
+            ROW,
+            delete(super::delete_row),
+            None,
+        ),
+    ]
+}
 
 fn endpoints() -> [Endpoint; 6] {
     [
@@ -130,13 +202,17 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
     let definitions = schemas();
     let components: Components = serde_json::from_value(json!({"schemas":definitions}))
         .map_err(|e| ModuleError(e.to_string()))?;
-    for (action, operation, description, method, path, handler, body) in endpoints() {
-        let listing = action == "list";
+    for (action, operation, description, method, path, handler, body) in
+        endpoints().into_iter().chain(row_endpoints())
+    {
+        let listing = matches!(action, "list" | "list_rows");
         let read = method == Method::GET;
-        let output = if listing {
-            "HouseholdTablePage"
-        } else {
-            "HouseholdTable"
+        let output = match action {
+            "list" => "HouseholdTablePage",
+            "list_rows" => "TableRowPage",
+            "delete_row" => "DeletedTableRow",
+            "get_row" | "add_row" | "edit_row" => "TableRow",
+            _ => "HouseholdTable",
         };
         let mut op = json!({"operationId":operation,"tags":["tables"],"responses":{"200":{
             "description":description,"content":{"application/json":{"schema":reference(output)}}
@@ -149,29 +225,27 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
             |name| tool_schema(&definitions[name], &definitions),
         );
         let mut params = vec![];
-        for name in ["id", "field"]
-            .into_iter()
-            .filter(|n| path.contains(&format!("{{{n}}}")))
-        {
+        for (name, description) in [
+            ("id", "Table UUID"),
+            ("field", "Field UUID"),
+            ("row", "Row UUID"),
+        ] {
+            if !path.contains(&format!("{{{name}}}")) {
+                continue;
+            }
             let uuid = json!({"type":"string","format":"uuid"});
-            let description = if name == "id" {
-                "Table UUID"
-            } else {
-                "Field UUID"
-            };
             params.push(json!({
                 "name":name,"in":"path","description":description,"required":true,"schema":uuid
             }));
             args["properties"][name] = uuid;
         }
-        if !read && path != ROOT {
+        if !read && path != ROOT && path != ROWS {
             params.push(
                 json!({"name":"If-Match","in":"header","required":true,"schema":{"type":"string"}}),
             );
             args["properties"]["revision"] = json!({"type":"integer","format":"int64"});
         }
-        op["parameters"] = json!(params);
-        if !listing {
+        if action != "list" {
             args["required"] = json!(
                 args["properties"]
                     .as_object()
@@ -180,20 +254,43 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
                     .collect::<Vec<_>>()
             );
         }
+        if action == "list_rows" {
+            for (name, schema) in [
+                ("filter_field", json!({"type":"string","format":"uuid"})),
+                ("filter_kind", definitions["TableFieldKind"].clone()),
+                ("filter_value", json!({"type":"string"})),
+                ("sort_field", json!({"type":"string","format":"uuid"})),
+                ("descending", json!({"type":"boolean"})),
+                ("limit", json!({"type":"integer","minimum":1,"maximum":100})),
+                ("cursor", json!({"type":"string"})),
+            ] {
+                params.push(json!({"name":name,"in":"query","required":false,"schema":schema}));
+                args["properties"][name] = schema;
+            }
+        }
+        op["parameters"] = json!(params);
         let mut meta = RouteMeta::rest(&method);
         let mut tool = ToolSpec::builder(action, description, description)
             .rest_counterpart(method.as_str(), path)
-            .annotations(ToolAnnotations::new(read, false, read, false))
+            .annotations(ToolAnnotations::new(
+                read,
+                method == Method::DELETE,
+                read,
+                false,
+            ))
             .input_schema(args)
             .output_schema(tool_schema(&definitions[output], &definitions))
             .output_trust(OutputTrust::UserControlled);
         if let Some(name) = body {
             op["requestBody"] =
                 json!({"required":true,"content":{"application/json":{"schema":reference(name)}}});
+        }
+        if !read {
             meta = meta.with_idempotency(IdempotencyMode::ReplayAuthorized);
             tool = tool.transactional_replay();
         }
-        let operation = serde_json::from_value(op).map_err(|e| ModuleError(e.to_string()))?;
+        let operation =
+            serde_json::from_value(op).map_err(|e| ModuleError(format!("{action}: {e}")))?;
         out.add(
             RouteSpec::new(1, method, path, handler.layer(Extension(action)), operation)
                 .with_meta(meta)

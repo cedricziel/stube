@@ -760,6 +760,11 @@ impl Fixture {
                     "tables_rename".to_owned(),
                     "tables_add_field".to_owned(),
                     "tables_rename_field".to_owned(),
+                    "tables_add_row".to_owned(),
+                    "tables_get_row".to_owned(),
+                    "tables_edit_row".to_owned(),
+                    "tables_delete_row".to_owned(),
+                    "tables_list_rows".to_owned(),
                     "tasks_list_lists".to_owned(),
                     "tasks_create_list".to_owned(),
                     "tasks_rename_list".to_owned(),
@@ -776,6 +781,7 @@ impl Fixture {
                     "tasks_add_chore".to_owned(),
                     "tasks_complete_chore".to_owned(),
                     "tasks_add_item".to_owned(),
+                    "tasks_add_items".to_owned(),
                     "tasks_set_checked".to_owned(),
                     "tasks_rename_item".to_owned(),
                     "tasks_edit_chore".to_owned(),
@@ -793,6 +799,10 @@ impl Fixture {
                     "files_sync_report".to_owned(),
                     "files_sync_pairings".to_owned(),
                     "files_stop_sync_pairing".to_owned(),
+                    "files_mounts".to_owned(),
+                    "files_mount_attach".to_owned(),
+                    "files_mount_scan".to_owned(),
+                    "files_mount_detach".to_owned(),
                     "files_restore_version".to_owned(),
                     "files_list_notebooks".to_owned(),
                     "files_create_notebook".to_owned(),
@@ -1357,6 +1367,58 @@ impl stube_sdk::Module for SearchNotesWithEmbedder {
         let embedder: Box<dyn QueryEmbedder> = Box::new(ClipEmbedder);
         contributions.add(embedder);
         Ok(())
+    }
+}
+
+/// A search-capable fixture module whose notes have vectors and whose worker is stopped.
+pub struct SearchNotesWithStoppedWorker;
+
+impl stube_sdk::Module for SearchNotesWithStoppedWorker {
+    fn manifest(&self) -> stube_sdk::Manifest {
+        <SearchNotes as stube_sdk::Module>::manifest(&SearchNotes)
+    }
+
+    fn contribute(
+        &self,
+        contributions: &mut stube_sdk::Contributions,
+    ) -> Result<(), stube_sdk::ModuleError> {
+        contribute_notes_with_vectors(contributions, Box::new(StoppedWorker));
+        Ok(())
+    }
+}
+
+/// [`SearchNotes`] whose notes have vectors in the space of `embedder`. The source declares
+/// the space, as a module must before it can index a vector.
+pub fn contribute_notes_with_vectors(
+    contributions: &mut stube_sdk::Contributions,
+    embedder: Box<dyn stube_sdk::search::QueryEmbedder>,
+) {
+    use stube_sdk::search::SearchSource;
+
+    contributions.add(note_type(false));
+    contributions
+        .add(SearchSource::new("notes/note", Arc::new(EmptyNotes)).space(embedder.space()));
+    let resolver: Box<dyn stube_sdk::ObjectResolver> = Box::new(NoteResolver);
+    contributions.add(resolver);
+    contributions.add(embedder);
+}
+
+struct StoppedWorker;
+
+impl stube_sdk::search::QueryEmbedder for StoppedWorker {
+    fn space(&self) -> stube_sdk::search::EmbeddingSpace {
+        ClipEmbedder.space()
+    }
+
+    fn embed_query<'a>(
+        &'a self,
+        _text: &'a str,
+    ) -> stube_sdk::BoxFuture<'a, Result<Vec<f32>, stube_sdk::search::SearchError>> {
+        Box::pin(async {
+            Err(stube_sdk::search::SearchError::Storage(
+                "ml-unavailable".to_owned(),
+            ))
+        })
     }
 }
 

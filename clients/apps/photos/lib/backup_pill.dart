@@ -105,8 +105,10 @@ BackupSummary summarizeBackup(
   }
   if (restorePending) return const BackupSummary(BackupPillKind.check);
   if (overdue) return const BackupSummary(BackupPillKind.overdue);
-  if (status.waitingCount > 0) {
-    return BackupSummary(BackupPillKind.waiting, count: status.waitingCount);
+  // What the person left out is no work that waits.
+  final waiting = status.waitingCount - status.leftOutCount;
+  if (waiting > 0) {
+    return BackupSummary(BackupPillKind.waiting, count: waiting);
   }
   final at = status.lastRun;
   return at == null || status.phase == PhotosBackupPhase.unknown

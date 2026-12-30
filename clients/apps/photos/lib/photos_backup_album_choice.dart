@@ -5,6 +5,8 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/library_source.dart' show LibraryAlbum;
 import 'device_word.dart';
+import 'texts/backup_rules_words.dart';
+import 'texts/backup_rules_words_en.dart';
 
 /// The phone's albums as the choice of what to back up shows them.
 final class BackupSetupAlbums {
@@ -49,18 +51,20 @@ final class BackupSetupAlbums {
 /// The kinds of album the choice keeps apart.
 enum BackupAlbumSegment {
   /// The person's own.
-  mine('My albums'),
+  mine,
 
   /// iCloud Shared Albums.
-  shared('Shared'),
+  shared,
 
   /// What the phone puts together by itself.
-  automatic('Automatic');
-
-  const BackupAlbumSegment(this.label);
+  automatic;
 
   /// The words on the segment.
-  final String label;
+  String label(BackupRulesWords words) => switch (this) {
+    mine => words.mine,
+    shared => words.sharedSegment,
+    automatic => words.automaticSegment,
+  };
 }
 
 /// "All photos" or "Selected albums", with the albums to pick from (mobile-apps A36). All
@@ -79,8 +83,12 @@ class PhotosBackupAlbumChoice extends StatefulWidget {
     this.switches = false,
     this.folders = false,
     this.title = 'What to back up',
+    this.words = const EnglishBackupRulesWords(),
     super.key,
   });
+
+  /// The words, in the screen's language.
+  final BackupRulesWords words;
 
   /// Whether each album has a switch, where a change applies at once, rather than a tick.
   final bool switches;
@@ -111,11 +119,6 @@ class PhotosBackupAlbumChoice extends StatefulWidget {
       _PhotosBackupAlbumChoiceState();
 }
 
-const _sharedNotListed = StubeMessageBlock.info(
-  message:
-      'Shared albums aren’t listed while Stube can only see selected photos.',
-);
-
 class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
   late Future<List<LibraryAlbum>> _list;
   late Future<List<LibraryAlbum>?> _sharedList;
@@ -134,7 +137,8 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
     _read();
   }
 
-  String get _word => widget.folders ? 'folders' : 'albums';
+  Widget get _sharedHidden =>
+      StubeMessageBlock.info(message: widget.words.sharedHidden);
 
   void _read() {
     _list = Future.sync(widget.albums.list)..ignore();
@@ -160,6 +164,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final picked = widget.picked;
     final changed = widget.onChanged;
+    final words = widget.words;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -178,20 +183,16 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
                 key: const ValueKey('photos-backup-albums-all'),
                 value: false,
                 enabled: changed != null,
-                title: const Text('All photos'),
+                title: Text(words.allPhotos),
                 subtitle: widget.albums.shared == null
                     ? null
-                    : const Text(
-                        'Your library and every shared album. iCloud may keep '
-                        'smaller copies of shared albums, and they can contain '
-                        'other people’s photos.',
-                      ),
+                    : Text(words.allPhotosNote),
               ),
               RadioListTile<bool>(
                 key: const ValueKey('photos-backup-albums-selected'),
                 value: true,
                 enabled: changed != null,
-                title: Text('Selected $_word'),
+                title: Text(words.selected(folders: widget.folders)),
               ),
             ],
           ),
@@ -213,6 +214,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
     AsyncSnapshot<List<LibraryAlbum>?> sharedRead,
   ) {
     final picked = widget.picked;
+    final words = widget.words;
     Widget inset(Widget child) => Padding(
       padding: EdgeInsets.symmetric(horizontal: tokens.space4),
       child: child,
@@ -225,7 +227,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
           TextButton(
             key: ValueKey(key),
             onPressed: () => setState(_read),
-            child: const Text('Try again'),
+            child: Text(words.tryAgain),
           ),
         ],
       ),
@@ -235,7 +237,10 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
     final sharedDone = sharedRead.connectionState == ConnectionState.done;
     if (picked != null && !(ownDone && sharedDone)) {
       return inset(
-        Semantics(liveRegion: true, child: Text('Reading your $_word…')),
+        Semantics(
+          liveRegion: true,
+          child: Text(words.reading(folders: widget.folders)),
+        ),
       );
     }
 
@@ -246,7 +251,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
       if (albums == null) {
         notes.add(
           again(
-            'Your $_word could not be listed.',
+            words.notListed(folders: widget.folders),
             'photos-backup-albums-again',
           ),
         );
@@ -278,7 +283,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
     final shared = sharedRead.data;
     if (picked == null) {
       if (sharedDone && shared == null && !sharedRead.hasError) {
-        return inset(_sharedNotListed);
+        return inset(_sharedHidden);
       }
       return const SizedBox.shrink();
     }
@@ -294,13 +299,10 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
       }
       if (sharedRead.hasError) {
         notes.add(
-          again(
-            'Your shared albums could not be listed.',
-            'photos-backup-shared-albums-again',
-          ),
+          again(words.sharedNotListed, 'photos-backup-shared-albums-again'),
         );
       } else if (shared == null) {
-        notes.add(inset(_sharedNotListed));
+        notes.add(inset(_sharedHidden));
       } else {
         final ticked = widget.sharedPicked;
         final rows = [
@@ -316,8 +318,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
           groups[BackupAlbumSegment.shared] = [
             inset(
               Text(
-                'iCloud may keep smaller copies here, and albums can contain '
-                'other people’s photos.',
+                words.sharedCopies,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
@@ -334,8 +335,10 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
           if (notes.isEmpty)
             inset(
               StubeMessageBlock.info(
-                message:
-                    'There are no $_word with photos on this ${deviceWord()}.',
+                message: words.nothingToChoose(
+                  deviceWord(),
+                  folders: widget.folders,
+                ),
               ),
             ),
           ...notes,
@@ -368,7 +371,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
               showSelectedIcon: false,
               segments: [
                 for (final kind in kinds)
-                  ButtonSegment(value: kind, label: Text(kind.label)),
+                  ButtonSegment(value: kind, label: Text(kind.label(words))),
               ],
               selected: {kind},
               onSelectionChanged: (choice) =>
@@ -379,11 +382,10 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
           inset(
             Semantics(
               liveRegion: true,
-              child: Text(switch (count) {
-                0 => 'No albums selected',
-                1 => '1 album selected',
-                _ => '$count albums selected',
-              }, style: Theme.of(context).textTheme.bodySmall),
+              child: Text(
+                words.albumsSelected(count),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ),
           ),
           SizedBox(height: tokens.space2),
@@ -392,7 +394,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
             Semantics(
               header: true,
               child: Text(
-                'Shared albums',
+                words.sharedAlbums,
                 style: Theme.of(context).textTheme.titleSmall,
               ),
             ),
@@ -402,7 +404,7 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
             Semantics(
               header: true,
               child: Text(
-                'Automatic groups',
+                words.automaticGroups,
                 style: Theme.of(context).textTheme.titleSmall,
               ),
             ),
@@ -425,17 +427,17 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
             ),
       secondary: ExcludeSemantics(child: _cover(album.coverId, tokens)),
       // An Android folder can be without a name.
-      title: Text(album.name.isEmpty ? 'Other' : album.name),
+      title: Text(album.name.isEmpty ? widget.words.other : album.name),
       subtitle: Text(
         [
-          album.count == 1
-              ? '1 item'
-              : '${MaterialLocalizations.of(context).formatDecimal(album.count)} '
-                    'items',
+          widget.words.items(
+            album.count,
+            MaterialLocalizations.of(context).formatDecimal(album.count),
+          ),
           if (shared &&
               picked.contains(album.id) &&
               (_unread[album.id] ?? 0) > 0)
-            '${_unread[album.id]} couldn’t be read from iCloud',
+            widget.words.unreadFromCloud(_unread[album.id]!),
         ].join(' · '),
       ),
     );
@@ -497,12 +499,12 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
       secondary: ExcludeSemantics(child: _cover(null, tokens)),
       title: Text(
         unlisted
-            ? 'A shared album Stube can’t see now'
+            ? widget.words.sharedUnseen
             : shared
-            ? 'A shared album no longer on this ${deviceWord()}'
+            ? widget.words.sharedGone(deviceWord())
             : widget.albums.knowsEmpty
-            ? 'An album no longer on this ${deviceWord()}'
-            : 'A folder with no photos now',
+            ? widget.words.albumGone(deviceWord())
+            : widget.words.folderEmpty,
       ),
     );
   }

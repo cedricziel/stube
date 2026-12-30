@@ -161,6 +161,18 @@ class EnglishHubTexts extends HubTexts {
   @override
   String lastGoodBackup(String when) => 'Last good backup: $when';
   @override
+  String lastUpdateCopied(String when) =>
+      'Last update: $when, with a copy of the database made first.';
+  @override
+  String lastUpdateNoDestination(String when) =>
+      'The last update ($when) ran without a copy of the database, because no backup destination is set up.';
+  @override
+  String lastUpdateNoStep(String when) =>
+      'The last update ($when) ran without the copy step, so no copy of the database was made first. The backup guide describes how to get one.';
+  @override
+  String lastUpdateWithoutCopy(String when, String? reason) =>
+      'Warning: the last update ($when) ran without a copy of the database, because it could not be made: ${reason ?? 'no reason recorded'}.';
+  @override
   String get backupsStopped =>
       'Backups have stopped. Check the schedule and reconnect the original storage.';
   @override
@@ -178,4 +190,58 @@ class EnglishHubTexts extends HubTexts {
   @override
   String get recoverySteps =>
       'A recorded success cannot confirm the copy still exists. Keep the old host offline. Have the operator run deep verification on a trusted copy on an empty replacement before restoring with the separately saved key. If either step fails, keep the replacement offline.\n\nLater changes will be lost. Reconnect external media separately. Review members, shares and sign-in methods. Revoke restored sessions and app passwords that should no longer work before reopening access.';
+
+  @override
+  String get home => 'Home';
+  @override
+  String get settings => 'Settings';
+  @override
+  String get accountAndSettings => 'Account and settings';
+  @override
+  String get search => 'Search';
+  @override
+  String get tasksInProgress => 'Tasks in progress';
+  @override
+  String returnTo(String app) => 'Return to $app';
+  @override
+  String turnedOff(String app) => '$app was turned off';
+  @override
+  String switchingTo(String household) => 'Switching to $household…';
+  @override
+  String notifications(int unread) =>
+      unread < 1 ? 'Notifications' : 'Notifications, $unread unread';
+  @override
+  String notificationsOver(int count) =>
+      'Notifications, more than $count unread';
+  @override
+  String greeting(int hour, String name) => _named(switch (hour) {
+    < 12 => 'Good morning',
+    < 18 => 'Good afternoon',
+    _ => 'Good evening',
+  }, name);
+  @override
+  String get noApps => 'No apps are turned on for this household.';
+  @override
+  String get recentFiles => 'Pick up where you left off';
+  @override
+  String changed(String age) => 'Changed · $age';
+  @override
+  String ago(Duration gap) => switch (gap) {
+    Duration(inMinutes: < 1) => 'just now',
+    Duration(inHours: < 1, :final inMinutes) => '$inMinutes min ago',
+    Duration(inDays: < 1, :final inHours) => '$inHours h ago',
+    Duration(:final inDays) => '$inDays ${inDays == 1 ? 'day' : 'days'} ago',
+  };
+  @override
+  String dateIn(String date, int year) => '$date, $year';
+  @override
+  String newPhotos(String? person) =>
+      person == null ? 'New photos' : 'New photos from $person';
+  @override
+  String newIn(int count, String album) => '$count new in $album';
+  @override
+  String get openAlbum => 'Open album';
 }
+
+String _named(String greeting, String name) =>
+    name.isEmpty ? greeting : '$greeting, $name';

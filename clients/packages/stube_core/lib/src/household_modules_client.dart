@@ -16,7 +16,7 @@ class ModuleDestination {
   /// The module's id, such as `files`.
   final String id;
 
-  /// The label the module chose.
+  /// What the module calls itself, in the language that was asked for where it has such a name.
   final String name;
 
   /// The icon name the module chose; the shared icon set draws the generic icon for an unknown one.
@@ -26,7 +26,8 @@ class ModuleDestination {
 /// The navigation entry of [module], or null when it is off or has no usable `nav` entry.
 ///
 /// A module that is off has no surface, and one without a `nav` entry adds nothing to the bar.
-ModuleDestination? moduleDestination(ModuleItem module) {
+/// Its name is the one for [language], a BCP 47 tag such as `de-x-formal`, or its only one.
+ModuleDestination? moduleDestination(ModuleItem module, {String? language}) {
   if (!module.enabled) return null;
   final nav = module.surface?['nav'];
   if (nav is! Map) return null;
@@ -35,15 +36,35 @@ ModuleDestination? moduleDestination(ModuleItem module) {
   if (name is! String || name.trim().isEmpty) return null;
   return ModuleDestination(
     id: module.id,
-    name: name.trim(),
+    name: _nameIn(nav['names'], language) ?? name.trim(),
     icon: icon is String ? icon : '',
   );
 }
 
-/// The destinations of the enabled [modules] that have a navigation entry, sorted by name.
-List<ModuleDestination> moduleDestinations(Iterable<ModuleItem> modules) {
+/// The name for [language] in [names], looked up from the whole tag to its first part.
+String? _nameIn(Object? names, String? language) {
+  if (names is! Map || language == null) return null;
+  final byTag = {
+    for (final MapEntry(:key, :value) in names.entries)
+      if (key is String && value is String && value.trim().isNotEmpty)
+        key.toLowerCase(): value.trim(),
+  };
+  final parts = language.toLowerCase().split('-');
+  for (; parts.isNotEmpty; parts.removeLast()) {
+    if (byTag[parts.join('-')] case final name?) return name;
+  }
+  return null;
+}
+
+/// The destinations of the enabled [modules] that have a navigation entry, sorted by the name
+/// they have in [language].
+List<ModuleDestination> moduleDestinations(
+  Iterable<ModuleItem> modules, {
+  String? language,
+}) {
   final found = <ModuleDestination>[
-    for (final module in modules) ?moduleDestination(module),
+    for (final module in modules)
+      ?moduleDestination(module, language: language),
   ];
   found.sort((a, b) {
     final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());

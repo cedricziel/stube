@@ -6,6 +6,7 @@ export 'src/account/server_connect_screen.dart';
 export 'src/account/server_switch_dialog.dart';
 export 'src/account/sign_in_panel.dart';
 export 'src/account/sign_in_step.dart';
+export 'src/account/stube_language_tile.dart';
 export 'src/layout/stube_action_page.dart';
 export 'src/layout/stube_choice_sheet.dart';
 export 'src/layout/stube_confirm_dialog.dart';

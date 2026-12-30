@@ -18,6 +18,11 @@ export function openAdminWithStepUp(options: {
   let fresh = false;
   const server = (path: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
+    // Members reads the household too, for its name field.
+    if (method === "GET" && path.endsWith("/api/v1/household"))
+      return Promise.resolve(
+        Response.json({ id: "h", name: "Home" }, { headers: { etag: '"1"' } }),
+      );
     if (method === "GET") return Promise.resolve(options.reply(method));
     const body = JSON.parse(init.body as string) as { role: string };
     if (options.needsStepUp(body) && !fresh)

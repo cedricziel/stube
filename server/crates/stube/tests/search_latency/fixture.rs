@@ -12,7 +12,7 @@ use stube_sdk::scope::{TxScope, TxSource as _};
 use stube_sdk::search::{EmbeddingSpace, QueryEmbedder, SearchError};
 use uuid::Uuid;
 
-use crate::parity::{Fixture, SearchNotes};
+use crate::parity::{Fixture, SearchNotes, contribute_notes_with_vectors};
 use crate::seed::{Corpus, DIM, mark};
 use crate::stats::QUERIES;
 
@@ -105,9 +105,8 @@ impl stube_sdk::Module for LatencyNotes {
         &self,
         contributions: &mut stube_sdk::Contributions,
     ) -> Result<(), stube_sdk::ModuleError> {
-        <SearchNotes as stube_sdk::Module>::contribute(&SearchNotes, contributions)?;
-        let embedder: Box<dyn QueryEmbedder> = Box::new(LatencyEmbedder(Arc::clone(&self.0)));
-        contributions.add(embedder);
+        let embedder = LatencyEmbedder(Arc::clone(&self.0));
+        contribute_notes_with_vectors(contributions, Box::new(embedder));
         Ok(())
     }
 

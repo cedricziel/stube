@@ -40,7 +40,7 @@ Who benefits: every signed-in member who opens a file. The smallest usable outco
 | Archives (ZIP, 7Z, RAR) | download | download | download | stay |
 | E-books (EPUB, MOBI) | download | download | download | stay: a reading app keeps the place |
 
-Files on a mounted disk cannot be read by Stube yet (`files` task 24.3), so this change does not reach them.
+Files on a mounted disk could not be read when this was written; `files` task 24.3 opens them the same way.
 
 ## REST and MCP
 

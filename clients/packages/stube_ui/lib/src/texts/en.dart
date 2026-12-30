@@ -149,4 +149,24 @@ class EnglishTexts extends StubeTexts {
   String get licenses => 'Licences';
   @override
   String get licensesMeaning => 'Open source software and fonts';
+  @override
+  String get language => 'Language';
+  @override
+  String get deviceLanguage => 'Same as this device';
+  @override
+  String get deviceLanguageAdvice => 'Each device uses its own language.';
+  @override
+  String get currentLanguage => 'Current';
+  @override
+  String get languageNotSaved =>
+      "Couldn't save the language. Check your connection and try again.";
+
+  @override
+  String get more => 'More';
+  @override
+  String get allApps => 'All apps';
+  @override
+  String countNew(int count) => '$count new';
+  @override
+  String moreThanNew(int count) => 'more than $count new';
 }

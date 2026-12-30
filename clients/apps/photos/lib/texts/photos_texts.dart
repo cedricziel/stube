@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import '../account_selection.dart' show SignOutRecoveryStatus;
+import 'backup_words.dart';
 import 'de.dart';
 import 'en.dart';
 
@@ -26,6 +27,9 @@ abstract class PhotosTexts {
     StubeLanguage.german => const GermanPhotosTexts(),
     StubeLanguage.germanFormal => const FormalGermanPhotosTexts(),
   };
+
+  /// The words of the Backup screen.
+  BackupWords get backupWords;
 
   /// What the app is for, on the first page.
   String get welcome;
@@ -224,12 +228,6 @@ abstract class PhotosTexts {
   /// About.
   String get about;
 
-  /// Licences.
-  String get licences;
-
-  /// Licences value.
-  String get licencesValue;
-
   /// Server.
   String get server;
 
@@ -292,35 +290,14 @@ abstract class PhotosTexts {
 
   // Backup settings.
 
-  /// Backup settings.
-  String get backupSettings;
-
   /// Share new photos question.
   String get shareNewPhotosQuestion;
 
   /// Sharing unknown.
   String get sharingUnknown;
 
-  /// Your household.
-  String get yourHousehold;
-
-  /// People.
-  String people(int count);
-
-  /// Album shared with.
-  String albumSharedWith(String album, String audience);
-
   /// New phone album photos shared.
   String get newPhoneAlbumPhotosShared;
-
-  /// New album photos shared.
-  String get newAlbumPhotosShared;
-
-  /// Sharing unchecked.
-  String get sharingUnchecked;
-
-  /// Turn on.
-  String get turnOn;
 
   /// Turn off.
   String get turnOff;
@@ -331,26 +308,11 @@ abstract class PhotosTexts {
   /// Turn off backup meaning.
   String get turnOffBackupMeaning;
 
-  /// Settings unreadable.
-  String get settingsUnreadable;
-
   /// Reading settings.
   String get readingSettings;
 
   /// Saved.
   String get saved;
-
-  /// May still finish.
-  String get mayStillFinish;
-
-  /// Save failed.
-  String get saveFailed;
-
-  /// Schedule failed.
-  String get scheduleFailed;
-
-  /// Cancel schedule failed.
-  String get cancelScheduleFailed;
 
   /// Backup off.
   String get backupOff;

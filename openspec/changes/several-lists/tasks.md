@@ -38,8 +38,8 @@ Two pull requests, about 350 and 350 lines. A person who wrote a task into the w
 
 About 400 lines. A person pastes a shopping list.
 
-- [ ] 4.1 Start with `add_items_parity`, `items_are_added_all_or_none`, `retried_items_are_added_once`, `foreign_list_takes_no_items` and `hundred_and_first_item_is_refused`. Add the route and its tool.
-- [ ] 4.2 Start with "adds each pasted line", "leaves out marks and empty lines", "keeps the field ready after Enter" and "names the line that is too long", on web and in Hub.
+- [x] 4.1 Start with `add_items_parity`, `items_are_added_all_or_none`, `retried_items_are_added_once`, `foreign_list_takes_no_items` and `hundred_and_first_item_is_refused`. Add the route and its tool.
+- [x] 4.2 Start with "adds each pasted line", "leaves out marks and empty lines", "keeps the field ready after Enter" and "names the line that is too long", on web and in Hub.
 
 ## 5. One code for added collections
 

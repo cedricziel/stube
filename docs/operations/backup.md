@@ -81,10 +81,10 @@ It prints a path under `manual`. Manual sets are never pruned automatically.
 
 ## When was the last good backup?
 
-As an instance admin, open **Admin → Overview → Backups** on the web or **Settings → Backups** in Stube Hub.
+As an instance admin, open **Admin → Backups** on the web or **Settings → Backups** in Stube Hub.
 You do not need to manage the household.
 
-![Admin, Overview: under Backups, the last good backup was 3 hours ago](../images/admin/backups.png)
+![Admin, Backups: the last good backup was 3 hours ago](../images/admin/backups.png)
 
 Select **Check again** after a repair.
 Look for a new successful backup. A failed attempt can leave an older success on screen.
@@ -266,7 +266,7 @@ a copy of the database only (no files) to `pre-upgrade/` in the backup
 destination and reads it back to check it. A new install, or an update that
 changes nothing in the database, makes no copy. Only after it succeeded does
 `up -d` replace the server. **Admin → Backups** says whether the last update had
-a copy.
+a copy. **Settings → Backups** in Stube Hub says the same.
 
 The copy takes time: about 40 seconds for a library of 200,000 photos, and
 proportionally more for a larger one. The old server answers all that time, so

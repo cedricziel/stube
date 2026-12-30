@@ -4,7 +4,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_stage.dart';
+import 'package:photos/backup/backup_status_reader.dart';
+import 'package:photos/backup/continued_folder.dart';
 import 'package:photos/backup/foreground_backup.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/media_store_content.dart';
@@ -19,6 +21,7 @@ import 'package:photos/backup/photo_kit_content.dart';
 
 const _plugin = MethodChannel('com.fluttercandies/photo_manager');
 const _mediaStore = MethodChannel('dev.stube.photos/media_store');
+const _folder = 'stube:files:folder:00000000-0000-7000-8000-000000000002';
 
 List<int> _bytes(String text) => text.codeUnits;
 
@@ -37,6 +40,12 @@ final class _Item {
   String original = 'original';
   String motion = 'motion';
 
+  /// Edited, with no rendered version to copy.
+  bool noRender = false;
+
+  /// What PhotoKit calls the untouched resource.
+  String? originalName;
+
   /// The rendered edit, when there is one, and its file name.
   String? edit;
   String editName = 'FullSizeRender.jpg';
@@ -44,6 +53,9 @@ final class _Item {
 
 final kitCalls = <String>[];
 var exportFails = false;
+Object? exportError;
+var noFile = false;
+final exportCalls = <String>[];
 var unrendered = false;
 var exportProgress = 0;
 
@@ -65,11 +77,14 @@ final class _Kit implements PhotoKit {
     AssetEntity entity, {
     void Function()? onProgress,
   }) async {
+    exportCalls.add('original');
     for (var i = 0; i < exportProgress; i++) {
       await Future<void>.delayed(Duration.zero);
       onProgress?.call();
     }
+    if (exportError != null) throw exportError!;
     if (exportFails) throw PlatformException(code: 'iCloud');
+    if (noFile) return null;
     final item = _item(entity);
     return _export(item.name, item.original);
   }
@@ -80,6 +95,8 @@ final class _Kit implements PhotoKit {
     required bool pairedVideo,
     void Function()? onProgress,
   }) async {
+    exportCalls.add('current');
+    if (exportError != null) throw exportError!;
     if (exportFails) throw PlatformException(code: 'iCloud');
     final item = _item(entity);
     if (pairedVideo) {
@@ -89,7 +106,7 @@ final class _Kit implements PhotoKit {
     }
     // What the plugin does when the rendered file cannot be written: it goes on to the
     // untouched one.
-    if (unrendered) return _export(item.name, item.original);
+    if (unrendered || item.noRender) return _export(item.name, item.original);
     return _export(item.editName, item.edit!);
   }
 
@@ -97,7 +114,17 @@ final class _Kit implements PhotoKit {
   Future<String> currentName(
     AssetEntity entity, {
     required bool pairedVideo,
-  }) async => pairedVideo ? 'FullSizeRender.mov' : _item(entity).editName;
+  }) async {
+    final item = _item(entity);
+    if (item.noRender) return 'Adjustments.plist';
+    return pairedVideo ? 'FullSizeRender.mov' : item.editName;
+  }
+
+  @override
+  Future<String> originalName(AssetEntity entity) async {
+    final item = _item(entity);
+    return item.originalName ?? item.name;
+  }
 
   @override
   Future<void> clearExports() async => kitCalls.add('clear');
@@ -122,6 +149,9 @@ void main() {
     library = [];
     kitCalls.clear();
     exportFails = false;
+    exportError = null;
+    noFile = false;
+    exportCalls.clear();
     unrendered = false;
     exportProgress = 0;
     messenger.setMockMethodCallHandler(_plugin, (call) async {
@@ -334,6 +364,377 @@ void main() {
     },
   );
 
+  group('a person who has given up on an item', () {
+    late Directory staging;
+    late BackupLedger ledger;
+    late _Item item;
+    final sent = <String>[];
+    const key = AssetKey(
+      deviceId: 'dev-1',
+      localId: 'A/L0/001',
+      resource: 'photo',
+    );
+
+    Future<void> pass() => stageBackup(
+      source: source(),
+      ledger: ledger,
+      deviceId: 'dev-1',
+      directory: staging,
+      freeBytes: () async => 1 << 40,
+      onStaged: (staged) async {
+        sent.add(await staged.staged.file.readAsString());
+        await staged.staged.discard();
+      },
+    );
+
+    Future<AssetRow> row() async => (await ledger.asset(key))!;
+
+    setUp(() async {
+      sent.clear();
+      // Edited, and the edited version is never handed out.
+      item = _Item('A/L0/001', 'IMG_1.HEIC')..edit = 'cropped';
+      unrendered = true;
+      library = [item];
+      staging = Directory.systemTemp.createTempSync('staging');
+      addTearDown(() => staging.deleteSync(recursive: true));
+      const scope = AccountScope(
+        server: 'https://home.example',
+        account: 'ada',
+      );
+      ledger = await BackupLedger.open(NativeDatabase.memory(), scope);
+      addTearDown(ledger.close);
+      await ledger.registerDevice(
+        id: 'dev-1',
+        owner: scope,
+        household: 'h1',
+        name: 'iPhone',
+        createdAt: DateTime.utc(2026, 3, 1),
+      );
+    });
+
+    test('each_pass_that_cannot_read_it_is_counted', () async {
+      await pass();
+      await pass();
+      await pass();
+
+      expect((await row()).attempts, BackupLedger.maxAttempts);
+      expect((await row()).status, 'hashing');
+    });
+
+    test('its_original_is_sent_when_they_ask_for_it', () async {
+      await pass();
+      await ledger.chooseOriginal(key);
+      await pass();
+
+      expect(sent, ['original']);
+      expect((await row()).originalOnly, isTrue);
+      expect((await row()).attempts, 0);
+    });
+
+    test('left_out_it_is_not_tried_until_taken_back', () async {
+      await pass();
+      await ledger.leaveOut('dev-1', 'A/L0/001');
+      exportCalls.clear();
+      await pass();
+
+      expect(exportCalls, isEmpty);
+      expect((await row()).status, 'skipped');
+
+      await ledger.takeBack('dev-1', 'A/L0/001');
+      expect((await row()).status, 'pending');
+      expect((await row()).attempts, 0);
+    });
+
+    test('a_change_of_its_date_does_not_take_it_back', () async {
+      await pass();
+      await ledger.leaveOut('dev-1', 'A/L0/001');
+      item.modified += 60;
+      await pass();
+
+      expect((await row()).status, 'skipped');
+    });
+
+    Future<void> wholePass({DateTime? at, bool asked = false}) => stageBackup(
+      source: source(),
+      ledger: ledger,
+      deviceId: 'dev-1',
+      directory: staging,
+      freeBytes: () async => 1 << 40,
+      covers: (_) => true,
+      retrySharedNow: asked,
+      clock: () => at ?? DateTime.now(),
+      onStaged: (staged) async => staged.staged.discard(),
+    );
+
+    test('one_left_out_that_leaves_the_library_is_not_listed', () async {
+      Future<(int, int)> listed() async {
+        final status = await ledger.readStatus(
+          'dev-1',
+          listLimit: 5,
+          includeVideos: true,
+        );
+        return (status.leftOutByPerson, status.notBackedUp);
+      }
+
+      await pass();
+      await ledger.leaveOut('dev-1', 'A/L0/001');
+
+      library = [];
+      await wholePass();
+      expect(await listed(), (0, 0));
+
+      // Back again, as when its album is ticked again: the choice stands.
+      library = [item];
+      exportCalls.clear();
+      await wholePass();
+      expect(await listed(), (1, 1));
+      expect(exportCalls, isEmpty);
+    });
+
+    test('a_chosen_original_that_cannot_be_read_says_why', () async {
+      await pass();
+      await ledger.chooseOriginal(key);
+      exportFails = true;
+      addTearDown(() => exportFails = false);
+      exportCalls.clear();
+      for (var i = 0; i < BackupLedger.maxAttempts; i++) {
+        await pass();
+      }
+
+      expect(exportCalls, ['original', 'original', 'original']);
+      expect((await row()).lastProblem, contains('original-unavailable'));
+      expect((await row()).attempts, BackupLedger.maxAttempts);
+    });
+
+    test('an_edit_that_never_arrives_is_tried_once_a_day', () async {
+      await pass();
+      await ledger.chooseOriginal(key);
+      await pass();
+      await ledger.markLinking(key);
+      await ledger.markDone(
+        key,
+        fileId: 'stube:files:file:1',
+        fileName: 'IMG_1.HEIC',
+      );
+      final day = DateTime(2026, 4, 1, 12);
+      Future<int> tries(DateTime at, {bool asked = false}) async {
+        exportCalls.clear();
+        await wholePass(at: at, asked: asked);
+        return exportCalls.length;
+      }
+
+      expect(await tries(day), 1);
+      expect(await tries(day.add(const Duration(hours: 23))), 0);
+      expect(await tries(day.add(const Duration(hours: 1)), asked: true), 1);
+      expect(await tries(day.add(const Duration(hours: 26))), 1);
+    });
+  });
+
+  group('an edited item with no rendered version', () {
+    late Directory staging;
+    late BackupLedger ledger;
+    late _Item item;
+    final names = <String>[];
+    final sent = <String>[];
+    const key = AssetKey(
+      deviceId: 'dev-1',
+      localId: 'A/L0/001',
+      resource: 'photo',
+    );
+
+    Future<BackupLedger> freshLedger() async {
+      final opened = await BackupLedger.open(
+        NativeDatabase.memory(),
+        const AccountScope(server: 'https://home.example', account: 'ada'),
+      );
+      addTearDown(opened.close);
+      await opened.registerDevice(
+        id: 'dev-1',
+        owner: const AccountScope(
+          server: 'https://home.example',
+          account: 'ada',
+        ),
+        household: 'h1',
+        name: 'iPhone',
+        createdAt: DateTime.utc(2026, 3, 1),
+      );
+      return opened;
+    }
+
+    Future<void> pass({ContinuedFolder? continued}) => stageBackup(
+      source: source(),
+      ledger: ledger,
+      deviceId: 'dev-1',
+      directory: staging,
+      freeBytes: () async => 1 << 40,
+      continued: continued,
+      onStaged: (staged) async {
+        names.add(staged.uploadName);
+        sent.add(await staged.staged.file.readAsString());
+        await staged.staged.discard();
+      },
+    );
+
+    Future<void> linked() async {
+      await ledger.markLinking(key);
+      await ledger.markDone(
+        key,
+        fileId: 'stube:files:file:1',
+        fileName: 'IMG_1.HEIC',
+      );
+    }
+
+    Future<AssetRow> row() async => (await ledger.asset(key))!;
+
+    setUp(() async {
+      names.clear();
+      sent.clear();
+      item = _Item('A/L0/001', 'IMG_1.HEIC')
+        ..edit = 'cropped'
+        ..noRender = true;
+      library = [item];
+      staging = Directory.systemTemp.createTempSync('staging');
+      addTearDown(() => staging.deleteSync(recursive: true));
+      ledger = await freshLedger();
+    });
+
+    test('its_original_is_backed_up_and_marked_without_the_edit', () async {
+      await pass();
+      await linked();
+
+      expect(names, ['IMG_1.HEIC']);
+      expect(sent, ['original']);
+      expect((await row()).originalOnly, isTrue);
+    });
+
+    test('it_is_never_exported_to_be_rejected', () async {
+      await pass();
+      await linked();
+      expect(exportCalls, ['original']);
+      exportCalls.clear();
+
+      await pass();
+
+      expect(exportCalls, isEmpty);
+    });
+
+    test('one_that_left_the_library_is_no_longer_listed', () async {
+      await pass();
+      await linked();
+      Future<int> listedWithoutEdit() async => (await ledger.readStatus(
+        'dev-1',
+        listLimit: 5,
+        includeVideos: true,
+      )).withoutEdit;
+      Future<void> wholePass() => stageBackup(
+        source: source(),
+        ledger: ledger,
+        deviceId: 'dev-1',
+        directory: staging,
+        freeBytes: () async => 1 << 40,
+        covers: (_) => true,
+        onStaged: (staged) async => staged.staged.discard(),
+      );
+      await wholePass();
+      expect(await listedWithoutEdit(), 1);
+
+      library = [];
+      await wholePass();
+      expect(await listedWithoutEdit(), 0);
+
+      // Back again, as when its album is ticked again.
+      library = [item];
+      await wholePass();
+      expect(await listedWithoutEdit(), 1);
+    });
+
+    test('a_render_that_was_not_fetched_sends_nothing', () async {
+      item.noRender = false;
+      unrendered = true;
+
+      await pass();
+
+      expect(names, isEmpty);
+      expect((await row()).lastProblem, 'original-edit');
+    });
+
+    test('an_original_of_no_known_name_is_not_sent', () async {
+      item.originalName = '';
+
+      await pass();
+
+      expect(names, isEmpty);
+    });
+
+    test('a_later_run_tries_again_and_sends_nothing', () async {
+      await pass();
+      await linked();
+
+      await pass();
+      exportError = PlatformException(code: 'PHPhotosErrorDomain (3169)');
+      await pass();
+
+      expect(names, hasLength(1));
+      expect((await row()).status, 'done');
+      expect((await row()).originalOnly, isTrue);
+      expect((await row()).lastProblem, isNull);
+    });
+
+    test('the_edit_goes_up_once_it_can_be_read', () async {
+      await pass();
+      await linked();
+
+      item.noRender = false;
+      await pass();
+      await linked();
+      await pass();
+
+      expect(names, hasLength(2));
+      expect(names.last, matches(r'^IMG_1 \(edited \d{4}-\d{2}-\d{2}\)'));
+      expect(sent.last, 'cropped');
+      expect((await row()).originalOnly, isFalse);
+    });
+
+    test('after_a_reinstall_the_original_is_not_sent_again', () async {
+      await pass();
+      final hash = (await row()).blake3!;
+      ledger = await freshLedger();
+      await ledger.bindRootFolder('dev-1', _folder);
+      names.clear();
+
+      await pass(
+        continued: ContinuedFolder(
+          folderId: _folder,
+          knownFile: (asked) async => asked == hash
+              ? KnownFile(
+                  fileId:
+                      'stube:files:file:00000000-0000-7000-8000-000000000001',
+                  name: 'IMG_1.HEIC',
+                )
+              : null,
+        ),
+      );
+
+      expect(names, isEmpty);
+      expect((await row()).status, 'done');
+      expect((await row()).originalOnly, isTrue);
+    });
+
+    test('an_original_is_never_sent_as_a_new_edit', () async {
+      item.noRender = false;
+      await pass();
+      await linked();
+
+      item
+        ..noRender = true
+        ..modified += 86400;
+      await pass();
+
+      expect(names, hasLength(1));
+      expect((await row()).lastProblem, 'original-edit');
+    });
+  });
+
   test('on_android_every_listed_item_can_be_read', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     library = [_Item('7', 'IMG_7.JPG')];
@@ -373,5 +774,114 @@ void main() {
 
     expect(asset.localId, 'a1:external_primary:v1:7');
     expect(await read(asset.localId, 'photo'), 'original');
+  });
+
+  for (final (name, thrown, problem) in <(String, Object, String)>[
+    (
+      'no_network',
+      PlatformException(code: 'PHPhotosErrorDomain (3169)'),
+      'original-offline',
+    ),
+    (
+      'a_lost_connection',
+      PlatformException(code: 'NSURLErrorDomain (-1009)'),
+      'original-offline',
+    ),
+    (
+      'no_space_left',
+      PlatformException(code: 'PHPhotosErrorDomain (3305)'),
+      'original-phone-full',
+    ),
+    (
+      'a_full_disk',
+      const FileSystemException('write', 'x', OSError('full', 28)),
+      'original-phone-full',
+    ),
+    (
+      'an_icloud_failure',
+      PlatformException(code: 'CloudPhotoLibraryErrorDomain (81)'),
+      'original-icloud:CloudPhotoLibraryErrorDomain.81',
+    ),
+    (
+      'any_other_system_error',
+      PlatformException(code: 'PHPhotosErrorDomain (3302)'),
+      'original-unavailable:PHPhotosErrorDomain.3302',
+    ),
+    (
+      'an_error_without_a_code',
+      PlatformException(code: 'IMG_1.MOV could not be read'),
+      'original-unavailable:other',
+    ),
+    (
+      'a_url_error_that_says_nothing_of_the_network',
+      PlatformException(code: 'NSURLErrorDomain (-1200)'),
+      'original-unavailable:NSURLErrorDomain.-1200',
+    ),
+  ]) {
+    test('why_an_item_could_not_be_read_is_kept_for_$name', () async {
+      library = [_Item('A/L0/001', 'IMG_1.HEIC')];
+      exportError = thrown;
+
+      await expectLater(
+        read('A/L0/001', 'photo'),
+        throwsA(
+          isA<LibraryOriginalUnavailable>().having(
+            (e) => e.problem,
+            'problem',
+            problem,
+          ),
+        ),
+      );
+    });
+  }
+
+  for (final code in [-1009, -1001, -1003, -1004, -1005, -1006, -1018, -1020]) {
+    test('url_error_${-code}_is_a_missing_connection', () async {
+      library = [_Item('A/L0/001', 'IMG_1.HEIC')];
+      exportError = PlatformException(code: 'NSURLErrorDomain ($code)');
+
+      await expectLater(
+        read('A/L0/001', 'photo'),
+        throwsA(
+          isA<LibraryOriginalUnavailable>().having(
+            (e) => e.problem,
+            'problem',
+            'original-offline',
+          ),
+        ),
+      );
+    });
+  }
+
+  test('no_file_and_no_error_is_told_apart', () async {
+    library = [_Item('A/L0/001', 'IMG_1.HEIC')];
+    noFile = true;
+
+    await expectLater(
+      read('A/L0/001', 'photo'),
+      throwsA(
+        isA<LibraryOriginalUnavailable>().having(
+          (e) => e.problem,
+          'problem',
+          'original-unavailable:no-file',
+        ),
+      ),
+    );
+  });
+
+  test('an_edit_the_phone_does_not_hand_out_says_so', () async {
+    library = [_Item('A/L0/001', 'IMG_1.HEIC')..edit = 'edited'];
+    unrendered = true;
+
+    await expectLater(
+      read('A/L0/001', 'photo'),
+      throwsA(
+        isA<LibraryOriginalUnavailable>().having(
+          (e) => e.problem,
+          'problem',
+          'original-edit',
+        ),
+      ),
+    );
   });
 }

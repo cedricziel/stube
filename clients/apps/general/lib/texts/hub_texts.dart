@@ -231,6 +231,18 @@ abstract class HubTexts {
   /// The last backup that worked.
   String lastGoodBackup(String when);
 
+  /// The last update copied the database before changing it.
+  String lastUpdateCopied(String when);
+
+  /// The last update had no destination for a copy of the database.
+  String lastUpdateNoDestination(String when);
+
+  /// The last update ran without the copy step.
+  String lastUpdateNoStep(String when);
+
+  /// The last update could not make its copy; [reason] says why, when known.
+  String lastUpdateWithoutCopy(String when, String? reason);
+
   /// No backup ran for too long.
   String get backupsStopped;
 
@@ -251,4 +263,61 @@ abstract class HubTexts {
 
   /// How to restore a server from a backup.
   String get recoverySteps;
+
+  /// The name of Hub's first page.
+  String get home;
+
+  /// The name of the page with the account and the settings.
+  String get settings;
+
+  /// The way there from Home.
+  String get accountAndSettings;
+
+  /// The name of the search.
+  String get search;
+
+  /// Heads the running tasks, for a screen reader.
+  String get tasksInProgress;
+
+  /// Goes back to [app], where a task is running.
+  String returnTo(String app);
+
+  /// Somebody turned [app] off.
+  String turnedOff(String app);
+
+  /// While Hub opens another household.
+  String switchingTo(String household);
+
+  /// The bell, with how many notices are unread.
+  String notifications(int unread);
+
+  /// The bell when it stops counting at [count].
+  String notificationsOver(int count);
+
+  /// Greets at [hour]; [name] is empty when the server sent none.
+  String greeting(int hour, String name);
+
+  /// Home when no app is turned on.
+  String get noApps;
+
+  /// Heads the files changed last.
+  String get recentFiles;
+
+  /// When something changed; [age] comes from [ago] or is a date.
+  String changed(String age);
+
+  /// How long ago, for less than a week.
+  String ago(Duration gap);
+
+  /// A [date] without its year, and the [year].
+  String dateIn(String date, int year);
+
+  /// Heads the new photos; [person] is null when several people added them.
+  String newPhotos(String? person);
+
+  /// How many photos are new in [album].
+  String newIn(int count, String album);
+
+  /// Opens that album.
+  String get openAlbum;
 }

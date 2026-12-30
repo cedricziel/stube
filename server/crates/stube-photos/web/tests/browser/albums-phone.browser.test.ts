@@ -173,6 +173,57 @@ describe("Photos tabs at phone width", () => {
     });
   }
 
+  const upload = () => page.getByRole("button", { name: "Upload", exact: true }).element() as HTMLElement;
+  const word = () => [...upload().querySelectorAll("span")].find((span) => span.textContent === "Upload");
+
+  for (const width of [360, 389]) {
+    it(`the_title_line_is_one_row_and_upload_an_icon_at_${String(width)}px`, async () => {
+      const { element } = await openAt(width, "/", 60, 120);
+      await waitFor(() => {
+        expect(options().length).toBeGreaterThan(0);
+        expect(upload().checkVisibility()).toBe(true);
+      });
+      const tabs = navEl().getBoundingClientRect();
+      for (const button of controls().filter((b) => !b.closest("nav"))) {
+        const box = button.getBoundingClientRect();
+        expect(Math.abs((box.top + box.bottom) / 2 - (tabs.top + tabs.bottom) / 2)).toBeLessThanOrEqual(2);
+      }
+      // The name stays for a screen reader, the word takes no room, and the target stays whole.
+      expect(word()?.getBoundingClientRect().width).toBeLessThanOrEqual(1);
+      expect(upload().querySelector("svg")).not.toBeNull();
+      expect(upload().getBoundingClientRect().width).toBeGreaterThanOrEqual(44);
+      expectWhole(width);
+      const first = options()[0]?.getBoundingClientRect().top ?? Infinity;
+      expect(first - element.getBoundingClientRect().top).toBeLessThanOrEqual(160);
+    });
+  }
+
+  it("the_albums_title_line_is_one_row_at_360px", async () => {
+    await openAt(360, "/albums", 60, 120);
+    const add = () => controls().find((b) => b.textContent.trim() === "New album");
+    await waitFor(() => {
+      expect(add()).toBeDefined();
+      expect(document.querySelector('nav[aria-label="Photos sections"] .new')).not.toBeNull();
+    });
+    const tabs = navEl().getBoundingClientRect();
+    const box = add()?.getBoundingClientRect() ?? new DOMRect();
+
+    expect(Math.abs((box.top + box.bottom) / 2 - (tabs.top + tabs.bottom) / 2)).toBeLessThanOrEqual(2);
+    // The plus stands for the words, which stay the button's name.
+    expect(page.getByRole("button", { name: "New album", exact: true }).element()).toBe(add());
+    expect(box.width).toBeLessThan(60);
+  });
+
+  it("upload_keeps_its_word_from_390px", async () => {
+    await openAt(390);
+    await waitFor(() => {
+      expect(upload().checkVisibility()).toBe(true);
+    });
+
+    expect(word()?.getBoundingClientRect().width).toBeGreaterThan(20);
+    expect(upload().querySelector("svg")).toBeNull();
+  });
+
   for (const route of ["/", "/albums"]) {
     it(`a_count_of_new_albums_keeps_one_title_line_at_390px_on_${route === "/" ? "the_timeline" : "albums"}`, async () => {
       await openAt(390, route, 60, 120);

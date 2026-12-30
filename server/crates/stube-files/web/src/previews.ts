@@ -46,9 +46,9 @@ const previewed = (item: FileNode): boolean =>
   item.kind === "file" && item.origin === "managed" && TYPES.has(item.media_type?.split(";")[0]?.trim().toLowerCase() ?? "");
 
 /** A new version of a file is another address, so a cached picture is never an old one. */
-const pathOf = (item: FileNode): string =>
+const pathOf = (item: Pick<FileNode, "id"> & { readonly version: number | string }): string =>
   // eslint-disable-next-line stube/generated-client -- the answer is a picture
-  `/api/files/v1/files/${pathId(item.id)}/thumbnail?v=${String(item.version)}`;
+  `/api/files/v1/files/${pathId(item.id)}/thumbnail?v=${encodeURIComponent(item.version)}`;
 
 const seconds = (response: Response | undefined, otherwise = WAIT): number =>
   Number(response?.headers.get("retry-after")) || otherwise;
@@ -71,7 +71,7 @@ export async function madeByServer(api: ApiAccess, path: string, signal: AbortSi
 }
 
 /** The large picture of one open file, or null. */
-export async function pictureOf(api: ApiAccess, item: FileNode, signal: AbortSignal): Promise<Blob | null> {
+export async function pictureOf(api: ApiAccess, item: Parameters<typeof pathOf>[0], signal: AbortSignal): Promise<Blob | null> {
   return (await madeByServer(api, `${pathOf(item)}&size=large`, signal))?.blob() ?? null;
 }
 

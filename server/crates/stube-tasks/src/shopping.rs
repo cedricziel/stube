@@ -134,12 +134,13 @@ impl Store {
 }
 
 fn valid_label(label: &str) -> Result<&str, Problem> {
+    valid_text(label).map_err(|why| Problem::validation([FieldError::new("/label", why)]))
+}
+
+pub(super) fn valid_text(label: &str) -> Result<&str, &'static str> {
     let label = label.trim();
     if label.is_empty() || label.contains('\0') || label.chars().count() > 200 {
-        return Err(Problem::validation([FieldError::new(
-            "/label",
-            "Enter 1 to 200 characters without NUL.",
-        )]));
+        return Err("Enter 1 to 200 characters without NUL.");
     }
     Ok(label)
 }

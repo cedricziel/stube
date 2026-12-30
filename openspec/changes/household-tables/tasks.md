@@ -13,8 +13,8 @@ Requires: structured-records group 3 ("Typed columns")
 
 Requires: structured-records group 5 ("Query inventory")
 
-- [ ] 2.1 Fail `row_crud_parity_denial_retry_and_conflict` before mapping conditional writes and reads to Records.
-- [ ] 2.2 Fail `filtered_pages_match_across_transports` and `foreign_table_is_hidden` before exposing list queries.
+- [x] 2.1 Fail `row_crud_parity_denial_retry_and_conflict` before mapping conditional writes and reads to Records.
+- [x] 2.2 Fail `filtered_pages_match_across_transports` and `foreign_table_is_hidden` before exposing list queries.
 
 ## 3. Share inventory
 
