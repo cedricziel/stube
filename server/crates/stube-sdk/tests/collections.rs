@@ -4,7 +4,7 @@
     clippy::unwrap_used,
     reason = "fixture failures abort the integration test"
 )]
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 use stube_db::{
     ModuleTxSource,
     households::Households,
@@ -18,6 +18,7 @@ use stube_sdk::{
     collections::{
         Collections, Opened,
         added::{Added, LIMIT, NameRefused, Row, valid_name},
+        hold_access,
     },
     ctx::{ModuleCtxBuilder, ModuleMetrics},
     db::sqlx,
@@ -407,4 +408,84 @@ async fn leaver_loses_what_only_they_saw_after_30_days() {
         assert_eq!(kept, names, "after {days} days");
     }
     assert_eq!(boxes(&ctx, &bert, EDIT).await, ["Cellar"]);
+}
+
+/// Takes what a writing request takes.
+async fn hold(ctx: &ModuleCtx, who: &Principal) -> Result<HouseholdTx, u16> {
+    let mut tx = begin(ctx, who).await;
+    let held = hold_access(ctx, &mut tx, who).await;
+    held.map(|()| tx)
+        .map_err(|problem| problem.status().as_u16())
+}
+
+async fn in_time<T>(work: impl Future<Output = T>) -> T {
+    let done = tokio::time::timeout(Duration::from_secs(20), work).await;
+    done.expect("requests wait for each other")
+}
+
+/// Changes something about the household as the server does.
+async fn change(db: &TestDb, home: HouseholdId, who: &Principal, statement: &'static str) {
+    let mut tx = db.db().instance_tx().await.unwrap();
+    let query = sqlx::query(statement).bind(home);
+    let query = query.bind(who.account_id().unwrap());
+    query.execute(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn writers_hold_access_together_also_when_they_are_the_first() {
+    let (db, ctx, home) = setup().await;
+    let anna = person(&db, home, Role::Member).await;
+    let bert = person(&db, home, Role::Guest).await;
+    let first = hold(&ctx, &anna).await.unwrap();
+    let second = in_time(hold(&ctx, &bert)).await.unwrap();
+    first.commit().await.unwrap();
+    second.commit().await.unwrap();
+
+    let forget = "DELETE FROM core.authz_revisions WHERE household_id=$1 AND $2::uuid IS NOT NULL";
+    change(&db, home, &anna, forget).await;
+    let one = async |who| hold(&ctx, who).await.unwrap().commit().await.unwrap();
+    in_time(async { tokio::join!(one(&anna), one(&bert)) }).await;
+}
+
+#[tokio::test]
+async fn hold_reads_the_role_of_now() {
+    let (db, ctx, home) = setup().await;
+    let owner = person(&db, home, Role::Owner).await;
+    let set = "UPDATE core.memberships SET role='member' WHERE household_id=$1 AND account_id=$2";
+    change(&db, home, &owner, set).await;
+    // What a member may do is all that these collections ask for.
+    hold(&ctx, &owner).await.unwrap();
+    let set = "UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id=$2";
+    change(&db, home, &owner, set).await;
+    assert_eq!(hold(&ctx, &owner).await.unwrap_err(), 403);
+    let leave = "DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2";
+    change(&db, home, &owner, leave).await;
+    assert_eq!(hold(&ctx, &owner).await.unwrap_err(), 401);
+}
+
+/// A long import keeps a change of access waiting, and the other way round.
+#[tokio::test]
+async fn too_long_a_wait_says_try_again() {
+    let (db, ctx, home) = setup().await;
+    let anna = person(&db, home, Role::Member).await;
+    let impatient = async || {
+        let mut tx = begin(&ctx, &anna).await;
+        let limit = sqlx::query("SET LOCAL statement_timeout='100ms'");
+        limit.execute(tx.conn()).await.unwrap();
+        tx
+    };
+    let authz = ctx.authz().unwrap();
+    let saving = hold(&ctx, &anna).await.unwrap();
+    let mut sharing = impatient().await;
+    let refused = authz.write(&mut sharing, &anna, &[], &[]).await;
+    let refused = Problem::from(refused.unwrap_err());
+    assert_eq!(refused.status().as_u16(), 503);
+    drop((saving, sharing));
+
+    let mut sharing = begin(&ctx, &anna).await;
+    authz.write(&mut sharing, &anna, &[], &[]).await.unwrap();
+    let mut saving = impatient().await;
+    let refused = hold_access(&ctx, &mut saving, &anna).await;
+    assert_eq!(refused.unwrap_err().status().as_u16(), 503);
 }

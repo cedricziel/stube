@@ -1,3 +1,5 @@
+mod access;
+
 use super::{Calendar, Store};
 use std::sync::Arc;
 use stube_db::{
@@ -145,7 +147,7 @@ async fn calendar_is_private_to_current_members() {
     let id = Uuid::now_v7();
     for name in ["A", "B"] {
         let h = homes.create(name).await.unwrap().id;
-        let member = user(h, Role::Member);
+        let member = joined(&db, h, Role::Member).await;
         assert_eq!(
             Store::open(&ctx, &user(h, Role::Guest), false)
                 .await
@@ -188,7 +190,8 @@ async fn calendar_is_private_to_current_members() {
 async fn keeps_ordinary_events_byte_for_byte() {
     let (db, ctx) = setup().await;
     let homes = Households::new(db.db().clone());
-    let member = user(homes.create("Home").await.unwrap().id, Role::Member);
+    let home = homes.create("Home").await.unwrap().id;
+    let member = joined(&db, home, Role::Member).await;
     let mut store = Store::open(&ctx, &member, true).await.unwrap();
     let folder = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -224,7 +227,7 @@ async fn stale_edit_keeps_newer_bytes() {
         .await
         .unwrap()
         .id;
-    let p = user(h, Role::Member);
+    let p = joined(&db, h, Role::Member).await;
     let id = Uuid::now_v7();
     let mut s = Store::open(&ctx, &p, true).await.unwrap();
     let first = s.put(s.shared.unwrap(), id, None, PICKUP).await.unwrap();
@@ -275,7 +278,7 @@ async fn only_members_of_the_household_delete_an_event() {
     let module = Calendar::default();
     module.start(ctx.clone()).await.unwrap();
     let id = Uuid::now_v7();
-    let mut store = Store::open(&ctx, &user(home, Role::Member), true)
+    let mut store = Store::open(&ctx, &joined(&db, home, Role::Member).await, true)
         .await
         .unwrap();
     let tag = store
@@ -292,7 +295,7 @@ async fn only_members_of_the_household_delete_an_event() {
         let refused = module.call_tool(&caller, "delete_event", args.clone());
         assert_eq!(refused.await.unwrap_err().status(), status);
     }
-    let mut store = Store::open(&ctx, &user(home, Role::Member), true)
+    let mut store = Store::open(&ctx, &joined(&db, home, Role::Member).await, true)
         .await
         .unwrap();
     assert_eq!(store.get(id).await.unwrap().unwrap().0, tag);
@@ -397,7 +400,7 @@ async fn calendar_import_export_parity() {
         .await
         .unwrap()
         .id;
-    let p = user(h, Role::Member);
+    let p = joined(&db, h, Role::Member).await;
     let id = Uuid::now_v7();
     let args = json!({"id":format!("stube:calendar:event:{id}")});
     let module = Calendar::default();
@@ -449,7 +452,7 @@ async fn calendar_retry_after_revocation() {
         .unwrap()
         .id;
     let module = Calendar::default();
-    let p = user(h, Role::Member);
+    let p = joined(&db, h, Role::Member).await;
     let calendar = shared(&ctx, &p).await;
     module.start(ctx).await.unwrap();
     let mut caller = call(p);
@@ -485,7 +488,7 @@ async fn full_calendar_keeps_retries_and_edits_available() {
         .await
         .unwrap()
         .id;
-    let mut store = Store::open(&ctx, &user(home, Role::Member), true)
+    let mut store = Store::open(&ctx, &joined(&db, home, Role::Member).await, true)
         .await
         .unwrap();
     let id = Uuid::now_v7();
@@ -540,7 +543,7 @@ async fn calendar_list_parity() {
     let homes = Households::new(db.db().clone());
     let h = homes.create("Home").await.unwrap().id;
     let other = homes.create("Other").await.unwrap().id;
-    let p = user(h, Role::Member);
+    let p = joined(&db, h, Role::Member).await;
     let module = Calendar::default();
     module.start(ctx.clone()).await.unwrap();
     let ids = [Uuid::now_v7(), Uuid::now_v7()];
@@ -549,7 +552,7 @@ async fn calendar_list_parity() {
         (h, ids[1], PICKUP.replace("pickup@example", "other@example")),
         (h, ids[0], PICKUP.to_owned()),
     ] {
-        let who = user(household, Role::Member);
+        let who = joined(&db, household, Role::Member).await;
         let calendar = shared(&ctx, &who).await;
         json_body(
             rest(
@@ -777,7 +780,7 @@ async fn existing_events_are_found_before_they_are_indexed() {
     let homes = Households::new(db.db().clone());
     let home = homes.create("Home").await.unwrap().id;
     let away = homes.create("Away").await.unwrap().id;
-    let member = user(home, Role::Member);
+    let member = joined(&db, home, Role::Member).await;
     let mut store = Store::open(&ctx, &member, true).await.unwrap();
     store
         .put(store.shared.unwrap(), Uuid::now_v7(), None, PICKUP)
@@ -820,7 +823,8 @@ async fn existing_events_are_found_before_they_are_indexed() {
 async fn an_answer_that_costs_too_much_says_where_it_stopped() {
     let (db, ctx) = setup().await;
     let homes = Households::new(db.db().clone());
-    let member = user(homes.create("Home").await.unwrap().id, Role::Member);
+    let home = homes.create("Home").await.unwrap().id;
+    let member = joined(&db, home, Role::Member).await;
     let mut store = Store::open(&ctx, &member, true).await.unwrap();
     let ids = [Uuid::now_v7(), Uuid::now_v7()];
     for (n, id) in ids.iter().enumerate() {
