@@ -202,23 +202,25 @@ pub(crate) async fn shown_in(
     account: Uuid,
     listed: Option<&Listed>,
 ) -> Result<HashMap<Uuid, Shown>, Problem> {
-    let mut members: HashMap<Uuid, Vec<(Uuid, bool)>> = HashMap::new();
+    let mut members: HashMap<Uuid, Vec<(Uuid, i32)>> = HashMap::new();
     if listed.is_some() {
-        let rows: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
-            "SELECT i.album_id, a.id, a.state = 'failed' \
+        let rows: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(concat!(
+            "SELECT i.album_id, a.id, ",
+            crate::copies::rank!("a"),
+            " \
                FROM (SELECT DISTINCT household_id, album_id, asset_id FROM m_photos.album_items \
                       WHERE album_id = ANY($1) AND added_by = $2) i \
                JOIN m_photos.assets a \
                  ON a.household_id = i.household_id AND a.id = i.asset_id \
-              WHERE a.trashed_at IS NULL",
-        )
+              WHERE a.trashed_at IS NULL"
+        ))
         .bind(albums)
         .bind(account)
         .fetch_all(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
-        for (album, id, failed) in rows {
-            members.entry(album).or_default().push((id, failed));
+        for (album, id, rank) in rows {
+            members.entry(album).or_default().push((id, rank));
         }
     }
     let mut others = from_others_in(tx, albums, account).await?;
