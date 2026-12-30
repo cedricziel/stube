@@ -20,8 +20,8 @@ About 430 lines. Unblocks groups 2 and 3. Nobody sees a difference yet.
 
 About 400 lines. Unblocks group 3.
 
-- [ ] 2.1 Start with `every_write_notes_the_birthday`, which creates, changes, imports, moves and saves by phone, and `older_cards_get_their_birthday_without_a_new_etag`. Add the migration and fill older cards.
-- [ ] 2.2 Start with `birthdays_fall_on_the_right_day` for 29 February, a year that is not known, the day of birth and the turn of a year, and `birthdays_only_from_books_of_the_caller` for a private, an added, a deleted and a foreign book, a group card and a token without `contacts:read`. Contribute the `DateSource`.
+- [x] 2.1 Start with `every_write_notes_the_birthday`, which creates, changes, imports, moves and saves by phone, and `older_cards_get_their_birthday_without_a_new_etag`. Add the migration and fill older cards.
+- [x] 2.2 Start with `birthdays_fall_on_the_right_day` for 29 February, a year that is not known, the day of birth and the turn of a year, and `birthdays_only_from_books_of_the_caller` for a private, an added, a deleted and a foreign book, a group card and a token without `contacts:read`. Contribute the `DateSource`.
 
 ## 3. Birthdays in the answers of the calendar
 
