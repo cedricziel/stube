@@ -2112,12 +2112,14 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             child: Column(
               children: <Widget>[
                 Expanded(
-                  child: StubeProblemView(
-                    problem: problem,
-                    unanswered: says.appsNotLoaded,
-                    onRetry: _mustSignInAgain(problem)
-                        ? null
-                        : () => unawaited(_refresh()),
+                  child: StubeScrollWhenTall(
+                    child: StubeProblemView(
+                      problem: problem,
+                      unanswered: says.appsNotLoaded,
+                      onRetry: _mustSignInAgain(problem)
+                          ? null
+                          : () => unawaited(_refresh()),
+                    ),
                   ),
                 ),
                 if (_mustSignInAgain(problem))

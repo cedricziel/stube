@@ -98,10 +98,12 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
       final problem = _problem;
       return problem == null
           ? StubeLoading(label: says.loadingNotificationSettings)
-          : StubeProblemView(
-              problem: problem,
-              unanswered: says.notificationSettingsNotLoaded,
-              onRetry: () => unawaited(_load()),
+          : StubeScrollWhenTall(
+              child: StubeProblemView(
+                problem: problem,
+                unanswered: says.notificationSettingsNotLoaded,
+                onRetry: () => unawaited(_load()),
+              ),
             );
     }
     if (categories.isEmpty) {
