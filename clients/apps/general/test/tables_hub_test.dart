@@ -1,6 +1,7 @@
 // Household Tables G6 widget tests for clients/apps/general/test/, beside
 // tables_fixture.dart. G6 hosts Tables natively in Hub (generalOAuthApp.modules,
 // module routes `/` and `/table/<local UUID>`).
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -8,7 +9,7 @@ import 'package:general/app_root.dart' show generalOAuthApp;
 import 'package:general/modules/module_shell.dart';
 import 'package:general/modules/native_modules.dart';
 import 'package:general/web_session_cleanup.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart' hide TableRow;
 import 'package:stube_api/stube_api.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/platform_save_dialog.dart';
@@ -426,11 +427,14 @@ void main() {
 
     // A second session is the editor whose open grid the owner revokes.
     await tester.pumpWidget(const SizedBox.shrink());
-    final sam = await signInTo(
-      phone,
-      server,
-      account: TablesServer.memberAccount,
-      moreScopes: const ['tables:read', 'tables:write'],
+    final sam = await real(
+      tester,
+      () => signInTo(
+        phone,
+        server,
+        account: TablesServer.memberAccount,
+        moreScopes: const ['tables:read', 'tables:write'],
+      ),
     );
     server.clearLog();
     await openHub(tester, usingSessions: sam.sessions, asSession: sam.session);
@@ -527,6 +531,245 @@ void main() {
     final members = await _api(server).listTableMembers(id: seed.tableId);
     expect(members.items.single.accountId, TablesServer.memberAccount);
     expect(members.items.single.role, TableGrantRole.editor);
+    expect(server.unauthorized, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('hub_export_stream_failure_cleans_scratch_and_retries', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    final saved = <({String name, List<int> bytes})>[];
+    var dialogs = 0;
+    final picker = PlatformSaveDialog(
+      cacheDirectory: () async => phone.root,
+      showDialog: (params) async {
+        dialogs++;
+        final source = params.sourceFilePath!;
+        saved.add((
+          name: source.split(Platform.pathSeparator).last,
+          bytes: File(source).readAsBytesSync(),
+        ));
+        return 'saved';
+      },
+    );
+    await openHub(tester, picker: picker);
+    await openGrid(tester, seed);
+    server.failExportAfterBytes = true;
+    await tapText(tester, 'Export');
+    await tapText(tester, 'Export', last: true);
+    final failed = RegExp(r'could not (save|export)', caseSensitive: false);
+    await settleOrFail(
+      tester,
+      done: () => find.textContaining(failed).evaluate().isNotEmpty,
+      what: 'interrupted export failure',
+    );
+    expect(dialogs, 0);
+    expect(saved, isEmpty);
+    expect(find.textContaining(failed), findsOneWidget);
+    Iterable<Directory> scratches() =>
+        phone.root.listSync().whereType<Directory>().where(
+          (entry) => entry.path
+              .split(Platform.pathSeparator)
+              .last
+              .startsWith('stube-save-'),
+        );
+    expect(scratches(), isEmpty, reason: 'partial scratch must be deleted');
+    expect(server.exportReads, [seed.tableId]);
+
+    await tapText(tester, 'Export', last: true);
+    await settleOrFail(
+      tester,
+      done: () => saved.isNotEmpty,
+      what: 'retried export',
+    );
+    expect(dialogs, 1);
+    expect(saved.single.bytes, NativeServer.zip);
+    expect(saved.single.name, endsWith('.zip'));
+    expect(server.exportReads, [seed.tableId, seed.tableId]);
+    expect(scratches(), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_boolean_editor_keeps_blank_true_and_false', (tester) async {
+    final api = _api(server);
+    var table = await api.createTable(
+      body: const TableTitle(title: 'Supplies'),
+    );
+    table = await api.addTableField(
+      id: table.id,
+      ifMatch: table.etag,
+      body: const NewTableField(kind: TableFieldKind.text, name: 'Item'),
+    );
+    final item = table.fields.last;
+    table = await api.addTableField(
+      id: table.id,
+      ifMatch: table.etag,
+      body: const NewTableField(kind: TableFieldKind.boolean, name: 'Packed'),
+    );
+    final packed = table.fields.last;
+    server.clearLog();
+    await openHub(tester);
+    final nav = find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text('Tables'),
+    );
+    await tester.tap(nav);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Supplies').evaluate().isNotEmpty,
+      what: 'Supplies discovery',
+    );
+    await tapText(tester, 'Supplies');
+    await settleOrFail(
+      tester,
+      done: () => find.text('No rows yet').evaluate().isNotEmpty,
+      what: 'empty Supplies grid',
+    );
+
+    int patches() => server.calls.where((c) => c.method == 'PATCH').length;
+    Future<TableRow> fetch(String rowId) =>
+        api.getTableRow(id: table.id, row: rowId);
+    Future<List<TableRow>> rows() async =>
+        (await api.listTableRows(id: table.id)).items;
+
+    await tapText(tester, 'New row');
+    await tester.enterText(field('Item'), 'Tape');
+    await tapText(tester, 'Yes');
+    await tapText(tester, 'Add row');
+    await settleOrFail(
+      tester,
+      done: () => find.text('Tape').evaluate().isNotEmpty,
+      what: 'created true row',
+    );
+    final created = await rows();
+    expect(created, hasLength(1));
+    expect(
+      (created.single.cells[packed.id]! as TableCellBoolean).value,
+      isTrue,
+    );
+
+    final firstPatch = patches();
+    await openRowEditor(tester, 'Tape');
+    await tapText(tester, 'No');
+    await saveRow(tester);
+    await settleOrFail(
+      tester,
+      done: () => patches() > firstPatch,
+      what: 'saved false row',
+    );
+    final edited = await fetch(created.single.id);
+    expect(edited.cells[packed.id], isA<TableCellBoolean>());
+    expect((edited.cells[packed.id]! as TableCellBoolean).value, isFalse);
+
+    final secondPatch = patches();
+    await openRowEditor(tester, 'Tape');
+    await tapText(tester, 'Blank');
+    await saveRow(tester);
+    await settleOrFail(
+      tester,
+      done: () => patches() > secondPatch,
+      what: 'cleared boolean',
+    );
+    final cleared = await fetch(created.single.id);
+    expect(cleared.cells.containsKey(packed.id), isFalse);
+
+    await tapText(tester, 'New row');
+    await tester.enterText(field('Item'), 'Box');
+    await tapText(tester, 'Add row');
+    await settleOrFail(
+      tester,
+      done: () => find.text('Box').evaluate().isNotEmpty,
+      what: 'created blank row',
+    );
+    final withBox = await rows();
+    final box = withBox.singleWhere(
+      (row) => (row.cells[item.id] as TableCellText?)?.value == 'Box',
+    );
+    expect(box.cells.containsKey(packed.id), isFalse);
+
+    final thirdPatch = patches();
+    await openRowEditor(tester, 'Box');
+    await tapText(tester, 'No');
+    await saveRow(tester);
+    await settleOrFail(
+      tester,
+      done: () => patches() > thirdPatch,
+      what: 'saved blank to false',
+    );
+    final boxEdited = await fetch(box.id);
+    expect(boxEdited.cells[packed.id], isA<TableCellBoolean>());
+    expect((boxEdited.cells[packed.id]! as TableCellBoolean).value, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_editor_downgrade_drops_draft_and_late_save', (tester) async {
+    final seed = await _seedInventory(server);
+    final revision = server.revisionOf(seed.tableId);
+    await _api(server).shareTable(
+      id: seed.tableId,
+      account: TablesServer.memberAccount,
+      ifMatch: '"$revision"',
+      body: const TableGrant(role: TableGrantRole.editor),
+    );
+    final sam = await real(
+      tester,
+      () => signInTo(
+        phone,
+        server,
+        account: TablesServer.memberAccount,
+        moreScopes: const ['tables:read', 'tables:write'],
+      ),
+    );
+    server.clearLog();
+    await openHub(tester, usingSessions: sam.sessions, asSession: sam.session);
+    await openGrid(tester, seed);
+    await openRowEditor(tester, 'Drill');
+    await tester.enterText(field('Name'), 'Cordless drill');
+
+    final hold = Completer<void>();
+    server.holdRowPatch = hold;
+    await tapText(tester, 'Save', last: true);
+    await settleOrFail(
+      tester,
+      done: () => server.calls.any((c) => c.method == 'PATCH'),
+      what: 'held save request',
+    );
+
+    server.setGrantOnServer(seed.tableId, TablesServer.memberAccount, 'reader');
+    await backgroundAndBack(tester);
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Row details').evaluate().isEmpty &&
+          find.text('Drill').evaluate().isNotEmpty &&
+          find.text('New row').evaluate().isEmpty,
+      what: 'reader after downgrade',
+    );
+    expect(find.widgetWithText(TextField, 'Cordless drill'), findsNothing);
+    expect(find.text('Rename table'), findsNothing);
+    expect(find.text('Columns'), findsNothing);
+    expect(find.text('Share'), findsNothing);
+
+    hold.complete();
+    await settleOrFail(
+      tester,
+      done: () => server.rowPatches == 1,
+      what: 'late save reply',
+    );
+    expect(find.text('Cordless drill'), findsNothing);
+    expect(find.text('Drill'), findsOneWidget);
+    expect(find.text('Row details'), findsNothing);
+
+    await openRowEditor(tester, 'Drill');
+    expect(
+      find.text('You can see this row, but not change it.'),
+      findsOneWidget,
+    );
+    expect(find.text('Save'), findsNothing);
+    expect(find.text('Delete row'), findsNothing);
+    expect(find.text('Close'), findsOneWidget);
+    expect(tester.widget<TextField>(field('Name')).enabled, isFalse);
+    expect(find.widgetWithText(TextField, 'Cordless drill'), findsOneWidget);
     expect(server.unauthorized, isEmpty);
     expect(tester.takeException(), isNull);
   });

@@ -1,6 +1,7 @@
 // In-memory Tables API for tables_hub_test.dart. Uses the real generated client
 // contract: bearer auth, local UUID paths, If-Match revisions, Idempotency-Key
 // mutations, row query parameters, export and the one-shot 503 refresh case.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -42,6 +43,15 @@ class TablesServer extends NativeServer {
   int failedMemberReads = 0;
   var _failNextMemberRead = false;
 
+  /// The next export emits a prefix, then fails; the retry succeeds.
+  bool failExportAfterBytes = false;
+
+  /// Holds the next row patch after it was accepted and before it is applied.
+  Completer<void>? holdRowPatch;
+
+  /// How many row patches the server applied.
+  int rowPatches = 0;
+
   String _id() =>
       '018f0f3e-8b2a-7c11-9a4d-6d10a2b3${(_next++).toRadixString(16).padLeft(4, '0')}';
 
@@ -52,6 +62,12 @@ class TablesServer extends NativeServer {
   /// Simulates the owner revoking [account] from another client.
   void revokeOnServer(String id, String account) {
     _grants[id]?.remove(account);
+    _tables[id]!['revision'] = revisionOf(id) + 1;
+  }
+
+  /// Simulates the owner changing [account]'s role from another client.
+  void setGrantOnServer(String id, String account, String role) {
+    _grants[id]![account] = role;
     _tables[id]!['revision'] = revisionOf(id) + 1;
   }
 
@@ -128,10 +144,20 @@ class TablesServer extends NativeServer {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final path = request.url.path;
+    final account = _accountOf(request);
+    if (path == '/api/v1/me/session' && account != null) {
+      return _json(200, {
+        'account_id': account,
+        'household_id': homeId,
+        'role': account == subject ? 'owner' : 'member',
+        'client_id': 'stube-app',
+        'scopes': ['core:read', 'tables:read', 'tables:write'],
+        'kind': 'user',
+      });
+    }
     if (!path.startsWith('/api/tables/v1/tables')) {
       return super.send(request);
     }
-    final account = _accountOf(request);
     if (account == null) {
       unauthorized.add('${request.method} $path');
       return _problem(401, 'unauthenticated');
@@ -271,6 +297,9 @@ class TablesServer extends NativeServer {
           return _problem(412, 'precondition-failed');
         }
         final body = await _body(request);
+        final held = holdRowPatch;
+        holdRowPatch = null;
+        if (held != null) await held.future;
         final merged = Map<String, dynamic>.from(row['cells'] as Map);
         for (final entry in (body['cells'] as Map<String, dynamic>).entries) {
           if (entry.value == null) {
@@ -281,6 +310,7 @@ class TablesServer extends NativeServer {
         }
         row['cells'] = merged;
         row['revision'] = (row['revision'] as int) + 1;
+        rowPatches++;
         return _ok(row, etag: row['revision'] as int);
       }
       return _problem(404, 'not-found');
@@ -288,8 +318,16 @@ class TablesServer extends NativeServer {
 
     if (tail.length == 2 && tail[1] == 'export' && request.method == 'GET') {
       exportReads.add(id);
+      final fail = failExportAfterBytes;
+      failExportAfterBytes = false;
       return http.StreamedResponse(
-        Stream.value(NativeServer.zip),
+        fail
+            ? Stream<List<int>>.multi((controller) {
+                controller.add(NativeServer.zip.sublist(0, 4));
+                controller.addError(http.ClientException('connection lost'));
+                controller.close();
+              })
+            : Stream.value(NativeServer.zip),
         200,
         headers: {'content-type': 'application/zip'},
       );
