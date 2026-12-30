@@ -19,7 +19,7 @@ use stube_sdk::authz::{
     Access, Authz, AuthzError, ListedObjects, ObjectRef, SubjectRef, TupleKey, TupleWrite,
 };
 use stube_sdk::blobs::{BlobError, BlobHash, ByteRange, RANGE_NOT_SATISFIABLE};
-use stube_sdk::content::{ContentMeta, ContentRead, ContentSource, Presence};
+use stube_sdk::content::{ContentMeta, ContentRead, ContentReader, ContentSource, Presence};
 use stube_sdk::contributions::{self, Validators};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::events::{EventHandler, EventSubscriber, EventType};
@@ -104,6 +104,40 @@ impl ContentSource for FileSource {
     }
 }
 
+/// Serves `files/scan`: the content is who the host says is reading.
+struct ReaderSource;
+
+impl ContentSource for ReaderSource {
+    fn object_type(&self) -> &'static str {
+        "files/scan"
+    }
+
+    fn open<'a>(
+        &'a self,
+        _: &'a ModuleCtx,
+        _: &'a TxScope,
+        _: &'a GlobalId,
+        _: ByteRange,
+    ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+    }
+
+    fn open_for<'a>(
+        &'a self,
+        _: &'a ModuleCtx,
+        _: &'a TxScope,
+        _: &'a GlobalId,
+        _: ByteRange,
+        reader: ContentReader,
+    ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
+        let body = Bytes::from(format!("{reader:?}"));
+        let size = body.len() as u64;
+        let meta = ContentMeta::new(size, None, "\"r\"".into(), time::OffsetDateTime::UNIX_EPOCH);
+        let body = Box::pin(futures_util::stream::iter([Ok(body)]));
+        Box::pin(async move { Ok(ContentRead::new(meta, 0..size, body)) })
+    }
+}
+
 struct Ignore;
 
 impl EventHandler for Ignore {
@@ -132,12 +166,14 @@ impl Module for Test {
         match self.0 {
             "files" => {
                 c.add::<Box<dyn ContentSource>>(Box::new(FileSource));
+                c.add::<Box<dyn ContentSource>>(Box::new(ReaderSource));
                 c.add(EventType::new("dev.stube.files.file.created"));
+                c.add(EventType::new("dev.stube.files.scan.created"));
             }
             "photos" | "music" => {
                 c.add(EventSubscriber::new(
                     format!("{}.files", self.0),
-                    ["dev.stube.files.file.*"],
+                    ["dev.stube.files.file.*", "dev.stube.files.scan.*"],
                     Arc::new(Ignore),
                 ));
             }
@@ -273,7 +309,7 @@ fn world_with(db: &Db, view: ViewOnly) -> World {
     let mut registry = Registry::default();
     let modules: [(&'static str, &'static [&'static str]); 4] = [
         ("files", &[]),
-        ("photos", &["files/file"]),
+        ("photos", &["files/file", "files/scan"]),
         ("notes", &["files/file"]),
         ("music", &[]),
     ];
@@ -609,6 +645,39 @@ async fn album_viewer_reads_source_through_asset() {
     let read = read_for(&world, "photos", &scope, &f, &a).await.unwrap();
 
     assert_eq!(body(read).await, b"the original");
+}
+
+#[tokio::test]
+async fn a_source_learns_who_reads() {
+    let test_db = migrated().await;
+    let h = household(test_db.db(), "H").await;
+    let scan = GlobalId::from_parts("files", "scan", Uuid::now_v7()).unwrap();
+    let a = asset();
+    let world = world_with(
+        test_db.db(),
+        ViewOnly::new(vec![ObjectRef::from(&scan), ObjectRef::from(&a)])
+            .with_relation(ObjectRef::from(&a), ObjectRef::from(&scan)),
+    );
+    let caller = |kind| {
+        let caller = Principal::mint(kind, Jti::new("test"), Scopes::default());
+        TxScope::from_principal(&caller.with_household_id(h)).unwrap()
+    };
+
+    for (scope, reader) in [
+        (caller(PrincipalKind::User), "Account"),
+        (caller(PrincipalKind::Agent), "Account"),
+        (caller(PrincipalKind::Service), "Account"),
+        (caller(PrincipalKind::Link), "Link"),
+        (TxScope::for_job(h, "photos.scan"), "Background"),
+        (TxScope::for_event(h, "e1"), "Background"),
+    ] {
+        let direct = read(&world, "photos", &scope, &scan, ByteRange::Full).await;
+        assert_eq!(body(direct.unwrap()).await, reader.as_bytes());
+        if reader != "Background" {
+            let related = read_for(&world, "photos", &scope, &scan, &a).await;
+            assert_eq!(body(related.unwrap()).await, reader.as_bytes());
+        }
+    }
 }
 
 #[tokio::test]

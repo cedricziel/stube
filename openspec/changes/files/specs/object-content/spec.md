@@ -132,6 +132,20 @@ A module SHALL be able to read another module's content only for object types li
 - **THEN** `meta.etag` of a later read differs from the previous one
 - **AND** replacing managed file bytes advances `meta.modified_at`
 
+### Requirement: A source learns who reads
+
+The core SHALL tell a content source whether an authorized read is for a caller with an account, for the holder of a share link, or for a job or event. A source that does not ask for it SHALL serve all of them alike. A source that refuses some readers SHALL refuse a reader it does not know.
+
+#### Scenario: Photo of a shared album
+
+- **WHEN** the holder of a share link opens a photo of an album, and Photos reads the original through the photo
+- **THEN** the source of the original learns that a share link reads
+
+#### Scenario: Preview job
+
+- **WHEN** a job of Photos reads the same original
+- **THEN** the source learns that nobody waits for it
+
 ### Requirement: Modules learn whether an object still exists
 
 `Content::presence(scope, objects)` SHALL answer for each object whether it is present, in the trash, gone or unknown. It SHALL answer `gone` only when the owning module says for certain that the object does not exist. It SHALL refuse a principal scope, and a module that does not subscribe to the type's events or does not declare the type, with `urn:stube:problem:forbidden`.
