@@ -175,15 +175,91 @@ final class BoundClient extends http.BaseClient {
   factory BoundClient.forManager(
     http.Client transport,
     TokenManager manager,
-    String household,
-  ) => BoundClient(transport, () async {
-    final token = await manager.accessTokenFor();
-    if (token == null &&
-        manager.lastRefreshFailure == RefreshFailure.unreachable) {
-      throw http.ClientException('Offline');
+    String household, {
+    DateTime Function()? wallClock,
+    Duration Function()? monotonicClock,
+  }) {
+    final wall = wallClock ?? DateTime.now;
+    final stopwatch = Stopwatch()..start();
+    final monotonic = monotonicClock ?? () => stopwatch.elapsed;
+    // A 30 s token timeout leaves 5 s to start inside the server's 60 s grace.
+    const retryLimit = Duration(seconds: 35);
+    var signedOut = false;
+    var hadFailureSinceToken = manager.lastRefreshFailure != null;
+    Future<String?>? inFlight;
+
+    bool withinRetryLimit(Duration elapsed) =>
+        elapsed >= Duration.zero && elapsed < retryLimit;
+
+    Future<String?> lookup() async {
+      if (signedOut) throw SignedOut();
+      final startedMonotonic = monotonic();
+      final startedWall = wall();
+      String? token;
+      try {
+        token = await manager.accessTokenFor();
+      } on Object {
+        hadFailureSinceToken = true;
+        rethrow;
+      }
+      if (token != null) {
+        if (manager.household != household) {
+          signedOut = true;
+          throw SignedOut();
+        }
+        hadFailureSinceToken = false;
+        return token;
+      }
+      final failure = manager.lastRefreshFailure;
+      if (failure == RefreshFailure.unreachable) {
+        hadFailureSinceToken = true;
+        throw http.ClientException('Offline');
+      }
+      if (failure != RefreshFailure.timedOut) {
+        hadFailureSinceToken = true;
+        return null;
+      }
+      if (hadFailureSinceToken ||
+          manager.household != household ||
+          !withinRetryLimit(monotonic() - startedMonotonic) ||
+          !withinRetryLimit(wall().difference(startedWall))) {
+        signedOut = true;
+        throw SignedOut();
+      }
+      hadFailureSinceToken = true;
+      try {
+        final retried = await manager.accessTokenFor();
+        if (retried == null || manager.household != household) {
+          signedOut = true;
+          throw SignedOut();
+        }
+        hadFailureSinceToken = false;
+        return retried;
+      } on SignedOut {
+        signedOut = true;
+        rethrow;
+      } on Object {
+        signedOut = true;
+        throw SignedOut();
+      }
     }
-    return (token, manager.household);
-  }, household);
+
+    Future<(String?, String?)> current() async {
+      if (signedOut) throw SignedOut();
+      var active = inFlight;
+      if (active == null) {
+        late final Future<String?> pending;
+        pending = lookup().whenComplete(() {
+          if (identical(inFlight, pending)) inFlight = null;
+        });
+        inFlight = pending;
+        active = pending;
+      }
+      return (await active, household);
+    }
+
+    return BoundClient(transport, current, household);
+  }
   final http.Client _http;
   final Future<(String?, String?)> Function() _current;
   final String _household;
@@ -193,11 +269,22 @@ final class BoundClient extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final trigger = request is http.Abortable ? request.abortTrigger : null;
+    var aborted = false;
+    if (trigger != null) {
+      unawaited(
+        trigger.then(
+          (_) => aborted = true,
+          onError: (Object _, StackTrace _) => aborted = true,
+        ),
+      );
+    }
     final (token, household) = await _current();
     if (token == null || household != _household) throw SignedOut();
+    if (aborted) throw http.RequestAbortedException(request.url);
     request.followRedirects = false;
     request.headers['Authorization'] = 'Bearer $token';
-    if (request is http.Abortable && request.abortTrigger != null) {
+    if (trigger != null) {
       return _http.send(request);
     }
     final abort = Completer<void>();
