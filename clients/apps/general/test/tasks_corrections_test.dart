@@ -58,6 +58,9 @@ class _Server extends NativeServer {
   /// Task reads are refused, as after the member lost access.
   bool forbidden = false;
 
+  /// Whether discovery says that a phone can sync Tasks.
+  bool forPhones = false;
+
   /// Which list holds the tasks.
   String filled = 'home';
 
@@ -172,8 +175,9 @@ class _Server extends NativeServer {
     if (path == '/api/v1/search') {
       return _json({'facets': <Object>[], 'facets_exact': true, 'items': hits});
     }
-    // This one names what a phone can sync.
-    if (path == '/.well-known/stube') return households.client.send(request);
+    if (forPhones && path == '/.well-known/stube') {
+      return households.client.send(request);
+    }
     if (!path.startsWith('/api/tasks/v1/')) return super.send(request);
     final parts = request.url.pathSegments.sublist(3);
     if (forbidden) {
@@ -1214,6 +1218,7 @@ void main() {
     StubeLanguage language = StubeLanguage.english,
     double textScale = 1,
   }) async {
+    server.forPhones = offered;
     server.households.modules[homeId]!.single['protocols'] = [
       if (offered) 'caldav',
     ];
