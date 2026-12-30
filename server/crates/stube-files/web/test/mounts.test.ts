@@ -305,6 +305,7 @@ it("detaching says that the files stay and takes the folder away", async () => {
   const confirm = await button("Detach");
   const dialog = confirm.closest("dialog") as HTMLElement;
   expect(text(dialog)).toContain("The files on the disk stay as they are.");
+  expect(text(dialog)).toContain("Favourites and places in albums are lost for these files");
   expect(await axeViolations(dialog)).toEqual([]);
   fireEvent.click(confirm);
   await button("Attach: Media");
