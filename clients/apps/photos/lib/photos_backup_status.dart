@@ -280,7 +280,7 @@ enum PhotosBackupHold {
   String reasonOn(
     TargetPlatform platform, {
     bool automatic = false,
-    BackupWords words = const BackupWords(),
+    BackupWords words = const EnglishBackupWords(),
   }) {
     final said = messageOn(
       platform,
@@ -300,7 +300,7 @@ enum PhotosBackupHold {
   String messageOn(
     TargetPlatform platform, {
     bool automatic = false,
-    BackupWords words = const BackupWords(),
+    BackupWords words = const EnglishBackupWords(),
   }) =>
       words.hold(
         this,
@@ -315,7 +315,7 @@ enum PhotosBackupHold {
   String itemLabelOn(
     TargetPlatform platform, {
     bool automatic = false,
-    BackupWords words = const BackupWords(),
+    BackupWords words = const EnglishBackupWords(),
   }) =>
       words.hold(
         this,

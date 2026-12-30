@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/photos_backup_status.dart';
+import 'package:photos/texts/backup_words.dart';
 import 'package:photos/texts/backup_words_de.dart';
 
 void main() {
@@ -53,6 +54,33 @@ void main() {
         words: const GermanBackupWords(),
       ),
       'Dein iPhone ist im Roaming',
+    );
+  });
+
+  test('every_failure_is_a_german_sentence_about_the_right_part', () {
+    for (final formal in [false, true]) {
+      final words = GermanBackupWords(formal: formal);
+      for (final part in BackupItemPart.values) {
+        for (final code in ['read-failed', 'source-changed', null]) {
+          final said = words.failure(
+            code,
+            part: part,
+            device: 'iPhone',
+            android: false,
+          );
+          expect(said, isNot(matches(RegExp(r'\b(the|your|this)\b'))));
+          expect(said, matches(RegExp(r'^[A-Z].*\.$')));
+        }
+      }
+    }
+    expect(
+      const GermanBackupWords().failure(
+        'claim-lost',
+        part: BackupItemPart.videoHalf,
+        device: 'phone',
+        android: true,
+      ),
+      'Stube konnte den Videoteil nicht fertig speichern.',
     );
   });
 
