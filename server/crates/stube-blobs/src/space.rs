@@ -17,6 +17,12 @@ fn usable(free: u64, total: u64) -> u64 {
     free.saturating_sub(RESERVE.min(total / 20))
 }
 
+/// What work in the background leaves to uploads, on top of the reserve: a tenth of `whole`, or
+/// 10 GiB where that is less.
+pub(crate) fn for_uploads(whole: u64) -> u64 {
+    (whole / 10).min(10 << 30)
+}
+
 /// Where the free bytes come from.
 #[derive(Debug, Clone)]
 pub(crate) enum Space {
@@ -40,18 +46,32 @@ impl Space {
             Self::Fixed(bytes) => bytes.load(Ordering::Relaxed),
             #[cfg(test)]
             Self::Capacity(bytes, dir) => bytes.saturating_sub(tests::size_of(dir)),
-            Self::Volumes(paths) => paths
-                .iter()
-                .map(|path| available_on(path))
-                .min()
-                .unwrap_or(u64::MAX),
+            Self::Volumes(paths) => least(paths, |_| 0),
+        }
+    }
+
+    /// The bytes work in the background may still take, which leaves room to uploads.
+    pub(crate) fn available_in_background(&self) -> u64 {
+        match self {
+            Self::Volumes(paths) => least(paths, for_uploads),
+            _ => self.available().saturating_sub(for_uploads(u64::MAX)),
         }
     }
 }
 
+/// The least any of the volumes at `paths` has left after the reserve and what `keep` says of
+/// its size.
+fn least(paths: &[PathBuf], keep: impl Fn(u64) -> u64) -> u64 {
+    paths
+        .iter()
+        .map(|path| available_on(path, &keep))
+        .min()
+        .unwrap_or(u64::MAX)
+}
+
 /// A failure to ask is reported as no space, which fails a reservation rather than the
 /// request.
-fn available_on(path: &std::path::Path) -> u64 {
+fn available_on(path: &std::path::Path, keep: impl Fn(u64) -> u64) -> u64 {
     nix::sys::statvfs::statvfs(path).map_or(0, |stat| {
         // `nix` reports the block counts as `u32` on Apple platforms and as `u64` elsewhere.
         #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -59,7 +79,8 @@ fn available_on(path: &std::path::Path) -> u64 {
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let (free, total) = (stat.blocks_available(), stat.blocks());
         let size = stat.fragment_size();
-        usable(free.saturating_mul(size), total.saturating_mul(size))
+        let total = total.saturating_mul(size);
+        usable(free.saturating_mul(size), total).saturating_sub(keep(total))
     })
 }
 
@@ -113,6 +134,12 @@ mod tests {
         assert_eq!(usable(500 * GIB, 1000 * GIB), 499 * GIB);
         assert_eq!(usable(2 * GIB, 10 * GIB), 2 * GIB - GIB / 2);
         assert_eq!(usable(GIB / 4, 10 * GIB), 0);
+    }
+
+    #[test]
+    fn the_background_leaves_ten_gigabytes_or_a_tenth_to_uploads() {
+        assert_eq!(for_uploads(1000 * GIB), 10 * GIB);
+        assert_eq!(for_uploads(50 * GIB), 5 * GIB);
     }
 
     #[test]

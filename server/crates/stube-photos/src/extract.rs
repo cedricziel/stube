@@ -14,6 +14,9 @@ use stube_sdk::{BoxFuture, Contributions, ModuleCtx};
 use time::{PrimitiveDateTime, UtcOffset};
 use uuid::Uuid;
 
+use crate::derive::DerivePayload;
+use crate::mounted::Lease;
+
 const EXTRACT_KIND: &str = "photos.extract";
 pub(crate) const HEADER_BYTES: u64 = 4 * 1024 * 1024;
 pub(crate) const HEADER_LIMIT: usize = crate::meta::HEADER_BYTES;
@@ -48,7 +51,7 @@ pub(crate) use effective_sidecar;
 type SidecarIdentity = (Uuid, i64);
 
 /// The effective sidecar of an asset as one extraction saw it.
-struct SidecarRead {
+pub(crate) struct SidecarRead {
     /// What the XMP held; `None` when there is no sidecar or it does not parse.
     metadata: Option<stube_xmp::Metadata>,
     /// Which sidecar it was, even when it does not parse; `None` when none is paired.
@@ -74,12 +77,24 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
     );
 }
 
+/// Queues the extraction of an asset, or wakes the run that reads mounted folders.
 pub(crate) async fn enqueue_extract(
     ctx: &ModuleCtx,
     tx: &mut stube_sdk::HouseholdTx,
     asset: Uuid,
     content_version: i64,
 ) -> Result<(), ErrorCode> {
+    let mounted: Option<bool> = sqlx::query_scalar(
+        "SELECT origin = 'external' FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+    )
+    .bind(tx.household())
+    .bind(asset)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|_| error_code("photos-storage"))?;
+    if mounted == Some(true) {
+        return crate::mounted::enqueue(ctx, tx).await;
+    }
     let request = EnqueueRequest::typed(&ExtractPayload {
         asset,
         content_version,
@@ -125,7 +140,7 @@ impl JobHandler for ExtractJob {
             };
             match extract(
                 ctx,
-                &job,
+                Lease::own(&job),
                 scope,
                 payload.asset,
                 payload.content_version,
@@ -133,7 +148,7 @@ impl JobHandler for ExtractJob {
             )
             .await
             {
-                Ok(()) => JobOutcome::Done,
+                Ok(_) => JobOutcome::Done,
                 Err(outcome) => outcome,
             }
         })
@@ -154,38 +169,40 @@ struct AssetRow {
 /// still pending at this content version, the attempt enqueues a fresh extraction itself,
 /// because not every change of the pairing enqueues one. `sidecar_read` stands in for the
 /// sidecar the attempt read, so tests can run the write with an observation that has
-/// since gone stale.
+/// since gone stale. Returns what is to be derived, which a mounted photo has no job for.
 #[expect(
     clippy::too_many_lines,
     reason = "Keep the extraction's read, metadata write, events, and lease completion visible as one pipeline."
 )]
-async fn extract(
+pub(crate) async fn extract(
     ctx: &ModuleCtx,
-    job: &JobCtx,
+    lease: Lease<'_>,
     scope: TxScope,
     asset: Uuid,
     expected_version: i64,
     sidecar_read: Option<SidecarRead>,
-) -> Result<(), JobOutcome> {
+) -> Result<Option<DerivePayload>, JobOutcome> {
     let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
     let row = sqlx::query_as::<_, (Uuid, String, String, i64, Option<String>)>(
         "SELECT file_id, file_name, kind, content_version, file_etag \
          FROM m_photos.assets WHERE household_id = $1 AND id = $2 \
          AND content_version = $3 AND state = 'pending' AND trashed_at IS NULL \
-         AND origin = 'managed'",
+         AND origin = $4",
     )
     .bind(tx.household())
     .bind(asset)
     .bind(expected_version)
+    .bind(lease.origin())
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| retry("database"))?;
     let Some((file_id, file_name, kind, content_version, file_etag)) = row else {
-        job.complete_in(&mut tx)
+        lease
+            .complete_in(&mut tx)
             .await
             .map_err(|_| retry("lease-lost"))?;
         tx.commit().await.map_err(|_| retry("database"))?;
-        return Ok(());
+        return Ok(None);
     };
     let row = AssetRow {
         file_id,
@@ -439,32 +456,34 @@ async fn extract(
                 .await
                 .map_err(|_| retry("extract-enqueue"))?;
         }
-        job.complete_in(&mut tx)
+        lease
+            .complete_in(&mut tx)
             .await
             .map_err(|_| retry("lease-lost"))?;
         tx.commit().await.map_err(|_| retry("database"))?;
-        return Ok(());
+        return Ok(None);
     };
-    let mut derive_payload = serde_json::json!({
-        "asset": asset,
-        "content_version": row.content_version,
-    });
-    if let Some((f, v)) = observed {
-        derive_payload["sidecar_file_id"] = serde_json::json!(f);
-        derive_payload["sidecar_content_version"] = serde_json::json!(v);
+    let derive = DerivePayload {
+        asset,
+        content_version: row.content_version,
+        sidecar_file_id: observed.map(|(file, _)| file),
+        sidecar_content_version: observed.map(|(_, version)| version),
+    };
+    if !lease.mounted {
+        let request = EnqueueRequest::typed(&derive)
+            .map_err(|_| retry("derive-payload"))?
+            .dedup_key(format!(
+                "derive:{asset}:{}:{etag}:{}:{}",
+                row.content_version,
+                observed.map(|(f, _)| f.to_string()).unwrap_or_default(),
+                observed.map_or(0, |(_, v)| v),
+            ));
+        ctx.jobs()
+            .map_err(|_| retry("jobs-unavailable"))?
+            .enqueue(&mut tx, request)
+            .await
+            .map_err(|_| retry("derive-enqueue"))?;
     }
-    let derive = EnqueueRequest::new(crate::derive::DERIVE_KIND, derive_payload.to_string())
-        .dedup_key(format!(
-            "derive:{asset}:{}:{etag}:{}:{}",
-            row.content_version,
-            observed.map(|(f, _)| f.to_string()).unwrap_or_default(),
-            observed.map_or(0, |(_, v)| v),
-        ));
-    ctx.jobs()
-        .map_err(|_| retry("jobs-unavailable"))?
-        .enqueue(&mut tx, derive)
-        .await
-        .map_err(|_| retry("derive-enqueue"))?;
     let subject = stube_sdk::GlobalId::from_parts("photos", "asset", asset)
         .map_err(|_| permanent("invalid-asset-id"))?;
     ctx.events()
@@ -480,11 +499,12 @@ async fn extract(
         )
         .await
         .map_err(|_| retry("event-publish"))?;
-    job.complete_in(&mut tx)
+    lease
+        .complete_in(&mut tx)
         .await
         .map_err(|_| retry("lease-lost"))?;
     tx.commit().await.map_err(|_| retry("database"))?;
-    Ok(())
+    Ok(Some(derive))
 }
 
 pub(crate) async fn collect(
@@ -780,6 +800,7 @@ pub(crate) mod tests {
     use uuid::Uuid;
 
     use super::{ExtractJob, ExtractPayload, HEADER_BYTES, JobKind, RangedMedia, embedded_xmp};
+    use crate::mounted::Lease;
     use crate::test_support::{household, migrated};
 
     #[test]
@@ -1641,7 +1662,11 @@ pub(crate) mod tests {
     struct UnusedBlobs;
 
     #[derive(Debug, Default)]
-    pub(crate) struct MemoryBlobs(Mutex<HashMap<BlobHash, Bytes>>);
+    /// What is stored, and the room a job is told of.
+    pub(crate) struct MemoryBlobs(
+        Mutex<HashMap<BlobHash, Bytes>>,
+        pub(crate) Mutex<Option<u64>>,
+    );
 
     #[derive(Debug)]
     struct TestScratch(tempfile::TempDir);
@@ -1690,6 +1715,16 @@ pub(crate) mod tests {
     }
 
     impl Blobs for MemoryBlobs {
+        fn space<'a>(
+            &'a self,
+            _: &'a TxScope,
+        ) -> BoxFuture<'a, Result<Option<stube_sdk::blobs::StorageSpace>, BlobError>> {
+            let room = *self.1.lock().unwrap();
+            Box::pin(
+                async move { Ok(room.map(|room| stube_sdk::blobs::StorageSpace::new(0, room))) },
+            )
+        }
+
         fn put<'a>(
             &'a self,
             scope: &'a TxScope,
@@ -1883,7 +1918,7 @@ pub(crate) mod tests {
     }
 
     #[derive(Debug, Default)]
-    struct EventRecorder(Mutex<Vec<NewEvent>>);
+    pub(crate) struct EventRecorder(Mutex<Vec<NewEvent>>);
 
     impl Events for EventRecorder {
         fn publish<'a>(
@@ -2114,7 +2149,7 @@ pub(crate) mod tests {
         ctx
     }
 
-    fn context_builder(
+    pub(crate) fn context_builder(
         config: serde_json::Value,
         db: &stube_db::Db,
         content: Arc<dyn Content>,
@@ -2148,7 +2183,7 @@ pub(crate) mod tests {
             .cursors(Arc::new(stube_testkit::fakes::NoCursors))
     }
 
-    fn exif_jpeg() -> Vec<u8> {
+    pub(crate) fn exif_jpeg() -> Vec<u8> {
         exif_jpeg_with_datetime("2026:07:04 10:15:00")
     }
 
@@ -2527,10 +2562,11 @@ pub(crate) mod tests {
             Arc::new(JobControl),
         );
         let scope = job.scope().unwrap();
-        let outcome = match super::extract(&ctx, &job, scope, asset, 1, sidecar_read).await {
-            Ok(()) => JobOutcome::Done,
-            Err(outcome) => outcome,
-        };
+        let outcome =
+            match super::extract(&ctx, Lease::own(&job), scope, asset, 1, sidecar_read).await {
+                Ok(_) => JobOutcome::Done,
+                Err(outcome) => outcome,
+            };
         let enqueued = jobs.0.lock().unwrap().clone();
         (outcome, enqueued)
     }
