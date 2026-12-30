@@ -175,6 +175,55 @@ describe("launcher", () => {
       document.querySelector("[role=combobox]")?.getAttribute("aria-expanded"),
     ).toBe("false");
   });
+
+  const READING = "Your photos are still being read.";
+  /** A server that finds nothing, and whose photos are still being read or not. */
+  const server = (reading: boolean) => (path: string) =>
+    Promise.resolve(
+      Response.json(
+        path.startsWith("/api/photos/v1/status")
+          ? { intelligence: { semantic: { enabled: true, reading } } }
+          : { items: [] },
+      ),
+    );
+  const withPhotos = ["files", "photos"].map((id) => ({
+    ...filesFixture(),
+    id,
+  }));
+
+  it("photo_results_say_that_photos_are_still_read", async () => {
+    showLauncher(server(true), withPhotos);
+    await userEvent.keyboard("z");
+    expect(document.body.textContent).not.toContain(READING);
+    await userEvent.keyboard("zz");
+    await expect.poll(() => document.body.textContent).toContain(READING);
+    expect(await axeViolations(document.body)).toEqual([]);
+  });
+
+  it("no_line_when_the_reading_is_done", async () => {
+    const fetch = vi.fn(server(false));
+    showLauncher(fetch, withPhotos);
+    await userEvent.keyboard("zzz");
+    await expect
+      .poll(() => document.body.textContent)
+      .toContain("No apps or results match");
+    expect(fetch.mock.calls.map(([path]) => path)).toContain(
+      "/api/photos/v1/status",
+    );
+    expect(document.body.textContent).not.toContain(READING);
+  });
+
+  it("does_not_ask_about_photos_without_the_app", async () => {
+    const fetch = vi.fn(server(true));
+    showLauncher(fetch, [filesFixture()]);
+    await userEvent.keyboard("zzz");
+    await expect
+      .poll(() => document.body.textContent)
+      .toContain("No apps or results match");
+    expect(fetch.mock.calls.map(([path]) => path)).not.toContain(
+      "/api/photos/v1/status",
+    );
+  });
 });
 
 const trip = [

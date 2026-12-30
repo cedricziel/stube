@@ -14,6 +14,8 @@ mod people;
 #[expect(dead_code, reason = "helpers the other test binaries use")]
 mod phone;
 
+#[path = "task_phone/deleted.rs"]
+mod deleted;
 #[path = "task_phone/writing.rs"]
 mod writing;
 

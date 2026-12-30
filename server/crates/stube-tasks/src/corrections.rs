@@ -401,7 +401,7 @@ fn undo_route(out: &mut Contributions) -> Result<(), ModuleError> {
             operation_id: "undoTaskDeletion",
             action: "undo_delete",
             title: "Undo a task deletion",
-            description: "Bring back the tasks one delete or clear removed, by its deletion_id.",
+            description: "Bring back the tasks one delete or clear removed, by its deletion_id, which is the id of a row of tasks_list_deletions.",
             body: None,
             reply: (
                 "RestoredTasks",

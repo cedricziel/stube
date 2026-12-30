@@ -13,6 +13,7 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 #[path = "common/photo_worker.rs"]
+#[expect(dead_code, reason = "helpers the other test binaries use")]
 mod photo_worker;
 
 use std::fmt::Write as _;

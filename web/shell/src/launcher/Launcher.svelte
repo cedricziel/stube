@@ -73,6 +73,8 @@
   let ended = $state(false);
   /** Aborted when the words change or the launcher closes. */
   let run = new AbortController();
+  /** Whether the household's photos are still being read, so that a search can miss some. */
+  let reading = $state(false);
   /** The app whose results are shown, or everything. */
   let only = $state("all");
   const appOf = (hit: Hit) => hit.type.split("/")[0] ?? hit.type;
@@ -97,6 +99,8 @@
     item: LauncherApp | Hit | { showAll: LauncherApp } | { more: true };
   }
   const matches = $derived(filterApps(apps, query));
+  /** One letter asks for nothing. */
+  const searched = $derived(Array.from(query.trim()).length >= 2);
   const options = $derived.by((): Option[] => {
     const shown = (app: string) => only === "all" || only === app;
     const hitOption = (hit: Hit, group: string): Option => ({
@@ -215,7 +219,19 @@
     wanted = want;
   }
 
+  async function askReading(signal: AbortSignal): Promise<void> {
+    if (!moduleApp("photos")) return;
+    try {
+      const { data } = await client.GET("/api/photos/v1/status", { signal });
+      reading = data.intelligence?.semantic.reading ?? false;
+    } catch {
+      // The results are complete without this line.
+      if (!signal.aborted) reading = false;
+    }
+  }
+
   async function search(text: string, signal: AbortSignal): Promise<void> {
+    void askReading(signal);
     try {
       await ask(text, FIRST, signal);
     } catch (error) {
@@ -276,7 +292,7 @@
       details.cancel();
       details.hold(250);
     });
-    const shouldSearch = open && Array.from(text).length >= 2;
+    const shouldSearch = open && searched;
     pending = shouldSearch;
     const controller = new AbortController();
     run = controller;
@@ -517,6 +533,9 @@
       <p class="empty">{t.launcher.noMatch(query.trim())}</p>
     {:else if ended}
       <p class="empty">{t.launcher.end}</p>
+    {/if}
+    {#if reading && searched && !pending && !failure && (only === "all" || only === "photos")}
+      <p class="empty">{t.launcher.photosReading}</p>
     {/if}
   </div>
   {#if !fullscreen}

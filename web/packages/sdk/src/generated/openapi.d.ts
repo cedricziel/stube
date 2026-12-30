@@ -1586,6 +1586,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/photos/v1/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Whether photos are found by what they show, and whether some are still being read. People who manage the household also learn how the photo worker is. */
+        get: operations["getPhotosStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/photos/v1/timeline/buckets": {
         parameters: {
             query?: never;
@@ -1901,6 +1918,22 @@ export interface paths {
         put: operations["renameTaskList"];
         post?: never;
         delete: operations["deleteTaskList"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/v1/lists/{id}/deletions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listTaskDeletions"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6577,6 +6610,13 @@ export interface components {
             /** @description 1 to 500 global asset ids (`stube:photos:asset:<uuid>`); repeats count once. */
             assets?: string[] | null;
         };
+        /** @description What reads the photos, so that they are found by what they show. */
+        PhotosIntelligence: {
+            /** @description Finding photos by what they show. */
+            semantic: components["schemas"]["PhotosSemantic"];
+            /** @description Only for people who manage the household. */
+            worker?: components["schemas"]["PhotosWorker"];
+        };
         /** @description A shared album whose owner left, as a household owner sees it. */
         PhotosLeftBehindAlbum: {
             /** @description Whether everyone in the household sees it, people who join later included. */
@@ -6690,6 +6730,16 @@ export interface components {
             household: string;
             report: components["schemas"]["PhotosPhoneBackup"];
         };
+        /** @description Finding photos by what they show. */
+        PhotosSemantic: {
+            /** @description Whether the household has it switched on. */
+            enabled: boolean;
+            /**
+             * @description Whether the photos that were there before are still being read for the first time, so
+             *     that a search can miss some.
+             */
+            reading: boolean;
+        };
         /** @description The flags to set on a list of assets, for the caller's account. */
         PhotosSetStateRequest: {
             /** @description Whether the caller archives the assets; left alone when absent. */
@@ -6724,6 +6774,10 @@ export interface components {
          * @enum {string}
          */
         PhotosStateStatus: "updated" | "not-found";
+        /** @description How the household's photos are being looked after. */
+        PhotosStatus: {
+            intelligence?: components["schemas"]["PhotosIntelligence"] | null;
+        };
         PhotosSuggestAlbum: {
             album: string;
         };
@@ -6776,6 +6830,16 @@ export interface components {
             /** @description 1 to 200 characters, trimmed. Never `null`. */
             title?: string;
         };
+        /** @description The photo worker. */
+        PhotosWorker: {
+            /** @description How it is. */
+            state: components["schemas"]["PhotosWorkerState"];
+        };
+        /**
+         * @description How the photo worker is.
+         * @enum {string}
+         */
+        PhotosWorkerState: "not-configured" | "ready" | "degraded" | "unreachable";
         /** @description The channels this server delivers on. */
         PreferenceChannels: {
             /** @description The inbox. */
@@ -6816,6 +6880,26 @@ export interface components {
              * @description The quota in bytes, zero or more.
              */
             limit_bytes: number;
+        };
+        RecentDeletion: {
+            /**
+             * Format: int64
+             * @description Number of tasks that it removed.
+             */
+            count: number;
+            /**
+             * Format: uuid
+             * @description The deletion ID that brings it back.
+             */
+            id: string;
+            /** @description The names of up to three of its tasks. */
+            names: string[];
+            /** Format: date-time */
+            restorable_until: string;
+        };
+        RecentDeletionPage: {
+            items: components["schemas"]["RecentDeletion"][];
+            next_cursor: string | null;
         };
         RecoveryAudit: {
             items: components["schemas"]["RecoveryEntry"][];
@@ -16317,6 +16401,53 @@ export interface operations {
             };
         };
     };
+    getPhotosStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotosStatus"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Requires a member or a guest of the household */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listTimelineBuckets: {
         parameters: {
             query?: {
@@ -18362,6 +18493,66 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTaskDeletions: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Module-local task list UUID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was deleted from the list in the last 30 days, the newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecentDeletionPage"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown or deleted list */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Rate limit exceeded */
             429: {

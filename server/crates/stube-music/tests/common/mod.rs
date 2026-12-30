@@ -917,6 +917,7 @@ pub fn production_music_jobs() -> Arc<dyn Jobs> {
     for kind in [
         stube_music::index::INDEX_JOB,
         stube_music::library::RESCAN_JOB,
+        "music.mounted",
     ] {
         registry.register(
             stube_music::MODULE_ID,

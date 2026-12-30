@@ -29,3 +29,12 @@ jobs:
       # jobs store. The command checks the size and SHA-256 of every file.
       - run: STUBE_ML_MODELS=clip-xlmr-b32@1 STUBE_ML_MODEL_DIR="$MODELS" cargo run --locked -p stube-ml -- fetch-models
       - run: STUBE_ML_MODELS_DIR="$MODELS" cargo test --locked -p stube-ml --test golden -- --ignored
+      # The same model behind the real server: from an uploaded photo to who finds it.
+      - run: |
+          (umask 077 && head -c 32 /dev/urandom | base64 >"$RUNNER_TEMP/ml-token")
+          STUBE_ML_TOKEN_FILE="$RUNNER_TEMP/ml-token" STUBE_ML_MODELS=clip-xlmr-b32@1 STUBE_ML_MODEL_DIR="$MODELS" \
+            STUBE_ML_LISTEN=127.0.0.1:18091 cargo run --locked -p stube-ml -- serve &
+          for _ in $(seq 120); do curl -sf http://127.0.0.1:18091/readyz >/dev/null && break; sleep 1; done
+          curl -sf http://127.0.0.1:18091/readyz >/dev/null
+          STUBE_TEST_ML_URL=http://127.0.0.1:18091 STUBE_TEST_ML_TOKEN="$(cat "$RUNNER_TEMP/ml-token")" \
+            cargo test --locked -p stube --test ml_search --test photos_reading

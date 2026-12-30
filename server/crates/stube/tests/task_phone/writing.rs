@@ -8,7 +8,7 @@ const TEXT: (&str, &str) = ("Content-Type", "text/calendar; charset=utf-8");
 const NEW: [(&str, &str); 2] = [TEXT, ("If-None-Match", "*")];
 
 /// A task with a note, a place, a link to another task and an alarm.
-fn todo(uid: &str, lines: &str) -> String {
+pub(super) fn todo(uid: &str, lines: &str) -> String {
     format!(
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Phone//EN\r\nBEGIN:VTODO\r\nUID:{uid}\r\n{lines}\
          DESCRIPTION:Oat\\, not almond\r\nLOCATION:Corner shop\r\nRELATED-TO:parent\r\n\
@@ -31,7 +31,7 @@ fn put(phone: &Phone, path: &str, tag: Option<&str>, body: &str) -> Reply {
 }
 
 /// Stores a new file and answers with its version.
-fn created(phone: &Phone, path: &str, body: &str) -> String {
+pub(super) fn created(phone: &Phone, path: &str, body: &str) -> String {
     let reply = put(phone, path, None, body);
     assert_eq!(reply.status, 201, "{path}: {}", reply.text);
     let tag = reply.headers["etag"].clone();

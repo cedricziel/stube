@@ -143,6 +143,8 @@ export const de: Texts = {
     unavailable: "Die Suche ist gerade nicht verfügbar.",
     noMatch: (words) => `Keine Apps oder Ergebnisse für „${words}“.`,
     end: "Das sind alle Ergebnisse.",
+    photosReading:
+      "Deine Fotos werden noch gelesen. Einige können hier fehlen.",
     toMove: "bewegen",
     toOpen: "öffnen",
     toClose: "schließen",

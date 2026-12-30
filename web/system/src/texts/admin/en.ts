@@ -220,6 +220,20 @@ export const en = {
     rebuilt: "The search index was rebuilt.",
     rebuildingFor: "The search index is being rebuilt for the new language.",
     failed: "Rebuilding the search index failed. Try again later.",
+    photos: {
+      label: "Find photos by what they show",
+      about:
+        "Your server reads what is in the photos, so that a search for “dog” finds photos of dogs. Photos and searches stay on this server.",
+      noWorker:
+        "Photos cannot be found by what they show yet, because the photo worker is not set up on this server.",
+      workerGone:
+        "The photo worker has not answered for a while. Until it does, photos cannot be found by what they show.",
+      guide: "Set up the photo worker",
+      offQuestion: "Stop finding photos by what they show?",
+      offDetail:
+        "Stube deletes what it read in the photos of this household. The photos stay, and names, places and dates still find them. If you switch it on again, Stube reads all photos anew, which can take hours.",
+      off: "Switch off",
+    },
   },
   providers: {
     title: "Sign-in providers",

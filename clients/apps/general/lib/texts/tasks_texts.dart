@@ -195,6 +195,28 @@ abstract class TasksTexts {
   /// It was restored.
   String restored(String name);
 
+  /// The way to what was deleted from the open list, and its title.
+  String get recentlyDeleted;
+
+  /// What to call [n] tasks that were cleared together.
+  String completedTasks(int n);
+
+  /// The first [names] of [count] tasks that were cleared together, and until
+  /// when they can be restored. A single task has no names here.
+  String recentUntil(List<String> names, int count, String until);
+
+  /// No task was deleted from the list lately.
+  String get nothingDeleted;
+
+  /// A task or cleared tasks came back.
+  String recentRestored(String name);
+
+  /// The deleted tasks could not be read.
+  String get recentNotLoaded;
+
+  /// The server cannot say what was deleted.
+  String get recentUnknown;
+
   /// A list was deleted.
   String listDeleted(String name, {required bool restorable});
 
@@ -407,6 +429,25 @@ class EnglishTasksTexts extends TasksTexts {
   String notRestorable(String name) => '“$name” cannot be restored any more.';
   @override
   String restored(String name) => 'Restored the list “$name”.';
+  @override
+  String get recentlyDeleted => 'Recently deleted';
+  @override
+  String completedTasks(int n) => '$n completed tasks';
+  @override
+  String recentUntil(List<String> names, int count, String until) =>
+      names.isEmpty
+      ? 'Can be restored until $until'
+      : '${names.join(', ')}${count > names.length ? ' and ${count - names.length} more' : ''}, until $until';
+  @override
+  String get nothingDeleted =>
+      'Nothing was deleted from this list in the last 30 days.';
+  @override
+  String recentRestored(String name) => 'Restored “$name”.';
+  @override
+  String get recentNotLoaded => 'Could not load the deleted tasks. Try again.';
+  @override
+  String get recentUnknown =>
+      'This server needs an update to show deleted tasks.';
   @override
   String listDeleted(String name, {required bool restorable}) =>
       'Deleted the list “$name”.${restorable ? ' You can restore it under Deleted lists.' : ''}';

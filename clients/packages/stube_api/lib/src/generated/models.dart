@@ -8572,6 +8572,28 @@ class PhotosDownloadRequest {
   };
 }
 
+/// What reads the photos, so that they are found by what they show.
+class PhotosIntelligence {
+  const PhotosIntelligence({required this.semantic, this.worker});
+
+  factory PhotosIntelligence.fromJson(Map<String, dynamic> json) =>
+      PhotosIntelligence(
+        semantic: PhotosSemantic.fromJson(
+          json['semantic'] as Map<String, dynamic>,
+        ),
+        worker: json['worker'] == null
+            ? null
+            : PhotosWorker.fromJson(json['worker'] as Map<String, dynamic>),
+      );
+
+  final PhotosSemantic semantic;
+  final PhotosWorker? worker;
+  Map<String, dynamic> toJson() => {
+    'semantic': semantic.toJson(),
+    if (worker != null) 'worker': worker!.toJson(),
+  };
+}
+
 /// A shared album whose owner left, as a household owner sees it.
 class PhotosLeftBehindAlbum {
   const PhotosLeftBehindAlbum({
@@ -8860,6 +8882,20 @@ class PhotosReportPhoneBackup {
   };
 }
 
+/// Finding photos by what they show.
+class PhotosSemantic {
+  const PhotosSemantic({required this.enabled, required this.reading});
+
+  factory PhotosSemantic.fromJson(Map<String, dynamic> json) => PhotosSemantic(
+    enabled: json['enabled'] as bool,
+    reading: json['reading'] as bool,
+  );
+
+  final bool enabled;
+  final bool reading;
+  Map<String, dynamic> toJson() => {'enabled': enabled, 'reading': reading};
+}
+
 /// The flags to set on a list of assets, for the caller's account.
 class PhotosSetStateRequest {
   const PhotosSetStateRequest({
@@ -8976,6 +9012,24 @@ enum PhotosStateStatus {
 
   /// Encodes the wire value.
   String toJson() => wire;
+}
+
+/// How the household's photos are being looked after.
+class PhotosStatus {
+  const PhotosStatus({this.intelligence});
+
+  factory PhotosStatus.fromJson(Map<String, dynamic> json) => PhotosStatus(
+    intelligence: json['intelligence'] == null
+        ? null
+        : PhotosIntelligence.fromJson(
+            json['intelligence'] as Map<String, dynamic>,
+          ),
+  );
+
+  final PhotosIntelligence? intelligence;
+  Map<String, dynamic> toJson() => {
+    if (intelligence != null) 'intelligence': intelligence!.toJson(),
+  };
 }
 
 class PhotosSuggestAlbum {
@@ -9151,6 +9205,39 @@ class PhotosUpdateAlbum {
   };
 }
 
+/// The photo worker.
+class PhotosWorker {
+  const PhotosWorker({required this.state});
+
+  factory PhotosWorker.fromJson(Map<String, dynamic> json) =>
+      PhotosWorker(state: PhotosWorkerState.fromJson(json['state'] as String));
+
+  final PhotosWorkerState state;
+  Map<String, dynamic> toJson() => {'state': state.toJson()};
+}
+
+/// How the photo worker is.
+enum PhotosWorkerState {
+  notConfigured('not-configured'),
+  ready('ready'),
+  degraded('degraded'),
+  unreachable('unreachable');
+
+  const PhotosWorkerState(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static PhotosWorkerState fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown PhotosWorkerState: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
 /// The channels this server delivers on.
 class PreferenceChannels {
   const PreferenceChannels({required this.inApp});
@@ -9251,6 +9338,58 @@ class QuotaLimit {
 
   final int limitBytes;
   Map<String, dynamic> toJson() => {'limit_bytes': limitBytes};
+}
+
+class RecentDeletion {
+  const RecentDeletion({
+    required this.count,
+    required this.id,
+    required this.names,
+    required this.restorableUntil,
+  });
+
+  factory RecentDeletion.fromJson(Map<String, dynamic> json) => RecentDeletion(
+    count: json['count'] as int,
+    id: json['id'] as String,
+    names: (json['names'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    restorableUntil: DateTime.parse(json['restorable_until'] as String),
+  );
+
+  final int count;
+  final String id;
+  final List<String> names;
+  final DateTime restorableUntil;
+  Map<String, dynamic> toJson() => {
+    'count': count,
+    'id': id,
+    'names': names.map((item) => item).toList(),
+    'restorable_until': restorableUntil.toUtc().toIso8601String(),
+  };
+}
+
+class RecentDeletionPage {
+  const RecentDeletionPage({required this.items, required this.nextCursor});
+
+  factory RecentDeletionPage.fromJson(Map<String, dynamic> json) =>
+      RecentDeletionPage(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => RecentDeletion.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<RecentDeletion> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor,
+  };
 }
 
 class RecoveryAudit {

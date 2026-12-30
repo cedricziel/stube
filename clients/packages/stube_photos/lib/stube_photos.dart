@@ -50,5 +50,5 @@ export 'src/photos_video_page.dart';
 export 'src/saved_photos_library.dart';
 export 'src/shared_album_leave.dart';
 export 'src/texts/search_words.dart'
-    show photosSearchEmptyHint, photosSearchEmptyTitle;
+    show photosSearchEmptyHint, photosSearchEmptyTitle, photosStillReading;
 export 'src/texts/send_copy_words.dart';

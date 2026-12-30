@@ -50,7 +50,7 @@ final _syntheticPath = RegExp(
   r'\.well-known/(stube|openid-configuration)'
   r'|oauth/token'
   r'|api/v1/(search|me/session|household/(modules|members))'
-  r'|api/photos/v1/albums'
+  r'|api/photos/v1/(albums|status)'
   r'|api/photos/v1/timeline/buckets(/[0-9-]+)?'
   r'|api/photos/v1/assets/([0-9a-f-]{36})/thumbnail/(thumb|preview)'
   r')$',

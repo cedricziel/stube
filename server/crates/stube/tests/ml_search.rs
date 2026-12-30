@@ -1,6 +1,10 @@
 //! Who finds a photo by what it shows (photo-intelligence spec, "Text-to-image search"): each
 //! answer over `GET /api/v1/search` and `core_search`, through the real server, permission
-//! engine and database, with a fake photo worker.
+//! engine and database.
+//!
+//! The photo worker is a fake one, or the real one that `STUBE_TEST_ML_URL` and
+//! `STUBE_TEST_ML_TOKEN` name (`.github/workflows/ml-models.yml`). Then the published model has
+//! to see the dog in the photo.
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "integration setup errors fail the test")]
 
@@ -16,9 +20,8 @@ mod parity;
 mod photo_worker;
 
 use parity::Fixture;
-use photo_worker::{VECTORS, fake_worker, photo_of, server, upload, wait_for};
+use photo_worker::{VECTORS, Worker, photo_of, server, upload, wait_for, worker};
 use serde_json::json;
-use stube_ml_proto::testing::{FakeWorker, TOKEN};
 use stube_sdk::AccountId;
 use stube_sdk::db::sqlx;
 
@@ -30,14 +33,14 @@ const ASKED: &str = "/v1/text-embeddings";
 /// name nor its other words say so.
 struct World {
     f: Fixture,
-    worker: FakeWorker,
+    worker: Worker,
     photo: String,
 }
 
 impl World {
     async fn new() -> Self {
-        let worker = fake_worker().await;
-        let f = server(worker.url(), TOKEN).await;
+        let worker = worker().await;
+        let f = server(&worker.url, &worker.token).await;
         let admin = f.admin_pool().await;
         upload(&f, photo_of("Hund")).await;
         wait_for(&admin, VECTORS).await;
@@ -155,6 +158,35 @@ async fn ended_share_finds_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn photo_is_found_by_its_owner_only_until_the_search_is_switched_off() {
+    let w = World::new().await;
+    let friend = w.person("member").await;
+    let owner = w.f.token_for(w.f.account, "user", SCOPES, "/api");
+    let semantic = || {
+        let status = w.f.rest(&owner, "GET", "/api/photos/v1/status", None);
+        status.body["intelligence"]["semantic"].clone()
+    };
+    assert_eq!(w.finds(w.f.account, "Hund"), [w.photo.as_str()]);
+    assert_eq!(w.finds(friend, "Hund"), NOTHING);
+    assert_eq!(semantic()["enabled"], true);
+
+    w.f.own_home().await;
+    let off = json!({"semantic_search": false});
+    let path = "/api/v1/settings/photos/household";
+    let reply = w.f.rest(&owner, "PATCH", path, Some(off));
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    wait_for(
+        &w.f.admin_pool().await,
+        "SELECT 'gone' WHERE NOT EXISTS (SELECT FROM core.search_embeddings)",
+    )
+    .await;
+
+    assert_eq!(semantic(), json!({"enabled": false, "reading": false}));
+    assert_eq!(w.finds(w.f.account, "Hund"), NOTHING);
+    w.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn other_household_finds_nothing() {
     let w = World::new().await;
     w.f.join_other().await;
@@ -187,6 +219,9 @@ async fn non_member_is_refused_before_the_worker_is_asked() {
         "{}",
         tool.text
     );
-    assert_eq!(w.worker.requests(ASKED), 0);
+    // Only the fake worker counts what it is asked.
+    if let Some(fake) = &w.worker.fake {
+        assert_eq!(fake.requests(ASKED), 0);
+    }
     w.f.stop().await;
 }

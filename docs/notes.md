@@ -40,13 +40,15 @@ You can write with Markdown: `#` for a heading, `-` for a list, `- [ ]` for a ch
 
 To follow a link, click it and select **Open** beside it, or hold Ctrl, or Cmd on a Mac, while you click. If you may only read the notebook, a click is enough.
 
-## Find a note by its name
+## Find a note
 
-Press Ctrl+O, or Cmd+O on a Mac, or select the magnifying glass. Type a part of the name or of its folder and press Enter.
+Press Ctrl+O, or Cmd+O on a Mac, or select the magnifying glass. Type a part of the name or of its folder and press Enter. The arrow keys choose another note.
 
-![Typing "pack" offers Packing list in Trips and Backpack repair](images/notes/open-note.png)
+![Typing "pack" offers Packing list and Backpack repair by name, then Garden and Lake house by their text](images/notes/open-note.png)
 
-To search in the text of your notes, use the household search.
+The notes with your words in their text follow below, under **In the text**. This looks in the open notebook only. If Notes says that there may be more, add a word. A note you have just written can take a moment to appear there.
+
+To look through all notebooks and everything else at once, use the household search.
 
 ## Link one note to another
 

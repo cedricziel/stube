@@ -956,6 +956,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
           child: _EmptyStatement(
             // Under three letters the server finds whole words only.
             shortQuery: controller.query.runes.length < 3,
+            stillReading: controller.stillReading,
           ),
         ),
       ),
@@ -1064,6 +1065,21 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                 ),
               ),
             ),
+            if (controller.stillReading)
+              Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: Theme.of(context)
+                      .extension<StubeTokens>()!
+                      .space4,
+                ),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    _says.stillReading,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ),
             // The results are those of the previous text while the typed one loads.
             if (updating)
               LinearProgressIndicator(
@@ -1242,10 +1258,13 @@ class _Live extends StatelessWidget {
 }
 
 class _EmptyStatement extends StatelessWidget {
-  const _EmptyStatement({required this.shortQuery});
+  const _EmptyStatement({required this.shortQuery, required this.stillReading});
 
   /// Whether the query is too short for the server to match the start of a word.
   final bool shortQuery;
+
+  /// Whether the photos are still being read, the likeliest reason for finding none.
+  final bool stillReading;
 
   @override
   Widget build(BuildContext context) {
@@ -1253,7 +1272,11 @@ class _EmptyStatement extends StatelessWidget {
     return StubeEmptyState(
       icon: 'search',
       title: says.empty,
-      description: shortQuery ? says.shortQuery : says.emptyHint,
+      description: stillReading
+          ? says.stillReading
+          : shortQuery
+          ? says.shortQuery
+          : says.emptyHint,
     );
   }
 }

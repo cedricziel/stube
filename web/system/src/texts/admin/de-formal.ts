@@ -61,6 +61,13 @@ export const deFormal: AdminTexts = {
       "„Automatisch“ findet deutsche und englische Wortformen und Umlaute in jeder Schreibweise. Eine einzelne Sprache findet nur ihre eigenen Wortformen. Wenn Sie sie ändern, wird der Suchindex neu aufgebaut.",
     failed:
       "Der Suchindex konnte nicht neu aufgebaut werden. Versuchen Sie es später noch einmal.",
+    photos: {
+      ...de.search.photos,
+      about:
+        "Ihr Server liest, was auf den Fotos ist. So findet eine Suche nach „Hund“ Fotos von Hunden. Fotos und Suchtexte bleiben auf diesem Server.",
+      offDetail:
+        "Stube löscht, was es in den Fotos dieses Haushalts gelesen hat. Die Fotos bleiben, und Namen, Orte und Daten finden sie weiterhin. Wenn Sie es wieder einschalten, liest Stube alle Fotos neu. Das kann Stunden dauern.",
+    },
   },
   providers: {
     ...de.providers,

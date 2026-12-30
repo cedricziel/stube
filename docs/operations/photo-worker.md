@@ -8,15 +8,21 @@ slug: photo-worker
 
 The photo worker is a second program beside Stube. It reads what your photos show, so that people can find a photo of a dog by typing "dog". It runs on your server: no photo and no search text leaves it.
 
-> Searches do not use the worker yet. Once you start it, Stube reads your photos in the background, but it finds them by what they show only from a later version on. Until then you do not need to start it.
+You can search in German, English and many other languages. A search finds only photos that the person may open, as before.
 
-Stube works without the worker. Search then finds names, places, dates and descriptions.
+Stube works without the worker. Search then finds names, places, dates and descriptions. An update never starts the worker by itself.
 
 ## What it needs
 
 - About 680 MB for a download from Stube's releases on GitHub. This happens once. Every file is checked before it is used.
 - Up to 1.5 GB of memory and 2 processor cores. Stube and its database go first when they need the processor. You can change both limits.
 - A server with at least 4 GB of memory. Do not start the worker on a smaller one.
+
+## Where the models come from
+
+The worker finds photos with a model that LAION published under the MIT licence. Stube converts it for its worker and offers it on its GitHub releases page. The download also holds two small models for finding faces, from OpenCV, under the MIT and Apache 2.0 licences. Stube does not use those two yet.
+
+The size and checksum of every file are built into the worker. It checks them after the download and at every start, and does not use a file that differs. The licences are saved beside the models.
 
 ## With the Compose files of this repository
 
@@ -134,6 +140,30 @@ volumes:
   ml_token: {}
 ```
 
-## Stop it
+## Without an internet connection
 
-You can stop the worker at any time. Search goes on with words. To remove it, take out what you added, start Stube again and delete the volume `models`.
+Only the first start needs the internet. For a server without it, start the worker once on another computer, copy the content of its volume `models` to the volume of the same name on your server, and then start the worker there. It checks the files and downloads nothing.
+
+## The first reading
+
+Stube reads new photos first, then the ones you already have, newest first. How long that takes depends on your processor and the size of your library. It runs in the background, waits while photos are being uploaded and prepared, and continues where it stopped after a restart.
+
+Until it is done, the launcher says under your results that photos are still being read and some may be missing.
+
+If the worker is missing or has not answered for a while, people who manage the household see a line about it in **System → Search**.
+
+## What is stored
+
+For each photo, Stube stores a list of numbers that describes what the photo shows. It stays in Stube's database, together with a note of when the photo was read. The worker stores nothing but its models. Search texts are not stored.
+
+When you delete a photo for good, its numbers are deleted with it.
+
+## Switch it off for a household
+
+Open **System → Search** and switch off **Find photos by what they show**. You need to manage the household. Stube asks first, and then deletes what it read in the photos within a few minutes. The photos stay, and you still find them by their words. When you switch it on again, Stube reads all photos again.
+
+## Stop the worker
+
+You can stop the worker at any time. Search goes on with words. To delete what was read as well, switch the search off for each household first, as above.
+
+To remove the worker, take out what you added, start Stube again and delete the volume `models`.

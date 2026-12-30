@@ -93,7 +93,7 @@ Five seconds makes a third to almost a half fewer versions. Leaving a note, swit
 
 **Sittings.** Every save stays a version for ever, by the decision of the user. The page groups them; the server sends the single saves as before, so nothing is counted twice and other clients see no change. Files reads pages of 200 until the newest sitting is whole. A later one that goes on in the next page is left out until **Show more versions** reads it. A sitting with more than 1,000 saves shows only when it ended. The list also answers `current`: the time, size and person of the present text. Without it the newest sitting would end one save early and restore another text than its last.
 
-A phone may stop the app before the save ends. The text is then still lost unless a locked copy exists; saving earlier by hand stays possible. A failed save keeps the draft as today.
+A phone may stop the app before the save ends. Until `files-notes-keep-unsaved` is built, the text is then lost unless a locked copy exists. That change keeps unsaved text on the device. A failed save keeps the draft as today.
 
 The page stays until the save is answered. When it was refused, or takes longer than a second, Files asks: **Keep editing** returns to the text, **Leave without saving** gives it up. An emptied note is not saved, as with **Save note**, and asks as well. Closing the window uses the host's existing close guard. Hub closes by itself after five seconds without an answer, so Files says "stay" after four and closes the window later if the person chooses that. Reloading a browser tab cannot wait for a save, so the browser asks.
 

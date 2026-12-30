@@ -54,7 +54,11 @@ These steps are for the web. For Stube Hub, see [Use Tasks in Stube Hub](#use-ta
 - To remove every completed one-time task in a list, select **Clear completed**. **Undo clear** puts them back.
 - To remove a list, select **Edit list**, then **Delete list**. A shared list must hold no open or completed tasks first. A list that only you see goes with its tasks, and the page asks first. For 30 days, **Deleted lists** brings it back with all its tasks. Shopping, Chores and **Private** stay.
 
-Undo is offered until your next change. The server keeps deleted tasks for 30 days, and the Tasks API and MCP tools can restore them by their deletion ID. Undoing a task from a list you have since deleted brings the list back too.
+Undo is offered until your next change. After that, open the list and select **Recently deleted** below its tasks. It shows what was deleted from this list in the last 30 days, also on a phone, and until when it can come back. Select **Restore** beside a task to put it back with its notes and reminders. Tasks that were cleared together are one row and come back together. Everyone who can use the list sees this, and what you delete from a list that only you see stays with you. An assistant can do the same.
+
+![Recently deleted in Summer trip: one task and four completed tasks, each with its last day and Restore](images/tasks/recently-deleted.png)
+
+A task that you move is not deleted, so it is only in its new list. A list that was deleted is under **Deleted lists**. Undoing a task from a list you have since deleted brings the list back too.
 
 ## Use the menu of a task or a list
 
@@ -104,6 +108,7 @@ On a server with named lists, choose a list at the top. The picker groups your l
 
 - To remove a task, tap **…** and then **Delete**. **Undo delete** puts it back where it was.
 - **Clear completed** removes a list’s completed one-time tasks, and **Undo clear** puts them back.
+- To bring back a task later, tap **Recently deleted** below the tasks of its list and then **Restore**. This works for 30 days, also for a task that was deleted on a phone.
 - To remove a list, tap **Edit list**, then **Delete list**. A shared list must hold no open or completed tasks first. A list that only you see goes with its tasks after a question, and **Deleted lists** brings it back for 30 days. The original two lists and **Private** stay.
 
   ![Deleted lists in Hub with Move house, its 5 tasks, the last day and Restore](images/tasks/hub-deleted.png)

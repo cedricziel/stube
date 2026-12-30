@@ -354,6 +354,8 @@ pub(crate) fn module_ctx(
     )
     // The catalog's own service; `mcp` names no trait the context hands out.
     .service::<()>(Capability::Mcp, Arc::new(()))
+    // Actions are dispatched through contributions; `actions` names no ctx accessor.
+    .service::<()>(Capability::Actions, Arc::new(()))
     // Registered only when the manifest declares `events`.
     .service::<dyn Events>(
         Capability::Events,

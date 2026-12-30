@@ -66,6 +66,16 @@ http.Response searchProblem(
   headers: {'content-type': 'application/problem+json', ...headers},
 );
 
+/// Where the screen asks whether photos are still being read.
+const photosStatusPath = '/api/photos/v1/status';
+
+/// The answer to [photosStatusPath] while photos are, or are no longer, being read.
+http.Response searchStatus({required bool reading}) => searchJson({
+  'intelligence': {
+    'semantic': {'enabled': true, 'reading': reading},
+  },
+});
+
 /// The household's modules answered for the probe of an empty first page.
 http.Response searchModules({required bool photosEnabled}) => searchJson({
   'items': [
@@ -100,8 +110,15 @@ class SearchRig {
   final Directory locks;
   final AccountSession session;
 
-  /// Every request the app made.
+  /// Every request the app made, without those in [statuses].
   final seen = <http.Request>[];
+
+  /// The requests for [photosStatusPath], answered by [status].
+  final statuses = <http.Request>[];
+
+  /// How a request for [photosStatusPath] is answered.
+  Future<http.Response> Function(http.Request request) status = (_) async =>
+      searchStatus(reading: false);
 
   /// How a non-thumbnail request is answered; thumbnails use [thumbnail].
   Future<http.Response> Function(http.Request request) answer = (_) async =>
@@ -188,6 +205,10 @@ class SearchRig {
       seen.where((r) => r.url.path.endsWith('/thumbnail/preview'));
 
   http.Client _client() => MockClient((request) async {
+    if (request.url.path == photosStatusPath) {
+      statuses.add(request);
+      return status(request);
+    }
     seen.add(request);
     if (request.url.path.endsWith('/thumbnail/preview')) {
       return preview(request);

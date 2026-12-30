@@ -33,6 +33,9 @@ class _Server extends NativeServer {
   bool adds = false;
   final deleted = <_Row>[];
 
+  /// What was deleted from the first list. Older servers cannot say.
+  List<_Row>? recent = [];
+
   /// What the server says about a refused field.
   String? why;
 
@@ -181,6 +184,13 @@ class _Server extends NativeServer {
     if (request.method == 'GET') {
       if (broken && parts.first == 'shopping') {
         return _json({'title': 'Broken', 'status': 500}, 500);
+      }
+      if (parts case ['lists', _, 'deletions']) {
+        final rows = recent;
+        if (rows == null) {
+          return _json({'type': 'urn:stube:problem:not-found'}, 404);
+        }
+        return _json({'items': rows, 'next_cursor': null});
       }
       final here = request.url.queryParameters['list_id'] == filled;
       return _json({
@@ -370,6 +380,148 @@ void main() {
       matching: find.text(label),
     ),
   );
+
+  group('recently deleted', () {
+    const until = '2027-01-29T10:00:00Z';
+    void delete() {
+      server.recent = [
+        for (final (id, gone) in [
+          server._deletion(server.items, (_) => true),
+          server._deletion(server.chores, (_) => true),
+        ].indexed)
+          {
+            'id': (gone as _Row)['deletion_id'],
+            'names': id == 0 ? ['Mlik'] : ['Bread', 'Eggs', 'Rice'],
+            'count': id == 0 ? 1 : 12,
+            'restorable_until': until,
+          },
+      ];
+    }
+
+    testWidgets('restores what a phone deleted', (t) async {
+      delete();
+      final semantics = t.ensureSemantics();
+      await open(t);
+      expect(find.text('Mlik'), findsNothing);
+      await tap(t, 'Recently deleted');
+      expect(find.text('Can be restored until Jan 29, 2027'), findsOneWidget);
+      expect(find.text('12 completed tasks'), findsOneWidget);
+      expect(
+        find.text('Bread, Eggs, Rice and 9 more, until Jan 29, 2027'),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel('Restore 12 completed tasks'),
+        findsOneWidget,
+      );
+      await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
+      await press(t, find.text('Restore').first);
+      expect(find.text('Restored “Mlik”.'), findsOneWidget);
+      expect(find.text('Mlik'), findsOneWidget);
+      expect(server.writes, ['POST deletions/0/restore']);
+      semantics.dispose();
+    });
+
+    testWidgets('says when it is too late', (t) async {
+      delete();
+      await open(t);
+      await tap(t, 'Recently deleted');
+      server
+        ..status = 404
+        ..problem = 'not-found'
+        ..recent = [];
+      await press(t, find.text('Restore').first);
+      expect(find.text('“Mlik” cannot be restored any more.'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      await tap(t, 'Recently deleted');
+      expect(
+        find.text('Nothing was deleted from this list in the last 30 days.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('answers in view of a person at the end of a long list', (
+      t,
+    ) async {
+      delete();
+      server.items.addAll([
+        for (var i = 1; i <= 30; i++)
+          {'id': 'n$i', 'label': 'Task $i', 'checked': false, 'revision': 1},
+      ]);
+      await open(t);
+      final button = find.text('Recently deleted');
+      await t.scrollUntilVisible(
+        button,
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('New list').hitTestable(), findsNothing);
+      await tap(t, 'Recently deleted');
+      server
+        ..status = 404
+        ..problem = 'not-found';
+      await press(t, find.text('Restore').first);
+      final late = find.text('“Mlik” cannot be restored any more.');
+      expect(late.hitTestable(), findsOneWidget);
+      expect(find.text('New list').hitTestable(), findsNothing);
+      expect(
+        t
+            .widget<Semantics>(
+              find.ancestor(of: late, matching: find.byType(Semantics)).first,
+            )
+            .properties
+            .liveRegion,
+        isTrue,
+      );
+      server.status = 200;
+      await tap(t, 'Recently deleted');
+      await press(t, find.text('Restore').first);
+      expect(find.text('Restored “Mlik”.').hitTestable(), findsOneWidget);
+      expect(find.text('New list').hitTestable(), findsNothing);
+    });
+
+    testWidgets('says when the server cannot tell', (t) async {
+      server.recent = null;
+      await open(t);
+      await tap(t, 'Recently deleted');
+      expect(
+        find.text('This server needs an update to show deleted tasks.'),
+        findsOneWidget,
+      );
+      // The list itself is gone.
+      await select(t, 'Trip');
+      server.lists.removeLast();
+      await tap(t, 'Recently deleted');
+      expect(find.text('That list was removed.'), findsOneWidget);
+    });
+
+    testWidgets('closes with lost access', (t) async {
+      delete();
+      await open(t);
+      server.forbidden = true;
+      await tap(t, 'Recently deleted');
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text('Mlik'), findsNothing);
+      expect(find.text('Recently deleted'), findsNothing);
+    });
+
+    for (final (language, scale) in [
+      (StubeLanguage.german, 1.0),
+      (StubeLanguage.germanFormal, 2.0),
+    ]) {
+      testWidgets('is in $language', (t) async {
+        delete();
+        await open(t, language: language, textScale: scale);
+        await tap(t, 'Zuletzt gelöscht');
+        expect(
+          find.textContaining('Bread, Eggs, Rice und 9 weitere, bis '),
+          findsOneWidget,
+        );
+        await press(t, find.text('Wiederherstellen').first);
+        expect(find.text('„Mlik“ wurde wiederhergestellt.'), findsOneWidget);
+      });
+    }
+  });
 
   testWidgets('a right click on a task offers what its row and form do', (
     t,

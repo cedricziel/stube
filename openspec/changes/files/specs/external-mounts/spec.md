@@ -81,6 +81,11 @@ Each attached mount SHALL have a switch that lets apps read its files in the bac
 - **WHEN** an admin turns the switch off while Music reads songs from the mount
 - **THEN** no job opens a further file of the mount, no song counts as failed, what Music found stays, and people still open the files
 
+#### Scenario: Switched on
+
+- **WHEN** an admin turns the switch on again
+- **THEN** `mount.updated` is published once with `background_reading: true`, and Music starts to read without waiting for its schedule
+
 #### Scenario: Not allowed
 
 - **WHEN** a member without `manage`, or an admin of another household, changes the switch
