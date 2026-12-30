@@ -711,4 +711,4 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 ## 69. Photos app: the Backup page at a glance (scope `app-photos`)
 
 - [x] 69.1 The photo access page shows what each answer to the system question means as rows before it asks, with Android's location warning as a fourth row on Android only. Failing tests `access_choices_are_three_rows_before_the_system_question` in `clients/apps/photos/test/photos_backup_onboarding_test.dart`, `every_reason_says_sie_when_asked_to` in `clients/apps/photos/test/photos_backup_setup_german_test.dart` and `access_rows_are_whole_on_a_narrow_phone` in `clients/apps/photos/test/large_text_test.dart`.
-
+- [x] 69.2 A run reports, in memory only, when it started and the item it sends, and the Backup screen shows the run as a ring card with that item's bar. Failing tests `a_run_says_what_it_sends_now_next_and_has_just_saved` in `clients/apps/photos/test/backup/foreground_run_test.dart`, `uploading_shows_12_of_40` and `the_running_card_says_since_when_and_puts_the_ring_on_top` in `clients/apps/photos/test/photos_backup_status_screen_test.dart`.

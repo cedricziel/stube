@@ -105,6 +105,15 @@ abstract class BackupHeadlineWords {
   /// [n] items of the run wait.
   String waiting(int n);
 
+  /// The title over the progress of a run whose total is known.
+  String get backingUpNow;
+
+  /// [done] of the run's [total] items are saved.
+  String inThisBackup(int done, int total);
+
+  /// The run started at [time].
+  String startedAt(String time);
+
   /// A held run does not send again what is there.
   String get skippedWhenContinued;
 
@@ -300,6 +309,15 @@ class EnglishBackupHeadlineWords extends BackupHeadlineWords {
 
   @override
   String waiting(int n) => '$n waiting';
+
+  @override
+  String get backingUpNow => 'Backing up';
+
+  @override
+  String inThisBackup(int done, int total) => '$done of $total in this backup';
+
+  @override
+  String startedAt(String time) => 'started $time';
 
   @override
   String get skippedWhenContinued =>

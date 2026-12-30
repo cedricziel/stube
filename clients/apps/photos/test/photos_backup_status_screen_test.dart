@@ -221,7 +221,8 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('IMG_0412.MOV · 3,2 MB von 18,0 MB'), findsOneWidget);
+    expect(find.text('IMG_0412.MOV · 18,0 MB'), findsOneWidget);
+    expect(find.text('12 von 40 in dieser Sicherung'), findsOneWidget);
   });
 
   testWidgets('the_lists_and_the_large_view_speak_the_apps_language', (
@@ -410,8 +411,10 @@ void main() {
     expect(find.textContaining('press'), findsNothing);
   });
 
-  LinearProgressIndicator ring(WidgetTester tester) => tester
-      .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
+  CircularProgressIndicator ring(WidgetTester tester) =>
+      tester.widget<CircularProgressIndicator>(
+        find.byType(CircularProgressIndicator),
+      );
 
   final retry = find.byKey(const ValueKey('photos-backup-retry-failed'));
 
@@ -1139,9 +1142,19 @@ void main() {
         ),
       );
 
-      expect(find.text('Backing up 40 items'), findsOneWidget);
+      expect(find.text('Backing up'), findsOneWidget);
+      expect(find.text('12 of 40 in this backup'), findsOneWidget);
       expect(find.text('28 left'), findsOneWidget);
-      expect(find.text('IMG_0412.MOV · 3.2 MB of 18.0 MB'), findsOneWidget);
+      expect(find.text('IMG_0412.MOV · 18.0 MB'), findsOneWidget);
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        closeTo(3.2 / 18, 0.001),
+        reason: 'the file has its own bar',
+      );
       expect(find.text('Last backup: yesterday at 12:30 PM'), findsOneWidget);
       expect(ring(tester).value, 0.3);
       expect(find.text('30%'), findsOneWidget);
@@ -1178,19 +1191,48 @@ void main() {
           home: PhotosBackupStatusScreen(
             status: status,
             onRetryFailed: () {},
-            destination: 'to Home · on Wi-Fi, charging',
+            destination: 'On Wi-Fi',
             now: () => _now,
           ),
         ),
       );
 
-      expect(find.text('Backing up 1 item'), findsOneWidget);
-      expect(find.text('to Home · on Wi-Fi, charging'), findsOneWidget);
+      expect(find.text('Backing up'), findsOneWidget);
+      expect(find.text('On Wi-Fi'), findsOneWidget);
 
       status.value = PhotosBackupStatus(phase: PhotosBackupPhase.idle);
       await tester.pump();
 
-      expect(find.textContaining('to Home'), findsNothing);
+      expect(find.textContaining('On Wi-Fi'), findsNothing);
+    });
+
+    testWidgets('the_running_card_says_since_when_and_puts_the_ring_on_top', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.backingUp,
+          progress: PhotosBackupProgress(
+            doneItems: 286,
+            totalItems: 1327,
+            startedAt: DateTime(2026, 12, 19, 17, 45),
+          ),
+        ),
+      );
+
+      final since = find.text('started 5:45 PM');
+      expect(since, findsOneWidget);
+      expect(
+        tester.getRect(find.byType(CircularProgressIndicator)).bottom,
+        lessThanOrEqualTo(tester.getRect(find.text('Backing up')).top),
+      );
+      // Nothing is promised about when it ends.
+      expect(find.textContaining('remaining'), findsNothing);
+      // No bytes known: no bar for a file.
+      expect(find.byType(LinearProgressIndicator), findsNothing);
     });
 
     testWidgets('while_the_library_is_read_nothing_is_counted', (tester) async {
@@ -2680,7 +2722,7 @@ void main() {
       );
 
       expect(
-        tester.getSemantics(find.byType(LinearProgressIndicator)),
+        tester.getSemantics(find.byType(CircularProgressIndicator)),
         isSemantics(label: 'Backup progress, 28 left', value: '30%'),
       );
       handle.dispose();
@@ -2730,6 +2772,9 @@ final _pixel = base64Decode(
 );
 
 final class _Pictures implements BackupItemPictures {
+  @override
+  Future<String?> name(String localId) async => null;
+
   _Pictures(this._large);
 
   final Future<Uint8List?> _large;

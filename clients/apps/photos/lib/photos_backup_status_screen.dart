@@ -12,6 +12,7 @@ import 'backup/icloud_download.dart';
 import 'backup/item_picture.dart';
 import 'backup/restore_check.dart';
 import 'device_word.dart';
+import 'photos_backup_run_card.dart';
 import 'photos_backup_status.dart';
 import 'texts/backup_headline_words.dart';
 import 'texts/backup_list_words.dart';
@@ -373,6 +374,7 @@ class _Body extends StatelessWidget {
                       onRetryFailed: onRetryFailed,
                       status: status,
                       destination: destination,
+                      pictures: pictures,
                       range: range,
                       now: now,
                       start: start,
@@ -567,8 +569,10 @@ class _Headline extends StatelessWidget {
     required this.unchecked,
     required this.destination,
     required this.range,
+    required this.pictures,
   });
 
+  final BackupItemPictures? pictures;
   final VoidCallback onRetryFailed;
   final bool unchecked;
   final String? destination;
@@ -694,16 +698,9 @@ class _Headline extends StatelessWidget {
         allBackedUp ? words.allBackedUp : _idleWords(words),
         style: style.titleMedium,
       ),
-      PhotosBackupPhase.backingUp => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            words.backingUp(progress!.totalItems, progress.doneItems),
-            style: style.titleMedium,
-          ),
-          if (destination case final destination?)
-            Text(destination, style: muted),
-        ],
+      PhotosBackupPhase.backingUp => BackupRunHeader(
+        progress: progress!,
+        network: destination,
       ),
       PhotosBackupPhase.waiting || PhotosBackupPhase.paused => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -726,17 +723,20 @@ class _Headline extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           if (!claimsNothing) ...<Widget>[
-            Row(
-              children: <Widget>[
-                _Mark(
-                  phase: status.phase,
-                  done: allBackedUp,
-                  failed: failedAtRest,
-                ),
-                SizedBox(width: tokens.space3),
-                Expanded(child: lead),
-              ],
-            ),
+            if (running)
+              lead
+            else
+              Row(
+                children: <Widget>[
+                  _Mark(
+                    phase: status.phase,
+                    done: allBackedUp,
+                    failed: failedAtRest,
+                  ),
+                  SizedBox(width: tokens.space3),
+                  Expanded(child: lead),
+                ],
+              ),
             SizedBox(height: tokens.space2),
           ],
           if (automatic &&
@@ -900,7 +900,7 @@ class _Headline extends StatelessWidget {
               style: running ? style.bodyMedium : muted,
             ),
           ],
-          if (running) _Sending(progress: progress!),
+          if (running) BackupRunItem(progress: progress!, pictures: pictures),
           if (status.failedCount > 0) ...<Widget>[
             if (status.retryError) ...<Widget>[
               SizedBox(height: tokens.space3),
@@ -1372,80 +1372,6 @@ class _StatusCard extends StatelessWidget {
       child: Padding(padding: EdgeInsets.all(tokens.space4), child: child),
     );
   }
-}
-
-/// The item under way and how far the run is, below a hairline; the bar turns without figures
-/// while the total is not known.
-class _Sending extends StatelessWidget {
-  const _Sending({required this.progress});
-
-  final PhotosBackupProgress progress;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<StubeTokens>()!;
-    final style = Theme.of(context).textTheme;
-    final words = PhotosTexts.of(context).backupWords.lists;
-    final total = progress.totalItems;
-    final left = progress.leftItems;
-    // Nothing left and the bar short of full: say where the rest went.
-    final rest = left == 0 && progress.failedItems > 0
-        ? words.failedCount(progress.failedItems)
-        : words.left(left ?? 0);
-    final done = total == null || total == 0
-        ? null
-        : progress.doneItems / total;
-    // Rounded down: never 100% while something is left.
-    final percent = done == null ? null : '${(done * 100).floor()}%';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        const Divider(),
-        if (_bytes(progress, words) case final detail?) ...<Widget>[
-          Text(detail, style: style.bodySmall),
-          SizedBox(height: tokens.space2),
-        ],
-        Semantics(
-          container: true,
-          child: LinearProgressIndicator(
-            value: done,
-            backgroundColor: Theme.of(context).colorScheme.outlineVariant,
-            // The value must read as a number; what is left goes with the name.
-            semanticsLabel: words.progress(left == null ? null : rest),
-            semanticsValue: percent,
-          ),
-        ),
-        if (percent != null) ...<Widget>[
-          SizedBox(height: tokens.space1),
-          ExcludeSemantics(
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: <Widget>[
-                Flexible(child: Text(percent, style: style.bodySmall)),
-                Flexible(child: Text(rest, style: style.bodySmall)),
-              ],
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-/// The item under way and the run's bytes, as far as they are known.
-String? _bytes(PhotosBackupProgress progress, BackupListWords words) {
-  final sent = progress.currentBytesSent;
-  final total = progress.currentBytesTotal;
-  final all = progress.totalBytes;
-  final bytes = sent != null && total != null
-      ? words.of(words.size(sent), words.size(total))
-      : all != null
-      ? words.of(words.size(progress.doneBytes), words.size(all))
-      : progress.doneBytes > 0
-      ? words.soFar(words.size(progress.doneBytes))
-      : null;
-  final detail = [?progress.currentName, ?bytes].join(' · ');
-  return detail.isEmpty ? null : detail;
 }
 
 class _SectionHeader extends StatelessWidget {
