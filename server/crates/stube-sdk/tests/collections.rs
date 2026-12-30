@@ -420,7 +420,7 @@ async fn hold(ctx: &ModuleCtx, who: &Principal) -> Result<HouseholdTx, u16> {
 
 async fn in_time<T>(work: impl Future<Output = T>) -> T {
     let done = tokio::time::timeout(Duration::from_secs(20), work).await;
-    done.expect("requests wait for each other")
+    done.unwrap()
 }
 
 /// Changes something about the household as the server does.
