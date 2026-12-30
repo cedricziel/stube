@@ -77,7 +77,7 @@ Every interactive `stube_ui` component SHALL have a semantics label, a touch tar
 #### Scenario: One short question
 
 - **WHEN** a person is asked for the server's address or an invitation link on a tall phone
-- **THEN** the action comes right after the field, and an open keyboard keeps it above the keyboard
+- **THEN** the action comes right after the field, and stays there while the keyboard is open if there is room, otherwise above the keyboard
 
 ### Requirement: Primary workflows support touch, keyboard, and pointer
 

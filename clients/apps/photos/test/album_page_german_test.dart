@@ -53,6 +53,7 @@ class _Server {
   /// Photos the server keeps in the album.
   final kept = <String>{};
   bool contentsFail = false;
+  bool unreachable = false;
   bool leavingFails = false;
   int revision = 1;
 
@@ -149,6 +150,7 @@ class _Server {
       });
     }
     if (path.endsWith('/assets')) {
+      if (unreachable) throw http.ClientException('no route');
       if (contentsFail) return http.Response('[]', 200);
       return _page([
         for (final id in assets)
@@ -385,7 +387,35 @@ void main() {
       server.contentsFail = true;
       await openAlbum(tester);
       expect(
-        find.text('Der Inhalt des Albums konnte nicht geladen werden'),
+        find.text('Die Fotos konnten nicht geladen werden'),
+        findsOneWidget,
+      );
+      // With the reason, and a way to ask again.
+      expect(
+        find.text(
+          say(
+            'Versuche es gleich noch einmal.',
+            'Versuchen Sie es gleich noch einmal.',
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Erneut versuchen'), findsOneWidget);
+      checkScreen(tester);
+    });
+
+    testWidgets('an_album_with_no_answer_says_why_in_${language.name}', (
+      tester,
+    ) async {
+      server.unreachable = true;
+      await openAlbum(tester);
+      expect(
+        find.text(
+          say(
+            'Prüfe deine Verbindung und versuche es noch einmal.',
+            'Prüfen Sie Ihre Verbindung und versuchen Sie es noch einmal.',
+          ),
+        ),
         findsOneWidget,
       );
       checkScreen(tester);

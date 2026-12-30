@@ -680,6 +680,14 @@ Requires: photos-album-leave-household group 1
 - [x] 63.5 Give the photo date its own line below the viewer's bar at large text. Failing test `the_date_is_no_smaller_than_the_position_at_large_text` in `clients/apps/photos/test/photos_library_still_navigation_chrome_test.dart`.
 - [x] 63.6 Show albums in one column at large text, keep the sort order's name inside the line and give the motion photo's title its own line. Failing tests `albums_are_one_column_on_a_phone_with_large_text` in `clients/apps/photos/test/albums_list_screen_test.dart` and `the motion player` in `clients/apps/photos/test/large_text_test.dart`.
 
+## 64. Photos app: a locked account at app start (scope `app-photos`)
+
+- [x] 64.1 Keep the loading screen and ask again for up to 30 seconds when another task holds the account's lock as the app starts. Failing tests in the group `a locked account at app start` in `clients/apps/photos/test/app_root_restore_test.dart`.
+
+## 65. Photos app: an album that cannot be read (scope `app-photos`)
+
+- [x] 65.1 Say that the photos couldn't be loaded, and why, with Try again. Failing tests `an_album_that_cannot_be_read` and `an_album_with_no_answer_says_why` in `clients/apps/photos/test/album_page_german_test.dart`.
+
 ## 66. Apps: screens that read oddly (scope `ui`)
 
 - [x] 66.1 Put Connect and Open invitation right after their field instead of at the far edge. Failing tests `connect_follows_the_field_on_a_tall_phone` and `open_invitation_follows_the_field` in `clients/packages/stube_ui/test/account/`.
