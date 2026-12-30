@@ -171,7 +171,8 @@ async fn extract(
     let row = sqlx::query_as::<_, (Uuid, String, String, i64, Option<String>)>(
         "SELECT file_id, file_name, kind, content_version, file_etag \
          FROM m_photos.assets WHERE household_id = $1 AND id = $2 \
-         AND content_version = $3 AND state = 'pending' AND trashed_at IS NULL",
+         AND content_version = $3 AND state = 'pending' AND trashed_at IS NULL \
+         AND origin = 'managed'",
     )
     .bind(tx.household())
     .bind(asset)
@@ -2061,6 +2062,68 @@ pub(crate) mod tests {
                 .unwrap(),
             )
             .await
+    }
+
+    /// The first step that reads mounted photos has to find every one that was passed over.
+    #[tokio::test]
+    async fn photos_leaves_no_failed_job_and_no_mark_for_a_mounted_file() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) =
+            insert_asset(db, home, None, "image/heic", "IMG_1.HEIC", TILES.len()).await;
+        let row = "SELECT to_jsonb(a)::text FROM m_photos.assets a WHERE id = $1";
+        let mut tx = crate::test_support::begin(db, home).await;
+        sqlx::query("UPDATE m_photos.assets SET origin = 'external' WHERE id = $1")
+            .bind(asset)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        let before: String = sqlx::query_scalar(row)
+            .bind(asset)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let jobs = Arc::new(JobsRecorder::default());
+        let content = FixtureContent {
+            bytes: TILES.to_vec(),
+            etag: "etag-v1".to_owned(),
+            media_type: "image/heic".to_owned(),
+            offline: false,
+            sidecars: Vec::new(),
+        };
+
+        let extracted = run_job(db, home, asset, content, Arc::clone(&jobs)).await;
+        let ctx = context_with_blobs(
+            db,
+            TILES.to_vec(),
+            Arc::clone(&jobs),
+            Arc::new(EventRecorder::default()),
+            Arc::new(MemoryBlobs::default()),
+        );
+        let derived = registered_derive_handler(ctx)
+            .run(
+                JobCtx::new(
+                    JobId::new(),
+                    "photos.derive",
+                    Some(home),
+                    1,
+                    Arc::new(JobControl),
+                ),
+                json!({ "asset": asset, "content_version": 1 }).to_string(),
+            )
+            .await;
+
+        assert_eq!([extracted, derived], [JobOutcome::Done, JobOutcome::Done]);
+        assert!(jobs.0.lock().unwrap().is_empty());
+        let mut tx = crate::test_support::begin(db, home).await;
+        let after: String = sqlx::query_scalar(row)
+            .bind(asset)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(after, before);
     }
 
     pub(crate) async fn extract_ingest_asset(

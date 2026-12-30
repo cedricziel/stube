@@ -823,6 +823,7 @@ impl Fixture {
                     "files_stop_sync_pairing".to_owned(),
                     "files_mounts".to_owned(),
                     "files_mount_attach".to_owned(),
+                    "files_mount_reading".to_owned(),
                     "files_mount_scan".to_owned(),
                     "files_mount_detach".to_owned(),
                     "files_restore_version".to_owned(),

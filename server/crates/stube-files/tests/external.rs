@@ -150,6 +150,26 @@ impl World {
         Ok(text)
     }
 
+    /// Reads `file` as the core does for a job of another module.
+    async fn read_for_a_job(&self, file: &GlobalId) -> Result<String, Problem> {
+        use futures_util::TryStreamExt as _;
+        use stube_sdk::content::ContentReader;
+
+        let source = common::contributions();
+        let (_, source) = source
+            .get::<Box<dyn stube_sdk::ContentSource>>()
+            .find(|(_, source)| source.object_type() == "files/file")
+            .unwrap();
+        let (scope, reader) = (self.scope(), ContentReader::Background);
+        let read = source.open_for(&self.ctx, &scope, file, ByteRange::Full, reader);
+        let mut body = read.await?.body;
+        let mut bytes = Vec::new();
+        while let Some(piece) = body.try_next().await.unwrap() {
+            bytes.extend_from_slice(&piece);
+        }
+        Ok(String::from_utf8(bytes).unwrap())
+    }
+
     /// `GET` or `HEAD` of `path` as the owner.
     async fn send(
         &self,
@@ -604,7 +624,7 @@ fn content_service(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn other_modules_read_a_mounted_file_for_a_person_only() {
+async fn other_modules_read_a_mounted_file_for_a_person_and_never_for_a_link() {
     use futures_util::StreamExt as _;
     use stube_sdk::content::ContentReader;
 
@@ -623,8 +643,7 @@ async fn other_modules_read_a_mounted_file_for_a_person_only() {
         let problem = reader.read(&scope, &song, ByteRange::Full).await;
         assert_eq!(problem.unwrap_err().type_uri(), NOT_FOUND);
     }
-    // What the core hands to Files for a job of a module that follows its files, and what a
-    // host does that does not say who reads.
+    // What a host does that does not say who reads.
     let source = common::contributions();
     let (_, source) = source
         .get::<Box<dyn stube_sdk::ContentSource>>()
@@ -634,13 +653,6 @@ async fn other_modules_read_a_mounted_file_for_a_person_only() {
     for read in [
         source.open(ctx, &scope, &song, ByteRange::Full),
         source.open_for(ctx, &scope, &song, ByteRange::Full, ContentReader::Link),
-        source.open_for(
-            ctx,
-            &scope,
-            &song,
-            ByteRange::Full,
-            ContentReader::Background,
-        ),
     ] {
         assert_eq!(read.await.unwrap_err().type_uri(), NOT_FOUND);
     }
@@ -663,6 +675,36 @@ async fn other_modules_read_a_mounted_file_for_a_person_only() {
     std::fs::rename(&world.path, world.path.with_file_name("gone")).unwrap();
     let away = reader.read(&owner, &song, ByteRange::Full).await;
     assert_eq!(away.unwrap_err().status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn photos_style_job_reads_external_file_via_ctx_content() {
+    let world = World::new().await;
+    let song = file_id(world.node("album/song.txt").await);
+    assert_eq!(world.read_for_a_job(&song).await.unwrap(), "song");
+
+    std::fs::rename(&world.path, world.path.with_file_name("gone")).unwrap();
+    unavailable(&world.read_for_a_job(&song).await.unwrap_err());
+}
+
+#[tokio::test]
+async fn a_mount_switched_off_opens_no_further_file() {
+    let world = World::new().await;
+    let song = file_id(world.node("album/song.txt").await);
+    let id = format!("stube:files:mount:{}", world.mount);
+    let switch = async |background_reading| {
+        let change = stube_files::mounts::ChangeMount { background_reading };
+        stube_files::mounts::change(&world.ctx, &world.owner, &id, change).await
+    };
+
+    assert!(!switch(false).await.unwrap().background_reading);
+    unavailable(&world.read_for_a_job(&song).await.unwrap_err());
+    assert_eq!(world.read(song.uuid()).await.unwrap(), "song", "people do");
+    world.scan().await;
+    unavailable(&world.read_for_a_job(&song).await.unwrap_err());
+
+    assert!(switch(true).await.unwrap().background_reading);
+    assert_eq!(world.read_for_a_job(&song).await.unwrap(), "song");
 }
 
 /// Photos shares originals like this: whoever sees the photo in an album may open its file.

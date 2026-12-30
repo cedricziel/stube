@@ -749,7 +749,7 @@ export interface paths {
         delete: operations["detachMount"];
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["changeMount"];
         trace?: never;
     };
     "/api/files/v1/mounts/{id}/scan": {
@@ -4367,6 +4367,14 @@ export interface components {
             /** @description Its name for people. */
             title: string;
         };
+        /** @description The body of `PATCH /mounts/{id}`. */
+        ChangeMount: {
+            /**
+             * @description Whether apps such as Music may read the files in the background. Off stops them at the
+             *     next read; what they found stays.
+             */
+            background_reading: boolean;
+        };
         /** @description The body of `POST /authz/check`. */
         CheckRequest: {
             /** @description Return the evaluation tree; requires household `manage`. */
@@ -5747,6 +5755,8 @@ export interface components {
         };
         /** @description An attachment as household admins see it. */
         MountItem: {
+            /** @description Whether apps such as Music may read the files in the background. */
+            background_reading: boolean;
             /** @description The configuration key. */
             config_id: string;
             /**
@@ -11441,6 +11451,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DetachAccepted"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such attachment */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeMount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The attachment's full ID, `stube:files:mount:<uuid>`; its UUID alone is not found */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeMount"];
+            };
+        };
+        responses: {
+            /** @description The changed attachment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MountItem"];
                 };
             };
             /** @description Missing or invalid credentials */

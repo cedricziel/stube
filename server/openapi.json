@@ -2472,6 +2472,20 @@
         ],
         "type": "object"
       },
+      "ChangeMount": {
+        "additionalProperties": false,
+        "description": "The body of `PATCH /mounts/{id}`.",
+        "properties": {
+          "background_reading": {
+            "description": "Whether apps such as Music may read the files in the background. Off stops them at the\nnext read; what they found stays.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "background_reading"
+        ],
+        "type": "object"
+      },
       "CheckRequest": {
         "additionalProperties": false,
         "description": "The body of `POST /authz/check`.",
@@ -6391,6 +6405,10 @@
       "MountItem": {
         "description": "An attachment as household admins see it.",
         "properties": {
+          "background_reading": {
+            "description": "Whether apps such as Music may read the files in the background.",
+            "type": "boolean"
+          },
           "config_id": {
             "description": "The configuration key.",
             "type": "string"
@@ -6460,7 +6478,8 @@
           "folder",
           "state",
           "root_changed",
-          "entries"
+          "entries",
+          "background_reading"
         ],
         "type": "object"
       },
@@ -17416,6 +17435,104 @@
           {
             "oidc": [
               "files:read"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      },
+      "patch": {
+        "operationId": "changeMount",
+        "parameters": [
+          {
+            "description": "The attachment's full ID, `stube:files:mount:<uuid>`; its UUID alone is not found",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeMount"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MountItem"
+                }
+              }
+            },
+            "description": "The changed attachment"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "description": "No such attachment"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:write"
             ]
           }
         ],
