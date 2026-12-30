@@ -676,6 +676,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       onSignInAgain: widget.onSignInAgain,
       openProgress: _openProgress,
       onBadge: id == _photosId ? _photosCount.report : null,
+      // An older server has the module, but nothing a phone can sync.
+      onConnectPhone: () =>
+          (_modules.value ?? const <ModuleItem>[]).any(
+            (m) => m.id == id && m.protocols.contains('caldav'),
+          ) &&
+          _connectPhone(id),
     )..addListener(_mountChanged);
   }
 
@@ -1145,7 +1151,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         mounted &&
         identical(widget.session, session) &&
         _accountRoute == route &&
-        route.isCurrent &&
+        // Setting up this device is a page above the one for a phone.
+        (phone == null ? route.isCurrent : route.isActive) &&
         !_signingOut &&
         _switching == null &&
         (household == null || _isCurrentHousehold(household.id));

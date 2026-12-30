@@ -689,7 +689,7 @@ void main() {
       final name = mac ? 'Mac' : 'iPhone';
       expect(find.widgetWithText(TextField, name), findsOneWidget);
       expect(find.textContaining('must be Safari'), findsOneWidget);
-      expect(find.textContaining('remove those accounts'), findsOneWidget);
+      expect(find.textContaining('remove that account'), findsOneWidget);
       expect(find.text('Files'), findsNothing);
 
       await tap(tester, find.text('Contacts'));
@@ -706,6 +706,31 @@ void main() {
       expect(find.textContaining('token-1'), findsNothing);
       expect(browser.opened, isEmpty);
     }, variant: apple);
+
+    testWidgets('says_that_a_left_out_app_leaves_the_device', (tester) async {
+      server.appPasswords
+        ..clear()
+        ..add(appPassword('1', 'iPhone', 'calendar'));
+      await setUpDevice(tester);
+      final line = find.textContaining('leave out is removed from this device');
+      // A device that was set up before gets every app again.
+      for (final box in tester.widgetList<CheckboxListTile>(
+        find.byType(CheckboxListTile),
+      )) {
+        expect(box.value, isTrue);
+      }
+      expect(line, findsNothing);
+      await tap(tester, find.text('Contacts'));
+      expect(line, findsOneWidget);
+      await tap(tester, find.text('Contacts'));
+      expect(line, findsNothing);
+    }, variant: apple);
+
+    testWidgets('an_android_phone_keeps_a_left_out_app', (tester) async {
+      await setUpDevice(tester);
+      await tap(tester, find.text('Contacts'));
+      expect(find.textContaining('leave out is removed'), findsNothing);
+    });
 
     testWidgets('sets_up_an_android_phone', (tester) async {
       server.recentSignIn = true;
