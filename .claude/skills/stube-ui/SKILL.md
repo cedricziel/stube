@@ -108,6 +108,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `MenuButton`  | A button that opens a `Menu`.                                                                                      |
 | `Menu`        | A list of commands with arrow keys and type-ahead. Given `at`, a context menu at that point; an item's `hint` names its key. Ask for it with the `itemMenu` action on the element that holds the items: right click, press and hold, menu key and Shift+F10.                                                                 |
 | `Dialog`      | Modal content: traps focus, closes on `Escape`, returns focus to its opener.                                       |
+| `RestoreDialog` | What a person deleted and can restore: name, content, last day. Says when it loads, is empty or failed.          |
 | `Tabs`        | Switching between views in one place; automatic activation.                                                        |
 | `Toolbar`     | A row of controls that is one tab stop, with arrow keys inside.                                                    |
 | `ListView`    | A virtualised list with single or multiple selection; one tab stop; can be a drag source.                          |

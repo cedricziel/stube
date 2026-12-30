@@ -3,6 +3,7 @@ export { default as Breadcrumbs } from "./Breadcrumbs.svelte";
 export { default as Button } from "./Button.svelte";
 export { default as Checkbox } from "./Checkbox.svelte";
 export { default as Dialog } from "./Dialog.svelte";
+export { default as RestoreDialog } from "./RestoreDialog.svelte";
 export { default as EmptyState } from "./EmptyState.svelte";
 export { default as GridView } from "./GridView.svelte";
 export { default as Icon } from "./Icon.svelte";
