@@ -1,6 +1,6 @@
 import { ProblemError, type ModuleContext, type Route } from "@stube/sdk";
 import { swatches } from "@stube/ui";
-import { clientOf, limited, local, type Schemas } from "./client.ts";
+import { clientOf, limited, local, refusal, type Schemas } from "./client.ts";
 import type { Fields } from "./form.ts";
 import type { Occurrence } from "./month.ts";
 import { texts } from "./texts/index.ts";
@@ -100,6 +100,12 @@ export const colours = (place: Calendar | undefined) => {
 export const isPrivate = (place: Calendar | undefined) =>
   place?.kind === "private" && !place.birthdays;
 
+function nameOf({ kind, name, birthdays }: Schemas["CalendarInfo"]) {
+  const t = texts();
+  if (birthdays) return t.birthdays.name;
+  return kind === "added" ? name : t.names[kind];
+}
+
 const order = { private: 0, shared: 1, added: 2 };
 const rank = ({ kind, birthdays }: Calendar) => (birthdays ? 3 : order[kind]);
 /**
@@ -115,7 +121,7 @@ export async function calendars(
   return data.items
     .map((one) => ({
       ...one,
-      ...(one.birthdays ? { name: texts().birthdays.name } : {}),
+      name: nameOf(one),
       mine: Boolean(one.owner) && one.owner === ctx.session.accountId,
     }))
     .sort((a, b) => rank(a) - rank(b));
@@ -141,10 +147,7 @@ export async function request(
 ) {
   const response = await limited(ctx, path, init, wait);
   if (!response.ok)
-    throw (
-      (await ProblemError.fromResponse(response)) ??
-      new ProblemError({}, response)
-    );
+    throw await refusal(response);
   return response;
 }
 

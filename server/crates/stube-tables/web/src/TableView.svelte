@@ -791,7 +791,7 @@
   }
   .compact-sort {
     display: none;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
     align-items: end;
     gap: var(--space-2);
     min-width: 0;
@@ -806,6 +806,11 @@
     }
     .compact-sort {
       display: grid;
+    }
+  }
+  @media (max-width: 350px) {
+    .compact-sort {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
   .schema {
