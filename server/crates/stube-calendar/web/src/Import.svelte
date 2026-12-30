@@ -257,7 +257,7 @@
         }
       />
     {/if}
-    <p class="about">{audience(place, "these events")}</p>
+    <p class="about">{audience(place, "events")}</p>
     <div class="file">
       <!-- By its ending only: phones and servers disagree on the type of such a file. -->
       <input
