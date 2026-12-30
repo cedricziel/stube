@@ -160,6 +160,9 @@ abstract class BackupRulesWords {
   /// Automatic backup has not finished since [day].
   String overdueSince(String day);
 
+  /// The button to the Backup screen, from the library.
+  String get openBackup;
+
   /// Why it did not finish last time.
   String lastTry(String reason);
 

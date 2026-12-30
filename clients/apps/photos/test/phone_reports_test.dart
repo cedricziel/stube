@@ -20,8 +20,15 @@ void main() {
     unreadShared: 4,
   );
 
-  Widget host(Future<List<PhotosPhoneBackup>> Function() read) => MaterialApp(
+  Widget host(
+    Future<List<PhotosPhoneBackup>> Function() read, {
+    StubeLanguage language = StubeLanguage.english,
+  }) => MaterialApp(
     theme: StubeTheme.light(),
+    builder: (_, child) => StubeLanguageScope(
+      language: language,
+      child: StubeTranslated(child: child!),
+    ),
     home: Scaffold(
       body: PhoneReports(read: read, now: () => now, localId: report.deviceId),
     ),
@@ -72,5 +79,51 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('3 skipped'), findsNothing);
     expect(find.text('Access revoked'), findsOneWidget);
+  });
+
+  List<String?> said(WidgetTester tester) => [
+    for (final text in tester.widgetList<Text>(find.byType(Text))) text.data,
+  ];
+
+  testWidgets('phone_reports_are_in_german', (tester) async {
+    await tester.pumpWidget(
+      host(() async => [report], language: StubeLanguage.german),
+    );
+    await tester.pumpAndSettle();
+    expect(said(tester), [
+      'Neu laden',
+      'Dieses Gerät abcdef · gerade eben',
+      'Die letzte Prüfung endete vorzeitig.',
+      startsWith(
+        'Seit 24 Stunden nicht vollständig geprüft. Zuletzt geprüft: gestern um ',
+      ),
+      '12 gesichert · 1 fehlgeschlagen · 2 warten · 3 übersprungen · '
+          '4 in geteilten Alben nicht lesbar',
+      contains('öffne „Sicherung“ auf dem jeweiligen Gerät.'),
+    ]);
+  });
+
+  testWidgets('no_phone_reports_and_a_failure_are_in_german', (tester) async {
+    var failed = false;
+    await tester.pumpWidget(
+      host(
+        () async => failed ? throw Exception('offline') : [],
+        language: StubeLanguage.germanFormal,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(said(tester), [
+      'Noch keine Berichte von Geräten',
+      'Öffnen Sie in Stube Photos auf Ihrem Gerät „Sicherung“ und tippen Sie '
+          'auf „Jetzt sichern“.',
+      'Neu laden',
+    ]);
+    failed = true;
+    await tester.tap(find.text('Neu laden'));
+    await tester.pumpAndSettle();
+    expect(said(tester), [
+      'Die Sicherungen der Geräte konnten nicht geprüft werden',
+      'Erneut versuchen',
+    ]);
   });
 }

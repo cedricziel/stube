@@ -223,4 +223,38 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(words, findsOneWidget);
   });
+
+  testWidgets('the library shows it in the language of its own page', (
+    tester,
+  ) async {
+    Widget page({required bool translated}) {
+      final notice = OverdueBackupNotice(
+        key: UniqueKey(),
+        read: read,
+        onOpen: () {},
+      );
+      return MaterialApp(
+        theme: StubeTheme.light(),
+        home: StubeLanguageScope(
+          language: StubeLanguage.german,
+          child: Scaffold(
+            body: translated ? StubeTranslated(child: notice) : notice,
+          ),
+        ),
+      );
+    }
+
+    await tester.pumpWidget(page(translated: false));
+    await tester.pumpAndSettle();
+    expect(words, findsOneWidget);
+    expect(find.text('Open Backup'), findsOneWidget);
+
+    await tester.pumpWidget(page(translated: true));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Die automatische Sicherung ist seit dem'),
+      findsOneWidget,
+    );
+    expect(find.text('Sicherung öffnen'), findsOneWidget);
+  });
 }

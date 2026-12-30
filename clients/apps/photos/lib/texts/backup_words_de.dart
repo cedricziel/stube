@@ -5,6 +5,8 @@ import 'backup_list_words.dart';
 import 'backup_list_words_de.dart';
 import 'backup_page_words.dart';
 import 'backup_page_words_de.dart';
+import 'backup_reports_words.dart';
+import 'backup_reports_words_de.dart';
 import 'backup_rules_words.dart';
 import 'backup_rules_words_de.dart';
 import 'backup_words.dart';
@@ -28,6 +30,9 @@ class GermanBackupWords extends BackupWords {
 
   @override
   BackupRulesWords get rules => GermanBackupRulesWords(formal: formal);
+
+  @override
+  BackupReportsWords get reports => GermanBackupReportsWords(formal: formal);
 
   String _say(String informal, String polite) => formal ? polite : informal;
 

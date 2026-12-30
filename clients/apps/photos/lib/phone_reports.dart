@@ -4,6 +4,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/overdue_backup.dart';
 import 'device_word.dart';
+import 'texts/photos_texts.dart';
 import 'when_words.dart';
 
 /// The signed-in household's latest phone reports, read afresh on each visit.
@@ -40,8 +41,10 @@ class _PhoneReportsState extends State<PhoneReports> {
   Widget build(BuildContext context) => FutureBuilder(
     future: _reports ??= widget.read(),
     builder: (context, result) {
+      final texts = PhotosTexts.ofScreen(context);
+      final says = texts.backupWords.reports;
       if (result.connectionState != ConnectionState.done) {
-        return const StubeLoading(label: 'Checking phone backups');
+        return StubeLoading(label: says.checking);
       }
       if (result.hasError) {
         final error = result.error;
@@ -49,22 +52,21 @@ class _PhoneReportsState extends State<PhoneReports> {
           problem: error is StubeProblem
               ? error
               : const StubeProblem(
-                  type: 'urn:stube:problem:internal',
+                  type: 'urn:stube:problem:unavailable',
                   title: 'Could not check phone backups',
-                  status: 500,
+                  status: 503,
                 ),
+          unanswered: says.notChecked,
           onRetry: _refresh,
         );
       }
       final reports = result.requireData;
       if (reports.isEmpty) {
         return StubeEmptyState(
-          title: 'No phone reports yet',
-          description:
-              'Open Backup in Stube Photos on your ${deviceWord()} and choose Back '
-              'up now.',
+          title: says.none,
+          description: says.noneMeaning(deviceWord()),
           icon: 'photos',
-          action: TextButton(onPressed: _refresh, child: const Text('Refresh')),
+          action: TextButton(onPressed: _refresh, child: Text(says.refresh)),
         );
       }
       final tokens = Theme.of(context).extension<StubeTokens>()!;
@@ -74,40 +76,46 @@ class _PhoneReportsState extends State<PhoneReports> {
         children: [
           Align(
             alignment: AlignmentDirectional.centerEnd,
-            child: TextButton(
-              onPressed: _refresh,
-              child: const Text('Refresh'),
-            ),
+            child: TextButton(onPressed: _refresh, child: Text(says.refresh)),
           ),
           for (final report in reports) ...[
             Text(
-              '${report.deviceId == widget.localId ? "This ${deviceWord()}" : "Phone or tablet"} ${report.deviceId.substring((report.deviceId.length - 6).clamp(0, report.deviceId.length))} · ${whenWords(context, DateTime.fromMillisecondsSinceEpoch(report.observedMs), now)}',
+              '${report.deviceId == widget.localId ? says.thisDevice(deviceWord()) : says.otherDevice} ${report.deviceId.substring((report.deviceId.length - 6).clamp(0, report.deviceId.length))} · ${whenWords(context, DateTime.fromMillisecondsSinceEpoch(report.observedMs), now, texts)}',
               style: Theme.of(context).textTheme.titleMedium,
             ),
-            if (!report.completed) const Text('The last check stopped early.'),
-            Text(_scan(context, report, now)),
+            if (!report.completed) Text(says.stoppedEarly),
+            Text(_scan(context, texts, report, now)),
             Text(
-              '${report.done} backed up · ${report.failed} failed · ${report.queued} waiting · ${report.skipped} skipped · ${report.unreadShared} unread in shared albums',
+              says.counts(
+                done: report.done,
+                failed: report.failed,
+                queued: report.queued,
+                skipped: report.skipped,
+                unreadShared: report.unreadShared,
+              ),
             ),
             SizedBox(height: tokens.space4),
           ],
-          const Text(
-            'Counts only what backup includes and may read. To review missed '
-            'items or retry, open Backup on that phone or tablet.',
-          ),
+          Text(says.scope),
         ],
       );
     },
   );
 
-  String _scan(BuildContext context, PhotosPhoneBackup report, DateTime now) {
+  String _scan(
+    BuildContext context,
+    PhotosTexts texts,
+    PhotosPhoneBackup report,
+    DateTime now,
+  ) {
+    final says = texts.backupWords.reports;
     final ms = report.lastCompletedMs;
-    if (ms == null) return 'Not checked all the way through yet.';
+    if (ms == null) return says.neverFinished;
     final last = DateTime.fromMillisecondsSinceEpoch(ms);
-    final when = whenWords(context, last, now);
-    if (now.difference(last) >= overdueBackupAfter) {
-      return 'Not fully checked in 24 hours. Last checked $when.';
-    }
-    return 'Last checked $when.';
+    final when = whenWords(context, last, now, texts);
+    return says.lastChecked(
+      when,
+      overdue: now.difference(last) >= overdueBackupAfter,
+    );
   }
 }
