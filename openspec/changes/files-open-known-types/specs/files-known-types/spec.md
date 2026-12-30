@@ -181,7 +181,7 @@ Files lists SHALL show the first page of a PDF and one frame of a video in place
 
 ### Requirement: Guests see iPhone photos
 
-A view link SHALL show a HEIC or HEIF photo below its root as the large picture, and SHALL keep every other rule of the share page. The picture SHALL hold no place or other metadata of the original. A PDF and active content SHALL stay downloads for guests.
+A view link SHALL show a HEIC or HEIF photo below its root as the large picture, and SHALL keep every other rule of the share page. The picture SHALL hold no place or other metadata of the original. The content of the file SHALL decide whether it is such a photo, not its name or stored type, and SHALL be checked before a picture is served, queued or made. A PDF and active content SHALL stay downloads for guests.
 
 #### Scenario: A relative without an Apple device
 
@@ -193,6 +193,12 @@ A view link SHALL show a HEIC or HEIF photo below its root as the large picture,
 - **WHEN** the link was revoked, or the guest asks for a file outside it or through an upload-only link
 - **THEN** no picture is served and nothing is queued
 - **AND** an ended link answers `401` `urn:stube:problem:unauthenticated`, a file outside a live link `404` `urn:stube:problem:not-found`, and an upload-only link, whose token reads nothing, `403` `urn:stube:problem:forbidden` for every file
+
+#### Scenario: Another file that is called a photo
+
+- **WHEN** a guest asks for the picture of a PDF, a video or a file with the marks of both a photo and a video, stored as `image/heic`
+- **THEN** the answer is the `404` `urn:stube:problem:not-found` of every other type, no program is started and nothing is queued or remembered
+- **AND** that holds after a member opened the file, and members see its preview as before
 
 #### Scenario: The link ends while the picture is made
 

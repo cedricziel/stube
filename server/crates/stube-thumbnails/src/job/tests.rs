@@ -31,12 +31,19 @@ use crate::{DecoderSettings, ModuleThumbnails};
 
 /// A 4 by 3 picture, as far as its header says.
 const PICTURE: &str = "GIF89a\x04\x00\x03\x00 a picture";
+/// A small HEIC photo with a place in its metadata.
+const PHOTO: &[u8] = include_bytes!("../../testdata/gps.heic");
 /// What the fake decoder writes: a 2 by 1 WebP that announces and carries EXIF.
 const WRITTEN: &[u8] = b"RIFF\x32\0\0\0WEBPVP8X\x0a\0\0\0\x08\0\0\0\x01\0\0\0\0\0\
 VP8 \x06\0\0\0small!EXIF\x06\0\0\0where!";
 /// What is stored of it.
 const PREVIEW: &[u8] = b"RIFF\x24\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0\x01\0\0\0\0\0\
 VP8 \x06\0\0\0small!";
+
+/// Another photo for every `number`.
+fn photo(number: usize) -> Vec<u8> {
+    [PHOTO, number.to_string().as_bytes()].concat()
+}
 
 /// `image` one pixel wider, as the fake decoder writes a large preview.
 fn wider(image: &[u8]) -> Vec<u8> {
@@ -47,7 +54,13 @@ fn wider(image: &[u8]) -> Vec<u8> {
 }
 
 #[derive(Default)]
-struct Writes(AtomicUsize, AtomicBool, std::sync::Mutex<Vec<u8>>);
+struct Writes(
+    AtomicUsize,
+    AtomicBool,
+    std::sync::Mutex<Vec<u8>>,
+    /// The starts of the program for PDFs and the one for videos.
+    AtomicUsize,
+);
 
 /// What the fake draws of a PDF: a blank page as large as one may be, and one pixel wider.
 const DRAWN: &[u8] = include_bytes!("../../testdata/page.png");
@@ -66,7 +79,7 @@ impl Decode for Writes {
         Box::pin(async move {
             let source = tokio::fs::read(input).await.unwrap_or_default();
             assert!(
-                !source.starts_with(b"%PDF-") && video_container(&source).is_none(),
+                look(&source).1.is_none(),
                 "a PDF or a video reached the picture decoder"
             );
             if timed_out {
@@ -94,6 +107,7 @@ impl Decode for Writes {
         output_dir: &'a Path,
         _: BoxFuture<'static, ()>,
     ) -> BoxFuture<'a, Result<(), Failure>> {
+        self.3.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
             let source = tokio::fs::read(input).await.unwrap_or_default();
             if source.ends_with(b"broken") {
@@ -124,6 +138,7 @@ impl Decode for Writes {
         output_dir: &'a Path,
         _: BoxFuture<'static, ()>,
     ) -> BoxFuture<'a, Result<(), Failure>> {
+        self.3.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
             let source = tokio::fs::read(input).await.unwrap_or_default();
             if source.ends_with(b"only sound") {
@@ -348,14 +363,20 @@ impl Fixture {
     }
 
     /// The answer to a visitor of a share link, who asks for the large picture.
-    async fn ask_as_guest(&self, (file, hash): &(GlobalId, BlobHash)) -> Thumbnail {
+    async fn ask_as_guest(&self, file: &(GlobalId, BlobHash)) -> Thumbnail {
+        self.answer_guest(file).await.unwrap()
+    }
+
+    async fn answer_guest(
+        &self,
+        (file, hash): &(GlobalId, BlobHash),
+    ) -> Result<Thumbnail, BlobError> {
         let link = GlobalId::from_parts("core", "share-link", Uuid::now_v7()).unwrap();
         let guest = Principal::mint_link(link, self.home, Jti::new("test"), Scopes::default());
         let scope = TxScope::from_principal(&guest).unwrap();
         ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
             .request_sized(&scope, file, hash, "image/heic", ThumbnailSize::Large)
             .await
-            .unwrap()
     }
 
     /// The kind and the preview of the job the worker takes next.
@@ -410,7 +431,13 @@ impl Fixture {
     async fn render(&self) {
         let id = self.row().await;
         self.renderer
-            .render(&self.scope(), id, Box::pin(std::future::pending()), false)
+            .render(
+                &self.scope(),
+                id,
+                false,
+                Box::pin(std::future::pending()),
+                false,
+            )
             .await
             .unwrap();
     }
@@ -517,7 +544,13 @@ async fn a_broken_pdf_keeps_its_icon() {
 
         let made = f
             .renderer
-            .render(&f.scope(), id, Box::pin(std::future::pending()), true)
+            .render(
+                &f.scope(),
+                id,
+                false,
+                Box::pin(std::future::pending()),
+                true,
+            )
             .await;
 
         assert_eq!(made, Err("decode-failed"), "{bytes}");
@@ -569,7 +602,13 @@ async fn a_file_without_a_picture_track_keeps_its_icon() {
 
     let made = f
         .renderer
-        .render(&f.scope(), id, Box::pin(std::future::pending()), true)
+        .render(
+            &f.scope(),
+            id,
+            false,
+            Box::pin(std::future::pending()),
+            true,
+        )
         .await;
 
     assert_eq!(made, Err("decode-failed"));
@@ -635,7 +674,13 @@ async fn a_file_that_dropped_the_content_gets_no_preview() {
     tx.commit().await.unwrap();
 
     f.renderer
-        .render(&f.scope(), id, Box::pin(std::future::pending()), false)
+        .render(
+            &f.scope(),
+            id,
+            false,
+            Box::pin(std::future::pending()),
+            false,
+        )
         .await
         .unwrap();
 
@@ -684,7 +729,7 @@ async fn one_accounts_pending_previews_do_not_cap_another() {
 async fn waiting_guests_do_not_hold_up_a_member() {
     let f = Fixture::new().await;
     for picture in 0..51 {
-        let file = f.file(format!("{PICTURE} {picture}")).await;
+        let file = f.file(photo(picture)).await;
         // The one over the limit hears the same as the others.
         assert_eq!(f.ask_as_guest(&file).await, Thumbnail::Pending);
     }
@@ -703,7 +748,7 @@ async fn a_member_takes_over_a_picture_that_waits_for_a_guest() {
     let f = Fixture::new().await;
     let mut files = Vec::new();
     for picture in 0..4 {
-        files.push(f.file(format!("{PICTURE} {picture}")).await);
+        files.push(f.file(photo(picture)).await);
         f.ask_as_guest(&files[picture]).await;
     }
     let (_, running) = f.next_job().await;
@@ -727,10 +772,120 @@ async fn a_member_takes_over_a_picture_that_waits_for_a_guest() {
     }
 }
 
+/// [`PHOTO`] with other brands in its `ftyp`.
+fn renamed(brands: &[u8]) -> Vec<u8> {
+    let mut file = PHOTO.to_vec();
+    file[8..8 + brands.len()].copy_from_slice(brands);
+    file
+}
+
+/// Files that are stored as HEIC and are something else: a PDF, videos, files that name a
+/// brand of a photo and one of a video, and one that is a photo and a PDF.
+fn not_photos() -> Vec<Vec<u8>> {
+    let mut pdf_too = PHOTO.to_vec();
+    pdf_too.extend_from_slice(b"%PDF-1.7");
+    vec![
+        b"%PDF-1.7 a page".to_vec(),
+        b"\0\0\0\x14ftypisom a film".to_vec(),
+        b"\x1a\x45\xdf\xa3 another film".to_vec(),
+        renamed(b"heic\0\0\0\0mif1isom"),
+        renamed(b"isom\0\0\0\0mif1heic"),
+        renamed(b"avif\0\0\0\0mif1miaf"),
+        pdf_too,
+        PICTURE.into(),
+        // It names the brand of a photo and holds none.
+        b"\0\0\0\x14ftypheic\0\0\0\0heic".to_vec(),
+        Vec::new(),
+    ]
+}
+
+#[tokio::test]
+async fn a_guest_gets_no_picture_of_a_file_that_is_only_called_a_photo() {
+    let f = Fixture::new().await;
+    for bytes in not_photos() {
+        let file = f.file(&bytes).await;
+        let answer = f.answer_guest(&file).await;
+        assert!(matches!(answer, Err(BlobError::NotFound)), "{bytes:?}");
+    }
+
+    assert_eq!(f.count("SELECT count(*) FROM core.thumbnails").await, 0);
+    assert_eq!(f.count("SELECT count(*) FROM core.jobs").await, 0);
+}
+
+#[tokio::test]
+async fn a_guest_gets_no_picture_that_a_member_had_made_of_such_a_file() {
+    let mut f = Fixture::new().await;
+    f.renderer.max_pixels = 1000;
+    let member = AccountId::new();
+    // Not the last two, of which nobody gets a picture.
+    let made = not_photos().len() - 2;
+    for bytes in &not_photos()[..made] {
+        let file = f.file(bytes).await;
+        f.ask_large_as(member, &file).await;
+        f.render_waiting().await;
+        let answer = f.ask_large_as(member, &file).await;
+        assert!(matches!(answer, Thumbnail::Ready { .. }), "{bytes:?}");
+
+        let answer = f.answer_guest(&file).await;
+
+        assert!(matches!(answer, Err(BlobError::NotFound)), "{bytes:?}");
+        let answer = f.ask_large_as(member, &file).await;
+        assert!(matches!(answer, Thumbnail::Ready { .. }), "{bytes:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_job_for_a_guest_starts_no_program_for_such_a_file() {
+    let mut f = Fixture::new().await;
+    f.renderer.max_pixels = 1000;
+    let member = AccountId::new();
+    for bytes in not_photos() {
+        let file = f.file(&bytes).await;
+        f.ask_large_as(member, &file).await;
+        let id = f.row().await;
+
+        let never = Box::pin(std::future::pending());
+        let ended = f.renderer.render(&f.scope(), id, true, never, true).await;
+
+        assert_eq!(ended, Ok(()), "{bytes:?}");
+        // Nothing is remembered: the next look of a member starts over.
+        assert_eq!(f.count("SELECT count(*) FROM core.thumbnails").await, 0);
+    }
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0);
+    assert_eq!(f.decoder.3.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_guest_gets_the_picture_of_a_photo() {
+    let mut f = Fixture::new().await;
+    f.renderer.max_pixels = 1000;
+    let file = f.file(PHOTO).await;
+    assert_eq!(f.ask_as_guest(&file).await, Thumbnail::Pending);
+    let id = f.row().await;
+
+    let never = Box::pin(std::future::pending());
+    let made = f.renderer.render(&f.scope(), id, true, never, false).await;
+
+    assert_eq!(made, Ok(()));
+    assert_eq!(picture(f.ask_as_guest(&file).await).1, wider(PREVIEW));
+}
+
+#[test]
+fn photos_of_other_programs_are_for_guests() {
+    for photo in [
+        PHOTO,
+        include_bytes!("../../testdata/tiles.heic"),
+        include_bytes!("../../../stube-image-size/testdata/no-exif-size.heic"),
+    ] {
+        assert!(is_for_guests(photo));
+        // The answer to the visitor's request, from less of the file, is the same.
+        assert!(is_for_guests(&[photo, &vec![0; GUEST_HEADER]].concat()));
+    }
+}
+
 #[tokio::test]
 #[ignore = "needs Linux with Landlock, vips and the sandbox launcher; run with --ignored"]
 async fn real_guest_pictures_say_nothing_about_the_place() {
-    const PHOTO: &[u8] = include_bytes!("../../testdata/gps.heic");
     let mut f = Fixture::new().await;
     f.renderer.decode = Arc::new(Vips(DecoderSettings::default()));
     f.renderer.max_pixels = 1000;
@@ -772,7 +927,7 @@ async fn a_timeout_is_tried_again_after_a_day() {
     let scope = f.scope();
     let attempt = |last| {
         f.renderer
-            .render(&scope, id, Box::pin(std::future::pending()), last)
+            .render(&scope, id, false, Box::pin(std::future::pending()), last)
     };
 
     assert!(attempt(false).await.is_err());
@@ -950,7 +1105,13 @@ impl Fixture {
             .await
             .unwrap();
         self.renderer
-            .render(&self.scope(), row, Box::pin(std::future::pending()), false)
+            .render(
+                &self.scope(),
+                row,
+                false,
+                Box::pin(std::future::pending()),
+                false,
+            )
             .await
             .unwrap();
         file
@@ -1225,7 +1386,13 @@ impl Fixture {
             .value("SELECT id FROM core.thumbnails WHERE state = 'pending'")
             .await;
         self.renderer
-            .render(&self.scope(), id, Box::pin(std::future::pending()), false)
+            .render(
+                &self.scope(),
+                id,
+                false,
+                Box::pin(std::future::pending()),
+                false,
+            )
             .await
             .unwrap();
     }
@@ -1298,7 +1465,13 @@ async fn a_preview_larger_than_asked_is_not_kept() {
 
         let made = f
             .renderer
-            .render(&f.scope(), id, Box::pin(std::future::pending()), false)
+            .render(
+                &f.scope(),
+                id,
+                false,
+                Box::pin(std::future::pending()),
+                false,
+            )
             .await;
 
         assert_eq!(made, Err("decode-failed"), "{size:?}");

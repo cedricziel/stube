@@ -102,7 +102,9 @@ async fn thumbnail_route(
 }
 
 /// What a link's visitor gets (design D7 of `files-open-known-types`): the large picture of an
-/// iPhone photo, which few browsers draw. Everything else stays a download.
+/// iPhone photo, which few browsers draw. Everything else stays a download. The stored type can
+/// be a guess from the file's name, so the core looks into the file before it makes or gives a
+/// picture to a visitor.
 fn for_guests(query: &ThumbnailQuery, media_type: Option<&str>) -> bool {
     matches!(query.wanted(), Ok(ThumbnailSize::Large))
         && matches!(media_type, Some("image/heic" | "image/heif"))
@@ -141,7 +143,8 @@ pub(crate) fn routes() -> Vec<RouteSpec> {
         .operation_id(Some("fileThumbnail"))
         .description(Some(
             "A small picture of what a file shows: of a picture, a PDF or a video. A share \
-             link gets only the large picture of a HEIC or HEIF photo.",
+             link gets only the large picture of a HEIC or HEIF photo, decided by the file's \
+             content.",
         ))
         .tag("files")
         .parameter(query(

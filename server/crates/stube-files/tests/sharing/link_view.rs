@@ -403,6 +403,23 @@ async fn a_guest_gets_no_other_picture() {
     assert_eq!(v.thumbnails.asked().len(), 0);
 }
 
+/// The core looks into the file (`stube-thumbnails`); its answer says no more than the one
+/// for a type without pictures.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_only_called_a_photo_looks_like_any_other_file() {
+    let v = view().await;
+    v.thumbnails.refuse();
+    let called = v.file(v.shared, "film.heic", "image/heic").await;
+    let film = v.file(v.shared, "film.mp4", "video/mp4").await;
+    let (_, token) = v.open("folder", v.shared).await;
+
+    let answer = v.picture(&token, called).await;
+
+    assert_eq!(answer, v.picture(&token, film).await);
+    assert_eq!(answer.0, StatusCode::NOT_FOUND);
+    assert_eq!(answer.1["type"], "urn:stube:problem:not-found");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_guest_gets_no_picture_outside_the_link() {
     let v = view().await;

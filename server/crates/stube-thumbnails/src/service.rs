@@ -14,7 +14,9 @@ use stube_sdk::{
 use uuid::Uuid;
 
 use crate::decode::output_limit;
-use crate::job::{Payload, RENDER_GUEST_JOB, RENDER_JOB, ThumbnailsHandle, kinds};
+use crate::job::{
+    GUEST_HEADER, Payload, RENDER_GUEST_JOB, RENDER_JOB, ThumbnailsHandle, is_for_guests, kinds,
+};
 
 /// The most previews waiting to be made for one account, for all requests without an account
 /// together, and on the whole server. The first cap is per account so that reaching it says
@@ -130,6 +132,17 @@ impl ModuleThumbnails {
         if owner.module() != self.module {
             return Err(BlobError::ForeignOwner);
         }
+        let (account, guest) = match scope.actor() {
+            Actor::Principal(principal) => {
+                let account = principal.account_id().map(|account| account.uuid());
+                (account, account.is_none())
+            }
+            _ => (None, false),
+        };
+        // Before the row is read: a member may have had the picture made already.
+        if guest && !self.for_guests(scope, owner, hash).await? {
+            return Err(BlobError::NotFound);
+        }
         let mut tx = self.store.begin(scope).await?;
         if !self.store.referenced(&mut tx, hash, owner).await? {
             return Err(BlobError::NotFound);
@@ -137,10 +150,6 @@ impl ModuleThumbnails {
         if !MEDIA_TYPES.contains(&media_type) {
             return Ok(Thumbnail::Unavailable);
         }
-        let account = match scope.actor() {
-            Actor::Principal(principal) => principal.account_id().map(|account| account.uuid()),
-            _ => None,
-        };
         let full = self.full(account).await?;
         // A failure with a time is the server's, and is forgotten once that time passed.
         let row: Row = sqlx::query_as(
@@ -168,7 +177,7 @@ impl ModuleThumbnails {
         .await
         .map_err(backend)?;
         if row.state == "pending" {
-            match self.queue(&mut tx, &row, account, full).await? {
+            match self.queue(&mut tx, &row, (account, guest), full).await? {
                 Queued::Waiting => {}
                 // Over a cap: the transaction is dropped, so nothing is left behind.
                 Queued::Capped => return Ok(Thumbnail::Pending),
@@ -184,6 +193,33 @@ impl ModuleThumbnails {
             "failed" => Ok(Thumbnail::Unavailable),
             _ => Ok(Thumbnail::Pending),
         }
+    }
+
+    /// Whether a visitor without an account gets a picture of the content `hash` of `owner`,
+    /// by its first bytes.
+    async fn for_guests(
+        &self,
+        scope: &TxScope,
+        owner: &GlobalId,
+        hash: &BlobHash,
+    ) -> Result<bool, BlobError> {
+        let mut tx = self.store.begin(scope).await?;
+        let held = self.store.referenced(&mut tx, hash, owner).await?;
+        tx.commit().await.map_err(problem)?;
+        if !held {
+            return Ok(false);
+        }
+        let first = ByteRange::Bounded {
+            first: 0,
+            last: GUEST_HEADER as u64 - 1,
+        };
+        let read = match self.store.read(scope, hash, first).await {
+            // An empty file has no first byte.
+            Err(BlobError::RangeNotSatisfiable { .. }) => return Ok(false),
+            read => read?,
+        };
+        let chunks: Vec<Bytes> = read.body.try_collect().await.map_err(backend)?;
+        Ok(is_for_guests(&chunks.concat()))
     }
 
     /// Stores `image` as the preview of the content `grant` names, unless the file has a
@@ -302,7 +338,7 @@ impl ModuleThumbnails {
         &self,
         tx: &mut HouseholdTx,
         row: &Row,
-        account: Option<Uuid>,
+        (account, guest): (Option<Uuid>, bool),
         full: bool,
     ) -> Result<Queued, BlobError> {
         // `None` for a row never queued, and for a job cleaned up since.
@@ -346,11 +382,7 @@ impl ModuleThumbnails {
             return Ok(Queued::Capped);
         }
         let payload = serde_json::to_string(&Payload { thumbnail: row.id }).map_err(backend)?;
-        let kind = if account.is_some() {
-            RENDER_JOB
-        } else {
-            RENDER_GUEST_JOB
-        };
+        let kind = if guest { RENDER_GUEST_JOB } else { RENDER_JOB };
         let request = EnqueueRequest::new(kind, payload).dedup_key(row.id.to_string());
         let job = self.jobs.enqueue(tx, request).await.map_err(backend)?;
         sqlx::query(
