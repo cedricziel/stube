@@ -219,7 +219,13 @@ export class Windows {
         holders: new Set(),
       });
     } else if (opts.route !== undefined) {
-      this.#setRoute(result.id, route);
+      // Only an app with one window gets here: its input stays, whoever asked.
+      if (
+        this.#entries.get(result.id)?.route !== route &&
+        this.holdsInput(result.id)
+      )
+        this.#options.toasts.show(texts().opening.finishFirst);
+      else this.#setRoute(result.id, route);
     }
     this.#home = false;
     this.#setDesktop(result.desktop);

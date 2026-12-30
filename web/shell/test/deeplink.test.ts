@@ -6,6 +6,7 @@ import { Windows } from "../src/context/windows.ts";
 import { openDeepLink, syncLocation } from "../src/desktop/deeplink.ts";
 import type { ManifestModule } from "../src/boot/types.ts";
 import { systemModules } from "../src/system.ts";
+import { openLauncherApp } from "../src/launcher/apps.ts";
 import { manifestFixture } from "./fixtures.ts";
 
 const FOLDER = "stube:files:folder:0190aa00-0000-7000-8000-000000000001";
@@ -63,7 +64,7 @@ function setup(
     page.location = { pathname: url.pathname, search: url.search };
     return openDeepLink(url.href, env);
   };
-  return { windows, toasts, page, go };
+  return { windows, toasts, page, go, objects };
 }
 
 describe("deep links", () => {
@@ -132,7 +133,56 @@ describe("deep links", () => {
     expect(windows.entries().map((e) => e.route)).toEqual([`/${single.id}/a`]);
     expect(windows.focusedEntry()?.id).toBe(busy);
     expect(toasts.list.map((t) => t.message)).toEqual([
-      "Finish what you are typing in this window, then open the link again.",
+      "Finish what you are typing in this window, then try again.",
+    ]);
+  });
+
+  it("opening_an_item_or_an_app_keeps_the_input_of_the_only_window", async () => {
+    const [files] = manifestFixture.modules;
+    if (!files?.bundle) throw new Error("fixture has no module");
+    const bundle = files.bundle;
+    const single = {
+      ...files,
+      bundle: { ...bundle, windows: { ...bundle.windows, multi: false } },
+    };
+    const { windows, toasts, objects } = setup({}, [single]);
+    const busy = windows.open(single, { route: `/${single.id}/a` }) ?? "";
+    let held = true;
+    windows.holder(busy, () => held);
+    // A notification and a search result go this way.
+    await objects.open({
+      id: FOLDER,
+      type: "files/folder",
+      deep_link: `/${single.id}/b`,
+    });
+    windows.open(single, { route: `/${single.id}/c` });
+    expect(windows.get(busy)?.route).toBe(`/${single.id}/a`);
+    expect(toasts.list.map((t) => t.message)).toEqual(
+      Array(2).fill(
+        "Finish what you are typing in this window, then try again.",
+      ),
+    );
+    held = false;
+    windows.open(single, { route: `/${single.id}/c` });
+    expect(windows.get(busy)?.route).toBe(`/${single.id}/c`);
+  });
+
+  it("an_app_entry_of_the_launcher_keeps_the_input_of_a_window", () => {
+    const [files] = manifestFixture.modules;
+    if (!files) throw new Error("fixture has no module");
+    const { windows } = setup();
+    const busy = windows.open(files, { route: "/files/folder/a" }) ?? "";
+    windows.holder(busy, () => true);
+    openLauncherApp(windows, {
+      id: "files:b",
+      name: "B",
+      icon: "folder",
+      module: files,
+      route: "/folder/b",
+    });
+    expect(windows.entries().map((e) => e.route)).toEqual([
+      "/files/folder/a",
+      "/files/folder/b",
     ]);
   });
 

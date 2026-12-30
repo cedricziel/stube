@@ -91,7 +91,7 @@ export const de: Texts = {
     stopped: "Diese App funktioniert gerade nicht",
     unfit: "Diese App passt nicht zu dieser Version von Stube",
     finishFirst:
-      "Schließe deine Eingabe in diesem Fenster ab und öffne den Link dann erneut.",
+      "Schließe deine Eingabe in diesem Fenster ab und versuche es dann erneut.",
     notHere: "Diese App gibt es in diesem Haushalt nicht.",
     notInBrowser: (app) => `${app} lässt sich nicht im Browser öffnen.`,
     noItem: "Das wurde nicht gefunden.",
