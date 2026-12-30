@@ -77,7 +77,7 @@ describe("The viewer in German", () => {
     const filed = { ...details, sources: { taken: "file-time" } } as unknown as AssetDetails;
 
     expect(detailRows(filed, "de", deFormal)[0]?.[1]).toContain(
-      "(kein Aufnahmedatum; so lange liegt die Datei hier oder wurde zuletzt geändert)",
+      "(kein Aufnahmedatum; zu diesem Zeitpunkt wurde die Datei hinzugefügt oder zuletzt geändert)",
     );
   });
 });
