@@ -2,7 +2,7 @@
 use axum::{
     Extension,
     http::Method,
-    routing::{get, patch, post},
+    routing::{delete, get, patch, post},
 };
 use serde_json::{Value, json};
 use stube_sdk::{
@@ -16,6 +16,8 @@ const ROOT: &str = "/tables";
 const TABLE: &str = "/tables/{id}";
 const FIELDS: &str = "/tables/{id}/fields";
 const FIELD: &str = "/tables/{id}/fields/{field}";
+const APPS: &str = "/apps";
+const APP: &str = "/apps/{id}";
 
 fn reference(name: &str) -> Value {
     json!({"$ref":format!("#/components/schemas/{name}")})
@@ -29,13 +31,23 @@ fn schemas() -> Value {
     let table = json!({"type":"object","required":["id","title","revision","role","fields"],"properties":{
         "id":uuid,"title":name,"revision":{"type":"integer","format":"int64"},
         "role":reference("TableRole"),"fields":{"type":"array","items":reference("TableField")}}});
+    let app_id = json!({"type":"string","description":"Global app ID: stube:tables:app:<uuid>"});
+    let table_id = json!({"type":"string","format":"uuid","description":"The table's local UUID"});
+    let app = json!({"type":"object","required":["id","table_id","name","icon"],"properties":{
+        "id":app_id,"table_id":table_id,"name":name,"icon":name}});
+    let entry = json!({"type":"object","required":["id","name","icon"],"properties":{
+        "id":app_id,"name":name,"icon":name}});
     json!({
         "TableRole":{"type":"string","enum":["owner","editor","reader"]},
         "TableFieldKind":kind,"TableField":field,"HouseholdTable":table,
         "HouseholdTablePage":{"type":"object","required":["items"],"properties":{"items":{"type":"array","items":reference("HouseholdTable")}}},
         "TableTitle":{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":name}},
         "NewTableField":{"type":"object","additionalProperties":false,"required":["name","kind"],"properties":{"name":name,"kind":reference("TableFieldKind")}},
-        "TableFieldName":{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":name}}
+        "TableFieldName":{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":name}},
+        "HouseholdApp":app,"HouseholdAppEntry":entry,
+        "HouseholdAppListing":{"type":"object","required":["items"],"properties":{"items":{"type":"array","items":reference("HouseholdAppEntry")}}},
+        "NewHouseholdApp":{"type":"object","additionalProperties":false,"required":["table_id","name","icon"],"properties":{
+            "table_id":table_id,"name":name,"icon":name}}
     })
 }
 
@@ -196,6 +208,111 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
         let operation = serde_json::from_value(op).map_err(|e| ModuleError(e.to_string()))?;
         out.add(
             RouteSpec::new(1, method, path, handler.layer(Extension(action)), operation)
+                .with_meta(meta)
+                .with_components(components.clone()),
+        );
+        out.add(tool.build().map_err(|e| ModuleError(e.to_string()))?);
+    }
+    contribute_apps(out, &definitions, &components)
+}
+
+fn contribute_apps(
+    out: &mut Contributions,
+    definitions: &Value,
+    components: &Components,
+) -> Result<(), ModuleError> {
+    let app_id = json!({
+        "type":"string","format":"uuid",
+        "description":"The app's local UUID, the last part of its global ID"
+    });
+    for (action, operation, description, method, path, handler, output, body) in [
+        (
+            "list_apps",
+            "listTableApps",
+            "List launcher apps you can open",
+            Method::GET,
+            APPS,
+            get(super::app_api::list),
+            "HouseholdAppListing",
+            None,
+        ),
+        (
+            "get_app",
+            "getTableApp",
+            "Read a launcher app and the table it opens",
+            Method::GET,
+            APP,
+            get(super::app_api::get),
+            "HouseholdApp",
+            None,
+        ),
+        (
+            "publish_app",
+            "publishTableApp",
+            "Publish a table you own as a launcher app",
+            Method::POST,
+            APPS,
+            post(super::app_api::publish),
+            "HouseholdApp",
+            Some("NewHouseholdApp"),
+        ),
+        (
+            "unpublish_app",
+            "unpublishTableApp",
+            "Remove a launcher app you own",
+            Method::DELETE,
+            APP,
+            delete(super::app_api::unpublish),
+            "HouseholdApp",
+            None,
+        ),
+    ] {
+        let read = method == Method::GET;
+        let mut op = json!({"operationId":operation,"tags":["tables"],"responses":{"200":{
+            "description":description,"content":{"application/json":{"schema":reference(output)}}
+        }}});
+        let mut args = body.map_or_else(
+            || json!({"type":"object","additionalProperties":false,"properties":{}}),
+            |name| tool_schema(&definitions[name], definitions),
+        );
+        let mut params = vec![];
+        if path.contains("{id}") {
+            params.push(json!({
+                "name":"id","in":"path","description":app_id["description"],"required":true,
+                "schema":{"type":"string","format":"uuid"}
+            }));
+            args["properties"]["id"] = app_id.clone();
+        }
+        op["parameters"] = json!(params);
+        if let Some(name) = body {
+            op["requestBody"] = json!({
+                "required":true,"content":{"application/json":{"schema":reference(name)}}
+            });
+        }
+        if path.contains("{id}") || body.is_some() {
+            args["required"] = json!(
+                args["properties"]
+                    .as_object()
+                    .into_iter()
+                    .flat_map(serde_json::Map::keys)
+                    .collect::<Vec<_>>()
+            );
+        }
+        let mut meta = RouteMeta::rest(&method);
+        let destructive = action == "unpublish_app";
+        let mut tool = ToolSpec::builder(action, description, description)
+            .rest_counterpart(method.as_str(), path)
+            .annotations(ToolAnnotations::new(read, destructive, read, false))
+            .input_schema(args)
+            .output_schema(tool_schema(&definitions[output], definitions))
+            .output_trust(OutputTrust::UserControlled);
+        if !read {
+            meta = meta.with_idempotency(IdempotencyMode::ReplayAuthorized);
+            tool = tool.transactional_replay();
+        }
+        let operation = serde_json::from_value(op).map_err(|e| ModuleError(e.to_string()))?;
+        out.add(
+            RouteSpec::new(1, method, path, handler, operation)
                 .with_meta(meta)
                 .with_components(components.clone()),
         );

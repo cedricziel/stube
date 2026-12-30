@@ -18,9 +18,11 @@ use stube_sdk::{
     http::{HouseholdPrincipal, Json},
     mcp::{ToolCallCtx, ToolReplay},
     records::{Collection, FieldKind, Role, SchemaChange},
+    surface::ClientSurface,
 };
 use uuid::Uuid;
 
+mod app_api;
 pub mod apps;
 mod routes;
 
@@ -31,7 +33,7 @@ pub struct Tables(OnceLock<ModuleCtx>);
 impl Module for Tables {
     fn manifest(&self) -> Manifest {
         Manifest::new("tables", env!("CARGO_PKG_VERSION"))
-            .contract("^1.36")
+            .contract("^1.37")
             .default_enabled(false)
             .capabilities(&[
                 Capability::Records,
@@ -51,6 +53,7 @@ impl Module for Tables {
 
     fn contribute(&self, out: &mut Contributions) -> Result<(), ModuleError> {
         out.add(apps::app_type());
+        out.add(ClientSurface::new().dynamic_apps());
         routes::contribute(out)
     }
 
@@ -73,6 +76,9 @@ impl Module for Tables {
                 .0
                 .get()
                 .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+            if app_api::owns(action) {
+                return app_api::call(ctx, call, action, args).await;
+            }
             let request = parse(action, args)?;
             execute(ctx, call.principal(), request, call.replay()).await
         })

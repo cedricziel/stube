@@ -112,7 +112,7 @@ Use POST `/api/tasks/v1/chores/{id}/complete` or `tasks_complete_chore` with the
 
 The optional Tables module uses Records for user-defined collections. Keep the REST routes under `/api/tables/v1/tables` and their `tables_*` tools paired in `stube-tables/src/routes.rs`. Both dispatch to the same operation with the verified principal. For keyed writes pass the completion into Records. Before returning stored schema data, reopen the collection and verify ownership. Run `cargo test -p stube --test tables` for enablement, privacy and transport parity.
 
-Tables owns only launcher metadata in `m_tables.apps`. The unique household and collection key prevents two publications of the same table. Use Records to determine access and keep the original collection and its grants intact when removing a publication. Run `cargo test -p stube --test tables_apps --test tables_publications` for concurrent publication, tenant isolation, access changes and link removal.
+Tables owns only launcher metadata in `m_tables.apps`. The unique household and collection key prevents two publications of the same table. Use Records to determine access and keep the original collection and its grants intact when removing a publication. Advertise `ClientSurface::dynamic_apps()` and serve `/api/tables/v1/apps` with GET and POST, plus `/apps/{id}` with GET and DELETE, paired with `tables_list_apps`, `tables_publish_app`, `tables_get_app` and `tables_unpublish_app`. Both mutations replay a stored answer only while the caller still owns the table. Run `cargo test -p stube --test tables_apps --test tables_publications` for concurrent publication, tenant isolation, access changes and link removal.
 
 ## Tests a module change needs
 

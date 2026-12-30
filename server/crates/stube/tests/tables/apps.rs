@@ -18,6 +18,36 @@ fn local_id(entry: &Value) -> &str {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn app_tools_mark_unpublish_destructive() {
+    let f = setup().await;
+    enable(&f).await;
+    let owner = Member::new(&f, f.account);
+    let list = f.mcp_list(&owner.agent);
+    assert_eq!(list.status, 200, "{}", list.text);
+    let tools = list.body["result"]["tools"].as_array().unwrap();
+    for (name, destructive) in [
+        ("tables_list_apps", false),
+        ("tables_get_app", false),
+        ("tables_publish_app", false),
+        ("tables_unpublish_app", true),
+    ] {
+        let tool = tools
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap_or_else(|| panic!("{name} missing from tools/list"));
+        let hint = tool["annotations"]["destructiveHint"]
+            .as_bool()
+            .unwrap_or_else(|| panic!("{name} lacks destructiveHint: {}", tool["annotations"]));
+        assert_eq!(
+            hint, destructive,
+            "{name} annotations: {}",
+            tool["annotations"]
+        );
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn publish_list_get_remove_parity() {
     let f = setup().await;
     enable(&f).await;
@@ -36,7 +66,11 @@ async fn publish_list_get_remove_parity() {
         list()["items"],
         json!([{"id":detail["id"],"name":"Home Inventory","icon":"files"}])
     );
-    let removed = f.mcp_call(&owner.agent, "tables_unpublish_app", &json!({"id":id}));
+    let removed = f.mcp_call(
+        &owner.agent,
+        "tables_unpublish_app",
+        &json!({"id":id,"idempotency_key":Uuid::now_v7()}),
+    );
     assert_eq!(removed.structured(), &detail);
     assert_eq!(list()["items"], json!([]));
     let new = f.mcp_call(&owner.agent, "tables_publish_app", &input);
@@ -149,20 +183,29 @@ async fn publication_conflict_and_validation_parity() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn disabled_or_unreadable_app_is_missing() {
-    let f = setup().await;
-    let owner = Member::new(&f, f.account);
+    // The MCP host caches a household's enablement for up to 30 seconds, so the
+    // disabled and enabled observations need separate servers.
+    let disabled = setup().await;
+    let owner = Member::new(&disabled, disabled.account);
     let unknown = Uuid::now_v7().to_string();
     assert_eq!(
-        f.rest(&owner.user, "GET", &format!("{APPS}/{unknown}"), None)
+        disabled
+            .rest(&owner.user, "GET", &format!("{APPS}/{unknown}"), None)
             .status,
         404
     );
     assert_eq!(
-        f.mcp_call(&owner.agent, "tables_list_apps", &json!({}))
+        disabled
+            .mcp_call(&owner.agent, "tables_list_apps", &json!({}))
             .body["error"]["code"],
         -32602
     );
+    disabled.stop().await;
+
+    let f = setup().await;
     enable(&f).await;
+    let owner = Member::new(&f, f.account);
+    let unknown = Uuid::now_v7().to_string();
     let input = publication(&owner.write("tables_create", json!({"title":"Tools"}), false));
     let created = f.rest(&owner.user, "POST", APPS, Some(input.clone()));
     assert_eq!(created.status, 200, "{}", created.text);
@@ -178,7 +221,11 @@ async fn disabled_or_unreadable_app_is_missing() {
             ("DELETE", "tables_unpublish_app"),
         ] {
             let rest = f.rest(&member.user, verb, &path, None);
-            let call = f.mcp_call(&member.agent, action, &json!({"id":candidate}));
+            let mut args = json!({"id":candidate});
+            if action == "tables_unpublish_app" {
+                args["idempotency_key"] = json!(Uuid::now_v7());
+            }
+            let call = f.mcp_call(&member.agent, action, &args);
             assert_eq!(rest.status, 404);
             assert_eq!(rest.problem(), "urn:stube:problem:not-found");
             assert_eq!(call.tool_problem()["status"], 404);
@@ -240,9 +287,12 @@ async fn same_owner_cannot_open_another_households_publication() {
         ("DELETE", "tables_unpublish_app"),
     ] {
         assert_eq!(f.rest(&other.user, method, &path, None).status, 404);
+        let mut args = json!({"id":id});
+        if tool == "tables_unpublish_app" {
+            args["idempotency_key"] = json!(Uuid::now_v7());
+        }
         assert_eq!(
-            f.mcp_call(&other.agent, tool, &json!({"id":id}))
-                .tool_problem()["status"],
+            f.mcp_call(&other.agent, tool, &args).tool_problem()["status"],
             404
         );
     }
