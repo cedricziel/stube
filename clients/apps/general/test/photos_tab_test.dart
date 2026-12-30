@@ -1965,6 +1965,12 @@ void main() {
     expect(server.removals, isEmpty);
   }
 
+  /// The requests so far, but the one that reads the links for their row, which a return from an
+  /// album sends as a photo in it may have been shared there.
+  int askedButLinks() => server.requests
+      .where((request) => request.path != '/api/v1/share-links')
+      .length;
+
   Future<void> keyboardBackToAlbums(WidgetTester tester) async {
     final back = Focus.of(tester.element(find.byIcon(Icons.arrow_back)));
     back.requestFocus();
@@ -1988,13 +1994,13 @@ void main() {
       Focus.of(tester.element(find.byIcon(Icons.arrow_back))).hasPrimaryFocus,
       isTrue,
     );
-    final requests = server.requests.length;
+    final requests = askedButLinks();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await idle(tester);
     expect(find.byTooltip('Back to Albums'), findsNothing);
     expect(find.text('Winter'), findsNothing);
     expect(focus('Hillside').hasPrimaryFocus, isTrue);
-    expect(server.requests, hasLength(requests));
+    expect(askedButLinks(), requests);
   });
 
   testWidgets('system_back_closes_the_album_before_the_albums_page', (
@@ -2024,10 +2030,10 @@ void main() {
     await idle(tester);
     await tester.tap(find.text('Hillside'));
     await idle(tester);
-    final requests = server.requests.length;
+    final requests = askedButLinks();
     await keyboardBackToAlbums(tester);
     expect(find.text('Winter'), findsNothing);
-    expect(server.requests, hasLength(requests));
+    expect(askedButLinks(), requests);
     expect(
       Focus.of(tester.element(find.text('Hillside'))).hasPrimaryFocus,
       isTrue,

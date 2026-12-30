@@ -78,6 +78,10 @@ void main() {
   tearDown(() => work.delete(recursive: true));
 
   http.Client transport() => MockClient.streaming((request, _) async {
+    // The viewer's question whether the photo may be passed on: no answer, and not counted.
+    if (request.url.path == '/api/v1/authz/check') {
+      return http.StreamedResponse(const Stream.empty(), 404);
+    }
     requests.add(request);
     if (request.url.path == _originalPath) return original(request);
     if (denyPreview) return http.StreamedResponse(const Stream.empty(), 403);
