@@ -9,6 +9,7 @@ const DOCUMENTS: &[(&str, &str)] = &[
     ("authz", include_str!("../wit/authz.wit")),
     ("blobs", include_str!("../wit/blobs.wit")),
     ("content", include_str!("../wit/content.wit")),
+    ("dates", include_str!("../wit/dates.wit")),
     ("events", include_str!("../wit/events.wit")),
     ("manifest", include_str!("../wit/manifest.wit")),
     ("mcp", include_str!("../wit/mcp.wit")),
@@ -109,6 +110,18 @@ mod tests {
         for interface in ["notify-types", "notify"] {
             assert!(interfaces.iter().any(|declared| declared == interface));
         }
+    }
+
+    #[test]
+    fn dates_wit_declares_the_import_and_the_export() {
+        let (_, source) = DOCUMENTS
+            .iter()
+            .find(|(document, _)| *document == "dates")
+            .copied()
+            .unwrap();
+        let (resolve, package) = parse("dates", source);
+        let interfaces = interfaces(&resolve, package);
+        assert_eq!(interfaces, ["dates-types", "dates", "date-source"]);
     }
 
     #[test]

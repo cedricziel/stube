@@ -47,6 +47,7 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    | Instance-wide administration  | `RouteSpec` with `with_instance_admin()`, `InstanceSettingsSchema`             | files (D25)                  |
    | Portability                   | `Exporter`, `Importer`, `PurgeHook`, `SnapshotSource`                          | core-foundation              |
    | Your objects' bytes to others | `ContentSource` (one per object type of your module; never checks authz; override `presence` so others can catch up, and `open_for` to serve people, share links and jobs differently) | files (D15)                  |
+   | Your objects' days to others | `DateSource` (contract 1.51, one per kind `<module>/<name>`, such as `contacts/birthday`). It runs as the caller and **checks access itself**; answer `None` to a caller without your scope. Read others' with `ctx.dates()` and the `dates` capability, after your own transaction ended | calendar-birthdays (2) |
    | Web UI on the desktop         | `WebBundle`, from `stube_web_embed::bundle!("web/dist")`                       | client-architecture          |
    | Server work shown in shell    | `BackgroundActivityProvider` (at most one per module)                          | shell-background-activity    |
 

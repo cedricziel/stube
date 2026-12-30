@@ -12,9 +12,9 @@ offer to open a birthday as an event.
 
 About 430 lines. Unblocks groups 2 and 3. Nobody sees a difference yet.
 
-- [ ] 1.1 Start with `date_source_runs_as_the_caller`, `module_that_is_off_offers_no_dates`, `job_reads_no_dates` and `foreign_objects_and_days_are_dropped`, with two fake modules. Add `DateSource`, `Dates`, the capability `dates`, `ctx.dates()` and the host part in the `stube` crate.
-- [ ] 1.2 Start with `two_sources_of_one_kind_stop_the_start` and `kind_of_another_module_is_refused`. Add the validator, the WIT interface with its parse test, and raise the minor contract version. Run `make semver`.
-- [ ] 1.3 Update the `stube-module` and `stube-core-extension` skills, and the amendment of `core-foundation`.
+- [x] 1.1 Start with `date_source_runs_as_the_caller`, `module_that_is_off_offers_no_dates`, `job_reads_no_dates` and `foreign_objects_and_days_are_dropped`, with two fake modules. Add `DateSource`, `Dates`, the capability `dates`, `ctx.dates()` and the host part in the `stube` crate.
+- [x] 1.2 Start with `two_sources_of_one_kind_stop_the_start` and `kind_of_another_module_is_refused`. Add the validator, the WIT interface with its parse test, and raise the minor contract version. Run `make semver`.
+- [x] 1.3 Update the `stube-module` and `stube-core-extension` skills, and the amendment of `core-foundation`.
 
 ## 2. Contacts offers birthdays
 
