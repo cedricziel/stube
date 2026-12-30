@@ -6,6 +6,8 @@
 mod inprocess;
 #[path = "common/net.rs"]
 mod net;
+#[path = "common/note_texts.rs"]
+mod note_texts;
 #[path = "common/notes.rs"]
 mod notes;
 #[path = "parity/mod.rs"]
@@ -14,6 +16,7 @@ mod parity;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use note_texts::counts;
 use notes::{Notes, local};
 use parity::Reply;
 use serde_json::{Value, json};
@@ -35,33 +38,11 @@ impl Notes {
         counts(&done)
     }
 
-    fn read(&self, id: &str) -> Value {
-        let args = json!({"id": id});
-        let read = self.f.mcp_call(&self.agent, "files_read", &args);
-        assert!(read.structured()["content"].is_string(), "{}", read.text);
-        read.structured().clone()
-    }
-
-    fn text(&self, id: &str) -> String {
-        self.read(id)["content"].as_str().unwrap().to_owned()
-    }
-
     fn name(&self, id: &str) -> String {
         let path = format!("/api/files/v1/nodes/{}", local(&json!(id)));
         let node = self.f.rest(&self.user, "GET", &path, None);
         node.body["name"].as_str().unwrap().to_owned()
     }
-
-    fn book(&self) -> String {
-        let book = self.folder(&self.home, "Notes");
-        self.mark(&self.user, &book);
-        book
-    }
-}
-
-fn counts(reply: &Reply) -> (i64, i64) {
-    let count = |field: &str| reply.body[field].as_i64().unwrap();
-    (count("changed"), count("not_changed"))
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -622,12 +603,12 @@ async fn too_many_links_are_refused_before_anything_changes() {
     let trip = n.note(&book, "Trip.md", "[[List]]");
     let dry = json!({"name": "Shoes", "dry_run": true});
     assert_eq!(counts(&n.rename(&n.user, &list, dry.clone())), (1, 0));
-    // The same note 200 times more, already read for links.
+    // The same note 201 times more, already read for links, and one of them hidden.
     n.f.admin_sql(&[
         "INSERT INTO m_files.nodes SELECT (jsonb_populate_record(n, jsonb_build_object( \
            'id', gen_random_uuid(), 'name', 'Trip ' || g || '.md', \
            'name_key', 'trip ' || g || '.md'))).* \
-         FROM m_files.nodes n, generate_series(1, 200) g WHERE n.name = 'Trip.md'",
+         FROM m_files.nodes n, generate_series(1, 201) g WHERE n.name = 'Trip.md'",
         "INSERT INTO core.authz_tuples SELECT (jsonb_populate_record(t, jsonb_build_object( \
            'id', gen_random_uuid(), 'object_id', copy.id))).* \
          FROM core.authz_tuples t \
@@ -639,6 +620,8 @@ async fn too_many_links_are_refused_before_anything_changes() {
         "INSERT INTO m_files.note_index (household_id, note_id, content_version, rules) \
          SELECT household_id, id, content_version, 1000 FROM m_files.nodes \
          WHERE name LIKE 'Trip %'",
+        "DELETE FROM core.authz_tuples WHERE object_id = \
+           (SELECT id FROM m_files.nodes WHERE name = 'Trip 201.md')",
     ])
     .await;
     let asked = n.rename(&n.user, &list, dry);

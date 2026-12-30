@@ -96,6 +96,28 @@ Ordinary links such as `[the recipe](Recipes/Bread.md)` get the new name too. Af
 
 A rename or a move in Files, or by another program, changes no links.
 
+## Move a note to another folder
+
+Open the note and select **More** and **Move**. Choose a folder of the same notebook. Before you move the note, Notes says in how many notes the links will change so that they still work, and names the notes with a link that may stop working. Then select **Move**.
+
+![Moving Bread: links in one note will change, and one note may keep a link that stops working](images/notes/move.png)
+
+Links and pictures in the note itself keep working too. The pictures stay in their folder. Each changed note keeps its earlier version.
+
+To take the move back, select **Undo** at the bottom of Notes. The note goes back to its folder, and the changed notes get their earlier text. If somebody edited one of them in the meantime, their text stays and only its links change.
+
+The limits are the same as for a rename. When links in more than 200 notes would have to change, Notes offers **Move only the note**. To move a note to another notebook, use Files. That changes no links.
+
+## Go back to an earlier version
+
+Notes keeps every save of a note. To see them, open the note and select **More** and **Versions**. Saves that one person made shortly after each other are one line. Select that line to see each of them.
+
+![The versions of the note Garden, each with Restore beside it](images/notes/versions.png)
+
+Select **Restore** beside the version you want, and confirm. Everybody who can open the note then sees that text. The text you replace stays in the list, with everything you typed last.
+
+Who can see the versions of a note is the same as in Files. In your own Home, only you see them, even if you share the note.
+
 ## Delete a note
 
 Open the note and select **More** and **Delete**. The note goes to the trash with everything you typed. To take that back, select **Undo** at the bottom of Notes.
@@ -156,6 +178,10 @@ VITE_CAPTURE=../../.shots pnpm exec vitest run --project files-browser notes.tes
 The picture `picture.png` is `add-desktop-light-coming.png` of the same command with `note-add-pictures` in place of `notes.test`.
 
 The picture `delete.png` is `delete-desktop-light.png` of that command with `notes-delete` in place of `notes.test`.
+
+The picture `versions.png` is `versions-desktop-light.png` of that command with `notes-versions` in place of `notes.test`.
+
+The picture `move.png` is `move-desktop-light.png` of that command with `notes-move` in place of `notes.test`.
 
 The picture `hub.png` comes from the page Hub loads. Run `make web` first:
 

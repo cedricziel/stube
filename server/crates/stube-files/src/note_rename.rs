@@ -46,7 +46,7 @@ const PATH: &str = "/files/{id}/note-rename";
 /// The most notes whose links one rename changes. With more it is refused: whoever saves one of
 /// these notes meanwhile waits for the rename. On a slow disk that is about 5 seconds for 200
 /// notes and 10 for 500, as long as an app waits for an answer.
-const LIMIT: usize = 200;
+pub(crate) const LIMIT: usize = 200;
 /// The most bytes of text one rename reads and writes.
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 /// The notes read first, so that a link saved a moment ago is known.
@@ -105,8 +105,20 @@ fn missing() -> Problem {
     Problem::core(CoreProblem::NotFound)
 }
 
-/// `409 files:too-many-links`: nothing was changed.
-fn too_many(notes: usize) -> Problem {
+/// How many of `notes` the caller may view. No answer counts another one.
+pub(crate) async fn seen(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    notes: impl Iterator<Item = &Uuid>,
+) -> Result<usize, Problem> {
+    let object = |id: &Uuid| ObjectRef::new(Kind::File.type_name(), *id);
+    let notes = notes.map(object).collect();
+    Ok(viewable(ctx, tx, principal, notes).await?.len())
+}
+
+/// `409 files:too-many-links`: nothing was changed. `notes` are those the caller may view.
+pub(crate) fn too_many(notes: usize) -> Problem {
     Problem::module(
         "files",
         "too-many-links",
@@ -114,19 +126,18 @@ fn too_many(notes: usize) -> Problem {
         "Too many notes link to this note",
     )
     .with_detail(format!(
-        "{notes} notes link to this note, and one rename can change at most {LIMIT}. \
-         Nothing was renamed. You can rename only the note. Links to the old name then stop \
-         working."
+        "{notes} notes have links to change, and at most {LIMIT} can change at once. Nothing was \
+         changed. You can change only this note. Links in the others may then stop working."
     ))
     .with_extension("notes", notes)
     .with_extension("limit", LIMIT)
 }
 
 /// The new text of a note that links to the renamed one.
-struct Change {
-    id: Uuid,
-    version: i64,
-    text: Bytes,
+pub(crate) struct Change {
+    pub(crate) id: Uuid,
+    pub(crate) version: i64,
+    pub(crate) text: Bytes,
 }
 
 /// What a rename has to do.
@@ -183,7 +194,7 @@ fn rewritten(link: &Link, new: &str, note: &Target, targets: &[Target], folder: 
 /// `text` with `rename` put in the place of the names it answers for, and `lead` in the place of
 /// the paths of ordinary links; `None` when that would change anything else in how the note
 /// reads, or make it longer than `most` bytes.
-fn replace(
+pub(crate) fn replace(
     text: &str,
     most: usize,
     rename: impl Fn(&Link) -> Option<String>,
@@ -199,7 +210,8 @@ fn replace(
     }
     for address in &mut wanted.addresses {
         if let Some(new) = lead(address) {
-            let last = text[address.at.clone()].rfind('/').map_or(0, |at| at + 1);
+            let folders = text[address.at.clone()].rfind('/').filter(|_| !new.whole);
+            let last = folders.map_or(0, |at| at + 1);
             edits.push((address.at.start + last..address.at.end, new.written));
             address.path = new.path;
         }
@@ -231,10 +243,12 @@ fn replace(
     (same && read == wanted).then_some(out)
 }
 
-/// What an ordinary link names instead: the path, and its last part as written.
-struct NewAddress {
-    path: String,
-    written: String,
+/// What an ordinary link names instead.
+pub(crate) struct NewAddress {
+    pub(crate) path: String,
+    /// What is written in the place of the last part of the path, or of all of it.
+    pub(crate) written: String,
+    pub(crate) whole: bool,
 }
 
 /// The address of the note after its file got the name `new`.
@@ -243,6 +257,7 @@ fn readdressed(address: &Address, new: &str) -> NewAddress {
     NewAddress {
         path: format!("{}{new}", &address.path[..folders]),
         written: note_marks::encoded(new),
+        whole: false,
     }
 }
 
@@ -257,7 +272,7 @@ fn names(folder: &[String], path: &str, place: &[String]) -> bool {
 }
 
 /// The folders each of `notes` is in, from the notebook `root` down.
-async fn folders(
+pub(crate) async fn folders(
     tx: &mut HouseholdTx,
     root: Uuid,
     notes: &[Uuid],
@@ -310,7 +325,7 @@ async fn renamable(
 
 /// Those of `notes` the caller may edit, in one order for everybody, so that two renames never
 /// wait for each other.
-async fn editable(
+pub(crate) async fn editable(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
@@ -326,7 +341,7 @@ async fn editable(
 }
 
 /// The content each of `ids` has now, in their order.
-async fn stored(tx: &mut HouseholdTx, ids: &[Uuid]) -> Result<Vec<Stored>, Problem> {
+pub(crate) async fn stored(tx: &mut HouseholdTx, ids: &[Uuid]) -> Result<Vec<Stored>, Problem> {
     sqlx::query_as(
         "SELECT id, content_version, blob_hash, size FROM m_files.nodes \
          WHERE household_id = core.current_household() AND id = ANY($1) \
@@ -338,15 +353,15 @@ async fn stored(tx: &mut HouseholdTx, ids: &[Uuid]) -> Result<Vec<Stored>, Probl
     .map_err(|e| Problem::internal(&e))
 }
 
-/// Reads `notes` and puts what `change` makes of their texts into `plan`, up to [`MAX_BYTES`].
-/// `change` gets the most bytes its text may have.
-async fn rewrite(
+/// Reads `notes` and answers what `change` makes of their texts, up to [`MAX_BYTES`], and the
+/// notes that stay. `change` gets the most bytes its text may have.
+pub(crate) async fn rewrite(
     ctx: &ModuleCtx,
     scope: &TxScope,
     notes: Vec<Stored>,
-    plan: &mut Plan,
     change: impl Fn(Uuid, &str, usize) -> Option<String>,
-) -> Result<(), Problem> {
+) -> Result<(Vec<Change>, Vec<Uuid>), Problem> {
+    let (mut changes, mut stay) = (Vec::new(), Vec::new());
     let mut bytes = 0;
     for stored in notes {
         let text = if bytes > MAX_BYTES {
@@ -361,16 +376,16 @@ async fn rewrite(
         match text.and_then(|text| change(stored.id, &text, MAX_BYTES - bytes + read)) {
             Some(text) => {
                 bytes += text.len().saturating_sub(read);
-                plan.changes.push(Change {
+                changes.push(Change {
                     id: stored.id,
                     version: stored.content_version,
                     text: text.into(),
                 });
             }
-            None => plan.not_changed += 1,
+            None => stay.push(stored.id),
         }
     }
-    Ok(())
+    Ok((changes, stay))
 }
 
 /// Finds the links that mean the note now, and what they become.
@@ -447,17 +462,18 @@ async fn plan(
             .map(|source| (source.id, source.folder)),
     );
     let ids = editable(ctx, &mut tx, principal, from.keys()).await?;
+    let seen = seen(ctx, &mut tx, principal, from.keys()).await?;
     if ids.len() > LIMIT {
         if !request.dry_run {
-            return Err(too_many(from.len()));
+            return Err(too_many(seen));
         }
-        plan.not_changed = from.len();
+        plan.not_changed = seen;
         plan.too_many = true;
         return Ok(plan);
     }
     let notes = stored(&mut tx, &ids).await?;
     tx.commit().await?;
-    plan.not_changed = from.len() - notes.len();
+    plan.not_changed = seen.saturating_sub(notes.len());
     let change = |note: Uuid, text: &str, most: usize| {
         let folder = from.get(&note).copied().flatten()?;
         let named = |link: &Link| {
@@ -471,18 +487,24 @@ async fn plan(
         };
         replace(text, most, named, addressed)
     };
-    rewrite(ctx, scope, notes, &mut plan, change).await?;
+    let (changes, stay) = rewrite(ctx, scope, notes, change).await?;
+    plan.changes = changes;
+    plan.not_changed += stay.len();
     Ok(plan)
 }
 
 /// Where the answer is kept for a repeated request.
-enum Keep<'a> {
+pub(crate) enum Keep<'a> {
     Rest(Option<IdempotencyCompletion>),
     Tool(Option<&'a ToolReplay>),
 }
 
 impl Keep<'_> {
-    async fn store(&self, tx: &mut HouseholdTx, body: &RenamedNote) -> Result<(), Problem> {
+    pub(crate) async fn store(
+        &self,
+        tx: &mut HouseholdTx,
+        body: &impl Serialize,
+    ) -> Result<(), Problem> {
         match self {
             Self::Rest(Some(completion)) => {
                 let response = StoredResponse {
@@ -494,7 +516,10 @@ impl Keep<'_> {
                 };
                 completion.complete(tx.conn(), &response).await?;
             }
-            Self::Tool(Some(replay)) => replay.complete(tx, &json!(body)).await?,
+            Self::Tool(Some(replay)) => {
+                let body = serde_json::to_value(body).map_err(|e| Problem::internal(&e))?;
+                replay.complete(tx, &body).await?;
+            }
             _ => {}
         }
         Ok(())
@@ -512,13 +537,11 @@ async fn rename(
     let mut tx = ctx.begin(&scope).await?;
     renamable(ctx, &mut tx, principal, id, &request.name).await?;
     tx.commit().await?;
-    for _ in 0..FRESH_RUNS {
-        if !request.change_links || !note_index::run(ctx, &scope, FRESH).await? {
-            break;
-        }
+    if request.change_links {
+        refresh(ctx, &scope).await?;
     }
     let plan = plan(ctx, &scope, principal, id, request).await?;
-    let answer = RenamedNote {
+    let mut answer = RenamedNote {
         id: global_id(Kind::File, id),
         name: plan.name,
         changed: plan.changes.len(),
@@ -532,13 +555,37 @@ async fn rename(
         tx.commit().await?;
         return Ok(answer);
     }
-    let mut stored = Vec::with_capacity(plan.changes.len());
-    for group in groups(plan.changes) {
+    let stored = keep_texts(ctx, &scope, plan.changes).await?;
+    let mut tx = ctx.begin(&scope).await?;
+    let to = PatchNode {
+        name: Some(answer.name.clone()),
+        parent: None,
+        on_conflict: OnConflict::Fail,
+    };
+    let (_, stay) = write(ctx, &mut tx, principal, id, to, &stored).await?;
+    answer.changed -= stay.len();
+    answer.not_changed += stay.len();
+    keep.store(&mut tx, &answer).await?;
+    tx.commit().await?;
+    Ok(answer)
+}
+
+/// The new text of a note, with the version it was made from.
+pub(crate) type Text = (Uuid, i64, (BlobMeta, PutReceipt));
+
+/// Stores the texts of `changes`, before anything is locked.
+pub(crate) async fn keep_texts(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    changes: Vec<Change>,
+) -> Result<Vec<Text>, Problem> {
+    let mut stored = Vec::with_capacity(changes.len());
+    for group in groups(changes) {
         let texts = group.iter().map(|change| change.text.clone()).collect();
         let blobs = ctx.blobs().map_err(|e| Problem::internal(&e))?;
         // One refused, as when the storage is full, ends the rename before it changed anything.
         // What was stored by then has no owner, and the clean-up of blobs removes it.
-        let kept = blobs.put_all(&scope, texts, None).await?;
+        let kept = blobs.put_all(scope, texts, None).await?;
         stored.extend(
             group
                 .iter()
@@ -546,11 +593,11 @@ async fn rename(
                 .map(|(change, blob)| (change.id, change.version, blob)),
         );
     }
-    write(ctx, &scope, principal, id, answer, &stored, keep).await
+    Ok(stored)
 }
 
 /// `changes` in their order, in parts that [`stube_sdk::Blobs::put_all`] takes at once.
-fn groups(changes: Vec<Change>) -> Vec<Vec<Change>> {
+pub(crate) fn groups(changes: Vec<Change>) -> Vec<Vec<Change>> {
     let mut groups: Vec<Vec<Change>> = Vec::new();
     let mut bytes = 0;
     for change in changes {
@@ -569,21 +616,35 @@ fn groups(changes: Vec<Change>) -> Vec<Vec<Change>> {
     groups
 }
 
-/// Renames the file and saves the notes. One that has another version by now stays as it is.
+/// Reads the notes again that were saved a moment ago, so that their links are known.
+pub(crate) async fn refresh(ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Problem> {
+    for _ in 0..FRESH_RUNS {
+        if !note_index::run(ctx, scope, FRESH).await? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Renames or moves the file and saves the notes. Answers the notes that were saved, and those
+/// that have another version by now and stay as they are.
 ///
 /// The locks are taken in the order of every other write, or two of them wait for each other:
 /// the folders, the notes, their contents, the storage counters, and the list of changes last.
-async fn write(
+pub(crate) async fn write(
     ctx: &ModuleCtx,
-    scope: &TxScope,
+    tx: &mut HouseholdTx,
     principal: &Principal,
     id: Uuid,
-    mut answer: RenamedNote,
-    notes: &[(Uuid, i64, (BlobMeta, PutReceipt))],
-    keep: &Keep<'_>,
-) -> Result<RenamedNote, Problem> {
-    let mut tx = ctx.begin(scope).await?;
-    let locked = crate::nodes::lock_move(&mut tx, id, None).await?;
+    to: PatchNode,
+    notes: &[Text],
+) -> Result<(Vec<Uuid>, Vec<Uuid>), Problem> {
+    let parent = to
+        .parent
+        .as_deref()
+        .map(crate::nodes::node_id)
+        .transpose()?;
+    let locked = crate::nodes::lock_move(tx, id, parent).await?;
     let ids: Vec<Uuid> = notes.iter().map(|(note, ..)| *note).collect();
     sqlx::query(
         "SELECT FROM m_files.nodes \
@@ -594,38 +655,27 @@ async fn write(
     .await
     .map_err(|e| Problem::internal(&e))?;
     let texts = notes.iter().map(|(.., (meta, _))| meta.hash);
-    crate::history::lock_for_save(ctx, &mut tx, &ids, texts).await?;
-    let mut saved_notes = Vec::with_capacity(notes.len());
+    crate::history::lock_for_save(ctx, tx, &ids, texts).await?;
+    let (mut saved, mut stay) = (Vec::with_capacity(notes.len()), Vec::new());
     for (note, version, (meta, receipt)) in notes {
-        let saved =
-            crate::uploads::replace_in(ctx, &mut tx, principal, *note, *version, meta, receipt);
-        match saved.await {
-            Ok(true) => saved_notes.push(*note),
+        let done = crate::uploads::replace_in(ctx, tx, principal, *note, *version, meta, receipt);
+        match done.await {
+            Ok(true) => saved.push(*note),
             Ok(false) => {}
             // Saved by somebody, locked by another program or taken away meanwhile.
-            Err(problem) if problem.status().is_client_error() => {
-                answer.changed -= 1;
-                answer.not_changed += 1;
-            }
+            Err(problem) if problem.status().is_client_error() => stay.push(*note),
             Err(problem) => return Err(problem),
         }
     }
-    let change = PatchNode {
-        name: Some(answer.name.clone()),
-        parent: None,
-        on_conflict: OnConflict::Fail,
-    };
-    crate::nodes::patch_in(ctx, &mut tx, principal, id, None, change, Some(locked)).await?;
-    for note in saved_notes {
-        crate::uploads::published(ctx, &mut tx, principal, note, Verb::Updated).await?;
+    crate::nodes::patch_in(ctx, tx, principal, id, None, to, Some(locked)).await?;
+    for note in &saved {
+        crate::uploads::published(ctx, tx, principal, *note, Verb::Updated).await?;
     }
-    keep.store(&mut tx, &answer).await?;
-    tx.commit().await?;
-    Ok(answer)
+    Ok((saved, stay))
 }
 
 /// A repeated answer names a note, so it needs the same access as the first.
-async fn still_visible(
+pub(crate) async fn still_visible(
     ctx: &ModuleCtx,
     scope: &TxScope,
     principal: &Principal,
@@ -741,7 +791,7 @@ pub(crate) async fn target(ctx: &ModuleCtx, principal: &Principal, args: &Value)
 }
 
 /// The name of the note `id`, and whether somebody else added or last changed it.
-async fn called(
+pub(crate) async fn called(
     ctx: &ModuleCtx,
     principal: &Principal,
     id: &Value,
