@@ -466,8 +466,9 @@ pub(crate) async fn list_visible(
     let summaries = resolve_objects(api, principal, &rows).await?;
     let mut items = Vec::new();
     for row in rows {
-        // Its creator must still find an upload request that takes files, to stop it.
-        let keep_unseen = query.mine && row.relation == "uploader";
+        // A link stays live when its creator cannot see its object any more, so their own
+        // list keeps it for them to end.
+        let keep_unseen = query.mine;
         if let Some(item) = link_item(row, &summaries, keep_unseen) {
             items.push(item?);
         }
@@ -2695,7 +2696,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(page.items.len(), 1, "only the request: {page:?}");
+        assert_eq!(page.items.len(), 2, "{page:?}");
         assert_eq!(page.items[0].id, upload.id);
         assert_eq!(page.items[0].object.id, global(&f).to_string());
         assert_eq!(page.items[0].object.type_name, f.type_name);
@@ -2703,8 +2704,68 @@ mod tests {
         revoke(&ctx, blind.get().unwrap(), &alice, &upload.id)
             .await
             .unwrap();
-        assert!(
+        assert_eq!(
             list(&ctx, blind.get().unwrap(), &alice, &mine)
+                .await
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn only_its_maker_keeps_a_link_whose_object_no_longer_resolves() {
+        let fx = Fixture::new().await;
+        let h = fx.household("Home").await;
+        let f = folder();
+        let alice = owner(&fx, h, &f).await;
+        let bob = owner(&fx, h, &f).await;
+        let ctx = context(&fx, &[]);
+        let seeing = handle(catalog(&[&f]));
+        let made = create(
+            &ctx,
+            seeing.get().unwrap(),
+            &alice,
+            &link_request(&f, "viewer"),
+        )
+        .await
+        .unwrap();
+        // In the trash, or out of its creator's sight: nothing resolves.
+        let blind = handle(catalog(&[]));
+        let blind = blind.get().unwrap();
+        let mine = LinkQuery {
+            mine: true,
+            ..LinkQuery::default()
+        };
+        let of_object = LinkQuery {
+            object: Some(global(&f).to_string()),
+            ..LinkQuery::default()
+        };
+
+        let page = list(&ctx, blind, &alice, &mine).await.unwrap();
+
+        assert_eq!(page.items.len(), 1, "{page:?}");
+        let row = &page.items[0];
+        assert_eq!(row.id, made.id);
+        assert_eq!(row.object.id, global(&f).to_string());
+        assert_eq!(row.object.title, "Unavailable folder");
+        assert_eq!(row.object.subtitle, None);
+        assert_eq!(row.object.mime, None);
+        assert_eq!(row.object.web_url, None);
+        assert_eq!(row.object.deep_link, "");
+        // Nobody else gets such a row, not even a household admin, and no other query does.
+        for (who, query) in [
+            (&bob, &mine),
+            (&scoped(&alice), &LinkQuery::default()),
+            (&alice, &of_object),
+        ] {
+            let page = list(&ctx, blind, who, query).await.unwrap();
+            assert!(page.items.is_empty(), "{page:?}");
+        }
+        revoke(&ctx, blind, &alice, &made.id).await.unwrap();
+        assert!(
+            list(&ctx, blind, &alice, &mine)
                 .await
                 .unwrap()
                 .items
