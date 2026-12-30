@@ -1,0 +1,119 @@
+<script lang="ts">
+  /**
+   * What the visitor of a share link sees: the preview of one photo. It asks for that photo
+   * and its preview, and for nothing else of the library.
+   */
+  import type { ModuleContext } from "@stube/sdk";
+  import { Button, Spinner } from "@stube/ui";
+  import { onMount } from "svelte";
+  import { linkTexts } from "./link-texts.ts";
+
+  let { ctx }: { ctx: ModuleContext } = $props();
+
+  // A link's language and object never change while its page is open.
+  // svelte-ignore state_referenced_locally
+  const texts = linkTexts(ctx.session.locale);
+  // svelte-ignore state_referenced_locally
+  const uuid = ctx.intent?.objects?.[0]?.id.split(":")[3] ?? "";
+  const EXTENSIONS: Record<string, string> = {
+    "image/webp": "webp",
+    "image/avif": "avif",
+  };
+
+  let phase = $state<"opening" | "shown" | "waiting" | "gone" | "failed">(
+    "opening",
+  );
+  let picture = $state<{ url: string; name: string }>();
+
+  async function load() {
+    phase = "opening";
+    try {
+      const signal = ctx.signal;
+      // eslint-disable-next-line stube/generated-client -- the link's shorter answer is not in the API document
+      const asset = await ctx.api.fetch(`/api/photos/v1/assets/${uuid}`, {
+        signal,
+      });
+      if (asset.status === 404) {
+        phase = "gone";
+        return;
+      }
+      if (!asset.ok) throw new Error();
+      const { state } = (await asset.json()) as { state: string };
+      // Never the original, whatever the preview's state.
+      if (state !== "ready") {
+        phase = "waiting";
+        return;
+      }
+      const preview = await ctx.api.fetch(
+        // eslint-disable-next-line stube/generated-client -- bytes: the preview, which is also the download
+        `/api/photos/v1/assets/${uuid}/thumbnail/preview`,
+        { signal },
+      );
+      if (!preview.ok) {
+        phase = preview.status === 429 ? "failed" : "waiting";
+        return;
+      }
+      const bytes = await preview.blob();
+      picture = {
+        url: URL.createObjectURL(bytes),
+        name: `photo.${EXTENSIONS[bytes.type] ?? "jpg"}`,
+      };
+      phase = "shown";
+    } catch {
+      phase = "failed";
+    }
+  }
+
+  function download() {
+    if (!picture) return;
+    const anchor = document.createElement("a");
+    anchor.href = picture.url;
+    anchor.download = picture.name;
+    anchor.click();
+  }
+
+  onMount(() => {
+    void load();
+    return () => {
+      if (picture) URL.revokeObjectURL(picture.url);
+    };
+  });
+</script>
+
+<div class="link-photo">
+  {#if picture}
+    <img src={picture.url} alt={texts.photo} />
+    <Button variant="primary" onclick={download}>{texts.download}</Button>
+  {:else if phase === "opening"}
+    <Spinner label={texts.opening} />
+  {:else if phase === "gone"}
+    <p role="status">{texts.gone}</p>
+  {:else}
+    <p role="status">{phase === "waiting" ? texts.notReady : texts.failed}</p>
+    <Button onclick={() => void load()}>{texts.again}</Button>
+  {/if}
+</div>
+
+<style>
+  .link-photo {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    justify-items: center;
+    align-items: center;
+    align-content: center;
+    gap: var(--space-4);
+    block-size: 100%;
+    padding: var(--space-4);
+    box-sizing: border-box;
+  }
+  img {
+    max-inline-size: 100%;
+    max-block-size: 100%;
+    min-block-size: 0;
+    object-fit: contain;
+  }
+  p {
+    margin: 0;
+    text-align: center;
+  }
+</style>

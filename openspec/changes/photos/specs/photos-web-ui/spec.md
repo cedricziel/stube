@@ -717,7 +717,7 @@ The timeline grid SHALL choose its columns from the width of its container, not 
 
 ### Requirement: Public shared album and phone layout
 
-Opened through client-architecture's public share page, the module SHALL render only the shared album and its viewer, or the single shared photo, without navigation, people or location (album location only when allowed), with a download button only when allowed. At phone width the module SHALL use a bottom tab bar (Timeline, Albums, People, Map, Search) and a draggable scrubber thumb, with the grid of the Phone grid requirement.
+Opened through client-architecture's public share page, the module SHALL render only the shared album and its viewer, or the single shared photo, without navigation, people or location (album location only when allowed), with a download button only when allowed. The single shared photo SHALL be the server-made preview, on screen and as the download `photo.<ext>`, and never the original. At phone width the module SHALL use a bottom tab bar (Timeline, Albums, People, Map, Search) and a draggable scrubber thumb, with the grid of the Phone grid requirement.
 
 #### Scenario: Outsider opens a link
 
@@ -728,6 +728,11 @@ Opened through client-architecture's public share page, the module SHALL render 
 
 - **WHEN** an outsider opens a single-asset link
 - **THEN** they see that photo with a download button and no location
+
+#### Scenario: Preview not ready
+
+- **WHEN** an outsider opens a single-asset link before the photo's preview exists
+- **THEN** the page says the photo is not ready yet, offers to try again and requests no file of the photo
 
 #### Scenario: Expired link
 
