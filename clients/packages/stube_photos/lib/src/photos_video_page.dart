@@ -304,6 +304,13 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
 
   Widget _page(BuildContext context) {
     final says = ViewerWords.of(context);
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    // The motion photo's long name does not fit a narrow bar at large text.
+    final titleBelow =
+        widget.motion &&
+        stubeLargeText(context) &&
+        MediaQuery.sizeOf(context).width < tokens.breakpointCompact;
+    final title = Text(widget.motion ? says.motionPhoto : says.video);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(
@@ -321,7 +328,7 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
           },
           child: Scaffold(
             appBar: AppBar(
-              title: Text(widget.motion ? says.motionPhoto : says.video),
+              title: titleBelow ? null : title,
               actions: [
                 if (_copy case final copy? when !_askingRemoval && !_denied)
                   ListenableBuilder(
@@ -368,14 +375,24 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
             body: SafeArea(
               child: Column(
                 children: [
+                  if (titleBelow)
+                    Padding(
+                      padding: EdgeInsets.symmetric(horizontal: tokens.space5),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            says.motionPhoto,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                      ),
+                    ),
                   Expanded(child: _body(context, says)),
                   if (widget.attribution case final line?)
                     Padding(
-                      padding: EdgeInsets.symmetric(
-                        vertical: Theme.of(context)
-                            .extension<StubeTokens>()!
-                            .space2,
-                      ),
+                      padding: EdgeInsets.symmetric(vertical: tokens.space2),
                       child: Text(line(says)),
                     ),
                   if (_copy case final copy?)

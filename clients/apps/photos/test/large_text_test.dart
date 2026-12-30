@@ -160,4 +160,65 @@ void main() {
       expect(retry.hitTestable(), findsOneWidget);
     });
   }
+
+  for (final language in StubeLanguage.values) {
+    testWidgets('the motion player, ${language.name}', (tester) async {
+      useLargeTextPhone(tester);
+      // A small phone with its system bars, where the message is taller than its
+      // room.
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      addTearDown(tester.view.reset);
+      final locks = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('photos-large-text'),
+      ))!;
+      addTearDown(() => locks.deleteSync(recursive: true));
+      final session = (await tester.runAsync(() => sendCopySession(locks)))!;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          builder: (_, child) =>
+              StubeLanguageScope(language: language, child: child!),
+          home: PhotosVideoPage(
+            assetId: 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-000000000001',
+            session: session,
+            isCurrent: () => true,
+            motion: true,
+            createClient: ({required session, required isCurrent}) =>
+                OwnerAlbumContentsClient(
+                  session: session,
+                  httpClient: MockClient((_) async => http.Response('', 200)),
+                  isCurrent: isCurrent,
+                  onAuthenticationFailure: (_) async {},
+                  endSessionOnAuthenticationFailure: false,
+                ),
+            onReauthenticationRequired: () {},
+          ),
+        ),
+      );
+      // No player in a test, so opening it fails.
+      for (var i = 0; i < 40; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      // The whole title, on a line of its own.
+      final title = find.text(
+        language == StubeLanguage.english
+            ? 'Motion photo'
+            : 'Foto mit Bewegung',
+      );
+      expect(
+        tester.getRect(title).top,
+        greaterThanOrEqualTo(tester.getRect(find.byType(AppBar)).bottom),
+      );
+      expectReadable(tester);
+      final retry = find.byType(FilledButton);
+      await tester.ensureVisible(retry);
+      await tester.pump();
+      expect(retry.hitTestable(), findsOneWidget);
+    });
+  }
 }
