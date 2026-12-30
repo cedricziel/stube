@@ -25,7 +25,7 @@ Requires: item-menus group 1
 Requires: item-menus group 1
 
 - [x] 3.1 The menu of a file, folder and note, alone and in a selection, with press and hold still selecting; prove with `server/crates/stube-files/web/tests/browser/item-menu.test.ts`.
-- [x] 3.2 The menu of an item shared with the person, and what a person who may only look and an external disk are offered; prove in the same file. An item in the trash keeps the menu of the system, as Files on the web can do nothing with it, and a version keeps its **Restore** button, its only action.
+- [x] 3.2 The menu of an item shared with the person, and what a person who may only look and an external disk are offered; prove in the same file. An item in the trash offers **Restore**, a disabled `Checking…` or denial while its permission check waits or answers false, or **Try again** after failure, alone and for a selection, by right click, keyboard and touch, with the same action in a visible control; prove in the same file. A version keeps its **Restore** button, its only action.
 
 ## 4. Calendar (scope `server`)
 

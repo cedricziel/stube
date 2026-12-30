@@ -7,6 +7,7 @@
     ListView,
     Menu,
     Toolbar,
+    type MenuItem,
     type Point,
   } from "@stube/ui";
   import { onDestroy, tick } from "svelte";
@@ -43,7 +44,11 @@
   let selected = $state.raw<readonly string[]>([]);
   let removed = $state.raw<ReadonlySet<string>>(new Set());
   let busy = $state(false);
-  let asked = $state.raw<{ entry: Entry; at: Point } | null>(null);
+  let asked = $state.raw<{
+    target: string;
+    ids: readonly string[];
+    at: Point;
+  } | null>(null);
   let may = $state.raw<Record<string, "yes" | "no" | "failed">>({});
   const pending = new SvelteSet<string>();
 
@@ -67,6 +72,12 @@
   );
   const denied = $derived(
     selectedEntries.filter((entry) => may[entry.id] === "no"),
+  );
+  const askedEntries = $derived(
+    entries.filter((entry) => asked?.ids.includes(entry.id) ?? false),
+  );
+  const askedTarget = $derived(
+    entries.find((entry) => entry.id === asked?.target),
   );
   const showSelection = $derived(
     isTrash &&
@@ -128,6 +139,87 @@
     may = next;
   }
 
+  const trashMenuItems = $derived.by((): MenuItem[] => {
+    const targets = askedEntries;
+    if (targets.length === 0) return [];
+    if (targets.every(canRestore))
+      return [
+        {
+          id: "restore",
+          label: "Restore",
+          icon: "restore",
+          disabled: busy,
+          onselect: () => {
+            void restore(targets);
+          },
+        },
+      ];
+    if (
+      targets.some(
+        (entry) => may[entry.id] === undefined || pending.has(entry.id),
+      )
+    )
+      return [
+        {
+          id: "checking",
+          label: "Checking…",
+          disabled: true,
+          onselect: () => undefined,
+        },
+      ];
+    if (targets.some((entry) => may[entry.id] === "failed"))
+      return [
+        {
+          id: "retry",
+          label: "Try again",
+          disabled: busy,
+          onselect: () => {
+            retryPermission(targets);
+            check(targets);
+          },
+        },
+      ];
+    const deniedCount = targets.filter(
+      (entry) => may[entry.id] === "no",
+    ).length;
+    const label =
+      deniedRestoreText(targets.length, deniedCount) ??
+      "You can’t restore these items.";
+    return [
+      {
+        id: "denied",
+        label,
+        disabled: true,
+        onselect: () => undefined,
+      },
+    ];
+  });
+  const menuItems = $derived(
+    isTrash
+      ? trashMenuItems
+      : askedEntries.flatMap((entry) =>
+          entry.opens
+            ? [
+                {
+                  id: "open",
+                  label: "Open",
+                  hint: "Enter",
+                  onselect: () => {
+                    onopen(entry);
+                  },
+                },
+              ]
+            : [],
+        ),
+  );
+  const menuLabel = $derived(
+    isTrash
+      ? askedEntries.length === 1 && askedTarget
+        ? `Actions for ${askedTarget.name}`
+        : `Actions for ${String(askedEntries.length)} items`
+      : `Actions for ${askedEntries[0]?.name ?? ""}`,
+  );
+
   function activeNow(): Element | null {
     const root = host?.getRootNode();
     return root instanceof Document || root instanceof ShadowRoot
@@ -179,6 +271,24 @@
     }
   }
 
+  function askMenu(entry: Entry, at: Point): boolean {
+    if (!isTrash) {
+      if (!entry.opens) return false;
+      asked = { target: entry.id, ids: [entry.id], at };
+      return true;
+    }
+    const found = selected.includes(entry.id) ? selectedEntries : [entry];
+    if (found.length === 0) return false;
+    if (found.some((candidate) => may[candidate.id] === "no")) return false;
+    asked = {
+      target: entry.id,
+      ids: found.map((candidate) => candidate.id),
+      at,
+    };
+    check(found);
+    return true;
+  }
+
   function onkey(event: KeyboardEvent): void {
     if (event.key === "Escape" && selected.length > 0) {
       event.preventDefault();
@@ -206,11 +316,7 @@
       bind:selected
       onactivate={onopen}
       onkey={isTrash ? onkey : undefined}
-      onmenu={(entry: Entry, at: Point) => {
-        if (!entry.opens) return false;
-        asked = { entry, at };
-        return true;
-      }}
+      onmenu={(entry: Entry, at: Point) => askMenu(entry, at)}
       rowHeight={56}
       more={place.more}
       onmore={place.onmore}
@@ -261,18 +367,9 @@
 </div>
 <Menu
   id="{id}-entry"
-  label="Actions for {asked?.entry.name ?? ''}"
-  items={[
-    {
-      id: "open",
-      label: "Open",
-      hint: "Enter",
-      onselect: () => {
-        if (asked) onopen(asked.entry);
-      },
-    },
-  ]}
-  at={asked?.at ?? null}
+  label={menuLabel}
+  items={menuItems}
+  at={menuItems.length > 0 ? (asked?.at ?? null) : null}
   ontoggle={(opened: boolean) => {
     if (!opened) asked = null;
   }}
