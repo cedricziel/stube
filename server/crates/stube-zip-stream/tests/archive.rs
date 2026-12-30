@@ -476,7 +476,10 @@ async fn an_unknown_length_stream_that_fails_leaves_no_final_zip() {
     }
 
     assert!(error.is_some(), "a failed producer must end the stream");
-    assert!(!partial.is_empty());
+    assert!(
+        partial.ends_with(b"first\n"),
+        "the bytes written before the error must be there"
+    );
     assert!(
         !partial
             .windows(4)
