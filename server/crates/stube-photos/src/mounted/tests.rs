@@ -427,10 +427,10 @@ async fn derive_worker_makes_the_previews_of_a_mounted_photo() {
 async fn derive_worker_makes_the_previews_of_a_mounted_film() {
     let home = Home::new().await;
     let bytes = test_film_bytes().await;
-    let (film, file) = home
+    let (film, on_disk) = home
         .add_of(bytes.len(), "video/mp4", "a.mp4", "2025", 2025)
         .await;
-    home.disk.0.lock().unwrap().insert(file, bytes);
+    home.disk.0.lock().unwrap().insert(on_disk, bytes);
 
     home.run(SHARE).await;
 
