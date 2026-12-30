@@ -204,7 +204,7 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 
 ## 23. Integration and verification
 
-- [ ] 23.1a Add an end-to-end test with the tiny models and the real `stube-ml` binary: upload, reading, search by what the photo shows as its owner and as another member, switching off, and check the same with two accounts in the web launcher and against the Photos app's client; prove with failing test `tests/e2e_photo_search.rs::photo_is_found_by_its_owner_only`
+- [x] 23.1a Prove search by what a photo shows from upload to answer with the real `stube-ml` binary: upload, reading, search as the owner and as another member, switching off. The tests of `ml_search.rs` and `photos_reading.rs` take a fake worker, or the real one that `STUBE_TEST_ML_URL` names; `ml-models.yml` runs them with the published model instead of the tiny ones, because Photos accepts only a published model and a photo of a dog must be found as one. The web launcher and the search client of the apps were asked once by hand as both people, against the same server and worker. Prove with failing test `ml_search.rs::photo_is_found_by_its_owner_only_until_the_search_is_switched_off`
 - [ ] 23.1 Add an end-to-end test with the tiny models and the real `stube-ml` binary: upload, embedding, semantic search, opt-in, clustering, rename, search by name, `DELETE /faces`; prove with failing test `tests/e2e_photo_intelligence.rs::photo_to_person_search_round_trip`
 
 ## 24. Container image

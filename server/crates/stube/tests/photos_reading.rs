@@ -19,7 +19,7 @@ mod parity;
 mod photo_worker;
 
 use photo_worker::{
-    MODEL, PHOTO, VECTORS, fake_worker, fixtures, photo_of, server, upload, wait_for,
+    MODEL, PHOTO, VECTORS, fake_worker, fixtures, photo_of, server, upload, wait_for, worker,
 };
 use serde_json::json;
 use stube_ml_proto::testing::{TOKEN, concept_vector};
@@ -66,17 +66,12 @@ fn no_embedder_without_a_worker() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_uploaded_photo_is_in_the_search_index_with_its_vector() {
-    let fake = fake_worker().await;
-    let real = std::env::var("STUBE_TEST_ML_URL").ok();
-    let (url, token, expected) = match &real {
-        Some(url) => (
-            url.as_str(),
-            std::env::var("STUBE_TEST_ML_TOKEN").unwrap(),
-            reference(),
-        ),
-        None => (fake.url(), TOKEN.to_owned(), concept_vector("Hund", 512)),
+    let worker = worker().await;
+    let expected = match worker.fake {
+        Some(_) => concept_vector("Hund", 512),
+        None => reference(),
     };
-    let f = server(url, &token).await;
+    let f = server(&worker.url, &worker.token).await;
     let admin = f.admin_pool().await;
 
     upload(&f, photo_of("Hund")).await;

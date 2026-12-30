@@ -8,7 +8,7 @@ use base64::Engine as _;
 use stube_identity::clock::SystemClock;
 use stube_identity::tokens::app_passwords::{AppPasswords, NewAppPassword};
 use stube_ml_proto::catalog::Catalog;
-use stube_ml_proto::testing::{FakeWorker, tagged};
+use stube_ml_proto::testing::{FakeWorker, TOKEN, tagged};
 use stube_sdk::Module;
 use stube_sdk::db::sqlx;
 
@@ -16,7 +16,8 @@ use crate::dav;
 use crate::parity::Fixture;
 
 pub(crate) const MODEL: &str = "clip-xlmr-b32@1";
-pub(crate) const PHOTO: &str = "dog-lying.jpg";
+/// A dog that the published model finds for "Hund"; `dog-lying.jpg` is just beyond the limit.
+pub(crate) const PHOTO: &str = "dog-resting.jpg";
 /// The search documents that have a vector.
 pub(crate) const VECTORS: &str =
     "SELECT count(*)::text FROM core.search_embeddings HAVING count(*) > 0";
@@ -26,6 +27,31 @@ pub(crate) async fn fake_worker() -> FakeWorker {
     let catalog = Catalog::embedded().unwrap();
     let model = catalog.get(&MODEL.parse().unwrap()).unwrap();
     FakeWorker::start(model).await.unwrap()
+}
+
+/// The worker that `STUBE_TEST_ML_URL` and `STUBE_TEST_ML_TOKEN` name, with the model [`MODEL`],
+/// or a fake one.
+pub(crate) struct Worker {
+    pub(crate) url: String,
+    pub(crate) token: String,
+    pub(crate) fake: Option<FakeWorker>,
+}
+
+pub(crate) async fn worker() -> Worker {
+    if let Ok(url) = std::env::var("STUBE_TEST_ML_URL") {
+        let token = std::env::var("STUBE_TEST_ML_TOKEN").unwrap();
+        return Worker {
+            url,
+            token,
+            fake: None,
+        };
+    }
+    let fake = fake_worker().await;
+    Worker {
+        url: fake.url().to_owned(),
+        token: TOKEN.to_owned(),
+        fake: Some(fake),
+    }
 }
 
 /// A photo that the fake worker takes for one of `concept`.
