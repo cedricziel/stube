@@ -772,6 +772,12 @@ The viewer SHALL offer "Share link" for a photo to a member who holds `share` on
 
 - **WHEN** a member opens "Share link" for a photo they already made a link to
 - **THEN** the dialog says so and that its address cannot be shown again, and offers "End link" and "New link"
+- **AND** shows when the link expires and whether it has a password, with no form until "New link" is pressed
+
+#### Scenario: One step at a time
+
+- **WHEN** a member makes a link
+- **THEN** "Create link" is the primary action before it and "Copy link" after it, and the form is hidden behind "New link"
 
 #### Scenario: Live Photo
 
