@@ -17,11 +17,9 @@
   import {
     RestoreKeys,
     deniedRestoreText,
-    failedMessage,
-    goneMessage,
     restoreEntries,
+    restoreErrorMessage,
     restoredMessage,
-    skippedMessage,
   } from "./trash-restore.ts";
 
   let {
@@ -159,12 +157,12 @@
       }
       const ok = restoredMessage(result.restored);
       if (ok) ctx.toast(ok);
-      const errors = [
-        goneMessage(result.gone),
-        failedMessage(result.failed),
-        skippedMessage(result.skipped),
-      ].filter((message): message is string => Boolean(message));
-      if (errors.length > 0) ctx.toast(errors.join(" "), { kind: "error" });
+      const errors = restoreErrorMessage(
+        result.gone,
+        result.failed,
+        result.skipped,
+      );
+      if (errors) ctx.toast(errors, { kind: "error" });
       await tick();
       if (aborted()) return;
       const active = activeNow();
