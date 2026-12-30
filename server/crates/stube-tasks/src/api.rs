@@ -6,7 +6,7 @@ use crate::moves::{self, Move};
 use crate::recent;
 use crate::search::{self, Indexed};
 use crate::shopping::{self, Item};
-use crate::store::{Store, Target};
+use crate::store::{ADDED, Hold, Store, Target};
 use axum::{
     Extension,
     extract::{Path, Query, State, rejection::QueryRejection},
@@ -158,6 +158,16 @@ impl Write {
             "delete_list" => Self::DeleteList(id, parse(args)?),
             _ => return Err(Problem::core(CoreProblem::NotFound)),
         })
+    }
+
+    /// Adding, deleting and restoring a list changes who has access. Only the list itself says
+    /// whether it is the household's, whose access stays, so those are held alone too.
+    fn hold(&self) -> Hold {
+        match self {
+            Self::Create(input) if input.kind.as_deref() == Some(ADDED.name()) => Hold::Alone,
+            Self::DeleteList(..) | Self::RestoreList(_) => Hold::Alone,
+            _ => Hold::Together,
+        }
     }
 
     /// What it is about, to check again before a stored answer is repeated.
@@ -339,7 +349,7 @@ pub(super) async fn write(
     saved: Option<Extension<StoredResponse>>,
     input: Write,
 ) -> Result<Response, Problem> {
-    let mut store = Store::open(&ctx, &p).await?;
+    let mut store = Store::holding(&ctx, &p, input.hold()).await?;
     if let Some(Extension(stored)) = saved {
         // A body that is no JSON names no list.
         let answer = serde_json::from_slice(&stored.body).unwrap_or_default();
@@ -416,7 +426,7 @@ pub(super) async fn call(
         | "clear_completed" | "undo_delete" | "delete_list" | "restore_list" | "move_item"
         | "move_chore" => {
             let input = Write::from_tool(action, args)?;
-            let mut store = Store::open(ctx, p).await?;
+            let mut store = Store::holding(ctx, p, input.hold()).await?;
             if let Some(ToolReplay::Stored(value)) = call.replay() {
                 store.replay(ctx, p, input.target(), value).await?;
                 store.into_transaction().commit().await?;

@@ -562,6 +562,7 @@ async fn shopping_cursor_is_personal() {
     assert_eq!(end.next_cursor, None);
 }
 
+mod access;
 mod chores;
 mod private;
 mod shopping_action;
