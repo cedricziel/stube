@@ -280,6 +280,11 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
 
 - [x] 22.1 Show a household only the kinds that declare `JobKind::household_visible()` (D6, module contract 1.47), in the list and the single-job routes; the instance routes keep all. Prove with `stube` `tests/household_job_list.rs::saved_entries_are_not_in_the_household_job_list`, `the_household_job_list_shows_work_that_people_asked_for` and `stube-jobs` `registry::tests::a_kind_is_shown_only_when_it_says_so`.
 
+## 23. Jobs follow their kind
+
+- [x] 23.1 Move waiting jobs to the queue their kind runs on (D5). Prove with `a_waiting_job_follows_its_kind_to_another_queue` and `stube-search` `search_jobs_of_an_older_server_still_run`.
+
 ## Spec amendments
 
 - "Household job administration" covered every job of the household. The new requirement "Household jobs are those that people asked for" narrows it to the kinds that a person starts as such; a job of another kind answers `not-found` (22.1).
+- "Jobs follow their kind to a new queue" is new: a claim loop claims only the kinds of its queue, so changing the queue of a kind left the jobs of an older server waiting for ever (23.1).

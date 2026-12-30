@@ -8,7 +8,7 @@ use stube_db::Db;
 use tokio::sync::watch;
 
 use crate::metrics::JobMetrics;
-use crate::queue::promote_due;
+use crate::queue::{move_to_current_queues, promote_due};
 use crate::reaper::reap;
 use crate::registry::KindRegistry;
 use crate::schedule::{DUE_BATCH, run_due};
@@ -16,7 +16,8 @@ use crate::schedule::{DUE_BATCH, run_due};
 /// How often the maintenance loop runs.
 pub const TICK: Duration = Duration::from_secs(1);
 
-/// Every `every` until `stop` turns true: promotes due jobs, so a delayed job becomes
+/// Every `every` until `stop` turns true: moves jobs of an older server to the queues
+/// their kinds run on now, promotes due jobs, so a delayed job becomes
 /// claimable within one tick of its `run_at`, reaps expired leases and enqueues the
 /// occurrences of due schedules.
 pub async fn run_maintenance(
@@ -35,6 +36,10 @@ pub async fn run_maintenance(
         }
         tokio::select! {
             _ = ticker.tick() => {
+                // At the start, and again for what an older server still leaves behind.
+                if ticks.is_multiple_of(15) {
+                    move_misplaced(&db, &registry).await;
+                }
                 promote_all(&db, &stop).await;
                 if let Err(error) = reap(&db, &metrics).await {
                     tracing::warn!(%error, "reaping expired jobs failed");
@@ -68,6 +73,22 @@ async fn run_all_due(db: &Db, registry: &KindRegistry, stop: &watch::Receiver<bo
                 return;
             }
         }
+    }
+}
+
+/// Moves waiting jobs to the queues their kinds run on; errors are logged and retried.
+async fn move_misplaced(db: &Db, registry: &KindRegistry) {
+    let moved = async {
+        let mut tx = db.instance_tx().await?;
+        let moved = move_to_current_queues(&mut tx, registry).await?;
+        tx.commit().await?;
+        Ok::<_, stube_db::DbError>(moved)
+    }
+    .await;
+    match moved {
+        Ok(0) => {}
+        Ok(moved) => tracing::info!(moved, "jobs moved to the queue their kind runs on now"),
+        Err(error) => tracing::warn!(%error, "moving jobs to their queues failed"),
     }
 }
 

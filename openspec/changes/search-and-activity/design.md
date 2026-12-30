@@ -257,6 +257,10 @@ At startup, in an `InstanceTx`, the server creates one HNSW index per space. The
 
    When a batch comes back empty, the job opens a final transaction, takes the exclusive advisory lock and checks again. If nothing remains, it calls `complete_in`. This closes the race with submitters that see the running job and dedup into it.
 
+   **Queues and turns.** The index has its own queue `search` with 2 places, and rebuilds (`core.search-run`, `core.search-reindex`) have `search-rebuild` with 1 place, so rebuilds run one household after the other. Neither takes a place from the jobs in `default`, such as reading a new file. A drain gives its place back after 5 batches: one transaction completes the job and enqueues the next with the same key. If the server stops there, one of the two is left. Households then take turns by the fair order of the queue, so two places are enough for many households. A row that is submitted while a drain runs always has a waiting job of its own, because the key only covers jobs that wait; a drain that fails or is killed takes no row with it. A person's change is claimed before the rows of a rebuild (`ORDER BY refresh, queued_at`).
+
+   At most 3 long index transactions are open at once: 2 drains and the rebuild. It was 4 when they shared `default`. The pool of 10 connections therefore keeps its room.
+
 3. **tsv.** The vector is `setweight(to_tsvector(lang, title),'A') || setweight(to_tsvector(lang, body),'C') || setweight(to_tsvector('simple', title),'B') || setweight(to_tsvector('simple', body),'D')`. `lang` maps the BCP 47 primary subtag to a built-in config: da, de, en, es, fi, fr, hu, it, nl, nb/nn/no, pt, ro, ru, sv, tr. Any other tag uses the household language.
 4. **Removal.**
    - Inputs: `Search::remove`, or subscriber `core.search-object-deleted`, which matches `dev.stube.*.*.deleted` (R18) and ignores undeclared types.

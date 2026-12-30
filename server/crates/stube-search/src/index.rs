@@ -44,12 +44,18 @@ pub const INDEX_FOLD: i16 = 3;
 
 /// The job kind that drains the queue.
 pub const SEARCH_INDEX_JOB: &str = "core.search-index";
+/// Its queue. Nothing else runs there, so that a long queue of documents keeps no place
+/// from other jobs.
+pub(crate) const QUEUE: &str = "search";
 
 /// The recurring job kind that expires tombstones.
 pub const SEARCH_PURGE_JOB: &str = "core.search-purge";
 
 /// The most rows one drain transaction claims.
 const BATCH: i64 = 200;
+/// How many batches a drain applies before it gives its place in the queue back: some
+/// seconds of work.
+const BATCHES_PER_TURN: usize = 5;
 
 /// How long a search waits for its text to become a vector.
 const EMBEDDING_BUDGET: Duration = Duration::from_secs(2);
@@ -1957,22 +1963,20 @@ impl SearchService {
         }
         // The drain skips rows of modules the household disabled, so they stay queued.
         self.jobs
-            .enqueue(
-                tx,
-                EnqueueRequest::new(SEARCH_INDEX_JOB, "{}").dedup_key("drain"),
-            )
+            .enqueue(tx, drain_request())
             .await
             .map(|_| ())
             .map_err(|error| SearchError::Storage(error.to_string()))
     }
 
-    /// Applies the household's queue until it is empty.
+    /// Applies the household's queue until it is empty, or for one turn: the rest is left
+    /// to a new job, so that households with less to index get the place in between.
     ///
     /// # Errors
     ///
     /// Never; a failure becomes a retry of the job.
     pub async fn drain(&self, ctx: JobCtx) -> JobOutcome {
-        loop {
+        for _ in 0..BATCHES_PER_TURN {
             match self.drain_batch(&ctx, true).await {
                 Ok(Progress::More) => {}
                 Ok(Progress::Done) => return JobOutcome::Done,
@@ -1991,6 +1995,33 @@ impl SearchService {
                 }
             }
         }
+        match self.leave_the_rest(&ctx).await {
+            Ok(()) => JobOutcome::Done,
+            Err(error) => {
+                tracing::warn!(%error, "leaving the search queue to the next job failed");
+                JobOutcome::Retry {
+                    after: None,
+                    code: error_code("database-error"),
+                }
+            }
+        }
+    }
+
+    /// Ends the job and enqueues the next one in the same transaction, so that a server
+    /// that stops here leaves one of the two.
+    async fn leave_the_rest(&self, ctx: &JobCtx) -> Result<(), String> {
+        let scope = ctx
+            .scope()
+            .ok_or("the search drain is not a household job")?;
+        let mut tx = self.tx_source.begin(&scope).await.map_err(db_problem)?;
+        self.jobs
+            .enqueue(&mut tx, drain_request())
+            .await
+            .map_err(|error| error.to_string())?;
+        ctx.complete_in(&mut tx)
+            .await
+            .map_err(|error| error.to_string())?;
+        tx.commit().await.map_err(db_problem)
     }
 
     /// One batch transaction: read the generation, claim rows, apply each in a savepoint,
@@ -2141,6 +2172,11 @@ impl SearchService {
         }
         Ok(disabled)
     }
+}
+
+/// The household's next drain; one that waits already takes its place.
+fn drain_request() -> EnqueueRequest {
+    EnqueueRequest::new(SEARCH_INDEX_JOB, "{}").dedup_key("drain")
 }
 
 /// What a drain batch did.
@@ -2492,6 +2528,12 @@ impl JobHandler for DrainJob {
     }
 }
 
+pub(crate) fn drain_kind(handle: &ApiHandle) -> JobKind {
+    JobKind::new(SEARCH_INDEX_JOB, Arc::new(DrainJob(handle.clone())))
+        .queue(QUEUE)
+        .lease(Duration::from_secs(300))
+}
+
 /// Contributes the drain job kind.
 pub fn contribute(
     handle: &ApiHandle,
@@ -2499,10 +2541,7 @@ pub fn contribute(
 {
     let handle = handle.clone();
     move |contributions| {
-        contributions.add(
-            JobKind::new(SEARCH_INDEX_JOB, Arc::new(DrainJob(handle.clone())))
-                .lease(Duration::from_secs(300)),
-        );
+        contributions.add(drain_kind(&handle));
         crate::activity::contribute(contributions);
         crate::lifecycle::contribute(&handle, contributions);
         crate::delete::contribute(&handle, contributions);
