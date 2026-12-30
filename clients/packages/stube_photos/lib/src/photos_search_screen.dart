@@ -16,18 +16,13 @@ import 'photos_search_gate.dart';
 import 'photos_search_retry_after.dart';
 import 'photos_search_still_preview.dart';
 import 'photos_video_page.dart';
+import 'texts/library_words.dart';
+import 'texts/search_words.dart';
 
 /// Builds the account-bound client for one screen, reading [generation] as its search generation.
 typedef PhotosSearchClientFactory = PhotosSearchClient Function(
   int Function() generation,
 );
-
-/// The statement shown for an empty first page, whatever the cause of the emptiness.
-const photosSearchEmptyTitle = 'No photos found in these search results.';
-
-/// The owner line of [photosSearchEmptyTitle].
-const photosSearchEmptyHint =
-    'If photos you expect are missing, a household owner or admin can rebuild the search index.';
 
 /// The Library's search screen (photos-online-search group 7).
 ///
@@ -822,6 +817,8 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     }
   }
 
+  SearchWords get _says => SearchWords.of(context);
+
   @override
   Widget build(BuildContext context) {
     // A screen under a covering route (a reauthentication) waits; when the cover pops, this
@@ -833,7 +830,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
     final availability = _availabilityNow;
     final ready = availability == _Availability.ready;
     final screen = Scaffold(
-      appBar: AppBar(title: const Text('Search')),
+      appBar: AppBar(title: Text(_says.title)),
       body: SafeArea(
         child: Column(
           children: <Widget>[
@@ -848,7 +845,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                 onChanged: _typed,
                 onSubmitted: _submit,
                 decoration: InputDecoration(
-                  labelText: 'Search photos',
+                  labelText: _says.field,
                   prefixIcon: const StubeIcon('search'),
                   helperText: ready ? null : _whyDisabled(availability),
                 ),
@@ -876,10 +873,10 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
 
   /// Why submit is off, in words, for the field's helper and its disabled semantics.
   String _whyDisabled(_Availability availability) => switch (availability) {
-    _Availability.checking => 'Search is off while it checks',
-    _Availability.cannotConfirm => 'Search is off until the server confirms it',
-    _Availability.unlisted => 'Search is off on this server',
-    _ => 'Search is off for now',
+    _Availability.checking => _says.offWhileChecking,
+    _Availability.cannotConfirm => _says.offUntilConfirmed,
+    _Availability.unlisted => _says.offHere,
+    _ => _says.offForNow,
   };
 
   /// "Try again after <time>", in the device's 12 or 24 hour preference, or null without a time.
@@ -890,7 +887,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
       TimeOfDay.fromDateTime(until.toLocal()),
       alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
     );
-    return 'Try again after $time';
+    return _says.tryAfter(time);
   }
 
   Widget _unavailable(_Availability availability) => switch (availability) {
@@ -898,27 +895,21 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
       child: Focus(
         focusNode: _loadingHeading,
         skipTraversal: true,
-        child: const StubeLoading(label: 'Checking search'),
+        child: StubeLoading(label: _says.checking),
       ),
     ),
     _Availability.unlisted => _Live(
       child: Focus(
         focusNode: _disabledHeading,
         skipTraversal: true,
-        child: const StubeEmptyState(
-          icon: 'search',
-          title: "Search isn't available on this server right now",
-        ),
+        child: StubeEmptyState(icon: 'search', title: _says.notAvailable),
       ),
     ),
     _Availability.unavailable => _Live(
       child: Focus(
         focusNode: _disabledHeading,
         skipTraversal: true,
-        child: const StubeEmptyState(
-          icon: 'search',
-          title: "Search isn't available on this server right now",
-        ),
+        child: StubeEmptyState(icon: 'search', title: _says.notAvailable),
       ),
     ),
     _ => Builder(
@@ -929,14 +920,13 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
           skipTraversal: true,
           child: StubeEmptyState(
             icon: 'warning',
-            title: "Can't check whether search is available",
+            title: _says.notChecked,
             description: _retryingAvailability
-                ? 'Checking again.'
-                : _tryAgainAfter(context) ??
-                      'Search sends nothing until the server confirms it.',
+                ? _says.checkingAgain
+                : _tryAgainAfter(context) ?? _says.sendsNothing,
             action: FilledButton.tonal(
               onPressed: _retryingAvailability ? null : _retryAvailability,
-              child: const Text('Retry'),
+              child: Text(_says.retry),
             ),
           ),
         ),
@@ -947,17 +937,17 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
   Widget _body(BuildContext context) {
     final controller = _controller;
     return switch (controller.phase) {
-      PhotosSearchPhase.idle => const StubeEmptyState(
+      PhotosSearchPhase.idle => StubeEmptyState(
         icon: 'search',
-        title: 'Search your photos',
-        description: 'Type a word to search.',
+        title: _says.start,
+        description: _says.startMeaning,
       ),
       PhotosSearchPhase.loading => _withAlbums(
         _Live(
           child: Focus(
             focusNode: _loadingHeading,
             skipTraversal: true,
-            child: const StubeLoading(label: 'Searching'),
+            child: StubeLoading(label: _says.searching),
           ),
         ),
       ),
@@ -973,10 +963,10 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
         child: Focus(
           focusNode: _disabledHeading,
           skipTraversal: true,
-          child: const StubeEmptyState(
-            title: 'Photos is turned off',
+          child: StubeEmptyState(
+            title: LibraryWords.of(context).turnedOff,
             icon: 'lock',
-            description: 'Photos is turned off for this household.',
+            description: LibraryWords.of(context).turnedOffMeaning,
           ),
         ),
       ),
@@ -984,6 +974,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
         child: _Live(
           child: StubeProblemView(
             problem: _problemOf(controller.failure!),
+            words: _wordsOf(controller.failure!),
             now: _now,
           ),
         ),
@@ -991,11 +982,11 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
       PhotosSearchPhase.reauthenticate => _Live(
         child: StubeEmptyState(
           icon: 'lock',
-          title: 'Sign in again to search',
-          description: 'Your account stays signed in on this device.',
+          title: _says.signInAgain,
+          description: _says.staysSignedIn,
           action: FilledButton.tonal(
             onPressed: widget.onReauthenticate,
-            child: const Text('Sign in again'),
+            child: Text(LibraryWords.of(context).signInAgain),
           ),
         ),
       ),
@@ -1010,6 +1001,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
       StubeProblemView(
         key: ObjectKey(failure),
         problem: _problemOf(failure),
+        words: _wordsOf(failure),
         onRetry: failure.retryable ? retry : null,
         now: _now,
       );
@@ -1065,7 +1057,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                     header: true,
                     liveRegion: true,
                     child: Text(
-                      'Results for \u201c${controller.query}\u201d',
+                      _says.resultsFor(controller.query),
                       style: Theme.of(context).textTheme.titleSmall,
                     ),
                   ),
@@ -1074,9 +1066,9 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
             ),
             // The results are those of the previous text while the typed one loads.
             if (updating)
-              const LinearProgressIndicator(
+              LinearProgressIndicator(
                 minHeight: 2,
-                semanticsLabel: 'Updating results',
+                semanticsLabel: _says.updating,
               ),
             Expanded(
               child: NotificationListener<ScrollMetricsNotification>(
@@ -1136,8 +1128,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                 ),
               ),
             ),
-            if (controller.loadingMore)
-              const StubeLoading(label: 'Loading more results'),
+            if (controller.loadingMore) StubeLoading(label: _says.loadingMore),
             if (controller.pageFailure case final failure?)
               _retryView(failure, controller.retry),
             if (controller.invalidCursor)
@@ -1148,12 +1139,10 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    const StubeMessageBlock.info(
-                      message: 'More results are no longer available for this search.',
-                    ),
+                    StubeMessageBlock.info(message: _says.noMore),
                     TextButton(
                       onPressed: _editQuery,
-                      child: const Text('Start a new search'),
+                      child: Text(_says.newSearch),
                     ),
                   ],
                 ),
@@ -1196,6 +1185,17 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
 
   static bool _isVideo(PhotosSearchHit hit) =>
       hit.mime?.toLowerCase().startsWith('video/') ?? false;
+
+  /// What the screen says itself where the server reported no problem.
+  ({String title, String? detail})? _wordsOf(PhotosSearchFailure failure) =>
+      failure.cause is StubeProblem
+      ? null
+      : (
+          title: failure.kind == PhotosSearchFailureKind.unavailable
+              ? _says.unavailable
+              : _says.failed,
+          detail: null,
+        );
 
   /// The server's problem for the failure, or a stand-in for a transport or decoding failure,
   /// with its Retry-After clamped so no wait outlives [photosSearchRetryAfterCap].
@@ -1248,13 +1248,14 @@ class _EmptyStatement extends StatelessWidget {
   final bool shortQuery;
 
   @override
-  Widget build(BuildContext context) => StubeEmptyState(
-    icon: 'search',
-    title: photosSearchEmptyTitle,
-    description: shortQuery
-        ? 'Try a whole word or at least three letters.'
-        : photosSearchEmptyHint,
-  );
+  Widget build(BuildContext context) {
+    final says = SearchWords.of(context);
+    return StubeEmptyState(
+      icon: 'search',
+      title: says.empty,
+      description: shortQuery ? says.shortQuery : says.emptyHint,
+    );
+  }
 }
 
 /// Handles Find within the active photo surface without a global key listener.

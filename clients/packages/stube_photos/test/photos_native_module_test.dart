@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/stube_module.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -119,6 +120,25 @@ void main() {
     await tester.pumpAndSettle();
     await settle(tester);
     expect(find.text('Meine Alben'), findsOneWidget);
+    expect(find.byTooltip('Zurück'), findsOneWidget);
+  });
+
+  testWidgets('the_search_is_in_german_inside_hub', (tester) async {
+    final session = await sessionFor(tester, locks);
+    final photos = PhotosNativeModule(
+      session: session,
+      httpClient: server.client,
+      discovery: DiscoveryAvailability(
+        registry: ServerRegistry.release(httpClient: server.client),
+        storedLookup: (_) => session.server,
+      ),
+    );
+    await show(tester, photos, FakeContext(), language: StubeLanguage.german);
+    await settle(tester);
+
+    await tester.tap(find.byTooltip('Suche'));
+    await tester.pumpAndSettle();
+    expect(find.text('Durchsuche deine Fotos'), findsOneWidget);
     expect(find.byTooltip('Zurück'), findsOneWidget);
   });
 
