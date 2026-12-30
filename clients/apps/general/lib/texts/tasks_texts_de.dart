@@ -166,6 +166,26 @@ class GermanTasksTexts extends TasksTexts {
   @override
   String restored(String name) => 'Die Liste „$name“ wurde wiederhergestellt.';
   @override
+  String get recentlyDeleted => 'Zuletzt gelöscht';
+  @override
+  String completedTasks(int n) => '$n erledigte Aufgaben';
+  @override
+  String recentUntil(List<String> names, int count, String until) =>
+      names.isEmpty
+      ? 'Wiederherstellbar bis $until'
+      : '${names.join(', ')}${count > names.length ? ' und ${count - names.length} weitere' : ''}, bis $until';
+  @override
+  String get nothingDeleted =>
+      'In den letzten 30 Tagen wurde nichts aus dieser Liste gelöscht.';
+  @override
+  String recentRestored(String name) => '„$name“ wurde wiederhergestellt.';
+  @override
+  String get recentNotLoaded =>
+      'Die gelöschten Aufgaben konnten nicht geladen werden. Versuche es noch einmal.';
+  @override
+  String get recentUnknown =>
+      'Dieser Server braucht ein Update, um gelöschte Aufgaben zu zeigen.';
+  @override
   String listDeleted(String name, {required bool restorable}) =>
       'Die Liste „$name“ wurde gelöscht.${restorable ? ' Du kannst sie unter „Gelöschte Listen“ wiederherstellen.' : ''}';
   @override
@@ -276,6 +296,9 @@ class FormalGermanTasksTexts extends GermanTasksTexts {
   @override
   String deleteListEffect(int tasks) =>
       '${tasks == 0 ? 'Die Liste wird gelöscht. Sie hat keine Aufgaben.' : 'Die Liste wird mit ${tasks == 1 ? 'ihrer Aufgabe' : 'ihren $tasks Aufgaben'} gelöscht.'} Sie können sie 30 Tage lang unter „Gelöschte Listen“ wiederherstellen.';
+  @override
+  String get recentNotLoaded =>
+      'Die gelöschten Aufgaben konnten nicht geladen werden. Versuchen Sie es noch einmal.';
   @override
   String listDeleted(String name, {required bool restorable}) =>
       'Die Liste „$name“ wurde gelöscht.${restorable ? ' Sie können sie unter „Gelöschte Listen“ wiederherstellen.' : ''}';

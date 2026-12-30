@@ -893,6 +893,85 @@ class _TasksState extends State<_Tasks> {
     );
   }
 
+  /// What to call a deletion. Only clearing completed tasks removes several.
+  String deletionName(RecentDeletion row) => row.count == 1
+      ? row.names.firstOrNull ?? ''
+      : says.completedTasks(row.count);
+
+  /// Offers what was deleted from the open list, also on a phone.
+  Future<void> restoreRecent() async {
+    final list = selected;
+    setState(() {
+      busy = true;
+      notice = null;
+    });
+    final List<RecentDeletion> found;
+    try {
+      found = await widget.api
+          .pages(
+            '/api/tasks/v1/lists/$list/deletions',
+            item: (json) =>
+                RecentDeletion.fromJson(json as Map<String, dynamic>),
+          )
+          .toList();
+    } catch (e) {
+      if (!mounted) return;
+      if (deny(e)) {
+        setState(() => busy = false);
+        return;
+      }
+      busy = false;
+      // The list is gone, which the refresh says, or the server is older.
+      final unknown = e is StubeProblem && const {404, 405}.contains(e.status);
+      await refresh(
+        message: unknown ? says.recentUnknown : says.recentNotLoaded,
+      );
+      return;
+    }
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (refreshAgain) await refresh();
+    if (!mounted || selected != list) return;
+    final row = await showStubeChoiceSheet<RecentDeletion, RecentDeletion>(
+      context: context,
+      title: says.recentlyDeleted,
+      choices: found,
+      labelOf: deletionName,
+      emptyMessage: says.nothingDeleted,
+      row: (context, row) => _ActionTile(
+        title: Text(deletionName(row)),
+        subtitle: inDeviceLocale(
+          Builder(
+            builder: (context) => Text(
+              says.recentUntil(
+                row.count == 1 ? const [] : row.names,
+                row.count,
+                MaterialLocalizations.of(context)
+                    .formatShortDate(row.restorableUntil.toLocal()),
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, row),
+            child: Text(
+              says.restore(),
+              semanticsLabel: says.restore(deletionName(row)),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (row == null || !mounted || selected != list) return;
+    write(
+      'deletions/${row.id}/restore',
+      null,
+      gone: says.notRestorable(deletionName(row)),
+      done: (_) => says.recentRestored(deletionName(row)),
+    );
+  }
+
   void deleteList(_ListInfo list) {
     write(
       'lists/${list.id}',
@@ -1461,6 +1540,14 @@ class _TasksState extends State<_Tasks> {
             for (final item in items)
               if (completed(item)) itemTile(item),
           ],
+          if (corrections)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
+                onPressed: idle ? () => unawaited(restoreRecent()) : null,
+                child: Text(says.recentlyDeleted),
+              ),
+            ),
         ],
       ],
     );
