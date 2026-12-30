@@ -17,6 +17,8 @@ import 'package:photos/photos_backup_album_choice.dart';
 import 'package:photos/photos_backup_setup_form.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/setup_words.dart';
+
 const _alex = AccountScope(server: 'https://home.example', account: 'alex');
 const _bea = AccountScope(server: 'https://second.example', account: 'bea');
 final _now = DateTime(2026, 12, 19, 14, 30);
