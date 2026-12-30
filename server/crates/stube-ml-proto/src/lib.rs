@@ -4,4 +4,6 @@
 
 pub mod catalog;
 pub mod client;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub mod wire;
