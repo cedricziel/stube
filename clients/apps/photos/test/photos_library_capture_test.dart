@@ -40,6 +40,7 @@ const _syntheticText = {
 
 final _syntheticPath = RegExp(
   r'^/(oauth/token'
+  r'|api/v1/authz/check'
   r'|api/photos/v1/timeline/buckets(/2026-0[67])?'
   r'|api/photos/v1/assets/([0-9a-f-]{36})/thumbnail/(thumb|preview))$',
 );

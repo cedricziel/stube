@@ -68,6 +68,67 @@ class GermanViewerWords extends ViewerWords {
   String get detailUnavailable =>
       'Dieses Foto gibt es hier nicht in voller Auflösung';
   @override
+  String get shareLink => 'Link teilen';
+  @override
+  String get linkGives =>
+      'Wer den Link hat, kann eine kleinere Kopie ohne Standort- und '
+      'Kameradaten ansehen und herunterladen.';
+  @override
+  String get linkNoMotion => 'Die Bewegung ist nicht enthalten.';
+  @override
+  String get linkLasts => 'Gültigkeit';
+  @override
+  String linkDays(int days) => days == 1 ? '1 Tag' : '$days Tage';
+  @override
+  String get linkPassword => 'Passwort (optional)';
+  @override
+  String get linkPasswordRule => 'Mindestens 12 Zeichen';
+  @override
+  String get createLink => 'Link erstellen';
+  @override
+  String get sendLink => 'Link senden';
+  @override
+  String get copyLink => 'Link kopieren';
+  @override
+  String get linkCopied => 'Link kopiert';
+  @override
+  String get newLink => 'Neuer Link';
+  @override
+  String get endLink => 'Link beenden';
+  @override
+  String get linkEnded => 'Link beendet';
+  @override
+  String get linkNotEnded => 'Der Link konnte nicht beendet werden.';
+  @override
+  String get close => 'Schließen';
+  @override
+  String get link => 'Link';
+  @override
+  String get linkExists => _say(
+    'Du hast hier schon einen Link. Seine Adresse kann nicht noch einmal '
+        'angezeigt werden: Beende ihn oder erstelle einen neuen.',
+    'Sie haben hier schon einen Link. Seine Adresse kann nicht noch einmal '
+        'angezeigt werden: Beenden Sie ihn oder erstellen Sie einen neuen.',
+  );
+  @override
+  String linkExpires(String date, {required bool password}) =>
+      'Gültig bis $date${password ? ' · Passwort' : ''}';
+  @override
+  String get linkOffline =>
+      'Keine Verbindung. Ein Link kann erstellt werden, sobald der Server '
+      'antwortet.';
+  @override
+  String get linkNotMade => 'Der Link konnte nicht erstellt werden.';
+  @override
+  String get linkMayExist => _say(
+    'Der Link wurde vielleicht erstellt. Seine Adresse kann niemand mehr '
+        'sehen; beende ihn hier.',
+    'Der Link wurde vielleicht erstellt. Seine Adresse kann niemand mehr '
+        'sehen; beenden Sie ihn hier.',
+  );
+  @override
+  String get tryAgain => 'Erneut versuchen';
+  @override
   String get info => 'Fotoinfos';
   @override
   String get closeInfo => 'Fotoinfos schließen';

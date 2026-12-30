@@ -55,6 +55,9 @@ typedef ObjectShare = ({
   String? etag,
 });
 
+/// A public link as its maker sees it later.
+typedef PublicLink = ({String id, String expiresAt, bool hasPassword});
+
 /// Reads the direct shares and public links of one object: the two questions that decide
 /// whether what is put below a folder stays private to its owner. Both calls need the `share`
 /// permission on the object, so an account that lacks it gets a [StubeProblem] with status 403
@@ -197,6 +200,47 @@ final class SharingClient {
   Future<void> end(String id) async {
     try {
       await CoreApi(_client).revokeShare(id: id);
+    } on StubeProblem catch (problem) {
+      if (problem.status != 404) rethrow;
+    }
+  }
+
+  /// Whether the account may pass [object] on, which seeing it does not say.
+  Future<bool> mayShare(String object) async =>
+      (await CoreApi(_client).checkAuthz(
+        body: CheckRequest(object: object, permission: 'share'),
+      )).allowed;
+
+  /// The live public links the account itself made to [object]. Their addresses are not
+  /// among them: the server gives one only to who made it, as it is made.
+  Future<List<PublicLink>> myLinks(String object) async => [
+    for (final link in (await CoreApi(
+      _client,
+    ).listShareLinks(object: object, mine: true, limit: 100)).items)
+      (id: link.id, expiresAt: link.expiresAt, hasPassword: link.hasPassword),
+  ];
+
+  /// Makes a link that shows [object] to whoever has its address.
+  Future<({String id, String url})> createLink(
+    String object, {
+    required String expiresAt,
+    String? password,
+  }) async {
+    final link = await CoreApi(_client).createShareLink(
+      body: LinkRequest(
+        object: object,
+        role: 'viewer',
+        expiresAt: expiresAt,
+        password: password,
+      ),
+    );
+    return (id: link.id, url: link.url);
+  }
+
+  /// Ends the public link [id]. One that is gone already counts as ended.
+  Future<void> endLink(String id) async {
+    try {
+      await CoreApi(_client).revokeShareLink(id: id);
     } on StubeProblem catch (problem) {
       if (problem.status != 404) rethrow;
     }
