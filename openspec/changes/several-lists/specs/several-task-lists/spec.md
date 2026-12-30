@@ -75,9 +75,7 @@ SHALL rename, delete and restore it.
 `GET /api/tasks/v1/lists/{id}/deletions` and `tasks_list_deletions` SHALL show what was deleted
 from a list in the last 30 days, the newest first, to whoever can use that list. One deletion
 SHALL be one row with the names of up to three of its tasks, their number and the end of its
-30 days. Web and Hub SHALL offer to restore each row. In an added list only its owner and those
-who could see the list at that moment and since SHALL see a deletion. To others it SHALL be
-unknown.
+30 days. Web and Hub SHALL offer to restore each row.
 
 #### Scenario: Deleted on the phone
 
@@ -94,17 +92,6 @@ unknown.
 - **WHEN** a member asks for the deletions of a private or added list of someone else, or of a deleted list
 - **THEN** the answer is 404 `urn:stube:problem:not-found`, as for an unknown list
 
-#### Scenario: Deleted before the list was shared
-
-- **WHEN** the owner deletes "Gift" and then lets Ben change the list
-- **THEN** Ben does not see it under "Recently deleted", and restoring it answers 404 `urn:stube:problem:not-found`
-- **AND** what is deleted from then on, both see and can restore
-
-#### Scenario: Access that ended and was given back
-
-- **WHEN** Ben's share ends and the owner shares the list with Ben again
-- **THEN** Ben does not see what was deleted before
-
 #### Scenario: A moved task
 
 - **WHEN** a task moves to another list
@@ -120,6 +107,30 @@ unknown.
 
 - **WHEN** the 30 days of a row end while it is shown, and the person restores it
 - **THEN** the screen says that it cannot be restored any more, and the row is gone
+
+### Requirement: Who sees an older deletion
+
+Only the owner of an added list and those who could see it when a task was deleted, and since,
+SHALL see that deletion. To others it SHALL be unknown, also when the list is shared with the
+whole household and they join it later. A deletion without stored viewers SHALL be its owner's
+alone.
+
+#### Scenario: Deleted before the list was shared
+
+- **WHEN** the owner deletes "Gift" and then lets Ben change the list
+- **THEN** Ben does not see it under "Recently deleted", and restoring it answers 404 `urn:stube:problem:not-found`
+- **AND** what is deleted from then on, both see and can restore
+
+#### Scenario: Joined the household later
+
+- **WHEN** a list is shared with the household, a member deletes "Rope", and then Dora joins the household
+- **THEN** Dora sees and can change the list, and "Rope" is unknown to Dora under "Recently deleted"
+- **AND** Dora sees what is deleted from then on
+
+#### Scenario: Access that ended and was given back
+
+- **WHEN** Ben's share ends and the owner shares the list with Ben again
+- **THEN** Ben does not see what was deleted before
 
 ### Requirement: Move a task
 

@@ -361,6 +361,16 @@ fn undo(f: &Fixture, who: &Person, deletion: &Value) -> [Reply; 2] {
     ]
 }
 
+/// Restoring it answers as for a deletion that never was.
+fn unknown(f: &Fixture, who: &Person, deletion: &Value) {
+    let ask = |id: &Value| {
+        let answers = undo(f, who, id);
+        refused(&answers, NOT_FOUND, "undo");
+        [shape(&answers[0], false), shape(&answers[1], true)]
+    };
+    assert_eq!(ask(deletion), ask(&key()));
+}
+
 /// Sharing "Move house" does not show Anna's deleted "Gift for Ben" to Ben.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deleted_before_the_share_stays_with_the_owner() {
@@ -370,7 +380,7 @@ async fn deleted_before_the_share_stays_with_the_owner() {
     let gift = delete(&f, &anna, &club, "Gift");
     let share = let_in(&f, &anna, &club, &account(&ben), "editor");
     assert_eq!(deletions(&f, &ben, &club), NONE);
-    refused(&undo(&f, &ben, &gift), NOT_FOUND, "undo");
+    unknown(&f, &ben, &gift);
 
     // What is deleted afterwards is for everyone who can change the list then.
     let rope = delete(&f, &anna, &club, "Rope");
@@ -378,7 +388,7 @@ async fn deleted_before_the_share_stays_with_the_owner() {
     assert_eq!(deletions(&f, &ben, &club), [lamp.clone(), rope.clone()]);
     let_in(&f, &anna, &club, &home(&f), "editor");
     assert_eq!(deletions(&f, &cleo, &club), NONE);
-    refused(&undo(&f, &cleo, &rope), NOT_FOUND, "undo");
+    unknown(&f, &cleo, &rope);
     assert_eq!(deletions(&f, &ben, &club), [lamp.clone(), rope.clone()]);
     let all = [lamp, rope.clone(), gift.clone()];
     assert_eq!(deletions(&f, &anna, &club), all);
@@ -392,29 +402,86 @@ async fn deleted_before_the_share_stays_with_the_owner() {
     f.stop().await;
 }
 
-/// Whose access ended does not get back what was deleted before.
+/// Whoever joins the household after a deletion does not see it, and nobody but the owner sees
+/// one from before the server kept who saw the list.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deletion_from_before_somebody_joined_stays_unknown() {
+    let f = setup().await;
+    let (anna, ben) = (member(&f).await, member(&f).await);
+    let club = add(&f, &anna, "Club")["id"].clone();
+    let_in(&f, &anna, &club, &home(&f), "editor");
+    let rope = delete(&f, &anna, &club, "Rope");
+    let dora = member(&f).await;
+    assert_eq!(info(&f, &dora, &club)[1], true);
+    assert_eq!(deletions(&f, &dora, &club), NONE);
+    unknown(&f, &dora, &rope);
+    assert_eq!(deletions(&f, &ben, &club), [rope.clone()]);
+    let lamp = delete(&f, &ben, &club, "Lamp");
+    assert_eq!(deletions(&f, &dora, &club), [lamp.clone()]);
+
+    let admin = sqlx::PgPool::connect(f.admin_url()).await.unwrap();
+    sqlx::query("UPDATE m_tasks.shopping_items SET deletion_seen_by=NULL")
+        .execute(&admin)
+        .await
+        .unwrap();
+    assert_eq!(deletions(&f, &ben, &club), NONE);
+    unknown(&f, &ben, &lamp);
+    assert_eq!(deletions(&f, &anna, &club), [lamp, rope]);
+    f.stop().await;
+}
+
+/// How many deletions this person is kept as a viewer of.
+async fn kept(f: &Fixture, who: &Person) -> i64 {
+    let admin = sqlx::PgPool::connect(f.admin_url()).await.unwrap();
+    sqlx::query_scalar("SELECT count(*) FROM m_tasks.shopping_items WHERE $1=ANY(deletion_seen_by)")
+        .bind(who.account)
+        .fetch_one(&admin)
+        .await
+        .unwrap()
+}
+
+/// Waits until the server has handled the events of the shares.
+async fn forgotten(f: &Fixture, who: &Person) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while kept(f, who).await > 0 {
+        assert!(Instant::now() < deadline, "the older deletions stay");
+        sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Access that ended and is given back shows nothing older, and never what was deleted before
+/// the first access.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn access_given_back_shows_no_older_deletion() {
     let f = setup().await;
     let (anna, ben, cleo) = (member(&f).await, member(&f).await, member(&f).await);
     let club = add(&f, &anna, "Club")["id"].clone();
+    let gift = delete(&f, &anna, &club, "Gift");
     let_in(&f, &anna, &club, &account(&cleo), "editor");
-    let share = let_in(&f, &anna, &club, &account(&ben), "editor");
-    let rope = delete(&f, &ben, &club, "Rope");
-    assert_eq!(deletions(&f, &ben, &club), [rope.clone()]);
-    end(&f, &anna, &share);
-    let_in(&f, &anna, &club, &account(&ben), "editor");
-    // The event of the share arrives a moment later.
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while deletions(&f, &ben, &club) != NONE {
-        assert!(Instant::now() < deadline, "the old deletion stays");
-        sleep(Duration::from_millis(100)).await;
+    let mut share = let_in(&f, &anna, &club, &account(&ben), "editor");
+    let mut all = vec![gift.clone()];
+    for handled in [true, false] {
+        let rope = delete(&f, &ben, &club, "Rope");
+        assert_eq!(deletions(&f, &ben, &club), [rope.clone()]);
+        end(&f, &anna, &share);
+        if handled {
+            forgotten(&f, &ben).await;
+        }
+        share = let_in(&f, &anna, &club, &account(&ben), "editor");
+        // Before the event, at most what he could see before is there.
+        let seen = deletions(&f, &ben, &club);
+        assert!(seen.iter().all(|id| !handled && *id == rope), "{seen:?}");
+        unknown(&f, &ben, &gift);
+        forgotten(&f, &ben).await;
+        assert_eq!(deletions(&f, &ben, &club), NONE);
+        unknown(&f, &ben, &rope);
+        all.insert(0, rope);
+        assert_eq!(deletions(&f, &cleo, &club), all[..all.len() - 1]);
     }
-    refused(&undo(&f, &ben, &rope), NOT_FOUND, "undo");
-    assert_eq!(deletions(&f, &cleo, &club), [rope.clone()]);
     let lamp = delete(&f, &cleo, &club, "Lamp");
     assert_eq!(deletions(&f, &ben, &club), [lamp.clone()]);
-    assert_eq!(deletions(&f, &anna, &club), [lamp, rope]);
+    all.insert(0, lamp);
+    assert_eq!(deletions(&f, &anna, &club), all);
     f.stop().await;
 }
 
