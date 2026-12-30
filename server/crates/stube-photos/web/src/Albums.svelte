@@ -29,7 +29,6 @@
   import Lazy from "./Lazy.svelte";
   import NewAlbum from "./NewAlbum.svelte";
   import SharedAlbums from "./SharedAlbums.svelte";
-  import SharedLinks from "./SharedLinks.svelte";
   import { formerNames, listLeftBehind, type LeftBehindAlbum } from "./left-behind.ts";
 
   let {
@@ -733,7 +732,11 @@
   {#if phones && phonesFirst}<div class="phones">{@render phones()}</div>{/if}
 
   {#if listing === "links"}
-    <SharedLinks {ctx} signal={controller.signal} />
+    <Lazy load={() => import("./SharedLinks.svelte")}>
+      {#snippet children({ default: SharedLinks })}
+        <SharedLinks {ctx} signal={controller.signal} />
+      {/snippet}
+    </Lazy>
   {:else if listing === "shared"}
     <SharedAlbums
       {api}
