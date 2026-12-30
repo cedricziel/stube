@@ -2766,34 +2766,54 @@ class ContactAddressChange {
 /// An address book that the caller can read.
 class ContactBook {
   const ContactBook({
+    required this.canChange,
     required this.contacts,
     required this.id,
     required this.kind,
     required this.name,
+    this.owner,
+    this.people,
     this.restorableUntil,
+    required this.seenBy,
   });
 
   factory ContactBook.fromJson(Map<String, dynamic> json) => ContactBook(
+    canChange: json['can_change'] as bool,
     contacts: json['contacts'] as int,
     id: json['id'] as String,
     kind: ContactBookKind.fromJson(json['kind'] as String),
     name: json['name'] as String,
+    owner: json['owner'] == null ? null : json['owner'] as String,
+    people: json['people'] == null
+        ? null
+        : (json['people'] as List<dynamic>)
+              .map((item) => item as String)
+              .toList(),
     restorableUntil: json['restorable_until'] == null
         ? null
         : json['restorable_until'] as String,
+    seenBy: ContactBookSeenBy.fromJson(json['seen_by'] as String),
   );
 
+  final bool canChange;
   final int contacts;
   final String id;
   final ContactBookKind kind;
   final String name;
+  final String? owner;
+  final List<String>? people;
   final String? restorableUntil;
+  final ContactBookSeenBy seenBy;
   Map<String, dynamic> toJson() => {
+    'can_change': canChange,
     'contacts': contacts,
     'id': id,
     'kind': kind.toJson(),
     'name': name,
+    if (owner != null) 'owner': owner!,
+    if (people != null) 'people': people!.map((item) => item).toList(),
     if (restorableUntil != null) 'restorable_until': restorableUntil!,
+    'seen_by': seenBy.toJson(),
   };
 }
 
@@ -2827,6 +2847,27 @@ class ContactBookName {
 
   final String name;
   Map<String, dynamic> toJson() => {'name': name};
+}
+
+/// Who sees an address book now.
+enum ContactBookSeenBy {
+  you('you'),
+  household('household'),
+  people('people');
+
+  const ContactBookSeenBy(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static ContactBookSeenBy fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown ContactBookSeenBy: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }
 
 /// The address books that the caller can read.
