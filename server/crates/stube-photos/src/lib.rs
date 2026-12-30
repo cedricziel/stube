@@ -15,6 +15,7 @@ mod albums_mcp;
 mod albums_rest;
 mod assets;
 pub mod authz;
+mod catch_up;
 pub mod config;
 mod copies;
 mod curation;
@@ -121,6 +122,7 @@ impl Module for Photos {
         pairing_sweep::contribute(contributions, self.0.clone());
         geocode::contribute(contributions, self.0.clone());
         curation::contribute(contributions, self.0.clone());
+        catch_up::contribute(contributions, self.0.clone(), &self.2);
         album_notices::contribute(contributions, self.0.clone());
         members::contribute(contributions, self.0.clone());
         search::contribute(contributions, self.0.clone());
