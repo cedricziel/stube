@@ -213,3 +213,11 @@ Requires: client-architecture group 24 ("Drag and drop and Send to"); client-arc
 Requires: files group 45 ("Whether an object still exists").
 
 - [x] 31.1 Ask Files about the file of every track and folder image after Music was off (D5, migration 0006); prove with `catch_up::tests::only_a_file_that_is_gone_deletes_its_track`, `a_track_files_cannot_answer_for_is_kept`, `a_track_that_fails_does_not_hold_up_the_others`, `a_trashed_file_hides_its_track_and_deletes_nothing`, `a_picture_that_is_no_cover_stays_hidden_while_its_file_exists` and `what_a_run_hid_shows_again_when_its_file_was_restored_meanwhile`, and with the owner and another member in the step `music_catches_up_with_files_changed_while_it_was_off` of `music_link_uploads::files_from_an_upload_link_change_only_the_albums_they_came_with`.
+
+## 32. Songs in mounted folders
+
+Requires: files group 46 ("Mounted files in Photos and Music").
+
+- [x] 32.1 Read mounted songs from the rows in one job per household, behind uploads (D5, migration 0007); prove with `mounted::tests::songs_that_failed_before_are_read`, `a_disk_that_was_away_leaves_no_song_failed`, `an_absent_disk_does_not_keep_another_from_being_read`, `a_switch_off_in_the_middle_of_a_song_leaves_nothing_half_read`, `a_run_ends_after_its_share_and_queues_itself`, `a_song_that_cannot_be_read_fails_after_five_tries`, `a_song_that_takes_the_server_down_is_left_alone_in_the_end`, `a_rescan_reads_mounted_songs_in_their_own_run`, `ingest::tests::an_uploaded_song_is_indexed_while_mounted_songs_wait`, `a_moved_mounted_song_queues_no_job_and_refreshes_its_album`, `a_detached_folder_leaves_no_song` and `artwork::tests::a_mounted_album_is_left_as_it_is`.
+- [x] 32.2 Show who manages the household how many mounted songs are read; prove with `mounted::tests::a_member_whose_access_ended_sees_no_mounted_song` and the web test `tells who manages the household how far Music is with mounted folders`.
+- [ ] 32.3 Take the cover of a mounted album while its songs are read, without reading them again at each refresh.

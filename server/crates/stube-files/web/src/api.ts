@@ -277,6 +277,18 @@ export async function scanMount(
   await clientOf(api).POST("/api/files/v1/mounts/{id}/scan", { params: { path: { id: mount } }, body, signal });
 }
 
+/** Lets apps such as Music read the files of a mount in the background, or stops them. */
+export async function setMountReading(
+  api: ApiAccess,
+  mount: string,
+  on: boolean,
+  signal: AbortSignal,
+): Promise<void> {
+  const params = { path: { id: mount } };
+  const body = { background_reading: on };
+  await clientOf(api).PATCH("/api/files/v1/mounts/{id}", { params, body, signal });
+}
+
 /** Takes a mount out of Files; the files on the disk stay. */
 export async function detachMount(
   api: ApiAccess,

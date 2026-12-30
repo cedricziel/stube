@@ -6184,6 +6184,7 @@ class LibraryStatus {
     required this.artists,
     required this.failed,
     this.lastIndexedAt,
+    this.mounted,
     required this.pending,
     required this.tracks,
   });
@@ -6197,6 +6198,9 @@ class LibraryStatus {
     lastIndexedAt: json['last_indexed_at'] == null
         ? null
         : DateTime.parse(json['last_indexed_at'] as String),
+    mounted: json['mounted'] == null
+        ? null
+        : MountedSongs.fromJson(json['mounted'] as Map<String, dynamic>),
     pending: json['pending'] as int,
     tracks: json['tracks'] as int,
   );
@@ -6205,6 +6209,7 @@ class LibraryStatus {
   final int artists;
   final List<FailedIndex> failed;
   final DateTime? lastIndexedAt;
+  final MountedSongs? mounted;
   final int pending;
   final int tracks;
   Map<String, dynamic> toJson() => {
@@ -6213,6 +6218,7 @@ class LibraryStatus {
     'failed': failed.map((item) => item.toJson()).toList(),
     if (lastIndexedAt != null)
       'last_indexed_at': lastIndexedAt!.toUtc().toIso8601String(),
+    if (mounted != null) 'mounted': mounted!.toJson(),
     'pending': pending,
     'tracks': tracks,
   };
@@ -6796,6 +6802,20 @@ class MountScan {
     'skipped_too_deep': skippedTooDeep,
     'updated': updated,
   };
+}
+
+/// How far Music is with the songs in mounted folders.
+class MountedSongs {
+  const MountedSongs({required this.total, required this.waiting});
+
+  factory MountedSongs.fromJson(Map<String, dynamic> json) => MountedSongs(
+    total: json['total'] as int,
+    waiting: json['waiting'] as int,
+  );
+
+  final int total;
+  final int waiting;
+  Map<String, dynamic> toJson() => {'total': total, 'waiting': waiting};
 }
 
 /// The body of `POST /files/{id}/note-move`.

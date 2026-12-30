@@ -5631,6 +5631,7 @@ export interface components {
              * @description The latest successful index time among tracks visible to the caller.
              */
             last_indexed_at?: string | null;
+            mounted?: components["schemas"]["MountedSongs"] | null;
             /**
              * Format: int64
              * @description The household's tracks waiting for their first index.
@@ -5795,6 +5796,19 @@ export interface components {
         ModulesPage: {
             /** @description The modules the caller may see, in id order. */
             items: components["schemas"]["ModuleItem"][];
+        };
+        /** @description How far Music is with the songs in mounted folders. */
+        MountedSongs: {
+            /**
+             * Format: int64
+             * @description All songs in mounted folders.
+             */
+            total: number;
+            /**
+             * Format: int64
+             * @description Those Music has yet to read.
+             */
+            waiting: number;
         };
         /** @description An attachment as household admins see it. */
         MountItem: {

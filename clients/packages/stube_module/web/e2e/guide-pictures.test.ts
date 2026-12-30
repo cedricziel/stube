@@ -421,7 +421,7 @@ describe("the screens the guides show", () => {
   };
 
   it("files-mounts.md: the Mounts page", async () => {
-    const { page, close } = await mounts({ ...WIDE, height: 624 });
+    const { page, close } = await mounts({ ...WIDE, height: 730 });
     try {
       await page.getByRole("button", { name: "Check again: Old scans" }).waitFor();
       await save(page, "files/mounts.png");
