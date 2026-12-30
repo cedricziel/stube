@@ -772,8 +772,8 @@ export type PickerOutcome =
 export const ADD_LIMIT = 500;
 
 /** Why a set of this many photos cannot be added, or null when it can. */
-export const addBlock = (count: number): string | null =>
-  count > ADD_LIMIT ? `Choose up to ${String(ADD_LIMIT)} photos at a time` : null;
+export const addBlock = (count: number, texts: PhotosTexts = en): string | null =>
+  count > ADD_LIMIT ? texts.selection.addCap(ADD_LIMIT) : null;
 
 /**
  * What a failed add means for the picker. A missing album and one the member may only look at now

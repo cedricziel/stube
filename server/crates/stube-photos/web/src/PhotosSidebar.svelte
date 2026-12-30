@@ -129,7 +129,7 @@
   </li>
 {/snippet}
 
-<nav class="sidebar" aria-label={texts.nav.sections}>
+<nav class="sidebar" data-photos-sections aria-label={texts.nav.sections}>
   <div
     class="scroll"
     use:itemMenu={{

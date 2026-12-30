@@ -55,7 +55,7 @@
   });
 </script>
 
-<nav class="sections" aria-label={texts.nav.sections}>
+<nav class="sections" data-photos-sections aria-label={texts.nav.sections}>
   {#each sections as section (section.id)}
     <button
       type="button"
