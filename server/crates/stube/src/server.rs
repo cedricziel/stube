@@ -1897,7 +1897,7 @@ fn device_apps(
             let found = contributions
                 .get::<stube_sdk::WellKnownClaim>()
                 .any(|(module, claim)| {
-                    *module == manifest.id && manifest.protocols.contains(&claim.name())
+                    module == manifest.id && manifest.protocols.contains(&claim.name())
                 });
             Some(if found { app } else { app.at_its_own_address() })
         })

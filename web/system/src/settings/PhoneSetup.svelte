@@ -66,7 +66,7 @@
 </dl>
 <p class="type-body muted">{reach(server)}</p>
 <Tabs label={t.phone.device} tabs={devices}>
-  {#snippet panel(system)}
+  {#snippet panel(system: Device)}
     {@const steps = phone.reminders
       ? t.phone.reminders[system]
       : system === "iphone"
