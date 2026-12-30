@@ -137,6 +137,19 @@ void main() {
     expect(wide.height, greaterThanOrEqualTo(kMinInteractiveDimension));
   });
 
+  testWidgets('connect_follows_the_field_on_a_tall_phone', (tester) async {
+    phone(tester, width: 390, height: 844);
+    await pumpScreen(tester);
+    final t = tokens(tester);
+
+    final field = tester.getRect(find.byType(TextField));
+    expect(
+      tester.getRect(connectButton()).top - field.bottom,
+      lessThanOrEqualTo(t.space8),
+      reason: 'the button is where the eyes are, not at the far edge',
+    );
+  });
+
   group('connect_heading_is_a_header_and_first_in_focus_order', () {
     /// The labels of the semantics tree in the order a screen reader moves through it.
     List<String> reading(WidgetTester tester) {

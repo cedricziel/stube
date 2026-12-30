@@ -74,6 +74,11 @@ Every interactive `stube_ui` component SHALL have a semantics label, a touch tar
 - **THEN** the address is shown without `https://` and keeps `http://`, so two addresses that differ only in that still read differently, and when it is wider than its line it breaks after a dot, while a screen reader hears it whole
 - **AND** the address that is stored, compared, copied, shared or opened stays complete
 
+#### Scenario: One short question
+
+- **WHEN** a person is asked for the server's address or an invitation link on a tall phone
+- **THEN** the action comes right after the field, and an open keyboard keeps it above the keyboard
+
 ### Requirement: Primary workflows support touch, keyboard, and pointer
 
 Primary workflows SHALL expose visible action controls for touch, keyboard, and pointer input. Across resize, keyboard focus SHALL stay visible on the same control or move to the corresponding visible control. Screen readers SHALL announce selection changes and relevant playback state.

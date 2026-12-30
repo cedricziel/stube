@@ -15,7 +15,8 @@ bool stubeLargeText(BuildContext context) =>
 ///
 /// At large text ([stubeLargeText]) nothing is pinned: body and actions are one scroll, with the
 /// actions at the bottom of a page that has room and after the words on one that does not. An open
-/// keyboard keeps them pinned above it.
+/// keyboard keeps them pinned above it. A page that [StubeActionPage.follows] puts them right after
+/// the words at any text size.
 ///
 /// Each action is as wide as the column and at least [StubeTokens.controlLg] high, with a tap
 /// target of at least 48 dp, so a `FilledButton` or a `TextButton` placed here needs no sizing
@@ -23,13 +24,22 @@ bool stubeLargeText(BuildContext context) =>
 /// supplies everything else; a button's own `style:` overrides both. The first action is the one the page is for; the rest are quieter exits.
 class StubeActionPage extends StatefulWidget {
   /// Creates the page.
-  const StubeActionPage({required this.body, required this.actions, super.key});
+  const StubeActionPage({
+    required this.body,
+    required this.actions,
+    this.follows = false,
+    super.key,
+  });
 
   /// What the person reads and fills in; it scrolls.
   final Widget body;
 
   /// The buttons of the bottom region, from the main action to the quietest exit.
   final List<Widget> actions;
+
+  /// Whether the actions come right after the words, as for one short question, rather than
+  /// at the far edge of a tall screen. An open keyboard still keeps them above it.
+  final bool follows;
 
   @override
   State<StubeActionPage> createState() => _StubeActionPageState();
@@ -93,7 +103,7 @@ class _StubeActionPageState extends State<StubeActionPage> {
           // A Scaffold takes the keyboard out of the MediaQuery, so ask the
           // view, here where the room it takes is laid out.
           final follow =
-              stubeLargeText(context) &&
+              (widget.follows || stubeLargeText(context)) &&
               View.of(context).viewInsets.bottom == 0;
           // One tree for both, so the body keeps its state as the keyboard
           // comes and goes.
@@ -104,7 +114,9 @@ class _StubeActionPageState extends State<StubeActionPage> {
                   builder: (context, room) => SingleChildScrollView(
                     child: ConstrainedBox(
                       constraints: BoxConstraints(
-                        minHeight: follow ? room.maxHeight : 0,
+                        minHeight: follow && !widget.follows
+                            ? room.maxHeight
+                            : 0,
                       ),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
