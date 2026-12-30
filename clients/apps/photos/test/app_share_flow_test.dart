@@ -28,12 +28,6 @@ import 'package:photos/import/import_session.dart';
 import 'package:photos/import/inbox_takeover.dart';
 import 'package:photos/import/share_eligibility.dart'
     show EligibleAccount, Staged;
-import 'package:photos/import/share_flow.dart'
-    show
-        copiesStayWords,
-        openOrSignInWords,
-        shareFailureWords,
-        signInFirstWords;
 import 'package:photos/import/share_import_setup.dart';
 import 'package:photos/import/share_intake.dart';
 import 'package:photos/import/share_sheet.dart';
@@ -41,6 +35,7 @@ import 'package:photos/import/staging_area.dart'
     show StagingArea, StagingBounds;
 import 'package:photos/main.dart';
 import 'package:photos/photos_library_navigation.dart';
+import 'package:photos/texts/share_words.dart';
 import 'package:stube_core/stube_core.dart';
 
 import 'import/composition_support.dart' show CompositionWire, Req;
@@ -1070,7 +1065,10 @@ void main() {
         release.complete();
         await until(
           tester,
-          () => find.text(copiesStayWords).evaluate().isNotEmpty,
+          () => find
+              .text(const EnglishShareWords().copiesStay)
+              .evaluate()
+              .isNotEmpty,
           'the words that say the copies are removed later',
         );
 
@@ -1105,7 +1103,10 @@ void main() {
         release.complete();
         await until(
           tester,
-          () => find.text(copiesStayWords).evaluate().isNotEmpty,
+          () => find
+              .text(const EnglishShareWords().copiesStay)
+              .evaluate()
+              .isNotEmpty,
           'the words that say the copies are removed later',
         );
 
@@ -1732,14 +1733,17 @@ void main() {
         await until(
           tester,
           () => find
-              .text(shareFailureWords(confirmed: false))
+              .text(const EnglishShareWords().failed(confirmed: false))
               .evaluate()
               .isNotEmpty,
           'the failure to be told',
         );
 
         expect(bridge.log.where((c) => c == 'finish'), hasLength(1));
-        expect(find.text(shareFailureWords(confirmed: true)), findsNothing);
+        expect(
+          find.text(const EnglishShareWords().failed(confirmed: true)),
+          findsNothing,
+        );
         expect(confirm, findsNothing);
         expect(sent(), isEmpty);
       },
@@ -1820,7 +1824,7 @@ void main() {
       },
     );
 
-    const signInFirst = signInFirstWords;
+    final signInFirst = const EnglishShareWords().signInFirst;
 
     testWidgets(
       'a share made while a signed-in account can be opened says to open it or sign in, and the sheet comes when it opens',
@@ -1833,7 +1837,10 @@ void main() {
         await mount(tester, armed: setup());
         await until(
           tester,
-          () => find.text(openOrSignInWords).evaluate().isNotEmpty,
+          () => find
+              .text(const EnglishShareWords().openOrSignIn)
+              .evaluate()
+              .isNotEmpty,
           'the words that say to open an account or sign in',
         );
         expect(find.text(signInFirst), findsNothing);
@@ -1848,13 +1855,35 @@ void main() {
         );
 
         expect(
-          find.text(openOrSignInWords),
+          find.text(const EnglishShareWords().openOrSignIn),
           findsNothing,
           reason: 'the notice goes when an account opens',
         );
         expect(queues.single.scope, scopeOf(bea));
       },
     );
+
+    testWidgets('on a German phone the notice about a held share is German', (
+      tester,
+    ) async {
+      tester.platformDispatcher.localesTestValue = const [Locale('de')];
+      addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+      await arrange(tester);
+      alexSignedOut = true;
+      bridge
+        ..items = 2
+        ..active = const NativeShare(shareId: 1, itemCount: 2);
+      await mount(tester, armed: setup());
+
+      await until(
+        tester,
+        () => find
+            .text('Öffne zuerst ein Konto oder melde dich an.')
+            .evaluate()
+            .isNotEmpty,
+        'the German words',
+      );
+    });
 
     testWidgets(
       'a share made while signed out says to sign in first, once, and leaves it held',
@@ -1905,7 +1934,10 @@ void main() {
       await mount(tester, armed: setup());
       await until(
         tester,
-        () => find.text(openOrSignInWords).evaluate().isNotEmpty,
+        () => find
+            .text(const EnglishShareWords().openOrSignIn)
+            .evaluate()
+            .isNotEmpty,
         'the words that say to open an account or sign in',
       );
     }
@@ -1920,7 +1952,7 @@ void main() {
         // The browser sign-in takes longer than the notice stays up, and something else is said.
         await tester.pump(const Duration(seconds: 6));
         await tester.pump(const Duration(seconds: 1));
-        expect(find.text(openOrSignInWords), findsNothing);
+        expect(find.text(const EnglishShareWords().openOrSignIn), findsNothing);
         messenger(tester).showSnackBar(
           const SnackBar(
             content: Text('Another notice'),
@@ -1969,7 +2001,7 @@ void main() {
         bridge.controller.add(ShareArrived(bridge.active!));
         await elapse(tester);
         expect(find.text('Another notice'), findsOneWidget);
-        expect(find.text(openOrSignInWords), findsNothing);
+        expect(find.text(const EnglishShareWords().openOrSignIn), findsNothing);
 
         await tester.tap(find.textContaining('Open Bea'));
         await until(
@@ -1989,7 +2021,7 @@ void main() {
 
         expect(tester.takeException(), isNull);
         expect(
-          find.text(openOrSignInWords),
+          find.text(const EnglishShareWords().openOrSignIn),
           findsNothing,
           reason: 'it never shows once an account has opened',
         );
@@ -3428,7 +3460,7 @@ void main() {
         await until(
           tester,
           () => find
-              .text(shareFailureWords(confirmed: false))
+              .text(const EnglishShareWords().failed(confirmed: false))
               .evaluate()
               .isNotEmpty,
           'the failure to be told',
@@ -3441,12 +3473,18 @@ void main() {
     );
 
     test('the words after Add promise nothing about what was sent', () {
-      expect(shareFailureWords(confirmed: false), contains('Nothing was sent'));
       expect(
-        shareFailureWords(confirmed: true),
+        const EnglishShareWords().failed(confirmed: false),
+        contains('Nothing was sent'),
+      );
+      expect(
+        const EnglishShareWords().failed(confirmed: true),
         isNot(contains('Nothing was sent')),
       );
-      expect(shareFailureWords(confirmed: true), contains('Shared photos'));
+      expect(
+        const EnglishShareWords().failed(confirmed: true),
+        contains('Shared photos'),
+      );
     });
 
     testWidgets(

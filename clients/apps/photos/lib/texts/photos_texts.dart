@@ -27,6 +27,9 @@ abstract class PhotosTexts {
   static PhotosTexts ofScreen(BuildContext context) =>
       _in(StubeTranslated.languageOf(context));
 
+  /// The words of [language], for what is written for others to show.
+  static PhotosTexts inLanguage(StubeLanguage language) => _in(language);
+
   static PhotosTexts _in(StubeLanguage language) => switch (language) {
     StubeLanguage.english => const EnglishPhotosTexts(),
     StubeLanguage.german => const GermanPhotosTexts(),

@@ -299,6 +299,9 @@ void main() {
 
     expect(of(alex).language, 'de-x-formal');
     expect(of(bea).language, isNull);
+    // The extension shows the name the app writes: in the account's language, else the phone's.
+    expect(of(alex).label, 'Alex auf $home');
+    expect(of(bea).label, 'Bea auf $_secondServer');
   });
 
   testWidgets('an_app_that_is_not_armed_writes_nothing', (tester) async {
