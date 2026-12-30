@@ -9,7 +9,7 @@
 
   /** Null for everyone who does not manage the household. */
   let songs = $state.raw<components["schemas"]["LibraryStatus"]["mounted"]>();
-  const number = new Intl.NumberFormat("en");
+  const number = $derived(new Intl.NumberFormat(ctx.session.locale));
 
   onMount(() => {
     let timer: ReturnType<typeof setTimeout>;
