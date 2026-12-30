@@ -1164,14 +1164,19 @@ pub(crate) mod tests {
             let kind = bytes.get(..12).unwrap_or_default();
             assert_eq!(private_marks(bytes), [""; 0], "{kind:?}");
         }
-        let holds = |mark: &[u8]| {
+        // By its first bytes: libvips strips a JPEG's JFIF block with the rest.
+        let count = |at: usize, mark: &[u8]| {
             stored
                 .iter()
-                .filter(|bytes| bytes.windows(mark.len()).any(|window| window == mark))
+                .filter(|bytes| bytes.get(at..at + mark.len()) == Some(mark))
                 .count()
         };
         assert_eq!(
-            (holds(b"WEBP"), holds(b"JFIF"), holds(b"ftypavif")),
+            (
+                count(8, b"WEBP"),
+                count(0, &[0xFF, 0xD8, 0xFF]),
+                count(4, b"ftypavif")
+            ),
             (2, 2, 2)
         );
     }
