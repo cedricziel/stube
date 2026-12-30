@@ -37,7 +37,9 @@ class PhotosLinkProblem extends StatelessWidget {
         description: says.notFoundWhy(thing),
       );
     }
-    return ViewerProblemView(problem: problem, onRetry: onRetry, now: now);
+    return StubeScrollWhenTall(
+      child: ViewerProblemView(problem: problem, onRetry: onRetry, now: now),
+    );
   }
 }
 

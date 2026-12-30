@@ -22,19 +22,22 @@ const dentist = () =>
   occurrence("Dentist", "2027-03-17T09:00:00", "2027-03-17T09:30:00", {
     calendar: own,
   });
-const pickup = () =>
+const pickup = (more: Partial<Occurrence> = {}) =>
   occurrence("Pickup", "2027-03-17T09:00:00", "2027-03-17T09:30:00", {
     repeats: true,
     recurrence_id: DAY,
+    ...more,
   });
 
-async function start(row: Occurrence, status = 204) {
+async function start(row: Occurrence, status = 204, changes = true) {
   const fake = new Fake();
   fake.days = [row];
+  if (!changes)
+    fake.calendars = fake.calendars.map((one) => ({ ...one, can_change: false }));
   fake.calendars.push(place(club, "added", "Club", "green"));
   fake.event = (_, init) => {
     if (!init?.method)
-      return Response.json({ etag: '"now"', event: null, has_reminder: false });
+      return Response.json({ etag: '"now"', ical: "", event: null, has_reminder: false });
     if (status !== 204) return Fake.problem(status, "Refused");
     if (init.method === "DELETE") fake.days = [];
     return new Response(null, { status });
@@ -140,10 +143,12 @@ test("a repeating event says whether it is about one day or all", async () => {
   await rightClick(button);
   expect(offered()).toEqual([
     "Open this day",
+    "Open this and all following days",
     "Open all days",
     "Move all days to Private",
     "Move all days to Club",
     "Delete this day",
+    "Delete this and all following days",
     "Delete all days",
   ]);
   await choose("Delete this day");
@@ -155,6 +160,42 @@ test("a repeating event says whether it is about one day or all", async () => {
   await waitFor(() => {
     expect(fake.sent.map(({ path }) => path)).toEqual([
       `${EVENT}?recurrence_id=${encodeURIComponent(DAY)}`,
+    ]);
+  });
+});
+
+test("offers the following days, but not on the first day", async () => {
+  const { fake, view, button } = await start(pickup({ first: true }));
+  await rightClick(button);
+  expect(offered().join()).not.toContain("following");
+  await userEvent.keyboard("{Escape}");
+  // Nor to someone who can only see it.
+  cleanup();
+  const seen = await start(pickup(), 204, false);
+  await rightClick(seen.button);
+  expect(offered()).toEqual(["Open this day", "Open all days"]);
+  expect([...fake.sent, ...seen.fake.sent]).toEqual([]);
+  expect(view.queryByRole("dialog")).toBeNull();
+});
+
+test("deletes this and all following days after a question that names the day", async () => {
+  const { fake, view, button } = await start(pickup());
+  await rightClick(button);
+  await choose("Delete this and all following days");
+  const dialog = await view.findByRole("dialog");
+  expect(dialog.textContent).toMatch(/^Delete “.*” from .* 2027 on\?/);
+  expect(dialog.textContent).toContain("The days before it stay.");
+  expect(dialog.textContent).toContain("It cannot be undone.");
+  expect(fake.sent).toEqual([]);
+  await userEvent.click(
+    view.getByRole("button", { name: "Delete this and all following days" }),
+  );
+  await waitFor(() => {
+    expect(fake.sent.map(({ init, path }) => [init.method, path])).toEqual([
+      [
+        "DELETE",
+        `${EVENT}?recurrence_id=${encodeURIComponent(DAY)}&and_following=true`,
+      ],
     ]);
   });
 });
@@ -262,7 +303,7 @@ async function hours(rows: Occurrence[], as: "Day" | "Week") {
   fake.days = rows;
   fake.event = (_, init) => {
     if (!init?.method)
-      return Response.json({ etag: '"now"', event: null, has_reminder: false });
+      return Response.json({ etag: '"now"', ical: "", event: null, has_reminder: false });
     fake.days = fake.days.slice(1);
     return new Response(null, { status: 204 });
   };

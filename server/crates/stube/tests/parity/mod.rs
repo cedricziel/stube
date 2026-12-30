@@ -838,6 +838,7 @@ impl Fixture {
                     "files_move_note".to_owned(),
                     "files_list_note_tags".to_owned(),
                     "files_list_trash".to_owned(),
+                    "files_restore".to_owned(),
                     "music_list_tracks".to_owned(),
                     "music_get_track".to_owned(),
                     "music_list_albums".to_owned(),

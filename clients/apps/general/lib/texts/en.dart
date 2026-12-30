@@ -3,6 +3,7 @@ import 'devices_texts.dart';
 import 'hub_texts.dart';
 import 'members_texts.dart';
 import 'tasks_texts.dart';
+import 'transfers_texts.dart';
 
 /// Hub in English.
 class EnglishHubTexts extends HubTexts {
@@ -13,6 +14,8 @@ class EnglishHubTexts extends HubTexts {
   MembersTexts get members => const EnglishMembersTexts();
   @override
   DevicesTexts get devices => const EnglishDevicesTexts();
+  @override
+  TransfersTexts get transfers => const EnglishTransfersTexts();
   @override
   String copyValue(String label) => 'Copy ${label.toLowerCase()}';
   @override

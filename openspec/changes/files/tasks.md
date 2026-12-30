@@ -156,7 +156,8 @@ Requires: files group 9 ("Downloads and archives"), mcp-host group 5 ("Tool pipe
 
 Requires: mcp-host group 9 ("Confirmation of destructive tools"), mcp-host group 10 ("Idempotency over MCP").
 
-- [ ] 19.1 Add `files_create_folder`, `files_write`, `files_move`, `files_copy`, `files_trash` and `files_restore` with `ParityCase`s; prove with the parity runner, `files_write_over_quota_is_insufficient_storage` and `files_write_retry_with_same_idempotency_key_creates_one_file`
+- [x] 19.1a Add `files_restore` with REST/MCP parity tests, always-confirm approval and its target resolver; prove with `files_restore_matches_rest_for_file_and_folder`, `files_restore_explicit_parent_and_conflict_rename`, `files_restore_without_delete_or_edit_is_forbidden`, `files_restore_without_target_edit_is_forbidden`, `files_restore_needs_write_scope`, `files_restore_replays_once_and_hides_revoked_result`, `files_restore_requires_confirmation_and_names_destinations`, `files_restore_approval_fallback_and_long_names`, `files_restore_confirmation_re_resolves_parent_and_edit`, `files_restore_approval_invariant_for_hidden_original_parent`, `restore_approval_explicit_hidden_ancestor_is_invariant`, `restore_approval_shared_space_fallback_keeps_long_name`, `restore_approval_names_visible_item_and_destination`, `restore_approval_hides_invisible_names` and `restore_approval_bounds_long_unicode_names`
+- [ ] 19.1b Add `files_create_folder`, `files_write`, `files_move`, `files_copy` and `files_trash` with `ParityCase`s; prove with the parity runner, `files_write_over_quota_is_insufficient_storage` and `files_write_retry_with_same_idempotency_key_creates_one_file`
 - [ ] 19.2 Add `files_delete_permanently` and `files_empty_trash` (destructive, `DeletesData`); prove with `empty_trash_without_elicitation_requires_confirmation` and `confirmed_permanent_delete_matches_rest`
 - [ ] 19.3 Prove the parity coverage test lists every Files tool and that `extra_scopes` equal the REST routes'
 
@@ -342,6 +343,7 @@ Requires: files group 28 ("Web UI: bundle, views and live updates").
 
 - [x] 41.1 Check for authorized changes while the Files tab is visible and catch up on return. Prove with `shared_upload_without_a_shell_event`, `hidden_or_closed_window_stops_polling` and `revoked_space_rechecks_folder_access`. Check with two members in the embedded shell that a shared upload appears and a private upload stays private.
 - [x] 41.2 Keep following the folder after a temporary listing failure. Prove with `temporary_listing_failure_recovers_in_place`.
+- [x] 41.3 Replace a listing when the session ended or the server was restored. Prove with `ended_session_replaces_listing_with_sign_in_problem` and `ended_session_keeps_local_note`.
 
 Pilot check for #1604 (synthetic data, embedded shell in Chromium). With the Family space open, an invited editor uploaded over WebDAV. Before the fix the server listed the upload but the window stayed empty for 18 seconds. With the fallback the upload appeared and a private home file stayed absent (direct read returned 404). After a scheduled backup, a later upload appeared. Replacing the database and data volume from that backup caused the same page to receive 410, drop the later upload and show the next upload. The browser kept its pre-backup session at the same origin. This does not test expired sessions, sessions created after backup or a changed origin.
 

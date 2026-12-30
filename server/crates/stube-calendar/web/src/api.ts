@@ -156,12 +156,17 @@ export const signedOut = (error: unknown) =>
   error instanceof ProblemError &&
   (error.status === 401 || error.type === "urn:stube:problem:web:csrf-failed");
 
+/** Which days of an event are meant: this one, this and all following ones, or all. */
+export type Days = "one" | "following" | "all";
+
 /** An event, or one day of it, as the form opens it. */
 export interface Opened {
   id: string;
   calendar: string;
-  /** The day alone. None for the whole event. */
+  /** The day alone, or the first of the following ones. None for the whole event. */
   recurrence: string | null;
+  /** That day and all following ones. */
+  following: boolean;
   repeats: boolean;
   /** The day that the person chose it on, for the words of the form. */
   day: string;
@@ -176,24 +181,42 @@ export interface Opened {
 
 type Asked = Pick<
   Opened,
-  "id" | "calendar" | "recurrence" | "repeats" | "day" | "title"
+  "id" | "calendar" | "recurrence" | "following" | "repeats" | "day" | "title"
 >;
+
+/** The days in a request about an event. */
+export const daysOf = ({ recurrence, following }: Asked) => ({
+  ...(recurrence === null ? {} : { recurrence_id: recurrence }),
+  ...(following ? { and_following: true } : {}),
+});
+
+/**
+ * How many days were changed one by one: of all, or from a day on. They name their first date by
+ * the clocks of the series, as its start does.
+ */
+function changedDays(ical: string, from = "") {
+  const dates = ical.matchAll(/^RECURRENCE-ID(?:;[^:\r\n]*)?:(\d{8})/gim);
+  return [...dates].filter(([, date = ""]) => date >= from).length;
+}
 
 export async function read(ctx: ModuleContext, asked: Asked): Promise<Opened> {
   const { recurrence } = asked;
   const { data } = await clientOf(ctx).GET("/api/calendar/v1/events/{id}", {
     params: {
       path: { id: local(asked.id) },
-      query: recurrence === null ? {} : { recurrence_id: recurrence },
+      query: daysOf(asked),
     },
   });
   const { etag, event, has_reminder, ical } = data;
-  const whole = asked.repeats && recurrence === null;
+  const whole = asked.repeats && (recurrence === null || asked.following);
+  const from = asked.following
+    ? (event?.start.date ?? event?.start.date_time ?? "").slice(0, 10)
+    : "";
   const { title } = asked;
   return {
     ...asked,
     ...{ etag, event, has_reminder },
-    changed: whole ? (ical.match(/^RECURRENCE-ID[;:]/gim)?.length ?? 0) : 0,
+    changed: whole ? changedDays(ical, from.replaceAll("-", "")) : 0,
     title: event?.title === "" ? title : (event?.title ?? title),
   };
 }
@@ -202,11 +225,12 @@ export async function read(ctx: ModuleContext, asked: Asked): Promise<Opened> {
 export type Outcome = "cancelled" | "done" | "changed" | "denied";
 
 /** What to open for a row of the day list. */
-export const asked = (row: Occurrence, whole: boolean): Asked => ({
+export const asked = (row: Occurrence, days: Days): Asked => ({
   id: row.id,
   calendar: row.calendar,
   // A day without its series is still a day of its own.
-  recurrence: whole ? null : row.recurrence_id,
+  recurrence: days === "all" ? null : row.recurrence_id,
+  following: days === "following",
   repeats: row.repeats,
   day: row.start.slice(0, 10),
   title: row.title || "Untitled",

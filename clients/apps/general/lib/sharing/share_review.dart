@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:stube_module/stube_module.dart' show uploadClaimMargin;
 
+import '../texts/transfers_texts.dart';
 import 'share_targets.dart';
 import 'share_upload.dart';
 import 'shared_files.dart';
@@ -41,6 +42,8 @@ enum ShareReviewStep {
 
 /// Reads `GET /api/v1/ui/manifest` for the account's active household.
 typedef ShareManifestReader = Future<Map<String, Object?>> Function();
+
+typedef _Words = String Function(TransfersTexts says, String? language);
 
 /// The review of one share before anything is copied or uploaded (mobile-apps task 26.2d).
 ///
@@ -85,8 +88,8 @@ final class ShareReview extends ChangeNotifier {
   List<SharedFileInfo> _files = const [];
   List<ShareTarget> _targets = const [];
   ShareTarget? _selected;
-  String _householdName = 'this household';
-  String? _message;
+  String? _householdName;
+  _Words? _problem;
   bool _retryable = false;
   ShareUpload? _upload;
   Future<void>? _closing;
@@ -104,11 +107,12 @@ final class ShareReview extends ChangeNotifier {
   /// they choose among several.
   ShareTarget? get selected => _selected;
 
-  /// The household's name from the server, for the person to check.
-  String get householdName => _householdName;
+  /// The household's name from the server, for the person to check, or null without one.
+  String? get householdName => _householdName;
 
-  /// What stopped the share, in words, or null.
-  String? get message => _message;
+  /// What stopped the share, worded by [says] with the app's name in [language], or null.
+  String? message(TransfersTexts says, {String? language}) =>
+      _problem?.call(says, language);
 
   /// Whether Send can start now.
   bool get canSend =>
@@ -122,15 +126,12 @@ final class ShareReview extends ChangeNotifier {
     final files = await offer.source.describe(announced.generation);
     if (_ended) return;
     if (files == null || files.length != announced.count) {
-      return _end(
-        ShareReviewStep.unavailable,
-        'That share is no longer available. Share it again.',
-      );
+      return _end(ShareReviewStep.unavailable, (says, _) => says.shareGone);
     }
     if (files.any((file) => file.type != 'application/pdf')) {
       return _end(
         ShareReviewStep.notSupported,
-        shareProblemMessage(ShareProblem.notSupported),
+        (says, _) => says.shareProblem(ShareProblem.notSupported),
       );
     }
     final Map<String, Object?> manifest;
@@ -140,7 +141,7 @@ final class ShareReview extends ChangeNotifier {
       if (_ended) return;
       return _end(
         ShareReviewStep.unavailable,
-        "Couldn't check which apps take files. Check your connection and share again.",
+        (says, _) => says.shareAppsUnknown,
       );
     }
     if (_ended) return;
@@ -148,7 +149,7 @@ final class ShareReview extends ChangeNotifier {
     if (household is! Map<String, Object?> || household['id'] != householdId) {
       return _end(
         ShareReviewStep.unavailable,
-        "Couldn't check which apps take files. Share again.",
+        (says, _) => says.shareAppsOther,
       );
     }
     final name = household['name'];
@@ -161,7 +162,7 @@ final class ShareReview extends ChangeNotifier {
     ];
     _files = files;
     if (targets.isEmpty) {
-      return _end(ShareReviewStep.noTarget, 'No module accepts this type.');
+      return _end(ShareReviewStep.noTarget, (says, _) => says.shareNoApp);
     }
     _targets = targets;
     // The only module is shown chosen; with several, nothing is chosen for the person.
@@ -186,7 +187,7 @@ final class ShareReview extends ChangeNotifier {
     final target = _selected;
     if (!canSend || target == null) return;
     _step = ShareReviewStep.sending;
-    _message = null;
+    _problem = null;
     notifyListeners();
     final upload = _upload ??= ShareUpload(
       shareId: _newShareId(),
@@ -201,9 +202,13 @@ final class ShareReview extends ChangeNotifier {
     switch (result) {
       case ShareUploadCancelled():
         return;
-      case ShareUploadStopped(:final message, :final retryable, :final problem):
+      case ShareUploadStopped(:final problem, :final retryable, :final scope):
         _retryable = retryable || problem == ShareProblem.quota;
-        _end(ShareReviewStep.stopped, message, keepOpen: true);
+        _end(
+          ShareReviewStep.stopped,
+          (says, _) => says.shareProblem(problem, scope: scope),
+          keepOpen: true,
+        );
       case ShareUploaded(:final uploads):
         // A claim that lapsed while the module was busy cannot be used, and its copy is gone.
         final usableUntil = _now().add(uploadClaimMargin);
@@ -211,7 +216,7 @@ final class ShareReview extends ChangeNotifier {
           _retryable = false;
           return _end(
             ShareReviewStep.stopped,
-            'The upload expired before ${target.name} could take it. Share the file again.',
+            (says, language) => says.shareExpired(target.nameFor(language)),
             keepOpen: true,
           );
         }
@@ -236,7 +241,7 @@ final class ShareReview extends ChangeNotifier {
           _retryable = true;
           _end(
             ShareReviewStep.stopped,
-            "The files uploaded, but ${target.name} couldn't take them. Try again.",
+            (says, language) => says.shareNotTaken(target.nameFor(language)),
             keepOpen: true,
           );
         }
@@ -259,11 +264,11 @@ final class ShareReview extends ChangeNotifier {
 
   bool get _ended => _closing != null || _step == ShareReviewStep.closed;
 
-  /// Ends the share at [step] with [message]. A final step (not [keepOpen]) also makes the
+  /// Ends the share at [step] for [problem]. A final step (not [keepOpen]) also makes the
   /// platform forget the share: nothing more will be sent.
-  void _end(ShareReviewStep step, String message, {bool keepOpen = false}) {
+  void _end(ShareReviewStep step, _Words problem, {bool keepOpen = false}) {
     _step = step;
-    _message = message;
+    _problem = problem;
     if (!keepOpen) unawaited(offer.source.discard());
     notifyListeners();
   }

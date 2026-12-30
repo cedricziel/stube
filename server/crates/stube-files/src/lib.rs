@@ -369,6 +369,7 @@ impl Module for Files {
                 "rename_note" => Some(note_rename::target(module, ctx.principal(), args).await),
                 "mount_attach" => Some(mount_tools::target(module, ctx.principal(), args).await),
                 "move_note" => Some(note_move::target(module, ctx.principal(), args).await),
+                "restore" => Some(trash::target(module, ctx.principal(), args).await),
                 _ => None,
             }
         })
@@ -406,7 +407,7 @@ impl Module for Files {
                 "move_note" => note_move::call(module, ctx, args).await,
                 "list_note_tags" => note_tags::call(module, ctx, &args).await,
                 "versions" | "restore_version" => versions::call(module, ctx, action, args).await,
-                "list_trash" => trash::call(module, ctx, action, args).await,
+                "list_trash" | "restore" => trash::call(module, ctx, action, args).await,
                 _ => mcp::call(module, ctx, action, args).await,
             }
         })

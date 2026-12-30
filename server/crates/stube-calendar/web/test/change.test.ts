@@ -1,10 +1,10 @@
 import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import type { Fields } from "../src/form.ts";
 import type { Occurrence } from "../src/month.ts";
-import { calendar, events, Fake, id, occurrence } from "./fake.ts";
+import { calendar, events, Fake, id, local, occurrence } from "./fake.ts";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-03-17T10:00:00") });
@@ -36,6 +36,12 @@ const day: Fields = {
   repeat: null,
 };
 
+/** The series from that day on, without what is before it. */
+const rest: Fields = { ...choir, start: at("19:30"), end: at("21:00") };
+const FOLLOWING = "This and all following days";
+
+const low = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+
 interface Setup {
   row?: Partial<Occurrence>;
   series?: Fields | null;
@@ -58,7 +64,7 @@ function open({
       ...row,
     }),
   ];
-  const stored = { series, day, etag: '"one"' };
+  const stored = { series, day, etag: '"one"', ical: "" };
   fake.event = (path, init) => {
     const url = new URL(path, "https://stube.example");
     expect(url.pathname).toBe(events + "/" + id);
@@ -67,8 +73,12 @@ function open({
       if (named !== null) expect(named).toBe(recurrence);
       return Response.json({
         etag: stored.etag,
-        ical: "",
-        event: named === null ? stored.series : stored.day,
+        ical: stored.ical,
+        event: url.searchParams.has("and_following")
+          ? rest
+          : named === null
+            ? stored.series
+            : stored.day,
         has_reminder: reminder,
       });
     }
@@ -86,7 +96,7 @@ function open({
     fireEvent.input(view.getByLabelText(label), { target: { value } });
   const value = (label: string) =>
     (view.getByLabelText(label) as HTMLInputElement).value;
-  const choose = async (what: "Only this day" | "All days") => {
+  const choose = async (what: "Only this day" | "All days" | typeof FOLLOWING) => {
     await fireEvent.click(await title());
     await view.findByRole("dialog");
     await press(what);
@@ -135,6 +145,117 @@ test("asks for this day or the whole series", async () => {
   await press("Save");
   await view.findByRole("grid");
   expect(fake.bodies[1]).toEqual({ location: "Town hall" });
+});
+
+test("changes this and all following days", async () => {
+  // The day itself was moved to half past eight. The form is about the series.
+  const { fake, view, stored, press, type, value, choose } = open({
+    row: { start: local("2027-03-17T20:30:00"), changed: true },
+  });
+  stored.ical = [
+    "RECURRENCE-ID;TZID=Europe/Berlin:20270310T193000",
+    "RECURRENCE-ID;TZID=Europe/Berlin:20270324T193000",
+  ].join("\r\n");
+  await choose(FOLLOWING);
+  expect(
+    view.getByText(/^This and all following days, from Wednesday, 17 March 2027/),
+  ).toBeTruthy();
+  expect(value("Starts at")).toBe("19:30");
+  expect(view.getByRole("combobox", { name: "Repeats" })).toBeTruthy();
+  expect(view.getByRole("button", { name: `Delete ${low(FOLLOWING)}` })).toBeTruthy();
+  expect(await axeViolations(view.container)).toEqual([]);
+  // One day changed alone is before it, one after it.
+  await fireEvent.click(view.getByRole("combobox", { name: "Reminder" }));
+  await fireEvent.click(view.getByRole("option", { name: "10 minutes before" }));
+  await view.findByText(/^1 day was changed on its own/);
+  await press("Cancel");
+  await press("Discard");
+  await view.findByRole("grid");
+
+  await choose(FOLLOWING);
+  await type("Starts at", "20:00");
+  await press("Save");
+  await view.findByRole("grid");
+  expect(fake.bodies).toEqual([
+    {
+      start: at("20:00"),
+      end: at("21:30"),
+      recurrence_id: recurrence,
+      and_following: true,
+    },
+  ]);
+});
+
+test("goes back from the question with what was typed", async () => {
+  const { fake, view, press, type, value, choose } = open({
+    answers: [changedDays(1)],
+  });
+  await choose(FOLLOWING);
+  await type("Title", "Band");
+  await type("Notes", "Bring water");
+  await type("Starts at", "18:00");
+  await press("Save");
+  await view.findByRole("dialog", { name: "Lose 1 changed day?" });
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => {
+    expect(view.queryByRole("dialog")).toBeNull();
+  });
+  expect(["Title", "Notes", "Starts at"].map(value)).toEqual([
+    "Band",
+    "Bring water",
+    "18:00",
+  ]);
+  // The start as it was asks nothing, and the day keeps its change.
+  await type("Starts at", "19:30");
+  await press("Save");
+  await view.findByRole("grid");
+  expect(fake.bodies[1]).toEqual({
+    title: "Band",
+    notes: "Bring water",
+    recurrence_id: recurrence,
+    and_following: true,
+  });
+});
+
+test("the first day of a series has two choices", async () => {
+  const { view, title } = open({ row: { first: true } });
+  await fireEvent.click(await title());
+  await view.findByRole("dialog");
+  expect(view.queryByRole("button", { name: FOLLOWING })).toBeNull();
+  expect(view.getByRole("button", { name: "All days" })).toBeTruthy();
+});
+
+test("the choice of days works with the keyboard and fits a phone", async () => {
+  const { view, title } = open();
+  (await title()).focus();
+  await userEvent.keyboard("{Enter}");
+  const dialog = await view.findByRole("dialog");
+  expect(dialog.scrollWidth).toBe(dialog.clientWidth);
+  expect(await axeViolations(view.container)).toEqual([]);
+  const third = view.getByRole("button", { name: FOLLOWING });
+  for (let n = 0; n < 4 && document.activeElement !== third; n++)
+    await userEvent.keyboard("{Tab}");
+  expect(document.activeElement).toBe(third);
+  await userEvent.keyboard("{Enter}");
+  await view.findByRole("form", { name: "Choir" });
+  expect(view.getByText(/^This and all following days, from/)).toBeTruthy();
+});
+
+test("says why a series cannot be split", async () => {
+  const detail = "You can still change or delete only this day, or all days.";
+  const { fake, view, title, press } = open();
+  const answer = fake.event;
+  fake.event = (path, init) =>
+    path.includes("and_following")
+      ? Response.json(
+          { title: "Validation failed", errors: [{ pointer: "", detail }] },
+          { status: 400, headers: { "Content-Type": "application/problem+json" } },
+        )
+      : answer(path, init);
+  await fireEvent.click(await title());
+  await view.findByRole("dialog");
+  await press(FOLLOWING);
+  expect((await view.findByRole("alert")).textContent).toBe(detail);
 });
 
 test("opens an event without a repeat at once and sends nothing unchanged", async () => {

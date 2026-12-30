@@ -4,6 +4,7 @@ use crate::{
     fields::{Fault, Point, fault},
     values::length,
 };
+use jiff::Timestamp;
 use std::ops::Range;
 use stube_content_lines::{Line, fold};
 
@@ -108,6 +109,20 @@ impl Alarm<'_> {
                 let value = line.value().unwrap_or_default().trim();
                 !value.eq_ignore_ascii_case("NONE")
             })
+    }
+
+    /// The one instant at which it rings, when its time does not depend on the start.
+    pub(crate) fn moment(&self) -> Option<Timestamp> {
+        let clock = self.named("TRIGGER").next()?.value()?.trim();
+        (clock.len() == 16).then(|| clock.parse().ok())?
+    }
+
+    /// Where it has a name of its own, which no second alarm may have (RFC 9074, section 4).
+    pub(crate) fn identifiers(&self) -> impl Iterator<Item = Range<usize>> {
+        ["UID", "X-WR-ALARMUID"]
+            .into_iter()
+            .flat_map(|name| self.named(name))
+            .map(|line| line.range.clone())
     }
 
     pub(crate) fn minutes(&self) -> Option<i32> {

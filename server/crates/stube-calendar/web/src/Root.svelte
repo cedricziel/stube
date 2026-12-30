@@ -24,6 +24,7 @@
     signedOut,
     withPeople,
     type Calendar,
+    type Days,
     type Link,
     type Opened,
     type Outcome,
@@ -39,6 +40,7 @@
   import Import from "./Import.svelte";
   import type { Result } from "./form.ts";
   import {
+    continues,
     ITEMS,
     keyOf,
     type CalendarSteps,
@@ -615,23 +617,23 @@
     // Too many days to name one, or only one there is.
     if (event.repeats && !event.too_often && event.recurrence_id)
       choosing = event;
-    else void open(event, event.too_often);
+    else void open(event, event.too_often ? "all" : "one");
   }
 
-  async function open(row: Occurrence, whole: boolean) {
+  async function open(row: Occurrence, days: Days) {
     choosing = undefined;
     listing = undefined;
-    const opened = await look(row, whole);
+    const opened = await look(row, days);
     if (opened) openForm({ opened });
   }
 
   /** Reads an event. None when it cannot be opened, which the page then says. */
-  async function look(row: Occurrence, whole: boolean) {
+  async function look(row: Occurrence, days: Days) {
     notice = undefined;
     const current = ++generation;
     opening = true;
     try {
-      const opened = await read(ctx, asked(row, whole));
+      const opened = await read(ctx, asked(row, days));
       if (current === generation) return opened;
     } catch (error) {
       if (current !== generation) return;
@@ -643,7 +645,7 @@
         refuse(problem);
       } else if (problem?.status === 404) {
         await refresh();
-        notice = gone(asked(row, whole));
+        notice = gone(asked(row, days));
       } else
         notice =
           (problem?.status === 400 ? problem.errors[0]?.detail : undefined) ??
@@ -671,7 +673,7 @@
     events,
     calendar: steps,
     add: addOn,
-    open: (event: Occurrence, whole: boolean) => void open(event, whole),
+    open: (event: Occurrence, days: Days) => void open(event, days),
     read: look,
     done: acted,
   });
@@ -1233,12 +1235,19 @@
       title={event.title || "Untitled"}
       description="This event repeats. What do you want to open?"
     >
-      {#snippet actions()}
-        <Button onclick={() => (choosing = undefined)}>Cancel</Button>
-        <Button onclick={() => void open(event, true)}>All days</Button>
-        <Button variant="primary" onclick={() => void open(event, false)}>
+      <div class="which">
+        <Button variant="primary" onclick={() => void open(event, "one")}>
           Only this day
         </Button>
+        {#if continues(event, places ?? [])}
+          <Button onclick={() => void open(event, "following")}>
+            This and all following days
+          </Button>
+        {/if}
+        <Button onclick={() => void open(event, "all")}>All days</Button>
+      </div>
+      {#snippet actions()}
+        <Button onclick={() => (choosing = undefined)}>Cancel</Button>
       {/snippet}
     </Dialog>
   {/if}
@@ -1256,6 +1265,10 @@
     color: var(--ink);
     background: var(--surface);
     font: var(--type-body);
+  }
+  .which {
+    display: grid;
+    gap: var(--space-2);
   }
   header,
   .actions {

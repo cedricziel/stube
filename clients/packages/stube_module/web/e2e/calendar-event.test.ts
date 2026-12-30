@@ -56,6 +56,7 @@ test.skipIf(!existsSync(manifest) || !existsSync(join(SHELL_DIST, "importmap.jso
             end: `${on}T10:30:00+00:00`,
             all_day: false,
             repeats: false,
+            first: false,
             changed: false,
             recurrence_id: null,
             too_often: false,

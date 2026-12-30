@@ -196,6 +196,80 @@ describe("Files live updates", () => {
     expect(textOf(await ui.findByRole("textbox", { name: /^Text of/ }))).toBe("# Detour");
   });
 
+  it("ended_session_replaces_listing_with_sign_in_problem", async () => {
+    vi.useFakeTimers();
+    cleanup.push(() => {
+      vi.useRealTimers();
+    });
+    let ended = false;
+    let reads = 0;
+    const { el } = open(`/folder/${DOCS.id}`, {
+      ...folder(DOCS, [], [HOME_ROOT]),
+      [childrenPath(DOCS.id)]: () => {
+        reads += 1;
+        return ended
+          ? problem(401, "urn:stube:problem:unauthenticated", "Sign in again")
+          : Response.json({
+              items: [node(fileId(8), "family.jpg")],
+              next_cursor: null,
+              state: "s1",
+            });
+      },
+      [changesPath("s1")]: () =>
+        ended
+          ? problem(401, "urn:stube:problem:unauthenticated", "Sign in again")
+          : Response.json(NO_CHANGES),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(names(el)).toEqual(["family.jpg"]);
+    expect(reads).toBe(1);
+    ended = true;
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(el.querySelector("[role=alert]")?.textContent).toContain(
+      "Sign in again",
+    );
+    expect(names(el)).toEqual([]);
+    expect(reads).toBe(2);
+  });
+
+  it("ended_session_keeps_local_note", async () => {
+    let ended = false;
+    const { el, emit } = open(`/folder/${DOCS.id}`, {
+      ...folder(DOCS, [], [HOME_ROOT]),
+      [nodePath(DOCS.id)]: () => ended
+        ? problem(401, "urn:stube:problem:unauthenticated", "Sign in again")
+        : Response.json(DOCS),
+      [childrenPath(DOCS.id)]: () => ended
+        ? problem(401, "urn:stube:problem:unauthenticated", "Sign in again")
+        : Response.json({
+            items: [node(fileId(8), "family.jpg")],
+            next_cursor: null,
+            state: "s1",
+          }),
+      [changesPath("s1")]: () => ended
+        ? problem(401, "urn:stube:problem:unauthenticated", "Sign in again")
+        : Response.json(NO_CHANGES),
+    });
+    const ui = within(el);
+    fireEvent.click(await ui.findByRole("button", { name: "Upload" }));
+    fireEvent.click(await ui.findByText("Edit offline note"));
+    const note = new File(["# Bridge"], "directions.md");
+    fireEvent.change(await ui.findByLabelText("Markdown file"), {
+      target: { files: [note] },
+    });
+    const editor = await ui.findByRole("textbox", { name: /^Text of/ });
+    write(editor, "# Detour");
+    fireEvent.click(ui.getByText("Close"));
+    ended = true;
+    emit(changed("s2"));
+    expect(await ui.findByText("Sign in again")).toBeTruthy();
+    expect(names(el)).toEqual([]);
+    fireEvent.click(await ui.findByRole("button", { name: "Resume note" }));
+    expect(
+      textOf(await ui.findByRole("textbox", { name: /^Text of/ })),
+    ).toBe("# Detour");
+  });
+
   it("revoked_space_rechecks_folder_access", async () => {
     let calls = 0;
     const { el } = open(`/folder/${DOCS.id}`, {

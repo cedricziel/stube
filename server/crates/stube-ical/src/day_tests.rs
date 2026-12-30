@@ -129,6 +129,43 @@ fn each_day_says_what_it_is() {
 }
 
 #[test]
+fn a_series_says_which_day_is_its_first() {
+    let first = |source: &str, window: &Window| {
+        let days = occurrences(source, window).unwrap();
+        let first = days.iter().filter(|day| day.first);
+        first.map(|day| shown(day.start)).collect::<Vec<_>>()
+    };
+    let march = |day: &str| {
+        let next = window(day, "2027-06-01", "America/New_York");
+        [window("2027-03-01", "2027-06-01", "America/New_York"), next]
+    };
+    for (start, shown_as) in [
+        ("DTSTART;VALUE=DATE:20270302", "2027-03-02"),
+        ("DTSTART:20270302T090000Z", "2027-03-02T09:00:00Z"),
+        ("DTSTART:20270302T090000", "2027-03-02T14:00:00Z"),
+        (
+            "DTSTART;TZID=Europe/Berlin:20270302T090000",
+            "2027-03-02T08:00:00Z",
+        ),
+    ] {
+        let source = event(&format!("{start}\r\nRRULE:FREQ=WEEKLY"));
+        let [all, later] = march("2027-03-08");
+        assert_eq!(first(&source, &all), [shown_as], "{start}");
+        assert_eq!(first(&source, &later), [""; 0], "{start}");
+        // An event that does not repeat has no other days.
+        assert_eq!(first(&event(start), &all), [""; 0], "{start}");
+    }
+    let [all, _] = march("2027-03-08");
+    // Also when it was changed.
+    let moved = "END:VEVENT\r\nBEGIN:VEVENT\r\nUID:one\r\nDTSTAMP:20270101T000000Z\r\n\
+                 RECURRENCE-ID:20270302T080000Z\r\nDTSTART:20270304T090000Z";
+    let source = event(&format!(
+        "DTSTART;TZID=Europe/Berlin:20270302T090000\r\nRRULE:FREQ=WEEKLY\r\n{moved}"
+    ));
+    assert_eq!(first(&source, &all), ["2027-03-04T09:00:00Z"]);
+}
+
+#[test]
 fn a_window_starts_and_ends_at_midnight_of_its_zone() {
     let late = event("DTSTART:20270314T230000Z\nDTEND:20270315T010000Z");
     for (from, to, zone, found) in [
@@ -370,6 +407,7 @@ fn a_zone_from_the_file_changes_its_clocks() {
         let (own, known) = (read("Our own zone"), read("Europe/Berlin"));
         assert_ne!(own.len(), 0);
         assert_eq!(own, known, "{lines}");
+        assert_eq!(own[0].first, own[0].repeats, "{lines}");
     }
     // Without the changes the times would be wrong, so the event counts as unreadable.
     let single = source("Our own zone", "DTSTART;TZID=ZONE:20270327T023000");

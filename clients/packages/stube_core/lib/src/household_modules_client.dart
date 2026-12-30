@@ -36,13 +36,14 @@ ModuleDestination? moduleDestination(ModuleItem module, {String? language}) {
   if (name is! String || name.trim().isEmpty) return null;
   return ModuleDestination(
     id: module.id,
-    name: _nameIn(nav['names'], language) ?? name.trim(),
+    name: nameIn(nav['names'], language) ?? name.trim(),
     icon: icon is String ? icon : '',
   );
 }
 
-/// The name for [language] in [names], looked up from the whole tag to its first part.
-String? _nameIn(Object? names, String? language) {
+/// The name for [language], a BCP 47 tag, in the [names] of a navigation entry, looked up from the
+/// whole tag to its first part. Null when it has none.
+String? nameIn(Object? names, String? language) {
   if (names is! Map || language == null) return null;
   final byTag = {
     for (final MapEntry(:key, :value) in names.entries)
@@ -60,7 +61,7 @@ String? _nameIn(Object? names, String? language) {
 /// or has none, by the list itself. Null when the server names it nowhere.
 String? moduleName(ModuleItem module, {String? language}) =>
     moduleDestination(module, language: language)?.name ??
-    _nameIn(module.names, language) ??
+    nameIn(module.names, language) ??
     module.name;
 
 /// The destinations of the enabled [modules] that have a navigation entry, sorted by the name

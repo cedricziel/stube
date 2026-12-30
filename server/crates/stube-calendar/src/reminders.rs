@@ -4,11 +4,13 @@ use crate::{
     Store,
     api::named,
     calendars::CalendarSeenBy,
-    edit::input,
+    edit::{Days, input},
     fields::{CalendarEventChange, CalendarEventFields, CalendarReminder},
 };
 use serde_json::Value;
-use stube_ical::{NewReminder, Point, Resource, details, new_reminders, reminder_words};
+use stube_ical::{
+    NewReminder, Point, Resource, Timestamp, change_following, new_reminders, reminder_words,
+};
 use stube_sdk::{ModuleCtx, Principal, Problem};
 use uuid::Uuid;
 
@@ -99,6 +101,12 @@ async fn changed(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> Option
         args.retain(|name, _| name != "id" && name != "if_match");
     }
     let wanted: CalendarEventChange = input(serde_json::from_value(args)).ok()?;
+    if wanted.and_following
+        && let Ok(id) = &id
+        && let Some(found) = goes_on(ctx, principal, *id, &wanted).await
+    {
+        return Some(found);
+    }
     let mut timed = wanted.reminders.unwrap_or_default();
     // Without a time, one stays as it is.
     timed.retain(|one| one.minutes_before_start.is_some());
@@ -106,10 +114,10 @@ async fn changed(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> Option
         return None;
     }
     let start = wanted.start.and_then(|start| start.read("start").ok());
-    let day = wanted.recurrence_id;
+    let days = Days::named(wanted.recurrence_id, wanted.and_following).ok()?;
     let read = async {
         let (audience, source) = stored(ctx, principal, id?).await?;
-        let found = work(move || details(&source, day.as_deref()).ok()).await;
+        let found = work(move || days.details(&source).ok()).await;
         Ok::<_, Problem>((audience, found))
     };
     let Ok((audience, Some(found))) = read.await else {
@@ -121,6 +129,24 @@ async fn changed(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> Option
     timed.retain(|one| !present.contains(one));
     let new = timed.into_iter().map(|one| new(one, Some(&start)));
     Some((audience, new.collect()))
+}
+
+/// The reminders of the event that begins when a series is changed from a day on. All of them
+/// are new. `None` when no event begins, or the change is refused.
+async fn goes_on(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: Uuid,
+    wanted: &CalendarEventChange,
+) -> Option<Found> {
+    let (edit, day) = (wanted.read().ok()?, wanted.recurrence_id.clone()?);
+    let (audience, source) = stored(ctx, principal, id).await.ok()?;
+    let reminders = work(move || {
+        let split = change_following(&source, &day, "new", Timestamp::now(), &edit).ok()?;
+        split.ended?;
+        new_reminders(&split.event, None).ok()
+    });
+    Some((audience, reminders.await?))
 }
 
 /// The alarms of an event that is sent as text.

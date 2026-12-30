@@ -11,15 +11,17 @@ use serde_json::{Value, json};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
-use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
+use stube_sdk::mcp::{
+    IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec,
+};
 use stube_sdk::openapi::ToSchema;
 use stube_sdk::openapi::openapi::Response as ApiResponse;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::time::format_description::well_known::Rfc3339;
 use stube_sdk::time::{Duration, OffsetDateTime};
 use stube_sdk::{
-    ChangeKind, CoreProblem, ETag, FieldError, HouseholdTx, IfMatch, ModuleCtx, Page, PageRequest,
-    Problem, RouteSpec, TxScope, query_fingerprint,
+    ChangeKind, CoreProblem, ETag, FieldError, GlobalId, HouseholdTx, IfMatch, ModuleCtx, Page,
+    PageRequest, Problem, RouteSpec, TxScope, query_fingerprint,
 };
 use uuid::Uuid;
 
@@ -544,6 +546,219 @@ async fn restore_in(
     item_in(ctx, tx, principal, id).await
 }
 
+/// Rechecks that a stored restore answer is still the caller's to see before replaying it.
+async fn recheck_restored(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    value: &Value,
+) -> Result<(), Problem> {
+    let id = value["id"]
+        .as_str()
+        .and_then(|raw| raw.parse::<GlobalId>().ok())
+        .filter(|id| id.module() == crate::MODULE_ID && matches!(id.type_name(), "folder" | "file"))
+        .map(|id| id.uuid())
+        .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+    let node = row(tx, id).await?;
+    let kind = Kind::parse(&node.1)?;
+    let target = node.3.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    item_in(ctx, tx, principal, id).await?;
+    let authz = ctx.authz()?;
+    allow(authz, tx, principal, "delete", kind_object(kind, id)).await?;
+    let view = AuthzView { authz, principal };
+    check_target(ctx, tx, principal, id, target, &view).await
+}
+
+/// The node a restore call names by global file or folder ID.
+fn restore_id(args: &Value) -> Result<Uuid, Problem> {
+    let invalid = || {
+        Problem::validation([FieldError::new(
+            "/id",
+            "expected a global file or folder ID",
+        )])
+    };
+    let id: GlobalId = args["id"]
+        .as_str()
+        .unwrap_or_default()
+        .parse()
+        .map_err(|_| invalid())?;
+    if id.module() != crate::MODULE_ID || !matches!(id.type_name(), "folder" | "file") {
+        return Err(invalid());
+    }
+    Ok(id.uuid())
+}
+
+/// Fixed approval text before destination resolution when the item is hidden or missing.
+const HIDDEN_RESTORE_TARGET: &str = "A trashed item";
+/// Bound each displayed name independently so the host's target limit never drops the destination.
+const MAX_TARGET_ITEM_CHARS: usize = 27;
+const MAX_TARGET_DEST_CHARS: usize = 60;
+const MAX_TARGET_MAIN_CHARS: usize = 12;
+const RESTORE_VISIBILITY: &str = "Anyone who can view the destination folder can see this item.";
+
+fn bound_target_name(name: &str, max: usize) -> String {
+    let mut chars = name.chars();
+    let kept: String = chars.by_ref().take(max).collect();
+    if chars.next().is_some() {
+        format!("{kept}…")
+    } else {
+        kept
+    }
+}
+
+/// What a person is asked to approve for a restore: the item's name and the actual
+/// destination folder's name when the caller may view them.
+pub(crate) async fn target(
+    ctx: &ModuleCtx,
+    principal: &stube_sdk::Principal,
+    args: &Value,
+) -> String {
+    describe_target(ctx, principal, args)
+        .await
+        .unwrap_or_else(|_| HIDDEN_RESTORE_TARGET.to_owned())
+}
+
+async fn describe_target(
+    ctx: &ModuleCtx,
+    principal: &stube_sdk::Principal,
+    args: &Value,
+) -> Result<String, Problem> {
+    let id = restore_id(args)?;
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    // A hidden or missing item gets one fixed label before any destination lookup.
+    let Some(item_name) = visible_node_name(ctx, &mut tx, principal, id).await? else {
+        return Ok(HIDDEN_RESTORE_TARGET.to_owned());
+    };
+    let node = row(&mut tx, id).await?;
+    let item = bound_target_name(&item_name, MAX_TARGET_ITEM_CHARS);
+    let explicit = match args.get("parent") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(raw)) => Some(node_id(raw)?),
+        Some(_) => {
+            return Err(Problem::validation([FieldError::new(
+                "/parent",
+                "expected a global folder ID",
+            )]));
+        }
+    };
+    if let Some(parent) = explicit {
+        let destination_name = visible_folder_name(ctx, &mut tx, principal, parent).await?;
+        tx.commit().await?;
+        return Ok(match destination_name {
+            Some(name) => format!(
+                "{item} into {}. {RESTORE_VISIBILITY}",
+                bound_target_name(&name, MAX_TARGET_DEST_CHARS)
+            ),
+            None => format!("{item} into a folder. {RESTORE_VISIBILITY}"),
+        });
+    }
+    let before: Option<Uuid> = sqlx::query_scalar(
+        "SELECT trash_parent_id FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?
+    .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    let space_root = root_of(&mut tx, node.2).await?;
+    // Load the original folder once, then check visibility before liveness so a
+    // hidden or cut chain cannot make the prompt vary with hidden status.
+    let original_chain = match before {
+        Some(parent) => Chain::load(&mut tx, parent).await?,
+        None => None,
+    };
+    let original_visible = match &original_chain {
+        Some(chain) => {
+            let authz = ctx.authz()?;
+            let view = AuthzView { authz, principal };
+            chain.visible(&mut tx, &view).await?
+        }
+        None => None,
+    };
+    let (Some(original_chain), Some(path)) = (original_chain, original_visible) else {
+        tx.commit().await?;
+        return Ok(format!(
+            "{item} into its original folder, or the main folder if that folder is gone. {RESTORE_VISIBILITY}"
+        ));
+    };
+    if path.is_cut() {
+        let name = bound_target_name(&original_chain.node().name, MAX_TARGET_DEST_CHARS);
+        tx.commit().await?;
+        return Ok(format!(
+            "{item} into {name}, or the main folder if that folder is gone. {RESTORE_VISIBILITY}"
+        ));
+    }
+    let live = original_chain.is_live();
+    let root_name = path.nodes().first().map(|node| node.name.clone());
+    let destination_name = bound_target_name(&original_chain.node().name, MAX_TARGET_DEST_CHARS);
+    tx.commit().await?;
+    if live && before != Some(space_root) {
+        let main = root_name.map_or_else(
+            || "the main folder".to_owned(),
+            |name| {
+                format!(
+                    "{} main folder",
+                    bound_target_name(&name, MAX_TARGET_MAIN_CHARS)
+                )
+            },
+        );
+        return Ok(format!(
+            "{item} into {destination_name} (or {main} if the original folder is gone before you confirm). {RESTORE_VISIBILITY}"
+        ));
+    }
+    Ok(match root_name {
+        Some(name) => format!(
+            "{item} into {} (main folder). {RESTORE_VISIBILITY}",
+            bound_target_name(&name, MAX_TARGET_DEST_CHARS)
+        ),
+        None => format!("{item} into the main folder. {RESTORE_VISIBILITY}"),
+    })
+}
+
+async fn visible_node_name(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    id: Uuid,
+) -> Result<Option<String>, Problem> {
+    let Some(chain) = Chain::load(tx, id).await? else {
+        return Ok(None);
+    };
+    let authz = ctx.authz()?;
+    let view = AuthzView { authz, principal };
+    if chain.visible(tx, &view).await?.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(chain.node().name.clone()))
+}
+
+async fn visible_folder_name(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    id: Uuid,
+) -> Result<Option<String>, Problem> {
+    let Some(chain) = Chain::load(tx, id).await? else {
+        return Ok(None);
+    };
+    if chain.node().kind != Kind::Folder {
+        return Ok(None);
+    }
+    let authz = ctx.authz()?;
+    let view = AuthzView { authz, principal };
+    let Some(path) = chain.visible(tx, &view).await? else {
+        return Ok(None);
+    };
+    // A fully visible trashed destination keeps the generic wording; a visible
+    // folder below a hidden ancestor must not signal that ancestor's liveness.
+    if !path.is_cut() && !chain.is_live() {
+        return Ok(None);
+    }
+    Ok(Some(chain.node().name.clone()))
+}
+
 /// The space `node` belongs to.
 async fn space_of(tx: &mut HouseholdTx, node: Uuid) -> Result<Uuid, Problem> {
     let space: Option<(Uuid,)> = sqlx::query_as(
@@ -745,33 +960,58 @@ fn trash_item_schema() -> Value {
     item
 }
 
-pub(crate) fn tools() -> Result<[ToolSpec; 1], IncompleteTool> {
-    Ok([ToolSpec::builder(
-        "list_trash",
-        "Trash",
-        "Lists what is in a space's trash that the caller may view, newest first, with its original path, when and by whom it was trashed and when it may be purged. Give a space UUID from files_list, or omit space for your own Home, even when its only file is trashed. Pass next_cursor as cursor to continue.",
-    )
-    .input_schema(json!({
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-            "space": {"type": ["string", "null"], "description": "The space UUID from the space field of a Files item returned by files_list; omit to list your own Home"},
-            "cursor": {"type": "string"},
-            "limit": {"type": "integer", "description": "At most 200; 50 without it"}
-        }
-    }))
-    .output_schema(json!({
-        "type": "object",
-        "required": ["items", "next_cursor"],
-        "properties": {
-            "items": {"type": "array", "items": trash_item_schema()},
-            "next_cursor": {"type": ["string", "null"]}
-        }
-    }))
-    .annotations(ToolAnnotations::new(true, false, true, false))
-    .output_trust(OutputTrust::UserControlled)
-    .rest_counterpart("GET", "/spaces/{id}/trash")
-    .build()?])
+pub(crate) fn tools() -> Result<[ToolSpec; 2], IncompleteTool> {
+    Ok([
+        ToolSpec::builder(
+            "list_trash",
+            "Trash",
+            "Lists what is in a space's trash that the caller may view, newest first, with its original path, when and by whom it was trashed and when it may be purged. Give a space UUID from files_list, or omit space for your own Home, even when its only file is trashed. Pass next_cursor as cursor to continue.",
+        )
+        .input_schema(json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "space": {"type": ["string", "null"], "description": "The space UUID from the space field of a Files item returned by files_list; omit to list your own Home"},
+                "cursor": {"type": "string"},
+                "limit": {"type": "integer", "description": "At most 200; 50 without it"}
+            }
+        }))
+        .output_schema(json!({
+            "type": "object",
+            "required": ["items", "next_cursor"],
+            "properties": {
+                "items": {"type": "array", "items": trash_item_schema()},
+                "next_cursor": {"type": ["string", "null"]}
+            }
+        }))
+        .annotations(ToolAnnotations::new(true, false, true, false))
+        .output_trust(OutputTrust::UserControlled)
+        .rest_counterpart("GET", "/spaces/{id}/trash")
+        .build()?,
+        ToolSpec::builder(
+            "restore",
+            "Restore from trash",
+            "Restores a trashed file or folder after the person confirms. It appears in parent, else its original folder when it is still there, else the space root, and is visible there to everyone who can view that destination; a restored folder's descendants become reachable again. Name conflicts follow on_conflict: rename (the default) adds a number, fail refuses.",
+        )
+        .input_schema(json!({
+            "type": "object",
+            "required": ["id"],
+            "additionalProperties": false,
+            "properties": {
+                "id": {"type": "string", "description": "Global ID of the trashed file or folder"},
+                "parent": {"type": ["string", "null"], "description": "Global ID of the destination folder; the original folder when still live, else the space root"},
+                "on_conflict": {"type": "string", "enum": ["fail", "rename"], "default": "rename",
+                    "description": "Fail or add a number to a taken name"}
+            }
+        }))
+        .output_schema(crate::mcp::node_schema())
+        .transactional_replay()
+        .annotations(ToolAnnotations::new(false, false, false, false))
+        .always_confirm()
+        .output_trust(OutputTrust::UserControlled)
+        .rest_counterpart("POST", "/trash/{id}/restore")
+        .build()?,
+    ])
 }
 
 pub(crate) async fn call(
@@ -780,28 +1020,50 @@ pub(crate) async fn call(
     action: &str,
     args: Value,
 ) -> Result<Value, Problem> {
-    if action != "list_trash" {
+    if action == "list_trash" {
+        let space = match args.get("space") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .and_then(|raw| raw.parse::<Uuid>().ok())
+                    .ok_or_else(|| {
+                        Problem::validation([FieldError::new("/space", "expected a space UUID")])
+                    })?,
+            ),
+        };
+        let mut rest = args;
+        if let Some(fields) = rest.as_object_mut() {
+            fields.remove("space");
+        }
+        let page: PageRequest = serde_json::from_value(rest)
+            .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
+        let page = list_for(ctx, call.principal(), space, &page).await?;
+        return serde_json::to_value(page).map_err(|e| Problem::internal(&e));
+    }
+    if action != "restore" {
         return Err(Problem::core(CoreProblem::NotFound));
     }
-    let space = match args.get("space") {
-        None | Some(Value::Null) => None,
-        Some(value) => Some(
-            value
-                .as_str()
-                .and_then(|raw| raw.parse::<Uuid>().ok())
-                .ok_or_else(|| {
-                    Problem::validation([FieldError::new("/space", "expected a space UUID")])
-                })?,
-        ),
-    };
+    let id = restore_id(&args)?;
     let mut rest = args;
     if let Some(fields) = rest.as_object_mut() {
-        fields.remove("space");
+        fields.remove("id");
     }
-    let page: PageRequest = serde_json::from_value(rest)
+    let request: RestoreNode = serde_json::from_value(rest)
         .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
-    let page = list_for(ctx, call.principal(), space, &page).await?;
-    serde_json::to_value(page).map_err(|e| Problem::internal(&e))
+    let mut tx = ctx.begin(call.scope()).await?;
+    if let Some(ToolReplay::Stored(value)) = call.replay() {
+        recheck_restored(ctx, &mut tx, call.principal(), value).await?;
+        tx.commit().await?;
+        return Ok(value.clone());
+    }
+    let item = restore_in(ctx, &mut tx, call.principal(), id, request).await?;
+    let value = serde_json::to_value(item).map_err(|e| Problem::internal(&e))?;
+    if let Some(replay) = call.replay() {
+        replay.complete(&mut tx, &value).await?;
+    }
+    tx.commit().await?;
+    Ok(value)
 }
 
 /// One page of the trash: a `Page<TrashItem>` for the API document.

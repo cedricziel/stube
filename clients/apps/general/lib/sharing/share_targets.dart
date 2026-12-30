@@ -1,8 +1,11 @@
+import 'package:stube_core/stube_core.dart' show nameIn;
+
 /// A module that can take what another app shared to Hub (mobile-apps task 26.2a).
 final class ShareTarget {
   const ShareTarget._({
     required this.moduleId,
     required this.name,
+    required this._names,
     required this.icon,
     required this.route,
   });
@@ -12,6 +15,11 @@ final class ShareTarget {
 
   /// The module's own name for the person to read.
   final String name;
+
+  final Object? _names;
+
+  /// That name in [language], a BCP 47 tag, where the module has one.
+  String nameFor(String? language) => nameIn(_names, language) ?? name;
 
   /// The navigation icon advertised by the module, if any.
   final String? icon;
@@ -111,6 +119,7 @@ ShareTarget? _targetOf(Map<String, Object?> module, List<String> types) {
   return ShareTarget._(
     icon: icon is String ? icon : null,
     moduleId: id,
+    names: nav is Map<String, Object?> ? nav['names'] : null,
     name: label is String && label.trim().isNotEmpty ? label.trim() : id,
     route: routesByFit.first,
   );

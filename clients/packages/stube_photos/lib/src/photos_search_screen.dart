@@ -980,10 +980,12 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
           ),
         ),
       ),
-      PhotosSearchPhase.denied => _Live(
-        child: StubeProblemView(
-          problem: _problemOf(controller.failure!),
-          now: _now,
+      PhotosSearchPhase.denied => StubeScrollWhenTall(
+        child: _Live(
+          child: StubeProblemView(
+            problem: _problemOf(controller.failure!),
+            now: _now,
+          ),
         ),
       ),
       PhotosSearchPhase.reauthenticate => _Live(
@@ -997,8 +999,8 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
           ),
         ),
       ),
-      PhotosSearchPhase.failed => _Live(
-        child: _retryView(controller.failure!, controller.retry),
+      PhotosSearchPhase.failed => StubeScrollWhenTall(
+        child: _Live(child: _retryView(controller.failure!, controller.retry)),
       ),
       PhotosSearchPhase.results => _results(context),
     };

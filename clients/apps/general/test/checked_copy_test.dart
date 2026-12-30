@@ -10,6 +10,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/desktop_folder.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/german_screen.dart';
+
 const root = 'stube:files:folder:00000000-0000-4000-8000-000000000001';
 const folder = 'stube:files:folder:00000000-0000-4000-8000-000000000002';
 const nested = 'stube:files:folder:00000000-0000-4000-8000-000000000003';
@@ -246,4 +248,45 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('1 verified'), findsOneWidget);
   });
+  for (final (language, scale) in [
+    (StubeLanguage.german, 1.0),
+    (StubeLanguage.germanFormal, 2.0),
+  ]) {
+    testWidgets('the_checked_copy_is_in_${language.name}', (tester) async {
+      changed = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
+            child: StubeLanguageScope(
+              language: language,
+              chosen: language,
+              child: child!,
+            ),
+          ),
+          home: StubeTranslated(
+            child: CheckedCopyPage(
+              source: source,
+              active: () => active,
+              lifetime: CheckedCopyLifetime(),
+            ),
+          ),
+        ),
+      );
+      final formal = language == StubeLanguage.germanFormal;
+      await tester.pump();
+      expect(find.text('Geprüfte Kopie eines Ordners'), findsOneWidget);
+      expectGerman(tester, formal: formal);
+      await tester.tap(find.text('Trip'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Stube-New · 1 Datei geprüft'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Unvollständig'), findsOneWidget);
+      expect(find.textContaining('Trip/Day/: Inhalt hat sich'), findsOneWidget);
+    });
+  }
 }

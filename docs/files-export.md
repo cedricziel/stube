@@ -19,7 +19,7 @@ Each run copies the current visible tree, including unchanged files. Files reope
 
 Open **Settings → Checked folder copy**. Pick a managed folder directly under Home, such as **Photos**, then choose a private destination outside synced folders. Hub makes a new **Stube-…** directory there. It includes readable hidden items and never sends edits back. The files remain readable after access ends.
 
-Keep Hub open and leave the folders alone. Going back stops the copy and may leave partial files. Review the verified count and any **Incomplete** warnings, then open files offline as in step 5. Hub skips occupied or unsafe paths. Use the browser for Home itself or a folder deeper in the tree. Download ZIP does not check the saved contents.
+Keep Hub open and leave the folders alone. Going back stops the copy and may leave partial files. Review the verified count and any **Incomplete** warnings, then open files offline as in step 5. Hub skips occupied or unsafe paths. Use the browser for Home itself or a folder deeper in the tree. **Download ZIP** does not check the saved contents, but its files keep the **Modified** time shown in Files.
 
 ## If something is missing
 
