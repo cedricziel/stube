@@ -40,6 +40,7 @@ struct Shopping {
     let items: [Item]
     var chores: [Chore]?
     var isEmpty: Bool { items.isEmpty && (chores ?? []).isEmpty }
+    var otherLists: [ListInfo] { lists.filter { $0.id != selected } }
     var name: String? { lists.first { $0.id == selected }?.name }
   }
 

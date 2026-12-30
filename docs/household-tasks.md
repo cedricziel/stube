@@ -123,7 +123,7 @@ From `clients/apps/general`, run `flutter test test/tasks_tab_test.dart test/tas
 
 ## Read a shared list on Apple Watch
 
-Sign in to Hub on your paired iPhone and select your household. Open Hub on the Watch and turn the Digital Crown to scroll. Choose a shared list such as **Chores** to see weekly tasks and their next due dates. Private lists stay off the Watch.
+Sign in to Hub on your paired iPhone and select your household. Open Hub on the Watch and turn the Digital Crown to scroll. Under **Other lists**, tap **Chores** to see weekly tasks and their next due dates. Private lists stay off the Watch.
 
 Scroll past **Refresh** to check the version and build installed on your Watch. If weekly tasks are unavailable, update Hub on your iPhone and open it again.
 

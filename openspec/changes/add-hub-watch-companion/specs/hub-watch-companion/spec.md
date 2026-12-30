@@ -116,3 +116,9 @@ The Watch SHALL display its own marketing version and build number at the bottom
 - **WHEN** an authorized phone reply omits weekly tasks entirely
 - **THEN** the Watch explains that weekly tasks are unavailable and avoids claiming the list is empty.
 - **AND** a denial clears all household data while leaving the local build visible.
+
+#### Scenario: Switch from shopping to recurring chores
+
+- **WHEN** another shared list is available
+- **THEN** the Watch groups list buttons under “Other lists” with a disclosure chevron.
+- **AND** selecting Chores opens the new list at the top with its name in the navigation title and its weekly rows. Refreshing the same list preserves its scroll position.

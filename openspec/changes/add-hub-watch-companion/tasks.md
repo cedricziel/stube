@@ -32,6 +32,7 @@ Ship one group per PR. Start each task with the named failing test. Record simul
 
 - [ ] 1e.1 Start with `installedWatchBuild`. Show the local version and build beneath the list even without a phone connection.
 - [ ] 1e.2 Start with `weeklyRows`. Distinguish an older phone reply missing weekly data from an authorized empty list.
+- [ ] 1e.4 Start with `switchToChores`. Distinguish list buttons from tasks and open the selected list at the top.
 - [ ] 1e.3 Run Watch tests, build the embedded target and run verify and applicable CI.
 
 ## 2. Finish shopping on the Watch

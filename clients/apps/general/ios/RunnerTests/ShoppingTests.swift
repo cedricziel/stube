@@ -124,6 +124,25 @@ extension ShoppingTests {
     #expect(Shopping.buildLabel([:]) == nil)
   }
 
+  @Test func switchToChores() {
+    var reader = Shopping()
+    var value = response
+    value["lists"] = [["id": "l", "name": "Market"], ["id": "c", "name": "Chores"]]
+    let first = reader.begin()
+    reader.receive(value, for: first, at: now)
+    #expect(reader.page?.otherLists.map(\.name) == ["Chores"])
+    let next = reader.begin(list: "c")
+    #expect(next.arguments == ["context": "session", "list": "c"])
+    value["selected"] = "c"
+    value["items"] = []
+    value["chores"] = [["id": "bins", "title": "Bins", "due_on": "2026-12-31"]]
+    reader.receive(value, for: next, at: now)
+    #expect(reader.page?.name == "Chores")
+    #expect(reader.page?.chores?.first?.title == "Bins")
+    #expect(reader.page?.otherLists.map(\.name) == ["Market"])
+    #expect(reader.begin().list == "c")
+  }
+
   @Test func weeklyRows() throws {
     var value = response
     value["items"] = []

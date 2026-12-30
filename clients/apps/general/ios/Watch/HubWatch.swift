@@ -167,9 +167,23 @@ struct ShoppingView: View {
         } else if page.lists.isEmpty {
           Text("No shared shopping lists")
         }
-        ForEach(page.lists.filter { $0.id != page.selected }) { list in
-          Button(list.name) { phone.refresh(list: list.id) }
-            .accessibilityHint("Open shopping list")
+        if !page.otherLists.isEmpty {
+          Section("Other lists") {
+            ForEach(page.otherLists) { list in
+              Button {
+                phone.refresh(list: list.id)
+              } label: {
+                HStack {
+                  Text(list.name)
+                  Spacer()
+                  Image(systemName: "chevron.forward")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                }
+              }
+              .accessibilityHint("Open list")
+            }
+          }
         }
       }
       if shopping.loading {
@@ -184,6 +198,7 @@ struct ShoppingView: View {
           .listRowBackground(Color.clear)
       }
     }
+    .id(shopping.page?.selected)
     .focused($scrollFocused)
     .defaultFocus($scrollFocused, true)
     .task(id: shopping.updated) {
@@ -191,7 +206,7 @@ struct ShoppingView: View {
       if phase == .active && !Task.isCancelled { scrollFocused = true }
     }
     .onChange(of: phase) { _, phase in scrollFocused = phase == .active }
-    .navigationTitle("Shopping")
+    .navigationTitle(shopping.page?.name ?? "Lists")
     .task(id: shopping.deadline) {
       guard let deadline = shopping.deadline else { return }
       do {
