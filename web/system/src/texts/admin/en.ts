@@ -16,6 +16,9 @@ export const en = {
       setup: "Setup",
     },
     intros: {
+      apps: "Choose which apps this household uses.",
+      search: "Set how search reads text, or rebuild its index.",
+      signIn: "How people sign in and join this household.",
       backups: "Copies of this server, to get everything back after a failure.",
       storage: "See how much space each person uses and set limits.",
       data: "Take a copy of everything, or delete the household.",

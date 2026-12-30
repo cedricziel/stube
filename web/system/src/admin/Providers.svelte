@@ -182,7 +182,7 @@
 
 {#await isInstanceAdmin() then admin}
   {#if admin}
-    <section>
+    <section class="card">
       <h3 class="type-heading">{t.providers.title}</h3>
       <p class="type-meta muted">
         {t.providers.intro}
@@ -205,7 +205,7 @@
               {#each providers as provider (provider.id)}
                 <li class="row">
                   <div class="text">
-                    <span class="type-body-strong">
+                    <span class="name">
                       {provider.display_name}
                     </span>
                     <span class="type-meta muted">{provider.issuer}</span>
@@ -393,12 +393,6 @@
 </Dialog>
 
 <style>
-  section {
-    display: grid;
-    gap: var(--space-2);
-    margin-block-end: var(--space-8);
-  }
-
   .list {
     display: grid;
     margin: 0;
@@ -421,6 +415,14 @@
     gap: var(--space-1);
     min-inline-size: 12rem;
     overflow-wrap: anywhere;
+  }
+
+  .name {
+    font: var(--type-body-strong);
+  }
+
+  .text .type-meta {
+    font: var(--type-meta);
   }
 
   .form {

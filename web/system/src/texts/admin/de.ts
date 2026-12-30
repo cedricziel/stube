@@ -35,6 +35,10 @@ export const de: AdminTexts = {
       setup: "Einrichtung",
     },
     intros: {
+      apps: "Wähle aus, welche Apps dieser Haushalt nutzt.",
+      search:
+        "Lege fest, wie die Suche Texte liest, oder baue ihren Index neu auf.",
+      signIn: "Wie sich Personen anmelden und zum Haushalt dazukommen.",
       backups:
         "Backups dieses Servers, um nach einem Ausfall alles zurückzuholen.",
       storage:

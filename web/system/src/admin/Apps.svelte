@@ -96,11 +96,12 @@
 </script>
 
 <h2 class="type-title">{t.admin.sections.apps}</h2>
+<p class="intro">{t.admin.intros.apps}</p>
 <Loaded {load}>
   {#if failure}
     <p class="error" role="alert">{failure}</p>
   {/if}
-  <ul class="list">
+  <ul class="list card">
     {#each apps as app (app.id)}
       <li class="row">
         <div class="text">
@@ -189,6 +190,10 @@
     display: grid;
     flex: 1;
     gap: var(--space-1);
+  }
+
+  .text .type-meta {
+    font: var(--type-meta);
   }
 
   .muted {

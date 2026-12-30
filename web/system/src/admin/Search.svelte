@@ -122,23 +122,24 @@
 </script>
 
 <h2 class="type-title">{t.admin.sections.search}</h2>
+<p class="intro">{t.admin.intros.search}</p>
 <Loaded {load}>
-  <div class="form">
-    <div class="field">
-      <Select
-        label={t.search.language}
-        {options}
-        bind:value={language}
-        disabled={saving || rebuilding}
-        onchange={(value: string) => void changeLanguage(value)}
-      />
-      <p class="type-meta muted">
-        {t.search.languageAdvice}
-      </p>
-    </div>
-    {#if failure}
-      <p class="error" role="alert">{failure}</p>
-    {/if}
+  {#if failure}
+    <p class="error" role="alert">{failure}</p>
+  {/if}
+  <div class="card">
+    <Select
+      label={t.search.language}
+      {options}
+      bind:value={language}
+      disabled={saving || rebuilding}
+      onchange={(value: string) => void changeLanguage(value)}
+    />
+    <p class="type-meta muted">
+      {t.search.languageAdvice}
+    </p>
+  </div>
+  <div class="card">
     <div class="reindex">
       <Button
         disabled={rebuilding || saving}
@@ -163,19 +164,7 @@
 </Loaded>
 
 <style>
-  .form {
-    display: grid;
-    gap: var(--space-6);
-    max-inline-size: 32rem;
-  }
-
-  .field {
-    display: grid;
-    gap: var(--space-2);
-  }
-
-  .field p,
-  .reindex p {
+  p {
     margin: 0;
   }
 
@@ -191,7 +180,6 @@
   }
 
   .error {
-    margin: 0;
     color: var(--danger);
   }
 </style>

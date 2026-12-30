@@ -16,27 +16,20 @@
 </script>
 
 <h2 class="type-title">{t.admin.sections.signIn}</h2>
+<p class="intro">{t.admin.intros.signIn}</p>
 <Providers {ctx} />
-<section class="part">
+<section class="card">
   <JoinRules {ctx} />
 </section>
 {#await isInstanceAdmin(ctx) then admin}
   {#if admin}
-    <section class="part">
+    <section class="card">
       <RecoveryLinks {ctx} onmade={() => (made += 1)} />
     </section>
   {/if}
 {/await}
-<section class="part">
+<section class="card">
   {#key made}
     <Recoveries {ctx} />
   {/key}
 </section>
-
-<style>
-  .part {
-    display: grid;
-    gap: var(--space-2);
-    margin-block-end: var(--space-8);
-  }
-</style>

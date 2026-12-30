@@ -109,7 +109,7 @@
       {#each people as account (account.id)}
         <li class="row">
           <div class="text">
-            <span class="type-body-strong">{account.display_name}</span>
+            <span class="name">{account.display_name}</span>
             <span class="type-meta muted">
               {account.username}{account.recovery_link_expires_at
                 ? ` · ${t.recoveryLinks.worksUntil(when(account.recovery_link_expires_at))}`
@@ -241,6 +241,14 @@
     flex: 1 1 14rem;
     gap: var(--space-1);
     overflow-wrap: anywhere;
+  }
+
+  .name {
+    font: var(--type-body-strong);
+  }
+
+  .text .type-meta {
+    font: var(--type-meta);
   }
 
   .effects {
