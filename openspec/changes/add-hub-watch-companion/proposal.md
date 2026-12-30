@@ -6,6 +6,8 @@ A shopper pushing a cart wants to see what their partner just added and check it
 
 ## What Changes
 
+- Fix the first TestFlight reader. A shared Chores list can appear empty because it contains only weekly rows. Show those rows and their due dates, refresh when the Watch wakes and allow immediate Crown scrolling.
+
 - Deliver the companion inside Hub’s signed iPhone release so a household can install it without a separate listing. Keep physical acceptance open until tested.
 
 - Add a native watchOS companion to Hub on iPhone. Start with shared Shopping, then add Tasks for assigned chores and Today for the next event and due work.
