@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:material_ui/material_ui.dart' hide TableRow, TableCell;
-import 'package:stube_core/stube_core.dart' show HouseholdMember, StubeProblem;
+import 'package:stube_core/stube_core.dart'
+    show HouseholdMember, StubeProblem, newIdempotencyKey;
 import 'package:stube_core/tables.dart';
 import 'package:stube_module/stube_module.dart' as host;
 import 'package:stube_module/stube_module.dart' show StubeClient;
@@ -53,6 +55,37 @@ class _EditTarget {
 
 String _localId(String id) =>
     id.length > 36 ? id.substring(id.length - 36) : id;
+
+/// Keeps one create key per draft scope and serialized body until the replay window ends.
+class _DraftWrite {
+  static const _replayWindow = Duration(hours: 23);
+
+  String? _scope;
+  String? _body;
+  String? _key;
+  DateTime? _started;
+
+  /// Returns the key for [body], or null when repeating it could duplicate the write.
+  String? keyFor({
+    required String scope,
+    required Object body,
+    DateTime Function()? now,
+  }) {
+    final encoded = jsonEncode(body);
+    final at = (now ?? DateTime.now)();
+    final key = _key;
+    if (key != null && _scope == scope && _body == encoded) {
+      final age = at.difference(_started!);
+      if (age.isNegative || age >= _replayWindow) return null;
+      return key;
+    }
+    _scope = scope;
+    _body = encoded;
+    _key = newIdempotencyKey();
+    _started = at;
+    return _key;
+  }
+}
 
 bool _isDenied(StubeProblem problem) =>
     const {401, 403, 404}.contains(problem.status);
@@ -495,12 +528,26 @@ class _TablesState extends State<_Tables> {
         _lose(e);
         return;
       }
+      if (refresh && _table != null) {
+        setState(() {
+          _loadingDetail = false;
+          _notice = _problemText(e) ?? _copy.couldNotLoadTable;
+        });
+        return;
+      }
       setState(() {
         _loadingDetail = false;
         _problem = e;
       });
     } on Object {
       if (!_alive() || run != _tableRun) return;
+      if (refresh && _table != null) {
+        setState(() {
+          _loadingDetail = false;
+          _notice = _copy.couldNotLoadTable;
+        });
+        return;
+      }
       setState(() {
         _loadingDetail = false;
         _problem = _unavailable(_copy.couldNotLoadTable);
@@ -689,6 +736,7 @@ class _TablesState extends State<_Tables> {
 
   void _tableUpdated(HouseholdTable table) {
     if (!_alive()) return;
+    _tableRun++;
     final owner = table.role == TableRole.owner;
     if (!owner) _closeShare();
     setState(() {
@@ -702,6 +750,7 @@ class _TablesState extends State<_Tables> {
 
   void _tableRefreshed(HouseholdTable table) {
     if (!_alive()) return;
+    _tableRun++;
     if (table.role != TableRole.owner) {
       _closeShare();
       setState(() {
@@ -958,7 +1007,9 @@ class _TablesState extends State<_Tables> {
 
   void _openSchema(_SchemaMode mode, {TableField? field}) {
     if (!_alive()) return;
+    _openRowRun++;
     setState(() {
+      _openingRowId = null;
       _schemaMode = mode;
       _schemaField = field;
       _filterOpen = false;
@@ -1044,7 +1095,7 @@ class _TablesState extends State<_Tables> {
         if (_creating)
           _CreateTableForm(
             key: const ValueKey('create-table'),
-            api: _api,
+            client: widget.ctx.api,
             copy: copy,
             isCurrent: () =>
                 _alive() && _routeTableId == null && _problem == null,
@@ -1143,13 +1194,17 @@ class _TablesState extends State<_Tables> {
           ),
         if (editing == null && writer)
           FilledButton(
-            onPressed: () => setState(() {
-              _editing = const _EditTarget(null);
-              _schemaMode = null;
-              _columnsOpen = false;
-              _filterOpen = false;
-              _sortOpen = false;
-            }),
+            onPressed: () {
+              _openRowRun++;
+              setState(() {
+                _openingRowId = null;
+                _editing = const _EditTarget(null);
+                _schemaMode = null;
+                _columnsOpen = false;
+                _filterOpen = false;
+                _sortOpen = false;
+              });
+            },
             child: Text(copy.newRow),
           ),
       ],
@@ -1164,6 +1219,7 @@ class _TablesState extends State<_Tables> {
           _RowEditor(
             key: ValueKey('editor-${editing.row?.id ?? 'new'}'),
             api: _api,
+            client: widget.ctx.api,
             copy: copy,
             table: table,
             row: editing.row,
@@ -1237,7 +1293,8 @@ class _TablesState extends State<_Tables> {
               description: writer ? copy.noRowsWriter : copy.noRowsReader,
             )
           else ...[
-            if (MediaQuery.sizeOf(context).width >= tokens.breakpointCompact)
+            if (fields.isNotEmpty &&
+                MediaQuery.sizeOf(context).width >= tokens.breakpointCompact)
               _buildWideRows(context, copy, table, _rows!)
             else
               _buildCompactRows(context, copy, table, _rows!),
@@ -1689,7 +1746,7 @@ class _TablesState extends State<_Tables> {
 
 class _CreateTableForm extends StatefulWidget {
   const _CreateTableForm({
-    required this.api,
+    required this.client,
     required this.copy,
     required this.isCurrent,
     required this.onCreated,
@@ -1698,7 +1755,7 @@ class _CreateTableForm extends StatefulWidget {
     super.key,
   });
 
-  final TablesApi api;
+  final StubeClient client;
   final _TablesCopy copy;
   final bool Function() isCurrent;
   final ValueChanged<HouseholdTable> onCreated;
@@ -1711,6 +1768,7 @@ class _CreateTableForm extends StatefulWidget {
 
 class _CreateTableFormState extends State<_CreateTableForm> {
   final _name = TextEditingController();
+  final _draft = _DraftWrite();
   bool _busy = false;
   String? _failed;
 
@@ -1727,13 +1785,22 @@ class _CreateTableFormState extends State<_CreateTableForm> {
       setState(() => _failed = widget.copy.enterTableName);
       return;
     }
+    final body = TableTitle(title: title).toJson();
+    final key = _draft.keyFor(scope: 'create-table', body: body);
+    if (key == null) {
+      setState(() => _failed = widget.copy.retryExpired);
+      return;
+    }
     setState(() {
       _busy = true;
       _failed = null;
     });
     try {
-      final table = await widget.api.createTable(
-        body: TableTitle(title: title),
+      final table = await widget.client.post<HouseholdTable>(
+        '/api/tables/v1/tables',
+        body: body,
+        idempotencyKey: key,
+        decode: (json) => HouseholdTable.fromJson(json as Map<String, dynamic>),
       );
       if (!mounted || !widget.isCurrent()) return;
       widget.onCreated(table);
@@ -1831,7 +1898,7 @@ class _SchemaEditor extends StatefulWidget {
 
 class _SchemaEditorState extends State<_SchemaEditor> {
   late final TextEditingController _name;
-  late HouseholdTable _base = widget.table;
+  late HouseholdTable _base;
   TableFieldKind _kind = TableFieldKind.text;
   bool _busy = false;
   bool _reloading = false;
@@ -1842,6 +1909,7 @@ class _SchemaEditorState extends State<_SchemaEditor> {
   @override
   void initState() {
     super.initState();
+    _base = widget.table;
     final initial = switch (widget.mode) {
       _SchemaMode.renameTable => widget.table.title,
       _SchemaMode.renameField => widget.field?.name ?? '',
@@ -2061,6 +2129,7 @@ class _SchemaEditorState extends State<_SchemaEditor> {
 class _RowEditor extends StatefulWidget {
   const _RowEditor({
     required this.api,
+    required this.client,
     required this.copy,
     required this.table,
     required this.row,
@@ -2074,6 +2143,7 @@ class _RowEditor extends StatefulWidget {
   });
 
   final TablesApi api;
+  final StubeClient client;
   final _TablesCopy copy;
   final HouseholdTable table;
   final TableRow? row;
@@ -2092,6 +2162,7 @@ class _RowEditorState extends State<_RowEditor> {
   late TableRow? _base = widget.row;
   final _controllers = <String, TextEditingController>{};
   final _booleans = <String, bool?>{};
+  final _createDraft = _DraftWrite();
   bool _busy = false;
   bool _removing = false;
   bool _reloading = false;
@@ -2232,6 +2303,22 @@ class _RowEditorState extends State<_RowEditor> {
       widget.onClose();
       return;
     }
+    Map<String, dynamic>? addBody;
+    String? addKey;
+    if (base == null) {
+      addBody = NewTableRow(cells: _newCells()).toJson();
+      addKey = _createDraft.keyFor(
+        scope: 'add-row:${_localId(widget.table.id)}',
+        body: addBody,
+      );
+      if (addKey == null) {
+        setState(() {
+          _refused = null;
+          _failed = copy.retryExpired;
+        });
+        return;
+      }
+    }
     setState(() {
       _busy = true;
       _failed = null;
@@ -2240,9 +2327,11 @@ class _RowEditorState extends State<_RowEditor> {
     try {
       final TableRow saved;
       if (base == null) {
-        saved = await widget.api.addTableRow(
-          id: _localId(widget.table.id),
-          body: NewTableRow(cells: _newCells()),
+        saved = await widget.client.post<TableRow>(
+          '/api/tables/v1/tables/${_localId(widget.table.id)}/rows',
+          body: addBody,
+          idempotencyKey: addKey,
+          decode: (json) => TableRow.fromJson(json as Map<String, dynamic>),
         );
       } else {
         saved = await widget.api.editTableRow(

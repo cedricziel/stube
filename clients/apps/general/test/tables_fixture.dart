@@ -57,8 +57,32 @@ class TablesServer extends NativeServer {
   /// Holds the next row patch after it was accepted and before it is applied.
   Completer<void>? holdRowPatch;
 
+  /// How many create-table replies are lost after the table was stored.
+  int lostCreateReplies = 0;
+
+  /// How many add-row replies are lost after the row was stored.
+  int lostAddRowReplies = 0;
+
+  final _replays =
+      <String, ({String body, Map<String, dynamic> response, int? etag})>{};
+
   /// Holds the next row-list response after its snapshot was taken.
   Completer<void>? holdRowList;
+
+  /// Holds the next table-detail response after its snapshot was taken.
+  Completer<void>? holdTableRead;
+
+  /// Holds the next row-detail response after its snapshot was taken.
+  Completer<void>? holdRowGet;
+
+  /// Fails the next table-detail GET with this HTTP status (a problem body).
+  int? failNextTableReadStatus;
+
+  /// Throws a transport failure on the next table-detail GET.
+  bool failNextTableReadTransport = false;
+
+  /// How many table-detail GETs failed through the two knobs above.
+  int failedTableReads = 0;
 
   /// Holds the next export response before its stream is returned.
   Completer<void>? holdExportResponse;
@@ -103,7 +127,14 @@ class TablesServer extends NativeServer {
     exportListened = false;
     exportCancelled = false;
     holdRowList = null;
+    holdTableRead = null;
+    holdRowGet = null;
+    failNextTableReadStatus = null;
+    failNextTableReadTransport = false;
+    failedTableReads = 0;
     holdExportResponse = null;
+    lostCreateReplies = 0;
+    lostAddRowReplies = 0;
   }
 
   String? _accountOf(http.BaseRequest request) {
@@ -164,6 +195,24 @@ class TablesServer extends NativeServer {
         : jsonDecode(text) as Map<String, dynamic>;
   }
 
+  Map<String, dynamic> _copy(Object? value) =>
+      jsonDecode(jsonEncode(value)) as Map<String, dynamic>;
+
+  http.StreamedResponse? _replay(
+    http.BaseRequest request,
+    String account,
+    String key,
+    Map<String, dynamic> body,
+  ) {
+    final id = '${request.method} ${request.url.path} $account $key';
+    final seen = _replays[id];
+    if (seen == null) return null;
+    if (seen.body != jsonEncode(body)) {
+      return _problem(422, 'idempotency-key-reused');
+    }
+    return _ok(seen.response, etag: seen.etag);
+  }
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final path = request.url.path;
@@ -208,6 +257,14 @@ class TablesServer extends NativeServer {
         });
       }
       final body = await _body(request);
+      final replay = _replay(request, account, key!, body);
+      if (replay != null) {
+        if (lostCreateReplies > 0) {
+          lostCreateReplies--;
+          throw http.ClientException('Lost reply');
+        }
+        return replay;
+      }
       final id = _id();
       _tables[id] = <String, dynamic>{
         'title': body['title'],
@@ -216,7 +273,17 @@ class TablesServer extends NativeServer {
       };
       _rows[id] = {};
       _grants[id] = {};
-      return _ok(_table(id, account), etag: 1);
+      final response = _copy(_table(id, account));
+      _replays['${request.method} ${request.url.path} $account $key'] = (
+        body: jsonEncode(body),
+        response: response,
+        etag: 1,
+      );
+      if (lostCreateReplies > 0) {
+        lostCreateReplies--;
+        throw http.ClientException('Lost reply');
+      }
+      return _ok(response, etag: 1);
     }
 
     final id = tail[0];
@@ -235,7 +302,28 @@ class TablesServer extends NativeServer {
       }
       if (request.method != 'GET') return _problem(404, 'not-found');
       tableReads.add((id: id, account: account));
-      return _ok(_table(id, account), etag: revisionOf(id));
+      final failureStatus = failNextTableReadStatus;
+      if (failureStatus != null) {
+        failNextTableReadStatus = null;
+        failedTableReads++;
+        return _problem(
+          failureStatus,
+          failureStatus == 503 ? 'unavailable' : 'failed',
+        );
+      }
+      if (failNextTableReadTransport) {
+        failNextTableReadTransport = false;
+        failedTableReads++;
+        throw http.ClientException('connection lost');
+      }
+      final snapshot =
+          jsonDecode(jsonEncode(_table(id, account))) as Map<String, dynamic>;
+      final responseHold = holdTableRead;
+      if (responseHold != null) {
+        holdTableRead = null;
+        await responseHold.future;
+      }
+      return _ok(snapshot, etag: snapshot['revision'] as int);
     }
 
     if (tail[1] == 'fields') {
@@ -329,6 +417,14 @@ class TablesServer extends NativeServer {
           return _problem(403, 'forbidden');
         }
         final body = await _body(request);
+        final replay = _replay(request, account, key!, body);
+        if (replay != null) {
+          if (lostAddRowReplies > 0) {
+            lostAddRowReplies--;
+            throw http.ClientException('Lost reply');
+          }
+          return replay;
+        }
         final rowId = _id();
         final row = <String, dynamic>{
           'id': rowId,
@@ -336,13 +432,29 @@ class TablesServer extends NativeServer {
           'cells': body['cells'],
         };
         _rows[id]![rowId] = row;
-        return _ok(row, etag: 1);
+        final response = _copy(row);
+        _replays['${request.method} ${request.url.path} $account $key'] = (
+          body: jsonEncode(body),
+          response: response,
+          etag: 1,
+        );
+        if (lostAddRowReplies > 0) {
+          lostAddRowReplies--;
+          throw http.ClientException('Lost reply');
+        }
+        return _ok(response, etag: 1);
       }
       if (tail.length == 3) {
         final row = _rows[id]![tail[2]];
         if (row == null) return _problem(404, 'not-found');
         if (request.method == 'GET') {
-          return _ok(row, etag: row['revision'] as int);
+          final snapshot = jsonDecode(jsonEncode(row)) as Map<String, dynamic>;
+          final responseHold = holdRowGet;
+          if (responseHold != null) {
+            holdRowGet = null;
+            await responseHold.future;
+          }
+          return _ok(snapshot, etag: snapshot['revision'] as int);
         }
         if (role != 'owner' && role != 'editor') {
           return _problem(403, 'forbidden');
