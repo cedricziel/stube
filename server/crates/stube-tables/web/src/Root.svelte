@@ -18,6 +18,8 @@
     local,
     newKey,
     problemFrom,
+    type HouseholdApp,
+    type PublicationState,
     type Table,
   } from "./client.ts";
   import {
@@ -34,6 +36,7 @@
 
   let tables = $state.raw<Table[]>();
   let selected = $state.raw<Table>();
+  let publication = $state.raw<PublicationState>({ kind: "unknown" });
   let target = $state.raw<Target>(
     untrack(() => routeOf(ctx.route.path) ?? { kind: "list" }),
   );
@@ -50,6 +53,8 @@
   let alive = true;
   let generation = 0;
   let sync = 0;
+  let publicationRun = 0;
+  const APPS_CHANGED = "stube:dynamic-apps-changed";
 
   function sameTarget(a: Target, b: Target): boolean {
     if (a.kind !== b.kind) return false;
@@ -71,8 +76,10 @@
   function clear() {
     generation++;
     sync++;
+    publicationRun++;
     tables = undefined;
     selected = undefined;
+    publication = { kind: "unknown" };
     loading = false;
     loadingDetail = false;
     refreshing = false;
@@ -89,8 +96,10 @@
   function resetTo(next: ProblemError) {
     generation++;
     sync++;
+    publicationRun++;
     tables = [];
     selected = undefined;
+    publication = { kind: "unknown" };
     loading = false;
     loadingDetail = false;
     refreshing = false;
@@ -134,19 +143,74 @@
     }
   }
 
+  async function loadPublication(tableId: string, current: number) {
+    const run = ++publicationRun;
+    const live = (): boolean =>
+      !stopped(current) && run === publicationRun && selected?.id === tableId;
+    if (publication.kind !== "ready") publication = { kind: "unknown" };
+    try {
+      const { data } = await client.GET("/api/tables/v1/apps", {
+        signal: ctx.signal,
+      });
+      if (!live()) return;
+      let malformed = false;
+      for (const entry of data.items) {
+        if (!live()) return;
+        if (!isAppId(entry.id)) {
+          malformed = true;
+          continue;
+        }
+        let app: HouseholdApp;
+        try {
+          const { data } = await client.GET("/api/tables/v1/apps/{id}", {
+            params: { path: { id: local(entry.id) } },
+            signal: ctx.signal,
+          });
+          app = data;
+        } catch {
+          if (!live()) return;
+          publication = { kind: "failed" };
+          return;
+        }
+        if (!live()) return;
+        if (
+          !isAppId(app.id) ||
+          app.id !== entry.id ||
+          !isTableId(app.table_id)
+        ) {
+          publication = { kind: "failed" };
+          return;
+        }
+        if (app.table_id === tableId) {
+          publication = { kind: "ready", app };
+          return;
+        }
+      }
+      publication = malformed
+        ? { kind: "failed" }
+        : { kind: "ready", app: null };
+    } catch {
+      if (!live()) return;
+      publication = { kind: "failed" };
+    }
+  }
+
   async function openTarget(
     next: { kind: "table" | "app"; id: string },
     quiet = false,
   ) {
     const current = ++generation;
+    publicationRun++;
     if (!quiet) {
       problem = undefined;
       selected = undefined;
+      publication = { kind: "unknown" };
       loading = false;
       loadingDetail = true;
     }
     try {
       let tableId = next.id;
+      let app: HouseholdApp | undefined;
       if (next.kind === "app") {
         const { data } = await client.GET("/api/tables/v1/apps/{id}", {
           params: { path: { id: local(next.id) } },
@@ -161,6 +225,7 @@
           resetTo(notFound());
           return;
         }
+        app = data;
         tableId = data.table_id;
       }
       const { data } = await client.GET("/api/tables/v1/tables/{id}", {
@@ -177,6 +242,9 @@
           : tables.some((table) => table.id === data.id)
             ? tables.map((table) => (table.id === data.id ? data : table))
             : [data, ...tables];
+      if (app !== undefined) publication = { kind: "ready", app };
+      else if (data.role === "owner") void loadPublication(data.id, current);
+      else publication = { kind: "ready", app: null };
     } catch (error) {
       if (stopped(current)) return;
       const failure = problemFrom(
@@ -199,6 +267,7 @@
     if (parsed === undefined) {
       target = { kind: "list" };
       selected = undefined;
+      publication = { kind: "unknown" };
       problem = undefined;
       loadingDetail = false;
       creating = false;
@@ -214,11 +283,13 @@
     problem = undefined;
     if (parsed.kind === "list") {
       selected = undefined;
+      publication = { kind: "unknown" };
       loadingDetail = false;
       void refreshList();
       return;
     }
     selected = undefined;
+    publication = { kind: "unknown" };
     void openTarget(parsed);
   }
 
@@ -328,6 +399,26 @@
       tables = tables.map((table) => (table.id === next.id ? next : table));
   }
 
+  function published(app: HouseholdApp) {
+    if (selected?.id !== app.table_id) return;
+    publicationRun++;
+    publication = { kind: "ready", app };
+    window.dispatchEvent(new Event(APPS_CHANGED));
+  }
+
+  function unpublished(app: HouseholdApp) {
+    if (
+      selected?.id === app.table_id ||
+      (publication.kind === "ready" && publication.app?.id === app.id)
+    ) {
+      publicationRun++;
+      publication = { kind: "ready", app: null };
+    }
+    if (target.kind === "app" && target.id === app.id && selected !== undefined)
+      ctx.navigate(`/table/${local(selected.id)}`, { replace: true });
+    window.dispatchEvent(new Event(APPS_CHANGED));
+  }
+
   function lost(next: ProblemError) {
     resetTo(next);
   }
@@ -374,7 +465,13 @@
       <TableView
         {ctx}
         table={selected}
+        {publication}
         onupdate={update}
+        onpublished={published}
+        onunpublished={unpublished}
+        onpublicationretry={() => {
+          if (selected) void loadPublication(selected.id, generation);
+        }}
         onlost={lost}
         {refreshing}
         {refreshKey}

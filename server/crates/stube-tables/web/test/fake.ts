@@ -104,6 +104,7 @@ export class Fake {
   pageLimit: number | undefined;
   readonly sent: Sent[] = [];
   private nextId = 1;
+  private nextAppId = 1;
 
   static json(body: unknown, status = 200, headers?: HeadersInit) {
     return Response.json(body, {
@@ -115,6 +116,11 @@ export class Fake {
   private id() {
     const n = String(this.nextId++).padStart(2, "0");
     return `0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5c${n}`;
+  }
+
+  private appId() {
+    const n = String(this.nextAppId++).padStart(2, "0");
+    return `stube:tables:app:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e6b${n}`;
   }
 
   private find(id: string) {
@@ -167,15 +173,60 @@ export class Fake {
         items: this.immutable(this.members),
         next_cursor: null,
       });
-    const appAt = /^\/api\/tables\/v1\/apps\/([^/]+)$/.exec(url.pathname);
+    const appAt = /^\/api\/tables\/v1\/apps(?:\/([^/]+))?$/.exec(url.pathname);
     if (appAt) {
-      if (method !== "GET") return refused(404, "Not found");
       const local = appAt[1];
-      const found = this.apps.find((app) => app.id.slice(-36) === local);
-      if (!found) return refused(404, "Not found");
-      if (this.find(found.table_id) === undefined)
+      if (local === undefined) {
+        if (method === "GET") {
+          const items = [...this.apps]
+            .sort((a, b) => a.id.localeCompare(b.id))
+            .filter((app) => this.find(app.table_id) !== undefined)
+            .map(({ id, name, icon }) => ({ id, name, icon }));
+          return Fake.json({ items });
+        }
+        if (method === "POST") {
+          const { table_id, name, icon } = body as {
+            table_id: string;
+            name: string;
+            icon: string;
+          };
+          const table = this.find(table_id);
+          if (!table) return refused(404, "Not found");
+          if (table.role !== "owner") return refused(403);
+          const trimmed = name.trim();
+          const length = Array.from(trimmed).length;
+          if (length === 0 || length > 80 || /\p{Cc}/u.test(trimmed) || !icon)
+            return problem(
+              400,
+              "urn:stube:problem:validation",
+              "Validation failed",
+            );
+          if (this.apps.some((app) => app.table_id === table_id))
+            return problem(409, "urn:stube:problem:conflict", "Conflict");
+          const made: HouseholdApp = {
+            id: this.appId(),
+            table_id,
+            name: trimmed,
+            icon,
+          };
+          this.apps.push(made);
+          return Fake.json(this.immutable(made));
+        }
         return refused(404, "Not found");
-      return Fake.json(this.immutable(found));
+      }
+      const index = this.apps.findIndex((app) => app.id.slice(-36) === local);
+      if (index < 0) return refused(404, "Not found");
+      const found = this.apps[index];
+      if (!found) return refused(404, "Not found");
+      const table = this.find(found.table_id);
+      if (!table) return refused(404, "Not found");
+      if (method === "GET") return Fake.json(this.immutable(found));
+      if (method === "DELETE") {
+        if (table.role !== "owner") return refused(403);
+        this.apps.splice(index, 1);
+        return Fake.json(this.immutable(found));
+      }
+      return refused(404, "Not found");
     }
     const base = "/api/tables/v1/tables";
     if (url.pathname === base && method === "GET")
