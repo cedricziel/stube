@@ -1,6 +1,6 @@
 import type { ApiAccess } from "@stube/sdk";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { mount } from "../src/index.ts";
 import { pathId } from "../src/api.ts";
 import { uploads } from "../src/upload.ts";
@@ -19,11 +19,20 @@ import { DOCS, NOTE, notes } from "./note-server.ts";
 import { textOf, write } from "./writing.ts";
 
 const cleanup: (() => unknown)[] = [];
-afterEach(async () => {
+// The first page and the first look of axe cost a multiple of the next ones, so they come before the tests.
+beforeAll(async () => {
+  const { el, type, save } = await edit();
+  type("# Before");
+  fireEvent.click(save());
+  await axeViolations(el);
+  await clear();
+}, 60_000);
+afterEach(clear);
+async function clear(): Promise<void> {
   for (const off of cleanup.splice(0)) await off();
   await uploads.idle();
   document.body.replaceChildren();
-});
+}
 
 function open(server = notes()) {
   const el = document.createElement("div");
