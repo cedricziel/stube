@@ -8,7 +8,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 2. 24.1 to 24.6
 3. 8.1a, 8.2, 9.1, 9.3
 4. 10.0, 10.1, 10.3, 10.4, 12.1a, 19.3a
-5. 10.2, 10.5, 19.5
+5. 10.2, 10.5, 10.6, 19.5
 6. 25.5
 7. 9.2, 12.1b, 12.4
 8. 20.1a, 20.5
@@ -97,6 +97,7 @@ Requires: photos group 7 ("Sandboxed decoding and derivatives"); photos group 14
 - [x] 10.3 Add `photos.ml-process` claim, inference, write and yield loop (D9 steps 3 to 6, previews through `PhotosStore::preview`, at most 16 and 64 MiB, no transaction open during the call) on queue `ml` with concurrency 1 and priority -1; prove with failing tests `reading::tests::uploaded_photo_gets_embedding`, `reading::tests::revision_change_during_inference_is_not_overwritten`, `reading::tests::a_photo_deleted_during_inference_does_not_stop_the_others`, `reading::tests::job_yields_after_time_budget`, `reading::tests::no_transaction_is_open_while_the_worker_computes`, `reading::tests::a_batch_reads_at_most_64_mib`, `reading::tests::results_are_dropped_when_the_search_was_switched_off_meanwhile`, `reading::tests::a_photo_somebody_is_changing_does_not_stop_the_others`, `reading::tests::a_vector_of_another_dimension_is_not_stored`, and in `stube-jobs` `config::tests::ml_queue_runs_one_job`
 - [x] 10.4 Map worker failures to outcomes and per-asset failures with backoff and the 5-failure cut-off; prove with failing tests `reading::tests::worker_down_retries_without_failing_assets`, `reading::tests::fifth_invalid_image_marks_failed`, `reading::tests::a_worker_without_the_model_is_asked_again_later`. A disabled module's jobs wait in the job system itself (`stube-jobs` `claim.rs::jobs_of_disabled_module_stay_pending_and_run_after_reenable`)
 - [x] 10.5 Give way to previews and rest after library batches (D9 steps 2 and 6); prove with failing tests `reading::tests::no_batch_while_previews_are_made`, `reading::tests::a_long_backup_goes_first_though_its_photos_waited_for_an_hour`, `reading::tests::a_stuck_preview_does_not_stop_the_reading`, `reading::tests::a_photo_in_the_trash_does_not_stop_the_reading`, `reading::tests::nothing_is_asked_after_the_search_was_switched_off`, `reading::tests::new_photos_are_read_before_the_library`, `reading::tests::library_batches_rest_as_long_as_they_took`, `reading::tests::the_next_job_waits_for_the_rest_that_does_not_fit_in_this_one`
+- [x] 10.6 Ask for the photos of a batch one at a time when the worker broke at it, and count a failure for one that breaks it alone (D9); prove with failing tests `reading::tests::a_photo_that_breaks_the_worker_does_not_stop_the_others`, `reading::tests::a_photo_that_ends_the_worker_is_blamed_once_it_is_back`, `reading::tests::a_worker_that_stays_away_blames_no_photo_and_keeps_what_was_read`, `reading::tests::a_worker_that_fails_at_every_picture_blames_none` `ml::tests::a_worker_works_when_it_reads_a_picture` and `ml::tests::a_worker_that_calls_a_good_picture_invalid_does_not_work`
 
 ## 11. Model changes and reprocessing (`photos`)
 

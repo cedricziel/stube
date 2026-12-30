@@ -4,7 +4,9 @@
 
 use std::collections::BTreeMap;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use axum::extract::{DefaultBodyLimit, Multipart, Request, State};
 use axum::http::{StatusCode, header};
@@ -50,9 +52,19 @@ struct Shared {
     model: CatalogEntry,
     info: Mutex<Info>,
     failure: Mutex<Option<WorkerProblem>>,
+    breaking: Mutex<Option<Breaking>>,
+    down_until: Mutex<Option<Instant>>,
+    reads_nothing: AtomicBool,
     requests: Mutex<BTreeMap<String, usize>>,
     batches: Mutex<Vec<usize>>,
     gate: Arc<RwLock<()>>,
+}
+
+/// The pictures a worker breaks at, by how they end, and how long it is away each time.
+#[derive(Debug)]
+struct Breaking {
+    tag: Vec<u8>,
+    away: Vec<Duration>,
 }
 
 impl FakeWorker {
@@ -77,6 +89,9 @@ impl FakeWorker {
             }),
             model: model.clone(),
             failure: Mutex::default(),
+            breaking: Mutex::default(),
+            down_until: Mutex::default(),
+            reads_nothing: AtomicBool::default(),
             requests: Mutex::default(),
             batches: Mutex::default(),
             gate: Arc::default(),
@@ -121,6 +136,23 @@ impl FakeWorker {
         *lock(&self.shared.failure) = problem;
     }
 
+    /// Answers a call that brings a picture of `concept`, or any picture when that is empty,
+    /// with an error. Then it is away, as a worker that starts again: the first time as long
+    /// as `away` says first, and so on; the last one stays.
+    pub fn break_at(&self, concept: &str, away: &[Duration]) {
+        let tag = match concept {
+            "" => Vec::new(),
+            concept => tagged(&[], concept),
+        };
+        let away = away.iter().rev().copied().collect();
+        *lock(&self.shared.breaking) = Some(Breaking { tag, away });
+    }
+
+    /// Calls every picture invalid from now on, and answers otherwise as usual.
+    pub fn read_nothing(&self) {
+        self.shared.reads_nothing.store(true, Ordering::SeqCst);
+    }
+
     /// How often `path` was asked for.
     #[must_use]
     pub fn requests(&self, path: &str) -> usize {
@@ -137,6 +169,19 @@ impl FakeWorker {
     /// guard is dropped.
     pub async fn hold(&self) -> OwnedRwLockWriteGuard<()> {
         Arc::clone(&self.shared.gate).write_owned().await
+    }
+}
+
+impl Shared {
+    fn leave(&self) {
+        let away = lock(&self.breaking).as_mut().and_then(|breaking| {
+            if breaking.away.len() > 1 {
+                breaking.away.pop()
+            } else {
+                breaking.away.first().copied()
+            }
+        });
+        *lock(&self.down_until) = away.map(|away| Instant::now() + away);
     }
 }
 
@@ -163,7 +208,10 @@ async fn admit(State(shared): State<Arc<Shared>>, request: Request, next: Next) 
     if path.starts_with("/v1/") && !authorized {
         return refuse(WorkerProblem::Unauthenticated);
     }
-    let failure = *lock(&shared.failure);
+    let is_down = lock(&shared.down_until).is_some_and(|until| Instant::now() < until);
+    let failure = is_down
+        .then_some(WorkerProblem::ModelsLoading)
+        .or(*lock(&shared.failure));
     match failure {
         Some(problem) if path != "/healthz" => refuse(problem),
         _ => next.run(request).await,
@@ -203,6 +251,7 @@ async fn info(State(shared): State<Arc<Shared>>) -> Json<Info> {
 async fn image_embeddings(State(shared): State<Arc<Shared>>, mut form: Multipart) -> Response {
     let mut results = Vec::new();
     let mut asked = None;
+    let mut breaks = false;
     loop {
         let field = match form.next_field().await {
             Ok(Some(field)) => field,
@@ -216,13 +265,24 @@ async fn image_embeddings(State(shared): State<Arc<Shared>>, mut form: Multipart
         if is_model {
             asked = Some(String::from_utf8_lossy(&bytes).into_owned());
         } else {
+            breaks |= lock(&shared.breaking)
+                .as_ref()
+                .is_some_and(|breaking| bytes.ends_with(&breaking.tag));
             results.push(read(&bytes, shared.model.dimension));
         }
     }
     lock(&shared.batches).push(results.len());
     let _open = shared.gate.read().await;
+    if breaks {
+        shared.leave();
+        return refuse(WorkerProblem::Internal);
+    }
     if asked != Some(shared.model.key.to_string()) {
         return refuse(WorkerProblem::ModelUnavailable);
+    }
+    if shared.reads_nothing.load(Ordering::SeqCst) {
+        let error = ImageError::Invalid;
+        results.fill(ImageResult::Failed { error });
     }
     let model = shared.model.key.clone();
     Json(ImageEmbeddings { model, results }).into_response()

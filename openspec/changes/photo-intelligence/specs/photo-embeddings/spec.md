@@ -35,6 +35,11 @@ When Photos calls the intelligence hook's `preview_ready()` for an asset (new, o
 - **WHEN** the worker answers `image-invalid` for an asset five times
 - **THEN** the asset is marked failed for the active model, it is counted in `semantic.failed`, and it is not retried until an administrator requests a reprocess or the asset changes
 
+#### Scenario: One photo breaks the worker
+
+- **WHEN** the worker answers 500 or ends each time it is asked about one photo, and reads the others
+- **THEN** the other photos of its batch are embedded, and that photo is marked failed after five attempts
+
 #### Scenario: Household turned semantic search off
 
 - **WHEN** the household setting `semantic_search` is `false` and a photo's preview becomes ready

@@ -6,9 +6,10 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use bytes::Bytes;
 use stube_ml_proto::catalog::CatalogEntry;
 use stube_ml_proto::client::{ImagePart, MlError};
-use stube_ml_proto::wire::{ImageEmbeddings, ImageError, ImageResult, WorkerProblem};
+use stube_ml_proto::wire::{ImageError, ImageResult, WorkerProblem};
 use stube_sdk::db::sqlx;
 use stube_sdk::jobs::{JobCtx, JobHandler, JobOutcome};
 use stube_sdk::scope::{HouseholdTx, TxScope};
@@ -42,12 +43,17 @@ const FREE: &str = "h.semantic_on AND NOT EXISTS ( \
 /// How long to wait for a worker that lacks the model.
 const MODEL_WAIT: Duration = Duration::from_secs(600);
 
+/// How long a job waits for a worker that broke to work again, and how often it looks.
+const PATIENCE: Duration = Duration::from_secs(120);
+const LOOK: Duration = Duration::from_secs(1);
+
 /// After this many failures a photo is not read again until its picture changes.
 const MAX_FAILURES: i16 = 5;
 
 pub(super) struct Handler {
     reading: Reading,
     pub(super) budget: Duration,
+    pub(super) patience: Duration,
 }
 
 impl Handler {
@@ -55,15 +61,16 @@ impl Handler {
         Self {
             reading,
             budget: BUDGET,
+            patience: PATIENCE,
         }
     }
 }
 
 impl JobHandler for Handler {
     fn run(&self, job: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
-        let (reading, budget) = (self.reading.clone(), self.budget);
+        let (reading, budget, patience) = (self.reading.clone(), self.budget, self.patience);
         Box::pin(async move {
-            match read(&reading, &job, budget).await {
+            match read(&reading, &job, budget, patience).await {
                 Ok(()) => JobOutcome::Done,
                 Err(outcome) => outcome,
             }
@@ -73,7 +80,12 @@ impl JobHandler for Handler {
 
 /// Reads batch after batch until no photo waits, previews are being made, `budget` has passed or
 /// the job is cancelled.
-async fn read(reading: &Reading, job: &JobCtx, budget: Duration) -> Result<(), JobOutcome> {
+async fn read(
+    reading: &Reading,
+    job: &JobCtx,
+    budget: Duration,
+    patience: Duration,
+) -> Result<(), JobOutcome> {
     let Some(worker) = reading.worker().await? else {
         return Ok(());
     };
@@ -90,14 +102,7 @@ async fn read(reading: &Reading, job: &JobCtx, budget: Duration) -> Result<(), J
         let Some(batch) = Batch::claim(ctx, &scope).await? else {
             return Ok(());
         };
-        let read = batch.read(reading, worker, job, &scope).await;
-        let outcomes = match read {
-            Ok(outcomes) => outcomes,
-            Err(outcome) => {
-                batch.release(ctx, &scope).await?;
-                return Err(outcome);
-            }
-        };
+        let (outcomes, stopped) = batch.read(reading, worker, job, &scope, patience).await;
         match batch.write(ctx, &scope, worker.model(), outcomes).await {
             Ok(true) => {}
             Ok(false) => return Ok(()),
@@ -105,6 +110,9 @@ async fn read(reading: &Reading, job: &JobCtx, budget: Duration) -> Result<(), J
                 batch.release(ctx, &scope).await?;
                 return Err(outcome);
             }
+        }
+        if let Some(outcome) = stopped {
+            return Err(outcome);
         }
         let rest = if batch.of_library {
             batch_started.elapsed()
@@ -221,23 +229,21 @@ impl Batch {
         self.photos.keys().copied().collect()
     }
 
-    /// Asks the worker about every photo that has a preview.
+    /// Asks the worker about every photo that has a preview. When it cannot go on, it returns
+    /// what was read until then and how the job ends.
     async fn read(
         &self,
         reading: &Reading,
         worker: &Worker,
         job: &JobCtx,
         scope: &TxScope,
-    ) -> Result<BTreeMap<Uuid, Outcome>, JobOutcome> {
+        patience: Duration,
+    ) -> (BTreeMap<Uuid, Outcome>, Option<JobOutcome>) {
         let mut outcomes = BTreeMap::new();
         let mut asked = Vec::new();
-        let mut images = Vec::new();
         for asset in self.assets() {
             match reading.store.preview(scope, asset).await {
-                Ok(preview) => {
-                    asked.push(asset);
-                    images.push(ImagePart::new("preview.jpg", "image/jpeg", preview.into()));
-                }
+                Ok(preview) => asked.push((asset, preview)),
                 Err(problem) if problem.status() == http::StatusCode::NOT_FOUND => {
                     outcomes.insert(asset, Outcome::NoPreview);
                 }
@@ -247,29 +253,17 @@ impl Batch {
             }
         }
         if asked.is_empty() {
-            return Ok(outcomes);
+            return (outcomes, None);
         }
-        let model = worker.model();
-        let answer = tokio::select! {
-            biased;
-            () = job.cancelled() => return Err(retry("cancelled")),
-            answer = worker.client().image_embeddings(&model.key, images) => answer,
+        let stopped = match ask(worker, job, &asked).await {
+            Ok(read) => {
+                outcomes.extend(read);
+                None
+            }
+            Err(Fault::Worker(outcome)) => Some(outcome),
+            Err(Fault::Unclear) => one_by_one(worker, job, &asked, patience, &mut outcomes).await,
         };
-        let answer = answer.map_err(|error| worker_failed(&error))?;
-        if !fits(&answer, model, asked.len()) {
-            tracing::warn!(model = %model.key, "the photo worker's answer does not fit the question");
-            return Err(retry("ml-unavailable"));
-        }
-        let results = answer.results.into_iter().map(|result| match result {
-            ImageResult::Embedding { embedding } => Outcome::Read(embedding),
-            ImageResult::Failed { error } => Outcome::Failed(match error {
-                ImageError::Invalid => "image-invalid",
-                ImageError::TooLarge => "image-too-large",
-                ImageError::Unsupported => "image-unsupported",
-            }),
-        });
-        outcomes.extend(asked.into_iter().zip(results));
-        Ok(outcomes)
+        (outcomes, stopped)
     }
 
     /// Stores `outcomes`. A photo that changed or was deleted meanwhile is left out; if it is
@@ -455,19 +449,97 @@ impl Batch {
     }
 }
 
-/// Whether `answer` has one usable result of `model` for each of `asked` pictures.
-fn fits(answer: &ImageEmbeddings, model: &CatalogEntry, asked: usize) -> bool {
-    let usable = |result: &ImageResult| match result {
-        ImageResult::Embedding { embedding } => {
-            embedding.len() == model.dimension && embedding.iter().all(|value| value.is_finite())
-        }
-        ImageResult::Failed { .. } => true,
-    };
-    answer.model == model.key && answer.results.len() == asked && answer.results.iter().all(usable)
+/// Why the worker did not read what it was asked.
+enum Fault {
+    /// It cannot read any photo now; so the job ends.
+    Worker(JobOutcome),
+    /// It broke. It, or one of the photos, is to blame.
+    Unclear,
 }
 
-/// The photos are not to blame for `error`, so none of them counts it.
-fn worker_failed(error: &MlError) -> JobOutcome {
+/// Asks the worker about `photos` in one call.
+async fn ask(
+    worker: &Worker,
+    job: &JobCtx,
+    photos: &[(Uuid, Bytes)],
+) -> Result<Vec<(Uuid, Outcome)>, Fault> {
+    let images = photos
+        .iter()
+        .map(|(_, preview)| ImagePart::new("preview.jpg", "image/jpeg", preview.to_vec()));
+    let model = worker.model();
+    let answer = tokio::select! {
+        biased;
+        () = job.cancelled() => return Err(Fault::Worker(retry("cancelled"))),
+        answer = worker.client().image_embeddings(&model.key, images.collect()) => answer,
+    };
+    let answer = answer.map_err(|error| fault(&error))?;
+    if !worker.fits(&answer, photos.len()) {
+        tracing::warn!(model = %model.key, "the photo worker's answer does not fit the question");
+        return Err(Fault::Worker(retry("ml-unavailable")));
+    }
+    let results = answer.results.into_iter().map(|result| match result {
+        ImageResult::Embedding { embedding } => Outcome::Read(embedding),
+        ImageResult::Failed { error } => Outcome::Failed(match error {
+            ImageError::Invalid => "image-invalid",
+            ImageError::TooLarge => "image-too-large",
+            ImageError::Unsupported => "image-unsupported",
+        }),
+    });
+    Ok(photos
+        .iter()
+        .map(|(asset, _)| *asset)
+        .zip(results)
+        .collect())
+}
+
+/// Finds the photo that broke the worker in a call for all of `photos`. One that breaks it
+/// alone too counts a failure, but only when the worker reads other pictures again after it.
+/// Returns how the job ends when the worker does not.
+async fn one_by_one(
+    worker: &Worker,
+    job: &JobCtx,
+    photos: &[(Uuid, Bytes)],
+    patience: Duration,
+    outcomes: &mut BTreeMap<Uuid, Outcome>,
+) -> Option<JobOutcome> {
+    if !works_again(worker, job, patience).await {
+        return Some(retry("ml-unavailable"));
+    }
+    if let [(asset, _)] = photos {
+        outcomes.insert(*asset, Outcome::Failed("worker-failed"));
+        return None;
+    }
+    for photo in photos {
+        match ask(worker, job, std::slice::from_ref(photo)).await {
+            Ok(read) => outcomes.extend(read),
+            Err(Fault::Worker(outcome)) => return Some(outcome),
+            Err(Fault::Unclear) if works_again(worker, job, patience).await => {
+                outcomes.insert(photo.0, Outcome::Failed("worker-failed"));
+            }
+            Err(Fault::Unclear) => return Some(retry("ml-unavailable")),
+        }
+    }
+    None
+}
+
+/// Waits up to `patience` until the worker works.
+async fn works_again(worker: &Worker, job: &JobCtx, patience: Duration) -> bool {
+    let started = Instant::now();
+    loop {
+        if worker.works().await {
+            return true;
+        }
+        if started.elapsed() >= patience {
+            return false;
+        }
+        tokio::select! {
+            () = job.cancelled() => return false,
+            () = tokio::time::sleep(LOOK) => {}
+        }
+    }
+}
+
+fn fault(error: &MlError) -> Fault {
     if let MlError::Worker {
         problem,
         retry_after: wait,
@@ -475,13 +547,15 @@ fn worker_failed(error: &MlError) -> JobOutcome {
     } = error
     {
         match problem {
-            WorkerProblem::Overloaded => return retry_after(*wait, "ml-overloaded"),
+            WorkerProblem::Overloaded => {
+                return Fault::Worker(retry_after(*wait, "ml-overloaded"));
+            }
             WorkerProblem::ModelUnavailable => {
-                return retry_after(Some(MODEL_WAIT), "ml-model-unavailable");
+                return Fault::Worker(retry_after(Some(MODEL_WAIT), "ml-model-unavailable"));
             }
             _ => {}
         }
     }
     tracing::warn!(%error, "the photo worker could not read a batch");
-    retry("ml-unavailable")
+    Fault::Unclear
 }

@@ -197,8 +197,14 @@ impl World {
     }
 
     async fn process_for(&self, budget: Duration) -> JobOutcome {
+        self.process_with(budget, Duration::ZERO).await
+    }
+
+    /// `patience` is how long the reading waits for a worker that broke.
+    async fn process_with(&self, budget: Duration, patience: Duration) -> JobOutcome {
         let mut handler = batch::Handler::new(self.reading.clone());
         handler.budget = budget;
+        handler.patience = patience;
         handler.run(self.job(PROCESS), "{}".to_owned()).await
     }
 
@@ -572,6 +578,86 @@ async fn a_vector_of_another_dimension_is_not_stored() {
     assert_eq!(world.vectors().await, 0);
     assert_eq!(world.documents(), []);
     assert_eq!(world.row(photo).await, Some((true, 0, None)));
+}
+
+/// Makes every photo that waits for its next attempt due.
+const NOW: &str = "UPDATE m_photos.ml_asset_state SET next_attempt_at = now() \
+                   WHERE clip_needed AND $1 IS NOT NULL";
+
+#[tokio::test]
+async fn a_photo_that_breaks_the_worker_does_not_stop_the_others() {
+    let world = World::new().await;
+    world.worker.break_at("Absturz", &[]);
+    let bad = world.photo("Absturz").await;
+    let mut good = Vec::new();
+    for _ in 0..3 {
+        good.push(world.photo("Hund").await);
+    }
+    world.kick().await;
+
+    for failures in 1..=5 {
+        assert_eq!(world.process().await, JobOutcome::Done);
+        let failed = Some("worker-failed".to_owned());
+        let row = Some((failures < 5, failures, failed));
+        assert_eq!(world.row(bad).await, row);
+        for photo in &good {
+            assert_eq!(world.row(*photo).await, Some((false, 0, None)));
+        }
+        world.run(NOW, bad).await;
+    }
+
+    assert_eq!(world.vectors().await, 3);
+    assert!(!world.kick().await, "nothing waits any more");
+}
+
+#[tokio::test]
+async fn a_photo_that_ends_the_worker_is_blamed_once_it_is_back() {
+    let world = World::new().await;
+    world
+        .worker
+        .break_at("Absturz", &[Duration::from_millis(300)]);
+    let bad = world.photo("Absturz").await;
+    let good = world.photo("Hund").await;
+    world.kick().await;
+
+    let (budget, patience) = (Duration::from_secs(60), Duration::from_secs(20));
+    let outcome = world.process_with(budget, patience).await;
+
+    assert_eq!(outcome, JobOutcome::Done);
+    assert_eq!(world.vector(good).await, Some(dog()));
+    assert_eq!(world.row(bad).await.unwrap().1, 1);
+}
+
+#[tokio::test]
+async fn a_worker_that_stays_away_blames_no_photo_and_keeps_what_was_read() {
+    let world = World::new().await;
+    let good = world.photo("Hund").await;
+    let bad = world.photo("Absturz").await;
+    world.kick().await;
+    // It is back at once after the batch, and stays away after the bad photo alone.
+    let away = [Duration::ZERO, Duration::from_secs(600)];
+    world.worker.break_at("Absturz", &away);
+
+    let outcome = world.process().await;
+
+    assert_eq!(retried(&outcome), ("ml-unavailable", None));
+    assert_eq!(world.vector(good).await, Some(dog()));
+    assert_eq!(world.row(bad).await, Some((true, 0, None)));
+}
+
+#[tokio::test]
+async fn a_worker_that_fails_at_every_picture_blames_none() {
+    let world = World::new().await;
+    let photos = [world.photo("Hund").await, world.photo("Hund").await];
+    world.kick().await;
+    world.worker.break_at("", &[]);
+
+    let outcome = world.process().await;
+
+    assert_eq!(retried(&outcome), ("ml-unavailable", None));
+    for photo in photos {
+        assert_eq!(world.row(photo).await, Some((true, 0, None)));
+    }
 }
 
 #[tokio::test]
