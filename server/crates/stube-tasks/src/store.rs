@@ -100,7 +100,7 @@ fn missing() -> Problem {
 
 impl Store {
     /// Checks live access before a read. A request that writes or repeats an answer uses
-    /// [`Self::holding`].
+    /// `holding`.
     ///
     /// # Errors
     /// Requires an account that may use a list, and a working database.
