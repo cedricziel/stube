@@ -365,3 +365,4 @@ Requires: files group 30 ("Web UI: open-with, sharing, link mode, phone layout")
 Photos needs it to catch up after it was off (photos SA-12); Music keeps rows of its own for files in the same way.
 
 - [x] 45.1 Add `Content::presence` and `ContentSource::presence` (D15, module contract 1.45) and answer them for `files/file` from the rows; prove with `stube-blobs` `tests/content.rs::presence_answers_the_job_of_a_subscribing_module_only`, `presence_is_unknown_while_the_owner_is_off_or_the_type_has_no_source`, `presence_passes_an_error_of_the_source_on` and `stube-files` `tests/mount_loss.rs::only_a_file_without_a_row_is_gone`.
+- [x] 45.2 Share the steps of catching up as `stube_sdk::catch_up` (module contract 1.46) for Photos and Music; prove with the unchanged outcomes of `stube-photos` `catch_up::tests`.

@@ -1,361 +1,114 @@
-//! `photos.catch-up`: makes up for the Files events that a household's photos missed.
-//!
-//! While a household has Photos off, Files' events pass it by. Turning it on again replays the
-//! files that exist, which says nothing about a photo whose file was trashed or deleted
-//! meanwhile. So this job asks Files about every photo, once for each household that was there
-//! before the job, and again whenever Photos is turned on.
-//!
-//! A photo missing from the replay is never taken as deleted. Only [`Presence::Gone`] deletes,
-//! through the same code as a `file.deleted` event. When Files cannot answer, everything stays and
-//! another run follows. Photos that a shared album shows are asked about first.
+//! `photos.catch-up`: takes over what Files did while a household had Photos off, with
+//! [`stube_sdk::catch_up`]. Photos that a shared album shows are asked about first.
 
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
 
-use stube_sdk::content::Presence;
+use stube_sdk::catch_up::{CatchUp, Follow, Kept};
 use stube_sdk::db::sqlx;
-use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
-use stube_sdk::jobs::{
-    EnqueueRequest, ErrorCode, JobCtx, JobError, JobHandler, JobKind, JobOutcome, RecurringJob,
-};
+use stube_sdk::jobs::ErrorCode;
 use stube_sdk::{BoxFuture, Contributions, GlobalId, HouseholdTx, ModuleCtx, TxScope};
 use uuid::Uuid;
 
-use crate::extract::{permanent, retry};
 use crate::ingest::{delete_file, toggle_file};
 use crate::intelligence::Hook;
 
 const KIND: &str = "photos.catch-up";
-const MODULE_ENABLED: &str = "dev.stube.core.module.enabled";
-
-/// How many photos one step asks about.
-const BATCH: usize = 200;
-
-/// How long one job works before it hands on to the next.
-const BUDGET: Duration = Duration::from_secs(20);
-
-/// How often a step asks again about the photos it changed. A file restored while its photo was
-/// being hidden sent an event that found nothing to do, so the last answer has to agree.
-const ROUNDS: usize = 3;
 
 pub(crate) fn contribute(
     contributions: &mut Contributions,
     context: Arc<OnceLock<ModuleCtx>>,
     hook: &Hook,
 ) {
-    // Not on the photos queue, where a backup's work would hold it up.
-    contributions.add(
-        JobKind::new(
-            KIND,
-            Arc::new(CatchUp {
-                context: context.clone(),
-                hook: hook.clone(),
-                batch: BATCH,
-                budget: BUDGET,
-            }),
-        )
-        .priority(1)
-        .lease(Duration::from_secs(300))
-        .max_attempts(5),
-    );
-    // Starts the first run of a household, and carries on one that broke off. Once a run is
-    // done, this reads one row.
-    contributions.add(RecurringJob::new(KIND, KIND, "*/5 * * * *").per_household());
-    contributions.add(EventSubscriber::new(
-        KIND,
-        [MODULE_ENABLED],
-        Arc::new(TurnedOn(context)),
-    ));
+    catch_up(context, hook.clone()).contribute(contributions);
+}
+
+fn catch_up(context: Arc<OnceLock<ModuleCtx>>, hook: Hook) -> CatchUp {
+    CatchUp::new(crate::MODULE_ID, KIND, Arc::new(Photos { context, hook }))
+}
+
+struct Photos {
+    context: Arc<OnceLock<ModuleCtx>>,
+    hook: Hook,
+}
+
+impl Follow for Photos {
+    fn context(&self) -> Option<&ModuleCtx> {
+        self.context.get()
+    }
+
+    fn page<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        granted: bool,
+        after: Option<Uuid>,
+        limit: i64,
+    ) -> BoxFuture<'a, Result<Vec<Kept>, ErrorCode>> {
+        Box::pin(async move {
+            let rows: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
+                "SELECT id, file_id, trashed_at IS NOT NULL FROM m_photos.assets a \
+                 WHERE household_id = core.current_household() AND ($1::uuid IS NULL OR id > $1) \
+                   AND (NOT $2 OR EXISTS (SELECT 1 FROM m_photos.album_grants g \
+                         WHERE g.household_id = a.household_id AND g.asset_id = a.id)) \
+                 ORDER BY id LIMIT $3",
+            )
+            .bind(after)
+            .bind(granted)
+            .bind(limit)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "photos.catch-up could not read a page");
+                code("photos-storage")
+            })?;
+            rows.into_iter()
+                .map(|(id, file, trashed)| {
+                    let object = GlobalId::from_parts("files", "file", file)
+                        .map_err(|_| code("invalid-id"))?;
+                    let trashed = Some(trashed);
+                    Ok(Kept {
+                        id,
+                        object,
+                        trashed,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    fn follow<'a>(
+        &'a self,
+        ctx: &'a ModuleCtx,
+        scope: &'a TxScope,
+        tx: &'a mut HouseholdTx,
+        file: &'a GlobalId,
+        trashed: Option<bool>,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            match trashed {
+                None => delete_file(ctx, self.hook.as_deref(), tx, scope, file).await,
+                Some(trashed) => toggle_file(ctx, tx, file.uuid(), trashed, false).await,
+            }
+        })
+    }
 }
 
 fn code(code: &'static str) -> ErrorCode {
     ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED)
 }
 
-/// Starts a new run when the household turned Photos on.
-#[derive(Debug)]
-struct TurnedOn(Arc<OnceLock<ModuleCtx>>);
-
-impl EventHandler for TurnedOn {
-    fn handle<'a>(
-        &'a self,
-        delivery: &'a mut DeliveryTx,
-        event: &'a EventEnvelope,
-    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
-        Box::pin(async move {
-            if event.data["module"] != crate::MODULE_ID {
-                return Ok(());
-            }
-            let ctx = self.0.get().ok_or_else(|| code("not-ready"))?;
-            let tx = delivery.household_tx().ok_or_else(|| code("wrong-scope"))?;
-            sqlx::query(
-                "INSERT INTO m_photos.file_catch_up (household_id, run) \
-                 VALUES (core.current_household(), $1) \
-                 ON CONFLICT (household_id) DO UPDATE SET run = excluded.run, granted = true, \
-                   after = NULL, unsure = false, due_at = now()",
-            )
-            .bind(Uuid::now_v7())
-            .execute(tx.conn())
-            .await
-            .map_err(|error| storage(&error))?;
-            enqueue(ctx, tx).await
-        })
-    }
-}
-
-fn storage(error: &sqlx::Error) -> ErrorCode {
-    tracing::warn!(%error, "photos.catch-up storage failed");
-    code("photos-storage")
-}
-
-async fn enqueue(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), ErrorCode> {
-    let request = EnqueueRequest::new(KIND, "{}").dedup_key("household");
-    let jobs = ctx.jobs().map_err(|_| code("jobs-unavailable"))?;
-    match jobs.enqueue(tx, request).await {
-        Ok(_) | Err(JobError::ModuleDisabled) => Ok(()),
-        Err(_) => Err(code("catch-up-enqueue")),
-    }
-}
-
-struct CatchUp {
-    context: Arc<OnceLock<ModuleCtx>>,
-    hook: Hook,
-    batch: usize,
-    budget: Duration,
-}
-
-impl JobHandler for CatchUp {
-    fn run(&self, job: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
-        let context = self.context.clone();
-        let hook = self.hook.clone();
-        let (batch, budget) = (self.batch, self.budget);
-        Box::pin(async move {
-            let Some(ctx) = context.get() else {
-                return retry("not-ready");
-            };
-            let Some(scope) = job.scope() else {
-                return permanent("wrong-scope");
-            };
-            match work(ctx, &hook, &scope, batch, budget).await {
-                Ok(()) => JobOutcome::Done,
-                Err(code) => JobOutcome::Retry { after: None, code },
-            }
-        })
-    }
-}
-
-async fn work(
-    ctx: &ModuleCtx,
-    hook: &Hook,
-    scope: &TxScope,
-    batch: usize,
-    budget: Duration,
-) -> Result<(), ErrorCode> {
-    let started = Instant::now();
-    while step(ctx, hook, scope, batch).await? {
-        if started.elapsed() >= budget {
-            let mut tx = begin(ctx, scope).await?;
-            enqueue(ctx, &mut tx).await?;
-            return tx.commit().await.map_err(|_| code("database"));
-        }
-    }
-    Ok(())
-}
-
-async fn begin(ctx: &ModuleCtx, scope: &TxScope) -> Result<HouseholdTx, ErrorCode> {
-    ctx.begin(scope).await.map_err(|_| code("database"))
-}
-
-/// Where a run is.
-#[derive(sqlx::FromRow)]
-struct Place {
-    run: Uuid,
-    granted: bool,
-    after: Option<Uuid>,
-}
-
-#[derive(Clone)]
-struct Photo {
-    id: Uuid,
-    file: GlobalId,
-    trashed: bool,
-}
-
-/// Settles the next photos of the household's run; `false` when no run is due.
-async fn step(
-    ctx: &ModuleCtx,
-    hook: &Hook,
-    scope: &TxScope,
-    batch: usize,
-) -> Result<bool, ErrorCode> {
-    let mut tx = begin(ctx, scope).await?;
-    let Some(place) = place(&mut tx).await.map_err(|error| storage(&error))? else {
-        tx.commit().await.map_err(|_| code("database"))?;
-        return Ok(false);
-    };
-    let photos = photos(&mut tx, &place, batch).await?;
-    tx.commit().await.map_err(|_| code("database"))?;
-
-    let last = (photos.len() == batch)
-        .then(|| photos.last().map(|photo| photo.id))
-        .flatten();
-    let sure = settle(ctx, hook, scope, photos).await?;
-
-    let mut tx = begin(ctx, scope).await?;
-    advance(&mut tx, &place, last, sure)
-        .await
-        .map_err(|error| storage(&error))?;
-    tx.commit().await.map_err(|_| code("database"))?;
-    Ok(true)
-}
-
-async fn place(tx: &mut HouseholdTx) -> Result<Option<Place>, sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO m_photos.file_catch_up (household_id, run) \
-         VALUES (core.current_household(), $1) ON CONFLICT DO NOTHING",
-    )
-    .bind(Uuid::now_v7())
-    .execute(tx.conn())
-    .await?;
-    sqlx::query_as(
-        "SELECT run, granted, after FROM m_photos.file_catch_up \
-         WHERE household_id = core.current_household() AND due_at <= now()",
-    )
-    .fetch_optional(tx.conn())
-    .await
-}
-
-async fn photos(
-    tx: &mut HouseholdTx,
-    place: &Place,
-    batch: usize,
-) -> Result<Vec<Photo>, ErrorCode> {
-    let rows: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
-        "SELECT id, file_id, trashed_at IS NOT NULL FROM m_photos.assets a \
-         WHERE household_id = core.current_household() AND ($1::uuid IS NULL OR id > $1) \
-           AND (NOT $2 OR EXISTS (SELECT 1 FROM m_photos.album_grants g \
-                 WHERE g.household_id = a.household_id AND g.asset_id = a.id)) \
-         ORDER BY id LIMIT $3",
-    )
-    .bind(place.after)
-    .bind(place.granted)
-    .bind(i64::try_from(batch).unwrap_or(i64::MAX))
-    .fetch_all(tx.conn())
-    .await
-    .map_err(|error| storage(&error))?;
-    rows.into_iter()
-        .map(|(id, file, trashed)| {
-            let file =
-                GlobalId::from_parts("files", "file", file).map_err(|_| code("invalid-id"))?;
-            Ok(Photo { id, file, trashed })
-        })
-        .collect()
-}
-
-/// Brings `photos` in line with their files, each change in a transaction of its own as an
-/// event's would be. `false` when some of them have to be asked about again.
-async fn settle(
-    ctx: &ModuleCtx,
-    hook: &Hook,
-    scope: &TxScope,
-    mut photos: Vec<Photo>,
-) -> Result<bool, ErrorCode> {
-    let content = ctx.content().map_err(|_| code("content-unavailable"))?;
-    let mut sure = true;
-    for _ in 0..ROUNDS {
-        if photos.is_empty() {
-            break;
-        }
-        let files: Vec<GlobalId> = photos.iter().map(|photo| photo.file.clone()).collect();
-        let answers = match content.presence(scope, &files).await {
-            Ok(answers) => answers,
-            Err(problem) => {
-                tracing::warn!(?problem, "photos.catch-up got no answer from Files");
-                return Ok(false);
-            }
-        };
-        let mut changed = Vec::new();
-        for (photo, answer) in photos.into_iter().zip(answers) {
-            let trashed = match answer {
-                Presence::Gone => None,
-                Presence::Trashed => Some(true),
-                Presence::Present => Some(false),
-                _ => {
-                    sure = false;
-                    continue;
-                }
-            };
-            if trashed == Some(photo.trashed) {
-                continue;
-            }
-            let tx = begin(ctx, scope).await?;
-            // One photo that fails must not hold up those after it.
-            if let Err(error) = follow(ctx, hook, scope, tx, &photo.file, trashed).await {
-                tracing::warn!(asset = %photo.id, %error, "photos.catch-up left a photo as it is");
-                sure = false;
-            } else if let Some(trashed) = trashed {
-                changed.push(Photo { trashed, ..photo });
-            }
-        }
-        photos = changed;
-    }
-    Ok(sure && photos.is_empty())
-}
-
-/// Hides or shows the photo of `file` as `trashed` says, or deletes it for `None`.
-async fn follow(
-    ctx: &ModuleCtx,
-    hook: &Hook,
-    scope: &TxScope,
-    mut tx: HouseholdTx,
-    file: &GlobalId,
-    trashed: Option<bool>,
-) -> Result<(), ErrorCode> {
-    match trashed {
-        None => delete_file(ctx, hook.as_deref(), &mut tx, scope, file).await?,
-        Some(trashed) => toggle_file(ctx, &mut tx, file.uuid(), trashed, false).await?,
-    }
-    tx.commit().await.map_err(|_| code("database"))
-}
-
-/// Moves the run behind the photos of a step. `last` is where the next step continues, or `None`
-/// when there were no more. Does nothing when another run started meanwhile.
-async fn advance(
-    tx: &mut HouseholdTx,
-    place: &Place,
-    last: Option<Uuid>,
-    sure: bool,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "UPDATE m_photos.file_catch_up SET after = $4, \
-           granted = CASE WHEN $4::uuid IS NULL THEN NOT granted ELSE granted END, \
-           unsure = CASE WHEN $4::uuid IS NULL AND NOT granted THEN false ELSE unsure OR NOT $5 END, \
-           due_at = CASE WHEN $4::uuid IS NOT NULL OR granted THEN due_at \
-                         WHEN unsure OR NOT $5 THEN now() + interval '1 hour' END \
-         WHERE household_id = core.current_household() AND run = $1 AND granted = $2 \
-           AND after IS NOT DISTINCT FROM $3",
-    )
-    .bind(place.run)
-    .bind(place.granted)
-    .bind(place.after)
-    .bind(last)
-    .bind(sure)
-    .execute(tx.conn())
-    .await?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::{HashMap, VecDeque};
     use std::sync::Mutex;
+    use std::time::Duration;
 
     use serde_json::json;
     use stube_sdk::authz::Authz;
     use stube_sdk::blobs::{Blobs, ByteRange};
+    use stube_sdk::content::Presence;
     use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
-    use stube_sdk::events::{EventId, Events};
-    use stube_sdk::jobs::{JobId, Jobs};
+    use stube_sdk::events::{EventEnvelope, EventHandler, EventId, Events};
+    use stube_sdk::jobs::Jobs;
     use stube_sdk::time::OffsetDateTime;
     use stube_sdk::{
         Capability, Content, ContentRead, CoreProblem, HouseholdId, Manifest, ModuleError,
@@ -363,11 +116,12 @@ mod tests {
     };
 
     use super::*;
-    use crate::extract::tests::JobControl;
     use crate::http::tests::asset;
     use crate::ingest::tests::{EventRecorder, JobsRecorder, deliver, deliver_refused};
     use crate::intelligence::{AssetRef, PhotoIntelligence, Wants};
     use crate::test_support::{ReferenceSet, begin, engine, household, member, migrated};
+
+    const BUDGET: Duration = Duration::from_secs(20);
 
     /// Files' answers by file, the next one first and the last one for good. A file without any
     /// is one Files cannot answer for.
@@ -527,20 +281,13 @@ mod tests {
         }
 
         async fn run_with(&self, hook: Hook, batch: usize, budget: Duration) {
-            let id = JobId::new();
-            let job = JobCtx::new(id, KIND, Some(self.home), 1, Arc::new(JobControl));
-            let context = self.context.clone();
-            let handler = CatchUp {
-                context,
-                hook,
-                batch,
-                budget,
-            };
-            assert_eq!(handler.run(job, "{}".to_owned()).await, JobOutcome::Done);
+            let scope = TxScope::for_job(self.home, KIND);
+            let job = catch_up(self.context.clone(), hook).limits(batch, budget);
+            job.work(&scope).await.unwrap();
         }
 
         async fn catch_up(&self) {
-            self.run(BATCH, BUDGET).await;
+            self.run(200, BUDGET).await;
         }
 
         /// What is left of a photo: whether it shows, or `None` when it is deleted.
@@ -592,11 +339,17 @@ mod tests {
                 EventId::new(),
                 self.home,
                 "core",
-                MODULE_ENABLED,
+                "dev.stube.core.module.enabled",
                 GlobalId::from_parts("core", "household", self.home.uuid()).unwrap(),
                 json!({"module": module}),
                 OffsetDateTime::now_utc(),
             )
+        }
+
+        /// About how many photos each question was.
+        fn asked(&self) -> Vec<usize> {
+            let asked = self.files.asked.lock().unwrap();
+            asked.iter().map(Vec::len).collect()
         }
 
         fn queued(&self) -> usize {
@@ -642,6 +395,49 @@ mod tests {
         w.catch_up().await;
         assert_eq!(w.shown(unknown).await, None);
         assert_eq!(w.due().await, None);
+    }
+
+    fn turned_on(context: &Arc<OnceLock<ModuleCtx>>) -> Arc<dyn EventHandler> {
+        catch_up(context.clone(), None).turned_on().handler
+    }
+
+    /// Delivers an event while a photo is being deleted.
+    struct TurnsOn {
+        db: stube_db::Db,
+        handler: Arc<dyn EventHandler>,
+        event: EventEnvelope,
+    }
+
+    impl std::fmt::Debug for TurnsOn {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("TurnsOn")
+        }
+    }
+
+    impl PhotoIntelligence for TurnsOn {
+        fn contribute(&self, _: &mut Contributions) -> Result<(), ModuleError> {
+            Ok(())
+        }
+
+        fn preview_ready<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: AssetRef,
+            _: Wants,
+        ) -> BoxFuture<'a, Result<(), Problem>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn asset_deleted<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: Uuid,
+        ) -> BoxFuture<'a, Result<(), Problem>> {
+            Box::pin(async {
+                deliver(&self.db, self.handler.as_ref(), &self.event).await;
+                Ok(())
+            })
+        }
     }
 
     /// Lets every photo be deleted but one.
@@ -717,8 +513,8 @@ mod tests {
         for answers in w.files.answers.lock().unwrap().values_mut() {
             *answers = VecDeque::from([Presence::Present]);
         }
-        let handler = TurnedOn(w.context.clone());
-        deliver(w.db.db(), &handler, &w.turned_on("photos")).await;
+        let handler = turned_on(&w.context);
+        deliver(w.db.db(), handler.as_ref(), &w.turned_on("photos")).await;
         w.catch_up().await;
         assert_eq!(w.shown(photo).await, Some(true));
         assert_eq!(w.belongings(photo).await, 3);
@@ -757,51 +553,53 @@ mod tests {
         w.run(2, BUDGET).await;
         assert_eq!(w.shown(own[2]).await, None);
         assert_eq!(w.due().await, None);
-        let asked: Vec<usize> = w.files.asked.lock().unwrap().iter().map(Vec::len).collect();
-        assert_eq!(asked, [1, 2, 1]);
+        assert_eq!(w.asked(), [1, 2, 1]);
     }
 
     #[tokio::test]
     async fn turning_photos_on_starts_a_new_run() {
         let w = World::new().await;
-        let handler = TurnedOn(w.context.clone());
+        let handler = turned_on(&w.context);
         w.catch_up().await;
         assert_eq!(w.due().await, None);
         let gone = w.photo(&[Presence::Gone], false).await;
         w.catch_up().await;
         assert_eq!(w.shown(gone).await, Some(true), "no run is due");
 
-        deliver(w.db.db(), &handler, &w.turned_on("music")).await;
+        deliver(w.db.db(), handler.as_ref(), &w.turned_on("music")).await;
         assert_eq!((w.due().await, w.queued()), (None, 0));
 
-        deliver(w.db.db(), &handler, &w.turned_on("photos")).await;
+        deliver(w.db.db(), handler.as_ref(), &w.turned_on("photos")).await;
         assert_eq!(w.queued(), 1);
         w.catch_up().await;
         assert_eq!(w.shown(gone).await, None);
 
-        let early = TurnedOn(Arc::new(OnceLock::new()));
-        let refused = deliver_refused(w.db.db(), &early, &w.turned_on("photos")).await;
+        let early = turned_on(&Arc::new(OnceLock::new()));
+        let refused = deliver_refused(w.db.db(), early.as_ref(), &w.turned_on("photos")).await;
         assert_eq!(refused, code("not-ready"), "the event is delivered again");
     }
 
     #[tokio::test]
     async fn a_step_of_an_earlier_run_does_not_end_the_new_one() {
         let w = World::new().await;
-        let mut tx = begin(w.db.db(), w.home).await;
-        let earlier = place(&mut tx).await.unwrap().unwrap();
-        tx.commit().await.unwrap();
-        deliver(
-            w.db.db(),
-            &TurnedOn(w.context.clone()),
-            &w.turned_on("photos"),
-        )
-        .await;
+        let gone = w.photo(&[Presence::Gone], false).await;
+        w.photo(&[Presence::Present], false).await;
+        // While the first run settles its only step, Photos is turned on again.
+        let hook = TurnsOn {
+            db: w.db.db().clone(),
+            handler: turned_on(&w.context),
+            event: w.turned_on("photos"),
+        };
 
-        let mut tx = begin(w.db.db(), w.home).await;
-        advance(&mut tx, &earlier, None, true).await.unwrap();
-        let now = place(&mut tx).await.unwrap().unwrap();
+        w.run_with(Some(Arc::new(hook)), 200, BUDGET).await;
 
-        assert!(now.granted && now.run != earlier.run);
+        assert_eq!(w.shown(gone).await, None);
+        assert_eq!(
+            w.asked(),
+            [2, 1],
+            "the new run asks about every photo again"
+        );
+        assert_eq!(w.due().await, None);
     }
 
     #[tokio::test]
@@ -810,15 +608,9 @@ mod tests {
         let photo = w.photo(&[Presence::Gone], true).await;
         let other = household(w.db.db(), "Other").await;
 
-        let id = JobId::new();
-        let job = JobCtx::new(id, KIND, Some(other), 1, Arc::new(JobControl));
-        let handler = CatchUp {
-            context: w.context.clone(),
-            hook: None,
-            batch: BATCH,
-            budget: BUDGET,
-        };
-        assert_eq!(handler.run(job, "{}".to_owned()).await, JobOutcome::Done);
+        let scope = TxScope::for_job(other, KIND);
+        let job = catch_up(w.context.clone(), None);
+        job.work(&scope).await.unwrap();
 
         assert_eq!(w.shown(photo).await, Some(true));
         assert!(w.files.asked.lock().unwrap().is_empty());

@@ -8,6 +8,7 @@ pub mod activity;
 pub mod authz;
 pub mod background_activity;
 pub mod blobs;
+pub mod catch_up;
 pub mod changes;
 pub mod collections;
 pub mod conditional;
