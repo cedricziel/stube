@@ -6,6 +6,7 @@ import 'package:stube_module/stube_module.dart' as host;
 import 'package:stube_ui/stube_ui.dart';
 
 import '../modules_index.dart';
+import '../texts/hub_texts.dart';
 import 'module_status_page.dart';
 import 'native_module_mount.dart';
 
@@ -77,7 +78,9 @@ class _NativeModulePageState extends State<NativeModulePage> {
     unawaited(widget.mount.start());
   }
 
-  String get _name => ModuleBrowserRow.nameOf(widget.module);
+  String get _name => ModuleBrowserRow.nameOf(widget.module, context);
+
+  HubTexts get _says => HubTexts.ofScreen(context);
 
   Widget _browser() => ModuleBrowserAction(
     module: widget.module,
@@ -106,45 +109,42 @@ class _NativeModulePageState extends State<NativeModulePage> {
         switch (mount.phase) {
           case NativeMountPhase.idle:
           case NativeMountPhase.preparing:
-            return StubeLoading(label: 'Opening $_name…');
+            return StubeLoading(label: _says.openingApp(_name));
           case NativeMountPhase.ready:
             return Material(
-              child: mount.buildPage(context) ?? const SizedBox.shrink(),
+              // The apps inside Hub are not translated yet.
+              child: StubeUntranslated(
+                child: Builder(
+                  builder: (context) =>
+                      mount.buildPage(context) ?? const SizedBox.shrink(),
+                ),
+              ),
             );
           case NativeMountPhase.denied:
-            return _page(
-              'No access to $_name',
-              "You don't have access to $_name in this household. Ask a "
-                  'household admin.',
-              [
-                OutlinedButton(
-                  onPressed: again,
-                  style: touchTarget(),
-                  child: const Text('Check again'),
-                ),
-              ],
-            );
+            return _page(_says.noAccess(_name), _says.noAccessMeaning(_name), [
+              OutlinedButton(
+                onPressed: again,
+                style: touchTarget(),
+                child: Text(_says.checkAgain),
+              ),
+            ]);
           case NativeMountPhase.unavailable:
-            return _page(
-              "$_name couldn't be opened",
-              'Check your connection and try again.',
-              [ModuleTryAgain(onPressed: again), _browser()],
-            );
+            return _page(_says.appCannotOpen(_name), _says.checkConnection, [
+              ModuleTryAgain(onPressed: again),
+              _browser(),
+            ]);
           case NativeMountPhase.signInAgain:
-            return _page('Sign in again', 'Your sign-in for $_name ended.', [
+            return _page(_says.signInOnceMore, _says.appSignInEnded(_name), [
               FilledButton(
                 onPressed: widget.onSignInAgain,
                 style: touchTarget(),
-                child: const Text('Sign in again'),
+                child: Text(_says.signInOnceMore),
               ),
             ]);
           case NativeMountPhase.mismatch:
-            return _page(
-              "$_name wasn't opened",
-              'The server answered for another account or household than the '
-                  'one Hub is signed in to, so nothing was loaded.',
-              [ModuleTryAgain(onPressed: again)],
-            );
+            return _page(_says.appNotOpened(_name), _says.answerDiffers, [
+              ModuleTryAgain(onPressed: again),
+            ]);
           case NativeMountPhase.browser:
             return Material(
               child: ModuleBrowserLanding(
@@ -153,7 +153,9 @@ class _NativeModulePageState extends State<NativeModulePage> {
                 serverOrigin: widget.serverOrigin,
                 openInBrowser: widget.openInBrowser,
                 path: mount.pendingPath,
-                notice: mount.notice,
+                notice: mount.offered
+                    ? _says.appNotInHub(_name)
+                    : _says.appNotOffered(_name),
               ),
             );
         }

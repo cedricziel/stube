@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { MenuItem } from "@stube/ui";
-  import { Button, Dialog, MenuButton } from "@stube/ui";
+  import { Button, Dialog, Initial, MenuButton } from "@stube/ui";
   import type { Account, Household } from "../context/account.ts";
   import { errorMessage } from "../context/http.ts";
   import type { Toasts } from "../context/toasts.ts";
@@ -114,9 +114,7 @@
 </script>
 
 {#snippet initial()}
-  <span class="initial" aria-hidden="true">
-    {String.fromCodePoint(name.trim().codePointAt(0) ?? 63).toLocaleUpperCase()}
-  </span>
+  <Initial {name} />
 {/snippet}
 <MenuButton
   label={t.account.menu(name)}
@@ -157,16 +155,3 @@
     {/snippet}
   </Dialog>
 {/if}
-
-<style>
-  .initial {
-    display: inline-grid;
-    place-items: center;
-    inline-size: var(--space-8);
-    block-size: var(--space-8);
-    border-radius: var(--radius-full);
-    background: var(--accent);
-    color: var(--on-accent);
-    font: var(--type-label);
-  }
-</style>

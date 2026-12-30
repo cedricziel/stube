@@ -1089,62 +1089,68 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final household = widget.session.tokens.household;
     final navigator = _navigator = Navigator.of(context);
     final route = MaterialPageRoute<void>(
-      builder: (context) => ListenableBuilder(
-        listenable: Listenable.merge([_modules, _mountChanges]),
-        builder: (context, _) {
-          final modules = _modules.value;
-          return Scaffold(
-            appBar: AppBar(
-              title: const Text('Modules'),
-              actions: [
-                ValueListenableBuilder<bool>(
-                  valueListenable: _refreshPending,
-                  builder: (context, pending, _) => IconButton(
-                    tooltip: pending ? 'Refreshing apps' : 'Refresh apps',
-                    onPressed: pending
-                        ? null
-                        : () {
-                            if (!_refreshPending.value) unawaited(_refresh());
-                          },
-                    icon: pending
-                        ? SizedBox.square(
-                            dimension: Theme.of(context)
-                                .extension<StubeTokens>()!
-                                .iconMd,
-                            child: const CircularProgressIndicator(
-                              semanticsLabel: 'Refreshing apps',
-                            ),
-                          )
-                        : const Icon(Icons.refresh),
+      builder: (context) => StubeTranslated(
+        child: ListenableBuilder(
+          listenable: Listenable.merge([_modules, _mountChanges]),
+          builder: (context, _) {
+            final modules = _modules.value;
+            return Scaffold(
+              appBar: AppBar(
+                title: Text(HubTexts.of(context).appList),
+                actions: [
+                  ValueListenableBuilder<bool>(
+                    valueListenable: _refreshPending,
+                    builder: (context, pending, _) => IconButton(
+                      tooltip: pending
+                          ? HubTexts.of(context).refreshingApps
+                          : HubTexts.of(context).refreshApps,
+                      onPressed: pending
+                          ? null
+                          : () {
+                              if (!_refreshPending.value) unawaited(_refresh());
+                            },
+                      icon: pending
+                          ? SizedBox.square(
+                              dimension: Theme.of(context)
+                                  .extension<StubeTokens>()!
+                                  .iconMd,
+                              child: CircularProgressIndicator(
+                                semanticsLabel: HubTexts.of(context)
+                                    .refreshingApps,
+                              ),
+                            )
+                          : const Icon(Icons.refresh),
+                    ),
                   ),
-                ),
-              ],
-            ),
-            body: modules == null
-                ? const StubeLoading()
-                : ModulesIndex(
-                    modules: modules,
-                    serverOrigin: widget.session.server.origin,
-                    hostModeOf: _hostModeOf,
-                    openInHub: household == null
-                        ? null
-                        : (module) {
-                            if (!_isCurrentHousehold(household) ||
-                                !context.mounted ||
-                                ModalRoute.isCurrentOf(context) != true ||
-                                !identical(modules, _modules.value) ||
-                                _hostModeOf(module) == ModuleHostMode.browser) {
-                              return;
-                            }
-                            if (_selectTab(module)) navigator.pop();
-                          },
-                    openInBrowser: _openModuleInBrowser,
-                    turnOn: household == null
-                        ? null
-                        : (module) => _turnOn(module, household),
-                  ),
-          );
-        },
+                ],
+              ),
+              body: modules == null
+                  ? StubeLoading(label: HubTexts.of(context).loading)
+                  : ModulesIndex(
+                      modules: modules,
+                      serverOrigin: widget.session.server.origin,
+                      hostModeOf: _hostModeOf,
+                      openInHub: household == null
+                          ? null
+                          : (module) {
+                              if (!_isCurrentHousehold(household) ||
+                                  !context.mounted ||
+                                  ModalRoute.isCurrentOf(context) != true ||
+                                  !identical(modules, _modules.value) ||
+                                  _hostModeOf(module) ==
+                                      ModuleHostMode.browser) {
+                                return;
+                              }
+                              if (_selectTab(module)) navigator.pop();
+                            },
+                      openInBrowser: _openModuleInBrowser,
+                      turnOn: household == null
+                          ? null
+                          : (module) => _turnOn(module, household),
+                    ),
+            );
+          },
+        ),
       ),
     );
     _modulesRoute = route;
@@ -2313,42 +2319,35 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           page: native(module)
               ? covered || !visited(module)
                     ? const SizedBox.shrink()
-                    : StubeUntranslated(
+                    : NativeModulePage(
                         key: ValueKey<String>(module.id),
-                        child: NativeModulePage(
-                          mount: _nativeMountFor(module.id),
-                          module: byId[module.id]!,
-                          serverName: widget.session.server.info.name,
-                          serverOrigin: widget.session.server.origin,
-                          openInBrowser: _openModuleInBrowser,
-                          onSignInAgain: widget.onSignInAgain,
-                        ),
+                        mount: _nativeMountFor(module.id),
+                        module: byId[module.id]!,
+                        serverName: widget.session.server.info.name,
+                        serverOrigin: widget.session.server.origin,
+                        openInBrowser: _openModuleInBrowser,
+                        onSignInAgain: widget.onSignInAgain,
                       )
               : hosted(module)
               ? covered
                     ? const SizedBox.shrink()
-                    : StubeUntranslated(
+                    : HostedModulePage(
                         key: ValueKey<String>(module.id),
-                        child: HostedModulePage(
-                          mount: _mountFor(module.id),
-                          module: byId[module.id]!,
-                          serverName: widget.session.server.info.name,
-                          serverOrigin: widget.session.server.origin,
-                          openInBrowser: _openModuleInBrowser,
-                          holdsReadScope: () => widget.session.tokens.hasScope(
-                            '${module.id}:read',
-                          ),
-                          onSignInAgain: widget.onSignInAgain,
-                        ),
+                        mount: _mountFor(module.id),
+                        module: byId[module.id]!,
+                        serverName: widget.session.server.info.name,
+                        serverOrigin: widget.session.server.origin,
+                        openInBrowser: _openModuleInBrowser,
+                        holdsReadScope: () =>
+                            widget.session.tokens.hasScope('${module.id}:read'),
+                        onSignInAgain: widget.onSignInAgain,
                       )
-              : StubeUntranslated(
+              : ModuleBrowserLanding(
                   key: ValueKey<String>(module.id),
-                  child: ModuleBrowserLanding(
-                    module: byId[module.id]!,
-                    serverName: widget.session.server.info.name,
-                    serverOrigin: widget.session.server.origin,
-                    openInBrowser: _openModuleInBrowser,
-                  ),
+                  module: byId[module.id]!,
+                  serverName: widget.session.server.info.name,
+                  serverOrigin: widget.session.server.origin,
+                  openInBrowser: _openModuleInBrowser,
                 ),
         ),
       StubeDestination(

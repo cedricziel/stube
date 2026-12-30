@@ -3,7 +3,9 @@ import { userEvent } from "vitest/browser";
 import { describe, expect, it } from "vitest";
 import "../../../packages/tokens/dist/tokens.css";
 import "../../../packages/tokens/dist/typography.css";
-import { openAdmin } from "../admin/fixtures.ts";
+import { loadAdminTexts } from "../../src/texts/admin/index.ts";
+import { loadTexts } from "../../src/texts/index.ts";
+import { members, openAdmin } from "../admin/fixtures.ts";
 import { axeViolations } from "../axe.ts";
 
 describe("Admin navigation in a narrow app window", () => {
@@ -12,11 +14,11 @@ describe("Admin navigation in a narrow app window", () => {
     "GET /api/v1/me": { instance_admin: true },
   };
 
-  function onPhone(route: string) {
+  function onPhone(route: string, more = {}) {
     const opened = openAdmin({
       route,
       session: { role: "owner" },
-      api: household,
+      api: { ...household, ...more },
     });
     opened.el.style.cssText = "width: 390px; height: 700px";
     return opened;
@@ -79,4 +81,72 @@ describe("Admin navigation in a narrow app window", () => {
 
     expect(await screen.findByRole("heading", { name, level: 2 })).toBeTruthy();
   });
+
+  const lists = {
+    "GET /api/v1/household/members": members,
+    "GET /api/v1/household/invitations": { items: [] },
+  };
+
+  it.each([
+    ["/members", 2],
+    ["/invitations", 2],
+  ])(
+    "the_section_%s_says_what_it_is_for_and_holds_cards",
+    async (route, cards) => {
+      const { el } = onPhone(route, lists);
+
+      await waitFor(() => {
+        expect(el.querySelectorAll(".content .card")).toHaveLength(cards);
+      });
+      expect(el.querySelectorAll(".content > .intro")).toHaveLength(1);
+      expect(await axeViolations(el)).toEqual([]);
+    },
+  );
+
+  it.each(["en", "de"])(
+    "at_360_px_every_role_sits_under_its_name_in_%s",
+    async (locale) => {
+      await loadTexts(locale);
+      await loadAdminTexts(locale);
+      const opened = openAdmin({
+        route: "/members",
+        session: { role: "owner", locale },
+        api: { ...household, "GET /api/v1/household/members": members },
+      });
+      opened.el.style.cssText = "width: 360px; height: 900px";
+      await screen.findByRole("textbox");
+      await waitFor(() => {
+        expect(opened.el.querySelector(".frame.single")).not.toBeNull();
+      });
+      const rows = await waitFor(() => {
+        const found = opened.el.querySelectorAll(".content li");
+        expect(found).toHaveLength(3);
+        return [...found];
+      });
+
+      const rect = (scope: Element, selector: string) => {
+        const found = scope.querySelector(selector);
+        if (!found) throw new Error(`no ${selector}`);
+        return found.getBoundingClientRect();
+      };
+      for (const row of rows) {
+        const box = row.getBoundingClientRect();
+        const text = rect(row, ".text");
+        // The initial and the name share the first line.
+        expect(rect(row, "[aria-hidden]").right).toBeLessThanOrEqual(text.left);
+        const controls = row.querySelector(".controls");
+        if (!controls) continue;
+        const role = rect(controls, ".role");
+        const signOut = rect(controls, ":scope > button:first-of-type");
+        const remove = rect(controls, ":scope > button:last-of-type");
+        expect(role.top).toBeGreaterThanOrEqual(text.bottom);
+        expect(role.left).toBeCloseTo(text.left, 0);
+        expect(signOut.top).toBeGreaterThanOrEqual(role.bottom);
+        expect(remove.top).toBeCloseTo(signOut.top, 0);
+        expect(remove.right).toBeLessThanOrEqual(box.right + 0.5);
+      }
+      await loadTexts("en");
+      await loadAdminTexts("en");
+    },
+  );
 });

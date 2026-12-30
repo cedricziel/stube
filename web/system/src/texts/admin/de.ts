@@ -34,6 +34,10 @@ export const de: AdminTexts = {
       safe: "Backups und Speicher",
       setup: "Einrichtung",
     },
+    intros: {
+      members: "Wer zum Haushalt gehört und was jede Person darf.",
+      invitations: "Lade jemanden mit einem Link in diesen Haushalt ein.",
+    },
     sections: {
       backups: "Backups",
       members: "Mitglieder",
@@ -48,7 +52,6 @@ export const de: AdminTexts = {
   overview: {
     name: "Name des Haushalts",
     renamed: "Haushalt umbenannt.",
-    yourRole: (role) => `Deine Rolle: ${role}`,
   },
   members: {
     roleOf: (person) => `Rolle von ${person}`,

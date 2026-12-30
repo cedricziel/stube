@@ -212,7 +212,7 @@ class GermanHubTexts extends HubTexts {
   @override
   String returnTo(String app) => 'Zurück zu $app';
   @override
-  String turnedOff(String app) => '$app wurde ausgeschaltet';
+  String turnedOff(String app) => 'Die App $app wurde ausgeschaltet';
   @override
   String switchingTo(String household) => 'Wechsel zu $household …';
   @override
@@ -250,6 +250,121 @@ class GermanHubTexts extends HubTexts {
   String newIn(int count, String album) => '$count neu in $album';
   @override
   String get openAlbum => 'Album öffnen';
+
+  @override
+  String get runsNative => 'Nativ';
+  @override
+  String get runsWeb => 'Web';
+  @override
+  String get runsInBrowser => 'Browser';
+  @override
+  String appDetails(String mode, String version) => '$mode · Version $version';
+  @override
+  String get appList => 'Apps';
+  @override
+  String get refreshApps => 'Apps neu laden';
+  @override
+  String get refreshingApps => 'Apps werden neu geladen';
+  @override
+  String get noAppsOn => 'Keine App ist eingeschaltet';
+  @override
+  String get noAppsOnMeaning =>
+      'Hier erscheinen die Apps, die dein Haushalt einschaltet.';
+  @override
+  String get filterApps => 'Apps filtern';
+  @override
+  String get clearAppFilter => 'Filter leeren';
+  @override
+  String get noMatchingApps => 'Keine App passt dazu';
+  @override
+  String get offForHousehold => 'In diesem Haushalt ausgeschaltet';
+  @override
+  String get turnOn => 'Einschalten';
+  @override
+  String turnOnApp(String app) => '$app einschalten';
+  @override
+  String turnOnDenied(String app) =>
+      'Du kannst $app nicht einschalten. Bitte die Haushaltsleitung oder einen Admin darum.';
+  @override
+  String turnOnWaits(String app) =>
+      'Die Daten von $app werden noch gelöscht. Schalte die App danach ein.';
+  @override
+  String turnOnFailed(String app) =>
+      'Die App $app konnte nicht eingeschaltet werden. Versuche es noch einmal.';
+  @override
+  String get openInHub => 'In Hub öffnen';
+  @override
+  String openAppInHub(String app) => '$app in Hub öffnen';
+  @override
+  String get openInBrowser => 'Im Browser öffnen';
+  @override
+  String openAppInBrowser(String app) => '$app im Browser öffnen';
+  @override
+  String notOpenedInBrowser(String app) =>
+      'Die App $app konnte nicht im Browser geöffnet werden.';
+  @override
+  String tryAgainWith(String app) => '$app erneut versuchen';
+  @override
+  String get opensInBrowser => 'Öffnet sich in deinem Browser.';
+  @override
+  String get itOpensInBrowser => 'Die App öffnet sich in deinem Browser.';
+  @override
+  String get browserIsSeparate =>
+      'Dein Browser hat eine eigene Anmeldung und ist vielleicht in einem anderen Haushalt als Hub. Prüfe dort den Haushalt, bevor du etwas hinzufügst oder änderst.';
+  @override
+  String get copyShortcut => 'Kurzbefehl-Link kopieren';
+  @override
+  String copyShortcutFor(String app) => 'Kurzbefehl-Link für $app kopieren';
+  @override
+  String get shortcutCopied => 'Kurzbefehl-Link kopiert';
+  @override
+  String get shortcutNotCopied =>
+      'Der Kurzbefehl-Link konnte nicht kopiert werden.';
+  @override
+  String openingApp(String app) => 'Die App $app wird geöffnet …';
+  @override
+  String appNotOpened(String app) => 'Die App $app wurde nicht geöffnet';
+  @override
+  String appCannotOpen(String app) =>
+      'Die App $app konnte nicht geöffnet werden';
+  @override
+  String get webSignInDiffers =>
+      'Die Anmeldung für Webseiten auf diesem Gerät gehört zu einem anderen Konto oder Haushalt als Hub. Deshalb wurde nichts geladen.';
+  @override
+  String get answerDiffers =>
+      'Der Server hat für ein anderes Konto oder einen anderen Haushalt geantwortet, als in Hub angemeldet ist. Deshalb wurde nichts geladen.';
+  @override
+  String get checkConnection =>
+      'Prüfe deine Verbindung und versuche es noch einmal.';
+  @override
+  String appSignInEnded(String app) =>
+      'Deine Anmeldung für $app ist abgelaufen.';
+  @override
+  String appAddedLater(String app) =>
+      'Du hast dich angemeldet, bevor es die App $app gab. Melde dich erneut an, um sie zu verwenden.';
+  @override
+  String noAccess(String app) => 'Kein Zugriff auf $app';
+  @override
+  String noAccessMeaning(String app) =>
+      'Du hast in diesem Haushalt keinen Zugriff auf $app. Bitte einen Admin des Haushalts darum.';
+  @override
+  String appNotInHub(String app) =>
+      'Die App $app gibt es auf diesem Server nicht für Hub.';
+  @override
+  String appNotOffered(String app) =>
+      'Dieser Server bietet diesem Haushalt die App $app nicht an.';
+  @override
+  String appNeedsUpdate(String app) =>
+      'Die App $app braucht eine neuere Version von Hub.';
+  @override
+  String appClosed(String app) => 'Die App $app wurde geschlossen';
+  @override
+  String get webSessionEnded => 'Die Anmeldung der Webseite ist abgelaufen.';
+  @override
+  String get oldWebDataLeft =>
+      'Frühere Anmeldedaten von Webseiten konnten noch nicht von diesem Gerät entfernt werden. Deshalb wurde nichts geladen.';
+  @override
+  String get noWebView => 'Hub konnte keine Webseite anzeigen.';
 }
 
 /// Hub in German with "Sie": only the texts that differ.
@@ -332,6 +447,38 @@ class FormalGermanHubTexts extends GermanHubTexts {
 
   @override
   String get recentFiles => 'Machen Sie weiter, wo Sie waren';
+
+  @override
+  String get noAppsOnMeaning =>
+      'Hier erscheinen die Apps, die Ihr Haushalt einschaltet.';
+  @override
+  String turnOnDenied(String app) =>
+      'Sie können $app nicht einschalten. Bitten Sie die Haushaltsleitung oder einen Admin darum.';
+  @override
+  String turnOnWaits(String app) =>
+      'Die Daten von $app werden noch gelöscht. Schalten Sie die App danach ein.';
+  @override
+  String turnOnFailed(String app) =>
+      'Die App $app konnte nicht eingeschaltet werden. Versuchen Sie es noch einmal.';
+  @override
+  String get opensInBrowser => 'Öffnet sich in Ihrem Browser.';
+  @override
+  String get itOpensInBrowser => 'Die App öffnet sich in Ihrem Browser.';
+  @override
+  String get browserIsSeparate =>
+      'Ihr Browser hat eine eigene Anmeldung und ist vielleicht in einem anderen Haushalt als Hub. Prüfen Sie dort den Haushalt, bevor Sie etwas hinzufügen oder ändern.';
+  @override
+  String get checkConnection =>
+      'Prüfen Sie Ihre Verbindung und versuchen Sie es noch einmal.';
+  @override
+  String appSignInEnded(String app) =>
+      'Ihre Anmeldung für $app ist abgelaufen.';
+  @override
+  String appAddedLater(String app) =>
+      'Sie haben sich angemeldet, bevor es die App $app gab. Melden Sie sich erneut an, um sie zu verwenden.';
+  @override
+  String noAccessMeaning(String app) =>
+      'Sie haben in diesem Haushalt keinen Zugriff auf $app. Bitten Sie einen Admin des Haushalts darum.';
 }
 
 String _named(String greeting, String name) =>

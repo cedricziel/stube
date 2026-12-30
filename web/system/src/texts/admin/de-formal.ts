@@ -7,7 +7,13 @@ export const deFormal: AdminTexts = {
   ...de,
   common: shared.common,
   roles: shared.roles,
-  overview: { ...de.overview, yourRole: (role) => `Ihre Rolle: ${role}` },
+  admin: {
+    ...de.admin,
+    intros: {
+      ...de.admin.intros,
+      invitations: "Laden Sie jemanden mit einem Link in diesen Haushalt ein.",
+    },
+  },
   invitations: {
     ...de.invitations,
     once: "Der Link ist nur jetzt zu sehen. Schicken Sie ihn der Person, die Sie einladen.",
