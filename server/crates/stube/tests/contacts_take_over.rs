@@ -5,7 +5,6 @@
 )]
 
 #[path = "common/contacts.rs"]
-#[expect(dead_code, reason = "helpers the other test binaries use")]
 mod household;
 #[path = "common/inprocess.rs"]
 mod inprocess;

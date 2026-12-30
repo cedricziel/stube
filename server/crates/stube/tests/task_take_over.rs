@@ -57,7 +57,7 @@ fn rename(f: &Fixture, who: &Person, list: &Value) -> u16 {
     let revision = &listed(f, who, list).unwrap()["revision"];
     let name = json!({"name": "Chess", "revision": revision});
     let path = format!("/lists/{}", text(list));
-    who.rest(f, "PATCH", &path, name).status
+    who.rest(f, "PUT", &path, name).status
 }
 
 /// Refused in the same way through REST and MCP.
