@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart' hide TableRow, TableCell;
-import 'package:stube_api/stube_api.dart';
+import 'package:stube_core/stube_core.dart' show HouseholdMember, StubeProblem;
+import 'package:stube_core/tables.dart';
 import 'package:stube_module/stube_module.dart' as host;
+import 'package:stube_module/stube_module.dart' show StubeClient;
 import 'package:stube_ui/stube_ui.dart';
 
 part 'tables_copy.dart';
