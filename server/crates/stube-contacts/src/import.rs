@@ -551,10 +551,14 @@ async fn store(
 
 /// Checks access before anything of the file is read. A report says what the book holds, so
 /// only a reader gets one.
-async fn open(ctx: &ModuleCtx, p: &Principal, book: &str) -> Result<(Books, Place), Problem> {
+async fn open(
+    ctx: &ModuleCtx,
+    p: &Principal,
+    find: impl Fn(&Books) -> Result<Place, Problem>,
+) -> Result<(Books, Place), Problem> {
     let mut books = Books::open(ctx, p, true).await?;
     books.readable()?;
-    let place = books.named(book)?;
+    let place = find(&books)?;
     books.still(ctx, p, place, "edit").await?;
     Ok((books, place))
 }
@@ -582,8 +586,8 @@ async fn import(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Json<ContactImport>, Problem> {
-    let book = format!("stube:contacts:book:{id}");
-    let (books, place) = open(&ctx, &p, &book).await?;
+    let named = |books: &Books| books.numbered(&id);
+    let (books, place) = open(&ctx, &p, named).await?;
     // No connection to the database waits for the network.
     books.commit().await?;
     let choices = choices.map_err(|e| wrong(e.to_string()))?.0;
@@ -592,7 +596,7 @@ async fn import(
         .await
         .map_err(|_| wrong("The file took too long to arrive."))??;
     let contents = away(&slot, move || contents(&file, place, choices)).await??;
-    let (mut books, place) = open(&ctx, &p, &book).await?;
+    let (mut books, place) = open(&ctx, &p, named).await?;
     let report = store(&mut books, place, contents, choices, &slot).await?;
     books.commit().await?;
     Ok(Json(report))
@@ -618,7 +622,7 @@ async fn text(
 ) -> Result<(Books, ContactImport), Problem> {
     let (book, mut choices) = asked(args);
     choices.dry_run |= preview;
-    let (books, place) = open(ctx, p, &book).await?;
+    let (books, place) = open(ctx, p, |books| books.named(&book)).await?;
     books.commit().await?;
     let file = args["file"].as_str().unwrap_or_default();
     if file.len() > MAX_TEXT {
@@ -629,7 +633,7 @@ async fn text(
     let slot = slot(&TEXT_SLOTS)?;
     let file = Bytes::copy_from_slice(file.as_bytes());
     let contents = away(&slot, move || contents(&file, place, choices)).await??;
-    let (mut books, place) = open(ctx, p, &book).await?;
+    let (mut books, place) = open(ctx, p, |books| books.named(&book)).await?;
     let report = store(&mut books, place, contents, choices, &slot).await?;
     Ok((books, report))
 }
@@ -642,7 +646,7 @@ pub(crate) async fn call(
     let p = call.principal();
     if let Some(ToolReplay::Stored(value)) = call.replay() {
         let book = value["book"].as_str().ok_or_else(missing)?;
-        let (books, _) = open(ctx, p, book).await?;
+        let (books, _) = open(ctx, p, |books| books.named(book)).await?;
         books.commit().await?;
         return Ok(value.clone());
     }
