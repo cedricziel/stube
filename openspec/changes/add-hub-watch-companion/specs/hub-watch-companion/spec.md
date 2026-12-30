@@ -32,6 +32,18 @@ The companion SHALL use the current Hub session and show the selected household.
 
 Shopping SHALL offer household lists by stable ID, show the selected list's current name and support refresh, add, check and undo. It SHALL exclude private lists and require confirmation of the entered or dictated label before adding.
 
+#### Scenario: Read a shared list on return
+
+- **WHEN** a member opens a shared list with weekly tasks and no one-time items
+- **THEN** the Watch shows weekly titles and due dates from every page and the Crown scrolls a long list without a touch first.
+- **AND** after a wrist dip the view refreshes without blanking valid shopping rows. Reopening from the background requires fresh authorization.
+- **AND** a stale session can trigger one fresh discovery without previous household data.
+
+#### Scenario: Weekly access revoked
+
+- **WHEN** a weekly page returns HTTP 403 `urn:stube:problem:forbidden` or HTTP 404 `urn:stube:problem:not-found`
+- **THEN** discard partial results and show the list as unavailable. Never display weekly rows offline.
+
 #### Scenario: Shop together
 
 - **WHEN** a member adds milk and another adds bread on the web to the same renamed list

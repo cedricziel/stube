@@ -12,6 +12,8 @@ void main() {
   var home = 'home';
   var status = 200;
   var itemReads = 0;
+  var weeklyStatus = 200;
+  var weeklyOnly = false;
   Completer<void>? gate;
   final api = StubeClient(
     baseUrl: Uri.https('example.test'),
@@ -50,7 +52,26 @@ void main() {
                     ],
                   },
           );
+        case '/api/tasks/v1/chores':
+          expect(query['list_id'], 'shared');
+          if (query['cursor'] == null) {
+            return json({'items': <Object>[], 'next_cursor': 'weekly'});
+          }
+          expect(query['cursor'], 'weekly');
+          if (weeklyStatus != 200) return http.Response('{}', weeklyStatus);
+          return json({
+            'items': [
+              {
+                'id': 'w',
+                'title': 'Bins',
+                'due_on': '2027-01-03',
+                'assignee': 'other',
+                'revision': 7,
+              },
+            ],
+          });
         case '/api/tasks/v1/shopping':
+          if (weeklyOnly) return json({'items': <Object>[]});
           itemReads++;
           expect(query['list_id'], 'shared');
           await gate?.future;
@@ -79,6 +100,8 @@ void main() {
     name = 'Groceries';
     home = 'home';
     itemReads = 0;
+    weeklyOnly = false;
+    weeklyStatus = 200;
     status = 200;
     gate = null;
   });
@@ -102,6 +125,25 @@ void main() {
       {'id': 'shared', 'name': 'Market'},
     ]);
     expect(refresh['context'], result['context']);
+  });
+
+  test(
+    'weeklyRows include later pages without leaking assignee details',
+    () async {
+      weeklyOnly = true;
+      final result = await watch.read({});
+      expect(result['items'], isEmpty);
+      expect(result['chores'], [
+        {'id': 'w', 'title': 'Bins', 'due_on': '2027-01-03'},
+      ]);
+    },
+  );
+
+  test('weeklyRows drop all partial data after a denial', () async {
+    for (final code in [403, 404]) {
+      weeklyStatus = code;
+      expect(await watch.read({}), {'status': 'denied'});
+    }
   });
 
   test('private and unknown selections cannot redirect a read', () async {

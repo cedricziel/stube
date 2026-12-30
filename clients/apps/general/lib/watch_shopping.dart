@@ -68,6 +68,10 @@ final class WatchShopping {
           ? <ShoppingItem>[]
           : await tasks.listShoppingAll(listId: selected).toList();
       if (stale()) return {'status': 'reset'};
+      final chores = selected == null
+          ? <WeeklyChore>[]
+          : await tasks.listChoresAll(listId: selected).toList();
+      if (stale()) return {'status': 'reset'};
       return {
         'status': 'ok',
         'context': _context,
@@ -77,6 +81,10 @@ final class WatchShopping {
         ],
         'selected': ?selected,
         'items': [for (final item in items) item.toJson()],
+        'chores': [
+          for (final chore in chores)
+            {'id': chore.id, 'title': chore.title, 'due_on': chore.dueOn},
+        ],
       };
     } on StubeProblem catch (e) {
       if (stale()) return {'status': 'reset'};

@@ -22,6 +22,12 @@ Ship one group per PR. Start each task with the named failing test. Record simul
 - [x] 1c.3 Verify read-only profile retrieval and a signed archive without uploading. On the MacBook Air, `fastlane ios general` exported the IPA at `7b38fd87f`. Both app signatures, embedded profiles, entitlements and the companion association passed inspection.
 - [ ] 1c.4 Run signing tests, spec-check, verify and applicable CI.
 
+## 1d. Restore shared lists on the Watch
+
+- [x] 1d.1 Start with `weeklyRows`. Include paged weekly tasks, changed due dates and denied reads in the phone bridge.
+- [x] 1d.2 Start with `wristResume`. Show weekly rows, handle wake and reauthorization, and let the Crown scroll the first loaded page without touch.
+- [ ] 1d.3 Run focused Flutter and Swift tests, verify and CI. Check the TestFlight build on hardware with a long list and a weekly-only list.
+
 ## 2. Finish shopping on the Watch
 
 - [ ] 2.1 Start with `confirmedMilkAppearsOnce`. Add text and system dictation, cancellation, confirmation and same-key retry after a lost reply. Test denied adds.
