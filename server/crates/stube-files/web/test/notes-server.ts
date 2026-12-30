@@ -66,6 +66,8 @@ export function notesServer() {
     /** Answers instead of the route. */
     fail: undefined as
       ((method: string, path: string, init: RequestInit) => Response | undefined) | undefined,
+    /** What the text search answers for its words: a note and the excerpt, and whether it saw all. */
+    texts: new Map<string, { items: { id: string; snippet: string }[]; truncated?: boolean }>(),
     /** Pages of the flat list hold this many. */
     page: 2000,
     api: undefined as unknown as ApiAccess,
@@ -136,6 +138,10 @@ export function notesServer() {
       if (at < 0) return gone();
       books.splice(at, 1);
       return new Response(null, { status: 204 });
+    }
+    if (url.pathname === "/api/files/v1/search") {
+      const { items, truncated } = server.texts.get(url.searchParams.get("q") ?? "") ?? { items: [] };
+      return Response.json({ items, next_cursor: null, truncated: truncated ?? false });
     }
     if (url.pathname === "/api/v1/authz/check")
       return Response.json({ allowed: true });

@@ -59,12 +59,30 @@ A member SHALL have any number of notebooks. A notebook SHALL be an ordinary fol
 
 ### Requirement: Find and open notes
 
-Notes SHALL list all folders and Markdown notes of a notebook, SHALL open a note by typing part of its name, and SHALL leave out names that start with a dot with everything below them.
+Notes SHALL list all folders and Markdown notes of a notebook, SHALL open a note by typing part of its name or words of its text, and SHALL leave out names that start with a dot with everything below them.
 
 #### Scenario: Open by name
 
 - **WHEN** a member presses Mod+O and types `pack`
 - **THEN** `Packing list` is offered while they type, and Enter opens it
+
+#### Scenario: Open by a word in the text
+
+- **WHEN** a member types `yeast`, which only the text of `Bread` holds, and typing rests
+- **THEN** `Bread` is offered under **In the text** with the words around it, below the notes whose name matches, and the arrow keys and Enter reach it
+- **AND** a note that matches by name and by text is offered once, by its name
+
+#### Scenario: The text search fails or saw too much
+
+- **WHEN** the text search fails
+- **THEN** the notes found by name stay, and the box says so and offers to try again
+- **WHEN** the server says that it did not look at every match
+- **THEN** the box says that there may be more and to add a word, and never that nothing was found
+
+#### Scenario: Another person's private notebook
+
+- **WHEN** a member who sees only one of two notebooks searches for a word that both hold, the private one in more than 200 notes
+- **THEN** they are offered only the notes of the shared one, without a word about others, and a search in the private one answers `404`
 
 #### Scenario: The list agrees with each item
 

@@ -305,6 +305,15 @@ it.skipIf(!live?.other)("another_member_sees_only_the_shared_notebook", async ()
       await page.getByRole("menu").waitFor();
       expect(await page.getByRole("menu").innerText()).not.toContain("Diary");
       await page.keyboard.press("Escape");
+      // Both notebooks hold the word. The private one leaves no match and no hint.
+      await page.getByRole("button", { name: "Open a note" }).click();
+      const box = page.getByRole("dialog", { name: "Open a note" });
+      await box.getByRole("combobox").fill("horseradish");
+      await box.getByRole("group", { name: "In the text" }).getByRole("option", { name: "Broad beans" }).waitFor();
+      expect(await box.getByRole("option").count()).toBe(1);
+      expect(await box.getByRole("status").innerText()).toBe("");
+      await page.keyboard.press("Escape");
+      await box.waitFor({ state: "hidden" });
       await page.getByRole("treeitem", { name: "Plan" }).click();
       await page.getByRole("link", { name: "Broad beans" }).click();
       await page.getByText("Sow next to the horseradish.").waitFor();
