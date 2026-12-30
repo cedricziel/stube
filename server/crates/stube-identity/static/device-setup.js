@@ -45,7 +45,8 @@
         answer?.message ?? "Stube could not be reached. Check your connection.";
       return show("failed");
     }
-    const values = { ...answer, apps: answer.apps.join(" and ") };
+    const apps = answer.apps.join(", ").replace(/, ([^,]*)$/, " and $1");
+    const values = { ...answer, apps };
     for (const place of part("ready").querySelectorAll("[data-of]")) {
       place.textContent = values[place.dataset.of];
     }
