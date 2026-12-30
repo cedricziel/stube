@@ -31,3 +31,4 @@ flutter:
   assets:
     - assets/host/host.html
     - assets/host/host.js
+    - assets/host/kept.js
