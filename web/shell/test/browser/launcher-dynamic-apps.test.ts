@@ -120,6 +120,7 @@ describe("launcher dynamic apps", () => {
 
     showLauncher(dynamicManifest(), answer);
     await expect.poll(() => option("Home Inventory")).toBeTruthy();
+    expect(option("Tables")).toBeTruthy();
     expect(asked).toEqual(["/api/tables/v1/apps"]);
     expect(option("Files")).toBeTruthy();
 
@@ -268,6 +269,7 @@ describe("launcher dynamic apps", () => {
       });
     });
     await expect.poll(() => option("Home Inventory")).toBeTruthy();
+    expect(option("Tables")).toBeTruthy();
 
     await userEvent.keyboard("{Escape}");
     expect(document.querySelector("dialog")?.open).toBe(false);
@@ -280,6 +282,7 @@ describe("launcher dynamic apps", () => {
     flushSync();
 
     expect(document.body.textContent).not.toContain("Home Inventory");
+    expect(option("Tables")).toBeTruthy();
     const files = option("Files");
     if (!files) throw new Error("no Files");
     await userEvent.click(files);

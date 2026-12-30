@@ -208,6 +208,7 @@ describe("Home", () => {
     await vi.waitFor(() => {
       expect(() => tile("Home Inventory")).not.toThrow();
     });
+    expect(() => tile("Tables")).not.toThrow();
 
     await userEvent.click(tile("Home Inventory"));
     await vi.waitFor(() => {
