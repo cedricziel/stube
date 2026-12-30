@@ -901,18 +901,15 @@ class _TasksState extends State<_Tasks> {
   /// Offers what was deleted from the open list, also on a phone.
   Future<void> restoreRecent() async {
     final list = selected;
+    if (list == null) return;
     setState(() {
       busy = true;
       notice = null;
     });
     final List<RecentDeletion> found;
     try {
-      found = await widget.api
-          .pages(
-            '/api/tasks/v1/lists/$list/deletions',
-            item: (json) =>
-                RecentDeletion.fromJson(json as Map<String, dynamic>),
-          )
+      found = await TasksApi(widget.api)
+          .listTaskDeletionsAll(id: list)
           .toList();
     } catch (e) {
       if (!mounted) return;
