@@ -109,8 +109,8 @@ export class Fake {
     key: string | null;
   }[] = [];
   books: Book[] = [
-    { id: shared, kind: "shared" },
-    { id: own, kind: "private" },
+    { id: shared, kind: "shared", name: "Household", contacts: 0 },
+    { id: own, kind: "private", name: "Private", contacts: 0 },
   ];
   /** Answers the next requests in its place. */
   readonly next: (() => Response | Promise<Response>)[] = [];

@@ -43,7 +43,7 @@ pub(super) enum Action {
     Phone,
 }
 
-pub(super) fn field(pointer: &str, detail: impl Into<String>) -> Problem {
+pub(crate) fn field(pointer: &str, detail: impl Into<String>) -> Problem {
     Problem::validation([FieldError::new(pointer, detail)])
 }
 
@@ -51,7 +51,7 @@ fn stale() -> Problem {
     Problem::core(CoreProblem::PreconditionFailed)
 }
 
-pub(super) fn input<T: DeserializeOwned>(value: Value) -> Result<T, Problem> {
+pub(crate) fn input<T: DeserializeOwned>(value: Value) -> Result<T, Problem> {
     serde_json::from_value(value).map_err(|e| field("", e.to_string()))
 }
 
@@ -88,7 +88,7 @@ pub(super) fn if_match(headers: &HeaderMap) -> Result<Uuid, Problem> {
 }
 
 /// Takes a text out of a body or a tool's arguments.
-pub(super) fn take(args: &mut Value, key: &str) -> Option<String> {
+pub(crate) fn take(args: &mut Value, key: &str) -> Option<String> {
     let value = args.as_object_mut()?.remove(key)?;
     value.as_str().map(str::to_owned)
 }
@@ -272,7 +272,7 @@ async fn correct_phone(books: &mut Books, place: Place, mut args: Value) -> Resu
 }
 
 /// What the gateway passes along so that a repeated request gets the first answer.
-pub(super) type Repeat = (
+pub(crate) type Repeat = (
     Option<Extension<IdempotencyCompletion>>,
     Option<Extension<StoredResponse>>,
 );
@@ -311,7 +311,7 @@ pub(super) async fn answer(
     respond(books, stored).await
 }
 
-pub(super) async fn respond(books: Books, stored: StoredResponse) -> Result<Response, Problem> {
+pub(crate) async fn respond(books: Books, stored: StoredResponse) -> Result<Response, Problem> {
     books.commit().await?;
     let mut response = Response::builder().status(stored.status);
     for (key, value) in &stored.headers {
@@ -324,7 +324,7 @@ pub(super) async fn respond(books: Books, stored: StoredResponse) -> Result<Resp
     Ok(response)
 }
 
-pub(super) fn body(bytes: &[u8]) -> Result<Value, Problem> {
+pub(crate) fn body(bytes: &[u8]) -> Result<Value, Problem> {
     serde_json::from_slice(bytes).map_err(|e| field("", e.to_string()))
 }
 

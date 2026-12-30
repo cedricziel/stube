@@ -13,6 +13,14 @@ class ContactsApi {
 
   final StubeClient _client;
 
+  /// createContactBook
+  Future<ContactBook> createContactBook({required ContactBookName body}) =>
+      _client.post<ContactBook>(
+        '/api/contacts/v1/books',
+        body: body.toJson(),
+        decode: (json) => ContactBook.fromJson(json as Map<String, dynamic>),
+      );
+
   /// createSharedContact
   Future<Object> createSharedContact({required ContactCreate body}) =>
       _client.post<Object>(
@@ -20,6 +28,10 @@ class ContactsApi {
         body: body.toJson(),
         decode: (json) => json as Object,
       );
+
+  /// deleteContactBook
+  Future<void> deleteContactBook({required String id}) =>
+      _client.delete<void>('/api/contacts/v1/books/${id}');
 
   /// exportContacts
   Future<Stream<List<int>>> exportContacts({required String id}) =>
@@ -41,10 +53,12 @@ class ContactsApi {
       );
 
   /// listContactBooks
-  Future<ContactBooks> listContactBooks() => _client.get<ContactBooks>(
-    '/api/contacts/v1/books',
-    decode: (json) => ContactBooks.fromJson(json as Map<String, dynamic>),
-  );
+  Future<ContactBooks> listContactBooks({bool? deleted}) =>
+      _client.get<ContactBooks>(
+        '/api/contacts/v1/books',
+        query: {'deleted': deleted?.toString()},
+        decode: (json) => ContactBooks.fromJson(json as Map<String, dynamic>),
+      );
 
   /// listSharedContacts
   Future<Object> listSharedContacts({
@@ -76,6 +90,23 @@ class ContactsApi {
     ifMatch: ifMatch,
     decode: (json) => ContactMoved.fromJson(json as Map<String, dynamic>),
   );
+
+  /// renameContactBook
+  Future<ContactBook> renameContactBook({
+    required String id,
+    required ContactBookName body,
+  }) => _client.patch<ContactBook>(
+    '/api/contacts/v1/books/${id}',
+    body: body.toJson(),
+    decode: (json) => ContactBook.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// restoreContactBook
+  Future<ContactBook> restoreContactBook({required String id}) =>
+      _client.post<ContactBook>(
+        '/api/contacts/v1/books/${id}/restore',
+        decode: (json) => ContactBook.fromJson(json as Map<String, dynamic>),
+      );
 
   /// updateContact
   Future<ContactCard> updateContact({

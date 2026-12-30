@@ -8,7 +8,7 @@
 //! same contacts with `contacts_list_cards` and `contacts_get_card`. `ParityExemption` names a
 //! tool without a route, so it cannot record this.
 use crate::{
-    Books, Place,
+    Books,
     books::{ADDED, ContactBookKind},
     export::gap,
     storage::database_error,
@@ -36,25 +36,54 @@ const PATH: &str = "/books/{id}/export";
 const PART: i64 = 8 * 1024 * 1024;
 
 /// What the book is called outside Stube, where "Private" alone says too little.
-const fn title(kind: ContactBookKind) -> &'static str {
+fn title(kind: ContactBookKind, name: Option<&str>) -> &str {
     match kind {
         ContactBookKind::Shared => "Household contacts",
         ContactBookKind::Private => "Private contacts",
-        ContactBookKind::Added => "Contacts",
+        ContactBookKind::Added => name.unwrap_or("Contacts"),
     }
 }
 
-/// The cards of the book with this ID after this one, and the name of the last of them. Nothing
-/// at the end.
+/// The header that names a download (RFC 6266): plain letters, then the exact name.
+fn attachment(name: &str) -> Result<HeaderValue, Problem> {
+    let plain: String = name
+        .chars()
+        .map(|c| match c {
+            '"' | '\\' | '/' => '_',
+            ' '..='~' => c,
+            _ => '_',
+        })
+        .collect();
+    let mut value = format!("attachment; filename=\"{plain}.vcf\"");
+    if plain != name {
+        let exact: String = name
+            .bytes()
+            .map(|byte| match byte {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' => {
+                    char::from(byte).to_string()
+                }
+                _ => format!("%{byte:02X}"),
+            })
+            .collect();
+        value.push_str("; filename*=UTF-8''");
+        value.push_str(&exact);
+        value.push_str(".vcf");
+    }
+    HeaderValue::from_str(&value).map_err(|error| Problem::internal(&error))
+}
+
+/// The title of the book with this ID, its cards after this one, and the name of the last of
+/// them. No cards at the end.
 async fn part(
     ctx: &ModuleCtx,
     p: &Principal,
     book: &str,
     after: &str,
-) -> Result<(Place, Option<(Bytes, String)>), Problem> {
+) -> Result<(String, Option<(Bytes, String)>), Problem> {
     let mut books = Books::open(ctx, p, false).await?;
     let place = books.numbered(book)?;
     books.still(ctx, p, place, "view").await?;
+    let title = title(place.kind(), Some(books.name(place))).to_owned();
     let cards: Vec<(String, String)> = sqlx::query_as(
         "SELECT href,payload FROM (
              SELECT href,payload,
@@ -73,7 +102,7 @@ async fn part(
     .map_err(database_error)?;
     books.commit().await?;
     let Some((last, _)) = cards.last() else {
-        return Ok((place, None));
+        return Ok((title, None));
     };
     let last = last.clone();
     let mut text = String::new();
@@ -81,7 +110,7 @@ async fn part(
         text.push_str(&card);
         text.push_str(gap(&card));
     }
-    Ok((place, Some((text.into(), last))))
+    Ok((title, Some((text.into(), last))))
 }
 
 async fn save(
@@ -89,7 +118,8 @@ async fn save(
     p: HouseholdPrincipal,
     Path(id): Path<String>,
 ) -> Result<Response, Problem> {
-    let (place, first) = part(&ctx, &p, &id, "").await?;
+    let (title, first) = part(&ctx, &p, &id, "").await?;
+    let name = attachment(&title)?;
     let caller: Principal = (*p).clone();
     let (first, last) = first.unzip();
     let rest = stream::try_unfold(last, move |last| {
@@ -105,15 +135,12 @@ async fn save(
     let mut answer = Response::new(Body::from_stream(
         stream::iter(first.map(Ok::<_, std::io::Error>)).chain(rest),
     ));
-    let name = format!("attachment; filename=\"{}.vcf\"", title(place.kind()));
     let headers = answer.headers_mut();
     headers.insert(
         CONTENT_TYPE,
         HeaderValue::from_static("text/vcard; charset=utf-8"),
     );
-    if let Ok(name) = HeaderValue::from_str(&name) {
-        headers.insert(CONTENT_DISPOSITION, name);
-    }
+    headers.insert(CONTENT_DISPOSITION, name);
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
     Ok(answer)
 }
@@ -169,9 +196,11 @@ impl ObjectResolver for BookResolver {
                     Ok(ObjectSummary::new(
                         global,
                         self.object_type(),
-                        name.unwrap_or_else(|| {
-                            title(ContactBookKind::of(false, private)).to_owned()
-                        }),
+                        title(
+                            ContactBookKind::of(name.is_some(), private),
+                            name.as_deref(),
+                        )
+                        .to_owned(),
                         "contacts",
                         read,
                         "/contacts/cards",
