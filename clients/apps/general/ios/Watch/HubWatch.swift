@@ -146,6 +146,10 @@ struct ShoppingView: View {
         if let name = page.name {
           Text(name).accessibilityAddTraits(.isHeader)
           if shopping.showsEmpty { Text("No items") }
+          if shopping.weeklyUnavailable {
+            Text("Weekly tasks unavailable. Update and reopen Hub on iPhone, then refresh.")
+              .font(.footnote)
+          }
           ForEach(page.items) { item in
             Label(item.label, systemImage: item.checked ? "checkmark.circle.fill" : "circle")
               .accessibilityLabel(Text(item.label))
@@ -172,6 +176,12 @@ struct ShoppingView: View {
         ProgressView("Loading")
       } else {
         Button("Refresh", systemImage: "arrow.clockwise") { phone.refresh() }
+      }
+      if let label = Shopping.buildLabel(Bundle.main.infoDictionary ?? [:]) {
+        Text("Watch \(label)")
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+          .listRowBackground(Color.clear)
       }
     }
     .focused($scrollFocused)

@@ -101,3 +101,18 @@ Hub’s iOS Release archive SHALL embed the Watch companion. Both manual archive
 
 - **WHEN** the Watch app is missing, incorrectly signed, attached to another parent or versioned differently
 - **THEN** the lane fails before upload without changing profiles or certificates.
+
+### Requirement: Identify the installed companion
+
+The Watch SHALL display its own marketing version and build number at the bottom of the list independently of phone connectivity or sign-in.
+
+#### Scenario: Check an update
+
+- **WHEN** a tester scrolls to the end of the Watch list, including while signed out
+- **THEN** the footer shows the installed Watch bundle version and build without requesting household data.
+
+#### Scenario: Incomplete weekly data
+
+- **WHEN** an authorized phone reply omits weekly tasks entirely
+- **THEN** the Watch explains that weekly tasks are unavailable and avoids claiming the list is empty.
+- **AND** a denial clears all household data while leaving the local build visible.

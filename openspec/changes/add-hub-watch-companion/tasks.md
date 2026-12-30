@@ -28,6 +28,12 @@ Ship one group per PR. Start each task with the named failing test. Record simul
 - [x] 1d.2 Start with `wristResume`. Show weekly rows, handle wake and reauthorization, and let the Crown scroll the first loaded page without touch.
 - [ ] 1d.3 Run focused Flutter and Swift tests, verify and CI. Check the TestFlight build on hardware with a long list and a weekly-only list.
 
+## 1e. Identify the installed Watch build and missing weekly data
+
+- [ ] 1e.1 Start with `installedWatchBuild`. Show the local version and build beneath the list even without a phone connection.
+- [ ] 1e.2 Start with `weeklyRows`. Distinguish an older phone reply missing weekly data from an authorized empty list.
+- [ ] 1e.3 Run Watch tests, build the embedded target and run verify and applicable CI.
+
 ## 2. Finish shopping on the Watch
 
 - [ ] 2.1 Start with `confirmedMilkAppearsOnce`. Add text and system dictation, cancellation, confirmation and same-key retry after a lost reply. Test denied adds.

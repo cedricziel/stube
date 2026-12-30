@@ -125,6 +125,8 @@ From `clients/apps/general`, run `flutter test test/tasks_tab_test.dart test/tas
 
 Sign in to Hub on your paired iPhone and select your household. Open Hub on the Watch and turn the Digital Crown to scroll. Choose a shared list such as **Chores** to see weekly tasks and their next due dates. Private lists stay off the Watch.
 
+Scroll past **Refresh** to check the version and build installed on your Watch. If weekly tasks are unavailable, update Hub on your iPhone and open it again.
+
 Tap **Refresh** to see changes from someone else. Use Hub on your phone or the web to check off an item or complete a chore. When offline, the open list can show one-time items for up to five minutes after the last refresh. Weekly tasks require a connection.
 
 <!-- contributors -->

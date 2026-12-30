@@ -118,6 +118,12 @@ struct ShoppingTests {
 }
 
 extension ShoppingTests {
+  @Test func installedWatchBuild() {
+    let info = ["CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "45"]
+    #expect(Shopping.buildLabel(info) == "1.2.3 (45)")
+    #expect(Shopping.buildLabel([:]) == nil)
+  }
+
   @Test func weeklyRows() throws {
     var value = response
     value["items"] = []
@@ -139,7 +145,13 @@ extension ShoppingTests {
     value["chores"] = nil
     let refresh = reader.begin()
     reader.receive(value, for: refresh, at: now)
-    #expect(reader.showsEmpty == true)
+    #expect(!reader.showsEmpty)
+    #expect(reader.weeklyUnavailable)
+    value["chores"] = []
+    let complete = reader.begin()
+    reader.receive(value, for: complete, at: now)
+    #expect(!reader.weeklyUnavailable)
+    #expect(reader.showsEmpty)
   }
 
   @Test func wristResume() {
