@@ -151,8 +151,13 @@ void main() {
     for (final label in ['Album name', 'Description']) {
       expect(
         tester
-            .widget<TextField>(find.widgetWithText(TextField, label))
-            .decoration!
+            .widget<InputDecorator>(
+              find.descendant(
+                of: find.widgetWithText(TextField, label),
+                matching: find.byType(InputDecorator),
+              ),
+            )
+            .decoration
             .border,
         isA<OutlineInputBorder>(),
         reason: label,

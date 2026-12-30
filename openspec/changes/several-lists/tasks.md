@@ -97,15 +97,18 @@ in each list what was deleted lately and brings it back.
 
 About 250 lines. A person has their lists on the phone without typing an address.
 
-- [ ] 10.1 Start with `setup_adds_the_tasks_account` and the tests of **Connect a phone** for Tasks, on web and in Hub. Add Tasks to the setup by QR code and by hand, and the button to both screens.
+- [x] 10.1 Start with `setup_adds_the_tasks_account` and the tests of **Connect a phone** for Tasks, on web and in Hub. Add Tasks to the setup by QR code and by hand, and the button to both screens.
 
 ## 11. Share a list or a book through an assistant or the API
 
-About 400 lines. A chosen member can see or change "Move house" or "Club".
+Two pull requests, Contacts and Tasks, about 300 lines each. A chosen member can see or change
+"Move house" or "Club". Group 12 goes out with them: until then the screens call every added one
+"Only you".
 
 Requires: several-calendars group 8 ("Share a calendar over the API and through an assistant")
 
-- [ ] 11.1 Start with `chosen_member_sees_and_others_do_not`, `whole_household_without_guests`, `private_and_household_cannot_be_shared`, `viewer_changes_nothing`, `ended_share_answers_like_an_unknown_one`, `share_parity`, `share_question_says_how_much_becomes_visible` and `guest_export_leaves_out_what_is_shared`, for lists and for books. Give `Added` the share roles, `seen_by` and the people.
+- [x] 11.1 For books, start with `chosen_member_sees_and_others_do_not`, `whole_household_without_guests`, `private_and_household_cannot_be_shared`, `viewer_changes_nothing`, `ended_share_answers_like_an_unknown_one`, `share_parity`, `share_question_says_how_much_becomes_visible` and `guest_export_leaves_out_what_is_shared`. Give `Added` the share roles, `seen_by` and the people.
+- [ ] 11.2 The same for lists.
 
 ## 12. Share on web and in Hub
 
@@ -128,5 +131,5 @@ Requires: several-calendars group 10 ("Shared calendars on the phone"); several-
 
 About 100 lines of guide and results.
 
-- [ ] 14.1 With synthetic data on two phones, web and Hub: go through the proof in the proposal. On each phone complete a weekly task, and try to rename a list. Record versions and results in #1828 and #1830.
+- [ ] 14.1 With synthetic data on two phones, web and Hub: go through the proof in the proposal. On each phone complete a weekly task, and try to rename a list. On an iPhone that was set up before with Calendar and Contacts, install a new file with Tasks: each account is there once. On Android use both buttons for DAVx5. Record versions and results in #1828 and #1830.
 - [ ] 14.2 Run `make check`, the `verify` skill and applicable CI.

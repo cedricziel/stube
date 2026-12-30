@@ -506,7 +506,7 @@ impl ToolType {
     fn of(object: &ObjectRef) -> Option<Self> {
         match object.type_name.as_str() {
             "files/file" | "files/folder" => Some(Self::Accounts),
-            "calendar/added" => Some(Self::AccountsAndMembers),
+            "calendar/added" | "contacts/added" => Some(Self::AccountsAndMembers),
             _ => None,
         }
     }
@@ -1634,7 +1634,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn tools_share_files_with_accounts_and_calendars_with_members_too() {
+    fn tools_share_files_with_accounts_and_added_collections_with_members_too() {
         let account = ShareSubject::Account(stube_sdk::AccountId::new());
         let household = |audience| ShareSubject::Household { audience };
         let members = household(Audience::Members);
@@ -1647,6 +1647,8 @@ pub(crate) mod tests {
             ("files/folder", true, false),
             ("calendar/added", true, true),
             ("calendar/calendar", false, false),
+            ("contacts/added", true, true),
+            ("contacts/book", false, false),
             ("photos/album", false, false),
         ] {
             let known = ToolType::of(&ObjectRef::new(object, Uuid::now_v7()));

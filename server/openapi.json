@@ -2861,6 +2861,10 @@
       "ContactBook": {
         "description": "An address book that the caller can read.",
         "properties": {
+          "can_change": {
+            "description": "Whether the caller can change its contacts, with the scopes that they have here.",
+            "type": "boolean"
+          },
           "contacts": {
             "description": "How many contacts are in it.",
             "format": "int64",
@@ -2876,19 +2880,41 @@
           "name": {
             "type": "string"
           },
+          "owner": {
+            "description": "Only for one that a person added: the account whose it is. Missing once that is gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "people": {
+            "description": "The other accounts that see it. Only when `seen_by` is `people`, and only for a caller\nwho can change it, because they publish there.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "restorable_until": {
             "description": "Only for a deleted book: until when it can be restored (RFC 3339).",
             "type": [
               "string",
               "null"
             ]
+          },
+          "seen_by": {
+            "$ref": "#/components/schemas/ContactBookSeenBy"
           }
         },
         "required": [
           "id",
           "kind",
           "name",
-          "contacts"
+          "contacts",
+          "can_change",
+          "seen_by"
         ],
         "type": "object"
       },
@@ -2914,6 +2940,15 @@
           "name"
         ],
         "type": "object"
+      },
+      "ContactBookSeenBy": {
+        "description": "Who sees an address book now.",
+        "enum": [
+          "you",
+          "household",
+          "people"
+        ],
+        "type": "string"
       },
       "ContactBooks": {
         "description": "The address books that the caller can read.",
@@ -14717,7 +14752,7 @@
     },
     "/api/contacts/v1/cards/{name}/move": {
       "post": {
-        "description": "Moves a contact to another address book of the caller. It gets a new name, and the old one answers 404 for everyone. In the shared book every member of the household except guests sees it. In the private book only the caller does",
+        "description": "Moves a contact to another address book of the caller. It gets a new name, and the old one answers 404 for everyone. Who sees that book then sees the contact",
         "operationId": "moveContact",
         "parameters": [
           {
@@ -16027,7 +16062,7 @@
     },
     "/api/files/v1/files/{id}/thumbnail": {
       "get": {
-        "description": "A small picture of what a file shows: of a picture, a PDF or a video.",
+        "description": "A small picture of what a file shows: of a picture, a PDF or a video. A share link gets only the large picture of a HEIC or HEIF photo, decided by the file's content.",
         "operationId": "fileThumbnail",
         "parameters": [
           {

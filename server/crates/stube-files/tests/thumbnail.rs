@@ -264,6 +264,7 @@ async fn a_link_visitor_queues_nothing() {
         ["files:read"].into_iter().collect::<Scopes>(),
     );
 
+    // Even the large picture: a JPEG shows in every browser as it is.
     for query in ["v=1", "size=large", "size=huge"] {
         let (status, _, body) = world.ask_with(&visitor, world.picture, query, &[]).await;
 

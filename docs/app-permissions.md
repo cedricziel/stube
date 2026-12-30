@@ -73,7 +73,7 @@ This applies to Stube Photos and Stube Hub on iPhone.
 
 The apps do not ask for your camera, your microphone, your contacts, your calendar or the place where your phone is now.
 
-To see your Stube calendar and contacts on your phone, add an account to the phone. [Connect a phone](calendar/README.md#connect-a-phone) explains how.
+To see your Stube calendar and contacts on your phone, add an account to the phone. [Connect a phone](calendar/README.md#connect-a-phone) explains how. The same setup brings [your task lists](household-tasks.md#use-your-lists-in-the-app-for-reminders) to the app for reminders.
 
 To invite another person, see [Invite someone to your household](invite-someone.md).
 

@@ -56,6 +56,7 @@ impl Module for Tasks {
     fn manifest(&self) -> Manifest {
         Manifest::new("tasks", env!("CARGO_PKG_VERSION"))
             .contract("^1.50")
+            .protocols(&["caldav"])
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,

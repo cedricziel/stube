@@ -846,6 +846,7 @@ class _PhotosSearchScreenState extends State<PhotosSearchScreen> {
                 onSubmitted: _submit,
                 decoration: InputDecoration(
                   labelText: _says.field,
+                  border: const UnderlineInputBorder(),
                   prefixIcon: const StubeIcon('search'),
                   helperText: ready ? null : _whyDisabled(availability),
                 ),

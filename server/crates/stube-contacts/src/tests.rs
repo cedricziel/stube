@@ -43,7 +43,7 @@ fn context(db: &TestDb) -> ModuleCtx {
             .map(|def| ("core", def))
             .chain([
                 ("contacts", &COLLECTIONS.authz_type()),
-                ("contacts", &super::books::added_type()),
+                ("contacts", &super::ADDED.authz_type()),
             ]),
     )
     .unwrap();
@@ -1122,4 +1122,48 @@ async fn household_export_leaves_added_books_out() {
         .collect();
     assert_eq!(added, files_of(club, "Club"));
     assert_eq!(files, before);
+}
+
+#[tokio::test]
+async fn guest_export_leaves_out_what_is_shared() {
+    use stube_sdk::{
+        authz::{SubjectRef, TupleKey, TupleWrite},
+        exports::ExportTarget::Account,
+    };
+    let (db, ctx, home, [anna, bert]) = exporting().await;
+    let (shared, alone) = (
+        added(&ctx, &anna, "Club").await,
+        added(&ctx, &anna, "Choir").await,
+    );
+    let mut tx = ctx.begin(&TxScope::for_job(home, "test")).await.unwrap();
+    let person = SubjectRef::new("core/account", bert.account_id().unwrap().uuid());
+    let key = TupleKey::new(super::ADDED.object(shared.id()), "editor", person);
+    let grant = [TupleWrite::permanent(key)];
+    let authz = ctx.authz().unwrap();
+    authz.write(&mut tx, &anna, &grant, &[]).await.unwrap();
+    tx.commit().await.unwrap();
+    let role = async |role: &str| {
+        let mut tx = db.db().instance_tx().await.unwrap();
+        sqlx::query("UPDATE core.memberships SET role=$1 WHERE account_id=$2")
+            .bind(role)
+            .bind(anna.account_id().unwrap())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    };
+    let files = async || {
+        let files = exported(&ctx, home, Account(anna.account_id().unwrap())).await;
+        let files = files.into_iter();
+        files
+            .filter(|(path, _)| path.starts_with("contacts/added/"))
+            .collect::<Vec<_>>()
+    };
+    let both = [files_of(shared, "Club"), files_of(alone, "Choir")].concat();
+    assert_eq!(files().await, both);
+    role("guest").await;
+    // Not even its name, and nothing says that something is missing.
+    assert_eq!(files().await, files_of(alone, "Choir"));
+    role("member").await;
+    assert_eq!(files().await, both);
 }

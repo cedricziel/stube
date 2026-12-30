@@ -75,7 +75,7 @@ A preview SHALL be made only after a person looks at a picture, or be offered by
 
 ### Requirement: Asking is bounded
 
-A queued preview that nobody asked for during the last 15 seconds SHALL be dropped before it starts, and at most 200 previews per account and 1000 on the server SHALL be pending. Beyond that a request SHALL answer pending and queue nothing.
+A queued preview that nobody asked for during the last 15 seconds SHALL be dropped before it starts, and at most 200 previews per account, 50 for all requests without an account together and 1000 on the server SHALL be pending. Beyond that a request SHALL answer pending and queue nothing. A preview asked for without an account SHALL have a lower priority than a member's.
 
 #### Scenario: Scrolling through 10,000 pictures
 
@@ -86,6 +86,11 @@ A queued preview that nobody asked for during the last 15 seconds SHALL be dropp
 
 - **WHEN** one member has 200 previews pending and another opens a folder
 - **THEN** the other member's previews are queued as usual
+
+#### Scenario: Guests are waiting
+
+- **WHEN** guests of share links have 50 pictures waiting and a member of the household asks for one
+- **THEN** the member's is queued and made next
 
 #### Scenario: A row comes back
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Icon } from "@stube/ui";
-  import { colours, type Calendar } from "./api.ts";
+  import { colours, isPrivate, type Calendar } from "./api.ts";
   import { keyOf } from "./item-actions.ts";
   import { timeWords, type Occurrence } from "./month.ts";
 
@@ -54,12 +54,13 @@
         {#if event.place}<span class="place">{event.place}</span>{/if}
         {#if place}
           <span class="calendar" style={colours(place)}>
-            {#if place.kind === "private"}<Icon name="lock" size="sm" />{/if}
+            {#if isPrivate(place)}<Icon name="lock" size="sm" />{/if}
+            {#if event.birthday}<Icon name="birthday" size="sm" />{/if}
             {place.name}
           </span>
         {/if}
         {#if event.changed}<span class="mark">Changed</span>
-        {:else if event.repeats && !event.too_often}
+        {:else if event.repeats && !event.too_often && !event.birthday}
           <span class="mark">Repeats</span>
         {/if}
         <span class="opens"><Icon name="chevron-right" size="sm" /></span>

@@ -338,7 +338,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Moves a contact to another address book of the caller. It gets a new name, and the old one answers 404 for everyone. In the shared book every member of the household except guests sees it. In the private book only the caller does */
+        /** @description Moves a contact to another address book of the caller. It gets a new name, and the old one answers 404 for everyone. Who sees that book then sees the contact */
         post: operations["moveContact"];
         delete?: never;
         options?: never;
@@ -511,7 +511,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description A small picture of what a file shows: of a picture, a PDF or a video. */
+        /** @description A small picture of what a file shows: of a picture, a PDF or a video. A share link gets only the large picture of a HEIC or HEIF photo, decided by the file's content. */
         get: operations["fileThumbnail"];
         put?: never;
         post?: never;
@@ -4609,6 +4609,8 @@ export interface components {
         };
         /** @description An address book that the caller can read. */
         ContactBook: {
+            /** @description Whether the caller can change its contacts, with the scopes that they have here. */
+            can_change: boolean;
             /**
              * Format: int64
              * @description How many contacts are in it.
@@ -4618,8 +4620,16 @@ export interface components {
             id: string;
             kind: components["schemas"]["ContactBookKind"];
             name: string;
+            /** @description Only for one that a person added: the account whose it is. Missing once that is gone. */
+            owner?: string | null;
+            /**
+             * @description The other accounts that see it. Only when `seen_by` is `people`, and only for a caller
+             *     who can change it, because they publish there.
+             */
+            people?: string[] | null;
             /** @description Only for a deleted book: until when it can be restored (RFC 3339). */
             restorable_until?: string | null;
+            seen_by: components["schemas"]["ContactBookSeenBy"];
         };
         /**
          * @description Who an address book is for.
@@ -4635,6 +4645,11 @@ export interface components {
         ContactBooks: {
             items: components["schemas"]["ContactBook"][];
         };
+        /**
+         * @description Who sees an address book now.
+         * @enum {string}
+         */
+        ContactBookSeenBy: "you" | "household" | "people";
         /** @description A whole contact in one revision. */
         ContactCard: {
             /** @description The global ID of the address book that it is in. */

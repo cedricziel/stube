@@ -172,6 +172,7 @@ Requires: client-architecture group 11 ("Desktop state")
 - [ ] 21.4 Prove desktop persistence in real browsers with e2e `e2e/desktop.spec.ts::layout_survives_reload`. Blocked on group 18 (the Playwright harness).
 - [x] 21.9 Back closes an open dialog first (launcher, search, sheets, viewers) and never leaves Stube while one is open; the full-page launcher has a Close button; prove with failing tests `dialog-back.test.ts::back_closes_the_dialog_and_stays_on_the_screen`, `back.test.ts::closing_the_launcher_is_not_a_step_home` and `back.test.ts::the_full_page_launcher_has_a_close_button`.
 - [x] 21.10 No launcher entry for a system app without a view; `/app/settings` and `/app/admin` open Settings and Admin; a browser on an unknown address gets a page; prove with failing tests `launcher.test.ts::offers_no_search_app`, `deeplink.test.ts::settings_and_admin_answer_to_their_short_addresses` and `lib.rs::a_browser_on_an_unknown_address_gets_a_page_and_a_client_the_problem`.
+- [x] 21.11 Notifications, search results, app entries and apps opening another keep unfinished input, as links do, and a field in a search landmark counts as search; prove with failing tests `deeplink.test.ts::opening_an_item_or_an_app_keeps_the_input_of_the_only_window`, `deeplink.test.ts::an_app_entry_of_the_launcher_keeps_the_input_of_a_window` and, in real Chromium, `browser/window.test.ts` ("unfinished input in a window"); the notice offers "Open anyway", proven by `deeplink.test.ts::open_anyway_moves_the_only_window_once_the_person_chooses_to`.
 
 ## 22. Shared event stream
 

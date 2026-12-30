@@ -898,6 +898,18 @@ class _TasksState extends State<_Tasks> {
       ? row.names.firstOrNull ?? ''
       : says.completedTasks(row.count);
 
+  /// Opens the page that connects a phone to the lists.
+  Future<void> connectPhone() async {
+    try {
+      await widget.ctx.openModule(
+        'system:settings',
+        path: '/app-passwords?connect=tasks',
+      );
+    } on UnsupportedError {
+      if (mounted) setState(() => notice = says.connectUnknown);
+    }
+  }
+
   /// Offers what was deleted from the open list, also on a phone.
   Future<void> restoreRecent() async {
     final list = selected;
@@ -1374,12 +1386,15 @@ class _TasksState extends State<_Tasks> {
           audience(tokens),
         if (items != null && editing != null) ...[
           if (changed != null) conflictNote(),
-          TextField(
-            controller: listName,
-            enabled: enabled,
-            autofocus: true,
-            decoration: InputDecoration(labelText: says.listNameLabel),
-            onSubmitted: enabled ? (_) => saveName() : null,
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: tokens.space2),
+            child: TextField(
+              controller: listName,
+              enabled: enabled,
+              autofocus: true,
+              decoration: InputDecoration(labelText: says.listNameLabel),
+              onSubmitted: enabled ? (_) => saveName() : null,
+            ),
           ),
           if (adds && editing == _Edit.create) whoSeesIt(tokens, enabled),
           Wrap(
@@ -1545,6 +1560,13 @@ class _TasksState extends State<_Tasks> {
                 child: Text(says.recentlyDeleted),
               ),
             ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: idle ? () => unawaited(connectPhone()) : null,
+              child: Text(says.connectPhone),
+            ),
+          ),
         ],
       ],
     );

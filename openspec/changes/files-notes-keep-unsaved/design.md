@@ -10,7 +10,7 @@ A save can end without a clear answer, so the record also holds:
 - **What is confirmed without a known version**: the note and a hash of the text, not the text.
 - **A separate note** that the text goes on in after a conflict.
 
-The record is written shortly after typing pauses, and again when the page is hidden. It is deleted when the server confirms the text that was sent, also as part of a joined text or in a separate note. Account, household, draft and text must all match, so a late answer never deletes a newer record. When the person typed on meanwhile, the record of the newer text stays.
+The record is written shortly after typing pauses, and again when the page is hidden. When the server refuses a save, only the attempt goes and the newest text stays, also when that is the text that was sent. It is deleted when the server confirms the text that was sent, also as part of a joined text or in a separate note. Account, household, draft and text must all match, so a late answer never deletes a newer record. When the person typed on meanwhile, the record of the newer text stays.
 
 ## D2. What the key protects
 

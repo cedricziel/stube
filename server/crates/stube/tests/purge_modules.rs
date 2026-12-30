@@ -186,6 +186,9 @@ INSERT INTO folder_images (household_id, file_id, file_version, space_id, folder
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000023', 1,
         '00000000-0000-7000-8000-000000000001', '00000000-0000-7000-8000-000000000002', '/',
         'album', 0, 1);
+INSERT INTO album_covers (household_id, album_id, file_id, artwork_id)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000024',
+        '00000000-0000-7000-8000-000000000023', '00000000-0000-7000-8000-000000000022');
 INSERT INTO playlists (household_id, id, owner_account_id, name)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000027',
         '00000000-0000-7000-8000-000000000005', 'Mix');

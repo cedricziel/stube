@@ -1,3 +1,4 @@
+import { birthdayWords } from "./birthdays.ts";
 import type { Schemas } from "./client.ts";
 
 /** One day of an event, as the server answers it. */
@@ -158,6 +159,7 @@ export function timeWords(locale: string, zone: string) {
     );
   }
   return (event: Occurrence, day: string) => {
+    if (event.birthday) return birthdayWords(event);
     if (event.too_often) return "Repeats too often to show";
     if (event.all_day) {
       const last = lastDay(event);

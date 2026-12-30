@@ -11,6 +11,13 @@ const BRANDS: [&[u8; 4]; 10] = [
     b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1", b"avif", b"avis",
 ];
 
+/// The brands that say a file is a HEIF photo, and the ones that only add to that. A brand of
+/// a video, an image sequence or AVIF is in neither.
+const PHOTO: [&[u8; 4]; 6] = [b"heic", b"heix", b"heim", b"heis", b"mif1", b"mif2"];
+const PHOTO_PROFILES: [&[u8; 4]; 8] = [
+    b"miaf", b"MiHB", b"MiHA", b"MiHE", b"MiPr", b"tmap", b"unif", b"1pic",
+];
+
 /// Most properties read from one `ipco` box; real files hold a few dozen.
 const MAX_PROPERTIES: usize = 4096;
 
@@ -68,6 +75,25 @@ pub fn display_size(bytes: &[u8]) -> Option<(u32, u32)> {
         }
     }
     size.filter(|(width, height)| *width > 0 && *height > 0)
+}
+
+/// Whether `bytes` begin as a HEIC or HEIF photo and as nothing else: every brand the file names
+/// is one of a still photo. A file that also names a brand this does not know is none.
+#[must_use]
+pub fn is_only_photo(bytes: &[u8]) -> bool {
+    let Some((kind, body)) = Boxes::new(bytes).next() else {
+        return false;
+    };
+    let (brands, rest) = body.as_chunks::<4>();
+    // The second is the minor version.
+    let named = || {
+        let brands = brands.iter().enumerate();
+        brands.filter(|(at, _)| *at != 1).map(|(_, brand)| brand)
+    };
+    kind == *b"ftyp"
+        && rest.is_empty()
+        && named().any(|brand| PHOTO.contains(&brand))
+        && named().all(|brand| PHOTO.contains(&brand) || PHOTO_PROFILES.contains(&brand))
 }
 
 fn has_brand(body: &[u8]) -> bool {
@@ -328,6 +354,41 @@ mod tests {
         ] {
             assert_eq!(display_size(bytes), None);
         }
+    }
+
+    #[test]
+    fn only_a_file_with_brands_of_a_photo_alone_is_only_a_photo() {
+        let named = |brands: &[u8]| boxed(*b"ftyp", brands);
+        for photo in [
+            &b"heic\0\0\0\0mif1MiPrmiafMiHBheic"[..],
+            b"heix\0\0\0\0mif1heixmiaf",
+            b"heic\0\0\0\0mif1MiHBMiHEMiPrmiafheictmap",
+            b"mif1\0\0\0\0heic",
+        ] {
+            assert!(is_only_photo(&named(photo)), "{photo:?}");
+        }
+        for other in [
+            &b"heic\0\0\0\0mif1isom"[..],
+            b"isom\0\0\0\0mif1heic",
+            b"qt  \0\0\0\0heic",
+            b"heic\0\0\0\0msf1hevc",
+            b"avif\0\0\0\0mif1miaf",
+            b"heic\0\0\0\0else",
+            b"heic\0\0\0\0mif1he",
+            b"miaf\0\0\0\0miaf",
+            // A minor version is no brand.
+            b"miafheicmiaf",
+            b"",
+        ] {
+            assert!(!is_only_photo(&named(other)), "{other:?}");
+        }
+        assert!(!is_only_photo(b"%PDF-1.7"));
+        // Not the first box, and one cut short.
+        let photo = named(b"heic\0\0\0\0mif1");
+        assert!(!is_only_photo(
+            &[boxed(*b"free", b""), photo.clone()].concat()
+        ));
+        assert!(!is_only_photo(&photo[..photo.len() - 4]));
     }
 
     #[test]

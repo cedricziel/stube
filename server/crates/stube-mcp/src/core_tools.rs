@@ -393,11 +393,11 @@ fn search_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp:
     .build()
 }
 
-const SHARED_OBJECT: &str = "^stube:(files:(file|folder)|calendar:added):[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+const SHARED_OBJECT: &str = "^stube:(files:(file|folder)|(calendar|contacts):added):[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
 
 fn shares_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
     ToolSpec::builder(LIST_SHARES, "List direct shares",
-        "List grants on one file, folder or added calendar. Requires read access to Files or Calendar and permission to share. Parent grants and public links are excluded. Follow next_cursor until null.")
+        "List grants on one file, folder, added calendar or added address book. Requires read access to Files, Calendar or Contacts, whichever holds it, and permission to share. Parent grants and public links are excluded. Follow next_cursor until null.")
         .input_schema(serde_json::json!({
             "type":"object","properties":{"object":{"type":"string","pattern":SHARED_OBJECT},"cursor":{"type":"string"}},
             "required":["object"],"additionalProperties":false
@@ -415,8 +415,8 @@ fn shares_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp:
 const SUBJECT: &str = "^stube:core:(account|household):[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
 
 fn share_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
-    ToolSpec::builder(SHARE, "Share a file, folder or calendar",
-        "Give one household account permanent viewer or editor access. Use the account ID from core_list_household_members. An added calendar can also go to all members except guests: use the household's ID as subject with audience members. Requires write access to Files or Calendar and confirmation. Existing direct grants return conflict. Retry with the same key for the original result.")
+    ToolSpec::builder(SHARE, "Share a file, folder, calendar or address book",
+        "Give one household account permanent viewer or editor access. Use the account ID from core_list_household_members. An added calendar or address book can also go to all members except guests: use the household's ID as subject with audience members. Requires write access to Files, Calendar or Contacts, whichever holds it, and confirmation. Existing direct grants return conflict. Retry with the same key for the original result.")
         .input_schema(serde_json::json!({
             "type":"object","properties":{
                 "object":{"type":"string","pattern":SHARED_OBJECT},
@@ -490,7 +490,7 @@ fn update_share_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
     input["properties"]["new_role"] = input["properties"]["role"].clone();
     input["required"] = serde_json::json!(["id", "object", "subject", "role", "etag", "new_role"]);
     ToolSpec::builder(UPDATE_SHARE, "Change direct access",
-        "Copy id, object.id as object, subject, audience if present, role and etag from core_list_shares for one grant. Set new_role to viewer or editor. Requires write access to Files or Calendar and confirmation. Expiry stays unchanged. Retry with the same key for the original result.")
+        "Copy id, object.id as object, subject, audience if present, role and etag from core_list_shares for one grant. Set new_role to viewer or editor. Requires write access to Files, Calendar or Contacts, whichever holds it, and confirmation. Expiry stays unchanged. Retry with the same key for the original result.")
         .input_schema(input)
         .output_schema(share_output())
         .transactional_replay()
@@ -502,7 +502,7 @@ fn update_share_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
 
 fn unshare_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
     ToolSpec::builder(UNSHARE, "Remove direct access",
-        "Remove one direct grant from core_list_shares. Copy id, object.id as object, subject, audience if present, role and etag. Requires write access to Files or Calendar. Other grants can still give access. For an account, results describe its permissions at removal, including on retry.")
+        "Remove one direct grant from core_list_shares. Copy id, object.id as object, subject, audience if present, role and etag. Requires write access to Files, Calendar or Contacts, whichever holds it. Other grants can still give access. For an account, results describe its permissions at removal, including on retry.")
         .input_schema(direct_grant_input())
         .output_schema(serde_json::json!({
             "type":"object","properties":{"revoked":{"type":"boolean","const":true},

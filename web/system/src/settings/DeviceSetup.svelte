@@ -233,6 +233,11 @@
         required
       />
       <AppChoices named={appNames(ctx)} {apps} {chosen} />
+      {#if chosen.size < apps.length && (other || !android)}
+        <p role="status">
+          {other ? t.deviceSetup.leftOutOther : t.deviceSetup.leftOut}
+        </p>
+      {/if}
       {#if replaced[0]}
         <p role="status">
           {t.deviceSetup.replaces(replaced[0].name)}

@@ -16,6 +16,7 @@ export const groups = [
     title: "Run your server",
     guides: [
       "operations/backup.md",
+      "operations/storage.md",
       "sign-in-providers.md",
       "operations/account-recovery.md",
       "unused-file-cleanup.md",

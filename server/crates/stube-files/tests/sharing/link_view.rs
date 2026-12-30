@@ -3,6 +3,9 @@
 
 use super::*;
 
+use common::{FakeThumbnails, context_with_thumbnails};
+use stube_sdk::{Thumbnail, ThumbnailSize};
+
 /// The objects `alice` can link to: any folder or file.
 struct Anything;
 
@@ -36,8 +39,10 @@ struct View {
     home: HouseholdId,
     alice: Principal,
     ctx: stube_sdk::ModuleCtx,
+    thumbnails: Arc<FakeThumbnails>,
     api: Api,
     web: axum::Router,
+    space: Uuid,
     secret: Uuid,
     shared: Uuid,
     sibling: Uuid,
@@ -55,7 +60,8 @@ async fn view() -> View {
     let storage = common::Storage::unlimited(db.db());
     let blobs = FakeBlobs::default();
     blobs.store([9; 32], b"shared words", Some("text/plain"));
-    let ctx = context_with(db.db(), Arc::new(blobs));
+    let thumbnails = Arc::new(FakeThumbnails::default());
+    let ctx = context_with_thumbnails(db.db(), Arc::new(blobs), thumbnails.clone());
     let (space, root) = home(&ctx, &alice).await;
     let mut tx = begin(db.db(), h).await;
     let secret = linked_folder(&mut tx, &alice, space, root, "Secret").await;
@@ -131,8 +137,10 @@ async fn view() -> View {
         home: h,
         alice,
         ctx,
+        thumbnails,
         api,
         web,
+        space,
         secret,
         shared,
         sibling,
@@ -146,13 +154,18 @@ async fn view() -> View {
 impl View {
     /// A viewer link to `object`, redeemed.
     async fn open(&self, object: &str, id: Uuid) -> (String, String) {
+        self.open_as("viewer", object, id).await
+    }
+
+    /// A link to `object` with `role`, redeemed.
+    async fn open_as(&self, role: &str, object: &str, id: Uuid) -> (String, String) {
         let created = create(
             &self.ctx,
             &self.api,
             &self.alice,
             &LinkRequest {
                 object: format!("stube:files:{object}:{id}"),
-                role: "viewer".into(),
+                role: role.into(),
                 expires_at: None,
                 password: None,
             },
@@ -177,6 +190,25 @@ impl View {
         let (status, _, body) =
             common::send(self.web.clone(), Method::GET, &path, token, &[], None).await;
         (status, serde_json::from_slice(&body).unwrap_or_default())
+    }
+
+    /// A file `name` of `media_type` in `folder`.
+    async fn file(&self, folder: Uuid, name: &str, media_type: &str) -> Uuid {
+        let mut tx = begin(self.db.db(), self.home).await;
+        let media_type = Some(media_type);
+        let id =
+            file_with_content(&mut tx, self.space, folder, name, &[9; 32], media_type, 12).await;
+        let parent = stube_sdk::authz::SubjectRef::new("files/folder", folder);
+        let file = ObjectRef::new("files/file", id);
+        grant(&mut tx, &self.alice, vec![(file, "parent", parent)]).await;
+        tx.commit().await.unwrap();
+        id
+    }
+
+    /// The large picture of the file `id`.
+    async fn picture(&self, token: &str, id: Uuid) -> (StatusCode, serde_json::Value) {
+        self.get(token, &format!("files/{id}/thumbnail?size=large"))
+            .await
     }
 
     /// Every read a link has of the node `id`, whichever kind it is.
@@ -312,6 +344,136 @@ async fn a_withdrawn_or_expired_link_reads_nothing() {
         let (status, problem) = v.get(&token, &format!("nodes/{}", v.shared)).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{case}: {problem}");
     }
+}
+
+fn drawn() -> Thumbnail {
+    Thumbnail::Ready {
+        hash: stube_sdk::BlobHash::from_bytes([5; 32]),
+        width: 2048,
+        height: 1536,
+        data: "a picture".into(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_sees_a_photo_below_the_link() {
+    let v = view().await;
+    let heic = v.file(v.shared, "one.heic", "image/heic").await;
+    let second = v.file(v.shared, "two.heif", "image/heif").await;
+    let (_, folder) = v.open("folder", v.shared).await;
+    let (_, alone) = v.open("file", heic).await;
+
+    v.thumbnails.answer(Thumbnail::Pending);
+    assert_eq!(v.picture(&folder, heic).await.0, StatusCode::ACCEPTED);
+    v.thumbnails.answer(drawn());
+    for (token, id) in [(&folder, heic), (&folder, second), (&alone, heic)] {
+        let at = format!("/api/files/v1/files/{id}/thumbnail?size=large");
+        let (status, headers, body) =
+            common::send(v.web.clone(), Method::GET, &at, token, &[], None).await;
+        assert_eq!(
+            (status, &body[..], &headers["content-type"]),
+            (
+                StatusCode::OK,
+                &b"a picture"[..],
+                &http::HeaderValue::from_static("image/webp")
+            )
+        );
+    }
+    let asked = v.thumbnails.asked();
+    assert_eq!(asked.len(), 4);
+    assert!(asked.iter().all(|(.., size)| *size == ThumbnailSize::Large));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_gets_no_other_picture() {
+    let v = view().await;
+    v.thumbnails.answer(drawn());
+    let heic = v.file(v.shared, "one.heic", "image/heic").await;
+    let (_, token) = v.open("folder", v.shared).await;
+
+    for query in ["", "?size=huge"] {
+        let at = format!("files/{heic}/thumbnail{query}");
+        assert_eq!(v.get(&token, &at).await.0, StatusCode::NOT_FOUND, "{query}");
+    }
+    for media_type in ["image/jpeg", "application/pdf", "video/mp4", "text/plain"] {
+        let id = v.file(v.shared, media_type, media_type).await;
+        let (status, problem) = v.picture(&token, id).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{media_type}: {problem}");
+    }
+    assert_eq!(v.thumbnails.asked().len(), 0);
+}
+
+/// The core looks into the file (`stube-thumbnails`); its answer says no more than the one
+/// for a type without pictures.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_only_called_a_photo_looks_like_any_other_file() {
+    let v = view().await;
+    v.thumbnails.refuse();
+    let called = v.file(v.shared, "film.heic", "image/heic").await;
+    let film = v.file(v.shared, "film.mp4", "video/mp4").await;
+    let (_, token) = v.open("folder", v.shared).await;
+
+    let answer = v.picture(&token, called).await;
+
+    assert_eq!(answer, v.picture(&token, film).await);
+    assert_eq!(answer.0, StatusCode::NOT_FOUND);
+    assert_eq!(answer.1["type"], "urn:stube:problem:not-found");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_guest_gets_no_picture_outside_the_link() {
+    let v = view().await;
+    v.thumbnails.answer(drawn());
+    let beside = v.file(v.sibling, "beside.heic", "image/heic").await;
+    let above = v.file(v.secret, "above.heic", "image/heic").await;
+    let (_, token) = v.open("folder", v.shared).await;
+
+    // A file that is there and one that is nowhere look the same.
+    for id in [beside, above, Uuid::now_v7()] {
+        let (status, problem) = v.picture(&token, id).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{problem}");
+        assert_eq!(problem["type"], "urn:stube:problem:not-found");
+    }
+    assert_eq!(v.thumbnails.asked().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_link_gets_no_picture() {
+    let v = view().await;
+    v.thumbnails.answer(drawn());
+    let heic = v.file(v.shared, "one.heic", "image/heic").await;
+    let (_, token) = v.open_as("uploader", "folder", v.shared).await;
+
+    let (status, problem) = v.picture(&token, heic).await;
+
+    // Its token reads nothing at all, so this says nothing about the file.
+    assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
+    assert_eq!(
+        problem,
+        v.picture(&token, Uuid::now_v7()).await.1,
+        "a file that is nowhere"
+    );
+    assert_eq!(v.thumbnails.asked().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_link_gets_no_picture() {
+    let v = view().await;
+    let heic = v.file(v.shared, "one.heic", "image/heic").await;
+    let (link, token) = v.open("folder", v.shared).await;
+    v.thumbnails.answer(Thumbnail::Pending);
+    assert_eq!(v.picture(&token, heic).await.0, StatusCode::ACCEPTED);
+
+    // The link ends while the picture is being made.
+    stube_authz::links::revoke(&v.ctx, &v.api, &v.alice, &link)
+        .await
+        .unwrap();
+    v.thumbnails.answer(drawn());
+    let (status, problem) = v.picture(&token, heic).await;
+
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{problem}");
+    assert_eq!(problem["type"], "urn:stube:problem:unauthenticated");
+    assert_eq!(v.thumbnails.asked().len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -93,6 +93,8 @@ export function ownRoute(moduleId: string, route: string | undefined): string {
 
 export class Windows {
   #desktop: wm.Desktop;
+  /** The notice that offers to open a route anyway, by app. */
+  readonly #refused = new Map<string, number>();
   readonly #entries = new Map<string, WindowEntry>();
   /** Modules that left the manifest; their new windows open turned off. */
   readonly #turnedOff = new Set<string>();
@@ -219,11 +221,44 @@ export class Windows {
         holders: new Set(),
       });
     } else if (opts.route !== undefined) {
-      this.#setRoute(result.id, route);
+      // Only an app with one window gets here: its input stays, whoever asked.
+      this.#withdraw(module.id);
+      if (
+        this.#entries.get(result.id)?.route !== route &&
+        this.holdsInput(result.id)
+      )
+        this.#refuse(module, route);
+      else this.#setRoute(result.id, route);
     }
     this.#home = false;
     this.#setDesktop(result.desktop);
     return result.id;
+  }
+
+  /** Keeps the window as it is and leaves the person the choice to open `route` anyway. */
+  #refuse(module: ManifestModule, route: string): void {
+    const { finishFirst, openAnyway } = texts().opening;
+    const run = (): void => {
+      const window = this.#desktop.windows.find((w) => w.app === module.id);
+      if (!window) this.open(module, { route });
+      else {
+        this.focus(window.id);
+        this.returnTo(window.id, route);
+      }
+    };
+    this.#refused.set(
+      module.id,
+      this.#options.toasts.show(finishFirst, {
+        action: { label: openAnyway, run },
+      }),
+    );
+  }
+
+  /** A newer request for an app makes the choice about an older one moot. */
+  #withdraw(app: string): void {
+    const notice = this.#refused.get(app);
+    if (notice !== undefined) this.#options.toasts.dismiss(notice);
+    this.#refused.delete(app);
   }
 
   /**
@@ -489,7 +524,9 @@ export class Windows {
   /** Shows a module-qualified route in a window, such as one it had or one a link names. */
   returnTo(id: string, route: string): void {
     const entry = this.#entries.get(id);
-    if (entry) this.#setRoute(id, ownRoute(entry.module.id, route));
+    if (!entry) return;
+    this.#withdraw(entry.module.id);
+    this.#setRoute(id, ownRoute(entry.module.id, route));
   }
 
   onRoute(id: string, cb: () => void): Unsubscribe {

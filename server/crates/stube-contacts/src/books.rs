@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use stube_sdk::{
     CoreProblem, ModuleCtx, Principal, Problem, RouteSpec,
-    authz::{AuthzTypeDef, ObjectRef},
+    authz::ObjectRef,
     collections::{
         Collections,
         added::{Added, Row},
@@ -35,16 +35,8 @@ const PATH: &str = "/books";
 
 /// The shared book and one private one for each member. The view leaves out the others.
 pub(crate) const COLLECTIONS: Collections = Collections::new("contacts", "book", "default_books");
-/// The books that people add. Only the person who adds one uses it.
+/// The books that people add. Its owner decides who else sees or changes one.
 pub(crate) const ADDED: Added = Added::new("contacts", "added", "books");
-
-/// Without roles nobody can share one: every check here takes who finds a book for someone who
-/// can change it.
-pub(crate) fn added_type() -> AuthzTypeDef {
-    let mut added = ADDED.authz_type();
-    added.share_roles.clear();
-    added
-}
 
 /// An address book that the caller may use. [`Books::open`] checked it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,9 +82,24 @@ pub(crate) enum ContactBookKind {
     Shared,
     /// Only the person whose book it is reads and changes it.
     Private,
-    /// The caller added it. Only they read and change it.
+    /// A person added it. `seen_by` says who sees it.
     Added,
 }
+
+/// Who sees an address book now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ContactBookSeenBy {
+    /// Only the caller.
+    You,
+    /// Everyone in the household except guests, also who joins later.
+    Household,
+    /// The caller and other people that its owner chose.
+    People,
+}
+
+/// Who sees a book, and with `People` the others.
+type Seen = (ContactBookSeenBy, Vec<Uuid>);
 
 impl ContactBookKind {
     /// What a row of `books` says about it. One without an owner can be an added one too.
@@ -128,6 +135,16 @@ pub(crate) struct ContactBook {
     name: String,
     /// How many contacts are in it.
     pub(crate) contacts: i64,
+    /// Whether the caller can change its contacts, with the scopes that they have here.
+    can_change: bool,
+    pub(crate) seen_by: ContactBookSeenBy,
+    /// Only for one that a person added: the account whose it is. Missing once that is gone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner: Option<String>,
+    /// The other accounts that see it. Only when `seen_by` is `people`, and only for a caller
+    /// who can change it, because they publish there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    people: Option<Vec<String>>,
     /// Only for a deleted book: until when it can be restored (RFC 3339).
     #[serde(skip_serializing_if = "Option::is_none")]
     restorable_until: Option<String>,
@@ -137,6 +154,10 @@ pub(crate) struct ContactBook {
 #[derive(Debug, Serialize, ToSchema)]
 struct ContactBooks {
     items: Vec<ContactBook>,
+}
+
+fn person(account: Uuid) -> String {
+    format!("stube:core:account:{account}")
 }
 
 impl Books {
@@ -178,7 +199,40 @@ impl Books {
     ) -> Result<(), Problem> {
         self.added = ADDED.deleted(ctx, &mut self.tx, principal).await?;
         (self.shared, self.private) = (None, None);
+        // Nobody changes what is in a deleted one, and who finds one may restore it.
+        self.write = false;
         Ok(())
+    }
+
+    /// Whether the caller can change what is in it, with this token.
+    fn edits(&self, place: Place) -> bool {
+        match place.kind {
+            ContactBookKind::Added => self.row(place).is_some_and(|row| row.edits),
+            // Who sees the other two can change them.
+            _ => self.edits,
+        }
+    }
+
+    /// Who sees a book now.
+    pub(crate) async fn seen_by(&mut self, place: Place) -> Result<Seen, Problem> {
+        let deleted = self.row(place).is_some_and(|row| row.deleted_at.is_some());
+        match place.kind {
+            ContactBookKind::Shared => return Ok((ContactBookSeenBy::Household, Vec::new())),
+            ContactBookKind::Private => return Ok((ContactBookSeenBy::You, Vec::new())),
+            // Nobody finds a deleted one but who can bring it back.
+            ContactBookKind::Added if deleted => return Ok((ContactBookSeenBy::You, Vec::new())),
+            ContactBookKind::Added => {}
+        }
+        let mut audience = ADDED.audience(&self.ctx, &mut self.tx, place.id).await?;
+        if audience.household {
+            return Ok((ContactBookSeenBy::Household, Vec::new()));
+        }
+        audience.accounts.retain(|id| *id != self.caller);
+        audience.accounts.sort_unstable();
+        Ok(match audience.accounts {
+            others if others.is_empty() => (ContactBookSeenBy::You, others),
+            others => (ContactBookSeenBy::People, others),
+        })
     }
 
     /// The books as the list shows them. A card that describes a group is no contact.
@@ -199,45 +253,70 @@ impl Books {
         .fetch_all(self.tx.conn())
         .await
         .map_err(database_error)?;
-        let describe = |place: &Place| {
+        let mut described = Vec::with_capacity(places.len());
+        for &place in places {
+            let (seen_by, others) = self.seen_by(place).await?;
+            let named = self.edits(place) && seen_by == ContactBookSeenBy::People;
             let count = counts.iter().find(|(book, _)| *book == place.column());
-            let until = self.row(*place).and_then(Row::kept_until);
+            let until = self.row(place).and_then(Row::kept_until);
             let until = until.map(|until| until.format(&Rfc3339)).transpose();
-            Ok(ContactBook {
+            described.push(ContactBook {
                 id: place.global(),
                 kind: place.kind,
-                name: self.name(*place).to_owned(),
+                name: self.name(place).to_owned(),
                 contacts: count.map_or(0, |(_, count)| *count),
+                can_change: self.edits(place),
+                seen_by,
+                owner: self.row(place).and_then(|row| row.owner).map(person),
+                people: named.then(|| others.into_iter().map(person).collect()),
                 restorable_until: until.map_err(|e| Problem::internal(&e))?,
-            })
-        };
-        places.iter().map(describe).collect()
+            });
+        }
+        Ok(described)
     }
 
     /// Who sees what is in it, and its name. A name that somebody chose comes last and short, so
     /// that a question cannot say something else about that.
-    pub(crate) fn words(&self, place: Place) -> String {
-        match place.kind {
-            ContactBookKind::Shared => "Household, seen by all but guests".to_owned(),
-            ContactBookKind::Private => "Private, seen only by you".to_owned(),
-            ContactBookKind::Added => {
-                format!("Added book, seen only by you ({})", short(self.name(place)))
+    pub(crate) async fn words(&mut self, place: Place) -> Result<String, Problem> {
+        let (seen_by, others) = self.seen_by(place).await?;
+        let seen = match (seen_by, others.len()) {
+            (ContactBookSeenBy::You, _) => "seen only by you".to_owned(),
+            (ContactBookSeenBy::Household, _) => "seen by all but guests".to_owned(),
+            // As in the list, only who can change it learns how many there are.
+            (ContactBookSeenBy::People, _) if !self.edits(place) => {
+                "seen by other people too".to_owned()
             }
-        }
+            (ContactBookSeenBy::People, 1) => "seen by you and 1 other person".to_owned(),
+            (ContactBookSeenBy::People, n) => format!("seen by you and {n} other people"),
+        };
+        Ok(match place.kind {
+            ContactBookKind::Shared => format!("Household, {seen}"),
+            ContactBookKind::Private => format!("Private, {seen}"),
+            ContactBookKind::Added => {
+                format!("Added book, {seen} ({})", short(self.name(place)))
+            }
+        })
     }
 
     /// The book with this global ID. An unknown one and somebody else's get the same answer.
     pub(crate) fn named(&self, book: &str) -> Result<Place, Problem> {
-        self.places()
-            .find(|place| place.global() == book)
-            .ok_or_else(|| Problem::core(CoreProblem::NotFound))
+        self.found_place(|place| place.global() == book)
     }
 
     /// The book with this ID in a path.
     pub(crate) fn numbered(&self, id: &str) -> Result<Place, Problem> {
-        self.places()
-            .find(|place| place.id.to_string() == id)
-            .ok_or_else(|| Problem::core(CoreProblem::NotFound))
+        self.found_place(|place| place.id.to_string() == id)
+    }
+
+    /// Every request names its book through here, also one that is repeated. One that changes
+    /// something is refused in a book that the caller can only see.
+    fn found_place(&self, is: impl Fn(&Place) -> bool) -> Result<Place, Problem> {
+        let place = self.places().find(is);
+        let place = place.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        if self.write && !self.edits(place) {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        Ok(place)
     }
 
     /// The books that a list is about: one, or with [`ALL`] every one of the caller.
@@ -314,6 +393,7 @@ pub(crate) fn schemas() -> Vec<details::Named> {
         ("ContactBooks", ContactBooks::schema()),
         ("ContactBook", ContactBook::schema()),
         ("ContactBookKind", ContactBookKind::schema()),
+        ("ContactBookSeenBy", ContactBookSeenBy::schema()),
     ]
 }
 
@@ -363,7 +443,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "list_books",
         "List address books",
-        "List the address books that the person can read, with the ID that contacts_create_card needs. The shared book belongs to the household: every member except guests reads and changes its contacts. Nobody else sees the contacts of the private one and of those that the person added. With deleted it lists what contacts_restore_book can bring back.",
+        "List the address books that the person can read, with the ID that contacts_create_card needs. The shared book belongs to the household: every member except guests reads and changes its contacts. Nobody else sees the contacts of the private one. For each, seen_by says who sees it now and can_change whether the person can add, change and delete contacts there. With deleted it lists what contacts_restore_book can bring back.",
     )
     .input_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean","description":DELETED}},"additionalProperties":false}))
     .output_schema(details::inline("ContactBooks", &schemas()))

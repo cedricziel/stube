@@ -28,7 +28,7 @@ With removal on, it is also careful about what it takes for a leftover:
 
 The number of objects with no database entry is in `stube_blobs_gc_unaccounted_objects`.
 
-The job looks only inside the blob store and the staging folder, and does not follow symbolic links. It keeps any file it cannot place, such as one of a household the database does not know, and counts it in `stube_blobs_gc_unrecognized_files`. The orphans it finds are in `stube_blobs_gc_orphan_files` and `stube_blobs_gc_orphan_bytes`. It does not remove unfinished multipart uploads in S3; use a bucket lifecycle rule for those.
+The job looks only inside the blob store and the staging folder, and does not follow symbolic links. It keeps any file it cannot place, such as one of a household the database does not know, and counts it in `stube_blobs_gc_unrecognized_files`. The orphans it finds are in `stube_blobs_gc_orphan_files` and `stube_blobs_gc_orphan_bytes`. It never counts or removes `.stube-storage`, and it does not run while [storage is missing](operations/storage.md). It does not remove unfinished multipart uploads in S3; use a bucket lifecycle rule for those.
 
 ## Backups
 

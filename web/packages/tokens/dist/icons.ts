@@ -6,6 +6,7 @@ export const ICON_NAMES = [
   "album",
   "archive",
   "bell",
+  "birthday",
   "calendar",
   "check",
   "chevron-down",

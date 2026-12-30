@@ -23,6 +23,9 @@ framing. Each object is named by the BLAKE3 hash of its content.
   v1/<household_id>/<aa>/<bb>/<blake3>         the bytes; aa and bb are the first
                                                two byte pairs of the hash
 
+The file .stube-storage beside v1 tells the server that this is its storage. Keep it:
+without it, uploads may wait.
+
 Check an object with `b3sum <file>`: the printed hash equals its file name.
 ";
 
