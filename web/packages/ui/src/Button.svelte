@@ -78,6 +78,14 @@
     background: var(--danger);
     filter: brightness(1.1);
   }
+  .danger-outline {
+    border-color: var(--danger);
+    background: none;
+    color: var(--danger);
+  }
+  .danger-outline:hover:not(:disabled, [aria-disabled="true"]) {
+    background: var(--danger-soft);
+  }
   .sm {
     min-height: var(--control-sm);
     padding: 0 var(--space-3);

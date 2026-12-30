@@ -93,7 +93,7 @@
 </script>
 
 <h3 class="type-heading">{t.recoveryLinks.title}</h3>
-<p class="type-meta muted">
+<p class="type-body muted">
   {t.recoveryLinks.intro}
 </p>
 {#if !managing}

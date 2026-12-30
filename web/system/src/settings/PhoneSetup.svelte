@@ -64,7 +64,7 @@
     </div>
   {/each}
 </dl>
-<p class="type-meta">{reach(server)}</p>
+<p class="type-body muted">{reach(server)}</p>
 <Tabs label={t.phone.device} tabs={devices}>
   {#snippet panel(system)}
     {@const steps =
@@ -90,6 +90,10 @@
 </Tabs>
 
 <style>
+  .muted {
+    color: var(--ink-muted);
+  }
+
   dl {
     display: grid;
     gap: var(--space-3);

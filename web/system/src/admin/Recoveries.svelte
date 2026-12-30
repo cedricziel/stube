@@ -25,7 +25,7 @@
 </script>
 
 <h3 class="type-heading">{t.recoveries.title}</h3>
-<p class="type-meta muted">
+<p class="type-body muted">
   {t.recoveries.intro}
 </p>
 <Loaded {load}>
@@ -47,7 +47,7 @@
     {/each}
   </ul>
   {#if entries.length === 0}
-    <p class="type-meta">
+    <p class="type-body muted">
       {t.recoveries.none}
     </p>
   {/if}
