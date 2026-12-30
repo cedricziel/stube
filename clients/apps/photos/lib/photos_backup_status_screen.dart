@@ -716,14 +716,7 @@ class _Headline extends StatelessWidget {
           muted,
           switch (status.heldSince) {
             final since? => Text(
-              words.pausedAt(
-                MaterialLocalizations.of(context).formatTimeOfDay(
-                  TimeOfDay.fromDateTime(since),
-                  alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(
-                    context,
-                  ),
-                ),
-              ),
+              words.pausedAt(clockWords(context, since)),
               style: muted,
             ),
             null => null,
@@ -985,7 +978,8 @@ class _Headline extends StatelessWidget {
     final reason = hold.reasonOn(defaultTargetPlatform, words: all);
     if (_isHeadline(hold)) {
       return <Widget>[
-        Text(reason, style: headline),
+        // As `onWifi` does: large text does not break "Wi-Fi" at its hyphen.
+        Text(reason.replaceAll('Wi-Fi', 'Wi-\u2060Fi'), style: headline),
         ?since,
         Text(
           !(automatic || !status.holdEnded)

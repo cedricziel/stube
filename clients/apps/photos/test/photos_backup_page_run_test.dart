@@ -240,7 +240,7 @@ void main() {
 
       await tester.tap(button);
 
-      await untilShown(tester, find.text('Waiting for Wi-Fi'), 'the run');
+      await untilShown(tester, find.text('Waiting for Wi-\u2060Fi'), 'the run');
       expect(button, findsNothing);
       expect(find.textContaining('Sign in'), findsNothing);
       unawaited(refused.close());
