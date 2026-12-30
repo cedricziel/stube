@@ -39,6 +39,65 @@ The Files window SHALL show a sidebar (Home, shared spaces, Shared with me, Tras
 - **WHEN** a viewer tries to rename a file and the server answers `urn:stube:problem:forbidden`
 - **THEN** the window shows the problem's title and keeps the old name
 
+### Requirement: Restore one item from the trash
+
+The Trash list SHALL let a member select and restore one item from a visible control. It SHALL ask whether the member holds `delete` on the selected item, offering **Restore** only after a true answer and **Try again** if that check fails. Restore SHALL use default `rename`, show the returned name and only a known location, keep the key through 408, 429 and generic 409 `urn:stube:problem:conflict`, use a fresh key after a definite refusal, and ignore answers after leaving.
+
+#### Scenario: Restore one item visibly
+
+- **WHEN** a member selects one trashed item and activates **Restore**
+- **THEN** the item leaves the trash and the window shows the returned name and its destination
+
+#### Scenario: A person who may not restore
+
+- **WHEN** the server answers that the caller does not hold `delete` on the trashed item
+- **THEN** the window offers no **Restore** action, and the server still decides any refused request
+
+#### Scenario: Permission check pending or failed
+
+- **WHEN** the `delete` check for the selected item is still pending or fails
+- **THEN** the window offers no **Restore** before a true answer, offers **Try again** after a failed check, and checks no other rows
+
+#### Scenario: Taken name
+
+- **WHEN** the server returns a renamed item
+- **THEN** the window shows the returned name and the previous item of that name is unchanged
+
+#### Scenario: Previous folder unavailable
+
+- **WHEN** the server restores the item to the space's main folder instead of its original folder
+- **THEN** the window says it returned to the main folder, without naming a guessed path
+
+#### Scenario: Parent unknown
+
+- **WHEN** the trashed item has no visible original parent
+- **THEN** the window makes no claim about its destination folder
+
+#### Scenario: Denied or read-only restore
+
+- **WHEN** the server answers 403 `urn:stube:problem:forbidden` or `urn:stube:problem:files:read-only`
+- **THEN** the item stays in the trash and the window shows a clear refusal
+
+#### Scenario: Item gone
+
+- **WHEN** the server answers 404 `urn:stube:problem:not-found` because the item was purged or restored elsewhere
+- **THEN** its row leaves the trash list and the window says it is not in the trash any more
+
+#### Scenario: Retry after failure
+
+- **WHEN** a restore fails with an ambiguous error, including 408, 429 or a generic 409 `urn:stube:problem:conflict`, and the member tries again
+- **THEN** the same `Idempotency-Key` is sent; after a definite refusal the next attempt uses a fresh key and the files-specific conflicts remain definite
+
+#### Scenario: The last item leaves an empty trash
+
+- **WHEN** the restored item was the last row
+- **THEN** focus moves to the focusable trash container and no stale row remains
+
+#### Scenario: Leaving the trash while restoring
+
+- **WHEN** a member leaves the trash before a restore answer arrives
+- **THEN** the new view is unchanged and no late result changes it
+
 ### Requirement: Large folders and live updates
 
 The window SHALL keep folders with 10 000 or more items responsive by virtualising rows and loading pages by cursor, hide names starting with `.` unless the account setting `show_hidden` is on, and refresh the displayed folder from `/changes` when the shell reports a state change for its space.
