@@ -257,7 +257,7 @@ Persons, faces, face embeddings, clustering, the `photos/person` type and resolv
 - **The people UI** (D21) on photo-intelligence's `/api/photos/v1/persons` API, and the client route `/photos/person/{id}`. Guests do not see persons (`view = household:edit`), so the UI hides People for guests.
 - **The `person=` filter** on `GET /assets` and `GET /search`: Photos asks the hook for the person's asset ids (`person_assets`, D13), which applies photo-intelligence's visibility rules for the caller, and intersects them with the caller's visible set (D9). An invisible or unknown person yields 404 `not-found`.
 - **The MWG export** of named faces in sidecars and the export archive (D5, Data portability), from the hook's `named_regions`.
-- **The household settings** `face_recognition` (default `false`) and, with task 14.3, `semantic_search` (default `true`) in Photos' `SettingsSchema`; the hook reads them through `PhotosStore::settings`.
+- **The household settings** `face_recognition` (default `false`) and `semantic_search` (default `true`) in Photos' `SettingsSchema`; the hook reads them through `PhotosStore::settings`.
 
 ### D13. Intelligence hook (implemented by photo-intelligence)
 
@@ -273,7 +273,7 @@ pub trait PhotoIntelligence: Debug + Send + Sync {
     fn asset_deleted<'a>(&'a self, tx: &'a mut HouseholdTx, asset: Uuid) -> BoxFuture<'a, Result<(), Problem>>;
 }
 pub struct AssetRef { pub id: Uuid, pub revision: i64, pub kind: AssetKind }
-pub struct Wants { pub faces: bool /* face_recognition */ }
+pub struct Wants { pub embedding: bool /* semantic_search */, pub faces: bool /* face_recognition */ }
 
 /// Given to photo-intelligence; the only way it touches Photos data.
 pub struct PhotosStore { /* ctx */ }
@@ -287,24 +287,21 @@ The other members join the trait and the store with the task that first uses the
 
 | member | added by |
 | --- | --- |
-| `PhotosStore::assets_page` (reconcile) | photo-intelligence 10.2 |
 | `imported_regions`, `named_regions`, `PhotosStore::sidecars_changed` | photo-intelligence 13.3 and 13.4 |
 | `PhotosStore::visible_assets` (visible-face rule) | photo-intelligence 15.2 |
 | `person_assets` (visible to the caller, `not-found` otherwise) | photos 15.1 |
 | `call_tool`, for the tools it contributes | photo-intelligence 20.2 |
 | `status` (the `intelligence` section of `GET /status`) | photo-intelligence 20.1a |
-| `Wants::embedding` and the setting `semantic_search` | photo-intelligence 10.0 (#2667) |
-| `info`, `document_extras` | photo-intelligence 12.1 (#2667) |
 
 - The tables of photo-intelligence are ordinary migrations of `m_photos` with the next free numbers. They exist without an implementation and stay empty.
 - An error from the hook undoes the change it was told about: the derive job is tried again, and a deletion is delivered again.
 - Without an implementation (`intelligence` feature off), `GET /status` reports `intelligence: null`, the people UI is hidden, `person=` answers 404 `not-found`, and semantic mode returns core search's `semantic-unavailable`.
-- Photos' `SearchSource` for `photos/asset` declares `info().semantic` at startup, so search-and-activity creates its index; embeddings live in photo-intelligence's tables and reach the document through `document_extras` (batches of 500 during reindex).
+- Photos' `SearchSource` for `photos/asset` declares the space of each model that photos can be read with, so search-and-activity creates its index. The document builder reads the vectors from photo-intelligence's tables (photo-intelligence D10).
 - WIT: the hook is crate-internal and never crosses the module boundary, so it is not part of the module contract; a WASM Photos would keep it as a Rust trait inside the component.
 
 ### D14. Search
 
-- `SearchSource { type_name: "photos/asset", permission: "view", spaces: [info().semantic?], documents }` and `SearchSource { "photos/album", "view" }`. Asset documents carry no person names or ids, so guests and link visitors cannot find or identify people through asset search; people are found only through photo-intelligence's `photos/person` search source, and `person=` filters go through `person_assets`, which enforces person visibility.
+- `SearchSource { type_name: "photos/asset", permission: "view", spaces: [one for each readable model], documents }` and `SearchSource { "photos/album", "view" }`. Asset documents carry no person names or ids, so guests and link visitors cannot find or identify people through asset search; people are found only through photo-intelligence's `photos/person` search source, and `person=` filters go through `person_assets`, which enforces person visibility.
 - Asset document: `title` = description first line, else file name; `body` = description, file name, place city/region/country names, camera make/model, lens, month and year words in English (`"July 2026"`), `video` for videos; `language` unset; facets `kind`, `year`, `country`, `camera` (make + model); `created_at` = `taken_at`; `updated_at` = asset `updated_at`; `revision` = asset revision; embedding from `document_extras` when present and `semantic_search` on. Hidden assets stay indexed (others may see them); the Photos search facade filters the caller's hidden assets.
 - Album document: title, description; facet `kind=album`.
 - **Facade** `GET /search?q=&mode=auto|lexical|semantic&kind&from&to&person&country&cursor&limit`: calls `ctx.search().query(principal, SearchQuery { types: ["photos/asset"], … })` (mode `auto` = core hybrid), drops the caller's hidden assets and Live Photo partners, and returns timeline items (D9 shape) plus the core cursor. Ordering is core's ranking. The core endpoint `GET /api/v1/search` still returns Photos results for unified search.
@@ -445,7 +442,7 @@ Blob references per asset: derivatives (D6) and the Stube sidecar (D5), owner = 
 
 - `ObjectResolver`s: `photos/asset` → title = description first line or file name, subtitle = `taken_local` date and place (place omitted for link principals); the caller's hidden assets are omitted (D8), icon `photo`/`video`, mime = media type, deep link `/photos/asset/{id}` (module-qualified route, F6); `photos/album` → title, subtitle "N items", icon `album`. The `photos/person` resolver is photo-intelligence's.
 - `ClientSurface`: nav `{name: "Photos", icon: "photos"}`; routes `/photos`, `/photos/asset/{id}`, `/photos/albums`, `/photos/album/{id}`, `/photos/people`, `/photos/person/{id}`, `/photos/map`, `/photos/favourites`, `/photos/archive`, `/photos/hidden`, `/photos/search`, `/photos/file/{id}`; `open_with` `image/*` and `video/*` → `/photos/file/{id}`; `share_targets` `image/*`, `video/*` → `/photos/add-to-album`.
-- `SettingsSchema`: household `{face_recognition: boolean = false}`, and `semantic_search: boolean = true` with task 14.3; unknown keys are refused; account `{default_view: "timeline" | "albums" = "timeline"}` with the screen that uses it, none until then.
+- `SettingsSchema`: household `{face_recognition: boolean = false, semantic_search: boolean = true}`; unknown keys are refused; account `{default_view: "timeline" | "albums" = "timeline"}` with the screen that uses it, none until then.
 - Config `[modules.photos]`: `header_bytes` (4 MiB), `max_library_set` (200 000), `hidden_reauth` ("10m"), `[derivatives] extra_formats` ([]), `decode_timeout` ("120s"), `decode_memory` ("1GiB"), `allow_weak_sandbox` (false), `max_pixels` (200 000 000), `live_photos_pairing` (true, SA-10; `false` lets every pair go, SA-7), `vips_path`/`ffmpeg_path`/`ffprobe_path` (PATH lookup), `[map] tile_url`, `attribution`. Validated in `validate_config` (tools executable, sizes in range); a missing tool fails startup naming the key. Until the decode jobs land (group 7), `validate_config` refuses only a tool path that is set and unusable, and a tool that is neither set nor on `PATH` warns from `start`; group 7 turns that warning into the startup failure.
 
 ### D20. Lifecycle: membership, module purge, household deletion
@@ -524,7 +521,7 @@ Reconciled with `docs/mvp-reconciliation.md` (Part A binding).
 3. The subscriber also covers video MIME types, XMP sidecar files and folder events.
 4. Photos' `AuthzTypeDef`s are `photos/asset` and `photos/album`; `photos/person` is photo-intelligence's.
 5. Embedding and face work belongs to photo-intelligence through the D13 hook, in the same crate and module id.
-6. Settings: household `face_recognition` (as in the walkthrough) plus `semantic_search` with task 14.3; account `default_view` with the screen that uses it.
+6. Settings: household `face_recognition` (as in the walkthrough) plus `semantic_search`; account `default_view` with the screen that uses it.
 
 No `Module` trait or `ModuleCtx` change is made by this change; the SDK additions it uses (content service, job/event-scope writes, `scratch`) are owned by files, music and notifications-and-outbound.
 
@@ -627,7 +624,7 @@ Someone with an upload link may add files but not edit the folder. A name was en
 Three points of D13 did not survive contact with the code.
 
 - **No `migrations()` on the hook.** Photos was to have two migrations when photo-intelligence appended its own. It has 19 and gets more. Versions appended at run time would move with each new Photos migration, and an installed server would refuse to start. The `ml_*` tables are therefore ordinary migrations of `m_photos` with fixed numbers, whether or not an implementation is present.
-- **Only members with a caller.** The trait starts with `contribute`, `preview_ready` and `asset_deleted`, and the store with `preview` and `settings`. D13 names the task that adds each other member. `semantic_search` waits for #2667: until something embeds photos, a setting that says it is on would be untrue.
+- **Only members with a caller.** The trait starts with `contribute`, `preview_ready` and `asset_deleted`, and the store with `preview` and `settings`. D13 names the task that adds each other member. `semantic_search` came with photo-intelligence 10.0, together with what reads the photos.
 - **The fake lives in `stube-photos`.** `stube-photos` uses `stube-testkit` in its tests, so a fake there would implement the trait of another copy of the crate.
 
 `face_recognition` can be stored before anything looks for faces. No screen shows it until photo-intelligence 19.1 acts on it. Rollback: an older binary ignores the stored value. A binary with `face_recognition` but without `semantic_search` refuses a stored document that has both and uses the defaults, so face recognition is off until an admin turns it on again.

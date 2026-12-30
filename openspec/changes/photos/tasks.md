@@ -129,8 +129,8 @@ Requires: core-foundation group 20 ("Settings (`stube-sdk`, `stube-db`, `stube`)
 
 - [x] 14.1 Define `PhotoIntelligence` (`contribute`, `preview_ready`, `asset_deleted`), `AssetRef`, `Wants` and `PhotosStore` (`settings`) as in D13, call `preview_ready` from `photos.derive` and `asset_deleted` on deletion, and merge the implementation's contributions; prove with `intelligence::tests::preview_ready_called_with_wants`, `not_called_without_impl`, `a_failing_hook_retries_the_preview`, `deleting_an_asset_tells_the_hook`, `an_implementation_contributes_with_photos`.
 - [x] 14.1a Add `PhotosStore::preview`; prove with `intelligence::tests::store_preview_returns_jpeg`, `store_preview_hides_other_households_and_the_trash`, and with the real decoders `derive_worker_tells_the_hook_and_stores_a_preview_it_can_read` (ignored by default).
-- [x] 14.2 Add the household setting `face_recognition` to the `SettingsSchema`; prove with `settings::tests::faces_default_off`, `only_the_known_switch_is_accepted`, and in `stube/tests/settings_api.rs` `member_cannot_enable_faces_is_403_problem`, `retried_settings_patch_replays`.
-- [ ] 14.3 For photo descriptions (#2667, not needed for faces): `info`, `document_extras`, `Wants::embedding` and the household setting `semantic_search` (default true). Done by photo-intelligence 10.0 and 12.1, which name the tests; tick it with them. `PhotosStore::resubmit_documents` is not needed: `Search::refresh` replaces a document without a new revision.
+- [x] 14.2 Add the household setting `face_recognition` to the `SettingsSchema`; prove with `settings::tests::faces_default_off`, `only_the_known_switches_are_accepted`, and in `stube/tests/settings_api.rs` `member_cannot_enable_faces_is_403_problem`, `retried_settings_patch_replays`.
+- [x] 14.3 For photo descriptions (#2667, not needed for faces): `Wants::embedding`, the household setting `semantic_search` (default true) and the vector in a photo's search document. Done by photo-intelligence 10.0 and 12.1a, which name the tests. `PhotosStore::resubmit_documents` is not needed: `Search::refresh` replaces a document without a new revision.
 
 ## 15. Person filter
 
@@ -140,7 +140,7 @@ Requires: core-foundation group 20 ("Settings (`stube-sdk`, `stube-db`, `stube`)
 
 Requires: search-and-activity group 1 ("Search contracts in stube-sdk"), search-and-activity group 7 ("Semantic search and fusion").
 
-- [ ] 16.1 Contribute `SearchSource`s with `DocumentSource` paging and document building with the hook's `document_extras` (D14); prove with `search::tests::place_names_in_body`, `no_person_data_in_asset_documents`, `embedding_only_when_semantic_on`, `wrong_dimension_embedding_dropped`, `motion_partner_not_indexed`, `album_document`; also `search::tests::no_folder_path_in_body`.
+- [ ] 16.1 Contribute `SearchSource`s with `DocumentSource` paging and document building with the vectors (D14); prove with `search::tests::place_names_in_body`, `no_person_data_in_asset_documents`, `search::tests::every_submission_carries_the_vector_while_the_search_by_content_is_on`, `reading::tests::a_vector_of_another_dimension_is_not_stored`, `motion_partner_not_indexed`, `album_document`; also `search::tests::no_folder_path_in_body`.
 - [ ] 16.2 Add `GET /search` facade and `GET /status`; prove with `http::tests::lexical_search_items`, `semantic_without_impl_is_semantic_unavailable_problem`, `hidden_excluded_for_caller`, `link_search_is_403_problem`, `status_counts_pending`, `status_intelligence_section_from_hook`, `status_intelligence_null_without_impl`, `status_unauthenticated_is_401_problem`.
 
 ## 17. Object resolution, client surface, settings and membership cleanup

@@ -322,7 +322,9 @@ mod tests {
     #[test]
     fn compiled_in_photos_resolves_with_the_core() {
         let (registry, _) = server::registry_with_core(
-            vec![Box::new(stube_photos::Photos::default())],
+            vec![Box::new(stube_photos::Photos::with_intelligence(
+                stube_photos::reading::Reading::build,
+            ))],
             stube_blobs::BlobsConfig::default().max_upload_size.0,
             None,
         )

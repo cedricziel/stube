@@ -5324,6 +5324,7 @@ dependencies = [
  "stube-image-size",
  "stube-jobs",
  "stube-mcp",
+ "stube-ml-proto",
  "stube-music",
  "stube-notify",
  "stube-ops",

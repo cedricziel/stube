@@ -37,9 +37,10 @@ impl JobsConfig {
             .get(queue)
             .copied()
             .unwrap_or_else(|| match queue {
-                // One at a time: previews (change shared-thumbnails, design D3) and songs in
-                // mounted folders (files design D29).
-                "thumbnails" | "music-mounted" => QueueConfig::served(1),
+                // One at a time: previews (change shared-thumbnails, design D3), songs in mounted
+                // folders (files design D29) and batches of the photo worker (photo-intelligence
+                // design D4).
+                "thumbnails" | "music-mounted" | "ml" => QueueConfig::served(1),
                 _ => QueueConfig::default(),
             })
     }
@@ -305,8 +306,8 @@ mod tests {
     fn defaults_match_the_design() {
         let config = JobsConfig::default();
         assert_eq!(config.shutdown_grace, Duration::from_secs(30));
-        assert_eq!(config.queue("ml").concurrency, 4);
-        assert_eq!(config.queue("ml").run_in, RunIn::Serve);
+        assert_eq!(config.queue("default").concurrency, 4);
+        assert_eq!(config.queue("default").run_in, RunIn::Serve);
         assert_eq!(config.queue("thumbnails").concurrency, 1);
         assert_eq!(config.queue("music-mounted").concurrency, 1);
         assert_eq!(config.events.retention, Duration::from_secs(604_800));
@@ -315,6 +316,11 @@ mod tests {
         assert_eq!(config.sse.max_connections, 2_000);
         assert_eq!(config.sse.per_client, 4);
         config.validate().unwrap();
+    }
+
+    #[test]
+    fn ml_queue_runs_one_job() {
+        assert_eq!(JobsConfig::default().queue("ml"), QueueConfig::served(1));
     }
 
     #[test]

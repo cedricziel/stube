@@ -8,7 +8,7 @@ slug: photo-worker
 
 The photo worker is a second program beside Stube. It reads what your photos show, so that people can find a photo of a dog by typing "dog". It runs on your server: no photo and no search text leaves it.
 
-> Stube does not use the worker yet. The search for what photos show follows in a later version, and until then you do not need to start it.
+> Searches do not use the worker yet. Once you start it, Stube reads your photos in the background, but it finds them by what they show only from a later version on. Until then you do not need to start it.
 
 Stube works without the worker. Search then finds names, places, dates and descriptions.
 

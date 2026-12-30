@@ -11,6 +11,7 @@ use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{BoxFuture, Contributions, CoreProblem, GlobalId, ModuleCtx, ModuleError, Problem};
 use uuid::Uuid;
 
+use crate::PhotosConfig;
 use crate::timeline::AssetKind;
 
 /// The largest preview handed out; the worker takes no larger picture.
@@ -30,6 +31,9 @@ pub struct AssetRef {
 /// What a household lets photo intelligence do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Wants {
+    /// The household setting `semantic_search`: photos may be read for finding them by what
+    /// they show.
+    pub embedding: bool,
     /// The household setting `face_recognition`.
     pub faces: bool,
 }
@@ -37,6 +41,15 @@ pub struct Wants {
 /// What Photos tells an implementation. Each call shares the transaction of the change it
 /// reports, so an error undoes that change and it is tried again.
 pub trait PhotoIntelligence: std::fmt::Debug + Send + Sync {
+    /// Takes the checked configuration of Photos, before [`Self::contribute`].
+    ///
+    /// # Errors
+    ///
+    /// A configuration the implementation cannot use; the server does not start.
+    fn configure(&self, _config: &PhotosConfig) -> Result<(), ModuleError> {
+        Ok(())
+    }
+
     /// Adds the implementation's jobs, routes and types to those of Photos. A tool also needs
     /// a way for `Photos::call_tool` to reach it, which this trait does not have yet.
     ///
@@ -87,7 +100,7 @@ impl PhotosStore {
         Self(context)
     }
 
-    fn ctx(&self) -> Result<&ModuleCtx, Problem> {
+    pub(crate) fn ctx(&self) -> Result<&ModuleCtx, Problem> {
         self.0
             .get()
             .ok_or_else(|| Problem::core(CoreProblem::Internal))
@@ -328,21 +341,20 @@ mod tests {
 
     #[tokio::test]
     async fn preview_ready_called_with_wants() {
-        for (stored, faces) in [
-            (json!({}), false),
-            (json!({"face_recognition": true}), true),
+        for (stored, embedding, faces) in [
+            (json!({}), true, false),
+            (json!({"face_recognition": true}), true, true),
+            (json!({"semantic_search": false}), false, false),
         ] {
+            let wants = Wants { embedding, faces };
             let world = World::new(Some(stored)).await;
             let fake = Fake::default();
 
             let asset = world.ready(Some(&fake)).await.unwrap();
 
-            assert_eq!(
-                *fake.calls.lock().unwrap(),
-                [Call::Ready(asset, Wants { faces })]
-            );
+            assert_eq!(*fake.calls.lock().unwrap(), [Call::Ready(asset, wants)]);
             let settings = world.store().settings(&world.scope()).await;
-            assert_eq!(settings.unwrap(), Wants { faces });
+            assert_eq!(settings.unwrap(), wants);
         }
     }
 
@@ -384,7 +396,13 @@ mod tests {
         };
         assert_eq!(
             *fake.calls.lock().unwrap(),
-            [Call::Ready(ready, Wants { faces: true })]
+            [Call::Ready(
+                ready,
+                Wants {
+                    embedding: true,
+                    faces: true
+                }
+            )]
         );
         let preview = world.store().preview(&world.scope(), asset).await.unwrap();
         let format = image::guess_format(&preview).unwrap();
