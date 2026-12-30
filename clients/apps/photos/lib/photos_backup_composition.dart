@@ -59,6 +59,7 @@ import 'photos_backup_settings_page.dart';
 import 'photos_backup_setup_form.dart'
     show BackupSetupChoice, BackupSetupCountRequest;
 import 'photos_backup_status.dart';
+import 'texts/backup_words.dart';
 
 /// The phone's side of a backup, which a build supplies and a test replaces. Every part defaults
 /// to the real one (the phone's library through `photo_manager`, its settings and prompts, its
@@ -166,6 +167,7 @@ base class PhotosBackup {
     Future<void> Function(Duration)? sleep,
     this._tasks,
     this._offerAutomatic = false,
+    this._words,
   }) : scope = backupScopeFor(session.record.server, session.record.accountId),
        _httpClient = httpClient,
        _onAuthenticationFailure = onAuthenticationFailure,
@@ -269,7 +271,13 @@ base class PhotosBackup {
   Stream<void> get runEnds => _runEnded.stream;
   var _holding = false;
   var _kept = false;
-  late final _card = RunCard(_keeper);
+  late final _card = RunCard(
+    _keeper,
+    words: _words ?? () => const EnglishBackupWords(),
+  );
+
+  /// The words of the language now, for the phone's card of a run; English unless given.
+  final BackupWords Function()? _words;
 
   /// Whether the run that goes is held by the phone, so leaving the app need not end it.
   bool get keptAlive => _kept;

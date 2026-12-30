@@ -13,6 +13,7 @@
     weekday,
     type Occurrence,
   } from "./month.ts";
+  import { texts } from "./texts/index.ts";
 
   let {
     days,
@@ -62,6 +63,7 @@
   /** A little before seven, so that the hour itself can be read. */
   const OPENS_AT = 7 * 60 - 15;
 
+  const t = texts();
   let scroller: HTMLElement;
   let now = $state(clockMinutes(Date.now(), "UTC"));
   const long = $derived(dateFormat(locale, { dateStyle: "full" }));
@@ -93,16 +95,16 @@
   /** All that the picture says, in words. */
   function words(event: Occurrence, day: string, before: boolean, after: boolean) {
     return [
-      event.title || "Untitled",
+      event.title || t.untitled,
       when(event, day),
       place(event)?.name,
       event.place,
-      before ? "continues from the day before" : undefined,
-      after ? "continues on the next day" : undefined,
+      before ? t.hours.before : undefined,
+      after ? t.hours.after : undefined,
       event.changed
-        ? "changed"
+        ? t.hours.changed
         : event.repeats && !event.too_often && !event.birthday
-          ? "repeats"
+          ? t.hours.repeats
           : undefined,
     ]
       .filter(Boolean)
@@ -206,7 +208,7 @@
   <span class="text" class:short={height < 50}>
     <span class="title">
       {#if isPrivate(where)}<Icon name="lock" size="sm" />{/if}
-      {event.title || "Untitled"}
+      {event.title || t.untitled}
     </span>
     <span>{when(event, day)}</span>
     {#if where && height >= (days.length === 1 ? 50 : 120)}<span>{where.name}</span>{/if}
@@ -223,7 +225,7 @@
   class:single={days.length === 1}
   bind:this={scroller}
   role="region"
-  aria-label="Hours"
+  aria-label={t.hours.label}
   tabindex="0"
   style:--lines={above.lines}
 >
@@ -284,7 +286,7 @@
                     {:else if isPrivate(place(event))}
                       <Icon name="lock" size="sm" />
                     {/if}
-                    {event.title || "Untitled"}
+                    {event.title || t.untitled}
                   </span>
                 {/if}
               </button>
@@ -295,7 +297,7 @@
               <button
                 type="button"
                 class="more"
-                aria-label={`${String(more)} more on ${long(day)}`}
+                aria-label={t.hours.more(more, long(day))}
                 onclick={() => {
                   list(day);
                 }}
@@ -356,7 +358,7 @@
                 type="button"
                 class="more"
                 data-held={held.map(keyOf).join("\n")}
-                aria-label={`${String(held.length)} more on ${long(day)}`}
+                aria-label={t.hours.more(held.length, long(day))}
                 onclick={() => {
                   list(day);
                 }}

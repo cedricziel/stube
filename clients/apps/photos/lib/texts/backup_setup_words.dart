@@ -293,8 +293,8 @@ class EnglishBackupSetupWords extends BackupSetupWords {
   @override
   String explanation(String device) =>
       'Stube Photos reads your photos and videos to back them up to Stube, '
-      'and never changes or deletes them. Next, your $device asks which it may '
-      'read.';
+      'and never changes or deletes them. Next, your $device asks which ones '
+      'Stube Photos may read.';
 
   @override
   String get allPhotos => 'All photos';
