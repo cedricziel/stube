@@ -53,6 +53,16 @@ The Music window SHALL offer albums (artwork grid), artists (grouped by initial)
 - **WHEN** a member opens the tracks view of a 50000-track library
 - **THEN** the first screen renders without loading all tracks and scrolling pages in further tracks through the API cursor
 
+#### Scenario: Albums while scrolling
+
+- **WHEN** a member with 3000 albums opens the albums view and scrolls
+- **THEN** each album shows its cover or a placeholder in a square that keeps its size, covers and pages load only as they come near, and a page that fails leaves the albums on screen with an action to load more
+
+#### Scenario: Coming back to the window
+
+- **WHEN** a member returns to a Music window
+- **THEN** the list and the scroll position stay until the server answers, and the content goes when the server refuses it
+
 #### Scenario: Album detail
 
 - **WHEN** a member opens an album

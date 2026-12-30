@@ -7,7 +7,7 @@ const TYPES: Record<string, string> = { ".js": "text/javascript", ".css": "text/
 const json = (path: string): any => JSON.parse(readFileSync(path, "utf8"));
 
 /** The page Hub renders for a module's real bundle, and the bundle's own files. */
-export function moduleHost(id: "tasks" | "photos"): { page: string; asset: (path: string) => Answer | undefined } {
+export function moduleHost(id: "tasks" | "photos" | "music"): { page: string; asset: (path: string) => Answer | undefined } {
   const dist = new URL(`../../../../../server/crates/stube-${id}/web/dist/`, import.meta.url).pathname;
   const base = `/ui/modules/${id}/`;
   const bundle = json(join(dist, "stube-bundle.json")) as { entry: string; css: string[]; contract: string };
