@@ -1129,35 +1129,7 @@ pub async fn detach_step(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid) -> Resul
     .await
     .map_err(|error| Problem::internal(&error))?;
     if rows.is_empty() {
-        let folder: Option<(Uuid,)> = sqlx::query_as(
-            "SELECT folder_id FROM m_files.mounts \
-             WHERE household_id = core.current_household() AND id = $1",
-        )
-        .bind(mount)
-        .fetch_optional(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?;
-        let Some((folder,)) = folder else {
-            tx.commit().await?;
-            return Ok(true);
-        };
-        sqlx::query(
-            "DELETE FROM m_files.mounts \
-             WHERE household_id = core.current_household() AND id = $1",
-        )
-        .bind(mount)
-        .execute(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?;
-        events::mount(
-            ctx,
-            &mut tx,
-            events::MOUNT_DELETED,
-            mount,
-            folder,
-            "deleted",
-        )
-        .await?;
+        remove_mount(ctx, &mut tx, mount).await?;
         tx.commit().await?;
         return Ok(true);
     }
@@ -1204,6 +1176,22 @@ pub async fn detach_step(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid) -> Resul
     }
     tx.commit().await?;
     Ok(false)
+}
+
+/// Deletes the row of an attachment that has no nodes left and publishes `mount.deleted`.
+async fn remove_mount(ctx: &ModuleCtx, tx: &mut HouseholdTx, mount: Uuid) -> Result<(), Problem> {
+    let folder: Option<Uuid> = sqlx::query_scalar(
+        "DELETE FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND id = $1 RETURNING folder_id",
+    )
+    .bind(mount)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let Some(folder) = folder else {
+        return Ok(());
+    };
+    events::mount(ctx, tx, events::MOUNT_DELETED, mount, folder, "deleted").await
 }
 
 /// Runs `files.mount-detach` jobs.

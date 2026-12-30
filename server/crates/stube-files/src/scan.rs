@@ -803,7 +803,7 @@ async fn scan_attempt(
         }
         let walked: BTreeSet<String> = entries.iter().map(|entry| entry.rel.clone()).collect();
         let rows_view = Rows::new(&rows, &walked);
-        let missing = crate::missing::by_path(ctx, scope, mount, &start).await?;
+        let missing = missing::by_path(ctx, scope, mount, &start).await?;
 
         let mut dirs: BTreeMap<String, Uuid> =
             BTreeMap::from([(String::new(), attachment.folder_id)]);
