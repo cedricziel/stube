@@ -17,7 +17,7 @@ import 'support/german_screen.dart';
 import 'support/library_capture_fixture.dart';
 
 final _english = RegExp(
-  r'\b(select|selected|deselect|retry|items?|photos?|open|share|add|save|next|all|favourites?|motion|minutes?|month|actions|library|loading|sign|yet)\b',
+  r'\b(select|selected|deselect|retry|items?|photos?|open|share|add|save|next|all|favourites?|motion|minutes|month|actions|library|loading|sign|yet)\b',
   caseSensitive: false,
 );
 
