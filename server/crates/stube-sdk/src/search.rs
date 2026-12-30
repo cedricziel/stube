@@ -566,6 +566,24 @@ pub trait Search: Send + Sync {
         doc: IndexDocument,
     ) -> BoxFuture<'a, Result<(), SearchError>>;
 
+    /// Queues `doc` like [`Search::index`], and also replaces a document of the same revision.
+    /// Use it when something that is not part of the object, such as a text or a vector made
+    /// from it later, changed what finds it. An older revision than the indexed one is
+    /// ignored, and a removed document does not come back.
+    ///
+    /// # Errors
+    ///
+    /// As [`Search::index`]; [`SearchError::Storage`] too when the service cannot do this.
+    fn refresh<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        doc: IndexDocument,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        let _ = (tx, doc);
+        let error = "this search service does not refresh documents";
+        Box::pin(async move { Err(SearchError::Storage(error.to_owned())) })
+    }
+
     /// Queues the removal of `id` at `revision`; later submissions at or below it stay
     /// out for the configured tombstone window. For a source with an audience the document
     /// is gone when the caller's transaction ends.
@@ -660,6 +678,17 @@ impl Search for ModuleSearch {
     ) -> BoxFuture<'a, Result<(), SearchError>> {
         match check_owner(self.module, &doc.id) {
             Ok(()) => self.search.index(tx, doc),
+            Err(error) => Box::pin(async { Err(error) }),
+        }
+    }
+
+    fn refresh<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        doc: IndexDocument,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        match check_owner(self.module, &doc.id) {
+            Ok(()) => self.search.refresh(tx, doc),
             Err(error) => Box::pin(async { Err(error) }),
         }
     }

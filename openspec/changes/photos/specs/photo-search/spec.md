@@ -86,12 +86,12 @@ The photos crate SHALL define `PhotoIntelligence`, the only coupling to photo-in
 #### Scenario: Extras reach search
 
 - **WHEN** photo-intelligence stores an embedding for an asset
-- **THEN** the asset's search document is submitted again in the same transaction with the embedding from `document_extras`, without a person's name, and the asset keeps its revision, so no client loads it again
+- **THEN** the asset's search document is submitted again in the same transaction with the embedding, without a person's name, and the asset keeps its revision, so no client loads it again
 
 #### Scenario: Wrong dimension
 
-- **WHEN** `document_extras` returns a 768-component vector for a space declared with dimension 512
-- **THEN** the document is submitted without the embedding and the mismatch is logged
+- **WHEN** the photo worker answers with 768 components for a model of dimension 512
+- **THEN** nothing of the answer is stored or submitted, the mismatch is logged, and the photos are read again later
 
 #### Scenario: No implementation
 

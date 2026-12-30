@@ -30,6 +30,9 @@ pub struct AssetRef {
 /// What a household lets photo intelligence do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Wants {
+    /// The household setting `semantic_search`: photos may be read for finding them by what
+    /// they show.
+    pub embedding: bool,
     /// The household setting `face_recognition`.
     pub faces: bool,
 }
@@ -328,21 +331,20 @@ mod tests {
 
     #[tokio::test]
     async fn preview_ready_called_with_wants() {
-        for (stored, faces) in [
-            (json!({}), false),
-            (json!({"face_recognition": true}), true),
+        for (stored, embedding, faces) in [
+            (json!({}), true, false),
+            (json!({"face_recognition": true}), true, true),
+            (json!({"semantic_search": false}), false, false),
         ] {
+            let wants = Wants { embedding, faces };
             let world = World::new(Some(stored)).await;
             let fake = Fake::default();
 
             let asset = world.ready(Some(&fake)).await.unwrap();
 
-            assert_eq!(
-                *fake.calls.lock().unwrap(),
-                [Call::Ready(asset, Wants { faces })]
-            );
+            assert_eq!(*fake.calls.lock().unwrap(), [Call::Ready(asset, wants)]);
             let settings = world.store().settings(&world.scope()).await;
-            assert_eq!(settings.unwrap(), Wants { faces });
+            assert_eq!(settings.unwrap(), wants);
         }
     }
 
@@ -384,7 +386,13 @@ mod tests {
         };
         assert_eq!(
             *fake.calls.lock().unwrap(),
-            [Call::Ready(ready, Wants { faces: true })]
+            [Call::Ready(
+                ready,
+                Wants {
+                    embedding: true,
+                    faces: true
+                }
+            )]
         );
         let preview = world.store().preview(&world.scope(), asset).await.unwrap();
         let format = image::guess_format(&preview).unwrap();

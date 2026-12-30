@@ -2403,6 +2403,14 @@ impl Search for SearchService {
         Box::pin(self.submit(tx, doc, false))
     }
 
+    fn refresh<'a>(
+        &'a self,
+        tx: &'a mut stube_sdk::HouseholdTx,
+        doc: IndexDocument,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        Box::pin(self.submit(tx, doc, true))
+    }
+
     fn remove<'a>(
         &'a self,
         tx: &'a mut stube_sdk::HouseholdTx,
@@ -2914,6 +2922,16 @@ mod tests {
             result
         }
 
+        /// What a module does through `ctx.search()`, and the indexing after it.
+        async fn refresh(&self, object: Uuid, revision: i64, title: &str) {
+            let search: &dyn Search = self.service.as_ref();
+            let mut tx = self.begin().await;
+            let doc = note(object, revision, title);
+            search.refresh(&mut tx, doc).await.unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(self.drain().await, JobOutcome::Done);
+        }
+
         async fn remove(&self, object: Uuid, revision: i64) -> Result<(), SearchError> {
             let id = GlobalId::from_parts(MODULE, "note", object).unwrap();
             let mut tx = self.begin().await;
@@ -3116,6 +3134,46 @@ mod tests {
 
         let (revision, title, _) = fixture.document(object).await.unwrap();
         assert_eq!((revision, title.as_str()), (5, "new"));
+    }
+
+    #[tokio::test]
+    async fn refresh_replaces_an_equal_revision() {
+        let fixture = Fixture::new().await;
+        let object = Uuid::now_v7();
+        fixture.submit(object, 5, "old", false).await.unwrap();
+        fixture.drain().await;
+
+        fixture.refresh(object, 5, "new").await;
+
+        let (revision, title, _) = fixture.document(object).await.unwrap();
+        assert_eq!((revision, title.as_str()), (5, "new"));
+    }
+
+    #[tokio::test]
+    async fn refresh_keeps_a_newer_revision() {
+        let fixture = Fixture::new().await;
+        let object = Uuid::now_v7();
+        fixture.submit(object, 6, "newer", false).await.unwrap();
+        // Also while the newer one still waits to be indexed.
+        fixture.refresh(object, 5, "late").await;
+        fixture.refresh(object, 5, "later").await;
+
+        let (revision, title, _) = fixture.document(object).await.unwrap();
+        assert_eq!((revision, title.as_str()), (6, "newer"));
+    }
+
+    #[tokio::test]
+    async fn refresh_does_not_bring_back_a_removed_document() {
+        let fixture = Fixture::new().await;
+        let object = Uuid::now_v7();
+        fixture.submit(object, 5, "gone", false).await.unwrap();
+        fixture.drain().await;
+        fixture.remove(object, 5).await.unwrap();
+        // Also while the removal still waits.
+        fixture.refresh(object, 5, "back").await;
+        fixture.refresh(object, 5, "again").await;
+
+        assert_eq!(fixture.document(object).await, None);
     }
 
     #[tokio::test]

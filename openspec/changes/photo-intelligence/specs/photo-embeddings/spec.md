@@ -244,7 +244,7 @@ The photos module SHALL register a query embedder for the active model's space (
 
 ### Requirement: People are found through the person search source
 
-Asset search documents SHALL carry no person names and no person IDs: `document_extras` returns only the embedding. Named, not hidden persons SHALL be indexed as `photos/person` documents (title = name) whose hits pass person `view` and the visible-face rule. Renames, merges, splits, hiding and deletion SHALL resubmit the affected person documents in the same transaction.
+Asset search documents SHALL carry no person names and no person IDs: photo-intelligence adds only the embedding to them. Named, not hidden persons SHALL be indexed as `photos/person` documents (title = name) whose hits pass person `view` and the visible-face rule. Renames, merges, splits, hiding and deletion SHALL resubmit the affected person documents in the same transaction.
 
 #### Scenario: Member finds a person by name
 
