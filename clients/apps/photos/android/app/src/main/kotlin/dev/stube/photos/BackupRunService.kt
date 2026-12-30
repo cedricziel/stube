@@ -131,10 +131,11 @@ class BackupRunService : Service() {
             // A share alone has its own channel; with a backup the one notification says both.
             val alone = share && !backup
             val channel = if (alone) "share" else "backup"
+            val says = NoticeWords(context)
             manager(context).createNotificationChannel(
                 NotificationChannel(
                     channel,
-                    if (alone) "Shared photos" else "Backup",
+                    if (alone) says.shareChannel else says.backupChannel,
                     NotificationManager.IMPORTANCE_LOW,
                 ),
             )
@@ -149,6 +150,7 @@ class BackupRunService : Service() {
             val text =
                 RunNotification.text(
                     wanted.associateWith { progress[it] ?: RunNotification.Reading(0, null) },
+                    says,
                 )
             return Notification.Builder(context, channel)
                 .setSmallIcon(android.R.drawable.stat_sys_upload)

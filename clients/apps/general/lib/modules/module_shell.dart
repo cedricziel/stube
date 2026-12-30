@@ -2165,8 +2165,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           SnackBar(
             content: Text(
               webCleared
-                  ? 'Switched to ${target.name}'
-                  : "Switched to ${target.name}. Web sign-in data from the previous household couldn't be removed yet; Stube Hub will try again.",
+                  ? HubTexts.of(context).switchedTo(target.name)
+                  : HubTexts.of(context).switchedWithDataLeft(target.name),
             ),
           ),
         );

@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:stube_ui/stube_ui.dart' show StubeLanguage;
 
 /// Keeps the app working for a run after the person leaves it.
 abstract interface class RunKeeper {
@@ -25,6 +26,23 @@ abstract interface class RunKeeper {
 
   /// Called when the phone takes the hold back while the run goes, in front of the person or not.
   set onLost(VoidCallback? callback);
+}
+
+/// The channel of [tellNoticeLanguage]. It asks nothing of the phone.
+const noticeLanguageChannel = MethodChannel('dev.stube.photos/notice_language');
+
+/// Tells the phone the language [chosen] for the account, or null for the phone's own, for the
+/// words the phone puts on its notifications itself. Android keeps it for the runs without the app.
+Future<void> tellNoticeLanguage(StubeLanguage? chosen) async {
+  if (defaultTargetPlatform != TargetPlatform.android &&
+      defaultTargetPlatform != TargetPlatform.iOS) {
+    return;
+  }
+  try {
+    await noticeLanguageChannel.invokeMethod<void>('choose', chosen?.tag);
+  } on Object {
+    // No activity around the app: the last known language stays.
+  }
 }
 
 /// The foreground service behind `MainActivity` on Android, and on an iPhone the system's

@@ -40,6 +40,16 @@ class MainActivity : FlutterActivity() {
                 if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
                 result.success(null)
             }
+        // The language chosen for the account, for the words of the notifications.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.stube.photos/notice_language")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "choose") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                NoticeLanguage.keep(applicationContext, call.arguments as? String)
+                result.success(null)
+            }
         // Dart holds this while a run goes, so it goes on when the app is left.
         val run = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.stube.photos/run")
         BackupRunService.onLost = { run.invokeMethod("lost", null) }

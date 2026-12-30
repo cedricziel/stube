@@ -5,6 +5,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/background_tasks.dart';
+import 'package:photos/backup/run_keeper.dart' show noticeLanguageChannel;
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -115,18 +116,18 @@ void main() {
         );
       }
     }
-    // The phone's schedule is kept as the saved choice says at sign-in: the one thing asked of it.
+    // Told at the start: the schedule, as the saved choice says, and the language of notices.
+    final told = {BackgroundTasks.channelName, noticeLanguageChannel.name};
     expect(
       scene.channels.where(
-        (name) =>
-            !name.startsWith('flutter/') && name != BackgroundTasks.channelName,
+        (name) => !name.startsWith('flutter/') && !told.contains(name),
       ),
       isEmpty,
     );
     expect(
       scene.channels.where(
         (name) =>
-            name != BackgroundTasks.channelName &&
+            !told.contains(name) &&
             RegExp('permission|photo', caseSensitive: false).hasMatch(name),
       ),
       isEmpty,

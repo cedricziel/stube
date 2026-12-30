@@ -50,8 +50,13 @@ object ShareNotice {
     private fun post(context: Context, tag: String): Boolean {
         val manager = manager(context)
         if (!manager.areNotificationsEnabled()) return false
+        val says = NoticeWords(context)
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Shares", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(
+                CHANNEL,
+                says.needsYouChannel,
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ),
         )
         if (manager.getNotificationChannel(CHANNEL).importance == NotificationManager.IMPORTANCE_NONE) {
             return false
@@ -62,12 +67,9 @@ object ShareNotice {
             ID,
             Notification.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_warning)
-                .setContentTitle("A share needs you")
-                .setContentText("Some of it did not finish. Retry or discard it in Shared photos.")
-                .setStyle(
-                    Notification.BigTextStyle()
-                        .bigText("Some of it did not finish. Retry or discard it in Shared photos."),
-                )
+                .setContentTitle(says.needsYou)
+                .setContentText(says.needsYouMeaning)
+                .setStyle(Notification.BigTextStyle().bigText(says.needsYouMeaning))
                 .setContentIntent(
                     PendingIntent.getActivity(context, ID, open, PendingIntent.FLAG_IMMUTABLE),
                 )
