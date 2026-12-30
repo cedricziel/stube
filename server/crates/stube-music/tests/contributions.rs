@@ -164,8 +164,14 @@ fn assert_music_events(collected: &Collected) {
         .filter(|(module, _)| *module == stube_music::MODULE_ID)
         .map(|(_, subscriber)| subscriber)
         .collect();
-    // `music.files`, `music.files-live` and the start of a catch-up when Music is turned on.
-    assert_eq!(subscribers.len(), 3);
+    // `music.files`, `music.files-live`, `music.mounts` and the start of a catch-up when Music is
+    // turned on.
+    assert_eq!(subscribers.len(), 4);
+    // Not in the lane of the files, where thousands of new songs would be ahead of it.
+    assert!(subscribers.iter().any(|subscriber| {
+        subscriber.name == "music.mounts"
+            && subscriber.patterns == ["dev.stube.files.mount.updated"]
+    }));
     assert!(
         subscribers
             .iter()
