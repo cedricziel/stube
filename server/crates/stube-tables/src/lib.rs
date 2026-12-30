@@ -36,7 +36,7 @@ pub struct Tables(OnceLock<ModuleCtx>);
 impl Module for Tables {
     fn manifest(&self) -> Manifest {
         Manifest::new("tables", env!("CARGO_PKG_VERSION"))
-            .contract("^1.37")
+            .contract("^1.52")
             .default_enabled(false)
             .capabilities(&[
                 Capability::Records,
