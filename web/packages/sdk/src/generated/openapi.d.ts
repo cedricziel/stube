@@ -1593,7 +1593,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Whether photos are found by what they show, and whether some are still being read. People who manage the household also learn how the photo worker is. */
+        /** @description Whether photos are found by what they show, and whether some are still being read. People who manage the household also learn how the photo worker is, and how many photos in mounted folders are read. */
         get: operations["getPhotosStatus"];
         put?: never;
         post?: never;
@@ -5865,6 +5865,21 @@ export interface components {
             /** @description The modules the caller may see, in id order. */
             items: components["schemas"]["ModuleItem"][];
         };
+        /** @description How far Photos is with the photos in mounted folders. */
+        MountedPhotos: {
+            /**
+             * Format: int64
+             * @description All photos in mounted folders.
+             */
+            total: number;
+            /**
+             * Format: int64
+             * @description Those that are not read yet.
+             */
+            waiting: number;
+            /** @description Whether they wait because their previews would take the room that is kept for uploads. */
+            waits_for_room: boolean;
+        };
         /** @description How far Music is with the songs in mounted folders. */
         MountedSongs: {
             /**
@@ -6777,6 +6792,7 @@ export interface components {
         /** @description How the household's photos are being looked after. */
         PhotosStatus: {
             intelligence?: components["schemas"]["PhotosIntelligence"] | null;
+            mounted?: components["schemas"]["MountedPhotos"] | null;
         };
         PhotosSuggestAlbum: {
             album: string;

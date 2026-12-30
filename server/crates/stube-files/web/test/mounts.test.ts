@@ -204,7 +204,7 @@ it("lets Music read a folder, or stops it", async () => {
   const control = inside(shown, "[role=switch]") as unknown as HTMLButtonElement;
   const state = (): string | null => control.getAttribute("aria-checked");
   expect(state()).toBe("true");
-  expect(text(shown)).toContain("Read for Music");
+  expect(text(shown)).toContain("Read for Photos and Music");
   expect(await axeViolations(el)).toEqual([]);
 
   fireEvent.click(control);

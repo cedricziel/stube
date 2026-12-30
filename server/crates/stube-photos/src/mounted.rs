@@ -1,7 +1,8 @@
 //! Reads the photos in mounted folders, one at a time and behind uploads (files design D29).
 //! The asset rows are the list of what is left, so a photo has no job of its own.
 
-use std::sync::{Arc, OnceLock};
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -13,7 +14,7 @@ use stube_sdk::jobs::{
 };
 use stube_sdk::scope::TxScope;
 use stube_sdk::time::OffsetDateTime;
-use stube_sdk::{BoxFuture, Contributions, HouseholdTx, ModuleCtx};
+use stube_sdk::{BoxFuture, Contributions, HouseholdId, HouseholdTx, ModuleCtx, Problem};
 use uuid::Uuid;
 
 use crate::derive::{DeriveFailure, cancellation_requested};
@@ -159,6 +160,32 @@ async fn enqueue_from(
         .map_err(|_| code("mounted-enqueue"))
 }
 
+/// How many photos in mounted folders the household has, and how many of them wait.
+pub(crate) async fn progress(tx: &mut HouseholdTx) -> Result<(i64, i64), Problem> {
+    sqlx::query_as(concat!(
+        "SELECT count(*), count(*) FILTER (WHERE ",
+        due!(),
+        ") FROM m_photos.assets \
+         WHERE household_id = $1 AND origin = 'external' AND kind = 'photo' \
+           AND trashed_at IS NULL"
+    ))
+    .bind(tx.household())
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))
+}
+
+/// The households whose last run stopped because the disk or their quota is nearly full.
+static WITHOUT_ROOM: Mutex<BTreeSet<HouseholdId>> = Mutex::new(BTreeSet::new());
+
+/// Whether the reading waits for room. After a restart the next run says so again.
+pub(crate) fn waits_for_room(household: HouseholdId) -> bool {
+    WITHOUT_ROOM
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&household)
+}
+
 struct MountedJob(Arc<OnceLock<ModuleCtx>>, Hook);
 
 impl JobHandler for MountedJob {
@@ -267,11 +294,20 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Whether the previews of one more photo fit without the room kept for uploads.
+    /// Whether the previews of one more photo fit without the room kept for uploads. Notes
+    /// the answer for [`waits_for_room`].
     async fn has_room(&self) -> Result<bool, Broken> {
         let blobs = self.ctx.blobs().map_err(debug)?;
         let space = blobs.space(&self.scope).await.map_err(debug)?;
-        Ok(space.is_none_or(|space| space.available >= ROOM))
+        let room = space.is_none_or(|space| space.available >= ROOM);
+        let household = self.scope.household();
+        let mut without = WITHOUT_ROOM.lock().unwrap_or_else(PoisonError::into_inner);
+        if room {
+            without.remove(&household);
+        } else {
+            without.insert(household);
+        }
+        Ok(room)
     }
 
     /// Reads date, place and camera of `asset`, then makes its previews.

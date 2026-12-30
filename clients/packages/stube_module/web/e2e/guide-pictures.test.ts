@@ -465,6 +465,20 @@ describe("the screens the guides show", () => {
     }
   });
 
+  it("files-mounts.md: how far Photos is with mounted folders", async () => {
+    const mounted = { total: 1204, waiting: 1084, waits_for_room: false };
+    const reading: Api = (call) =>
+      call.path.endsWith("/photos/v1/status") ? { body: { intelligence: null, mounted } } : library(call);
+    const { page, close } = await openModule(photosApp.page, reading, WIDE);
+    try {
+      await page.getByText("Photos has read 120 of 1,204 photos").waitFor();
+      await page.getByRole("listbox", { name: "Photo timeline" }).locator("img").nth(8).waitFor();
+      await save(page, "files/mount-photos-progress.png");
+    } finally {
+      await close();
+    }
+  });
+
   it("files-search.md: a hit inside a PDF", async () => {
     const page = await open([], { height: 360 });
     await toolbar(page, "Search files");
