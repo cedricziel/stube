@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { ApiAccess } from "@stube/sdk";
 import { describe, expect, it, vi } from "vitest";
 import { createObjects } from "../src/context/objects.ts";
@@ -7,6 +8,7 @@ import { openDeepLink, syncLocation } from "../src/desktop/deeplink.ts";
 import type { ManifestModule } from "../src/boot/types.ts";
 import { systemModules } from "../src/system.ts";
 import { openLauncherApp } from "../src/launcher/apps.ts";
+import { watchInput } from "../src/desktop/held-input.ts";
 import { manifestFixture } from "./fixtures.ts";
 
 const FOLDER = "stube:files:folder:0190aa00-0000-7000-8000-000000000001";
@@ -157,14 +159,63 @@ describe("deep links", () => {
     });
     windows.open(single, { route: `/${single.id}/c` });
     expect(windows.get(busy)?.route).toBe(`/${single.id}/a`);
-    expect(toasts.list.map((t) => t.message)).toEqual(
-      Array(2).fill(
-        "Finish what you are typing in this window, then try again.",
-      ),
-    );
+    expect(toasts.list.map((t) => t.message)).toEqual([
+      "Finish what you are typing in this window, then try again.",
+    ]);
     held = false;
     windows.open(single, { route: `/${single.id}/c` });
     expect(windows.get(busy)?.route).toBe(`/${single.id}/c`);
+  });
+
+  it("open_anyway_moves_the_only_window_once_the_person_chooses_to", async () => {
+    const [files] = manifestFixture.modules;
+    if (!files?.bundle) throw new Error("fixture has no module");
+    const bundle = files.bundle;
+    const single = {
+      ...files,
+      bundle: { ...bundle, windows: { ...bundle.windows, multi: false } },
+    };
+    const { windows, toasts } = setup({}, [single]);
+    const at = (name: string) => `/${single.id}/${name}`;
+    const busy = windows.open(single, { route: at("a") }) ?? "";
+    // The app's window: a view per route, with a field the person typed into.
+    const frame = document.createElement("div");
+    document.body.append(frame);
+    const view = () => {
+      frame.replaceChildren(document.createElement("input"));
+    };
+    view();
+    const input = watchInput(frame);
+    windows.holder(busy, input.holds);
+    windows.onRoute(busy, view);
+    const type = (text: string) => {
+      const field = frame.querySelector("input");
+      if (!field) throw new Error("no field");
+      field.value = text;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    type("Milk");
+    windows.open(single, { route: at("b") });
+    windows.open(single, { route: at("c") });
+    // One notice, for the newer target; until it is used the text stays.
+    expect(toasts.list.map((t) => t.action?.label)).toEqual(["Open anyway"]);
+    expect(windows.get(busy)?.route).toBe(at("a"));
+    expect(input.holds()).toBe(true);
+
+    toasts.list[0]?.action?.run();
+    expect(windows.get(busy)?.route).toBe(at("c"));
+    expect(input.holds()).toBe(false);
+
+    // Pressed after the window was closed, it opens a new one there.
+    type("Eggs");
+    windows.open(single, { route: at("d") });
+    const later = toasts.list.at(-1)?.action;
+    await windows.close(busy);
+    later?.run();
+    expect(windows.entries().map((e) => e.route)).toEqual([at("d")]);
+    input.stop();
+    frame.remove();
   });
 
   it("an_app_entry_of_the_launcher_keeps_the_input_of_a_window", () => {

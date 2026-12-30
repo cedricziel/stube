@@ -137,7 +137,7 @@ Following a link to an app that is already open SHALL show it in the window at t
 
 A link, a notification, a search result, an app entry in the launcher and an app opening another SHALL NOT change the route of a window that holds typed, uncleared text or an open dialog. Text in a search field, or in a field inside a search landmark, SHALL NOT count.
 
-Where the app allows several windows, a new window SHALL open. Where it allows only one, the shell SHALL keep that window as it is, focus it and say that the person can try again afterwards.
+Where the app allows several windows, a new window SHALL open. Where it allows only one, the shell SHALL keep that window as it is, focus it and show one notice that says so and offers "Open anyway".
 
 #### Scenario: A link while something is half typed
 
@@ -158,6 +158,15 @@ Where the app allows several windows, a new window SHALL open. Where it allows o
 
 - **WHEN** a member follows a link into an app whose window holds only text in a search field
 - **THEN** that window shows the link's view
+
+### Requirement: A refused view can be opened anyway
+
+The notice SHALL stay until it is used or dismissed, and a newer request for the app SHALL replace it. "Open anyway" SHALL show the requested view in the app's window as it is then, or in a new window when it has been closed.
+
+#### Scenario: The person opens it anyway
+
+- **WHEN** a member presses "Open anyway" on that notice
+- **THEN** the window shows the requested view
 
 ### Requirement: Open windows are limited
 
