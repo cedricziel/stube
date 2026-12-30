@@ -169,6 +169,11 @@ assert doc["paths"]["/api/tables/v1/tables"]["post"]["operationId"] == "createTa
 assert doc["paths"]["/api/tables/v1/tables/{id}/fields"]["post"]["operationId"] == "addTableField"
 assert doc["paths"]["/api/tables/v1/tables/{id}/rows"]["get"]["operationId"] == "listTableRows"
 assert doc["paths"]["/api/tables/v1/tables/{id}/rows/{row}"]["patch"]["operationId"] == "editTableRow"
+assert doc["paths"]["/api/tables/v1/tables/{id}/members"]["get"]["operationId"] == "listTableMembers"
+assert doc["paths"]["/api/tables/v1/tables/{id}/members/{account}"]["put"]["operationId"] == "shareTable"
+assert doc["paths"]["/api/tables/v1/tables/{id}/members/{account}"]["delete"]["operationId"] == "revokeTable"
+account_param = next(p for p in doc["paths"]["/api/tables/v1/tables/{id}/members/{account}"]["put"]["parameters"] if p["name"] == "account")
+assert "UUID" in account_param["description"] and "stube:core:account:" in account_param["description"], account_param
 assert doc["paths"]["/api/tasks/v1/lists"]["get"]["operationId"] == "listTaskLists"
 assert doc["paths"]["/api/tasks/v1/lists"]["post"]["operationId"] == "createTaskList"
 assert doc["paths"]["/api/tasks/v1/lists/{id}"]["put"]["operationId"] == "renameTaskList"

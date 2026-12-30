@@ -9,7 +9,7 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 
-use parity::Fixture;
+use parity::{Fixture, Reply};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -108,6 +108,18 @@ impl<'a> Member<'a> {
                 path.push_str(params.remove("field").unwrap().as_str().unwrap());
                 "PATCH"
             }
+            "tables_share" | "tables_revoke" => {
+                // Account is a core object: paths and MCP arguments use its global ID.
+                let account: stube_sdk::AccountId =
+                    serde_json::from_value(params.remove("account").unwrap()).unwrap();
+                path.push_str("/members/");
+                path.push_str(&account.to_string());
+                if tool == "tables_share" {
+                    "PUT"
+                } else {
+                    "DELETE"
+                }
+            }
             rename => {
                 assert_eq!(rename, "tables_rename");
                 "PATCH"
@@ -132,6 +144,93 @@ impl<'a> Member<'a> {
         assert_eq!(retry.headers["etag"], tag);
         reply.body
     }
+
+    fn read_pair(&self, path: &str, tool: &str, id: &str) -> (Reply, Reply) {
+        (
+            self.f.rest(&self.user, "GET", path, None),
+            self.f.mcp_call(&self.agent, tool, &json!({"id": id})),
+        )
+    }
+    fn grant(&self, share: bool, target: Target<'_>, role: Option<&str>) -> (Reply, Reply) {
+        let (id, account, revision) = target;
+        let tool = ["tables_revoke", "tables_share"][usize::from(share)];
+        let method = if share { "PUT" } else { "DELETE" };
+        let body = role.map(|role| json!({"role": role}).to_string());
+        let key = Uuid::now_v7();
+        let rest = self.f.rest_with_headers(
+            &self.user,
+            method,
+            &format!("{ROOT}/{id}/members/{account}"),
+            &[
+                ("Content-Type", "application/json".into()),
+                ("Idempotency-Key", format!("\"{key}\"")),
+                ("If-Match", format!("\"{revision}\"")),
+            ],
+            body.as_deref(),
+        );
+        let mut args = json!({"id":id,"account":account,"revision":revision,"idempotency_key":key});
+        if let Some(role) = role {
+            args["role"] = json!(role);
+        }
+        (rest, self.f.mcp_call(&self.agent, tool, &args))
+    }
+    fn add_row(&self, id: &str, cells: &Value, keys: (Uuid, Uuid)) -> (Reply, Reply) {
+        let (rest_key, tool_key) = keys;
+        let rest = self.f.rest_with_idempotency(
+            &self.user,
+            "POST",
+            &format!("{ROOT}/{id}/rows"),
+            Some(json!({"cells": cells})),
+            &rest_key.to_string(),
+        );
+        let tool = self.f.mcp_call(
+            &self.agent,
+            "tables_add_row",
+            &json!({"id": id, "cells": cells, "idempotency_key": tool_key}),
+        );
+        (rest, tool)
+    }
+    fn change(&self, share: bool, via_tool: bool, target: Target<'_>, role: Option<&str>) -> Value {
+        let (id, account, revision) = target;
+        let mut input = json!({"id":id,"account":account,"revision":revision});
+        if let Some(role) = role {
+            input["role"] = json!(role);
+        }
+        let tool = ["tables_revoke", "tables_share"][usize::from(share)];
+        self.write(tool, input, via_tool)
+    }
+    fn hidden_requests(&self, target: Target<'_>, cells: &Value) -> Value {
+        let (id, account, revision) = target;
+        json!({
+            "get": hidden_problem(&self.read_pair(&format!("{ROOT}/{id}"), "tables_get", id)),
+            "members": hidden_problem(&self.read_pair(&format!("{ROOT}/{id}/members"), "tables_list_members", id)),
+            "rows": hidden_problem(&self.read_pair(&format!("{ROOT}/{id}/rows"), "tables_list_rows", id)),
+            "add": hidden_problem(&self.add_row(id, cells, (Uuid::now_v7(), Uuid::now_v7()))),
+            "share": hidden_problem(&self.grant(true, (id, account, revision), Some("reader"))),
+            "revoke": hidden_problem(&self.grant(false, (id, account, revision), None)),
+        })
+    }
+}
+
+type Target<'a> = (&'a str, stube_sdk::AccountId, i64);
+const FORBIDDEN: &str = "urn:stube:problem:forbidden";
+const PRECONDITION_FAILED: &str = "urn:stube:problem:precondition-failed";
+const NOT_FOUND: &str = "urn:stube:problem:not-found";
+fn problem((rest, mcp): &(Reply, Reply), status: u16, kind: &str) -> Value {
+    assert_eq!(rest.status, status, "{}", rest.text);
+    assert_eq!(rest.problem(), kind);
+    assert_eq!(mcp.tool_problem()["status"], status, "{}", mcp.text);
+    assert_eq!(mcp.tool_problem()["type"], rest.problem());
+    json!({"rest": rest.body, "mcp": mcp.tool_problem()})
+}
+fn forbidden(pair: &(Reply, Reply)) {
+    problem(pair, 403, FORBIDDEN);
+}
+fn stale(pair: &(Reply, Reply)) {
+    problem(pair, 412, PRECONDITION_FAILED);
+}
+fn hidden_problem(pair: &(Reply, Reply)) -> Value {
+    problem(pair, 404, NOT_FOUND)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -483,5 +582,104 @@ async fn foreign_table_is_hidden() {
         assert_eq!(mcp.tool_problem()["status"], 404);
         assert_eq!(mcp.tool_problem()["type"], rest.problem());
     }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn member_grants_parity_owner_only_and_retry() {
+    for tool in [true, false] {
+        let f = setup().await;
+        enable(&f).await;
+        let owner = Member::new(&f, f.account);
+        let (id, location, _) = inventory(&owner);
+        let account = f.new_member().await;
+        f.approve_account(account).await;
+        let member = Member::new(&f, account);
+        let members = format!("{ROOT}/{id}/members");
+        let args = json!({"id":id});
+        let initial = owner.get(&id)["revision"].as_i64().unwrap();
+        let reader = owner.change(true, tool, (&id, account, initial), Some("reader"));
+        assert_eq!(reader["revision"].as_i64().unwrap(), initial + 1);
+        let expected = json!([{"account_id":account,"role":"reader"}]);
+        let listed = owner.read(&members, "tables_list_members", &args);
+        assert_eq!(listed["items"], expected);
+
+        let cells = json!({(location.as_str()):{"kind":"text","value":"Garage"}});
+        forbidden(&member.add_row(&id, &cells, (Uuid::now_v7(), Uuid::now_v7())));
+        stale(&owner.grant(true, (&id, account, initial), Some("editor")));
+        assert_eq!(member.get(&id)["role"], "reader");
+
+        let revision = initial + 1;
+        let editor = owner.change(true, tool, (&id, account, revision), Some("editor"));
+        assert_eq!(editor["revision"].as_i64().unwrap(), revision + 1);
+        let expected = json!([{"account_id":account,"role":"editor"}]);
+        let listed = owner.read(&members, "tables_list_members", &args);
+        assert_eq!(listed["items"], expected);
+        forbidden(&member.read_pair(&members, "tables_list_members", &id));
+        forbidden(&member.grant(true, (&id, account, revision), Some("reader")));
+        forbidden(&member.grant(false, (&id, account, revision), None));
+        assert_eq!(member.get(&id)["role"], "editor");
+
+        let revision = revision + 1;
+        let row = member.write("tables_add_row", json!({"id":id,"cells":cells}), tool);
+        assert_eq!(row["cells"], cells);
+        let downgraded = owner.change(true, tool, (&id, account, revision), Some("reader"));
+        assert_eq!(downgraded["revision"].as_i64().unwrap(), revision + 1);
+        assert_eq!(member.get(&id)["role"], "reader");
+        let rows = member.read(&format!("{ROOT}/{id}/rows"), "tables_list_rows", &args);
+        assert_eq!(rows["items"].as_array().unwrap().len(), 1);
+        forbidden(&member.add_row(&id, &cells, (Uuid::now_v7(), Uuid::now_v7())));
+
+        owner.change(false, tool, (&id, account, revision + 1), None);
+        let listed = owner.read(&members, "tables_list_members", &args);
+        assert_eq!(listed["items"], json!([]));
+        let listed = member.read(ROOT, "tables_list", &json!({}));
+        assert_eq!(listed["items"], json!([]));
+        f.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn revocation_blocks_replay() {
+    let f = setup().await;
+    enable(&f).await;
+    let owner = Member::new(&f, f.account);
+    let (id, location, _) = inventory(&owner);
+    let account = f.new_member().await;
+    f.approve_account(account).await;
+    let member = Member::new(&f, account);
+    let cells = json!({(location.as_str()):{"kind":"text","value":"Garage"}});
+    let args = json!({"id":id});
+    let missing_id = Uuid::now_v7().to_string();
+    let initial = owner.get(&id)["revision"].as_i64().unwrap();
+    let missing = member.hidden_requests((&missing_id, account, initial), &cells);
+    let never = member.hidden_requests((&id, account, initial), &cells);
+    assert_eq!(never, missing);
+
+    let shared = owner.change(true, false, (&id, account, initial), Some("editor"));
+    assert_eq!(shared["revision"].as_i64().unwrap(), initial + 1);
+    let (rest_key, tool_key) = (Uuid::now_v7(), Uuid::now_v7());
+    let (rest, tool) = member.add_row(&id, &cells, (rest_key, tool_key));
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert!(rest.body["id"].is_string(), "{}", rest.text);
+    assert!(tool.structured()["id"].is_string(), "{}", tool.text);
+
+    let revision = initial + 1;
+    let downgraded = owner.change(true, false, (&id, account, revision), Some("reader"));
+    assert_eq!(downgraded["revision"].as_i64().unwrap(), revision + 1);
+    assert_eq!(member.get(&id)["role"], "reader");
+    forbidden(&member.add_row(&id, &cells, (rest_key, tool_key)));
+    forbidden(&member.add_row(&id, &cells, (Uuid::now_v7(), Uuid::now_v7())));
+
+    let revoked = owner.change(false, false, (&id, account, revision + 1), None);
+    let hidden_revision = revoked["revision"].as_i64().unwrap();
+    let hidden_after = member.hidden_requests((&id, account, hidden_revision), &cells);
+    assert_eq!(hidden_after, missing);
+    let replayed = hidden_problem(&member.add_row(&id, &cells, (rest_key, tool_key)));
+    assert_eq!(replayed, missing["add"]);
+    let rows = owner.read(&format!("{ROOT}/{id}/rows"), "tables_list_rows", &args);
+    assert_eq!(rows["items"].as_array().unwrap().len(), 2);
+    let listed = member.read(ROOT, "tables_list", &json!({}));
+    assert_eq!(listed["items"], json!([]));
     f.stop().await;
 }
