@@ -43,6 +43,12 @@ abstract class AlbumPageWords {
   /// The photos could not be read.
   String get notLoaded;
 
+  /// Why, when no server answered.
+  String get noAnswerWhy;
+
+  /// Why, when the answer could not be used.
+  String get notLoadedWhy;
+
   /// While it is read whether the photos may still be seen.
   String get checkingAccess;
 
@@ -224,7 +230,11 @@ class EnglishAlbumPageWords extends AlbumPageWords {
   @override
   String get refresh => 'Refresh album contents';
   @override
-  String get notLoaded => 'Could not load album contents';
+  String get notLoaded => "Photos couldn't be loaded";
+  @override
+  String get noAnswerWhy => 'Check your connection and try again.';
+  @override
+  String get notLoadedWhy => 'Try again in a moment.';
   @override
   String get checkingAccess => 'Checking album access';
 

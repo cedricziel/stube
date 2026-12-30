@@ -444,6 +444,9 @@ void main() {
           .writeAsStringSync('another task');
 
       await pumpApp(tester);
+      // A lock is waited for before it is said.
+      await tester.pump(const Duration(seconds: 31));
+      await settle(tester);
 
       expect(
         text('Another task is using your account. Try again in a moment.'),

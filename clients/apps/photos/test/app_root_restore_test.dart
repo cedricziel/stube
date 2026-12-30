@@ -1,14 +1,17 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_storage.dart';
+import 'package:photos/import/share_import_setup.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'import/share_intake_support.dart' show FakeBridge;
 import 'support/app_fixture.dart';
 
 const _second = 'https://second.example.org';
@@ -17,7 +20,7 @@ const _third = 'https://third.example.org';
 /// Sessions whose restore answers what the test scripts, so each result can be shown without
 /// arranging the files that would produce it.
 class _Scripted extends AccountSessions {
-  _Scripted(this.result, Directory base, SecretStore secrets)
+  _Scripted(this.result, Directory base, SecretStore secrets, [this.first])
     : super(
         base: base,
         secrets: secrets,
@@ -25,12 +28,22 @@ class _Scripted extends AccountSessions {
       );
 
   final RestoreResult result;
+
+  /// What the first restores answer instead of [result].
+  final List<RestoreResult>? first;
   final restored = <List<Server>>[];
+
+  /// While set, a restore answers only once it is completed.
+  Completer<void>? gate;
 
   @override
   Future<RestoreResult> restore(List<Server> servers) async {
     restored.add(servers);
-    return result;
+    await gate?.future;
+    final early = first;
+    return early != null && restored.length <= early.length
+        ? early[restored.length - 1]
+        : result;
   }
 }
 
@@ -60,12 +73,14 @@ void main() {
     RestoreResult result, {
     List<Server>? servers,
     http.Client? network,
+    List<RestoreResult>? first,
+    bool waitForLock = true,
   }) async {
     await real(
       tester,
       () => phone.seed(servers: servers ?? [serverAt(home)], signIn: false),
     );
-    late _Scripted sessions;
+    _Scripted? made;
     await tester.pumpWidget(
       StubeApp(
         httpClient: network ?? silentNetwork(),
@@ -73,15 +88,154 @@ void main() {
         secrets: phone.secrets,
         lockTimeout: const Duration(milliseconds: 200),
         createSessions: (base) =>
-            sessions = _Scripted(result, base, phone.secrets),
+            made = _Scripted(result, base, phone.secrets, first),
       ),
     );
-    await settle(tester);
-    return sessions;
+    final locked = result.unavailable.any(
+      (entry) => entry.reason == UnavailableReason.accountLocked,
+    );
+    // A lock that is waited for keeps the loading screen: wait for the first answer only.
+    await settle(
+      tester,
+      done: waitForLock ? null : () => made?.restored.isNotEmpty ?? false,
+    );
+    if (waitForLock && locked) {
+      // A lock is waited for before it is said.
+      await tester.pump(const Duration(seconds: 31));
+      await settle(tester);
+    }
+    return made!;
   }
 
   Finder text(String value) => find.text(value);
   Finder button(String label) => find.widgetWithText(FilledButton, label);
+
+  group('a locked account at app start', () {
+    const inUse = 'Another task is using your account. Try again in a moment.';
+    final locked = RestoreResult(
+      unavailable: [_unavailable(UnavailableReason.accountLocked)],
+    );
+
+    Future<void> wait(WidgetTester tester, int seconds) async {
+      for (var i = 0; i < seconds; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(seconds: 1));
+      }
+    }
+
+    testWidgets('opens_by_itself_once_the_lock_is_free', (tester) async {
+      final session = await real(tester, () => phone.seed());
+      await tester.pumpWidget(const SizedBox());
+      final sessions = await pumpResult(
+        tester,
+        RestoreResult(sessions: [session!]),
+        first: [locked, locked],
+        waitForLock: false,
+      );
+      expect(text(inUse), findsNothing);
+
+      await wait(tester, 5);
+
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
+      expect(sessions.restored, hasLength(3));
+    });
+
+    testWidgets('says_so_only_after_half_a_minute', (tester) async {
+      final sessions = await pumpResult(tester, locked, waitForLock: false);
+      await wait(tester, 20);
+      expect(text(inUse), findsNothing);
+
+      await wait(tester, 11);
+
+      expect(text(inUse), findsOneWidget);
+      expect(button('Try again'), findsOneWidget);
+      final asked = sessions.restored.length;
+      await wait(tester, 10);
+      expect(sessions.restored, hasLength(asked));
+    });
+
+    testWidgets('coming_to_the_front_keeps_waiting', (tester) async {
+      await pumpResult(tester, locked, waitForLock: false);
+      await wait(tester, 10);
+
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await wait(tester, 10);
+
+      expect(text(inUse), findsNothing);
+    });
+
+    testWidgets('a_round_that_answers_too_late_changes_nothing', (
+      tester,
+    ) async {
+      // Sharing into Photos is set up, so a round that is taken in tells the
+      // phone which accounts there still are.
+      platform(TargetPlatform.android);
+      const channel = MethodChannel('dev.stube.photos/share_notice');
+      final told = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        told.add(call.method);
+        return null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      await real(
+        tester,
+        () => phone.seed(servers: [serverAt(home)], signIn: false),
+      );
+      final answer = Completer<void>();
+      _Scripted? made;
+      await tester.pumpWidget(
+        StubeApp(
+          httpClient: silentNetwork(),
+          openStorage: phone.open,
+          secrets: phone.secrets,
+          lockTimeout: const Duration(milliseconds: 200),
+          shareImport: ShareImportSetup(
+            bridge: FakeBridge(),
+            photosModuleOn: (_) => true,
+          ),
+          createSessions: (base) =>
+              made = _Scripted(locked, base, phone.secrets)..gate = answer,
+        ),
+      );
+      await settle(tester, done: () => made?.restored.isNotEmpty ?? false);
+
+      // Something newer: the app that asked is gone.
+      await tester.pumpWidget(const SizedBox());
+      answer.complete();
+      await wait(tester, 5);
+
+      expect(told, isNot(contains('retain')));
+      expect(made!.restored, hasLength(1));
+    });
+
+    testWidgets('leaving_ends_the_retries', (tester) async {
+      final sessions = await pumpResult(tester, locked, waitForLock: false);
+      final asked = sessions.restored.length;
+
+      await tester.pumpWidget(const SizedBox());
+      await wait(tester, 10);
+
+      expect(sessions.restored, hasLength(asked));
+    });
+  });
 
   group('which screen wins', () {
     testWidgets('a_live_session_beats_everything_else', (tester) async {
