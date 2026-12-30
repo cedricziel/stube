@@ -425,7 +425,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _SignIn(:final server, :final notice) => Scaffold(
         body: _panel(
           server,
-          StubeTexts.of(context).signInTo('${canonicalOrigin(server.origin)}'),
+          StubeTexts.of(context).signInTo(shownAddress(server.origin)),
           notice,
           () => _show(_Connect(back: server)),
         ),

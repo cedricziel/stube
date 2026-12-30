@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/src/account/found_server_scope.dart';
 import 'package:stube_ui/src/account/welcome_page.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -112,6 +113,27 @@ void main() {
       expect(find.text(label).hitTestable(), findsOneWidget);
       expectRoomInside(tester, label);
     }
+  });
+
+  testWidgets('a server that was just found', (tester) async {
+    await show(
+      tester,
+      FoundServerScope(
+        child: SignInStep(
+          server: _server,
+          title: 'Sign in to ${shownAddress(_server.origin)}',
+          onSignIn: () {},
+          declineLabel: "Don't follow ${shownAddress(_server.origin)}",
+          onUseAnotherAddress: () {},
+        ),
+      ),
+    );
+
+    // Readable: the address breaks after a dot, never inside a part of it.
+    expectReadable(tester);
+    expect(find.textContaining('https://'), findsNothing);
+    // A screen reader hears it without the break points.
+    expect(find.bySemanticsLabel(RegExp('home\\.example\\.org')), findsWidgets);
   });
 
   testWidgets('a question before an action', (tester) async {
