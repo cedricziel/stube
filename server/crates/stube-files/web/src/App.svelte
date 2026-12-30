@@ -91,7 +91,6 @@
   import ReadScans from "./ReadScans.svelte";
   import NameDialog from "./NameDialog.svelte";
   import type { PaperworkFile } from "./paperwork-list.ts";
-  import PlaceList from "./PlaceList.svelte";
   import {
     type Entry,
     type Place,
@@ -2065,7 +2064,13 @@
           {/await}
         {:else}
           {#key route.path}
-            <PlaceList {ctx} place={view} onopen={openEntry} />
+            {#await import("./PlaceList.svelte")}
+              <div class="center"><Spinner label="Loading" /></div>
+            {:then { default: PlaceList }}
+              <PlaceList {ctx} place={view} onopen={openEntry} />
+            {:catch error}
+              <ProblemView problem={toProblem(error)} onretry={retry} />
+            {/await}
           {/key}
         {/if}
       {:else}
