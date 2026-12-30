@@ -31,7 +31,7 @@ describe("Share link when its part cannot be fetched", () => {
       "This part could not be loaded",
     );
     within(dialog).getByRole("button", { name: "Reload" });
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "Share link" })).toBeNull();
     });

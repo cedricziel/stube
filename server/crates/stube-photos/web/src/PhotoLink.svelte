@@ -22,10 +22,10 @@
   {/if}
   {#snippet actions()}
     <Button
-      variant="primary"
+      variant="quiet"
       onclick={() => {
         open = false;
-      }}>Done</Button
+      }}>Close</Button
     >
   {/snippet}
 </Dialog>

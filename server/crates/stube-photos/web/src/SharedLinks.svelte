@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ProblemError, type ModuleContext } from "@stube/sdk";
-  import { Button, EmptyState, myLinks, ProblemView, Spinner, unshare } from "@stube/ui";
+  import { Button, EmptyState, Icon, myLinks, ProblemView, Spinner, unshare } from "@stube/ui";
   import { onMount, tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { localId } from "./timeline.ts";
@@ -86,7 +86,7 @@
       {#each links as link (link.id)}
         <li>
           {#if unpictured.has(link.id)}
-            <span class="picture" role="img" aria-label={link.object.title}></span>
+            <span class="picture empty" role="img" aria-label={link.object.title}><Icon name="photos" /></span>
           {:else}
             <img
               class="picture"
@@ -143,6 +143,11 @@
     border-radius: var(--radius-sm);
     background: var(--surface-sunken);
     object-fit: cover;
+  }
+  .empty {
+    display: grid;
+    place-items: center;
+    color: var(--ink-muted);
   }
   .who {
     display: grid;

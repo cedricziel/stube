@@ -943,7 +943,7 @@
           <IconButton label="Add to album" icon="photos" onclick={openAdd} />
         {/if}
         {#if shareable === asset?.id}
-          <Button variant="quiet" onclick={openLink}>Share link</Button>
+          <IconButton label="Share link" icon="link" onclick={openLink} />
         {/if}
         {#if canSetCover && onsetcover && asset}
           <Button variant="quiet" loading={coverPending} onclick={coverNow}>Set as album cover</Button>

@@ -52,7 +52,7 @@ describe("Share link from the viewer", () => {
     expect(made).toEqual([]);
     await within(dialog).findByLabelText("Password (optional)");
     await fireEvent.click(within(dialog).getByRole("button", { name: "Create link" }));
-    await within(dialog).findByLabelText("New link");
+    await within(dialog).findByLabelText("Link");
     expect(made).toMatchObject([{ object: asset(1), role: "viewer" }]);
   });
 

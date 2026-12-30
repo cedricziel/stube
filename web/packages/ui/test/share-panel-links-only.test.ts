@@ -42,6 +42,19 @@ function panel(items: unknown[] = []) {
 const password = () => screen.findByLabelText("Password (optional)");
 const make = () => screen.getByRole("button", { name: "Create link" });
 
+const linkOf = (maker: string | null, has_password = false) => ({
+  id: "stube:core:link:0190aa00-0000-7000-8000-000000000072",
+  role: "viewer",
+  created_by: maker,
+  created_at: "2026-12-01T10:00:00Z",
+  expires_at: "2026-12-08T10:00:00Z",
+  has_password,
+  object: { id: OBJECT, type: "photos/asset", title: "IMG", icon: "asset" },
+});
+const button = (name: string) => screen.queryByRole("button", { name });
+const primary = (name: string) =>
+  screen.getByRole("button", { name }).classList.contains("primary");
+
 describe("SharePanel for links alone", () => {
   it("offers_no_people_and_asks_for_neither_members_nor_shares", async () => {
     const { asked } = panel();
@@ -56,7 +69,7 @@ describe("SharePanel for links alone", () => {
     const { create } = panel();
     await password();
     await userEvent.click(make());
-    await screen.findByLabelText("New link");
+    await screen.findByLabelText("Link");
     const body = create.mock.calls[0]?.[0] as Record<string, string>;
     expect(Object.keys(body).sort()).toEqual(["expires_at", "object", "role"]);
     const days =
@@ -78,33 +91,54 @@ describe("SharePanel for links alone", () => {
     expect(create.mock.calls[0]?.[0]).toMatchObject({
       password: "too short no more",
     });
-    await waitFor(() => {
-      expect(field).toHaveProperty("value", "");
-    });
+    // The next link starts without the last one's password.
+    await userEvent.click(
+      await screen.findByRole("button", { name: "New link" }),
+    );
+    expect(await password()).toHaveProperty("value", "");
   });
 
-  it("tells_the_maker_of_a_link_that_they_have_one", async () => {
+  it("makes_create_link_the_one_primary_action_before_a_link", async () => {
+    panel();
+    await password();
+    expect(primary("Create link")).toBe(true);
+    expect(button("New link")).toBeNull();
+  });
+
+  it("offers_to_copy_a_new_link_and_hides_the_form", async () => {
+    panel();
+    await password();
+    await userEvent.click(make());
+    await screen.findByLabelText("Link");
+    expect(primary("Copy link")).toBe(true);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button("Copy link"));
+    });
+    expect(button("Create link")).toBeNull();
+    expect(screen.queryByLabelText("Password (optional)")).toBeNull();
+    expect(
+      screen.queryByRole("combobox", { name: "Expires after" }),
+    ).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "New link" }));
+    await waitFor(async () => {
+      expect(document.activeElement).toBe(await password());
+    });
+    expect(primary("Create link")).toBe(true);
+    expect(primary("Copy link")).toBe(false);
+  });
+
+  it("shows_an_existing_link_with_end_link_and_the_form_behind_new_link", async () => {
     const { me } = panel();
     cleanup();
-    panel([
-      {
-        id: "stube:core:link:0190aa00-0000-7000-8000-000000000072",
-        role: "viewer",
-        created_by: me,
-        created_at: "2026-12-01T10:00:00Z",
-        expires_at: "2026-12-08T10:00:00Z",
-        has_password: false,
-        object: {
-          id: OBJECT,
-          type: "photos/asset",
-          title: "IMG",
-          icon: "asset",
-        },
-      },
-    ]);
+    panel([linkOf(me, true)]);
     await screen.findByText(/You already have a link here/);
-    expect(screen.getByRole("button", { name: "End link" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "New link" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Create link" })).toBeNull();
+    expect(screen.getByText(/Expires .* · Password/)).toBeTruthy();
+    expect(button("End link")?.textContent.trim()).toBe("End link");
+    expect(button("Create link")).toBeNull();
+    expect(screen.queryByLabelText("Password (optional)")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "New link" }));
+    expect(await password()).toBeTruthy();
+    expect(make()).toBeTruthy();
   });
 });

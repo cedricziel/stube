@@ -159,6 +159,25 @@
       access !== "failed" &&
       access.links.some((link) => link.created_by === ctx.session.accountId),
   );
+  /** An object that takes links alone shows one step at a time: the form, or what there is. */
+  let another = $state(false);
+  const formOpen = $derived(
+    people ||
+      another ||
+      (!created &&
+        access !== null &&
+        access !== "failed" &&
+        access.links.length === 0),
+  );
+  let linkPart: HTMLElement | undefined = $state();
+  /** Focus follows the step, as the button that was pressed has gone. */
+  async function focusStep(): Promise<void> {
+    await tick();
+    const step = formOpen
+      ? ".create input, .create button"
+      : ".created button, .another";
+    linkPart?.querySelector<HTMLElement>(step)?.focus();
+  }
   // The server refuses a shorter one.
   const tooShort = $derived(secret !== "" && Array.from(secret).length < 12);
   /** Everyone in the household, which also names the accounts among the shares. */
@@ -349,6 +368,7 @@
       );
       secret = "";
       created = { id: link.id, url: link.url };
+      another = false;
     } catch (error) {
       failed(error, "The link could not be created");
       return;
@@ -356,6 +376,7 @@
       busy = false;
     }
     await reload("share-links");
+    if (!people && !leave.signal.aborted) void focusStep();
     onchange?.();
   }
 
@@ -527,6 +548,7 @@
     }
     if (created?.id === id) created = null;
     await reload(kind);
+    if (!people && !leave.signal.aborted) void focusStep();
     onchange?.();
   }
 
@@ -690,127 +712,166 @@
             {/each}
           </ul>
         {/if}
-        {#if ownLink}
-          <p class="note">
-            You already have a link here. Its address cannot be shown again: end
-            it, or make a new one.
-          </p>
-        {/if}
-        {#if withLinks && access.links.length > 0}
-          <ul>
-            {#each access.links as link (link.id)}
-              <li>
-                <span class="who">
-                  {link.role === "uploader" ? "Upload request" : "View link"}
-                </span>
-                <span class="meta">
-                  {link.expires_at
-                    ? `Expires ${formats.date(link.expires_at)}`
-                    : "Never expires"}
-                </span>
-                <IconButton
-                  label={people ? "Revoke link" : "End link"}
-                  icon="close"
-                  size="sm"
-                  disabled={removing.has(link.id)}
-                  onclick={() => void remove("share-links", link.id)}
-                />
-              </li>
-            {/each}
-          </ul>
-        {/if}
-        {#if withLinks && created}
-          {@const url = created.url}
-          <div class="created">
-            <TextField label="New link" value={url} readonly />
-            <Button onclick={() => void copy(url)}>Copy link</Button>
-            <p class="note">Copy it now: the link is shown only once.</p>
-          </div>
-        {/if}
-        {#if !people}
-          <!-- Links only. -->
-        {:else if members === "failed"}
-          <p class="note">Household members could not be loaded.</p>
-        {:else if asking?.about === "share" && confirmShare}
-          {@const asked = asking}
-          <div class="asking">
-            {@render question(
-              asked,
-              confirmShare({
-                who:
-                  asked.subject === householdId
-                    ? EVERYONE
-                    : (accounts.get(asked.subject) ?? "Someone"),
-                household: asked.subject === householdId,
-                guest: isGuest(asked.subject),
-                role: asked.role,
-                raised: false,
-              }),
-              "Share",
-              () => {
-                void shareWith(asked.subject, asked.role);
-                void answered(asked);
-              },
-            )}
-          </div>
-        {:else if choices.length > 0}
-          <div class="create" bind:this={picker}>
-            <Select
-              label={everyone ? "Share with" : "Person"}
-              options={choices}
-              value={person}
-              onchange={(id: string) => {
-                picked = id;
-              }}
-            />
-            {#if roleIds.length > 1}
-              <Select label="Access" options={roleOptions} bind:value={role} />
-            {/if}
-            <Button
-              loading={sharing}
-              disabled={person === undefined}
-              onclick={() => {
-                if (!person) return;
-                if (confirmShare)
-                  asking = { about: "share", subject: person, role };
-                else void shareWith(person, role);
-              }}
-            >
-              Share
-            </Button>
-          </div>
-        {/if}
-        {#if everyone}
-          <p class="note">
-            “{EVERYONE}” also includes people who join later. Guests cannot see
-            it.
-          </p>
-        {/if}
-        {#if withLinks}
-          <div class="create">
-            {#if withPassword}
+        <div bind:this={linkPart}>
+          {#if ownLink}
+            <p class="note">
+              You already have a link here. Its address cannot be shown again:
+              end it, or make a new one.
+            </p>
+          {/if}
+          {#if withLinks && access.links.length > 0}
+            <ul>
+              {#each access.links as link (link.id)}
+                <li>
+                  <span class="who">
+                    {link.role === "uploader" ? "Upload request" : "View link"}
+                  </span>
+                  <span class="meta">
+                    {link.expires_at
+                      ? `Expires ${formats.date(link.expires_at)}`
+                      : "Never expires"}{!people && link.has_password
+                      ? " · Password"
+                      : ""}
+                  </span>
+                  {#if people}
+                    <IconButton
+                      label="Revoke link"
+                      icon="close"
+                      size="sm"
+                      disabled={removing.has(link.id)}
+                      onclick={() => void remove("share-links", link.id)}
+                    />
+                  {:else}
+                    <Button
+                      variant="quiet"
+                      loading={removing.has(link.id)}
+                      onclick={() => void remove("share-links", link.id)}
+                    >
+                      End link
+                    </Button>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          {#if withLinks && created}
+            {@const url = created.url}
+            <div class="created">
               <TextField
-                label="Password (optional)"
-                type="password"
-                autocomplete="new-password"
-                description="At least 12 characters."
-                bind:value={secret}
+                label={people ? "New link" : "Link"}
+                value={url}
+                readonly
               />
-            {/if}
-            <Select
-              label="Expires after"
-              options={EXPIRY_OPTIONS}
-              bind:value={days}
-            />
+              <Button
+                variant={people || formOpen ? "secondary" : "primary"}
+                onclick={() => void copy(url)}
+              >
+                Copy link
+              </Button>
+              <p class="note">Copy it now: the link is shown only once.</p>
+            </div>
+          {/if}
+          {#if !people}
+            <!-- Links only. -->
+          {:else if members === "failed"}
+            <p class="note">Household members could not be loaded.</p>
+          {:else if asking?.about === "share" && confirmShare}
+            {@const asked = asking}
+            <div class="asking">
+              {@render question(
+                asked,
+                confirmShare({
+                  who:
+                    asked.subject === householdId
+                      ? EVERYONE
+                      : (accounts.get(asked.subject) ?? "Someone"),
+                  household: asked.subject === householdId,
+                  guest: isGuest(asked.subject),
+                  role: asked.role,
+                  raised: false,
+                }),
+                "Share",
+                () => {
+                  void shareWith(asked.subject, asked.role);
+                  void answered(asked);
+                },
+              )}
+            </div>
+          {:else if choices.length > 0}
+            <div class="create" bind:this={picker}>
+              <Select
+                label={everyone ? "Share with" : "Person"}
+                options={choices}
+                value={person}
+                onchange={(id: string) => {
+                  picked = id;
+                }}
+              />
+              {#if roleIds.length > 1}
+                <Select
+                  label="Access"
+                  options={roleOptions}
+                  bind:value={role}
+                />
+              {/if}
+              <Button
+                loading={sharing}
+                disabled={person === undefined}
+                onclick={() => {
+                  if (!person) return;
+                  if (confirmShare)
+                    asking = { about: "share", subject: person, role };
+                  else void shareWith(person, role);
+                }}
+              >
+                Share
+              </Button>
+            </div>
+          {/if}
+          {#if everyone}
+            <p class="note">
+              “{EVERYONE}” also includes people who join later. Guests cannot
+              see it.
+            </p>
+          {/if}
+          {#if withLinks && formOpen}
+            <div class="create">
+              {#if withPassword}
+                <TextField
+                  label="Password (optional)"
+                  type="password"
+                  autocomplete="new-password"
+                  description="At least 12 characters."
+                  bind:value={secret}
+                />
+              {/if}
+              <Select
+                label="Expires after"
+                options={EXPIRY_OPTIONS}
+                bind:value={days}
+              />
+              <Button
+                variant={people ? "secondary" : "primary"}
+                loading={busy}
+                disabled={tooShort}
+                onclick={() => void create()}
+              >
+                Create link
+              </Button>
+            </div>
+          {:else if withLinks}
             <Button
-              loading={busy}
-              disabled={tooShort}
-              onclick={() => void create()}
+              variant="quiet"
+              class="another"
+              onclick={() => {
+                another = true;
+                void focusStep();
+              }}
             >
-              {ownLink ? "New link" : "Create link"}
+              New link
             </Button>
-          </div>
-        {/if}
+          {/if}
+        </div>
       {/if}
     </div>
   {/if}
