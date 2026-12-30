@@ -349,5 +349,9 @@ void main() {
     await tap(tester, find.text('Share'));
 
     expect(tester.takeException(), isNull);
+    // The buttons stay in reach while the choices scroll above them.
+    for (final label in ['Cancel', 'Choose where to send']) {
+      expect(tester.getBottomLeft(find.text(label)).dy, lessThan(640));
+    }
   });
 }

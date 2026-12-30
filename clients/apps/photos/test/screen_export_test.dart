@@ -709,7 +709,12 @@ void main() {
               .onPressed!
               .call();
           await settle(tester);
-          expect(find.text('Choose where to send'), findsOneWidget);
+          // The sheet slides up over the album.
+          await tester.pump(const Duration(seconds: 1));
+          expect(
+            find.text('Choose where to send').hitTestable(),
+            findsOneWidget,
+          );
         }
         if (screen == 'album-still-preview' || screen == 'album-save') {
           await _openFirstPhoto(tester);

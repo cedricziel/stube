@@ -605,6 +605,7 @@ Group 47 builds on group 44 and, like it, has no group-level `Requires:` line.
 
 - [x] 52.1 Offer several temporary copies to one share sheet, within the limits, and delete them afterwards. Failing tests `apps/photos/test/photos_send_several_test.dart`.
 - [x] 52.2 Offer Share in the Library and album selections, with the choices, progress and Cancel. Failing tests `several_chosen_photos_are_shared`, `chosen_library_photos_are_shared`.
+- [x] 52.3 Ask for Original or Preview in a sheet over the photos, not on a page of its own; failing tests `photos_share_selection_test.dart` `the choices are a sheet over the photos` and `a tap beside the sheet cancels like Cancel`.
 
 ## 53. Photos app: clean a preview before sharing (scope `app-photos`)
 

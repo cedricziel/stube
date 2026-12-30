@@ -266,32 +266,32 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _close();
       },
-      child: SingleChildScrollView(
-        child: StubeSheet(
-          title: 'Share $items',
-          children: [
-            Padding(
+      child: StubeSheet(
+        title: 'Share $items',
+        children: [
+          Flexible(
+            child: SingleChildScrollView(
               padding: EdgeInsets.symmetric(
                 horizontal: tokens.space4,
                 vertical: tokens.space2,
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: tokens.space3,
-                children: [
-                  content,
-                  Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: tokens.space2,
-                    runSpacing: tokens.space2,
-                    children: buttons,
-                  ),
-                ],
-              ),
+              child: content,
             ),
-          ],
-        ),
+          ),
+          // Below what scrolls, so they stay in reach at large text.
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: tokens.space4,
+              vertical: tokens.space2,
+            ),
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: tokens.space2,
+              runSpacing: tokens.space2,
+              children: buttons,
+            ),
+          ),
+        ],
       ),
     );
   }
