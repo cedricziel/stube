@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/backup_policy.dart';
+import 'texts/backup_rules_words.dart';
+import 'texts/backup_rules_words_en.dart';
 
 /// The mobile data a backup may use (mobile-apps D7).
 class PhotosBackupNetworkChoice extends StatelessWidget {
@@ -9,8 +11,12 @@ class PhotosBackupNetworkChoice extends StatelessWidget {
   const PhotosBackupNetworkChoice({
     required this.value,
     required this.onChanged,
+    this.words = const EnglishBackupRulesWords(),
     super.key,
   });
+
+  /// The words, in the screen's language.
+  final BackupRulesWords words;
 
   /// What is chosen.
   final CellularUse value;
@@ -25,20 +31,13 @@ class PhotosBackupNetworkChoice extends StatelessWidget {
       if (picked != null) onChanged?.call(picked);
     },
     child: StubeSettingsGroup(
-      title: 'Network',
+      title: words.network,
       children: <Widget>[
-        for (final (choice, label) in const [
-          (CellularUse.never, 'Wi-Fi only'),
-          (CellularUse.photos, 'Wi-Fi and mobile data for photos'),
-          (
-            CellularUse.photosAndVideos,
-            'Wi-Fi and mobile data for photos and videos',
-          ),
-        ])
+        for (final choice in CellularUse.values)
           RadioListTile<CellularUse>(
             value: choice,
             enabled: onChanged != null,
-            title: Text(label),
+            title: Text(words.cellular(choice)),
           ),
       ],
     ),
