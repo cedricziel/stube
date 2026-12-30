@@ -10,4 +10,10 @@ void main() {
     expect(byteSize(120000000), '120 MB');
     expect(byteSize(2500000000), '2.5 GB');
   });
+
+  test('german_writes_the_decimal_with_a_comma', () {
+    expect(byteSize(57700000, comma: true), '57,7 MB');
+    expect(byteSize(120000000, comma: true), '120 MB');
+    expect(byteSize(512, comma: true), '512 B');
+  });
 }

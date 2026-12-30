@@ -60,7 +60,9 @@ German.
 - [x] 4.2a Start with `offers four languages and saves the choice` in both apps. Add **Language** to the account page of Hub and, as a group of its own between Account and About, to the Settings page of Photos.
 - [x] 4.2b Start with `files_tab_opens_in_the_chosen_language`. Pass the choice to the web pages in Hub as `session.locale`.
 - [x] 4.3a Start with `info_plist_reasons_are_all_in_german_too`. Give the reasons that Hub and Photos bring for the permissions on iPhone in German. Android words its questions itself.
-- [ ] 4.3b Translate the setup of the backup, Android's notifications and the running backup that iPhone shows. They wait for the redesigned settings of the backup, which share their words.
+- [x] 4.3b Start with `phone_reports_are_in_german`. Translate "Phone backups", and word the notice of an overdue backup in the language of the page it is on: German on the Backup screen, English on the library until 5.1.
+- [x] 4.3c Start with `the_first_setup_opens_in_german` and `the_form_is_in_german`. Translate the first setup of the backup, from the question for access to the start, with a saved setup and an earlier backup that is continued.
+- [ ] 4.3d Translate Android's notifications and the running backup that iPhone shows.
 
 ## 5. The rest of the apps in German
 

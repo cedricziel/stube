@@ -451,6 +451,14 @@ class GermanHubTexts extends HubTexts {
       'Deine Apps konnten nicht aktualisiert werden.';
   @override
   String get openOfflineFolder => 'Offline-Ordner öffnen';
+  @override
+  String get endedFolder => 'Der vorherige Ordner wird nicht mehr abgeglichen';
+  @override
+  String endedFolderValue(String name) =>
+      'Der Abgleich wurde auf diesem Mac oder von einem anderen Gerät beendet. '
+      'Vorheriger Ordner: Hub Documents / $name. '
+      'Änderungen dort bleiben auf diesem Mac. '
+      'Für einen neuen Abgleich eine neue private Kopie erstellen.';
 
   @override
   String get sharedTooLong =>

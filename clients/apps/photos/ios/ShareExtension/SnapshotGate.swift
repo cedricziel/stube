@@ -15,6 +15,8 @@ struct SnapshotAccount: Equatable {
   let signIn: String?
   let label: String
   let albums: [Album]
+  /// The tag of the language chosen for the account; nil means the phone's.
+  var language: String? = nil
 
   /// The same account, in the same household, under the same sign-in. The label and the albums are
   /// left out: the app refreshes them while a sheet is open, and that must not undo a share.
@@ -119,7 +121,8 @@ enum SnapshotGate {
     }
     return SnapshotAccount(
       server: server, account: account, household: entry["household"] as? String,
-      signIn: entry["signIn"] as? String, label: label, albums: listed)
+      signIn: entry["signIn"] as? String, label: label, albums: listed,
+      language: entry["language"] as? String)
   }
 
   private static func parseDate(_ text: String) -> Date? {

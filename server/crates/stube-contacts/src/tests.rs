@@ -9,7 +9,7 @@ use stube_db::{
 use stube_sdk::{
     AccountId, Capability, HouseholdId, Module, ModuleCtx, Principal, PrincipalKind, SharedMetrics,
     TxScope,
-    authz::Authz,
+    authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite},
     ctx::{ModuleCtxBuilder, ModuleMetrics},
     principal::{Jti, Role, Scopes},
 };
@@ -39,7 +39,10 @@ fn context(db: &TestDb) -> ModuleCtx {
         stube_authz::builtins::builtins()
             .iter()
             .map(|def| ("core", def))
-            .chain([("contacts", &COLLECTIONS.authz_type())]),
+            .chain([
+                ("contacts", &COLLECTIONS.authz_type()),
+                ("contacts", &super::books::added_type()),
+            ]),
     )
     .unwrap();
     ModuleCtxBuilder::new(
@@ -891,23 +894,31 @@ async fn searches_ten_thousand_contacts() {
     assert!(started.elapsed().as_secs() < 10);
 }
 
-#[tokio::test]
-async fn existing_cards_stay_shared_with_their_etags() {
+/// The database of the version before, with a household and a member of it.
+async fn before(migrations: usize) -> (TestDb, ModuleCtx, HouseholdId, Principal) {
     let db = TestDb::new().await.unwrap();
-    let all = Contacts::default().migrations();
-    let sources = |contacts| {
-        [
-            stube_db::core_migrations(),
-            stube_identity::migrations(),
-            stube_authz::migrations(),
-            MigrationSource::module("contacts", contacts),
-        ]
-    };
-    migrate(db.db(), &sources(&all[..3])).await.unwrap();
+    let ctx = upgraded(&db, migrations).await;
     let homes = Households::new(db.db().clone());
     let h = homes.create("Home").await.unwrap().id;
-    let ctx = context(&db);
-    let member = user(h, Role::Member);
+    let member = joined(&db, h).await;
+    (db, ctx, h, member)
+}
+
+/// Runs the first migrations of Contacts.
+async fn upgraded(db: &TestDb, migrations: usize) -> ModuleCtx {
+    let sources = [
+        stube_db::core_migrations(),
+        stube_identity::migrations(),
+        stube_authz::migrations(),
+        MigrationSource::module("contacts", &Contacts::default().migrations()[..migrations]),
+    ];
+    migrate(db.db(), &sources).await.unwrap();
+    context(db)
+}
+
+#[tokio::test]
+async fn existing_cards_stay_shared_with_their_etags() {
+    let (db, ctx, h, member) = before(3).await;
     let scope = TxScope::from_principal(&member).unwrap();
     let etag = uuid::Uuid::now_v7();
     let mut tx = ctx.begin(&scope).await.unwrap();
@@ -920,11 +931,130 @@ async fn existing_cards_stay_shared_with_their_etags() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    migrate(db.db(), &sources(all)).await.unwrap();
+    upgraded(&db, Contacts::default().migrations().len()).await;
     let mut books = Books::open(&ctx, &member, true).await.unwrap();
     let shared = books.shared().unwrap();
     let found = books.get(shared, "shop.vcf").await.unwrap();
     assert_eq!(found, Some((etag, CARD.to_owned())));
     let listed = books.listing(shared).await.unwrap();
     assert_eq!(listed, [("shop.vcf".to_owned(), etag)]);
+}
+
+#[tokio::test]
+async fn existing_contacts_keep_book_and_etag() {
+    let (db, ctx, h, member) = before(5).await;
+    let scope = TxScope::from_principal(&member).unwrap();
+    let (shared, own) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+    let account = member.account_id().unwrap();
+    let mut tx = ctx.begin(&scope).await.unwrap();
+    for (id, owner) in [(shared, None), (own, Some(account))] {
+        sqlx::query("INSERT INTO books (household_id,id,account_id) VALUES ($1,$2,$3)")
+            .bind(h.uuid())
+            .bind(id)
+            .bind(owner)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    }
+    let everyone = SubjectRef::new("core/household", h.uuid()).with_relation("edit");
+    let grants = [
+        (shared, "member", everyone),
+        (
+            own,
+            "owner",
+            SubjectRef::new("core/account", account.uuid()),
+        ),
+    ]
+    .map(|(book, relation, who)| {
+        let book = ObjectRef::new("contacts/book", book);
+        TupleWrite::permanent(TupleKey::new(book, relation, who))
+    });
+    let authz = ctx.authz().unwrap();
+    authz.write(&mut tx, &member, &grants, &[]).await.unwrap();
+    let tags = [uuid::Uuid::now_v7(), uuid::Uuid::now_v7()];
+    for (book, etag) in [(None, tags[0]), (Some(own), tags[1])] {
+        // One name in both books.
+        sqlx::query(
+            "INSERT INTO cards (household_id,href,uid,etag,payload,book_id)
+             VALUES ($1,'shop.vcf','shop',$2,$3,$4)",
+        )
+        .bind(h.uuid())
+        .bind(etag)
+        .bind(CARD)
+        .bind(book)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+
+    upgraded(&db, Contacts::default().migrations().len()).await;
+    let mut books = Books::open(&ctx, &member, true).await.unwrap();
+    let places = [books.shared().unwrap(), books.private.unwrap()];
+    assert_eq!(places.map(super::Place::id), [shared, own]);
+    for (place, etag) in places.into_iter().zip(tags) {
+        let found = books.get(place, "shop.vcf").await.unwrap();
+        assert_eq!(found, Some((etag, CARD.to_owned())));
+    }
+}
+
+/// A book of this person with the contact of its name in it.
+async fn added(ctx: &ModuleCtx, who: &Principal, name: &str) -> super::Place {
+    let mut books = Books::open(ctx, who, true).await.unwrap();
+    let made = super::ADDED
+        .create(ctx, &mut books.tx, who, name, &[])
+        .await;
+    let id = made.unwrap().id;
+    books.commit().await.unwrap();
+    let mut books = Books::open(ctx, who, true).await.unwrap();
+    let place = books.numbered(&id.to_string()).unwrap();
+    let source = card(name);
+    let card = Card::parse(&source).unwrap();
+    books.create(place, "club.vcf", &card).await.unwrap();
+    books.commit().await.unwrap();
+    place
+}
+
+#[tokio::test]
+async fn default_books_ignore_added_ones() {
+    use stube_sdk::exports::ExportTarget::{Account, Household};
+    let (_db, ctx, home, [anna, bert]) = exporting().await;
+    let scope = TxScope::for_job(home, "contacts.members");
+    let account = anna.account_id().unwrap();
+    let files = async || {
+        let household = exported(&ctx, home, Household).await;
+        (household, exported(&ctx, home, Account(account)).await)
+    };
+    let before = files().await;
+    let books = Books::open(&ctx, &anna, false).await.unwrap();
+    let default = [books.shared, books.private];
+    drop(books);
+
+    let club = added(&ctx, &anna, "Club").await;
+    // Its owner deleted their account while others could see it.
+    let orphan = added(&ctx, &anna, "Choir").await;
+    let mut tx = ctx.begin(&scope).await.unwrap();
+    sqlx::query("UPDATE books SET account_id=NULL WHERE id=$1")
+        .bind(orphan.id())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    COLLECTIONS.tidy(&ctx, &scope).await.unwrap();
+
+    let books = Books::open(&ctx, &anna, false).await.unwrap();
+    assert_eq!([books.shared, books.private], default);
+    assert!(books.places().any(|place| place == club));
+    assert_eq!(books.name(club), "Club");
+    drop(books);
+    assert_eq!(files().await, before);
+    // Nobody else finds it, or a contact in it.
+    let books = Books::open(&ctx, &bert, false).await.unwrap();
+    assert_eq!(books.places().count(), 2);
+    assert!(books.named(&club.global()).is_err());
+    drop(books);
+    let all = super::summaries::find(&ctx, &bert, Some("all"), "").await;
+    let books: Vec<_> = all.unwrap().into_iter().map(|row| row.place).collect();
+    assert_eq!(books.len(), 3);
+    assert!(!books.contains(&club) && !books.contains(&orphan));
 }

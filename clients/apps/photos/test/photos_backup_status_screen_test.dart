@@ -195,6 +195,35 @@ void main() {
     expect(find.textContaining('Geben Sie Speicher frei'), findsOneWidget);
   });
 
+  testWidgets('german_progress_writes_sizes_with_a_comma', (tester) async {
+    status.value = PhotosBackupStatus(
+      phase: PhotosBackupPhase.backingUp,
+      progress: const PhotosBackupProgress(
+        doneItems: 12,
+        totalItems: 40,
+        currentName: 'IMG_0412.MOV',
+        currentBytesSent: 3200000,
+        currentBytesTotal: 18000000,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: StubeLanguageScope(
+          language: StubeLanguage.german,
+          child: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () {},
+            now: () => _now,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('IMG_0412.MOV · 3,2 MB von 18,0 MB'), findsOneWidget);
+  });
+
   testWidgets('the_lists_and_the_large_view_speak_the_apps_language', (
     tester,
   ) async {
@@ -234,6 +263,7 @@ void main() {
     Finder inDialog(Finder finder) =>
         find.descendant(of: find.byType(Dialog), matching: finder);
     expect(inDialog(find.textContaining('3. Juni 2026')), findsOneWidget);
+    expect(inDialog(find.textContaining('2,5\u00a0MB')), findsOneWidget);
     expect(
       inDialog(find.textContaining('iCloud hat es nicht')),
       findsOneWidget,

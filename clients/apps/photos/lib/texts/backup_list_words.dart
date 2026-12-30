@@ -1,3 +1,5 @@
+import '../byte_size.dart';
+
 /// The words of the Backup screen below its top card, in one language: the lists of items,
 /// the check after a restore, the progress and the large view.
 abstract class BackupListWords {
@@ -100,6 +102,9 @@ abstract class BackupListWords {
 
   /// [sent] when the total is unknown.
   String soFar(String sent);
+
+  /// [bytes] as a size, with this language's decimal mark.
+  String size(int bytes);
 
   /// The large view's title for a video or a photo.
   String itemTitle({required bool video});
@@ -239,6 +244,9 @@ class EnglishBackupListWords extends BackupListWords {
 
   @override
   String soFar(String sent) => '$sent so far';
+
+  @override
+  String size(int bytes) => byteSize(bytes);
 
   @override
   String itemTitle({required bool video}) => video ? 'Video' : 'Photo';

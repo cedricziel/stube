@@ -42,14 +42,17 @@ use crate::net;
 /// The MCP client id the fixture's approval names.
 pub const CLIENT: &str = "parity";
 
-/// The search types that a test may write documents of by hand and whose source declares a
-/// version above 1. Add a type here when both hold, so the `core.search-versions` job leaves
-/// its documents alone ([`Fixture::mark_search_sources_current`]). Events and contacts are
-/// missing because their tests make real ones, which an index run finds again.
+/// The search types whose source declares a version above 1 and that a test either writes
+/// documents of by hand or counts events around. Add a type here when both hold, so the
+/// `core.search-versions` job leaves it alone ([`Fixture::mark_search_sources_current`]). The
+/// job runs every five minutes of the clock: it would remove documents no source lists, and
+/// its rebuild ends with an event that a test which expects none finds by chance.
 ///
 /// Sorted, as the server's `core.search-versions` job writes the same rows at the same time
 /// in this order: another order can deadlock with it.
-const SEARCH_KINDS: [&str; 6] = [
+const SEARCH_KINDS: [&str; 8] = [
+    "calendar/event",
+    "contacts/card",
     "files/file",
     "files/folder",
     "photos/asset",
@@ -161,7 +164,8 @@ impl Fixture {
     /// Records every document version a search source declares as already reached in both
     /// households. Tests write rows by hand (and the scheduler runs); without this the
     /// `core.search-versions` job would rebuild those kinds from their source, as it does
-    /// after an upgrade, and the sweep would delete rows no source lists.
+    /// after an upgrade, the sweep would delete rows no source lists, and the end of the
+    /// rebuild would be an event of its own.
     async fn mark_search_sources_current(&self) {
         for household in [self.home, self.other] {
             let mut tx = ModuleTxSource::core(self.db.db().clone())

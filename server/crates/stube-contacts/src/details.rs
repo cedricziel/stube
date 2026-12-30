@@ -132,18 +132,19 @@ async fn read(
     })
 }
 
-/// The contact's book and the name that lists show, for a caller who may read it.
+/// The contact's book, with who sees it, and the name that lists show. For a caller who may
+/// read it.
 pub(crate) async fn name_of(
     ctx: &ModuleCtx,
     p: &Principal,
     book: Option<&str>,
     href: &str,
-) -> Option<(Place, String)> {
+) -> Option<(String, String)> {
     let mut books = Books::open(ctx, p, false).await.ok()?;
     let place = books.asked(book).ok()?;
     let (_, source) = books.get(place, href).await.ok()??;
     let name = Card::parse(&source)?.summary().name;
-    Some((place, name)).filter(|(_, name)| name.contains(char::is_alphanumeric))
+    Some((books.words(place), name)).filter(|(_, name)| name.contains(char::is_alphanumeric))
 }
 
 /// The answer to a change, in the same form.

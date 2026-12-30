@@ -20,6 +20,8 @@ struct ShareSheetView: View {
       Divider()
       bottom
     }
+    // Some views take no input, so only a new identity makes them read their words again.
+    .id(model.form)
     .background(Color(.systemGroupedBackground))
     .task { await model.start() }
   }
@@ -35,7 +37,7 @@ struct ShareSheetView: View {
       if model.screen == .albums {
         HStack {
           Button { model.backToSheet() } label: {
-            Label("Back", systemImage: "chevron.backward")
+            Label(ShareStrings.back, systemImage: "chevron.backward")
           }
           Spacer()
         }
@@ -199,7 +201,7 @@ private struct SheetForm: View {
             }
           }
         } label: {
-          Text(model.account?.label ?? "Choose…").multilineTextAlignment(.trailing)
+          Text(model.account?.label ?? ShareStrings.choose).multilineTextAlignment(.trailing)
         }
         .disabled(model.adding)
       }

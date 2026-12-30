@@ -19,6 +19,7 @@ final class SnapshotAccountInput {
     this.signInId,
     this.name,
     this.email,
+    this.language,
   });
 
   /// The server and account the app binds a share to.
@@ -40,6 +41,9 @@ final class SnapshotAccountInput {
 
   /// The saved email, which the label shows only to tell two accounts apart.
   final String? email;
+
+  /// The tag of the language the person chose for this account, or null for the phone's.
+  final String? language;
 }
 
 /// What the Share extension is told of a sign-in: a one-way name of [signInId], so the folder the
@@ -116,6 +120,7 @@ final class ShareSnapshotFeed {
                       household: entries[i].household,
                       signIn: entries[i].signIn,
                       label: entries[i].label,
+                      language: entries[i].language,
                       albums: snapshotAlbumsOf(listed, seen),
                     )
                   : entries[i],
@@ -160,6 +165,7 @@ final class ShareSnapshotFeed {
           household: _blank(accounts[i].household),
           signIn: shareSignInId(accounts[i].signInId),
           label: labels[i].label,
+          language: accounts[i].language,
         ),
     ];
   }

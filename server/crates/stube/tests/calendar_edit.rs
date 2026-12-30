@@ -776,6 +776,8 @@ async fn approval_names_the_event_and_its_days() {
     demote(&f, f.account).await;
     for id in [&id, &nobody] {
         let question = asked(&who.1, "calendar_delete_event", id, json!({}));
+        // The question names the event by its random ID, which can contain "2027" too.
+        let question = question.replace(id.as_str(), "");
         assert!(!question.contains("Swimming"), "{question}");
         assert!(!question.contains("2027"), "{question}");
     }

@@ -11,7 +11,6 @@ import 'backup/backup_start.dart';
 import 'backup/icloud_download.dart';
 import 'backup/item_picture.dart';
 import 'backup/restore_check.dart';
-import 'byte_size.dart';
 import 'device_word.dart';
 import 'photos_backup_status.dart';
 import 'texts/backup_headline_words.dart';
@@ -1188,7 +1187,7 @@ class _ItemView extends StatelessWidget {
       if (item?.length case final length?) _length(length),
       // A size does not break between its number and its unit.
       if (item?.bytes case final bytes?)
-        byteSize(bytes).replaceAll(' ', '\u00a0'),
+        words.lists.size(bytes).replaceAll(' ', '\u00a0'),
     ].join(' · ');
   }
 }
@@ -1439,11 +1438,11 @@ String? _bytes(PhotosBackupProgress progress, BackupListWords words) {
   final total = progress.currentBytesTotal;
   final all = progress.totalBytes;
   final bytes = sent != null && total != null
-      ? words.of(byteSize(sent), byteSize(total))
+      ? words.of(words.size(sent), words.size(total))
       : all != null
-      ? words.of(byteSize(progress.doneBytes), byteSize(all))
+      ? words.of(words.size(progress.doneBytes), words.size(all))
       : progress.doneBytes > 0
-      ? words.soFar(byteSize(progress.doneBytes))
+      ? words.soFar(words.size(progress.doneBytes))
       : null;
   final detail = [?progress.currentName, ?bytes].join(' · ');
   return detail.isEmpty ? null : detail;

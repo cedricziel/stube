@@ -22,6 +22,11 @@ abstract class PhotosTexts {
   static PhotosTexts signedOutOf(BuildContext context) =>
       _in(StubeLanguageScope.deviceOf(context));
 
+  /// The texts for a part that translated and other screens share: in the language of the screen
+  /// around [context].
+  static PhotosTexts ofScreen(BuildContext context) =>
+      _in(StubeTranslated.languageOf(context));
+
   static PhotosTexts _in(StubeLanguage language) => switch (language) {
     StubeLanguage.english => const EnglishPhotosTexts(),
     StubeLanguage.german => const GermanPhotosTexts(),

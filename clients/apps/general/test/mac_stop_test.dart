@@ -160,6 +160,241 @@ void main() {
   Future<MacPairing> enroll([MacLabel label = MacLabel.work]) =>
       enrollment().enroll(native!, label);
 
+  const newerStopped = 'Stube-12345678-1234-4123-8123-123456789ABC';
+  const olderStopped = 'Stube-87654321-4321-4432-8432-CBA987654321';
+  Directory folderOfStopped(String name) =>
+      Directory('${documents().path}/$name');
+  Future<MacPairing> endedRecord(String name, StopStage stage) async {
+    native = {'folder': folder, 'name': name, 'identity': '1:2'};
+    final pairing = await enrollment().enroll(native!, MacLabel.work);
+    final stopping = stops().begin(native!)!;
+    if (stage.index >= StopStage.preserved.index) {
+      await stops().preserve(stopping.binding, stopping, active: () => true);
+    }
+    if (stage.index >= StopStage.detached.index) {
+      await stops().detach(stopping.binding, stopping);
+    }
+    if (stage == StopStage.acknowledged) {
+      enrollment().advance(stopping, StopStage.acknowledged);
+    }
+    return pairing;
+  }
+
+  for (final stage in [StopStage.requested, StopStage.preserved]) {
+    test('ended_names_only_the_newest_finished_stop ${stage.name}', () async {
+      await endedRecord(newerStopped, stage);
+      folderOfStopped(newerStopped).createSync();
+      expect(await stops().ended(), isNull);
+    });
+  }
+
+  test('ended_names_only_the_newest_finished_stop missing folder', () async {
+    await endedRecord(newerStopped, StopStage.acknowledged);
+    expect(await stops().ended(), isNull);
+  });
+
+  test('ended_names_only_the_newest_finished_stop symlink folder', () async {
+    await endedRecord(newerStopped, StopStage.acknowledged);
+    final target = folderOfStopped('Target')..createSync();
+    Link(folderOfStopped(newerStopped).path).createSync(target.path);
+    expect(await stops().ended(), isNull);
+  });
+
+  test('ended_names_only_the_newest_finished_stop damaged record', () async {
+    await endedRecord(newerStopped, StopStage.acknowledged);
+    folderOfStopped(newerStopped).createSync();
+    final directory = storage().listSync().whereType<Directory>().singleWhere(
+      (d) => d.path.contains('/pairings-'),
+    );
+    File('${directory.path}/${digest(utf8.encode(newerStopped))}.json')
+        .writeAsStringSync('damaged');
+    expect(await stops().ended(), isNull);
+  });
+
+  test(
+    'ended_names_only_the_newest_finished_stop damaged newer hides row',
+    () async {
+      await endedRecord(olderStopped, StopStage.acknowledged);
+      folderOfStopped(olderStopped).createSync();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await endedRecord(newerStopped, StopStage.acknowledged);
+      folderOfStopped(newerStopped).createSync();
+      final directory = storage().listSync().whereType<Directory>().singleWhere(
+        (d) => d.path.contains('/pairings-'),
+      );
+      File('${directory.path}/${digest(utf8.encode(newerStopped))}.json')
+          .writeAsStringSync('damaged');
+      expect(await stops().ended(), isNull);
+    },
+  );
+
+  test('ended_names_only_the_newest_finished_stop invalid marker', () async {
+    await endedRecord(newerStopped, StopStage.acknowledged);
+    folderOfStopped(newerStopped).createSync();
+    final directory = storage().listSync().whereType<Directory>().singleWhere(
+      (d) => d.path.contains('/pairings-'),
+    );
+    File('${directory.path}/hidden-stop').writeAsStringSync('bad');
+    expect(await stops().ended(), isNull);
+  });
+
+  test('ended_names_only_the_newest_finished_stop unreadable marker', () async {
+    await endedRecord(newerStopped, StopStage.acknowledged);
+    folderOfStopped(newerStopped).createSync();
+    final directory = storage().listSync().whereType<Directory>().singleWhere(
+      (d) => d.path.contains('/pairings-'),
+    );
+    final marker = File('${directory.path}/hidden-stop')
+      ..writeAsStringSync('00000000-0000-7000-8000-000000000001');
+    expect(await stops().ended(), newerStopped);
+    Process.runSync('chmod', ['000', marker.path]);
+    addTearDown(() => Process.runSync('chmod', ['600', marker.path]));
+    expect(await stops().ended(), isNull);
+  });
+
+  test(
+    'ended_names_only_the_newest_finished_stop ordinary stop hides prior row',
+    () async {
+      final pairing = await endedRecord(newerStopped, StopStage.acknowledged);
+      folderOfStopped(newerStopped).createSync();
+      final directory = storage().listSync().whereType<Directory>().singleWhere(
+        (d) => d.path.contains('/pairings-'),
+      );
+      final record = File(
+        '${directory.path}/${digest(utf8.encode(newerStopped))}.json',
+      );
+      final before = record.readAsStringSync();
+      const ordinary = 'Stube-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+      final binding = {'folder': folder, 'name': ordinary, 'identity': '1:3'};
+      native = {...binding};
+      await stops().detach(binding, null);
+      expect(native, isNull);
+      expect(record.readAsStringSync(), before);
+      expect(
+        File('${directory.path}/hidden-stop').readAsStringSync(),
+        pairing.id,
+      );
+      expect(await stops().ended(), isNull);
+    },
+  );
+
+  test('ended_names_only_the_newest_finished_stop ordinary stop without history writes no marker', () async {
+    const ordinary = 'Stube-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    final binding = {'folder': folder, 'name': ordinary, 'identity': '1:3'};
+    native = {...binding};
+    await stops().detach(binding, null);
+    expect(native, isNull);
+    expect(storage().existsSync(), isFalse);
+    expect(await stops().ended(), isNull);
+  });
+
+  test('ended_names_only_the_newest_finished_stop marker failure never blocks detach', () async {
+    await endedRecord(newerStopped, StopStage.acknowledged);
+    folderOfStopped(newerStopped).createSync();
+    final directory = storage().listSync().whereType<Directory>().singleWhere(
+      (d) => d.path.contains('/pairings-'),
+    );
+    Process.runSync('chmod', ['500', directory.path]);
+    addTearDown(() => Process.runSync('chmod', ['700', directory.path]));
+    const ordinary = 'Stube-cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    final binding = {'folder': folder, 'name': ordinary, 'identity': '1:3'};
+    native = {...binding};
+    await stops().detach(binding, null);
+    expect(native, isNull);
+    expect(calls, contains('stop'));
+    expect(File('${directory.path}/hidden-stop').existsSync(), isFalse);
+    expect(await stops().ended(), newerStopped);
+  });
+
+  test('ended_names_only_the_newest_finished_stop invalid name', () async {
+    const invalid = 'Stube-not-a-uuid';
+    await endedRecord(invalid, StopStage.acknowledged);
+    folderOfStopped(invalid).createSync();
+    expect(await stops().ended(), isNull);
+  });
+
+  test('ended_names_only_the_newest_finished_stop traversal name', () async {
+    final traversal = '$newerStopped/../existing';
+    await endedRecord(traversal, StopStage.acknowledged);
+    folderOfStopped(newerStopped).createSync();
+    folderOfStopped('existing').createSync();
+    expect(await stops().ended(), isNull);
+  });
+
+  test('ended_names_only_the_newest_finished_stop another household', () async {
+    await endedRecord(newerStopped, StopStage.acknowledged);
+    folderOfStopped(newerStopped).createSync();
+    final other = MacStop(
+      storage: storage(),
+      scope: 'f' * 64,
+      documents: () async => documents(),
+    );
+    expect(await other.ended(), isNull);
+  });
+
+  test('ended_names_only_the_newest_finished_stop another account', () async {
+    await endedRecord(newerStopped, StopStage.acknowledged);
+    folderOfStopped(newerStopped).createSync();
+    final adoption = await phone.sessions().adopt(
+      serverAt(home),
+      SignInSucceeded(
+        tokens: signedIn().tokens,
+        account: const SignedInAccount(
+          subject: 'stube:identity:account:bea',
+          sessionId: 'session-2',
+          name: 'Bea',
+          household: 'stube:identity:household:h1',
+        ),
+      ),
+    ) as SessionAdopted;
+    final account = adoption.session;
+    final other = MacStop(
+      storage: phone.sessions().durableFor(account),
+      scope: digest(
+        utf8.encode(
+          jsonEncode([account.record.accountKey, account.tokens.household]),
+        ),
+      ),
+      documents: () async => documents(),
+    );
+    expect(await other.ended(), isNull);
+  });
+
+  test('ended_names_only_the_newest_finished_stop detached stop', () async {
+    await endedRecord(newerStopped, StopStage.detached);
+    folderOfStopped(newerStopped).createSync();
+    expect(await stops().ended(), newerStopped);
+  });
+
+  test('ended_names_only_the_newest_finished_stop newest of two', () async {
+    await endedRecord(olderStopped, StopStage.acknowledged);
+    folderOfStopped(olderStopped).createSync();
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await endedRecord(newerStopped, StopStage.acknowledged);
+    folderOfStopped(newerStopped).createSync();
+    expect(await stops().ended(), newerStopped);
+  });
+
+  test(
+    'ended_names_only_the_newest_finished_stop missing newest never falls back',
+    () async {
+      await endedRecord(olderStopped, StopStage.acknowledged);
+      folderOfStopped(olderStopped).createSync();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await endedRecord(newerStopped, StopStage.acknowledged);
+      expect(await stops().ended(), isNull);
+    },
+  );
+
+  test('ended_names_only_the_newest_finished_stop unfinished newest never falls back', () async {
+    await endedRecord(olderStopped, StopStage.acknowledged);
+    folderOfStopped(olderStopped).createSync();
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await endedRecord(newerStopped, StopStage.requested);
+    folderOfStopped(newerStopped).createSync();
+    expect(await stops().ended(), isNull);
+  });
+
   test('detached_ack_after_sign_in', () async {
     final pairing = await enroll();
     await enrollment().settle(pairing, (_) async {});

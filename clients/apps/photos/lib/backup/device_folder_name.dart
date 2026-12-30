@@ -48,21 +48,6 @@ DeviceFolderNameFault? deviceFolderNameFault(String name) {
 /// Whether [name] can be a device's folder name: [deviceFolderNameFault] finds nothing.
 bool isDeviceFolderName(String name) => deviceFolderNameFault(name) == null;
 
-/// Why [name] would be refused, in words for the person, or null. The form calls it with the
-/// name it trimmed, and shows nothing for an empty one (the action just stays off).
-String? deviceFolderNameProblem(String name) => switch (deviceFolderNameFault(
-  name,
-)) {
-  null => null,
-  DeviceFolderNameFault.empty => 'A name is needed.',
-  DeviceFolderNameFault.edgeWhitespace =>
-    'A name cannot start or end with a space.',
-  DeviceFolderNameFault.tooLong => 'A name can be at most 255 bytes long.',
-  DeviceFolderNameFault.dot => 'A name cannot be “.” or “..”.',
-  DeviceFolderNameFault.separator => 'A name cannot contain “/” or “\\”.',
-  DeviceFolderNameFault.control => 'A name cannot contain control characters.',
-};
-
 final _deviceId = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$');
 
 /// Whether [id] can be a device's id: it is written to a record and sent as a key, so it is one

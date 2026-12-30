@@ -128,17 +128,17 @@ async fn fill(
     let started = Instant::now();
     loop {
         let mut books = Books::open(ctx, principal, false).await?;
-        let (private, shared) = columns(&books.listed(book)?);
+        let (own, shared) = columns(&books.listed(book)?);
         let household = books.tx.household().uuid();
         let rows: Vec<(Option<Uuid>, String, String)> = sqlx::query_as(
             "SELECT book_id,href,payload FROM cards
              WHERE household_id=$1 AND summary IS NULL
-               AND (book_id=$3 OR ($4 AND book_id IS NULL))
+               AND (book_id=ANY($3) OR ($4 AND book_id IS NULL))
              ORDER BY href LIMIT $2 FOR UPDATE",
         )
         .bind(household)
         .bind(BATCH)
-        .bind(private)
+        .bind(own)
         .bind(shared)
         .fetch_all(books.tx.conn())
         .await
@@ -167,10 +167,10 @@ async fn fill(
     }
 }
 
-/// How a query names these books: the private one, and whether the shared one is among them.
-fn columns(places: &[Place]) -> (Option<Uuid>, bool) {
+/// How a query names these books: the caller's own, and whether the shared one is among them.
+fn columns(places: &[Place]) -> (Vec<Uuid>, bool) {
     (
-        places.iter().find_map(|place| place.column()),
+        places.iter().filter_map(|place| place.column()).collect(),
         places.iter().any(|place| place.column().is_none()),
     )
 }
@@ -196,14 +196,14 @@ pub(crate) async fn find_within(
     fill(ctx, principal, book, patience).await?;
     let mut books = Books::open(ctx, principal, false).await?;
     let places = books.listed(book)?;
-    let (private, shared) = columns(&places);
+    let (own, shared) = columns(&places);
     let rows: Vec<(Option<Uuid>, String, Uuid, Json<Summary>)> = sqlx::query_as(
         "SELECT book_id,href,etag,summary FROM cards
          WHERE household_id=$1 AND summary IS NOT NULL
-           AND (book_id=$2 OR ($3 AND book_id IS NULL))",
+           AND (book_id=ANY($2) OR ($3 AND book_id IS NULL))",
     )
     .bind(books.tx.household().uuid())
-    .bind(private)
+    .bind(own)
     .bind(shared)
     .fetch_all(books.tx.conn())
     .await

@@ -2,6 +2,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../texts/share_words.dart';
 import 'share_confirmation_route.dart' show ShareRouteResult;
 
 /// What the share being read looks like to the person while the providers are asked (design D15):
@@ -117,40 +118,45 @@ class SharePreparingView extends StatelessWidget {
     // How many of them were looked at, whether each came through or not; nothing to count with
     // none to copy.
     final total = preparation.total == 0 ? null : preparation.total;
-    return StubeSheet(
-      title: 'Preparing the shared items…',
-      children: <Widget>[
-        StubeProgressRow(
-          label: total == null
-              ? 'Reading the shared items'
-              : '${preparation.ready} of $total items checked',
-          done: preparation.ready,
-          total: total,
-        ),
-        Padding(
-          padding: EdgeInsets.all(tokens.space4),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: <Widget>[
-              TextButton(
-                key: const ValueKey('share-preparing-cancel'),
-                style: touchTarget(),
-                onPressed: preparation.cancel,
-                child: const Text('Cancel'),
-              ),
-              // Where Add is on the sheet that replaces this view, so that the two buttons keep
-              // their places and a press meant for Cancel cannot land on Add.
-              SizedBox(width: tokens.space2),
-              FilledButton(
-                key: const ValueKey('share-preparing-add'),
-                style: touchTarget(),
-                onPressed: null,
-                child: const Text('Add'),
-              ),
-            ],
+    final says = ShareWords.inLanguage(StubeLanguageScope.of(context));
+    return StubeTranslated(
+      child: StubeSheet(
+        title: says.preparingTitle,
+        children: <Widget>[
+          StubeProgressRow(
+            label: total == null
+                ? says.readingItems
+                : says.checked(preparation.ready, total),
+            done: preparation.ready,
+            total: total,
           ),
-        ),
-      ],
+          Padding(
+            padding: EdgeInsets.all(tokens.space4),
+            // Side by side, or stacked where the words are too long for that.
+            child: OverflowBar(
+              alignment: MainAxisAlignment.end,
+              overflowAlignment: OverflowBarAlignment.end,
+              spacing: tokens.space2,
+              children: <Widget>[
+                TextButton(
+                  key: const ValueKey('share-preparing-cancel'),
+                  style: touchTarget(),
+                  onPressed: preparation.cancel,
+                  child: Text(says.cancel),
+                ),
+                // Where Add is on the sheet that replaces this view, so that the two buttons keep
+                // their places and a press meant for Cancel cannot land on Add.
+                FilledButton(
+                  key: const ValueKey('share-preparing-add'),
+                  style: touchTarget(),
+                  onPressed: null,
+                  child: Text(says.add),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
