@@ -387,7 +387,10 @@ export function listSharedWithMe(
 
 /** A trashed node of a space (spec `files-trash`). */
 export type TrashedNode = FileNode &
-  Readonly<Pick<Schemas["FilesTrashItem"], "original_path" | "trashed_at" | "trashed_by" | "purge_at">>;
+  Readonly<Pick<Schemas["FilesTrashItem"], "original_path" | "trashed_at" | "trashed_by" | "purge_at">> & {
+    /** Visible original ancestor IDs, root-first through the immediate parent; optional on older servers. */
+    readonly original_ancestor_ids?: readonly string[] | undefined;
+  };
 
 /** One page of a space's trash, what was trashed last first. */
 export async function trashPage(

@@ -155,7 +155,7 @@ The window SHALL check `delete` only for selected rows and intentional menu targ
 
 ### Requirement: Restore requests stay safe and current
 
-Restore requests SHALL process selected folders newest-trashed first in list order, then files with at most four in flight. They SHALL NOT duplicate an item in flight, SHALL keep an item's key through 408, 429, generic 409 `urn:stube:problem:conflict` and other ambiguous failures, use a fresh key after a definite refusal, and ignore answers after leaving the trash.
+Restore requests SHALL NOT duplicate an item in flight, SHALL keep an item's key through 408, 429, generic 409 `urn:stube:problem:conflict` and other ambiguous failures, use a fresh key after a definite refusal, and ignore answers after leaving the trash.
 
 #### Scenario: Retry after failure
 
@@ -172,10 +172,39 @@ Restore requests SHALL process selected folders newest-trashed first in list ord
 - **WHEN** a member restores many trashed files at once
 - **THEN** at most four restore requests are in flight at a time
 
-#### Scenario: An ancestor folder and indirect descendant
+### Requirement: Restore folder order and descendant skipping
 
-- **WHEN** a member restores a selected folder and a file whose unlisted parent folder is inside it
-- **THEN** the folder is restored first when visible or in list order, and if it fails the descendant is not sent to the root fallback
+Restore requests SHALL process selected folders in stable shallowest-visible-depth order before files with at most four in flight: supplied `original_ancestor_ids` count, otherwise visible original-path components without `…/`. With those IDs, skip identity SHALL use only the supplied IDs, including an empty list or hidden subset, never paths. Without them, a known direct parent ID SHALL identify its children instead of a same-path failure, while path guards protect indirect or missing IDs.
+
+#### Scenario: Reversed trash order
+
+- **WHEN** the server lists a selected child folder before its selected direct or indirect ancestor folder, and the ancestor succeeds or fails with 403 or 404
+- **THEN** the ancestor is sent first; if it succeeds the descendant follows, and if it fails or is gone the descendant is skipped and stays selected rather than sent to the root fallback
+
+#### Scenario: Same-path folders
+
+- **WHEN** two selected folders share the same visible original path and only one fails
+- **THEN** a direct child folder with the successful folder's parent ID still restores, while an indirect descendant named by that folder's `original_ancestor_ids` restores only when its IDs do not include the failed folder; descendants whose IDs or conservative path guard name the failed folder are skipped
+
+#### Scenario: Unselected intermediate under a failed ancestor
+
+- **WHEN** a selected folder fails and a selected descendant folder has an unselected intermediate parent inside it
+- **THEN** the descendant is skipped without a restore request and stays selected, including when the descendant was listed first and when the ancestor answers 404
+
+#### Scenario: Authoritative ancestor IDs
+
+- **WHEN** a trash item carries `original_ancestor_ids`, including an empty list or a hidden visible subset
+- **THEN** ordering and descendant skipping use only those IDs and never the visible path string
+
+#### Scenario: Legacy parent identity
+
+- **WHEN** an older server omits `original_ancestor_ids`, a child has a known direct parent ID of a folder at the same visible path as a failed folder (selected or still live), or an indirect or missing parent ID falls under a failed path
+- **THEN** the direct parent ID is trusted and the child restores, while a strict-prefix indirect path or missing parent ID is conservatively blocked by the visible path
+
+#### Scenario: Stable visible depth
+
+- **WHEN** selected folders share the same visible depth
+- **THEN** they keep their server list order while every shallower ancestor still runs first
 
 ### Requirement: Large folders and live updates
 
