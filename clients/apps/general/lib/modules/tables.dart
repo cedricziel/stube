@@ -113,12 +113,16 @@ String _displayCell(TableCell? cell, _TablesCopy copy) => switch (cell) {
   TableCellDate(:final value) => value,
 };
 
-String _rowSummary(TableRow row, List<TableField> fields, _TablesCopy copy) {
+({String title, String? fieldId}) _rowHeading(
+  TableRow row,
+  List<TableField> fields,
+  _TablesCopy copy,
+) {
   for (final field in fields) {
     final text = _displayCell(row.cells[field.id], copy);
-    if (text.isNotEmpty) return text;
+    if (text.isNotEmpty) return (title: text, fieldId: field.id);
   }
-  return copy.blankRow;
+  return (title: copy.blankRow, fieldId: null);
 }
 
 String _schemaTitle(_SchemaMode mode, _TablesCopy copy) => switch (mode) {
@@ -180,6 +184,7 @@ class _TablesState extends State<_Tables> {
 
   _SchemaMode? _schemaMode;
   TableField? _schemaField;
+  bool _columnsOpen = false;
   _EditTarget? _editing;
 
   bool _filterOpen = false;
@@ -293,6 +298,7 @@ class _TablesState extends State<_Tables> {
       _editing = null;
       _schemaMode = null;
       _schemaField = null;
+      _columnsOpen = false;
       _filterOpen = false;
       _sortOpen = false;
       _filterFieldId = '';
@@ -332,6 +338,7 @@ class _TablesState extends State<_Tables> {
       _openingRowId = null;
       _schemaMode = null;
       _schemaField = null;
+      _columnsOpen = false;
       _editing = null;
       _filterOpen = false;
       _sortOpen = false;
@@ -413,6 +420,7 @@ class _TablesState extends State<_Tables> {
         _editing = null;
         _schemaMode = null;
         _schemaField = null;
+        _columnsOpen = false;
         _filterOpen = false;
         _sortOpen = false;
         _filterFieldId = '';
@@ -448,6 +456,7 @@ class _TablesState extends State<_Tables> {
         if (!owner) {
           _schemaMode = null;
           _schemaField = null;
+          _columnsOpen = false;
           _shareOpen = false;
         }
         if (!writer) {
@@ -596,6 +605,7 @@ class _TablesState extends State<_Tables> {
         _editing = _EditTarget(fresh);
         _schemaMode = null;
         _schemaField = null;
+        _columnsOpen = false;
         _filterOpen = false;
         _sortOpen = false;
       });
@@ -661,11 +671,13 @@ class _TablesState extends State<_Tables> {
 
   void _tableUpdated(HouseholdTable table) {
     if (!_alive()) return;
-    if (table.role != TableRole.owner) _closeShare();
+    final owner = table.role == TableRole.owner;
+    if (!owner) _closeShare();
     setState(() {
       _table = table;
       _schemaMode = null;
       _schemaField = null;
+      if (!owner) _columnsOpen = false;
       _updateList(table);
     });
   }
@@ -678,6 +690,7 @@ class _TablesState extends State<_Tables> {
         _table = table;
         _schemaMode = null;
         _schemaField = null;
+        _columnsOpen = false;
         _updateList(table);
       });
       return;
@@ -708,6 +721,7 @@ class _TablesState extends State<_Tables> {
     _editing = null;
     _schemaMode = null;
     _schemaField = null;
+    _columnsOpen = false;
     _filterOpen = false;
     _sortOpen = false;
     _filterFieldId = '';
@@ -1090,15 +1104,11 @@ class _TablesState extends State<_Tables> {
             onPressed: () => setState(() {
               _editing = const _EditTarget(null);
               _schemaMode = null;
+              _columnsOpen = false;
               _filterOpen = false;
               _sortOpen = false;
             }),
             child: Text(copy.newRow),
-          ),
-        if (editing == null && owner)
-          OutlinedButton(
-            onPressed: () => _openSchema(_SchemaMode.renameTable),
-            child: Text(copy.renameTable),
           ),
       ],
     );
@@ -1355,6 +1365,94 @@ class _TablesState extends State<_Tables> {
     );
   }
 
+  Widget _schemaFieldsEditor(
+    BuildContext context,
+    _TablesCopy copy,
+    HouseholdTable table,
+  ) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final mode = _schemaMode;
+    if (mode == null) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.only(top: tokens.space2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _SchemaEditor(
+            key: ValueKey('schema-${mode.name}-${_schemaField?.id ?? ''}'),
+            api: _api,
+            copy: copy,
+            table: table,
+            mode: mode,
+            field: _schemaField,
+            isCurrent: () =>
+                _alive() && _routeTableId != null && _table?.id == table.id,
+            onClose: () {
+              if (mounted) {
+                setState(() {
+                  _schemaMode = null;
+                  _schemaField = null;
+                });
+              }
+            },
+            onDone: _tableUpdated,
+            onRefreshed: _tableRefreshed,
+            onLost: _lose,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _columnList(
+    BuildContext context,
+    _TablesCopy copy,
+    HouseholdTable table,
+  ) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final theme = Theme.of(context);
+    return Wrap(
+      spacing: tokens.space2,
+      runSpacing: tokens.space2,
+      children: [
+        for (final field in table.fields)
+          Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: tokens.space2,
+              vertical: tokens.space1,
+            ),
+            decoration: BoxDecoration(
+              border: Border.all(color: theme.colorScheme.outlineVariant),
+              borderRadius: BorderRadius.circular(tokens.radiusSm),
+            ),
+            child: Wrap(
+              spacing: tokens.space1,
+              runSpacing: tokens.space1,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(field.name, style: theme.textTheme.labelLarge),
+                Text(
+                  copy.kind(field.kind.wire),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                TextButton(
+                  onPressed: () =>
+                      _openSchema(_SchemaMode.renameField, field: field),
+                  child: Semantics(
+                    label: copy.renameField(field.name),
+                    excludeSemantics: true,
+                    child: Text(copy.rename),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _buildColumns(
     BuildContext context,
     _TablesCopy copy,
@@ -1362,107 +1460,88 @@ class _TablesState extends State<_Tables> {
   ) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final theme = Theme.of(context);
-    return Padding(
-      padding: EdgeInsets.only(bottom: tokens.space3),
-      child: Card(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: EdgeInsets.all(tokens.space3),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: tokens.space2,
-                runSpacing: tokens.space2,
-                children: [
-                  Text(copy.columns, style: theme.textTheme.titleSmall),
-                  OutlinedButton(
-                    onPressed: () => _openSchema(_SchemaMode.addField),
-                    child: Text(copy.addColumn),
-                  ),
-                ],
-              ),
-              if (_schemaMode case final mode?) ...[
-                SizedBox(height: tokens.space2),
-                _SchemaEditor(
-                  key: ValueKey(
-                    'schema-${mode.name}-${_schemaField?.id ?? ''}',
-                  ),
-                  api: _api,
-                  copy: copy,
-                  table: table,
-                  mode: mode,
-                  field: _schemaField,
-                  isCurrent: () =>
-                      _alive() &&
-                      _routeTableId != null &&
-                      _table?.id == table.id,
-                  onClose: () {
-                    if (mounted) {
-                      setState(() {
-                        _schemaMode = null;
-                        _schemaField = null;
-                      });
-                    }
-                  },
-                  onDone: _tableUpdated,
-                  onRefreshed: _tableRefreshed,
-                  onLost: _lose,
+    if (table.fields.isEmpty) {
+      return Padding(
+        padding: EdgeInsets.only(bottom: tokens.space3),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: tokens.space2,
+              runSpacing: tokens.space2,
+              children: [
+                OutlinedButton(
+                  onPressed: () => _openSchema(_SchemaMode.addField),
+                  child: Text(copy.addColumn),
+                ),
+                OutlinedButton(
+                  onPressed: () => _openSchema(_SchemaMode.renameTable),
+                  child: Text(copy.renameTable),
                 ),
               ],
-              SizedBox(height: tokens.space2),
-              if (table.fields.isEmpty)
-                Text(copy.addColumnsFirst, style: theme.textTheme.bodyMedium)
-              else
-                Wrap(
-                  spacing: tokens.space2,
-                  runSpacing: tokens.space2,
+            ),
+            _schemaFieldsEditor(context, copy, table),
+            SizedBox(height: tokens.space2),
+            Text(copy.addColumnsFirst, style: theme.textTheme.bodyMedium),
+          ],
+        ),
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.only(bottom: tokens.space3),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          MergeSemantics(
+            child: Semantics(
+              expanded: _columnsOpen,
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  setState(() {
+                    _columnsOpen = !_columnsOpen;
+                    if (!_columnsOpen) {
+                      _schemaMode = null;
+                      _schemaField = null;
+                    }
+                  });
+                },
+                icon: StubeIcon(_columnsOpen ? 'chevron-up' : 'chevron-down'),
+                label: Text(copy.columns),
+              ),
+            ),
+          ),
+          if (_columnsOpen) ...[
+            SizedBox(height: tokens.space2),
+            Card(
+              margin: EdgeInsets.zero,
+              child: Padding(
+                padding: EdgeInsets.all(tokens.space3),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (final field in table.fields)
-                      Container(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: tokens.space2,
-                          vertical: tokens.space1,
+                    Wrap(
+                      spacing: tokens.space2,
+                      runSpacing: tokens.space2,
+                      children: [
+                        OutlinedButton(
+                          onPressed: () => _openSchema(_SchemaMode.addField),
+                          child: Text(copy.addColumn),
                         ),
-                        decoration: BoxDecoration(
-                          border: Border.all(
-                            color: theme.colorScheme.outlineVariant,
-                          ),
-                          borderRadius: BorderRadius.circular(tokens.radiusSm),
+                        OutlinedButton(
+                          onPressed: () => _openSchema(_SchemaMode.renameTable),
+                          child: Text(copy.renameTable),
                         ),
-                        child: Wrap(
-                          spacing: tokens.space1,
-                          runSpacing: tokens.space1,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(field.name, style: theme.textTheme.labelLarge),
-                            Text(
-                              copy.kind(field.kind.wire),
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: () => _openSchema(
-                                _SchemaMode.renameField,
-                                field: field,
-                              ),
-                              child: Semantics(
-                                label: copy.renameField(field.name),
-                                excludeSemantics: true,
-                                child: Text(copy.rename),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      ],
+                    ),
+                    _schemaFieldsEditor(context, copy, table),
+                    SizedBox(height: tokens.space2),
+                    _columnList(context, copy, table),
                   ],
                 ),
-            ],
-          ),
-        ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -1474,31 +1553,41 @@ class _TablesState extends State<_Tables> {
     List<TableRow> rows,
   ) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: DataTable(
-        showCheckboxColumn: false,
-        columnSpacing: tokens.space4,
-        horizontalMargin: tokens.space2,
-        columns: [
-          for (final field in table.fields) DataColumn(label: Text(field.name)),
-        ],
-        rows: [
-          for (final row in rows)
-            DataRow(
-              key: ValueKey('row-${row.id}'),
-              onSelectChanged: (_) => unawaited(_openRow(row)),
-              cells: [
-                for (final field in table.fields)
-                  DataCell(
-                    Text(
-                      _displayCell(row.cells[field.id], copy),
-                      semanticsLabel: _displayCell(row.cells[field.id], copy),
-                    ),
-                  ),
-              ],
-            ),
-        ],
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        key: const ValueKey('tables-wide-scroll'),
+        scrollDirection: Axis.horizontal,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minWidth: constraints.maxWidth),
+          child: DataTable(
+            showCheckboxColumn: false,
+            columnSpacing: tokens.space4,
+            horizontalMargin: tokens.space2,
+            columns: [
+              for (final field in table.fields)
+                DataColumn(label: Text(field.name)),
+            ],
+            rows: [
+              for (final row in rows)
+                DataRow(
+                  key: ValueKey('row-${row.id}'),
+                  onSelectChanged: (_) => unawaited(_openRow(row)),
+                  cells: [
+                    for (final field in table.fields)
+                      DataCell(
+                        Text(
+                          _displayCell(row.cells[field.id], copy),
+                          semanticsLabel: _displayCell(
+                            row.cells[field.id],
+                            copy,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1511,44 +1600,44 @@ class _TablesState extends State<_Tables> {
   ) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final theme = Theme.of(context);
+    Widget rowTile(TableRow row) {
+      final heading = _rowHeading(row, table.fields, copy);
+      final details = [
+        for (final field in table.fields)
+          if (field.id != heading.fieldId)
+            if (_displayCell(row.cells[field.id], copy) case final value
+                when value.isNotEmpty)
+              '${field.name}: $value',
+      ];
+      return ListTile(
+        key: ValueKey('row-${row.id}'),
+        leading: const StubeIcon('list'),
+        title: Text(heading.title),
+        subtitle: details.isEmpty
+            ? null
+            : Text(
+                details.join(' · '),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+        trailing: _openingRowId == row.id
+            ? SizedBox.square(
+                dimension: tokens.iconSm,
+                child: const CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const StubeIcon('chevron-right'),
+        onTap: _openingRowId != null ? null : () => unawaited(_openRow(row)),
+      );
+    }
+
     return Card(
       margin: EdgeInsets.zero,
       child: Column(
         children: [
           for (final (index, row) in rows.indexed) ...[
             if (index > 0) const Divider(height: 1),
-            ListTile(
-              key: ValueKey('row-${row.id}'),
-              leading: const StubeIcon('list'),
-              title: Text(_rowSummary(row, table.fields, copy)),
-              subtitle: Builder(
-                builder: (context) {
-                  final details = [
-                    for (final field in table.fields)
-                      if (_displayCell(row.cells[field.id], copy)
-                          case final value when value.isNotEmpty)
-                        '${field.name}: $value',
-                  ];
-                  return details.isEmpty
-                      ? const SizedBox.shrink()
-                      : Text(
-                          details.join(' · '),
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        );
-                },
-              ),
-              trailing: _openingRowId == row.id
-                  ? SizedBox.square(
-                      dimension: tokens.iconSm,
-                      child: const CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const StubeIcon('chevron-right'),
-              onTap: _openingRowId != null
-                  ? null
-                  : () => unawaited(_openRow(row)),
-            ),
+            rowTile(row),
           ],
         ],
       ),
