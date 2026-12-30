@@ -1127,7 +1127,7 @@ class _BackupBar extends StatelessWidget {
           FilledButton(
             key: const ValueKey('photos-backup-allow'),
             onPressed: onOpenSettings,
-            child: Text(words.openSettings),
+            child: Text(words.settingsButton),
           ),
         quiet,
       ],
@@ -1187,7 +1187,7 @@ class _BackupBar extends StatelessWidget {
                       FilledButton(
                         key: const ValueKey('photos-backup-open-settings'),
                         onPressed: onOpenSettings,
-                        child: Text(words.openSettings),
+                        child: Text(words.settingsButton),
                       ),
                   ],
                   SizedBox(height: tokens.space3),
