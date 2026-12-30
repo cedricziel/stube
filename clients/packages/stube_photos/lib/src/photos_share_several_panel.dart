@@ -5,7 +5,6 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'album_add.dart';
-import 'album_page.dart';
 import 'photos_send_copy.dart';
 
 /// The reason shown beside a disabled Share when too many are chosen.
@@ -20,7 +19,6 @@ class PhotosShareSeveralPanel extends StatefulWidget {
     required this.client,
     required this.isCurrent,
     required this.close,
-    required this.fills,
     super.key,
   });
 
@@ -40,9 +38,6 @@ class PhotosShareSeveralPanel extends StatefulWidget {
   /// was sent, those that failed after a share of the others, none once all were shared.
   final void Function(List<String> keep) close;
 
-  /// Whether this view owns the page scroll.
-  final bool fills;
-
   @override
   State<PhotosShareSeveralPanel> createState() =>
       _PhotosShareSeveralPanelState();
@@ -61,9 +56,19 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
   PhotosSendSeveralResult? _result;
   final _confirm = GlobalKey();
 
+  /// The sheet this is in, which stays on screen for a moment after it is dismissed.
+  ModalRoute<void>? _route;
+  bool get _leaving => !(_route?.isActive ?? true);
+
   int get _total => widget.items.length;
   bool get _video => widget.items.any((item) => item.video);
   List<String> get _ids => [for (final item in widget.items) item.assetId];
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+  }
 
   @override
   void dispose() {
@@ -72,13 +77,13 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
   }
 
   Future<void> _share() async {
-    if (_transfer != null || !widget.isCurrent()) return;
+    if (_transfer != null || _leaving || !widget.isCurrent()) return;
     final box = _confirm.currentContext?.findRenderObject() as RenderBox?;
     final origin = box == null
         ? null
         : box.localToGlobal(Offset.zero) & box.size;
     final transfer = ThumbnailTransfer();
-    bool active() => mounted && identical(transfer, _transfer);
+    bool active() => mounted && !_leaving && identical(transfer, _transfer);
     setState(() {
       _transfer = transfer;
       _done = 0;
@@ -88,7 +93,7 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
       client: widget.client,
       items: widget.items,
       transfer: transfer,
-      isCurrent: () => mounted && widget.isCurrent(),
+      isCurrent: () => mounted && !_leaving && widget.isCurrent(),
       origin: origin,
       preview: _preview,
       removeMetadata: !_preview && _removeMetadata,
@@ -124,6 +129,7 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
   }
 
   void _close() {
+    if (_leaving) return;
     _transfer?.cancel();
     final result = _result;
     widget.close(
@@ -265,34 +271,39 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
         ),
       ];
     }
-    return AlbumPage(
-      fills: widget.fills,
-      bar: StubePageBar(
-        primary: widget.fills,
+    // In a sheet: a tap beside it or a system Back is Cancel.
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _close();
+      },
+      child: StubeSheet(
         title: 'Share $items',
-        backLabel: 'Back to selection',
-        onBack: _close,
-        actions: const [],
-      ),
-      children: [
-        Padding(
-          padding: AlbumPage.inset(context),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: tokens.space3,
-            children: [
-              content,
-              Wrap(
-                alignment: WrapAlignment.end,
-                spacing: tokens.space2,
-                runSpacing: tokens.space2,
-                children: buttons,
+        children: [
+          Flexible(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.symmetric(
+                horizontal: tokens.space4,
+                vertical: tokens.space2,
               ),
-            ],
+              child: content,
+            ),
           ),
-        ),
-      ],
+          // Below what scrolls, so they stay in reach at large text.
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: tokens.space4,
+              vertical: tokens.space2,
+            ),
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: tokens.space2,
+              runSpacing: tokens.space2,
+              children: buttons,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -1596,6 +1596,22 @@ export interface paths {
         patch: operations["renameTable"];
         trace?: never;
     };
+    "/api/tables/v1/tables/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readTable"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tables/v1/tables/{id}/fields": {
         parameters: {
             query?: never;
@@ -7046,6 +7062,10 @@ export interface components {
             cells: {
                 [key: string]: null | components["schemas"]["TableCell"];
             };
+        };
+        TableResourceLink: {
+            /** @description Global table resource URI in the form stube:tables:collection:<UUID> */
+            uri: string;
         };
         /** @enum {string} */
         TableRole: "owner" | "editor" | "reader";
@@ -16087,6 +16107,56 @@ export interface operations {
             };
             /** @description Invalid request */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readTable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Table UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Download a table's schema and rows as a ZIP archive by UUID */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

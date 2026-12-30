@@ -303,6 +303,61 @@ void main() {
     );
   });
 
+  testWidgets('the choices are a sheet over the photos', (tester) async {
+    await open(tester, [jpegBaseline420, _png]);
+    await select(tester, [1, 2]);
+
+    await tap(tester, find.text('Share'));
+
+    expect(find.byType(StubeSheet), findsOneWidget);
+    // The photos stay behind it.
+    expect(tile(1), findsOneWidget);
+    expect(find.text('2 selected'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+
+    expect(find.byType(StubeSheet), findsNothing);
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(sharer.sheets, isEmpty);
+  });
+
+  testWidgets('a tap beside the sheet cancels like Cancel', (tester) async {
+    await open(tester, [jpegBaseline420, _png]);
+    await select(tester, [1, 2]);
+    await tap(tester, find.text('Share'));
+
+    await tester.tapAt(const Offset(20, 20));
+    await settle(tester);
+
+    expect(find.byType(StubeSheet), findsNothing);
+    expect(find.text('2 selected'), findsOneWidget);
+
+    // And it opens again.
+    await tap(tester, find.text('Share'));
+    expect(find.byType(StubeSheet), findsOneWidget);
+  });
+
+  testWidgets('a sheet on its way out takes no more taps', (tester) async {
+    await open(tester, [jpegBaseline420, _png]);
+    await select(tester, [1, 2]);
+    await tap(tester, find.text('Share'));
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.byType(StubeSheet), findsOneWidget);
+    await tester.tap(find.text('Choose where to send'), warnIfMissed: false);
+    await tester.tap(find.text('Cancel'), warnIfMissed: false);
+    await settle(tester);
+
+    expect(find.byType(StubeSheet), findsNothing);
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(sharer.sheets, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the question fits large text on a narrow phone', (tester) async {
     await open(
       tester,
@@ -314,5 +369,9 @@ void main() {
     await tap(tester, find.text('Share'));
 
     expect(tester.takeException(), isNull);
+    // The buttons stay in reach while the choices scroll above them.
+    for (final label in ['Cancel', 'Choose where to send']) {
+      expect(tester.getBottomLeft(find.text(label)).dy, lessThan(640));
+    }
   });
 }

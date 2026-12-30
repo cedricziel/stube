@@ -30,7 +30,7 @@ Risk: unknown-length table exports need streaming without a multi-GB buffer or a
 
 Requires: structured-records group 6 ("Portable snapshot"); household-tables group 8 ("Stream unknown-length ZIP entries")
 
-- [ ] 4.1 Fail `export_archive_parity`, `revoked_resource_link_is_denied` and `oversized_mcp_resource_directs_to_rest_export` before serving the archive and authorized MCP resource.
+- [x] 4.1 Fail `export_archive_parity`, `revoked_resource_link_is_denied` and `oversized_mcp_resource_directs_to_rest_export` before serving the archive and authorized MCP resource.
 
 ## 5. Build a table on web
 

@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/import/share_sheet.dart';
+import 'package:photos/texts/import_words.dart';
 import 'package:photos/texts/share_words.dart';
 
 void main() {
@@ -28,21 +29,10 @@ void main() {
     expect(text, contains(shareSheetTitle));
     expect(text, contains(sheet.libraryOnly));
     expect(text, contains(sheet.mobileData));
-    expect(
-      File('lib/import/import_mobile_data.dart').readAsStringSync(),
-      contains('Use mobile data for this share'),
-    );
-    expect(text, contains('Use mobile data for this share'));
-    expect(text, contains('Waiting for Wi-Fi.'));
-    for (final status in [
-      'Needs you',
-      'Already in your library',
-      'Too large',
-    ]) {
-      expect(
-        File('lib/import/import_item_words.dart').readAsStringSync(),
-        contains(status),
-      );
+    const page = EnglishImportWords();
+    expect(text, contains(page.mobileData(null)));
+    expect(text, contains(page.reason('waiting_for_wifi')));
+    for (final status in [page.needsYou, page.alreadyThere, page.tooLarge]) {
       expect(text, contains('**$status**'));
     }
   });

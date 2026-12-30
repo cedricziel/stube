@@ -367,11 +367,10 @@ final class _Rows
     final lines = await readImportItemLines(
       _source.queue,
       batchId,
-      _engine?.itemBytes(batchId) ?? const {},
-      ImportItemWords.whyNotRunning(current(batchId)),
-      _engine?.current(batchId)?.phase == ImportPhase.paused,
-      ImportItemWords.whyWaiting(current(batchId)),
-      _engine?.libraryNotFound(batchId) ?? const {},
+      sent: _engine?.itemBytes(batchId) ?? const {},
+      share: current(batchId),
+      canAct: _engine?.current(batchId)?.phase == ImportPhase.paused,
+      notInLibrary: _engine?.libraryNotFound(batchId) ?? const {},
     );
     await _check(batchId);
     return lines;

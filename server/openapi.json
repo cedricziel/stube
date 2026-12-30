@@ -10308,6 +10308,18 @@
         ],
         "type": "object"
       },
+      "TableResourceLink": {
+        "properties": {
+          "uri": {
+            "description": "Global table resource URI in the form stube:tables:collection:<UUID>",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uri"
+        ],
+        "type": "object"
+      },
       "TableRole": {
         "enum": [
           "owner",
@@ -23690,6 +23702,76 @@
           {
             "oidc": [
               "tables:write"
+            ]
+          }
+        ],
+        "tags": [
+          "tables"
+        ]
+      }
+    },
+    "/api/tables/v1/tables/{id}/export": {
+      "get": {
+        "operationId": "readTable",
+        "parameters": [
+          {
+            "description": "Table UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Download a table's schema and rows as a ZIP archive by UUID"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "tables:read"
             ]
           }
         ],

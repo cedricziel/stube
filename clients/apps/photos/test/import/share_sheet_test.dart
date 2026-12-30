@@ -7,11 +7,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/import/album_guard.dart';
 import 'package:photos/import/destination_rules.dart';
-import 'package:photos/import/foreground_import.dart';
-import 'package:photos/import/import_mobile_data.dart';
 import 'package:photos/import/remote_access.dart';
 import 'package:photos/import/share_eligibility.dart';
 import 'package:photos/import/share_sheet.dart';
+import 'package:photos/texts/import_words.dart';
 import 'package:photos/texts/share_words_de.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -470,15 +469,7 @@ void main() {
 
       expect(find.text('1 item, 281 kB'), findsOneWidget);
       expect(
-        MobileDataWords.button(
-          const ImportProgress(
-            batchId: 'b',
-            phase: ImportPhase.paused,
-            total: 1,
-            settled: 0,
-            bytesTotal: 281190,
-          ),
-        ),
+        const EnglishImportWords().mobileData(281190),
         'Use mobile data for this share (281 kB)',
       );
     });
