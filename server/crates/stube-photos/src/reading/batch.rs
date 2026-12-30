@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use stube_ml_proto::catalog::CatalogEntry;
-use stube_ml_proto::client::ImagePart;
-use stube_ml_proto::wire::{ImageEmbeddings, ImageError, ImageResult};
+use stube_ml_proto::client::{ImagePart, MlError};
+use stube_ml_proto::wire::{ImageEmbeddings, ImageError, ImageResult, WorkerProblem};
 use stube_sdk::db::sqlx;
 use stube_sdk::jobs::{JobCtx, JobHandler, JobOutcome};
 use stube_sdk::scope::{HouseholdTx, TxScope};
@@ -15,7 +15,7 @@ use stube_sdk::{BoxFuture, ModuleCtx};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use super::{DUE, Reading, database, start_if_due};
+use super::{DUE, Reading, database, retry_after, start_if_due};
 use crate::derive::cancellation_requested;
 use crate::extract::{permanent, retry};
 use crate::ml::{Worker, WorkerState};
@@ -26,6 +26,12 @@ const BYTES: i64 = 64 * 1024 * 1024;
 
 /// How long one job reads before it lets other households go first.
 const BUDGET: Duration = Duration::from_secs(240);
+
+/// How long to wait for a worker that lacks the model.
+const MODEL_WAIT: Duration = Duration::from_secs(600);
+
+/// After this many failures a photo is not read again until its picture changes.
+const MAX_FAILURES: i16 = 5;
 
 pub(super) struct Handler {
     reading: Reading,
@@ -60,8 +66,10 @@ async fn read(reading: &Reading, job: &JobCtx, budget: Duration) -> Result<(), J
     };
     let ctx = reading.ctx()?;
     let scope = job.scope().ok_or_else(|| permanent("wrong-scope"))?;
-    if worker.state().await != WorkerState::Ready {
-        return Err(retry("ml-unavailable"));
+    match worker.state().await {
+        WorkerState::Ready => {}
+        WorkerState::Degraded => return Err(retry_after(Some(MODEL_WAIT), "ml-model-mismatch")),
+        WorkerState::Unreachable => return Err(retry("ml-unavailable")),
     }
     let started = Instant::now();
     loop {
@@ -203,10 +211,7 @@ impl Batch {
             () = job.cancelled() => return Err(retry("cancelled")),
             answer = worker.client().image_embeddings(&model.key, images) => answer,
         };
-        let answer = answer.map_err(|error| {
-            tracing::warn!(%error, "the photo worker could not read a batch");
-            retry("ml-unavailable")
-        })?;
+        let answer = answer.map_err(|error| worker_failed(&error))?;
         if !fits(&answer, model, asked.len()) {
             tracing::warn!(model = %model.key, "the photo worker's answer does not fit the question");
             return Err(retry("ml-unavailable"));
@@ -301,15 +306,18 @@ impl Batch {
                     .await?;
                 }
                 Outcome::Failed(code) => {
+                    // 1, 4, 16 and 64 minutes, then never.
                     sqlx::query(
                         "UPDATE m_photos.ml_asset_state SET last_error = $4, \
-                           next_attempt_at = now() + interval '10 minutes' \
+                           clip_failures = clip_failures + 1, clip_needed = clip_failures + 1 < $5, \
+                           next_attempt_at = now() + interval '1 minute' * power(4, clip_failures) \
                          WHERE household_id = $1 AND asset_id = $2 AND claim_token = $3",
                     )
                     .bind(tx.household())
                     .bind(asset)
                     .bind(self.token)
                     .bind(code)
+                    .bind(MAX_FAILURES)
                     .execute(tx.conn())
                     .await?;
                 }
@@ -402,4 +410,24 @@ fn fits(answer: &ImageEmbeddings, model: &CatalogEntry, asked: usize) -> bool {
         ImageResult::Failed { .. } => true,
     };
     answer.model == model.key && answer.results.len() == asked && answer.results.iter().all(usable)
+}
+
+/// The photos are not to blame for `error`, so none of them counts it.
+fn worker_failed(error: &MlError) -> JobOutcome {
+    if let MlError::Worker {
+        problem,
+        retry_after: wait,
+        ..
+    } = error
+    {
+        match problem {
+            WorkerProblem::Overloaded => return retry_after(*wait, "ml-overloaded"),
+            WorkerProblem::ModelUnavailable => {
+                return retry_after(Some(MODEL_WAIT), "ml-model-unavailable");
+            }
+            _ => {}
+        }
+    }
+    tracing::warn!(%error, "the photo worker could not read a batch");
+    retry("ml-unavailable")
 }

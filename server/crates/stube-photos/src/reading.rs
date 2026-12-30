@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use stube_sdk::db::sqlx;
 use stube_sdk::jobs::{
-    EnqueueRequest, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload, RecurringJob,
+    EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload, RecurringJob,
 };
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx, ModuleError, Problem};
@@ -131,6 +131,13 @@ async fn start_if_due(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), JobOu
 
 fn database() -> JobOutcome {
     retry("database")
+}
+
+fn retry_after(after: Option<Duration>, code: &'static str) -> JobOutcome {
+    JobOutcome::Retry {
+        after,
+        code: ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED),
+    }
 }
 
 impl PhotoIntelligence for Reading {

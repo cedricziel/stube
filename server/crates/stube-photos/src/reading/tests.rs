@@ -5,6 +5,7 @@ use serde_json::json;
 use stube_db::testing::TestDb;
 use stube_ml_proto::catalog::Catalog;
 use stube_ml_proto::testing::{FakeWorker, TOKEN, concept_vector, tagged};
+use stube_ml_proto::wire::WorkerProblem;
 use stube_sdk::HouseholdId;
 use stube_sdk::blobs::{Blobs, ByteStream};
 use stube_sdk::jobs::JobId;
@@ -18,6 +19,7 @@ use crate::search::tests::Queue;
 use crate::test_support::{begin, household, migrated};
 
 const PICTURE: &[u8] = b"\xff\xd8\xff synthetic";
+const CALL: &str = "/v1/image-embeddings";
 
 /// Stores a vector of a photo by hand.
 const VECTOR: &str = "INSERT INTO m_photos.ml_asset_embeddings \
@@ -494,6 +496,50 @@ async fn job_yields_after_time_budget() {
 }
 
 #[tokio::test]
+async fn worker_down_retries_without_failing_assets() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    world.kick().await;
+    assert_eq!(
+        world.reading.worker().await.unwrap().unwrap().state().await,
+        crate::ml::WorkerState::Ready
+    );
+
+    for (problem, code, after) in [
+        (WorkerProblem::Internal, "ml-unavailable", None),
+        (WorkerProblem::Overloaded, "ml-overloaded", None),
+        (
+            WorkerProblem::ModelUnavailable,
+            "ml-model-unavailable",
+            Some(Duration::from_secs(600)),
+        ),
+    ] {
+        world.worker.fail_with(Some(problem));
+        assert_eq!(retried(&world.process().await), (code, after));
+        assert_eq!(world.row(photo).await, Some((true, 0, None)));
+        assert!(world.kick().await, "it can be read at once");
+    }
+
+    world.worker.fail_with(None);
+    assert_eq!(world.process().await, JobOutcome::Done);
+    assert_eq!(world.vector(photo).await, Some(dog()));
+}
+
+#[tokio::test]
+async fn a_worker_without_the_model_is_asked_again_later() {
+    let world = World::new().await;
+    world.photo("Hund").await;
+    world.kick().await;
+    world.worker.change_info(|info| info.models.clear());
+
+    let outcome = world.process().await;
+
+    let later = Some(Duration::from_secs(600));
+    assert_eq!(retried(&outcome), ("ml-model-mismatch", later));
+    assert_eq!(world.worker.requests(CALL), 0);
+}
+
+#[tokio::test]
 async fn a_vector_of_another_dimension_is_not_stored() {
     let world = World::of_dimension(768).await;
     let photo = world.photo("Hund").await;
@@ -505,6 +551,45 @@ async fn a_vector_of_another_dimension_is_not_stored() {
     assert_eq!(world.vectors().await, 0);
     assert_eq!(world.documents(), []);
     assert_eq!(world.row(photo).await, Some((true, 0, None)));
+}
+
+#[tokio::test]
+async fn fifth_invalid_image_marks_failed() {
+    let world = World::new().await;
+    let broken = world.photo_of(b"no picture".to_vec()).await;
+    let photo = world.photo("Hund").await;
+    world.kick().await;
+    let error = Some("image-invalid".to_owned());
+
+    for failures in 1..=5 {
+        assert_eq!(world.process().await, JobOutcome::Done);
+        let waits = failures < 5;
+        assert_eq!(
+            world.row(broken).await,
+            Some((waits, failures, error.clone()))
+        );
+        assert!(!world.kick().await, "not before its time");
+        let mut tx = begin(world.test_db.db(), world.home).await;
+        let minutes: f64 = sqlx::query_scalar(
+            "UPDATE m_photos.ml_asset_state s SET next_attempt_at = now() \
+             FROM m_photos.ml_asset_state old \
+             WHERE s.asset_id = $1 AND old.asset_id = s.asset_id \
+             RETURNING (extract(epoch FROM old.next_attempt_at - now()) / 60)::float8",
+        )
+        .bind(broken)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let expected = 4_f64.powi(i32::from(failures) - 1);
+        assert!(
+            (minutes - expected).abs() < 0.5,
+            "{minutes} after {failures}"
+        );
+    }
+
+    assert!(!world.kick().await);
+    assert_eq!(world.vector(photo).await, Some(dog()));
 }
 
 #[tokio::test]
