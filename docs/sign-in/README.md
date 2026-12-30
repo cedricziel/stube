@@ -18,4 +18,10 @@ The page says which app asks, who it acts for and what it may do. **Allow** and 
 
 ![Approving an app on a phone](approve-phone.png)
 
-The pictures show a throwaway server with made-up data. To take them again, run the server as the `verify` skill does and capture `/login`, `/login/password`, `/login/recovery` an invitation link and an app's approval in a headless browser at 390 × 844.
+## Approving a TV
+
+The person compares the code with the one on the TV, twice. The page is dense so that the code and the buttons are visible together on a phone, also with three households.
+
+![Approving a TV on a phone](tv-phone.png)
+
+The pictures show a throwaway server with made-up data. To take them again, run the server as the `verify` skill does and capture `/login`, `/login/password`, `/login/recovery` an invitation link, an app's approval and a TV's approval (`POST /oauth/device_authorization` as `stube-tv`, then its `verification_uri_complete`) in a headless browser at 390 × 844.

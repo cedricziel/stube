@@ -1,4 +1,6 @@
-import 'dart:math' show max;
+import 'dart:async';
+import 'dart:math' show max, min;
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, ValueListenable, defaultTargetPlatform;
@@ -6,10 +8,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/backup_start.dart';
+import 'backup/item_picture.dart';
 import 'backup/restore_check.dart';
 import 'byte_size.dart';
 import 'device_word.dart';
 import 'photos_backup_status.dart';
+import 'texts/backup_headline_words.dart';
+import 'texts/backup_list_words.dart';
+import 'texts/backup_words.dart';
+import 'texts/photos_texts.dart';
 import 'when_words.dart';
 
 /// How many waiting items the "Not backed up" list shows before it says how many more there are
@@ -40,9 +47,13 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     this.restore,
     this.destination,
     this.rules,
+    this.pictures,
     this.range = const PhotosBackupRange(),
     super.key,
   });
+
+  /// Pictures of the listed items; without it the rows carry their mark alone.
+  final BackupItemPictures? pictures;
 
   /// Where the backup saves to and when it runs, below the lists; none by default.
   final Widget? rules;
@@ -95,7 +106,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
     appBar: AppBar(
-      title: const Text('Backup'),
+      title: Text(PhotosTexts.of(context).backupWords.headline.title),
       actions: actions,
       backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
     ),
@@ -104,7 +115,9 @@ class PhotosBackupStatusScreen extends StatelessWidget {
       child: ValueListenableBuilder<PhotosBackupStatus?>(
         valueListenable: status,
         builder: (context, value, _) => value == null
-            ? const StubeLoading(label: 'Reading the backup state')
+            ? StubeLoading(
+                label: PhotosTexts.of(context).backupWords.headline.reading,
+              )
             : _Body(
                 status: value,
                 onRetryFailed: onRetryFailed,
@@ -116,6 +129,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
                 counting: counting,
                 restore: restore,
                 rules: rules,
+                pictures: pictures,
                 destination: destination,
                 range: range,
                 // What only the person can end, the next automatic backup does not either.
@@ -140,9 +154,11 @@ class _Body extends StatelessWidget {
     required this.restore,
     required this.destination,
     required this.range,
+    required this.pictures,
     required this.rules,
   });
 
+  final BackupItemPictures? pictures;
   final Widget? rules;
 
   final RestoreNotice? restore;
@@ -187,13 +203,15 @@ class _Body extends StatelessWidget {
         _isHeadline(item.hold)) {
       return null;
     }
+    final words = PhotosTexts.of(context).backupWords;
     final label = item.hold.itemLabelOn(
       defaultTargetPlatform,
       automatic: automatic,
+      words: words,
     );
     return item.retryAt == null
         ? label
-        : '$label · next try ${_at(context, item.retryAt!, now())}';
+        : '$label · ${words.headline.nextTry(_at(context, words.headline, item.retryAt!, now()))}';
   }
 
   /// A titled card of items: at most [photosBackupListLimit] [rows] of [count].
@@ -203,12 +221,14 @@ class _Body extends StatelessWidget {
     required IconData icon,
     required Color color,
     required int count,
-    required List<(String, String, String?, String?)> rows,
+    required List<(String, String, String?, String?, String, List<String>)>
+    rows,
     required String moreKey,
     String? note,
   }) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final style = Theme.of(context).textTheme;
+    final words = PhotosTexts.of(context).backupWords.lists;
     final shown = rows.take(photosBackupListLimit).toList();
     return <Widget>[
       _SectionHeader(title: title),
@@ -220,10 +240,25 @@ class _Body extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            for (final (key, name, about, small) in shown)
+            for (final (key, name, about, small, id, why) in shown)
               ListTile(
                 key: ValueKey('photos-backup-$key'),
-                leading: ExcludeSemantics(child: Icon(icon, color: color)),
+                leading: ExcludeSemantics(
+                  child: _Leading(
+                    pictures: pictures,
+                    localId: _localId(id),
+                    mark: Icon(icon, color: color),
+                  ),
+                ),
+                onTap: pictures == null
+                    ? null
+                    : () => _openItem(
+                        context,
+                        pictures!,
+                        id,
+                        why: why,
+                        code: small,
+                      ),
                 title: Text(name, style: style.titleMedium),
                 subtitle: about == null && small == null
                     ? null
@@ -247,7 +282,7 @@ class _Body extends StatelessWidget {
             if (count > shown.length)
               ListTile(
                 title: Text(
-                  'and ${_items(count - shown.length)} more',
+                  words.more(count - shown.length),
                   key: ValueKey('photos-backup-$moreKey-more'),
                 ),
               ),
@@ -262,6 +297,7 @@ class _Body extends StatelessWidget {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final scheme = Theme.of(context).colorScheme;
     final othersCount = max(status.stillToSend, status.waiting.length);
+    final words = PhotosTexts.of(context).backupWords.lists;
     return Center(
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: tokens.breakpointCompact),
@@ -296,7 +332,7 @@ class _Body extends StatelessWidget {
                       child: TextButton(
                         key: const ValueKey('photos-backup-reload'),
                         onPressed: onReload,
-                        child: const Text('Try again'),
+                        child: Text(PhotosTexts.of(context).tryAgain),
                       ),
                     ),
                 ],
@@ -309,50 +345,73 @@ class _Body extends StatelessWidget {
                   if (status.failedCount > 0)
                     ..._group(
                       context,
-                      title: 'Couldn’t back up · ${status.failedCount}',
+                      title: words.couldNot(status.failedCount),
                       icon: Icons.error_outline,
                       color: scheme.error,
                       count: status.failedCount,
                       rows: [
                         for (final item in status.failed)
-                          ('failed-${item.id}', item.name, item.reason, null),
+                          (
+                            'failed-${item.id}',
+                            item.name,
+                            item.reason,
+                            null,
+                            item.id,
+                            [item.reason],
+                          ),
                       ],
                       moreKey: 'failed',
                     ),
                   if (status.withoutEditCount > 0)
                     ..._group(
                       context,
-                      title: status.withoutEditCount == 1
-                          ? '1 item is backed up without your edit'
-                          : '${status.withoutEditCount} items are backed up '
-                                'without your edits',
-                      note:
-                          '${status.withoutEditCount == 1 ? 'The original is' : 'The originals are'} '
-                          'backed up. Edits or slow motion made on this '
-                          '${deviceWord()} are not included yet.',
+                      title: words.withoutEditTitle(status.withoutEditCount),
+                      note: words.withoutEditNote(
+                        status.withoutEditCount,
+                        deviceWord(),
+                      ),
                       icon: Icons.info_outline,
                       color: scheme.onSurfaceVariant,
                       count: status.withoutEditCount,
                       rows: [
                         for (final item in status.withoutEdit)
-                          ('original-${item.id}', item.name, null, null),
+                          (
+                            'original-${item.id}',
+                            item.name,
+                            null,
+                            null,
+                            item.id,
+                            [words.withoutEditNote(1, deviceWord())],
+                          ),
                       ],
                       moreKey: 'without-edit',
                     ),
                   if (status.tooLargeCount > 0)
                     ..._group(
                       context,
-                      title: 'Too large for Stube · ${status.tooLargeCount}',
-                      note:
-                          'Stube can’t take files this large, so don’t delete '
-                          '${status.tooLargeCount == 1 ? 'it' : 'them'} from this '
-                          '${deviceWord()}.',
+                      title: words.tooLargeTitle(status.tooLargeCount),
+                      note: words.tooLargeNote(
+                        status.tooLargeCount,
+                        deviceWord(),
+                      ),
                       icon: Icons.phone_android,
                       color: scheme.onSurfaceVariant,
                       count: status.tooLargeCount,
                       rows: [
                         for (final item in status.tooLarge)
-                          ('waiting-${item.id}', item.name, item.detail, null),
+                          (
+                            'waiting-${item.id}',
+                            item.name,
+                            item.detail,
+                            null,
+                            item.id,
+                            [
+                              item.hold.messageOn(
+                                defaultTargetPlatform,
+                                words: PhotosTexts.of(context).backupWords,
+                              ),
+                            ],
+                          ),
                       ],
                       moreKey: 'too-large',
                     ),
@@ -361,8 +420,8 @@ class _Body extends StatelessWidget {
                       context,
                       // Nothing of these is still to be sent, so no row says it is.
                       title: _onlyUnconfirmed(status)
-                          ? 'Not confirmed yet · $othersCount'
-                          : 'Waiting · $othersCount',
+                          ? words.notConfirmed(othersCount)
+                          : words.waitingTitle(othersCount),
                       icon: Icons.schedule,
                       color: scheme.onSurfaceVariant,
                       count: othersCount,
@@ -375,6 +434,15 @@ class _Body extends StatelessWidget {
                                 ? null
                                 : _about(context, item),
                             item.detail,
+                            item.id,
+                            [
+                              if (!_onlyUnconfirmed(status))
+                                item.hold.messageOn(
+                                  defaultTargetPlatform,
+                                  words: PhotosTexts.of(context).backupWords,
+                                  automatic: automatic,
+                                ),
+                            ],
                           ),
                       ],
                       moreKey: 'waiting',
@@ -429,48 +497,47 @@ class _Headline extends StatelessWidget {
   final bool automatic;
 
   /// The headline of a backup at rest that is not simply "All backed up".
-  String _idleWords() {
-    if (!status.isAllConfirmed) return _idleHeadline(status);
-    const nothing = 'Nothing waiting to back up';
+  String _idleWords(BackupHeadlineWords words) {
+    if (!status.isAllConfirmed) return _idleHeadline(status, words);
+    final nothing = words.nothingWaiting;
     // What the last backup took is not known to be what is chosen now, so nothing is said of
     // it until the count is in.
-    if (counting) return _checking;
+    if (counting) return words.checking;
     // An item without its edit: nothing is left to send, and "all" would claim too much.
-    if (status.withoutEditCount > 0 && notRecorded == 0) return _backedUp;
+    if (status.withoutEditCount > 0 && notRecorded == 0) return words.backedUp;
     if (selection != null && !selection!.known) return nothing;
     final unrecorded = notRecorded;
     if (unrecorded == null) return nothing;
     if (unrecorded > 0) {
-      return _notRecorded(unrecorded, automatic: automatic);
+      return words.notRecorded(unrecorded, automatic: automatic);
     }
     final range = this.range;
     if (range == null) return nothing;
-    final what = switch (range) {
-      PhotosBackupRange(selectedAlbums: true, videosLeftOut: true) =>
-        'Photos in your selected albums',
-      PhotosBackupRange(selectedAlbums: true) => 'Your selected albums',
-      PhotosBackupRange(videosLeftOut: true) => 'All photos',
+    final from = switch (start) {
+      BackupStartsOn(:final day) => day,
       _ => null,
     };
     if (selection != null && start is! BackupStartUnknown) {
-      return _selectionHeadline(
-        selection!,
-        start,
+      return words.selectionBackedUp(
+        selection!.count,
+        from,
         videos: !range.videosLeftOut,
       );
     }
     return switch (start) {
-      BackupStartsAllTime() => switch (range) {
-        PhotosBackupRange(selectedAlbums: true) => '$what are backed up',
-        _ => '$what backed up',
-      },
-      BackupStartsOn(:final day) => 'Up to date from ${photosBackupDay(day)}',
+      BackupStartsAllTime() => words.rangeBackedUp(
+        selectedAlbums: range.selectedAlbums,
+        videosLeftOut: range.videosLeftOut,
+      ),
+      BackupStartsOn(:final day) => words.upToDateFrom(day),
       BackupStartUnknown() => nothing,
     };
   }
 
   @override
   Widget build(BuildContext context) {
+    final says = PhotosTexts.of(context);
+    final words = says.backupWords.headline;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final style = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
@@ -502,31 +569,39 @@ class _Headline extends StatelessWidget {
     final muted = style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant);
     final Widget lead = switch (status.phase) {
       PhotosBackupPhase.unknown => Text(
-        'Still looking through the photos on this ${deviceWord()}',
+        words.stillLooking(deviceWord()),
         style: style.titleMedium,
       ),
-      PhotosBackupPhase.unreadable => const StubeMessageBlock.error(
-        message: 'Couldn’t read how your backup is doing.',
+      PhotosBackupPhase.unreadable => StubeMessageBlock.error(
+        message: words.unreadable,
       ),
       PhotosBackupPhase.idle when status.failedCount > 0 => Text(
-        '${_items(status.failedCount)} couldn’t be backed up',
+        words.couldNotBeBackedUp(status.failedCount),
         style: style.titleMedium,
       ),
       PhotosBackupPhase.idle => Text(
-        allBackedUp ? _allBackedUp : _idleWords(),
+        allBackedUp ? words.allBackedUp : _idleWords(words),
         style: style.titleMedium,
       ),
       PhotosBackupPhase.backingUp => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(_backingUp(progress!), style: style.titleMedium),
+          Text(
+            words.backingUp(progress!.totalItems, progress.doneItems),
+            style: style.titleMedium,
+          ),
           if (destination case final destination?)
             Text(destination, style: muted),
         ],
       ),
       PhotosBackupPhase.waiting || PhotosBackupPhase.paused => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: _held(hold!, style.titleMedium, muted),
+        children: _held(
+          hold!,
+          PhotosTexts.of(context).backupWords,
+          style.titleMedium,
+          muted,
+        ),
       ),
     };
     final failed = status.lastRunError;
@@ -558,7 +633,7 @@ class _Headline extends StatelessWidget {
               (notRecorded ?? 0) == 0 &&
               status.waiting.any((item) => item.hold.endsByItself)) ...<Widget>[
             SizedBox(height: tokens.space1),
-            Text(_carriesOn, style: style.bodyMedium),
+            Text(words.carriesOn, style: style.bodyMedium),
           ],
           // Below a headline about something else, else it is the headline above.
           if ((notRecorded ?? 0) > 0 &&
@@ -568,7 +643,7 @@ class _Headline extends StatelessWidget {
                   (selection?.known ?? true))) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text(
-              _notRecorded(notRecorded!, automatic: automatic),
+              words.notRecorded(notRecorded!, automatic: automatic),
               style: style.bodyMedium,
             ),
           ],
@@ -576,8 +651,7 @@ class _Headline extends StatelessWidget {
               status.phase != PhotosBackupPhase.backingUp) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text(
-              '${_items(status.unreadSharedCount)} couldn’t be read from '
-              'iCloud. Stube tries again later.',
+              words.unreadShared(status.unreadSharedCount),
               style: style.bodyMedium,
             ),
           ],
@@ -586,43 +660,44 @@ class _Headline extends StatelessWidget {
               status.phase == PhotosBackupPhase.idle &&
               !status.isAllConfirmed) ...<Widget>[
             SizedBox(height: tokens.space1),
-            Text(_checking, style: style.bodyMedium),
+            Text(words.checking, style: style.bodyMedium),
           ],
           if (selection?.known ?? false) ...<Widget>[
             SizedBox(height: tokens.space1),
-            Text(
-              'Your other photos are not backed up.',
-              style: style.bodyMedium,
-            ),
+            Text(words.otherPhotosNotBackedUp, style: style.bodyMedium),
           ],
           if (status.phase == PhotosBackupPhase.idle &&
               status.isAllConfirmed &&
               (range?.selectedAlbums ?? false)) ...<Widget>[
             SizedBox(height: tokens.space1),
-            Text('Other photos aren’t included.', style: style.bodyMedium),
+            Text(words.otherPhotosNotIncluded, style: style.bodyMedium),
           ],
           // With every headline that says something is backed up.
           if (status.phase == PhotosBackupPhase.idle &&
               (status.isAllConfirmed ||
-                  _idleHeadline(status).startsWith(_backedUp)) &&
+                  _idleHeadline(status, words).startsWith(words.backedUp)) &&
               (range?.videosLeftOut ?? false)) ...<Widget>[
             SizedBox(height: tokens.space1),
-            Text(_videosLeftOut(), style: style.bodyMedium),
+            Text(
+              words.videosLeftOut(
+                deviceWord(),
+                livePhotos: defaultTargetPlatform == TargetPlatform.iOS,
+              ),
+              style: style.bodyMedium,
+            ),
           ],
           if (start is BackupStartsOn &&
               status.phase == PhotosBackupPhase.idle &&
               status.isClean) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text(
-              'Older photos and videos on this ${deviceWord()} aren’t included.',
+              words.olderNotIncluded(deviceWord()),
               style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
           if (failed) ...<Widget>[
             SizedBox(height: tokens.space1),
-            const StubeMessageBlock.error(
-              message: 'The last backup stopped because of a problem.',
-            ),
+            StubeMessageBlock.error(message: words.lastRunFailed),
           ],
           if (held &&
               hold != null &&
@@ -630,19 +705,20 @@ class _Headline extends StatelessWidget {
               retryNotBefore != null) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text(
-              'Next try: ${_at(context, retryNotBefore, now())}',
+              words.nextTry(_at(context, words, retryNotBefore, now())),
               style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
           if (failedAtRest) ...<Widget>[
             SizedBox(height: tokens.space2),
             Text(
-              _keepThem(
+              words.keepThem(
                 status.failedCount +
                     max(
                       status.stillToSend,
                       status.sentCount + status.unreadSharedCount,
                     ),
+                deviceWord(),
               ),
               style: style.bodyMedium,
             ),
@@ -650,18 +726,14 @@ class _Headline extends StatelessWidget {
           if (onlyUnconfirmed) ...<Widget>[
             SizedBox(height: tokens.space2),
             Text(
-              status.sentCount == 1
-                  ? 'Keep this item on this ${deviceWord()} until Stube has '
-                        'confirmed it.'
-                  : 'Keep these ${status.sentCount} items on this ${deviceWord()} until '
-                        'Stube has confirmed them.',
+              words.keepUnconfirmed(status.sentCount, deviceWord()),
               style: style.bodyMedium,
             ),
           ] else if (status.sentCount > 0 &&
               status.phase != PhotosBackupPhase.backingUp) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text(
-              'Sent, confirming: ${_items(status.sentCount)}',
+              words.sentConfirming(status.sentCount),
               key: const ValueKey('photos-backup-sent-confirming'),
               style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
@@ -669,7 +741,10 @@ class _Headline extends StatelessWidget {
           if (held && status.stillToSend + status.failedCount > 0) ...<Widget>[
             SizedBox(height: tokens.space2),
             Text(
-              _keepThem(status.stillToSend + status.failedCount),
+              words.keepThem(
+                status.stillToSend + status.failedCount,
+                deviceWord(),
+              ),
               style: style.bodyMedium,
             ),
             if (progress?.totalItems case final total?) ...<Widget>[
@@ -687,7 +762,7 @@ class _Headline extends StatelessWidget {
                 children: <Widget>[
                   Flexible(
                     child: Text(
-                      '${progress.doneItems} sent',
+                      words.sent(progress.doneItems),
                       style: style.bodySmall,
                     ),
                   ),
@@ -695,7 +770,7 @@ class _Headline extends StatelessWidget {
                     child: Text(
                       // Of the same run as what was sent, which may still be among the
                       // waiting ones until the server confirms it.
-                      '${progress.leftItems} waiting',
+                      words.waiting(progress.leftItems!),
                       style: style.bodySmall,
                     ),
                   ),
@@ -703,17 +778,13 @@ class _Headline extends StatelessWidget {
               ),
             ],
             SizedBox(height: tokens.space3),
-            const StubeMessageBlock.info(
-              message:
-                  'Photos already on Stube are skipped when backup '
-                  'continues.',
-            ),
+            StubeMessageBlock.info(message: words.skippedWhenContinued),
           ],
           if (lastRun != null &&
               hold != PhotosBackupHold.systemFull) ...<Widget>[
             SizedBox(height: hold == null ? tokens.space1 : tokens.space3),
             Text(
-              'Last backup: ${whenWords(context, lastRun, now())}',
+              words.lastBackup(whenWords(context, lastRun, now(), says)),
               style: running ? style.bodyMedium : muted,
             ),
           ],
@@ -721,12 +792,13 @@ class _Headline extends StatelessWidget {
           if (status.failedCount > 0) ...<Widget>[
             if (status.retryError) ...<Widget>[
               SizedBox(height: tokens.space3),
-              const StubeMessageBlock.error(
-                message: 'Couldn’t retry those items. Try again.',
-              ),
+              StubeMessageBlock.error(message: words.retryFailed),
             ],
             SizedBox(height: tokens.space3),
-            SizedBox(width: double.infinity, child: _retry(failedAtRest)),
+            SizedBox(
+              width: double.infinity,
+              child: _retry(words, failedAtRest),
+            ),
           ],
         ],
       ),
@@ -734,13 +806,11 @@ class _Headline extends StatelessWidget {
   }
 
   /// The main button at rest; beside a run or a pause it is the quiet one.
-  Widget _retry(bool main) {
+  Widget _retry(BackupHeadlineWords words, bool main) {
     const key = ValueKey('photos-backup-retry-failed');
     final onPressed = status.retryingFailed ? null : onRetryFailed;
     final label = Text(
-      status.retryingFailed
-          ? 'Retrying…'
-          : 'Retry ${_items(status.failedCount)}',
+      status.retryingFailed ? words.retrying : words.retry(status.failedCount),
     );
     return main
         ? FilledButton(key: key, onPressed: onPressed, child: label)
@@ -751,42 +821,48 @@ class _Headline extends StatelessWidget {
   /// for is the headline itself, followed by what happens next.
   List<Widget> _held(
     PhotosBackupHold hold,
+    BackupWords all,
     TextStyle? headline,
     TextStyle? muted,
   ) {
-    if (_fullStorage(hold) case (final whose, final help)) {
+    final words = all.headline;
+    if (_fullStorage(hold, words) case (final whose, final help)) {
       return <Widget>[Text(whose, style: headline), Text(help)];
     }
-    final reason = hold.reasonOn(defaultTargetPlatform);
+    final reason = hold.reasonOn(defaultTargetPlatform, words: all);
     if (_isHeadline(hold)) {
       return <Widget>[
         Text(reason, style: headline),
         Text(
           automatic || !status.holdEnded
-              ? 'Goes on by itself'
-              : 'Press “Back up now” to carry on',
+              ? words.goesOnByItself
+              : words.pressToCarryOn,
           style: muted,
         ),
       ];
     }
     return <Widget>[
       Text(
-        hold.needsPerson ? 'Backup paused' : 'Backup is waiting',
+        hold.needsPerson ? words.paused : words.waitingHeadline,
         style: headline,
       ),
-      Text(_reason(hold), style: hold.needsPerson ? null : muted),
+      Text(_reason(hold, all), style: hold.needsPerson ? null : muted),
     ];
   }
 
   /// Why the backup is held, and whether anything carries on by itself.
-  String _reason(PhotosBackupHold hold) {
+  String _reason(PhotosBackupHold hold, BackupWords words) {
     if (hold.needsPerson) {
-      return hold.reasonOn(defaultTargetPlatform, automatic: automatic);
+      return hold.reasonOn(
+        defaultTargetPlatform,
+        automatic: automatic,
+        words: words,
+      );
     }
-    final reason = hold.reasonOn(defaultTargetPlatform);
+    final reason = hold.reasonOn(defaultTargetPlatform, words: words);
     if (!status.holdEnded) return reason;
     return '$reason. '
-        '${automatic ? _carriesOn : 'Press “Back up now” to carry on.'}';
+        '${automatic ? words.headline.carriesOn : '${words.headline.pressToCarryOn}.'}';
   }
 }
 
@@ -799,23 +875,14 @@ bool _onlyUnconfirmed(PhotosBackupStatus status) =>
     status.stillToSend <= status.sentCount;
 
 /// The headline of a full storage, naming whose, and who can end it; null for another hold.
-(String, String)? _fullStorage(PhotosBackupHold hold) => switch (hold) {
-  PhotosBackupHold.storageFullAccount => (
-    'Your Stube storage is full',
-    'Free up space, then try again.',
-  ),
-  PhotosBackupHold.storageFullHousehold => (
-    'Your household’s Stube storage is full',
-    'Ask the people in your household to free up space.',
-  ),
-  PhotosBackupHold.storageFullInstance => (
-    'The Stube server is full',
-    'Ask the person who runs your Stube to make space.',
-  ),
-  PhotosBackupHold.storageFull => (
-    'Stube’s storage is full',
-    'Backup goes on once there is space again.',
-  ),
+(String, String)? _fullStorage(
+  PhotosBackupHold hold,
+  BackupHeadlineWords words,
+) => switch (hold) {
+  PhotosBackupHold.storageFullAccount => words.accountFull(),
+  PhotosBackupHold.storageFullHousehold => words.householdFull(),
+  PhotosBackupHold.storageFullInstance => words.serverFull(),
+  PhotosBackupHold.storageFull => words.storageFull(),
   _ => null,
 };
 
@@ -823,6 +890,198 @@ bool _onlyUnconfirmed(PhotosBackupStatus status) =>
 bool _isHeadline(PhotosBackupHold hold) =>
     !hold.needsPerson &&
     hold.reasonOn(defaultTargetPlatform).startsWith('Waiting for');
+
+// A row's id is the item's local id and the resource, apart at the last bar.
+String _localId(String id) {
+  final bar = id.lastIndexOf('|');
+  return bar < 0 ? id : id.substring(0, bar);
+}
+
+/// The item's picture, and its list's mark while there is none.
+class _Leading extends StatefulWidget {
+  const _Leading({
+    required this.pictures,
+    required this.localId,
+    required this.mark,
+  });
+
+  final BackupItemPictures? pictures;
+  final String localId;
+  final Widget mark;
+
+  @override
+  State<_Leading> createState() => _LeadingState();
+}
+
+class _LeadingState extends State<_Leading> {
+  late Future<Uint8List?>? _picture = widget.pictures?.thumbnail(
+    widget.localId,
+  );
+
+  @override
+  void didUpdateWidget(_Leading old) {
+    super.didUpdateWidget(old);
+    if (old.localId != widget.localId) {
+      _picture = widget.pictures?.thumbnail(widget.localId);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    return FutureBuilder<Uint8List?>(
+      future: _picture,
+      builder: (_, read) => switch (read.data) {
+        final bytes? => ClipRRect(
+          borderRadius: BorderRadius.circular(tokens.space2),
+          child: Image.memory(
+            bytes,
+            width: tokens.space6 * 2,
+            height: tokens.space6 * 2,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+          ),
+        ),
+        null => widget.mark,
+      },
+    );
+  }
+}
+
+void _openItem(
+  BuildContext context,
+  BackupItemPictures pictures,
+  String id, {
+  required List<String> why,
+  required String? code,
+}) {
+  final localId = _localId(id);
+  // Read here: the dialog is above what sets the screen's language.
+  final words = PhotosTexts.of(context).backupWords;
+  final view = _ItemView(
+    words: words,
+    // A row's id ends in the part it is about.
+    title: words.lists.itemTitle(video: id.endsWith('|video')),
+    small: pictures.thumbnail(localId),
+    large: pictures
+        .large(localId)
+        .timeout(const Duration(seconds: 10), onTimeout: () => null),
+    details: pictures.details(localId),
+    why: why,
+    code: code,
+  );
+  unawaited(
+    showDialog<void>(
+      context: context,
+      builder: (_) => Dialog.fullscreen(child: view),
+    ),
+  );
+}
+
+/// One item large, with what the phone tells of it and why it is listed. The facts and the
+/// small picture do not wait for the large one.
+class _ItemView extends StatelessWidget {
+  const _ItemView({
+    required this.words,
+    required this.title,
+    required this.small,
+    required this.large,
+    required this.details,
+    required this.why,
+    required this.code,
+  });
+
+  final BackupWords words;
+  final String title;
+  final Future<Uint8List?> small;
+  final Future<Uint8List?> large;
+  final Future<BackupItemDetails?> details;
+  final List<String> why;
+  final String? code;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final style = Theme.of(context).textTheme;
+    return Scaffold(
+      appBar: AppBar(leading: const CloseButton(), title: Text(title)),
+      body: SafeArea(
+        child: ListView(
+          padding: EdgeInsets.all(tokens.space4),
+          children: <Widget>[
+            FutureBuilder<Uint8List?>(
+              future: large,
+              builder: (_, big) => FutureBuilder<Uint8List?>(
+                future: small,
+                builder: (_, little) {
+                  final picture = big.data ?? little.data;
+                  if (picture != null) {
+                    // A held box, so nothing below jumps as pictures arrive,
+                    // and the facts stay on screen under it.
+                    final screen = MediaQuery.sizeOf(context);
+                    return SizedBox(
+                      height: min(screen.width, screen.height / 2),
+                      child: Image.memory(
+                        picture,
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                      ),
+                    );
+                  }
+                  final asked =
+                      big.connectionState == ConnectionState.done &&
+                      little.connectionState == ConnectionState.done;
+                  return asked
+                      ? Text(words.lists.noPicture, style: style.bodyLarge)
+                      : const SizedBox.shrink();
+                },
+              ),
+            ),
+            SizedBox(height: tokens.space3),
+            FutureBuilder<BackupItemDetails?>(
+              future: details,
+              builder: (context, read) {
+                final line = _facts(context, read.data);
+                return line.isEmpty
+                    ? const SizedBox.shrink()
+                    : Text(line, style: style.titleMedium);
+              },
+            ),
+            for (final text in why) ...<Widget>[
+              SizedBox(height: tokens.space3),
+              Text(text, style: style.bodyLarge),
+            ],
+            if (code case final code?) ...<Widget>[
+              SizedBox(height: tokens.space1),
+              Text(code, style: style.bodySmall),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// The day and time, to find the item by in Photos, with its length and size.
+  String _facts(BuildContext context, BackupItemDetails? item) {
+    final taken = item?.taken?.toLocal();
+    final time = taken == null
+        ? null
+        : MaterialLocalizations.of(context).formatTimeOfDay(
+            TimeOfDay.fromDateTime(taken),
+            alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+          );
+    return [
+      if (taken != null) '${words.headline.day(taken)}, $time',
+      if (item?.length case final length?) _length(length),
+      // A size does not break between its number and its unit.
+      if (item?.bytes case final bytes?)
+        byteSize(bytes).replaceAll(' ', '\u00a0'),
+    ].join(' · ');
+  }
+}
+
+String _length(Duration length) =>
+    '${length.inMinutes}:${(length.inSeconds % 60).toString().padLeft(2, '0')}';
 
 /// The state as a picture. The words beside it say the same.
 class _Mark extends StatelessWidget {
@@ -915,42 +1174,33 @@ class _Restored extends StatelessWidget {
   /// Whether the app may read only some of the photos.
   final bool limited;
 
-  String? get _lead {
+  String? _lead(BackupListWords words) {
     final status = restore.status;
     final resent = status.resent;
     // True whether they wait, for Wi-Fi say, or are going out.
-    final sending = resent == 0
-        ? null
-        : '${_items(resent)} ${resent == 1 ? 'was' : 'were'} missing and will '
-              'be sent again${restore.off ? ' once backup is on' : ''}.';
+    final sending = resent == 0 ? null : words.resent(resent, off: restore.off);
     if (status.pending) {
       final held = restore.heldUp.firstOrNull;
       final why = restore.checking
-          ? 'Checking that your photos are still there…'
+          ? words.checkingAfterRestore
           : restore.heldUp.isNotEmpty
-          ? 'Stube can’t read '
-                '${held == null ? 'a shared album' : 'the shared album “$held”'}'
-                ', so the check stays open. To finish without it, choose '
-                'only selected ones and switch it off under '
-                '“${defaultTargetPlatform == TargetPlatform.android ? 'Folders' : 'Albums'} '
-                'on this ${deviceWord()}”.'
+          ? words.heldUp(
+              held,
+              deviceWord(),
+              android: defaultTargetPlatform == TargetPlatform.android,
+            )
           : status.unanswered
-          ? 'Stube didn’t answer for some items. It checks again later.'
-          : 'The check hasn’t finished. Stube checks again later.';
-      return [
-        'Stube was restored from an older backup.',
-        why,
-        ?sending,
-      ].join(' ');
+          ? words.unanswered
+          : words.unfinished;
+      return [words.restoredOlder, why, ?sending].join(' ');
     }
     if (!status.report) return null;
     final nothingLost =
         resent == 0 && status.notOnPhone == 0 && status.notCovered == 0;
     return [
-      'Stube was restored.',
+      words.restored,
       ?sending,
-      if (nothingLost)
-        'Everything this ${deviceWord()} sent since then is still there.',
+      if (nothingLost) words.allStillThere(deviceWord()),
     ].join(' ');
   }
 
@@ -960,18 +1210,14 @@ class _Restored extends StatelessWidget {
     final status = restore.status;
     final lost = status.notOnPhone;
     final left = status.notCovered;
-    String gone(int n) =>
-        '${_items(n)} ${n == 1 ? 'is' : 'are'} gone from Stube';
+    final words = PhotosTexts.of(context).backupWords.lists;
     final lines = [
-      ?_lead,
+      ?_lead(words),
       if (lost > 0)
         limited
-            ? '${gone(lost)}. Stube can’t see all your photos, so it can’t send '
-                  '${lost == 1 ? 'it' : 'them'} again.'
-            : '${gone(lost)} and couldn’t be found on this ${deviceWord()}.',
-      if (left > 0)
-        '${gone(left)} and ${left == 1 ? 'is' : 'are'} not part of what is '
-            'backed up now.',
+            ? words.goneUnseen(lost)
+            : words.goneMissing(lost, deviceWord()),
+      if (left > 0) words.goneNotCovered(left),
     ];
     if (lines.isEmpty) return const SizedBox.shrink();
     return Padding(
@@ -990,7 +1236,7 @@ class _Restored extends StatelessWidget {
               TextButton(
                 key: const ValueKey('photos-backup-restore-dismiss'),
                 onPressed: restore.onDismiss,
-                child: const Text('Dismiss'),
+                child: Text(words.dismiss),
               ),
           ],
         ),
@@ -1027,12 +1273,13 @@ class _Sending extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final style = Theme.of(context).textTheme;
+    final words = PhotosTexts.of(context).backupWords.lists;
     final total = progress.totalItems;
     final left = progress.leftItems;
     // Nothing left and the bar short of full: say where the rest went.
     final rest = left == 0 && progress.failedItems > 0
-        ? '${progress.failedItems} failed'
-        : '$left left';
+        ? words.failedCount(progress.failedItems)
+        : words.left(left ?? 0);
     final done = total == null || total == 0
         ? null
         : progress.doneItems / total;
@@ -1042,7 +1289,7 @@ class _Sending extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         const Divider(),
-        if (_bytes(progress) case final detail?) ...<Widget>[
+        if (_bytes(progress, words) case final detail?) ...<Widget>[
           Text(detail, style: style.bodySmall),
           SizedBox(height: tokens.space2),
         ],
@@ -1052,9 +1299,7 @@ class _Sending extends StatelessWidget {
             value: done,
             backgroundColor: Theme.of(context).colorScheme.outlineVariant,
             // The value must read as a number; what is left goes with the name.
-            semanticsLabel: left == null
-                ? 'Backup progress'
-                : 'Backup progress, $rest',
+            semanticsLabel: words.progress(left == null ? null : rest),
             semanticsValue: percent,
           ),
         ),
@@ -1076,16 +1321,16 @@ class _Sending extends StatelessWidget {
 }
 
 /// The item under way and the run's bytes, as far as they are known.
-String? _bytes(PhotosBackupProgress progress) {
+String? _bytes(PhotosBackupProgress progress, BackupListWords words) {
   final sent = progress.currentBytesSent;
   final total = progress.currentBytesTotal;
   final all = progress.totalBytes;
   final bytes = sent != null && total != null
-      ? '${byteSize(sent)} of ${byteSize(total)}'
+      ? words.of(byteSize(sent), byteSize(total))
       : all != null
-      ? '${byteSize(progress.doneBytes)} of ${byteSize(all)}'
+      ? words.of(byteSize(progress.doneBytes), byteSize(all))
       : progress.doneBytes > 0
-      ? '${byteSize(progress.doneBytes)} so far'
+      ? words.soFar(byteSize(progress.doneBytes))
       : null;
   final detail = [?progress.currentName, ?bytes].join(' · ');
   return detail.isEmpty ? null : detail;
@@ -1109,103 +1354,45 @@ class _SectionHeader extends StatelessWidget {
   }
 }
 
-/// The words for a clean backup of a library the app may read only in part. The headline
-/// names the selection, never the phone: the rest of it is not backed up.
-String _selectionHeadline(
-  PhotosBackupSelection selection,
-  BackupStart start, {
-  required bool videos,
-}) {
-  final from = switch (start) {
-    BackupStartsOn(:final day) => ' from ${photosBackupDay(day)} on',
-    _ => '',
-  };
-  return switch (selection.count) {
-    1 => 'The item you selected$from is backed up',
-    null =>
-      'The photos ${videos ? 'and videos ' : ''}you selected$from are backed up',
-    final n => 'The $n items you selected$from are backed up',
-  };
-}
-
 /// The words for a run that is not going and not held, and left something over. Every
 /// combination says what is left, so a failure is never reported as success.
-String _idleHeadline(PhotosBackupStatus status) {
+String _idleHeadline(PhotosBackupStatus status, BackupHeadlineWords words) {
   final failed = status.failedCount;
   final sent = status.sentCount;
   final unread = status.unreadSharedCount;
   // Both are among the waiting ones, where those are counted.
   final waiting = max(status.waitingCount, sent + unread);
   if (failed == 0 && unread > 0 && sent == 0 && waiting <= unread) {
-    return '$_backedUp, except ${_items(unread)}';
+    return words.backedUpExcept(unread);
   }
   // What is too large will never be sent, so it does not keep this from being said.
   if (failed == 0 && sent > 0 && unread == 0 && status.stillToSend <= sent) {
-    return 'Sent, waiting for confirmation';
+    return words.sentWaiting;
   }
   if (failed > 0 && waiting > 0) {
-    return '${_items(failed)} failed, ${_items(waiting)} not backed up';
+    return words.failedAndWaiting(failed, waiting);
   }
-  if (failed > 0) return '${_items(failed)} failed to back up';
-  return '${_items(waiting)} not backed up';
+  if (failed > 0) return words.failedToBackUp(failed);
+  return words.notBackedUp(waiting);
 }
-
-/// The headline of a run in progress; while the library is still being read there is no total to
-/// say, so it says what is done so far and nothing about how much is left.
-String _backingUp(PhotosBackupProgress progress) {
-  final total = progress.totalItems;
-  if (total != null) return 'Backing up ${_items(total)}';
-  return progress.doneItems == 0
-      ? 'Looking through your photos'
-      : 'Backing up, ${progress.doneItems} done so far';
-}
-
-const _backedUp = 'Backed up';
-
-/// What videos off leaves on the phone only; an iPhone's Live Photos have a video part.
-String _videosLeftOut() {
-  final keep = 'Keep them on this ${deviceWord()}.';
-  return defaultTargetPlatform == TargetPlatform.iOS
-      ? 'Videos aren’t included, and neither is the video part of Live Photos. '
-            '$keep'
-      : 'Videos aren’t included. $keep';
-}
-
-const _checking = 'Checking for photos that aren’t backed up yet…';
-const _allBackedUp = 'All photos and videos backed up';
-
-const _carriesOn = 'The next automatic backup carries on.';
-
-String _notRecorded(int n, {required bool automatic}) =>
-    '${_items(n)} ${n == 1 ? 'is' : 'are'} not backed up yet. '
-    '${automatic ? _carriesOn : 'Press “Back up now”.'}';
-
-String _items(int n) => n == 1 ? '1 item' : '$n items';
-
-String _keepThem(int n) => n == 1
-    ? '1 item isn’t backed up yet, so keep it on this ${deviceWord()} until '
-          'it is.'
-    : '$n items aren’t backed up yet, so keep them on this ${deviceWord()} '
-          'until they are.';
 
 /// A time in the future ("today at 14:05", "tomorrow at …" falls back to the date).
-String _at(BuildContext context, DateTime at, DateTime now) {
+String _at(
+  BuildContext context,
+  BackupHeadlineWords words,
+  DateTime at,
+  DateTime now,
+) {
   final l10n = MaterialLocalizations.of(context);
-  if (!at.isAfter(now)) return 'now';
+  if (!at.isAfter(now)) return words.now;
   final time = l10n.formatTimeOfDay(TimeOfDay.fromDateTime(at));
   final today = DateTime(now.year, now.month, now.day);
   final day = DateTime(at.year, at.month, at.day);
   return today == day
-      ? 'today at $time'
-      : '${l10n.formatMediumDate(at)} at $time';
+      ? words.todayAt(time)
+      : words.dateAt(l10n.formatMediumDate(at), time);
 }
 
-/// A day as the backup screens write it.
-String photosBackupDay(DateTime day) {
-  const months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', //
-  ];
-  final local = day.toLocal();
-  return '${local.day} ${months[local.month - 1]} ${local.year}';
-}
+/// A day as the backup screens write it, in English.
+String photosBackupDay(DateTime day) =>
+    const EnglishBackupHeadlineWords().day(day);

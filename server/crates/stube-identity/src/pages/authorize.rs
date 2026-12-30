@@ -21,7 +21,6 @@ use super::texts::{self, Texts};
 use super::{Pages, csrf, message, message_in, rate_limited, unavailable};
 use crate::accounts::Account;
 use crate::authn::session::{Pending, Session};
-use crate::crypto::fill_random;
 use crate::oauth::authorize::{
     Approval, AuthorizeRequest, Authorizer, CORE_ADMIN, CodeGrant, ErrorRedirect, GrantResource,
     INSTANCE_ADMIN, Membership, Rejection,
@@ -32,7 +31,7 @@ use crate::oauth::clients::ClientKind;
 const FORM: &str = "authorize";
 
 /// Where sign-in may return to: a resumed authorization request, an
-/// invitation page or the account's own sign-in methods.
+/// invitation page, a device's code or the account's own sign-in methods.
 #[must_use]
 pub(super) fn valid_next(next: &str) -> Option<&str> {
     let authorize = next.starts_with("/oauth/authorize?")
@@ -44,7 +43,8 @@ pub(super) fn valid_next(next: &str) -> Option<&str> {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     });
-    (authorize || invite || next == "/account/security").then_some(next)
+    (authorize || invite || super::device::valid_next(next) || next == "/account/security")
+        .then_some(next)
 }
 
 fn error_page(detail: &str) -> Response {
@@ -194,10 +194,17 @@ async fn proceed(
         return sign_in_first(authorizer, req, query);
     }
     let first_party = req.client.kind == ClientKind::FirstParty;
-    // A third-party client within an existing grant needs no page. Grants
-    // say nothing about `/mcp`, whose approval the MCP consent extension
-    // records (design.md §6), so an `/mcp` request always asks.
-    if !first_party
+    // A third-party client within an existing grant needs no page, unless the
+    // request returned from interactive sign-in: the sign-in form's
+    // `form-action 'self'` would block a 303 to the client, so the Allow page
+    // (with its widened `form-action`) must show first. Presence of the parsed
+    // marker is enough for that; validity is checked separately for freshness
+    // and trust, and `prompt=none` still answers silently. Grants say nothing
+    // about `/mcp`, whose approval the MCP consent extension records
+    // (design.md §6), so an `/mcp` request always asks.
+    let returned_from_sign_in = Authorizer::has_sign_in_marker(query);
+    if (!returned_from_sign_in || req.prompt.none)
+        && !first_party
         && !req.prompt.consent
         && req.resource == authorizer.api_resource()
         && let [membership] = memberships.as_slice()
@@ -245,11 +252,9 @@ async fn proceed(
             "the person must confirm this request",
         ));
     }
-    let mut id = [0u8; 16];
-    if fill_random(&mut id).is_err() {
+    let Some(id) = super::pending_id() else {
         return unavailable();
-    }
-    let id = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, id);
+    };
     let clean = authorizer.without_marker(query);
     // The scopes the page names; an answer that would issue more shows
     // the page again.
@@ -399,9 +404,9 @@ fn consent_blocks(
         .collect()
 }
 
-struct HouseholdChoice {
-    id: String,
-    name: String,
+pub(super) struct HouseholdChoice {
+    pub(super) id: String,
+    pub(super) name: String,
 }
 
 #[derive(Template)]
@@ -937,6 +942,11 @@ mod tests {
         assert!(valid_next("//evil.example/oauth/authorize?").is_none());
         assert!(valid_next("https://evil.example/oauth/authorize?").is_none());
         assert!(valid_next("/oauth/authorize?\\x").is_none());
+        assert!(valid_next("/device").is_some());
+        assert!(valid_next("/device?user_code=WDJB-MJHT").is_some());
+        assert!(valid_next("/device?user_code=WDJB-MJHT&next=//evil").is_none());
+        assert!(valid_next("/device?user_code=").is_none());
+        assert!(valid_next("/device/decision").is_none());
         assert!(valid_next("/invite/AbC-_9").is_some());
         assert!(valid_next("/invite/").is_none());
         assert!(valid_next("/invite/x/../../evil").is_none());

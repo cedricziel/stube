@@ -7,7 +7,8 @@ import 'package:stube_ui/stube_ui.dart';
 import 'backup/overdue_backup.dart';
 import 'backup/restore_attention.dart';
 import 'photos_backup_status.dart';
-import 'photos_backup_status_screen.dart' show photosBackupDay;
+import 'texts/backup_words.dart';
+import 'texts/photos_texts.dart';
 
 /// Says that automatic backup has not succeeded for a day, what a restore of the server left to
 /// know, or both, and takes no space when there is neither. It asks [read] and [restore] when it
@@ -45,7 +46,8 @@ class OverdueBackupNotice extends StatefulWidget {
 
 class _OverdueBackupNoticeState extends State<OverdueBackupNotice>
     with WidgetsBindingObserver {
-  String? _message;
+  RestoreAttention? _restore;
+  OverdueBackup? _overdue;
   StreamSubscription<Object?>? _changes;
   var _inFront = false;
   var _reads = 0;
@@ -75,13 +77,11 @@ class _OverdueBackupNoticeState extends State<OverdueBackupNotice>
     final read = ++_reads;
     final restore = await widget.restore?.call();
     final overdue = await widget.read();
-    final said = [
-      if (restore != null) _restoreWords(restore),
-      if (overdue != null) _words(overdue),
-    ];
-    final message = said.isEmpty ? null : said.join(' ');
     if (!mounted || read != _reads) return;
-    setState(() => _message = message);
+    setState(() {
+      _restore = restore;
+      _overdue = overdue;
+    });
   }
 
   @override
@@ -94,14 +94,22 @@ class _OverdueBackupNoticeState extends State<OverdueBackupNotice>
 
   @override
   Widget build(BuildContext context) {
-    final words = _message;
-    if (words == null) return const SizedBox.shrink();
+    // Without a way to open it, this is on the Backup screen and speaks its language; the
+    // library it is also shown on does not yet.
+    final says = widget.onOpen == null
+        ? PhotosTexts.of(context).backupWords
+        : const EnglishBackupWords();
+    final said = [
+      if (_restore case final restore?) _restoreWords(says, restore),
+      if (_overdue case final overdue?) _words(says, overdue),
+    ];
+    if (said.isEmpty) return const SizedBox.shrink();
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final open = widget.onOpen;
     final message = Semantics(
       container: true,
       liveRegion: true,
-      child: StubeMessageBlock.error(message: words),
+      child: StubeMessageBlock.error(message: said.join(' ')),
     );
     if (open == null) {
       return Padding(
@@ -137,24 +145,19 @@ class _OverdueBackupNoticeState extends State<OverdueBackupNotice>
     );
   }
 
-  static String _restoreWords(RestoreAttention restore) => [
-    if (restore.gone == 1) '1 item is gone from Stube since it was restored.',
-    if (restore.gone > 1)
-      '${restore.gone} items are gone from Stube since it was restored.',
-    if (restore.heldUp)
-      'A shared album is holding up the check of your photos'
-          // Already said by the count before it.
-          '${restore.gone > 0 ? '' : ' after Stube was restored'}.',
+  static String _restoreWords(BackupWords says, RestoreAttention restore) => [
+    if (restore.gone > 0) says.rules.goneSinceRestore(restore.gone),
+    // Already said by the count before it.
+    if (restore.heldUp) says.rules.albumHoldsUp(saidRestore: restore.gone > 0),
   ].join(' ');
 
-  static String _words(OverdueBackup overdue) {
+  static String _words(BackupWords says, OverdueBackup overdue) {
     final code = overdue.stopReason;
     final hold = code == null ? null : PhotosBackupHold.fromCode(code);
-    final label = hold?.itemLabelOn(defaultTargetPlatform);
+    final label = hold?.itemLabelOn(defaultTargetPlatform, words: says);
     final reason = label == null
         ? ''
-        : ' Last try: $label${label.endsWith('.') ? '' : '.'}';
-    return 'Automatic backup has not finished since '
-        '${photosBackupDay(overdue.since)}.$reason';
+        : ' ${says.rules.lastTry(label)}${label.endsWith('.') ? '' : '.'}';
+    return '${says.rules.overdueSince(says.headline.day(overdue.since))}$reason';
   }
 }

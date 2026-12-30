@@ -8,7 +8,7 @@ Builds each household's photo and video library from the files Files holds, extr
 
 ### Requirement: Assets are created from Files events with backfill
 
-The `photos` module SHALL maintain exactly one `photos/asset` per image or video file of a household, created from `dev.stube.files.file.*` events and their `.snapshot` records through a subscriber declared with `backfill: true`. Files on external mounts SHALL be indexed exactly like managed files. Files of other media types SHALL be ignored. Photos SHALL never store a copy of an original.
+The `photos` module SHALL maintain exactly one `photos/asset` per image or video file of a household, created from `dev.stube.files.file.*` events and their `.snapshot` records through a subscriber declared with `backfill: true`. A file on an external mount SHALL get an asset too, but no job reads its content yet (`files` design D14, #2824), so the asset does not become `ready`. Files of other media types SHALL be ignored. Photos SHALL never store a copy of an original.
 
 #### Scenario: New upload becomes an asset
 
@@ -25,10 +25,10 @@ The `photos` module SHALL maintain exactly one `photos/asset` per image or video
 - **WHEN** the same `file.created` event, or a snapshot record of a file whose version is unchanged, is delivered twice
 - **THEN** the household still has one asset for that file and no second `asset.created` event is published
 
-#### Scenario: External mount file
+#### Scenario: External mount file is not indexed yet
 
 - **WHEN** Files publishes `file.created` for a file with `storage` `external` on a read-only mount
-- **THEN** an asset is created and processed like a managed file, and no write is attempted on the mount
+- **THEN** an asset is created, no job reads the file, the asset is not `ready` and is missing from the timeline, and no write is attempted on the mount
 
 #### Scenario: Non-media file ignored
 

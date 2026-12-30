@@ -5,6 +5,7 @@
     Button,
     Checkbox,
     EmptyState,
+    formAboveKeyboard,
     itemMenu,
     Menu,
     MenuButton,
@@ -651,7 +652,11 @@
           </EmptyState>
         {/if}
       </div>
-      <div class="person" data-beside={beside || undefined}>
+      <div
+        class="person"
+        data-beside={beside || undefined}
+        {@attach formAboveKeyboard}
+      >
         {#if form?.route === IMPORT}
           <Import
             bind:this={view}
@@ -772,10 +777,9 @@
     overflow: hidden auto;
   }
   .person {
-    container: person / inline-size;
+    container: person / size;
+    block-size: calc(100% - var(--keyboard, 0px));
     overflow: auto;
-    /* Keeps the field with the focus above the buttons of the form. */
-    scroll-padding-block-end: 5rem;
   }
   .panes:not(.beside, .open) .person,
   .panes.open:not(.beside) .people {

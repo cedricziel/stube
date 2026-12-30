@@ -232,9 +232,9 @@ pub(crate) async fn call(
                     .map_err(|_| {
                         Problem::validation([FieldError::new("/id", "expected a global file ID")])
                     })?;
-            let (_, bytes, version) =
+            let (_, bytes, tag) =
                 crate::download::bounded_content(ctx, principal, &id, 1024 * 1024).await?;
-            let tag = format!("\"{version}\"");
+            let tag = format!("\"{}\"", tag.opaque());
             return Ok(match String::from_utf8(bytes) {
                 Ok(content) => json!({"id":id,"content":content,"content_etag":tag}),
                 Err(binary) => {

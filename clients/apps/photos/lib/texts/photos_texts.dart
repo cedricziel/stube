@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import '../account_selection.dart' show SignOutRecoveryStatus;
+import 'backup_words.dart';
 import 'de.dart';
 import 'en.dart';
 
@@ -26,6 +27,9 @@ abstract class PhotosTexts {
     StubeLanguage.german => const GermanPhotosTexts(),
     StubeLanguage.germanFormal => const FormalGermanPhotosTexts(),
   };
+
+  /// The words of the Backup screen.
+  BackupWords get backupWords;
 
   /// What the app is for, on the first page.
   String get welcome;

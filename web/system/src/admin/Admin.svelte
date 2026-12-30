@@ -27,7 +27,16 @@
 </script>
 
 {#if canAdmin(ctx.session.role)}
-  <Sectioned {ctx} label={t.admin.label} sections={adminSections()} />
+  <!-- Wait for the whole list, so no row appears above another later. -->
+  {#await isInstanceAdmin(ctx) then instanceAdmin}
+    <Sectioned
+      {ctx}
+      label={t.admin.label}
+      sections={adminSections(instanceAdmin)}
+      drill
+      home="/overview"
+    />
+  {/await}
 {:else}
   {#await isInstanceAdmin(ctx) then instanceAdmin}
     <!-- Who runs the server without managing this household still hears of backups and

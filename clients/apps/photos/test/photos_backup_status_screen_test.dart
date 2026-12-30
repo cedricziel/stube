@@ -1,8 +1,13 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_start.dart';
+import 'package:photos/backup/item_picture.dart';
 import 'package:photos/backup/restore_check.dart';
+import 'package:photos/byte_size.dart';
 import 'package:photos/device_word.dart';
 import 'package:photos/photos_backup_status.dart';
 import 'package:photos/photos_backup_status_screen.dart';
@@ -62,6 +67,172 @@ void main() {
     expect(find.textContaining('not backed up'), findsNothing);
     expect(find.textContaining('All photos'), findsNothing);
     expect(find.text('Backed up'), findsOneWidget);
+  });
+
+  Future<void> openItem(
+    WidgetTester tester,
+    _Pictures pictures, {
+    String id = 'A/L0/001|video',
+  }) async {
+    status.value = PhotosBackupStatus(
+      phase: PhotosBackupPhase.idle,
+      waitingCount: 1,
+      waiting: [
+        PhotosBackupWaitingItem(
+          id: id,
+          name: 'Row name',
+          hold: PhotosBackupHold.originalCloud,
+          detail: 'Error code: CloudPhotoLibraryErrorDomain.82',
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+          child: child!,
+        ),
+        home: PhotosBackupStatusScreen(
+          status: status,
+          onRetryFailed: () {},
+          now: () => _now,
+          pictures: pictures,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Row name'));
+    await tester.pumpAndSettle();
+  }
+
+  Finder inView(Finder finder) =>
+      find.descendant(of: find.byType(Dialog), matching: finder);
+
+  Uint8List shown(WidgetTester tester) =>
+      (tester.widget<Image>(inView(find.byType(Image))).image as MemoryImage)
+          .bytes;
+
+  testWidgets('a_row_shows_its_picture_and_opens_it_large', (tester) async {
+    final large = Uint8List.fromList(_pixel);
+    final pictures = _Pictures(Future.value(large));
+    await openItem(tester, pictures);
+
+    expect(pictures.asked.toSet(), {'A/L0/001'});
+    expect(identical(shown(tester), large), isTrue);
+    expect(inView(find.text('Video')), findsOneWidget);
+    expect(inView(find.text('Row name')), findsNothing);
+    expect(
+      inView(
+        find.text(
+          '3 Jun 2026, 14:32 · 1:05 · ${byteSize(2500000).replaceAll(' ', '\u00a0')}',
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      inView(
+        find.text(
+          PhotosBackupHold.originalCloud.messageOn(defaultTargetPlatform),
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      inView(find.text('Error code: CloudPhotoLibraryErrorDomain.82')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byType(CloseButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(CloseButton), findsNothing);
+  });
+
+  testWidgets('a_large_picture_that_never_comes_leaves_the_small_one', (
+    tester,
+  ) async {
+    await openItem(
+      tester,
+      _Pictures(Completer<Uint8List?>().future),
+      id: 'A/L0/001|photo',
+    );
+
+    expect(inView(find.text('Photo')), findsOneWidget);
+    expect(identical(shown(tester), _pixel), isTrue);
+    expect(inView(find.textContaining('3 Jun 2026, 14:32')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 11));
+    expect(identical(shown(tester), _pixel), isTrue);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
+  testWidgets('the_top_card_speaks_the_apps_language', (tester) async {
+    status.value = PhotosBackupStatus(
+      phase: PhotosBackupPhase.paused,
+      hold: PhotosBackupHold.storageFullAccount,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: StubeLanguageScope(
+          language: StubeLanguage.germanFormal,
+          child: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () {},
+            now: () => _now,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Sicherung'), findsOneWidget);
+    expect(find.text('Ihr Speicher in Stube ist voll'), findsOneWidget);
+    expect(find.textContaining('Geben Sie Speicher frei'), findsOneWidget);
+  });
+
+  testWidgets('the_lists_and_the_large_view_speak_the_apps_language', (
+    tester,
+  ) async {
+    status.value = PhotosBackupStatus(
+      phase: PhotosBackupPhase.idle,
+      waitingCount: 1,
+      waiting: const [
+        PhotosBackupWaitingItem(
+          id: 'A/L0/001|video',
+          name: 'Row name',
+          hold: PhotosBackupHold.originalCloud,
+        ),
+      ],
+      tooLargeCount: 1,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        // Around the screen only, as where one signed-in page words itself.
+        home: StubeLanguageScope(
+          language: StubeLanguage.german,
+          child: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () {},
+            now: () => _now,
+            pictures: _Pictures(Future.value()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Zu groß für Stube · 1'), findsOneWidget);
+    expect(find.text('Ausstehend · 1'), findsOneWidget);
+
+    await tester.tap(find.text('Row name'));
+    await tester.pumpAndSettle();
+    Finder inDialog(Finder finder) =>
+        find.descendant(of: find.byType(Dialog), matching: finder);
+    expect(inDialog(find.textContaining('3. Juni 2026')), findsOneWidget);
+    expect(
+      inDialog(find.textContaining('iCloud hat es nicht')),
+      findsOneWidget,
+    );
   });
 
   LinearProgressIndicator ring(WidgetTester tester) => tester
@@ -2375,4 +2546,39 @@ void main() {
       );
     });
   });
+}
+
+// A one-pixel PNG.
+final _pixel = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA'
+  '60e6kgAAAABJRU5ErkJggg==',
+);
+
+final class _Pictures implements BackupItemPictures {
+  _Pictures(this._large);
+
+  final Future<Uint8List?> _large;
+  final asked = <String>[];
+
+  @override
+  Future<Uint8List?> thumbnail(String localId) async {
+    asked.add(localId);
+    return _pixel;
+  }
+
+  @override
+  Future<BackupItemDetails?> details(String localId) async {
+    asked.add(localId);
+    return (
+      taken: DateTime(2026, 6, 3, 14, 32),
+      length: const Duration(seconds: 65),
+      bytes: 2500000,
+    );
+  }
+
+  @override
+  Future<Uint8List?> large(String localId) {
+    asked.add(localId);
+    return _large;
+  }
 }

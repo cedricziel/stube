@@ -32,6 +32,9 @@ pub(crate) async fn end_sign_ins(
     .bind(ABSOLUTE_TIMEOUT)
     .execute(tx.conn())
     .await?;
+    // After the sessions: an approval under way holds its session's row. Before the
+    // families: a code being redeemed holds its own.
+    end_device_requests(tx, Some(account), None).await?;
     // A handoff that held its parent's row has then committed its child, which
     // the next statement sees.
     lock_families(tx, Some(account), None).await?;
@@ -87,6 +90,25 @@ pub(crate) fn accepts(
 ) -> bool {
     signed_out_at
         .is_none_or(|out| auth_time.is_some_and(|at| at.unix_timestamp() > out.unix_timestamp()))
+}
+
+/// Deletes the device requests that `account` approved for `household`, of either when
+/// not given, and that no device has redeemed yet.
+pub(crate) async fn end_device_requests(
+    tx: &mut InstanceTx,
+    account: Option<AccountId>,
+    household: Option<HouseholdId>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM core.device_authorizations WHERE account_id IS NOT NULL \
+           AND ($1::uuid IS NULL OR account_id = $1) \
+           AND ($2::uuid IS NULL OR household_id = $2)",
+    )
+    .bind(account)
+    .bind(household)
+    .execute(tx.conn())
+    .await?;
+    Ok(())
 }
 
 /// Deletes `account`'s open device setup links, of `household` only when given. Before

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 
 import 'device_word.dart';
+import 'texts/backup_words.dart';
 
 /// Why the backup is not sending, or why one item is not backed up yet.
 ///
@@ -276,12 +277,17 @@ enum PhotosBackupHold {
   String get message => messageOn(defaultTargetPlatform);
 
   /// [messageOn] without its "Paused:" or "Waiting:", for under a headline that says so.
-  String reasonOn(TargetPlatform platform, {bool automatic = false}) {
-    final words = messageOn(
+  String reasonOn(
+    TargetPlatform platform, {
+    bool automatic = false,
+    BackupWords words = const EnglishBackupWords(),
+  }) {
+    final said = messageOn(
       platform,
       automatic: automatic,
-    ).replaceFirst(RegExp(r'^(Paused|Waiting): '), '');
-    return '${words[0].toUpperCase()}${words.substring(1)}';
+      words: words,
+    ).replaceFirst(RegExp(r'^(Paused|Waiting|Angehalten|Wartet): '), '');
+    return '${said[0].toUpperCase()}${said.substring(1)}';
   }
 
   /// The short form for a row in the "Not backed up" list, where a long [message] repeated
@@ -291,11 +297,33 @@ enum PhotosBackupHold {
   /// [message] as [platform] reads it, with the device's name: only Apple's have an iCloud.
   /// With [automatic] the phone also backs up by itself, so a hold that a later run can end
   /// says so.
-  String messageOn(TargetPlatform platform, {bool automatic = false}) =>
+  String messageOn(
+    TargetPlatform platform, {
+    bool automatic = false,
+    BackupWords words = const EnglishBackupWords(),
+  }) =>
+      words.hold(
+        this,
+        device: deviceWord(platform),
+        android: platform == TargetPlatform.android,
+        automatic: automatic,
+        short: false,
+      ) ??
       _on(platform, (automatic ? _automatic : null) ?? _message);
 
   /// [itemLabel] as [platform] reads it; for [automatic] see [messageOn].
-  String itemLabelOn(TargetPlatform platform, {bool automatic = false}) =>
+  String itemLabelOn(
+    TargetPlatform platform, {
+    bool automatic = false,
+    BackupWords words = const EnglishBackupWords(),
+  }) =>
+      words.hold(
+        this,
+        device: deviceWord(platform),
+        android: platform == TargetPlatform.android,
+        automatic: automatic,
+        short: true,
+      ) ??
       _on(platform, _short ?? (automatic ? _automatic : null) ?? _message);
 
   /// The words while the phone also backs up by itself; null where they are the same.

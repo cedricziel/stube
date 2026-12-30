@@ -112,4 +112,10 @@ abstract class StubeTexts {
   // The licences.
   String get licenses;
   String get licensesMeaning;
+
+  // The navigation. A screen reader hears the counts with the name of a destination.
+  String get more;
+  String get allApps;
+  String countNew(int count);
+  String moreThanNew(int count);
 }

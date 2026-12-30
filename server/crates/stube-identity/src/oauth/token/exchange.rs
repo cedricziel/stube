@@ -168,7 +168,7 @@ impl TokenEndpoint {
                     scopes,
                     family: claims.sid,
                     auth_time,
-                    amr: Vec::new(),
+                    amr: claims.amr.clone(),
                     nonce: None,
                     at: now,
                     answered_at: claims.answered_at(),

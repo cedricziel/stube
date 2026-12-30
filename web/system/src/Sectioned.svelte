@@ -9,6 +9,7 @@
     label,
     sections,
     drill = false,
+    home,
   }: {
     ctx: ModuleContext;
     /** The navigation's accessible name. */
@@ -16,6 +17,8 @@
     sections: Sections;
     /** In a narrow window, the list and then one section, as `AppFrame` does it. */
     drill?: boolean;
+    /** The section the root route shows where it is not the first of the list. */
+    home?: string;
   } = $props();
 
   let path = $state(untrack(() => ctx.route.path));
@@ -25,17 +28,11 @@
     }),
   );
   const shown = $derived(visibleTo(sections, ctx.session.role));
-  const section = $derived(sectionAt(shown, path));
+  const root = $derived(path === "/" || path === "");
+  const section = $derived(sectionAt(shown, path, home));
 </script>
 
-<AppFrame
-  {ctx}
-  {label}
-  {drill}
-  root={path === "/" || path === ""}
-  sections={shown}
-  current={section}
->
+<AppFrame {ctx} {label} {drill} {root} sections={shown} current={section}>
   {#key section}
     <section.view {ctx} />
   {/key}

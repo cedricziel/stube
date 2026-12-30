@@ -786,6 +786,29 @@ When an edited photo or video of the library has no edited version to copy, and 
 - **WHEN** the folder already holds the original
 - **THEN** it is recognised and not uploaded again
 
+### Requirement: The Backup screen speaks the app's language
+
+The Backup screen SHALL be worded in the app's language, German with "du" or "Sie", including its lists, buttons, notices and rules. In German the phone's backup is "Sicherung" and a server's copy "Backup".
+
+#### Scenario: A German phone
+
+- **WHEN** the app's language is German
+- **THEN** no sentence of the Backup screen is English
+
+### Requirement: A listed item can be recognised
+
+Each item the Backup screen lists SHALL show its picture when the phone has one. Tapping it SHALL open a view titled "Photo" or "Video" with that picture, one line of date, time, a video's length and size where known without fetching, then why it is listed, its step and error code. The view SHALL NOT wait for a larger picture: it replaces the small one if it arrives within about 10 seconds, with no spinner.
+
+#### Scenario: Finding the item
+
+- **WHEN** the person taps a listed video
+- **THEN** it opens with its date, time, length, size and the row's reason, and closes again
+
+#### Scenario: The large picture never arrives
+
+- **WHEN** the item is in iCloud only and no large picture is delivered
+- **THEN** the facts and the small picture stay, and nothing keeps spinning
+
 ### Requirement: Backup settings can be changed and backup turned off
 
 The Backup screen SHALL let the person change the album choice, the network rule, the charger rule and whether videos are included on a set-up phone, and the backup settings SHALL let them turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again, which SHALL bring automatic backup back if it was on before. Neither SHALL delete anything on the server or on the phone.

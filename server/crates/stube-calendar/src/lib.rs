@@ -36,7 +36,7 @@ pub struct Calendar(Arc<OnceLock<ModuleCtx>>, import::Slots);
 impl Module for Calendar {
     fn manifest(&self) -> Manifest {
         Manifest::new("calendar", env!("CARGO_PKG_VERSION"))
-            .contract("^1.42")
+            .contract("^1.44")
             .default_enabled(false)
             .protocols(&["caldav"])
             .capabilities(&[

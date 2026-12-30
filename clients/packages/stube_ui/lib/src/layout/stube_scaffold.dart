@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../stube_icon.dart';
+import '../texts/stube_texts.dart';
 import '../theme/tokens.dart';
 import 'stube_count_badge.dart';
 import 'stube_page_bar.dart';
@@ -15,6 +16,7 @@ class StubeDestination {
     required this.label,
     required this.icon,
     required this.page,
+    this.id,
     this.title,
     this.subtitle,
     this.largeTitle = false,
@@ -22,6 +24,10 @@ class StubeDestination {
     this.newCount,
     this.onBack,
   });
+
+  /// What stays the same about the destination when its [label] changes with the language, so that
+  /// a page with [keepAlive] is kept then too. The label by default.
+  final String? id;
 
   /// What the destination is called, in the bar, the rail and the "More" list.
   final String label;
@@ -295,7 +301,9 @@ class _StubeScaffoldState extends State<StubeScaffold> {
         for (final (index, destination) in destinations.indexed)
           if (index == selectedIndex || destination.keepAlive)
             KeyedSubtree(
-              key: ValueKey<String>('page:${destination.label}'),
+              key: ValueKey<String>(
+                'page:${destination.id ?? destination.label}',
+              ),
               child: Offstage(
                 offstage: index != selectedIndex,
                 child: TickerMode(
@@ -312,11 +320,15 @@ class _StubeScaffoldState extends State<StubeScaffold> {
   }
 
   /// The destination's icon, with its count of new things.
-  Widget _icon(StubeDestination destination) =>
-      _counted(destination.icon, [?destination.newCount]);
+  Widget _icon(StubeDestination destination, StubeTexts says) =>
+      _counted(destination.icon, [?destination.newCount], says);
 
   /// The icon [name], badged with the sum of [counts] while above zero.
-  Widget _counted(String name, List<ValueListenable<int>> counts) {
+  Widget _counted(
+    String name,
+    List<ValueListenable<int>> counts,
+    StubeTexts says,
+  ) {
     final icon = StubeIcon(name);
     if (counts.isEmpty) return icon;
     return ListenableBuilder(
@@ -326,8 +338,8 @@ class _StubeScaffoldState extends State<StubeScaffold> {
         if (count < 1) return icon;
         return Semantics(
           label: count > StubeCountBadge.max
-              ? 'more than ${StubeCountBadge.max} new'
-              : '$count new',
+              ? says.moreThanNew(StubeCountBadge.max)
+              : says.countNew(count),
           excludeSemantics: true,
           child: StubeCountBadge(count: count, child: icon),
         );
@@ -338,6 +350,7 @@ class _StubeScaffoldState extends State<StubeScaffold> {
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
+    final says = StubeTexts.ofScreen(context);
     final wide = _isWide();
     final destinations = widget.destinations;
     final shown = _more
@@ -399,7 +412,7 @@ class _StubeScaffoldState extends State<StubeScaffold> {
             Expanded(
               child: StubeSelectionHost(
                 changed: _selectionChanged,
-                child: _frame(wide, destinations, page),
+                child: _frame(wide, destinations, page, says),
               ),
             ),
             if (widget.aboveNavigation case final tray?)
@@ -431,7 +444,7 @@ class _StubeScaffoldState extends State<StubeScaffold> {
                 destinations: <Widget>[
                   for (final (index, destination) in shown.indexed)
                     NavigationDestination(
-                      icon: _Slot(this, index, _icon(destination)),
+                      icon: _Slot(this, index, _icon(destination, says)),
                       label: destination.label,
                     ),
                   if (_more)
@@ -442,9 +455,9 @@ class _StubeScaffoldState extends State<StubeScaffold> {
                         _counted('menu', [
                           for (final hidden in destinations.skip(shown.length))
                             ?hidden.newCount,
-                        ]),
+                        ], says),
                       ),
-                      label: 'More',
+                      label: says.more,
                     ),
                 ],
               ),
@@ -452,7 +465,12 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     );
   }
 
-  Widget _frame(bool wide, List<StubeDestination> destinations, Widget page) {
+  Widget _frame(
+    bool wide,
+    List<StubeDestination> destinations,
+    Widget page,
+    StubeTexts says,
+  ) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -472,7 +490,7 @@ class _StubeScaffoldState extends State<StubeScaffold> {
                       destinations: <NavigationRailDestination>[
                         for (final (index, destination) in destinations.indexed)
                           NavigationRailDestination(
-                            icon: _Slot(this, index, _icon(destination)),
+                            icon: _Slot(this, index, _icon(destination, says)),
                             label: Text(destination.label),
                           ),
                       ],
@@ -492,6 +510,7 @@ class _StubeScaffoldState extends State<StubeScaffold> {
   Future<void> _showMore() async {
     final navigator = Navigator.of(context);
     final strings = MaterialLocalizations.of(context);
+    final says = StubeTexts.ofScreen(context);
     final current = widget.current;
     final destinations = widget.destinations;
     final route = ModalBottomSheetRoute<int>(
@@ -507,11 +526,11 @@ class _StubeScaffoldState extends State<StubeScaffold> {
       showDragHandle: true,
       builder: (context) => SingleChildScrollView(
         child: StubeSheet(
-          title: 'All apps',
+          title: says.allApps,
           children: <Widget>[
             for (final (index, destination) in destinations.indexed)
               ListTile(
-                leading: _icon(destination),
+                leading: _icon(destination, says),
                 title: Text(destination.label),
                 selected: index == current,
                 onTap: () => Navigator.of(context).pop(index),

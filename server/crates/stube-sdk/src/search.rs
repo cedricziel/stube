@@ -502,10 +502,13 @@ pub struct SearchPage {
     pub facets: Vec<FacetValues>,
     /// Whether the counts cover every visible document or only the scanned candidates.
     pub facets_exact: bool,
+    /// Whether the search compared vectors; `false` when it used words only, also because
+    /// the query embedder failed.
+    pub semantic: bool,
 }
 
 impl SearchPage {
-    /// A page.
+    /// A page of a search by words.
     #[must_use]
     pub fn new(
         items: Vec<SearchHit>,
@@ -518,7 +521,15 @@ impl SearchPage {
             next_cursor,
             facets,
             facets_exact,
+            semantic: false,
         }
+    }
+
+    /// Says whether the search compared vectors.
+    #[must_use]
+    pub const fn semantic(mut self, semantic: bool) -> Self {
+        self.semantic = semantic;
+        self
     }
 }
 

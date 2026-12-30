@@ -207,9 +207,23 @@ pub struct Query {
 /// A page of matching rows.
 pub type Page = crate::Page<Row>;
 
+/// A single authorized inventory snapshot. Drop it to cancel a download.
+pub trait Snapshot: Send {
+    /// Complete UTF-8 schema.json with format version, collection and ordered fields.
+    fn schema(&self) -> &[u8];
+    /// A bounded chunk of complete UTF-8 rows.jsonl lines, or None at EOF.
+    fn next(&mut self) -> BoxFuture<'_, Result<Option<Vec<u8>>, Problem>>;
+}
+
 /// Module-bound storage. Pass the gateway completion on keyed mutations.
 /// Before replaying stored JSON, open the collection and recheck current rights.
 pub trait Records: Send + Sync {
+    /// Start a fresh read snapshot only after checking current access.
+    fn export<'a>(
+        &'a self,
+        actor: &'a Principal,
+        id: Uuid,
+    ) -> BoxFuture<'a, Result<Box<dyn Snapshot>, Problem>>;
     /// Read one bounded page, checking current access even on continuation.
     fn query<'a>(
         &'a self,

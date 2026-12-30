@@ -159,4 +159,13 @@ class GermanTexts extends StubeTexts {
   @override
   String get languageNotSaved =>
       'Die Sprache konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es noch einmal.';
+
+  @override
+  String get more => 'Mehr';
+  @override
+  String get allApps => 'Alle Apps';
+  @override
+  String countNew(int count) => '$count neu';
+  @override
+  String moreThanNew(int count) => 'mehr als $count neu';
 }

@@ -393,10 +393,19 @@ jobs:
       contents: read
     uses: ./.github/workflows/ml-models.yml
 
+  # The photo worker's image: amd64, loaded and tested, never pushed. For the same changes.
+  ml-image:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'ml-image')
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/ml-image.yml
+
   # Single required check for the main-branch ruleset.
   ci:
     if: always()
-    needs: [changes, rust, release-db, release-restore, postgres-restore, restore-drill, architecture, deny, machete, dart, swift, api, web, specs, semver, image, decoder-tests, ml-models]
+    needs: [changes, rust, release-db, release-restore, postgres-restore, restore-drill, architecture, deny, machete, dart, swift, api, web, specs, semver, image, decoder-tests, ml-models, ml-image]
     runs-on: ubuntu-latest
     steps:
       # always(): cancelling a run skips a step without it, and this check would pass.
