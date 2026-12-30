@@ -1,6 +1,7 @@
 import '../files_link.dart';
 import 'devices_texts.dart';
 import 'hub_texts.dart';
+import 'list_share_texts.dart';
 import 'members_texts.dart';
 import 'tasks_texts.dart';
 import 'transfers_texts.dart';
@@ -25,6 +26,8 @@ class EnglishHubTexts extends HubTexts {
       "Couldn't copy the ${label.toLowerCase()}.";
   @override
   TasksTexts get tasksTexts => const EnglishTasksTexts();
+  @override
+  ListShareTexts get listShare => const EnglishListShareTexts();
   @override
   String get welcome =>
       "Your family's files and apps, kept on your own server at home.";

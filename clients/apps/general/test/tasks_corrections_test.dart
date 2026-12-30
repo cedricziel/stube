@@ -49,6 +49,9 @@ class _Server extends NativeServer {
   /// Who can edit the household.
   var members = ['Sam', 'Alex'];
 
+  /// The account of Sam, where it matters that it is the person's own.
+  String me = 'sam';
+
   /// Item reads fail.
   bool broken = false;
 
@@ -60,6 +63,11 @@ class _Server extends NativeServer {
 
   /// Whether discovery says that a phone can sync Tasks.
   bool forPhones = false;
+
+  /// The shares of lists, and the changes to them.
+  final shares = <_Row>[];
+  final shareWrites = <String>[];
+  int shareStatus = 200;
 
   /// Which list holds the tasks.
   String filled = 'home';
@@ -156,6 +164,52 @@ class _Server extends NativeServer {
         },
       );
 
+  /// The core's shares, with one page that is about an object or names the account.
+  http.StreamedResponse _share(http.BaseRequest request) {
+    if (request.method == 'GET') {
+      final object = request.url.queryParameters['object'];
+      return _json({
+        'items': [
+          for (final share in shares)
+            if (object == null
+                ? share['subject'] == me
+                : (share['object']! as _Row)['id'] == object)
+              share,
+        ],
+        'next_cursor': null,
+      });
+    }
+    final text = (request as http.Request).body;
+    final body = text.isEmpty ? <String, Object?>{} : jsonDecode(text) as _Row;
+    shareWrites.add(
+      '${request.method} ${body['subject'] ?? ''} ${body['role'] ?? ''}',
+    );
+    if (shareStatus != 200) {
+      return _json({
+        'type': 'urn:stube:problem:conflict',
+        'status': shareStatus,
+      }, shareStatus);
+    }
+    final id = request.url.pathSegments.last;
+    if (request.method == 'DELETE') {
+      shares.removeWhere((share) => share['id'] == id);
+      return _json(<String, Object?>{});
+    }
+    if (request.method == 'PATCH') {
+      return _json(
+        shares.singleWhere((share) => share['id'] == id)..addAll(body),
+      );
+    }
+    shares.add(
+      _sharedWith(
+        body['subject']! as String,
+        role: body['role']! as String,
+        object: body['object']! as String,
+      ),
+    );
+    return _json(shares.last);
+  }
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final path = request.url.path;
@@ -164,7 +218,7 @@ class _Server extends NativeServer {
         'items': [
           for (final name in members)
             {
-              'id': name.toLowerCase(),
+              'id': name == 'Sam' ? me : name.toLowerCase(),
               'display_name': name,
               'username': name.toLowerCase(),
               'role': 'member',
@@ -172,6 +226,7 @@ class _Server extends NativeServer {
         ],
       });
     }
+    if (path.startsWith('/api/v1/shares')) return _share(request);
     if (path == '/api/v1/search') {
       return _json({'facets': <Object>[], 'facets_exact': true, 'items': hits});
     }
@@ -262,6 +317,30 @@ class _Server extends NativeServer {
     return _json(reply);
   }
 }
+
+/// A share of the list "Move house".
+_Row _sharedWith(
+  String subject, {
+  String role = 'viewer',
+  String object = 'stube:tasks:added:house',
+}) => {
+  'id': 'share-$subject',
+  'subject': subject,
+  'role': role,
+  'etag': '"1"',
+  'expires_at': null,
+  'audience': null,
+  'created_at': '2026-01-01T00:00:00Z',
+  'created_by': 'sam',
+  'object': {
+    'id': object,
+    'type': 'tasks/added',
+    'title': 'Move house',
+    'icon': 'list',
+    'deep_link': '/tasks',
+    'updated_at': '2026-01-01T00:00:00Z',
+  },
+};
 
 _Row _hit(String type, String title, String link) => {
   'id': 'stube:tasks:$type:$title',
@@ -1062,6 +1141,283 @@ void main() {
     expect(find.text('Deleted the list “Trip”.'), findsOneWidget);
     expect(find.text('Mlik'), findsOneWidget);
     expect(find.text('Trip'), findsNothing);
+  });
+
+  group('sharing', () {
+    late _Row house;
+    setUp(() {
+      house = {
+        'id': 'house',
+        'name': 'Move house',
+        'legacy': null,
+        'revision': 1,
+        'kind': 'added',
+        'owner': session.record.accountId,
+        'seen_by': 'you',
+        'can_change': true,
+        'tasks': 12,
+      };
+      server
+        ..me = session.record.accountId
+        ..members = ['Sam', 'Alex', 'Kim']
+        ..kinds = true
+        ..adds = true
+        ..filled = 'house';
+      server.lists.add(house);
+    });
+
+    Finder icon(String name) =>
+        find.byWidgetPredicate((w) => w is StubeIcon && w.name == name);
+
+    Future<void> go(WidgetTester t, {bool tall = true}) async {
+      await open(t);
+      if (tall) t.view.physicalSize = const Size(390, 1800);
+      await t.pumpAndSettle();
+      await select(t, 'Move house');
+    }
+
+    /// The same list, added by Alex.
+    void ofAlex({required bool change}) {
+      house.addAll({
+        'owner': 'alex',
+        'seen_by': 'people',
+        'can_change': change,
+        if (change) 'people': ['alex', 'kim'],
+      });
+      server.shares.add(
+        _sharedWith(server.me, role: change ? 'editor' : 'viewer'),
+      );
+    }
+
+    testWidgets('names_who_gains_sight_and_how_many', (t) async {
+      final semantics = t.ensureSemantics();
+      await go(t);
+      expect(
+        find.text('Only you can see and edit the tasks in this list.'),
+        findsOneWidget,
+      );
+      await tap(t, 'Share');
+      expect(find.text('Nobody yet'), findsOneWidget);
+      await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
+      await tap(t, 'Everyone in the household');
+      await tap(t, 'Can see');
+      expect(
+        find.text(
+          'Everyone in your household except guests will see all 12 tasks '
+          'in “Move house”. That includes people who join later.',
+        ),
+        findsOneWidget,
+      );
+      await tap(t, 'Cancel');
+      expect(server.shareWrites, isEmpty);
+      await tap(t, 'Alex');
+      await tap(t, 'Can change');
+      expect(
+        find.text('Alex will see and can change all 12 tasks in “Move house”.'),
+        findsOneWidget,
+      );
+      await tap(t, 'Share');
+      expect(server.shareWrites, ['POST alex editor']);
+      expect(find.text('Shared with Alex.'), findsOneWidget);
+      house.addAll({
+        'seen_by': 'people',
+        'people': ['alex'],
+      });
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(find.text('Shared with Alex.'), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('changes_and_ends_a_share', (t) async {
+      house.addAll({'seen_by': 'household'});
+      server.shares.addAll([
+        _sharedWith('alex', role: 'editor'),
+        _sharedWith(homeId),
+      ]);
+      await go(t);
+      expect(
+        find.text('Shared with everyone in this household except guests.'),
+        findsOneWidget,
+      );
+      await tap(t, 'Share');
+      // Everybody who has the list can be tapped, as those who can still get it.
+      for (final name in ['Alex', 'Everyone in the household', 'Kim']) {
+        expect(
+          find.descendant(
+            of: find.widgetWithText(ListTile, name),
+            matching: icon('chevron-right'),
+          ),
+          findsOneWidget,
+          reason: name,
+        );
+      }
+      // Less access takes no question.
+      await tap(t, 'Alex');
+      // The row behind the sheet says the same.
+      await press(t, find.text('Can see').last);
+      expect(server.shareWrites, ['PATCH  viewer']);
+      await tap(t, 'Alex');
+      await tap(t, 'Stop sharing');
+      expect(
+        find.text(
+          'Alex can still see the list through “Everyone in the household”.',
+        ),
+        findsOneWidget,
+      );
+      await press(t, find.widgetWithText(FilledButton, 'Stop sharing'));
+      expect(server.shareWrites.last, 'DELETE  ');
+      expect(find.text('No longer shared with Alex.'), findsOneWidget);
+    });
+
+    testWidgets('says_when_somebody_else_was_faster', (t) async {
+      server.shares.add(_sharedWith('alex', role: 'editor'));
+      await go(t);
+      await tap(t, 'Share');
+      server.shareStatus = 412;
+      await tap(t, 'Alex');
+      await tap(t, 'Can see');
+      expect(
+        find.text('This was changed meanwhile. Check it and choose again.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('opens_without_save_when_i_can_only_see_it', (t) async {
+      ofAlex(change: false);
+      await go(t);
+      expect(
+        find.text('Alex shares this list with you. You can only look at it.'),
+        findsOneWidget,
+      );
+      expect(find.text('Mlik'), findsOneWidget);
+      expect(find.text('Bins'), findsOneWidget);
+      for (final word in [
+        'Add',
+        'Done',
+        'Complete',
+        'Edit list',
+        'Share',
+        'Recently deleted',
+      ]) {
+        expect(find.text(word), findsNothing, reason: word);
+      }
+      expect(find.byTooltip('Edit Mlik'), findsNothing);
+      await rightClick(t, find.text('Mlik'));
+      expect(offered(t), isEmpty);
+    });
+
+    testWidgets('changes_tasks_of_others_but_not_their_list', (t) async {
+      ofAlex(change: true);
+      await go(t);
+      expect(
+        find.text('Alex shares this list with you. You can change the tasks.'),
+        findsOneWidget,
+      );
+      expect(find.text('Edit list'), findsNothing);
+      expect(find.text('Share'), findsNothing);
+      await tap(t, 'Done');
+      expect(server.writes, ['PUT shopping/milk/checked']);
+      // Moved to the private list, it is gone for the others.
+      await edit(t, 'Mlik');
+      await tap(t, 'Move to …');
+      await tap(t, 'Private');
+      expect(
+        find.text('Only you will see it. It disappears for the others.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('leaves_a_list_of_somebody_else', (t) async {
+      ofAlex(change: false);
+      await go(t);
+      expect(icon('people'), findsOneWidget);
+      await tap(t, 'Leave list');
+      expect(
+        find.textContaining('Only Alex can share it with you again.'),
+        findsOneWidget,
+      );
+      server.lists.remove(house);
+      await press(t, find.widgetWithText(FilledButton, 'Leave list'));
+      expect(server.shareWrites, ['DELETE  ']);
+      expect(find.text('Left the list “Move house”.'), findsOneWidget);
+      expect(find.text('Mlik'), findsNothing);
+    });
+
+    testWidgets('goes_on_after_the_right_to_change_ended', (t) async {
+      ofAlex(change: true);
+      await go(t);
+      server
+        ..status = 403
+        ..problem = 'forbidden';
+      house['can_change'] = false;
+      await tap(t, 'Done');
+      expect(
+        find.text('You cannot do this any more, so nothing was changed.'),
+        findsOneWidget,
+      );
+      expect(find.text('Mlik'), findsOneWidget);
+      expect(find.text('Done'), findsNothing);
+    });
+
+    testWidgets('says_who_sees_a_task_after_a_move', (t) async {
+      house.addAll({
+        'seen_by': 'people',
+        'people': ['alex', 'kim'],
+      });
+      server.filled = 'home';
+      await open(t);
+      await edit(t, 'Mlik');
+      await tap(t, 'Move to …');
+      await tap(t, 'Move house');
+      expect(
+        find.text('Alex and Kim will see it. It disappears for everyone else.'),
+        findsOneWidget,
+      );
+    });
+
+    for (final (language, textScale) in [
+      (StubeLanguage.german, 1.0),
+      (StubeLanguage.germanFormal, 2.0),
+    ]) {
+      testWidgets('sharing_is_in_${language.name}', (t) async {
+        final formal = language == StubeLanguage.germanFormal;
+        void german() {
+          expect(t.takeException(), isNull);
+          expectGerman(t, formal: formal, names: {'Tasks', 'Move house'});
+        }
+
+        house.addAll({
+          'seen_by': 'people',
+          'people': ['alex'],
+        });
+        server.shares.add(_sharedWith('alex'));
+        await open(t, language: language, textScale: textScale);
+        t.view.physicalSize = const Size(390, 3000);
+        await t.pumpAndSettle();
+        await select(t, 'Move house');
+        german();
+        await tap(t, 'Teilen');
+        german();
+        await tap(t, 'Alle im Haushalt');
+        german();
+        await tap(t, 'Ändern');
+        german();
+        await tap(t, 'Abbrechen');
+        await tap(t, 'Alex');
+        await tap(t, 'Nicht mehr teilen');
+        german();
+        await tap(t, 'Abbrechen');
+        await t.tap(find.byType(BackButton));
+        await t.pumpAndSettle();
+        house.addAll({'owner': 'alex', 'can_change': false}..remove('people'));
+        server.shares.add(_sharedWith(server.me));
+        await tap(t, 'Neu laden');
+        german();
+        await tap(t, 'Liste verlassen');
+        german();
+      });
+    }
   });
 
   group('lists of one’s own', () {

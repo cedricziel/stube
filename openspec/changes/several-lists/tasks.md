@@ -105,7 +105,7 @@ About 400 lines. A chosen member can see or change "Move house" or "Club".
 
 Requires: several-calendars group 8 ("Share a calendar over the API and through an assistant")
 
-- [ ] 11.1 Start with `chosen_member_sees_and_others_do_not`, `whole_household_without_guests`, `private_and_household_cannot_be_shared`, `viewer_changes_nothing`, `ended_share_answers_like_an_unknown_one`, `share_parity`, `share_question_says_how_much_becomes_visible` and `guest_export_leaves_out_what_is_shared`, for lists and for books. Give `Added` the share roles, `seen_by` and the people.
+- [x] 11.1 Start with `chosen_member_sees_and_others_do_not`, `whole_household_without_guests`, `private_and_household_cannot_be_shared`, `viewer_changes_nothing`, `ended_share_answers_like_an_unknown_one`, `share_parity`, `share_question_says_how_much_becomes_visible` and `guest_export_leaves_out_what_is_shared`, for lists and for books. Give `Added` the share roles, `seen_by` and the people.
 
 ## 12. Share on web and in Hub
 
@@ -113,7 +113,7 @@ Two pull requests, Contacts and Tasks on web, then Hub's native Tasks, about 350
 
 Requires: several-calendars group 9 ("Share a calendar on web and in Hub")
 
-- [ ] 12.1 Start with "names who gains sight and how many", "clears the list after its share ends" and "opens without Save when I can only see it", in each. Use `SharePanel`.
+- [x] 12.1 Start with "names who gains sight and how many", "clears the list after its share ends" and "opens without Save when I can only see it", in each. Use `SharePanel`.
 
 ## 13. Shared lists and books on the phone and without their owner
 

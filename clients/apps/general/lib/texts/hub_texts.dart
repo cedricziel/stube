@@ -5,6 +5,7 @@ import '../files_link.dart';
 import 'de.dart';
 import 'devices_texts.dart';
 import 'en.dart';
+import 'list_share_texts.dart';
 import 'members_texts.dart';
 import 'tasks_texts.dart';
 import 'transfers_texts.dart';
@@ -55,6 +56,9 @@ abstract class HubTexts {
 
   /// The words of the tasks.
   TasksTexts get tasksTexts;
+
+  /// The words for sharing a task list.
+  ListShareTexts get listShare;
 
   /// What the app is for, on the first page.
   String get welcome;
