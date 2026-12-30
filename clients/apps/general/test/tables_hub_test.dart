@@ -316,6 +316,7 @@ void main() {
     expect(finder, findsWidgets, reason: 'missing text: $text');
     final target = last ? finder.last : finder.first;
     await tester.ensureVisible(target);
+    await tester.pump();
     await tester.tap(target);
     await settle(tester);
   }

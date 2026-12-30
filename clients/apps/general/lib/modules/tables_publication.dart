@@ -1,0 +1,774 @@
+part of 'tables.dart';
+
+const _publishIcons = [
+  'grid',
+  'folder',
+  'list',
+  'archive',
+  'file-text',
+  'check',
+];
+
+bool _unansweredProblem(StubeProblem problem) =>
+    const {408, 409, 425, 429}.contains(problem.status) ||
+    (problem.status >= 500 && problem.status != 507);
+
+ButtonStyle _headerButtonStyle(StubeTokens tokens) => touchTarget().merge(
+  ButtonStyle(
+    padding: WidgetStatePropertyAll(
+      EdgeInsets.symmetric(horizontal: tokens.space2),
+    ),
+  ),
+);
+
+/// Matches the shared 32rem dialog width, using spacing tokens.
+BoxConstraints _dialogConstraints(StubeTokens tokens) =>
+    BoxConstraints(maxWidth: tokens.space16 * 8);
+
+bool _hasControlCharacters(String value) {
+  for (final rune in value.runes) {
+    if (rune < 0x20 || (rune >= 0x7f && rune <= 0x9f)) return true;
+  }
+  return false;
+}
+
+enum _PublicationKind { unknown, failed, ready }
+
+class _PublicationState {
+  const _PublicationState._(this.kind, this.app);
+  const _PublicationState.unknown() : this._(_PublicationKind.unknown, null);
+  const _PublicationState.failed() : this._(_PublicationKind.failed, null);
+  const _PublicationState.ready(HouseholdApp? app)
+    : this._(_PublicationKind.ready, app);
+
+  final _PublicationKind kind;
+  final HouseholdApp? app;
+}
+
+class _PublishAttempt {
+  const _PublishAttempt({
+    required this.started,
+    required this.key,
+    required this.body,
+  });
+
+  final DateTime started;
+  final String key;
+  final NewHouseholdApp body;
+}
+
+class _RemoveAttempt {
+  const _RemoveAttempt({
+    required this.appId,
+    required this.started,
+    required this.key,
+  });
+
+  final String appId;
+  final DateTime started;
+  final String key;
+}
+
+extension _TablesPublicationCopy on _TablesCopy {
+  String get publishAsApp =>
+      german ? 'Als App veröffentlichen' : 'Publish as app';
+  String get publish => german ? 'Veröffentlichen' : 'Publish';
+  String get removeApp => german ? 'App entfernen' : 'Remove app';
+  String removeAppNamed(String name) =>
+      german ? 'App „$name“ entfernen' : 'Remove app “$name”';
+  String removeTitle(String name) =>
+      german ? 'App „$name“ entfernen?' : 'Remove app “$name”?';
+  String get appName => german ? 'App-Name' : 'App name';
+  String get icon => german ? 'Symbol' : 'Icon';
+  String get checkingPublishedApps => german
+      ? 'Veröffentlichte Apps werden geprüft'
+      : 'Checking published apps';
+  String get checkPublishedAppsAgain => german
+      ? 'Veröffentlichte Apps erneut prüfen'
+      : 'Check published apps again';
+  String get publishDescription => german
+      ? 'Alle, die diese Tabelle schon sehen können, finden die App in ihrer '
+            'App-Liste. Wenn du die App später entfernst, bleiben die Tabelle '
+            'und ihre Freigaben unverändert.'
+      : 'Everyone who can already see this table will find the app in their '
+            'launcher. Removing the app later keeps this table and its sharing '
+            'unchanged.';
+  String get removeDescription => german
+      ? 'Die App verschwindet aus den Launchers und ihr Link funktioniert '
+            'nicht mehr. Die Tabelle, ihre Zeilen und ihre Freigaben bleiben '
+            'unverändert.'
+      : 'The app disappears from launchers and its link stops working. The '
+            'table, its rows and its sharing stay unchanged.';
+  String get enterAppName =>
+      german ? 'Gib einen App-Namen ein.' : 'Enter an app name.';
+  String get appNameTooLong => german
+      ? 'Der App-Name darf höchstens 80 Zeichen haben.'
+      : 'Keep the app name to 80 characters or fewer.';
+  String get appNameInvalid => german
+      ? 'Der App-Name enthält unzulässige Zeichen.'
+      : 'The app name contains characters that cannot be used.';
+  String get unansweredPublish => german
+      ? 'Die Veröffentlichung konnte nicht bestätigt werden. Versuche es '
+            'erneut: Die App wird nur einmal angelegt.'
+      : 'Could not confirm the app was published. Try again: it is made only '
+            'once.';
+  String get unansweredRemove => german
+      ? 'Das Entfernen konnte nicht bestätigt werden. Versuche es erneut. Die '
+            'App wird nur einmal entfernt.'
+      : 'Could not confirm the removal. Try again. It is removed only once.';
+  String get tooOldPublish => german
+      ? 'Diese Veröffentlichung ist zu alt, um sie zu wiederholen. Prüfe die '
+            'Apps und versuche es dann erneut.'
+      : 'This publish is too old to repeat. Check the apps before trying again.';
+  String get tooOldRemove => german
+      ? 'Dieses Entfernen ist zu alt, um es zu wiederholen. Prüfe die '
+            'veröffentlichten Apps und versuche es dann erneut.'
+      : 'This removal is too old to repeat. Check the published apps before '
+            'trying again.';
+  String publishIconName(String value) => switch (value) {
+    'folder' => german ? 'Ordner' : 'Folder',
+    'list' => german ? 'Liste' : 'List',
+    'archive' => german ? 'Archiv' : 'Archive',
+    'file-text' => german ? 'Dokument' : 'Document',
+    'check' => german ? 'Haken' : 'Check',
+    _ => german ? 'Raster' : 'Grid',
+  };
+}
+
+Future<_PublicationState?> _readPublication(
+  TablesApi api,
+  String tableId, {
+  required bool Function() live,
+}) async {
+  final listing = await api.listTableApps();
+  if (!live()) return null;
+  var malformed = false;
+  for (final entry in listing.items) {
+    if (!live()) return null;
+    if (!_isAppId(entry.id)) {
+      malformed = true;
+      continue;
+    }
+    final app = await api.getTableApp(id: _localAppId(entry.id));
+    if (!live()) return null;
+    if (!_isAppId(app.id) || app.id != entry.id || !_isTableUuid(app.tableId)) {
+      return const _PublicationState.failed();
+    }
+    if (_localId(app.tableId).toLowerCase() == tableId.toLowerCase()) {
+      return _PublicationState.ready(app);
+    }
+  }
+  if (!live()) return null;
+  return malformed
+      ? const _PublicationState.failed()
+      : const _PublicationState.ready(null);
+}
+
+extension _TablesPublicationFlow on _TablesState {
+  Future<void> _loadPublication(String tableId) async {
+    final run = ++_publicationRun;
+    bool live() =>
+        _alive() &&
+        run == _publicationRun &&
+        _routeAppId == null &&
+        _routeTableId == tableId &&
+        _table?.id == tableId &&
+        _table?.role == TableRole.owner;
+    if (!live()) return;
+    if (_publication.kind != _PublicationKind.ready) {
+      _updateTables(() => _publication = const _PublicationState.unknown());
+    }
+    try {
+      final state = await _readPublication(_api, tableId, live: live);
+      if (state == null) return;
+      _updateTables(() => _publication = state);
+    } on Object {
+      if (!live()) return;
+      _updateTables(() => _publication = const _PublicationState.failed());
+    }
+  }
+
+  void _publicationPublished(HouseholdApp app) {
+    if (!_alive()) return;
+    _publicationRun++;
+    _updateTables(() => _publication = _PublicationState.ready(app));
+  }
+
+  void _publicationUnpublished(HouseholdApp app) {
+    if (!_alive()) return;
+    _publicationRun++;
+    final wasAppRoute = _routeAppId != null && _routeTableId != null;
+    if (wasAppRoute) _tableRun++;
+    _updateTables(() {
+      if (wasAppRoute) {
+        _routeAppId = null;
+        _routeKind = _RouteKind.table;
+      }
+      _publication = const _PublicationState.ready(null);
+    });
+  }
+
+  Widget _publicationControls(
+    BuildContext context,
+    _TablesCopy copy,
+    HouseholdTable table,
+  ) => _PublicationControls(
+    key: ValueKey('publication-${_localId(table.id)}'),
+    client: widget.ctx.api,
+    copy: copy,
+    table: table,
+    publication: _publication,
+    isCurrent: () =>
+        _alive() &&
+        _problem == null &&
+        _routeTableId != null &&
+        _table?.id == table.id &&
+        _table?.role == TableRole.owner,
+    onRetry: () {
+      final id = _routeTableId;
+      if (id != null) unawaited(_loadPublication(id));
+    },
+    onPublished: _publicationPublished,
+    onUnpublished: _publicationUnpublished,
+    onLost: _lose,
+  );
+}
+
+class _PublicationControls extends StatefulWidget {
+  const _PublicationControls({
+    required this.client,
+    required this.copy,
+    required this.table,
+    required this.publication,
+    required this.isCurrent,
+    required this.onRetry,
+    required this.onPublished,
+    required this.onUnpublished,
+    required this.onLost,
+    super.key,
+  });
+
+  final StubeClient client;
+  final _TablesCopy copy;
+  final HouseholdTable table;
+  final _PublicationState publication;
+  final bool Function() isCurrent;
+  final VoidCallback onRetry;
+  final ValueChanged<HouseholdApp> onPublished;
+  final ValueChanged<HouseholdApp> onUnpublished;
+  final ValueChanged<StubeProblem> onLost;
+
+  @override
+  State<_PublicationControls> createState() => _PublicationControlsState();
+}
+
+class _PublicationControlsState extends State<_PublicationControls> {
+  Route<Object?>? _dialogRoute;
+  NavigatorState? _dialogNavigator;
+  _RemoveAttempt? _pendingRemove;
+
+  @override
+  void didUpdateWidget(_PublicationControls oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.table.id != widget.table.id) {
+      _pendingRemove = null;
+    }
+    final appId = widget.publication.app?.id;
+    if (_pendingRemove != null && _pendingRemove!.appId != appId) {
+      _pendingRemove = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    final route = _dialogRoute;
+    final navigator = _dialogNavigator;
+    _dialogRoute = null;
+    _dialogNavigator = null;
+    if (route != null && route.isActive && navigator != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (navigator.mounted && route.isActive) {
+          navigator.removeRoute(route);
+        }
+      });
+    }
+    super.dispose();
+  }
+
+  Future<T?> _showDialog<T>({required WidgetBuilder builder}) async {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final route = DialogRoute<T>(
+      context: context,
+      builder: builder,
+      barrierDismissible: false,
+    );
+    _dialogRoute = route;
+    _dialogNavigator = navigator;
+    try {
+      return await navigator.push<T>(route);
+    } finally {
+      if (identical(_dialogRoute, route)) {
+        _dialogRoute = null;
+        _dialogNavigator = null;
+      }
+    }
+  }
+
+  Future<void> _openPublish() async {
+    final app = await _showDialog<HouseholdApp>(
+      builder: (_) => _PublishDialog(
+        client: widget.client,
+        copy: widget.copy,
+        table: widget.table,
+        isCurrent: widget.isCurrent,
+        onLost: widget.onLost,
+      ),
+    );
+    if (!mounted || app == null || !widget.isCurrent()) return;
+    widget.onPublished(app);
+  }
+
+  Future<void> _openRemove() async {
+    final app = widget.publication.app;
+    if (app == null) return;
+    final result = await _showDialog<HouseholdApp>(
+      builder: (_) => _RemoveAppDialog(
+        client: widget.client,
+        copy: widget.copy,
+        app: app,
+        pending: _pendingRemove?.appId == app.id ? _pendingRemove : null,
+        onPendingChanged: (pending) => _pendingRemove = pending,
+        isCurrent: widget.isCurrent,
+        onLost: widget.onLost,
+      ),
+    );
+    if (!mounted || result == null) return;
+    if (_pendingRemove?.appId == result.id) _pendingRemove = null;
+    if (!widget.isCurrent()) return;
+    widget.onUnpublished(result);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final copy = widget.copy;
+    final publication = widget.publication;
+    switch (publication.kind) {
+      case _PublicationKind.unknown:
+        return SizedBox.square(
+          dimension: tokens.iconMd,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            semanticsLabel: copy.checkingPublishedApps,
+          ),
+        );
+      case _PublicationKind.failed:
+        return OutlinedButton(
+          onPressed: widget.onRetry,
+          style: _headerButtonStyle(tokens),
+          child: Text(copy.checkPublishedAppsAgain),
+        );
+      case _PublicationKind.ready:
+        final app = publication.app;
+        if (app == null) {
+          return OutlinedButton(
+            onPressed: () => unawaited(_openPublish()),
+            style: _headerButtonStyle(tokens),
+            child: Text(copy.publishAsApp),
+          );
+        }
+        return OutlinedButton(
+          onPressed: () => unawaited(_openRemove()),
+          style: _headerButtonStyle(tokens),
+          child: Semantics(
+            label: copy.removeAppNamed(app.name),
+            excludeSemantics: true,
+            child: Text(copy.removeApp),
+          ),
+        );
+    }
+  }
+}
+
+class _PublishDialog extends StatefulWidget {
+  const _PublishDialog({
+    required this.client,
+    required this.copy,
+    required this.table,
+    required this.isCurrent,
+    required this.onLost,
+  });
+
+  final StubeClient client;
+  final _TablesCopy copy;
+  final HouseholdTable table;
+  final bool Function() isCurrent;
+  final ValueChanged<StubeProblem> onLost;
+
+  @override
+  State<_PublishDialog> createState() => _PublishDialogState();
+}
+
+class _PublishDialogState extends State<_PublishDialog> {
+  late final TextEditingController _name = TextEditingController(
+    text: widget.table.title,
+  );
+  String _icon = 'grid';
+  bool _busy = false;
+  _PublishAttempt? _pending;
+  String? _failed;
+  StubeProblem? _refused;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _publish() async {
+    if (_busy) return;
+    final copy = widget.copy;
+    final existing = _pending;
+    if (existing != null &&
+        DateTime.now().difference(existing.started) >
+            const Duration(hours: 23)) {
+      setState(() {
+        _pending = null;
+        _failed = copy.tooOldPublish;
+      });
+      return;
+    }
+    var request = existing;
+    if (request == null) {
+      final name = _name.text.trim();
+      if (name.isEmpty) {
+        setState(() => _failed = copy.enterAppName);
+        return;
+      }
+      if (name.runes.length > 80) {
+        setState(() => _failed = copy.appNameTooLong);
+        return;
+      }
+      if (_hasControlCharacters(name)) {
+        setState(() => _failed = copy.appNameInvalid);
+        return;
+      }
+      request = _PublishAttempt(
+        started: DateTime.now(),
+        key: newIdempotencyKey(),
+        body: NewHouseholdApp(
+          tableId: _localId(widget.table.id),
+          name: name,
+          icon: _icon,
+        ),
+      );
+    }
+    setState(() {
+      _busy = true;
+      _failed = null;
+      _refused = null;
+      _pending = request;
+    });
+    try {
+      final app = await TablesApi(
+        widget.client.forMutation(request.key, retryConflict: false),
+      ).publishTableApp(body: request.body);
+      if (!mounted || !widget.isCurrent()) return;
+      if (!_isAppId(app.id) ||
+          !_isTableUuid(app.tableId) ||
+          _localId(app.tableId) != _localId(widget.table.id)) {
+        setState(() => _failed = copy.unansweredPublish);
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _pending = null;
+      });
+      Navigator.of(context).pop(app);
+    } on StubeProblem catch (e) {
+      if (!mounted || !widget.isCurrent()) return;
+      if (_isDenied(e)) {
+        setState(() {
+          _busy = false;
+          _pending = null;
+        });
+        widget.onLost(e);
+        return;
+      }
+      if (e.status == 409) {
+        await _reconcileConflict(copy, request);
+        return;
+      }
+      if (_unansweredProblem(e)) {
+        setState(() => _failed = copy.unansweredPublish);
+      } else {
+        setState(() {
+          _pending = null;
+          _refused = e;
+          _failed = _problemText(e);
+        });
+      }
+    } on Object {
+      if (!mounted || !widget.isCurrent()) return;
+      setState(() => _failed = copy.unansweredPublish);
+    } finally {
+      if (mounted && _busy) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _reconcileConflict(
+    _TablesCopy copy,
+    _PublishAttempt request,
+  ) async {
+    bool live() => mounted && widget.isCurrent();
+    _PublicationState? state;
+    try {
+      final result = await _readPublication(
+        TablesApi(widget.client),
+        _localId(widget.table.id),
+        live: live,
+      );
+      if (result == null || !live()) return;
+      state = result;
+    } on StubeProblem catch (e) {
+      if (!live()) return;
+      if (_isDenied(e)) {
+        setState(() {
+          _busy = false;
+          _pending = null;
+        });
+        widget.onLost(e);
+        return;
+      }
+      setState(() => _failed = copy.unansweredPublish);
+      return;
+    } on Object {
+      if (!live()) return;
+      setState(() => _failed = copy.unansweredPublish);
+      return;
+    }
+    final app = state.kind == _PublicationKind.ready ? state.app : null;
+    if (app == null) {
+      setState(() {
+        _pending = request;
+        _failed = copy.unansweredPublish;
+      });
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _pending = null;
+    });
+    Navigator.of(context).pop(app);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final copy = widget.copy;
+    final locked = _busy || _pending != null;
+    final fieldError = _fieldErrorText(_refused, 'name');
+    return PopScope(
+      canPop: !_busy,
+      child: AlertDialog(
+        scrollable: true,
+        constraints: _dialogConstraints(tokens),
+        title: Text(copy.publishAsApp),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(copy.publishDescription),
+            SizedBox(height: tokens.space3),
+            TextField(
+              controller: _name,
+              enabled: !locked,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: copy.appName,
+                errorText: fieldError,
+              ),
+              onSubmitted: (_) {
+                if (!_busy) unawaited(_publish());
+              },
+            ),
+            SizedBox(height: tokens.space3),
+            Text(copy.icon, style: Theme.of(context).textTheme.labelLarge),
+            SizedBox(height: tokens.space2),
+            Wrap(
+              spacing: tokens.space2,
+              runSpacing: tokens.space2,
+              children: [
+                for (final icon in _publishIcons)
+                  ChoiceChip(
+                    avatar: StubeIcon(icon),
+                    label: Text(copy.publishIconName(icon)),
+                    selected: _icon == icon,
+                    onSelected: locked
+                        ? null
+                        : (_) => setState(() => _icon = icon),
+                  ),
+              ],
+            ),
+            if (_failed != null) ...[
+              SizedBox(height: tokens.space3),
+              Semantics(
+                liveRegion: true,
+                child: StubeMessageBlock.error(message: _failed!),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: _busy ? null : () => Navigator.of(context).pop(),
+            style: touchTarget(),
+            child: Text(copy.cancel),
+          ),
+          FilledButton(
+            onPressed: _busy ? null : () => unawaited(_publish()),
+            style: touchTarget(),
+            child: Text(
+              _pending != null && !_busy ? copy.tryAgain : copy.publish,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RemoveAppDialog extends StatefulWidget {
+  const _RemoveAppDialog({
+    required this.client,
+    required this.copy,
+    required this.app,
+    required this.pending,
+    required this.onPendingChanged,
+    required this.isCurrent,
+    required this.onLost,
+  });
+
+  final StubeClient client;
+  final _TablesCopy copy;
+  final HouseholdApp app;
+  final _RemoveAttempt? pending;
+  final ValueChanged<_RemoveAttempt?> onPendingChanged;
+  final bool Function() isCurrent;
+  final ValueChanged<StubeProblem> onLost;
+
+  @override
+  State<_RemoveAppDialog> createState() => _RemoveAppDialogState();
+}
+
+class _RemoveAppDialogState extends State<_RemoveAppDialog> {
+  late _RemoveAttempt? _pending = widget.pending;
+  bool _busy = false;
+  String? _failed;
+
+  Future<void> _confirm() async {
+    if (_busy) return;
+    final copy = widget.copy;
+    var pending = _pending;
+    if (pending != null && pending.appId != widget.app.id) pending = null;
+    if (pending != null &&
+        DateTime.now().difference(pending.started) >
+            const Duration(hours: 23)) {
+      _pending = null;
+      widget.onPendingChanged(null);
+      setState(() => _failed = copy.tooOldRemove);
+      return;
+    }
+    final request =
+        pending ??
+        _RemoveAttempt(
+          appId: widget.app.id,
+          started: DateTime.now(),
+          key: newIdempotencyKey(),
+        );
+    _pending = request;
+    widget.onPendingChanged(request);
+    setState(() {
+      _busy = true;
+      _failed = null;
+    });
+    try {
+      final removed = await TablesApi(
+        widget.client.forMutation(request.key, retryConflict: false),
+      ).unpublishTableApp(id: _localAppId(request.appId));
+      if (!mounted || !widget.isCurrent()) return;
+      if (removed.id != request.appId) {
+        setState(() => _failed = copy.unansweredRemove);
+        return;
+      }
+      _pending = null;
+      widget.onPendingChanged(null);
+      setState(() => _busy = false);
+      Navigator.of(context).pop(removed);
+    } on StubeProblem catch (e) {
+      if (!mounted || !widget.isCurrent()) return;
+      if (_isDenied(e)) {
+        _pending = null;
+        widget.onPendingChanged(null);
+        setState(() => _busy = false);
+        widget.onLost(e);
+        return;
+      }
+      if (_unansweredProblem(e)) {
+        setState(() => _failed = copy.unansweredRemove);
+      } else {
+        _pending = null;
+        widget.onPendingChanged(null);
+        setState(() => _failed = _problemText(e));
+      }
+    } on Object {
+      if (!mounted || !widget.isCurrent()) return;
+      setState(() => _failed = copy.unansweredRemove);
+    } finally {
+      if (mounted && _busy) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final copy = widget.copy;
+    return PopScope(
+      canPop: !_busy,
+      child: AlertDialog(
+        scrollable: true,
+        constraints: _dialogConstraints(tokens),
+        title: Text(copy.removeTitle(widget.app.name)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(copy.removeDescription),
+            if (_failed != null) ...[
+              SizedBox(height: tokens.space3),
+              Semantics(
+                liveRegion: true,
+                child: StubeMessageBlock.error(message: _failed!),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: _busy ? null : () => Navigator.of(context).pop(),
+            style: touchTarget(),
+            autofocus: true,
+            child: Text(copy.cancel),
+          ),
+          FilledButton(
+            onPressed: _busy ? null : () => unawaited(_confirm()),
+            style: touchTarget(),
+            child: Text(
+              _pending != null && !_busy ? copy.tryAgain : copy.removeApp,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -54,7 +54,7 @@ Requires: household-apps group 1; household-apps group 5
 
 Requires: household-apps group 5; household-apps group 9
 
-- [ ] 10.1 Fail `hub_publish_open_remove_compact_and_wide` and `hub_revocation_clears_published_grid` before adding owner publish and confirmed removal controls beside Share, retryable publication lookup, real native controls with English and German texts, and compact and wide evidence. Check editor and reader roles, revoked and removed links, keyboard labels and accessible tap targets. Update Hub instructions and run `make check-dart-visuals`.
+- [x] 10.1 Fail `hub_publish_open_remove_compact_and_wide` and `hub_revocation_clears_published_grid` before adding owner publish and confirmed removal controls beside Share, retryable publication lookup, real native controls with English and German texts, and compact and wide evidence. Check editor and reader roles, revoked and removed links, keyboard labels and accessible tap targets. Update Hub instructions and run `make check-dart-visuals`.
 
 ## 6. Verify one inventory across clients
 

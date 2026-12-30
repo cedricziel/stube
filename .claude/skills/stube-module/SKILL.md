@@ -123,6 +123,8 @@ The Tables web bundle in `stube-tables/web` uses the generated client for JSON a
 
 Hub mounts Tables through `hubNativeModules` and `NativeModuleContext`. Resolve an authenticated `/app/<global app ID>` route through the Tables app detail endpoint into `/table/<local UUID>` in the original native grid; validate the global app ID and local table ID before loading the table, recheck the link on visibility and resume, and clear rows, drafts and dialogs on denial or removal while direct table links keep working. Keep readers read-only. Run `flutter test test/hub_published_link_test.dart` in `clients/apps/general`.
 
+In Hub, the owner sees publication controls beside Share on the table header: `Publish as app` opens a name and built-in icon dialog, checking shows a spinner or retry, and `Remove app` names the chosen app in its accessible label and confirmation while keeping the table and sharing. Reuse idempotency keys across unanswered publish and removal, validate provider IDs without stale replies, keep readers read-only, and prove compact and wide layouts with English and German texts. Run `flutter test test/hub_household_apps_test.dart` in `clients/apps/general`.
+
 ## Tests a module change needs
 
 The spec rules in `openspec/config.yaml` turn into tests: a denied-authorization variant for every read or write of user data, REST/MCP parity for each capability exposed both ways, the problem `type` and status for each error, and a retry with the same `Idempotency-Key` for each mutation. Write each test first and watch it fail.

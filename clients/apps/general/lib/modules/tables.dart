@@ -13,6 +13,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 part 'tables_copy.dart';
 part 'tables_export.dart';
+part 'tables_publication.dart';
 part 'tables_share.dart';
 
 /// Household Tables in Hub: discovery, schema editing, the grid and row editing.
@@ -270,6 +271,8 @@ class _TablesState extends State<_Tables> {
   String? _routeTableId;
   String? _routeAppId;
   HouseholdTable? _table;
+  _PublicationState _publication = const _PublicationState.unknown();
+  int _publicationRun = 0;
   bool _loadingDetail = false;
   StubeProblem? _problem;
   _TablesText? _problemKind;
@@ -314,6 +317,8 @@ class _TablesState extends State<_Tables> {
   bool get _inExplicitRoute => _routeKind != _RouteKind.discovery;
   bool get _hasRouteTarget => _routeTableId != null || _routeAppId != null;
 
+  void _updateTables(VoidCallback update) => setState(update);
+
   @override
   void initState() {
     super.initState();
@@ -337,8 +342,11 @@ class _TablesState extends State<_Tables> {
     _tableRun++;
     _rowsRun++;
     _openRowRun++;
+    _publicationRun++;
     _closeDialogs();
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() => _publication = const _PublicationState.unknown());
+    }
   }
 
   @override
@@ -468,11 +476,13 @@ class _TablesState extends State<_Tables> {
     _tableRun++;
     _rowsRun++;
     _openRowRun++;
+    _publicationRun++;
     _closeDialogs();
     setState(() {
       _routeKind = _RouteKind.discovery;
       _routeTableId = null;
       _routeAppId = null;
+      _publication = const _PublicationState.unknown();
       _table = null;
       _loadingDetail = false;
       _problem = null;
@@ -514,6 +524,7 @@ class _TablesState extends State<_Tables> {
     _tableRun++;
     _rowsRun++;
     _openRowRun++;
+    _publicationRun++;
     _closeDialogs();
     setState(() {
       _problem = problem;
@@ -522,6 +533,7 @@ class _TablesState extends State<_Tables> {
       if (_routeKind == _RouteKind.app) {
         _routeTableId = null;
       }
+      _publication = const _PublicationState.unknown();
       _table = null;
       _loadingDetail = false;
       _notice = null;
@@ -629,6 +641,7 @@ class _TablesState extends State<_Tables> {
     if (!_alive()) return;
     final localId = id == null ? null : _localId(id);
     final run = ++_tableRun;
+    _publicationRun++;
     if (!refresh) {
       _routeGeneration++;
       _rowsRun++;
@@ -638,6 +651,7 @@ class _TablesState extends State<_Tables> {
         _routeKind = appId != null ? _RouteKind.app : _RouteKind.table;
         _routeTableId = localId;
         _routeAppId = appId;
+        _publication = const _PublicationState.unknown();
         _problem = null;
         _problemKind = null;
         _loadingDetail = true;
@@ -684,6 +698,9 @@ class _TablesState extends State<_Tables> {
         _problem = null;
         _problemKind = null;
         _loadingDetail = _table == null;
+        if (_publication.kind != _PublicationKind.ready) {
+          _publication = const _PublicationState.unknown();
+        }
       });
     }
     try {
@@ -701,6 +718,7 @@ class _TablesState extends State<_Tables> {
           return;
         }
         tableId = app.tableId;
+        setState(() => _publication = _PublicationState.ready(app));
       }
       if (tableId == null) {
         _lose(_notFoundProblem);
@@ -744,6 +762,12 @@ class _TablesState extends State<_Tables> {
           _tables = next;
         }
       });
+      if (table.role == TableRole.owner) {
+        unawaited(_loadPublication(local));
+      } else {
+        _publicationRun++;
+        setState(() => _publication = const _PublicationState.ready(null));
+      }
       await _loadRows(reset: true);
     } on StubeProblem catch (e) {
       if (!_alive() || run != _tableRun) return;
@@ -757,6 +781,10 @@ class _TablesState extends State<_Tables> {
           _loadingDetail = false;
           _notice = text;
           _noticeKind = text == null ? _TablesText.couldNotLoadTable : null;
+          if (_table?.role == TableRole.owner &&
+              _publication.kind == _PublicationKind.unknown) {
+            _publication = const _PublicationState.failed();
+          }
         });
         return;
       }
@@ -772,6 +800,10 @@ class _TablesState extends State<_Tables> {
           _loadingDetail = false;
           _notice = null;
           _noticeKind = _TablesText.couldNotLoadTable;
+          if (_table?.role == TableRole.owner &&
+              _publication.kind == _PublicationKind.unknown) {
+            _publication = const _PublicationState.failed();
+          }
         });
         return;
       }
@@ -975,27 +1007,41 @@ class _TablesState extends State<_Tables> {
   void _tableUpdated(HouseholdTable table) {
     if (!_alive()) return;
     _tableRun++;
+    final wasOwner = _table?.role == TableRole.owner;
     final owner = table.role == TableRole.owner;
-    if (!owner) _closeShare();
+    if (!owner) {
+      _closeShare();
+      _publicationRun++;
+    }
     setState(() {
       _table = table;
       _schemaMode = null;
       _schemaField = null;
-      if (!owner) _columnsOpen = false;
+      if (!owner) {
+        _columnsOpen = false;
+        _publication = const _PublicationState.ready(null);
+      }
       _updateList(table);
     });
+    if (owner && (!wasOwner || _publication.kind == _PublicationKind.unknown)) {
+      _reloadPublication();
+    }
   }
 
   void _tableRefreshed(HouseholdTable table) {
     if (!_alive()) return;
     _tableRun++;
-    if (table.role != TableRole.owner) {
+    final wasOwner = _table?.role == TableRole.owner;
+    final owner = table.role == TableRole.owner;
+    if (!owner) {
       _closeShare();
+      _publicationRun++;
       setState(() {
         _table = table;
         _schemaMode = null;
         _schemaField = null;
         _columnsOpen = false;
+        _publication = const _PublicationState.ready(null);
         _updateList(table);
       });
       return;
@@ -1004,6 +1050,14 @@ class _TablesState extends State<_Tables> {
       _table = table;
       _updateList(table);
     });
+    if (!wasOwner || _publication.kind == _PublicationKind.unknown) {
+      _reloadPublication();
+    }
+  }
+
+  void _reloadPublication() {
+    final id = _routeTableId;
+    if (id != null) unawaited(_loadPublication(id));
   }
 
   void _updateList(HouseholdTable table) {
@@ -1449,6 +1503,7 @@ class _TablesState extends State<_Tables> {
     final editing = _editing;
     final owner = table.role == TableRole.owner;
     final writer = table.role != TableRole.reader;
+    final headerStyle = _headerButtonStyle(tokens);
     final header = Wrap(
       spacing: tokens.space2,
       runSpacing: tokens.space2,
@@ -1456,6 +1511,7 @@ class _TablesState extends State<_Tables> {
       children: [
         OutlinedButton(
           onPressed: editing == null ? _back : null,
+          style: headerStyle,
           child: Text(copy.allTables),
         ),
         Text(table.title, style: Theme.of(context).textTheme.titleLarge),
@@ -1469,28 +1525,26 @@ class _TablesState extends State<_Tables> {
               unawaited(_openTable(id, refresh: true));
             }
           },
+          style: headerStyle,
           child: Text(copy.refresh),
         ),
         if (editing == null && owner)
+          _publicationControls(context, copy, table),
+        if (editing == null && owner)
           TextButton(
-            style: TextButton.styleFrom(
-              padding: EdgeInsets.symmetric(horizontal: tokens.space2),
-              minimumSize: Size(tokens.space8, tokens.space10),
-            ),
+            style: headerStyle,
             onPressed: () => _openShare(table),
             child: Text(copy.share),
           ),
         if (editing == null)
           TextButton(
-            style: TextButton.styleFrom(
-              padding: EdgeInsets.symmetric(horizontal: tokens.space2),
-              minimumSize: Size(tokens.space8, tokens.space10),
-            ),
+            style: headerStyle,
             onPressed: () => _openExport(table),
             child: Text(copy.export),
           ),
         if (editing == null && writer)
           FilledButton(
+            style: headerStyle,
             onPressed: () {
               _openRowRun++;
               setState(() {
