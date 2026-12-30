@@ -202,9 +202,10 @@ async fn the_text_of_a_private_notebook_leaves_no_trace_in_a_search() {
     }
     n.share(&garden, account, "viewer");
     let beans = n.note(&garden, "Beans.md", "Sow next to the Meerrettich.");
-    // More than one search looks at, so what it says about the rest shows too.
+    // More than one search looks at, so what it says about the rest shows too. Uploaded, because
+    // an assistant may not call this many tools at once.
     for day in 0..205 {
-        n.note(&diary, &format!("{day}.md"), "Meerrettich, Meerrettich!");
+        n.upload(&diary, &format!("{day}.md"), "Meerrettich, Meerrettich!");
     }
     let search = |token: &str, folder: &str| {
         let path = format!("/api/files/v1/search?q=meerrettich&media=text&folder={folder}");
