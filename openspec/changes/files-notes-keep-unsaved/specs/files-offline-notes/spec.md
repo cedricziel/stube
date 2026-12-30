@@ -88,6 +88,18 @@ not protect against someone who controls the browser or copies its data.
 - **THEN** the note can be written and saved as before
 - **AND** Notes says that unsaved text is not kept on this device
 
+### Requirement: Settle a save without an answer
+
+Notes SHALL store a save on the device before sending it. Beside newer unsaved
+text it MAY keep the text of one such save, and only until that save is
+confirmed or refused.
+
+#### Scenario: The page closes while a save is on its way
+
+- **WHEN** the page closes after a save was sent and before its answer, and the person had typed more
+- **THEN** the sent text is settled first with the same `Idempotency-Key`, and then the newer text is saved
+- **AND** no second note appears and nothing of the sent text stays on the device after that
+
 ### Requirement: Ask before signing out with unsaved text
 
 The web shell and Hub SHALL ask before a sign-out while the signed-in person has

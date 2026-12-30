@@ -2,11 +2,11 @@
 
 ## D1. What is kept
 
-One record for each unsaved draft: the text, the name, the note, the folder and version it began from. Nothing else: no saved note, no earlier text, no list of notes. Everything a person could read is encrypted.
+One record for each unsaved draft: the text, the name, the note, the folder and version it began from. Nothing else: no text the server confirmed, no list of notes. The one earlier text it may hold is that of a save without an answer. Everything a person could read is encrypted.
 
 A save can end without a clear answer, so the record also holds:
 
-- **The attempt**, stored before the request goes out: the exact text sent, its two `Idempotency-Key`s, the name and folder it was sent to, and the note and version it replaces. After a reload this attempt is settled first, then the newer text is sent.
+- **The attempt**, at most one, stored before the request goes out and deleted as soon as it is confirmed or refused: the exact text sent, its two `Idempotency-Key`s, the name and folder it was sent to, and the note and version it replaces. After a reload this attempt is settled first, then the newer text is sent.
 - **What is confirmed without a known version**: the note and a hash of the text, not the text.
 - **A separate note** that the text goes on in after a conflict.
 
