@@ -6,6 +6,8 @@
 mod inprocess;
 #[path = "common/net.rs"]
 mod net;
+#[path = "common/note_texts.rs"]
+mod note_texts;
 #[path = "common/notes.rs"]
 mod notes;
 #[path = "parity/mod.rs"]
@@ -14,6 +16,7 @@ mod parity;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use note_texts::counts;
 use notes::{Notes, local};
 use parity::Reply;
 use serde_json::{Value, json};
@@ -35,33 +38,11 @@ impl Notes {
         counts(&done)
     }
 
-    fn read(&self, id: &str) -> Value {
-        let args = json!({"id": id});
-        let read = self.f.mcp_call(&self.agent, "files_read", &args);
-        assert!(read.structured()["content"].is_string(), "{}", read.text);
-        read.structured().clone()
-    }
-
-    fn text(&self, id: &str) -> String {
-        self.read(id)["content"].as_str().unwrap().to_owned()
-    }
-
     fn name(&self, id: &str) -> String {
         let path = format!("/api/files/v1/nodes/{}", local(&json!(id)));
         let node = self.f.rest(&self.user, "GET", &path, None);
         node.body["name"].as_str().unwrap().to_owned()
     }
-
-    fn book(&self) -> String {
-        let book = self.folder(&self.home, "Notes");
-        self.mark(&self.user, &book);
-        book
-    }
-}
-
-fn counts(reply: &Reply) -> (i64, i64) {
-    let count = |field: &str| reply.body[field].as_i64().unwrap();
-    (count("changed"), count("not_changed"))
 }
 
 #[tokio::test(flavor = "multi_thread")]

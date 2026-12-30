@@ -6692,6 +6692,40 @@ class MountScan {
   };
 }
 
+/// The body of `POST /files/{id}/note-move`.
+class MoveNote {
+  const MoveNote({
+    this.changeLinks,
+    this.dryRun,
+    required this.parent,
+    this.undo,
+  });
+
+  factory MoveNote.fromJson(Map<String, dynamic> json) => MoveNote(
+    changeLinks: json['change_links'] == null
+        ? null
+        : json['change_links'] as bool,
+    dryRun: json['dry_run'] == null ? null : json['dry_run'] as bool,
+    parent: json['parent'] as String,
+    undo: json['undo'] == null
+        ? null
+        : (json['undo'] as List<dynamic>)
+              .map((item) => SavedNote.fromJson(item as Map<String, dynamic>))
+              .toList(),
+  );
+
+  final bool? changeLinks;
+  final bool? dryRun;
+  final String parent;
+  final List<SavedNote>? undo;
+  Map<String, dynamic> toJson() => {
+    if (changeLinks != null) 'change_links': changeLinks!,
+    if (dryRun != null) 'dry_run': dryRun!,
+    'parent': parent,
+    if (undo != null) 'undo': undo!.map((item) => item.toJson()).toList(),
+  };
+}
+
 class MoveTask {
   const MoveTask({required this.listId, required this.revision});
 
@@ -6703,6 +6737,54 @@ class MoveTask {
   final String listId;
   final int revision;
   Map<String, dynamic> toJson() => {'list_id': listId, 'revision': revision};
+}
+
+/// What a move did, or would do.
+class MovedNote {
+  const MovedNote({
+    required this.changed,
+    required this.changes,
+    required this.id,
+    required this.kept,
+    required this.linksChecked,
+    required this.notChanged,
+    required this.parent,
+    required this.tooManyLinks,
+  });
+
+  factory MovedNote.fromJson(Map<String, dynamic> json) => MovedNote(
+    changed: json['changed'] as int,
+    changes: (json['changes'] as List<dynamic>)
+        .map((item) => SavedNote.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    id: json['id'] as String,
+    kept: (json['kept'] as List<dynamic>)
+        .map((item) => LinkedNote.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    linksChecked: json['links_checked'] as bool,
+    notChanged: json['not_changed'] as int,
+    parent: json['parent'] as String,
+    tooManyLinks: json['too_many_links'] as bool,
+  );
+
+  final int changed;
+  final List<SavedNote> changes;
+  final String id;
+  final List<LinkedNote> kept;
+  final bool linksChecked;
+  final int notChanged;
+  final String parent;
+  final bool tooManyLinks;
+  Map<String, dynamic> toJson() => {
+    'changed': changed,
+    'changes': changes.map((item) => item.toJson()).toList(),
+    'id': id,
+    'kept': kept.map((item) => item.toJson()).toList(),
+    'links_checked': linksChecked,
+    'not_changed': notChanged,
+    'parent': parent,
+    'too_many_links': tooManyLinks,
+  };
 }
 
 class MyExport {
@@ -9369,6 +9451,18 @@ class RotatedSecret {
     'client_id': clientId,
     'client_secret': clientSecret,
   };
+}
+
+/// A note that a move saved.
+class SavedNote {
+  const SavedNote({required this.id, required this.version});
+
+  factory SavedNote.fromJson(Map<String, dynamic> json) =>
+      SavedNote(id: json['id'] as String, version: json['version'] as int);
+
+  final String id;
+  final int version;
+  Map<String, dynamic> toJson() => {'id': id, 'version': version};
 }
 
 class SavedVersion {

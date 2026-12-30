@@ -820,6 +820,7 @@ impl Fixture {
                     "files_remove_paperwork".to_owned(),
                     "files_note_links".to_owned(),
                     "files_rename_note".to_owned(),
+                    "files_move_note".to_owned(),
                     "files_list_note_tags".to_owned(),
                     "music_list_tracks".to_owned(),
                     "music_get_track".to_owned(),

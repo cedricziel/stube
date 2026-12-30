@@ -186,6 +186,29 @@ pub(crate) async fn content(
     Ok(Some(String::from_utf8(bytes).unwrap_or_default()))
 }
 
+/// The text of an earlier save. `None` when the storage could not give it, or it is too long or no
+/// text.
+pub(crate) async fn text(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    save: &GlobalId,
+    hash: &BlobHash,
+) -> Result<Option<String>, Problem> {
+    let blobs = ctx.blobs().map_err(|e| Problem::internal(&e))?;
+    let Ok(mut blob) = blobs.read(scope, save, hash, ByteRange::Full).await else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    while let Some(part) = blob.body.next().await {
+        let Ok(part) = part else { return Ok(None) };
+        if bytes.len() + part.len() > MAX_BYTES {
+            return Ok(None);
+        }
+        bytes.extend_from_slice(&part);
+    }
+    Ok(String::from_utf8(bytes).ok())
+}
+
 /// Puts the marks of `text` in the place of the note's old ones, unless the note changed since
 /// it was looked up, which answers `false`. Without a text the old ones stay. `again` has the
 /// note read later.

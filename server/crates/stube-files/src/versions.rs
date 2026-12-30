@@ -49,6 +49,50 @@ macro_rules! shown {
     };
 }
 
+/// The last text of a note before its version `version`, when the caller is shown that save. The
+/// caller has checked the access to the note itself.
+pub(crate) async fn text_before(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    id: Uuid,
+    version: i64,
+) -> Result<Option<String>, Problem> {
+    let Some(account) = crate::spaces::home_owner(principal) else {
+        return Ok(None);
+    };
+    let mut tx = ctx.begin(scope).await?;
+    let found: Option<(Uuid, Vec<u8>)> = sqlx::query_as(concat!(
+        "SELECT v.id, v.blob_hash FROM ",
+        shown!(),
+        " AND v.content_version < $4 ORDER BY v.content_version DESC LIMIT 1"
+    ))
+    .bind(id)
+    .bind(account)
+    .bind(space_of(&mut tx, id).await?)
+    .bind(version)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    tx.commit().await?;
+    let Some((save, hash)) = found else {
+        return Ok(None);
+    };
+    let hash = crate::uploads::blake3_of(&hash).ok_or_else(missing)?;
+    crate::note_index::text(ctx, scope, &crate::history::object(save)?, &hash).await
+}
+
+async fn space_of(tx: &mut HouseholdTx, id: Uuid) -> Result<Option<Uuid>, Problem> {
+    sqlx::query_scalar(
+        "SELECT space_id FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))
+}
+
 #[derive(Serialize, ToSchema)]
 struct FileVersions {
     content_etag: String,
