@@ -2,7 +2,14 @@
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button, RadioGroup, Spinner } from "@stube/ui";
   import { onMount, tick } from "svelte";
-  import { names, request, signedOut, type Book } from "./api.ts";
+  import {
+    local,
+    nameOf,
+    request,
+    signedOut,
+    type Book,
+  } from "./api.ts";
+  import Choose from "./Choose.svelte";
   import type { Result } from "./form.ts";
   import {
     LARGEST,
@@ -24,7 +31,8 @@
     places: Book[];
     /** The route of this view. */
     route: string;
-    done: (result: Result, problem?: ProblemError) => void;
+    /** `imported` names the address book that the contacts are in. */
+    done: (result: Result, about?: ProblemError | { book: string }) => void;
   } = $props();
   const onlyYou =
     "Only you see these contacts in Stube. Whoever runs the server can reach the stored data.";
@@ -37,7 +45,7 @@
 
   let chosen = $state<string>();
   const book = $derived(places.find(({ id }) => id === chosen) ?? places[0]);
-  const name = $derived(book ? names[book.kind] : "");
+  const name = $derived(book ? nameOf(book) : "");
   /** The bytes that the preview is about. The file itself may change before the import. */
   let file = $state.raw<{ name: string; bytes: Blob }>();
   let preview = $state.raw<Report>();
@@ -61,7 +69,8 @@
     return Promise.resolve(!sending);
   }
   const leave = () => {
-    done(result || unknown ? "imported" : "closed");
+    if (book && (result || unknown)) done("imported", { book: book.id });
+    else done("closed");
   };
 
   onMount(() => {
@@ -83,7 +92,7 @@
   /** Sends the same bytes for the preview, for the import and for every other try. */
   async function send(query: Record<string, string>, signal?: AbortSignal) {
     if (!book || !file) throw new Error("nothing chosen");
-    const id = book.id.slice(book.id.lastIndexOf(":") + 1);
+    const id = local(book.id);
     const answer = await request(
       ctx,
       // eslint-disable-next-line stube/generated-client -- the body is a file, not JSON
@@ -248,13 +257,10 @@
     </p>
     <fieldset disabled={sending || unknown}>
       {#if places.length > 1}
-        <RadioGroup
-          legend="Address book"
-          options={places.map(({ id, kind }) => ({
-            value: id,
-            label: names[kind],
-            description: audience[kind],
-          }))}
+        <Choose
+          {places}
+          disabled={sending || unknown}
+          about={({ kind }: Book) => audience[kind]}
           bind:value={() => book?.id ?? "", (id) => (chosen = id)}
           onchange={() => void check()}
         />

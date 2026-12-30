@@ -185,6 +185,30 @@ void main() {
     expectNoScratchLeft();
   });
 
+  test('saves_an_added_address_book', () async {
+    const id = 'stube:contacts:added:$_uuid';
+    found = [
+      const ObjectRef(id: id, type: 'contacts/added', title: 'Club 1/2'),
+    ];
+
+    final saved = await ObjectSaver(
+      resolve: (ids) async => found,
+      openContent: (id) async => throw StateError('not a Files object'),
+      openContacts: (id) async {
+        contentAsked.add(id);
+        return Stream.value(utf8.encode('BEGIN:VCARD'));
+      },
+      dialog: dialog,
+      isCurrent: () => current,
+    ).save(id);
+
+    expect(saved, isTrue);
+    expect(contentAsked, [_uuid]);
+    expect(dialog.saved.single.name, 'Club 1_2.vcf');
+    expect(dialog.saved.single.body, 'BEGIN:VCARD');
+    expectNoScratchLeft();
+  });
+
   test('cancel_saves_nothing_and_cleans_up', () async {
     dialog.answer = false;
 
