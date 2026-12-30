@@ -83,6 +83,42 @@ pub async fn promote_due(tx: &mut InstanceTx) -> Result<u64, sqlx::Error> {
     Ok(promoted)
 }
 
+/// Gives the waiting jobs whose kind now runs on another queue to that queue. An older
+/// server wrote them; no claim loop would find them, and a keyed one would swallow every
+/// later enqueue. They turn `scheduled`, so promotion gives them a place in the new queue.
+/// Returns how many moved.
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn move_to_current_queues(
+    tx: &mut InstanceTx,
+    registry: &KindRegistry,
+) -> Result<u64, sqlx::Error> {
+    let (kinds, queues): (Vec<&str>, Vec<&str>) = registry
+        .queues()
+        .flat_map(|queue| {
+            registry
+                .on_queue(queue)
+                .map(move |info| (info.kind.kind.as_str(), queue))
+        })
+        .unzip();
+    let moved = sqlx::query(
+        "WITH misplaced AS MATERIALIZED ( \
+           SELECT j.id, k.queue FROM core.jobs j \
+           JOIN unnest($1::text[], $2::text[]) AS k(kind, queue) ON k.kind = j.kind \
+           WHERE j.state IN ('scheduled', 'pending') AND j.queue <> k.queue \
+           FOR UPDATE OF j SKIP LOCKED) \
+         UPDATE core.jobs j SET queue = m.queue, state = 'scheduled', updated_at = now() \
+         FROM misplaced m WHERE j.id = m.id",
+    )
+    .bind(&kinds)
+    .bind(&queues)
+    .execute(tx.conn())
+    .await?;
+    Ok(moved.rows_affected())
+}
+
 /// A job this process now runs, fenced by its claim token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]

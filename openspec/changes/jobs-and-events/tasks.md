@@ -60,7 +60,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
 
 - [x] 5.1 Add backoff with jitter and error codes. Prove with property test `backoff_delay_within_half_to_full_of_capped_exponential` and DB tests `third_failure_scheduled_20_to_40s_later` and `handler_message_never_stored_only_code`.
 - [x] 5.2 Add the `dead` state and permanent failures; the `dead-lettered` event is added in 11.3. Prove with failing tests `tenth_failure_moves_job_to_dead`, `permanent_failure_skips_retries` and `invalid_payload_dead_after_one_attempt`.
-- [x] 5.3 Add cancellation and the outcome rules (D5). Prove with failing tests `cancel_pending_job_never_runs`, `cancel_running_job_ends_cancelled_within_one_heartbeat` and `done_racing_cancel_stays_succeeded`.
+- [x] 5.3 Add cancellation and the outcome rules (D5). Prove with failing tests `cancel_pending_job_never_runs`, `cancel_running_job_ends_cancelled_at_a_heartbeat` and `done_racing_cancel_stays_succeeded`.
 - [x] 5.4 Add the prune job `core.prune`, deleting in batches of 1,000. Prove with failing tests `prune_deletes_succeeded_after_7d_and_dead_after_30d` and `prune_never_deletes_more_than_1000_rows_per_tx`.
 - [x] 5.5 Add metrics `stube_jobs`, `stube_job_runs_total` and `stube_job_claim_latency_seconds`. Prove with failing test `job_run_increments_runs_total_with_outcome_label`.
 
@@ -280,6 +280,11 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
 
 - [x] 22.1 Show a household only the kinds that declare `JobKind::household_visible()` (D6, module contract 1.47), in the list and the single-job routes; the instance routes keep all. Prove with `stube` `tests/household_job_list.rs::saved_entries_are_not_in_the_household_job_list`, `the_household_job_list_shows_work_that_people_asked_for` and `stube-jobs` `registry::tests::a_kind_is_shown_only_when_it_says_so`.
 
+## 23. Jobs follow their kind
+
+- [x] 23.1 Move waiting jobs to the queue their kind runs on (D5). Prove with `a_waiting_job_follows_its_kind_to_another_queue` and `stube-search` `search_jobs_of_an_older_server_still_run`.
+
 ## Spec amendments
 
 - "Household job administration" covered every job of the household. The new requirement "Household jobs are those that people asked for" narrows it to the kinds that a person starts as such; a job of another kind answers `not-found` (22.1).
+- "Jobs follow their kind to a new queue" is new: a claim loop claims only the kinds of its queue, so changing the queue of a kind left the jobs of an older server waiting for ever (23.1).

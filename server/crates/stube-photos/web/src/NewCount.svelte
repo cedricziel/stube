@@ -1,10 +1,13 @@
 <script lang="ts">
+  import { photosTexts } from "./texts/index.ts";
+
   /** How many albums have something new, on a switch or a section; nothing when none has. */
   let { count }: { count: number } = $props();
+  const texts = photosTexts();
 </script>
 
 {#if count > 0}
-  <span class="new">{count}<span class="spoken"> new</span></span>
+  <span class="new">{count}<span class="spoken">{` ${texts.news.spoken}`}</span></span>
 {/if}
 
 <style>

@@ -3,6 +3,8 @@ import { clientOf } from "./client.ts";
 import { SELECTION_CAP } from "./selection.ts";
 import { knownValue, type StateFlag } from "./state.ts";
 import type { TimelineAsset } from "./timeline.ts";
+import { en } from "./texts/en.ts";
+import type { PhotosTexts } from "./texts/index.ts";
 
 /** The body of one state write for the selected assets: all of them, or an error before any is sent. */
 export function bulkBody(
@@ -29,26 +31,21 @@ export function parseResults(json: unknown): { updated: number; missing: number 
   return { updated, missing: results.length - updated };
 }
 
-const verb = (flag: StateFlag, value: boolean): string =>
-  flag === "favourite" ? (value ? "Favourited" : "Unfavourited") : value ? "Archived" : "Unarchived";
-
 /** What a write did, for the status region. */
 export function bulkSummary(
   flag: StateFlag,
   value: boolean,
   updated: number,
   missing: number,
+  texts: PhotosTexts = en,
 ): string {
-  const done = `${verb(flag, value)} ${String(updated)} ${updated === 1 ? "photo" : "photos"}`;
-  return missing === 0
-    ? done
-    : `${done}; ${String(missing)} ${missing === 1 ? "is" : "are"} no longer available`;
+  const done = texts.selection.done(flag, value, updated);
+  return missing === 0 ? done : `${done}; ${texts.selection.missing(missing)}`;
 }
 
 /** What to say when a write failed and the server named no problem. */
-export function bulkFailure(flag: StateFlag, value: boolean): string {
-  const past = verb(flag, value).toLowerCase();
-  return `The photos couldn't be ${past}`;
+export function bulkFailure(flag: StateFlag, value: boolean, texts: PhotosTexts = en): string {
+  return texts.selection.failed(flag, value);
 }
 
 /**
@@ -93,13 +90,14 @@ export async function writeState(
   flag: StateFlag,
   value: boolean,
   signal: AbortSignal,
+  texts: PhotosTexts = en,
 ): Promise<{ updated: number; missing: number } | { failed: string }> {
-  const failed = (title = "") => ({ failed: title || bulkFailure(flag, value) });
+  const failed = (title = "") => ({ failed: title || bulkFailure(flag, value, texts) });
   try {
     const { data } = await clientOf(api).POST("/api/photos/v1/assets/state", {
       body: bulkBody(ids, flag, value),
       signal,
-      failure: bulkFailure(flag, value),
+      failure: bulkFailure(flag, value, texts),
     });
     return parseResults(data) ?? failed();
   } catch (error) {

@@ -8,7 +8,9 @@
   } from "./api.ts";
   import { clientOf, local, type Key } from "./client.ts";
   import Confirm from "./Confirm.svelte";
+  import { texts } from "./texts/index.ts";
 
+  const t = texts();
   let {
     ctx,
     opened,
@@ -27,40 +29,39 @@
     done: (result: Outcome, denied?: ProblemError, id?: string) => Promise<void>;
   } = $props();
   const name = $derived(to.name);
-  const refresh = "Copies on their phones go away at the next refresh.";
   /** What the people lose who have the event now. */
   const loss = $derived.by(() => {
     if (!from || from.seen_by === "you") return "";
     if (to.seen_by === "people")
-      return ` People who see it only in ${from.name} no longer see it. ${refresh}`;
+      return t.move.lose(from.name);
     // Whoever sees a shared calendar is in the household. Everyone can change the default one.
     return to.kind === "added"
-      ? ` People who can change it in ${from.name} may only see it there.`
+      ? t.move.loseChange(from.name)
       : "";
   });
 </script>
 
 <Confirm
-  title={`Move “${opened.title}” to ${name}?`}
-  description={(opened.repeats ? "This moves all its days. " : "") +
+  title={t.move.title(opened.title, name)}
+  description={(opened.repeats ? t.move.allDays : "") +
     (to.seen_by === "household"
-      ? `Everyone in your household except guests will see ${to.kind === "added" ? "" : "and can change "}this.${loss}`
+      ? t.move.household(to.kind !== "added") + loss
       : to.seen_by === "people"
-        ? `${people(to)} will see this.${loss}`
+        ? t.move.people(people(to)) + loss
       : from?.seen_by !== "you"
-        ? `The others will no longer see it. ${refresh}`
-        : "Only you see it there, as now.") +
+        ? t.move.others
+        : t.move.you) +
     (opened.has_reminder && to.seen_by !== "you"
-      ? " Its reminder will ring for them too."
+      ? t.move.reminder
       : "")}
-  action={`Move to ${name}`}
+  action={t.menu.moveTo(name)}
   ask={(key: Key) =>
     clientOf(ctx).POST("/api/calendar/v1/events/{id}/move", {
       params: { path: { id: local(opened.id) }, header: { ...key, "If-Match": opened.etag } },
       body: { calendar: to.id },
     })}
-  unknown="The server did not answer, so it is not known whether it was moved. Try again: it is moved only once."
-  conflict={`${name} already has this event, or an earlier try still runs. Look there before you try again.`}
+  unknown={t.unanswered.moved}
+  conflict={t.move.conflict(name)}
   bind:busy
   {done}
 />

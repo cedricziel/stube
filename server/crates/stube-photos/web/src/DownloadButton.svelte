@@ -3,7 +3,7 @@
   import { untrack } from "svelte";
   import { Button, IconButton } from "@stube/ui";
   import { download, type Outcome, type Target } from "./download.ts";
-  import { messages } from "./download-messages.ts";
+  import { photosTexts } from "./texts/index.ts";
 
   /**
    * **Download** for a selection or an album, and what it did in words beside it. A browser does not
@@ -16,7 +16,7 @@
     target,
     locale,
     compact = false,
-    label = messages.label,
+    label,
     opener,
   }: {
     api: ApiAccess;
@@ -28,6 +28,9 @@
     /** Where a menu starts the download: what takes focus back, as there is no button. */
     opener?: (() => HTMLElement | null | undefined) | undefined;
   } = $props();
+
+  const texts = photosTexts();
+  const words = $derived(label ?? texts.download.label);
 
   type Note = Outcome;
 
@@ -54,7 +57,7 @@
     busy = true;
     note = undefined;
     try {
-      const outcome = await download(api, target, signal, locale);
+      const outcome = await download(api, target, signal, locale, texts);
       if (mine === run && !signal.aborted) note = outcome;
     } catch {
       if (mine === run && !signal.aborted) note = { kind: "failed" };
@@ -74,15 +77,15 @@
     if (!note) return "";
     switch (note.kind) {
       case "nothing":
-        return messages.nothing;
+        return texts.download.nothing;
       case "started":
-        return messages.starting(note.coming);
+        return texts.download.starting(note.coming);
       case "file":
-        return note.clipGone ? messages.withoutClip : "";
+        return note.clipGone ? texts.download.withoutClip : "";
       case "gone":
-        return messages.gone;
+        return texts.download.gone;
       case "failed":
-        return messages.failed;
+        return texts.download.failed;
     }
   });
   const retry = $derived(note?.kind === "started" || note?.kind === "gone" || note?.kind === "failed");
@@ -92,13 +95,13 @@
   <!-- Started from a menu; only what comes of it is shown. -->
 {:else if compact}
   <IconButton
-    {label}
+    label={words}
     icon="download"
     aria-busy={busy || undefined}
     onclick={() => void start()}
   />
 {:else}
-  <Button loading={busy} onclick={() => void start()}>{label}</Button>
+  <Button loading={busy} onclick={() => void start()}>{words}</Button>
 {/if}
 <!-- The note takes a row of its own below the buttons, so that it moves none of them. It is always in
      the page, so that a screen reader which watches it sees the text arrive; it is not a `status`
@@ -107,11 +110,11 @@
   <span class="note" aria-live="polite">{text}</span>
   {#if retry}
     <Button variant="quiet" onclick={() => void start()}>
-      {note?.kind === "started" ? messages.notStarted : messages.tryAgain}
+      {note?.kind === "started" ? texts.download.notStarted : texts.download.tryAgain}
     </Button>
   {/if}
   {#if text || retry}
-    <IconButton label="Close message" icon="close" size="sm" onclick={close} />
+    <IconButton label={texts.download.close} icon="close" size="sm" onclick={close} />
   {/if}
 </span>
 

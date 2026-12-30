@@ -3,36 +3,10 @@ import { type ApiAccess, type ModuleContext, ProblemError } from "@stube/sdk";
 import { type ApiClient, createApiClient } from "@stube/sdk/client";
 import type { components, paths } from "@stube/sdk/openapi";
 import { onDestroy } from "svelte";
+import { inPageLanguage } from "@stube/ui";
 import { texts } from "./texts/index.ts";
 
 export type Schemas = components["schemas"];
-
-const CORE = "urn:stube:problem:";
-
-/** A problem from the server in the language of the page. */
-function inPageLanguage(problem: ProblemError): ProblemError {
-  const { server } = texts().problems;
-  if (!server) return problem;
-  const { type, title, detail, status, instance, errors, extensions } = problem;
-  const known = type.startsWith(CORE)
-    ? server.known[type.slice(CORE.length)]
-    : undefined;
-  return new ProblemError(
-    {
-      ...extensions,
-      type,
-      status,
-      instance,
-      title: known?.title ?? server.failed(title),
-      detail: known?.detail ?? (detail && server.says(detail)),
-      errors: errors.map((e) => ({
-        ...e,
-        detail: e.detail && server.says(e.detail),
-      })),
-    },
-    Response.error(),
-  );
-}
 
 const problem = (title: string, response: Response): ProblemError =>
   new ProblemError({ type: "about:blank", title }, response);

@@ -132,6 +132,8 @@
   let parts = $state.raw<readonly NotePart[] | null>();
   /** The checkboxes of the text shown. */
   let ticks = $state.raw<Ticks>();
+  /** The text with its ticks that was typed over. */
+  let over = "";
   /** The editor, once it is here; null when it could not be loaded. */
   let Writer = $state.raw<Writer | null>();
   /** The person changed more than checkboxes since the last save. */
@@ -517,6 +519,7 @@
     forgetTicks();
     if (!entry || !canEdit || base?.text !== read) return;
     let apart = false;
+    over = read;
     const now: Ticks = new Ticks(
       ctx.api,
       title,
@@ -527,10 +530,16 @@
           // Text of one's own is not put over what somebody else wrote: its save finds that out.
           // The version stays the one it was typed over, also when the ticks are saved after that.
           if (other !== undefined && own) apart = true;
-          if (apart && own) return;
-          base = next;
-          if (other !== undefined) text = now.text;
-          if (!gone) onsaved();
+          if (apart && own) {
+            // The saved ticks are in both texts, so that one taken back since is a change.
+            if (other === undefined && base) base = { ...base, text: over };
+          } else {
+            over = now.text;
+            base = next;
+            if (other !== undefined) text = now.text;
+            if (!gone) onsaved();
+          }
+          if (!gone && other === undefined && text !== now.text) pace.typed();
         },
         back: (before) => {
           if (!own) text = before;
@@ -1031,6 +1040,7 @@
           if (changed || saving || !ticks) return false;
           own = false;
           ticks.set(at, done);
+          over = ticks.text;
           return true;
         }}
         oninput={() => {
