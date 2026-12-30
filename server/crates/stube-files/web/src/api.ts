@@ -428,9 +428,19 @@ export async function createFile(
   signal: AbortSignal,
   key?: string,
 ): Promise<FileNode> {
+  return (await addFile(api, body, signal, key)).file;
+}
+
+/** As `createFile`; with `skip_same`, `there` says that the folder had the same file already. */
+export async function addFile(
+  api: ApiAccess,
+  body: Schemas["FilesNewFile"],
+  signal: AbortSignal,
+  key?: string,
+): Promise<{ readonly file: FileNode; readonly there: boolean }> {
   const params = { header: keyed(key) };
-  const { data } = await clientOf(api).POST("/api/files/v1/files", { params, body, signal });
-  return asNode(data);
+  const { data, response } = await clientOf(api).POST("/api/files/v1/files", { params, body, signal });
+  return { file: asNode(data), there: response.status === 200 };
 }
 
 const NAME_CONFLICT = "urn:stube:problem:files:name-conflict";

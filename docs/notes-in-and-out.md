@@ -21,11 +21,11 @@ Do this on a computer, in a browser or in Hub for Mac.
 
 Your notes, pictures and other files arrive exactly as they are, each with the date it was last changed. A folder shows the date of the upload.
 
-### Use a new folder
+### If an upload stops halfway
 
-Upload into a place that has no folder of that name yet. Otherwise Files adds your notes to the folder that is there. It never writes over a file: if a name is taken, the new file gets a number, such as `Plan (1).md`.
+Upload the same folder to the same place again. Files leaves out every file that is there with the same name and the same content, and adds the rest. At the end it tells you, for example, "38 files added, 12 were already here."
 
-So if you upload the same folder twice, you have every note twice, and links lead to the older ones. To start again, delete the folder in Files and upload it once more. It stays in the trash for 30 days, unless your household changed that.
+This also means that a folder with the same name is not made twice: Files adds your notes to the one that is there. It never writes over a file. If a file of that name has other content, for example because you changed the note in Stube, the new one gets a number, such as `Plan (1).md`. To keep two collections apart, rename one of the folders first.
 
 Stube takes names that differ only in capital letters for the same name. `Plan.md` and `plan.md` can't be in one folder, so the second becomes `plan (1).md`. Two folders named `Trips` and `trips` become one.
 
