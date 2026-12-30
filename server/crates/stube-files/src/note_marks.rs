@@ -83,11 +83,13 @@ pub fn read(source: &str) -> Marks {
     let (mut code, mut inside_link) = (false, 0_u32);
     let parser = Parser::new_ext(body, options);
     for (_, found) in parser.reference_definitions().iter() {
+        // Only this far, so that no part of the note is read for two definitions.
+        let source = &source[..start + found.span.end];
         let words = start + found.span.start + 1;
-        let address = label_end(source, words)
-            .and_then(|end| address(source, end, "]:", &found.dest))
-            .filter(|address| address.at.end <= start + found.span.end);
-        marks.addresses.extend(address);
+        let end = unescaped(&source[words..], |sign| sign == ']');
+        marks
+            .addresses
+            .extend(end.and_then(|end| address(source, words + end, "]:", &found.dest)));
     }
     // The links not closed yet: the address, and where the words inside end so far.
     let mut open: Vec<(Option<String>, usize)> = Vec::new();
@@ -118,6 +120,7 @@ pub fn read(source: &str) -> Marks {
             }
             Event::End(TagEnd::Link | TagEnd::Image) => {
                 if let Some((Some(url), end)) = open.pop() {
+                    let source = &source[..start + range.end];
                     marks.addresses.extend(address(source, end, "](", &url));
                 }
                 if let Some((_, end)) = open.last_mut() {
@@ -152,12 +155,18 @@ pub fn read(source: &str) -> Marks {
     marks
 }
 
-/// Where the label of a `[label]: address` ends that begins at `from`.
-fn label_end(source: &str, from: usize) -> Option<usize> {
-    source[from..]
-        .match_indices(']')
-        .map(|(at, _)| from + at)
-        .find(|at| !escaped(source, *at))
+/// The first sign that `stop` wants and no backslash takes its meaning from. Each sign is looked
+/// at once, however many backslashes there are.
+fn unescaped(text: &str, mut stop: impl FnMut(char) -> bool) -> Option<usize> {
+    let mut after = false;
+    let found = text.char_indices().find(|&(_, sign)| {
+        #[cfg(test)]
+        tests::LOOKS.set(tests::LOOKS.get() + 1);
+        let plain = !after || !sign.is_ascii_punctuation();
+        after = sign == '\\' && !after;
+        plain && stop(sign)
+    });
+    found.map(|(at, _)| at)
 }
 
 /// The address `url` that follows the `sign` at `from`; `None` when it is not a relative path,
@@ -168,16 +177,10 @@ fn address(source: &str, from: usize, sign: &str, url: &str) -> Option<Address> 
     let mut at = source.len() - rest.len();
     let written = if let Some(inner) = rest.strip_prefix('<') {
         at += 1;
-        let end = inner
-            .match_indices('>')
-            .find(|(end, _)| !escaped(source, at + end));
-        &inner[..end?.0]
+        &inner[..unescaped(inner, |sign| sign == '>')?]
     } else {
         let mut open = 0_u32;
-        let end = rest.char_indices().find(|&(end, sign)| {
-            if escaped(source, at + end) {
-                return false;
-            }
+        let end = unescaped(rest, |sign| {
             match sign {
                 '(' => open += 1,
                 ')' if open == 0 => return true,
@@ -186,7 +189,7 @@ fn address(source: &str, from: usize, sign: &str, url: &str) -> Option<Address> 
             }
             sign.is_ascii_whitespace()
         });
-        &rest[..end.map_or(rest.len(), |(end, _)| end)]
+        &rest[..end.unwrap_or(rest.len())]
     };
     let path = &url[..url.find(['?', '#']).unwrap_or(url.len())];
     let len = if written == url {
@@ -224,6 +227,7 @@ pub fn encoded(name: &str) -> String {
         .add(b'(')
         .add(b')')
         .add(b'*')
+        .add(b':')
         .add(b'<')
         .add(b'>')
         .add(b'?')
@@ -353,7 +357,10 @@ fn closing(text: &str, from: usize) -> Option<usize> {
 
 fn escaped(source: &str, at: usize) -> bool {
     let before = source.as_bytes()[..at].iter().rev();
-    before.take_while(|&&byte| byte == b'\\').count() % 2 == 1
+    let signs = before.take_while(|&&byte| byte == b'\\').count();
+    #[cfg(test)]
+    tests::LOOKS.set(tests::LOOKS.get() + signs);
+    signs % 2 == 1
 }
 
 fn link(text: &str, at: &[Range<usize>], open: usize, end: usize) -> Option<Link> {
@@ -418,6 +425,11 @@ fn tags(source: &str, text: &str, at: &[Range<usize>], found: &mut Vec<String>) 
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    thread_local! {
+        /// How many signs were looked at to tell which ones are escaped.
+        pub(super) static LOOKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
 
     #[test]
     fn note_marks_are_the_same_as_in_the_window() {
@@ -501,12 +513,38 @@ mod tests {
     }
 
     #[test]
+    fn a_hostile_note_is_looked_at_once() {
+        const MANY: usize = 2000;
+        for (start, part, end) in [
+            ("[a](", "\\", ".md)"),
+            ("[a](", "\\(", ".md)"),
+            ("[a](<", "\\", ".md>)"),
+            ("[a](<", "\\>", ".md>)"),
+            ("[", "\\]", "]: a.md"),
+            ("[", "\\\\", "]: a.md"),
+            ("[[", "\\", "]]"),
+            ("", "[a](\\\\.md) ", ""),
+        ] {
+            let source = format!("{start}{}{end}", part.repeat(MANY / part.len()));
+            LOOKS.set(0);
+            assert_eq!(read(&source).tags, Vec::<String>::new());
+            let looks = LOOKS.get();
+            assert!(
+                looks <= 4 * source.len(),
+                "{start}{part}: {looks} looks at {} bytes",
+                source.len()
+            );
+        }
+    }
+
+    #[test]
     fn a_name_in_an_address_reads_as_it_was() {
         for name in [
             "Lake house (1).md",
             "a_b*c#d%20?.md",
             "Größe & <x>.md",
             "x\\y|z.md",
+            "Trip: Rome.md",
         ] {
             let link = format!("[a]({})", encoded(name));
             assert_eq!(read(&link).addresses[0].path, name, "{link}");
