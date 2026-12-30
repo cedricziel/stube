@@ -335,6 +335,87 @@ class ComposeTest(unittest.TestCase):
         self.assertNotRegex(text.lower(), r"password[^_\"]*\"?\s*:\s*\"[^/\"]")
         self.assertNotRegex(text, r"postgres://[^\s\"]*:[^\s\"]*@")
 
+    def test_ml_has_the_stated_limits(self) -> None:
+        # Design D0: 1.5 GB, 2 cores, and a quarter of the normal weight when others need them.
+        worker = self.config["services"]["ml"]
+        self.assertEqual(int(worker["mem_limit"]), 1536 * 1024 * 1024)
+        self.assertEqual(float(worker["cpus"]), 2)
+        self.assertEqual(worker["cpu_shares"], 256)
+        self.assertEqual(worker["environment"]["STUBE_ML_MAX_MEMORY"], "1GiB")
+        changed = check_deploy.render_compose(
+            {"STUBE_SERVER__PUBLIC_URL": PUBLIC_URL, "STUBE_ML_MEMORY": "2g", "STUBE_ML_CPUS": "1.5"}
+        )["services"]["ml"]
+        self.assertEqual((int(changed["mem_limit"]), float(changed["cpus"])), (2 * 1024**3, 1.5))
+        for key in ("mem_limit", "cpus", "cpu_shares"):
+            with self.subTest(key=key):
+                errors = self.errors(lambda config: config["services"]["ml"].pop(key))
+                self.assertEqual(len(errors), 1)
+                self.assertIn(key, errors[0])
+
+    def test_ml_is_off_without_its_profile(self) -> None:
+        for name in ("ml", "ml-models"):
+            self.assertEqual(self.config["services"][name]["profiles"], ["ml"])
+        # An older server refuses a setting it does not know, so the server gets these only when
+        # the operator sets them. Then a new Compose file still starts an older image.
+        settings = {"STUBE_MODULES__PHOTOS__ML_URL", "STUBE_MODULES__PHOTOS__ML_TOKEN_FILE"}
+        environment = self.config["services"]["stube"]["environment"]
+        self.assertEqual({key: environment[key] for key in settings}, dict.fromkeys(settings))
+
+    def test_stube_and_ml_read_the_same_token_file(self) -> None:
+        example = (check_deploy.ROOT / "deploy/compose/.env.example").read_text()
+        lines = dict(line[2:].split("=", 1) for line in example.splitlines() if line.startswith("# STUBE_MODULES__PHOTOS__ML"))
+        config = check_deploy.render_compose({"STUBE_SERVER__PUBLIC_URL": PUBLIC_URL, **lines})
+        stube, worker = config["services"]["stube"], config["services"]["ml"]
+        self.assertEqual(stube["environment"]["STUBE_MODULES__PHOTOS__ML_URL"], "http://ml:8091")
+
+        def file(service: dict, path: str) -> tuple[str, str]:
+            mount = next(v for v in service["volumes"] if path.startswith(v["target"] + "/"))
+            inside = mount.get("volume", {}).get("subpath", "")
+            return mount["source"], str(Path(inside) / Path(path).relative_to(mount["target"]))
+
+        token = file(stube, stube["environment"]["STUBE_MODULES__PHOTOS__ML_TOKEN_FILE"])
+        self.assertEqual(token, ("keys", "ml/token"))
+        self.assertEqual(token, file(worker, worker["environment"]["STUBE_ML_TOKEN_FILE"]))
+
+    def test_the_models_that_are_fetched_are_served(self) -> None:
+        for profile in ("default", "quality"):
+            config = check_deploy.render_compose({"STUBE_SERVER__PUBLIC_URL": PUBLIC_URL, "STUBE_ML_PROFILE": profile})
+            for name in ("ml", "ml-models"):
+                self.assertEqual(config["services"][name]["environment"]["STUBE_ML_MODELS"], profile)
+
+    def test_plain_compose_example_of_the_guide_matches_the_stack(self) -> None:
+        guide = (check_deploy.ROOT / "docs/operations/photo-worker.md").read_text()
+        example = guide.split("```yaml\n")[1].split("```")[0]
+        # The reader's own service has an image; the example only adds to it.
+        plain = check_deploy.render_text(example.replace("# Your own lines stay here.", "image: stube:own"))
+        ours, services = self.config["services"], plain["services"]
+        self.assertEqual(set(services), {"stube", "ml-token", "ml-models", "ml"})
+        same = ("image", "command", "mem_limit", "cpus", "cpu_shares", "healthcheck", "stop_grace_period", "restart")
+        for name in ("ml", "ml-models"):
+            for key in (*same, *check_deploy.HARDENING):
+                with self.subTest(service=name, key=key):
+                    self.assertEqual(services[name].get(key), ours[name].get(key))
+            self.assertEqual(services[name]["environment"], ours[name]["environment"])
+            self.assertNotIn("ports", services[name])
+            self.assertNotIn("profiles", services[name])
+        # The worker reaches the server and nothing else, and only the download has a way out.
+        self.assertEqual(set(services["ml"]["networks"]), {"ml"})
+        self.assertTrue(plain["networks"]["ml"]["internal"])
+        self.assertIn("ml", services["stube"]["networks"])
+        self.assertIn("default", services["stube"]["networks"])
+        self.assertNotIn("ml", services["ml-models"]["networks"])
+        self.assertEqual(services["ml-token"]["network_mode"], "none")
+        # Both read the file that `ml-token` writes, and cannot change it.
+        environment = services["stube"]["environment"]
+        self.assertEqual(environment["STUBE_MODULES__PHOTOS__ML_URL"], "http://ml:8091")
+        self.assertEqual(environment["STUBE_MODULES__PHOTOS__ML_TOKEN_FILE"], services["ml"]["environment"]["STUBE_ML_TOKEN_FILE"])
+        for name, read_only in (("stube", True), ("ml", True), ("ml-token", False)):
+            mount = next(v for v in services[name]["volumes"] if v["target"] == "/run/ml")
+            self.assertEqual((mount["source"], mount.get("read_only", False)), ("ml_token", read_only))
+        self.assertTrue(next(v for v in services["ml"]["volumes"] if v["target"] == "/models")["read_only"])
+        for name in ("stube", "ml"):
+            self.assertEqual(services[name]["depends_on"]["ml-token"]["condition"], "service_completed_successfully")
+
     def test_agent_access_is_off_until_env_turns_it_on(self) -> None:
         def setting(config: dict) -> str | None:
             return config["services"]["stube"]["environment"].get("STUBE_MCP__ENABLED")
@@ -350,6 +431,11 @@ class ComposeTest(unittest.TestCase):
 
 
 class InitScriptTest(unittest.TestCase):
+    def test_the_worker_token_is_created_once_and_kept(self) -> None:
+        script = check_deploy.ROOT / "deploy/tests/ml_token_test.sh"
+        result = subprocess.run([str(script)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_init_creates_env_and_secret_once(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             shutil.copy(check_deploy.ROOT / "deploy/compose/init.sh", directory)
