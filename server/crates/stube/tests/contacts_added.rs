@@ -303,7 +303,8 @@ async fn a_file_goes_into_an_added_book() {
     );
     let there = anna.names(&f, &club);
     assert_eq!(json!(there.len()), done.body["counts"]["added"]);
-    assert!(anna.names(&f, &anna.book(&f, "shared")).is_empty());
+    let shared = anna.names(&f, &anna.book(&f, "shared"));
+    assert_eq!(shared, Vec::<String>::new());
     let refused = send(&ben, "");
     assert_eq!((refused.status, refused.problem()), (404, NOT_FOUND));
     f.stop().await;
