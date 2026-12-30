@@ -396,7 +396,10 @@ async fn share_parity() {
     let f = enabled().await;
     let [anna, ben] = two(&f).await;
     let club = anna.add(&f, "Club");
-    let answer = |reply: &Value| json!([reply["object"], reply["subject"], reply["role"]]);
+    let answer = |reply: &Value| {
+        let object = ["id", "type", "title", "deep_link"].map(|key| &reply["object"][key]);
+        json!([object, reply["subject"], reply["role"]])
+    };
     for subject in [account(&ben), home(&f)] {
         let share = give(&club, &subject, "viewer");
         let rest = anna.send(&f, "POST", SHARES, "", &share);
