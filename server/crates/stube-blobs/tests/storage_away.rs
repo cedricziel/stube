@@ -356,3 +356,30 @@ async fn cleaning_up_stops_while_the_disk_is_away() {
 
     assert!(matches!(orphans, Err(BlobError::Backend(_))));
 }
+
+#[tokio::test]
+async fn a_file_is_not_called_damaged_while_the_disk_is_away() {
+    let mut server = Server::new().await;
+    let hash = server.put("holiday").await.unwrap();
+
+    server.unmount();
+    let read = server.read(&hash).await;
+    assert!(matches!(read, Err(BlobError::Backend(_))), "{read:?}");
+    server.restart().await;
+    let read = server.read(&hash).await;
+    assert!(matches!(read, Err(BlobError::Backend(_))), "{read:?}");
+    server.mount();
+
+    assert_eq!(server.read(&hash).await.as_deref(), Ok(&b"holiday"[..]));
+}
+
+#[tokio::test]
+async fn one_lost_file_is_called_damaged_and_the_others_are_read() {
+    let server = Server::new().await;
+    let lost = server.put("lost").await.unwrap();
+    let kept = server.put("kept").await.unwrap();
+    std::fs::remove_file(server.object(&lost)).unwrap();
+
+    assert_eq!(server.read(&lost).await, Err(BlobError::Corrupted));
+    assert_eq!(server.read(&kept).await.as_deref(), Ok(&b"kept"[..]));
+}

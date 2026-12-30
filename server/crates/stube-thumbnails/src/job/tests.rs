@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use stube_blobs::api::BlobsApiHandle;
+use stube_blobs::layout::object_key;
 use stube_blobs::store::StoreSettings;
 use stube_blobs::{Backend, BlobsConfig};
 use stube_db::households::Households;
@@ -250,11 +251,38 @@ struct Fixture {
     free: Arc<AtomicU64>,
     decoder: Arc<Writes>,
     renderer: Renderer,
-    _staging: tempfile::TempDir,
+    staging: tempfile::TempDir,
 }
 
 impl Fixture {
     async fn new() -> Self {
+        let staging = tempfile::tempdir().unwrap();
+        Self::over(Backend::in_memory(staging.path().to_owned()), staging).await
+    }
+
+    /// With the files in a directory, which can go away like a disk.
+    async fn on_disk() -> Self {
+        let data = tempfile::tempdir().unwrap();
+        let backend = Backend::open(&BlobsConfig::default(), data.path())
+            .await
+            .unwrap();
+        Self::over(backend, data).await
+    }
+
+    /// Takes the disk away. What it was mounted on stays, and is empty.
+    fn unmount(&self) {
+        let blobs = self.staging.path().join("blobs");
+        std::fs::rename(&blobs, self.staging.path().join("disk")).unwrap();
+        std::fs::create_dir(blobs).unwrap();
+    }
+
+    fn mount(&self) {
+        let blobs = self.staging.path().join("blobs");
+        std::fs::remove_dir_all(&blobs).unwrap();
+        std::fs::rename(self.staging.path().join("disk"), blobs).unwrap();
+    }
+
+    async fn over(backend: Backend, staging: tempfile::TempDir) -> Self {
         let db = TestDb::new().await.unwrap();
         migrate(
             db.db(),
@@ -267,11 +295,10 @@ impl Fixture {
         )
         .await
         .unwrap();
-        let staging = tempfile::tempdir().unwrap();
         let free = Arc::new(AtomicU64::new(1 << 40));
         let store = BlobStore::new(
             db.db().clone(),
-            Backend::in_memory(staging.path().to_owned()).with_free_space(free.clone()),
+            backend.with_free_space(free.clone()),
             StoreSettings::from(&BlobsConfig::default()),
         );
         let home = Households::new(db.db().clone())
@@ -295,7 +322,7 @@ impl Fixture {
             free,
             decoder,
             renderer,
-            _staging: staging,
+            staging,
         }
     }
 
@@ -947,6 +974,119 @@ async fn a_timeout_is_tried_again_after_a_day() {
 }
 
 #[tokio::test]
+async fn storage_that_was_away_is_not_remembered_as_a_failed_preview() {
+    let f = Fixture::on_disk().await;
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+    let id = f.row().await;
+    let scope = f.scope();
+
+    f.unmount();
+    for last in [false, false, true] {
+        let made = f
+            .renderer
+            .render(&scope, id, false, Box::pin(std::future::pending()), last)
+            .await;
+        assert_eq!(made, Err("source-unavailable"));
+    }
+    // The runner gives the job up after its last attempt.
+    f.set("UPDATE core.jobs SET state = 'dead'").await;
+    f.mount();
+
+    assert_eq!(f.ask(&file).await, Thumbnail::Pending);
+    f.render().await;
+    assert!(matches!(f.ask(&file).await, Thumbnail::Ready { .. }));
+}
+
+#[tokio::test]
+async fn a_job_for_a_guest_leaves_nothing_behind_while_storage_is_away() {
+    let mut f = Fixture::on_disk().await;
+    f.renderer.max_pixels = 1000;
+    let member = AccountId::new();
+    // One picture a guest may have, and one that only a member may have asked for.
+    for (bytes, allowed) in [(PHOTO.to_vec(), true), (not_photos().remove(0), false)] {
+        let file = f.file(&bytes).await;
+        f.ask_large_as(member, &file).await;
+        let id = f.row().await;
+        let attempt = async |last| {
+            let never = Box::pin(std::future::pending());
+            f.renderer.render(&f.scope(), id, true, never, last).await
+        };
+
+        f.unmount();
+        assert_eq!(attempt(false).await, Err("source-unavailable"));
+        f.mount();
+        if !allowed {
+            // The next try reads the file, refuses it and starts no program.
+            assert_eq!(attempt(false).await, Ok(()));
+            assert_eq!(f.count(ROWS).await, 0);
+            continue;
+        }
+        f.unmount();
+        assert_eq!(attempt(true).await, Err("source-unavailable"));
+        f.mount();
+        assert_eq!(f.count(ROWS).await, 0);
+    }
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0);
+    assert_eq!(f.decoder.3.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_lost_file_that_a_guest_asked_for_is_remembered() {
+    let f = Fixture::on_disk().await;
+    let file = f.file(PHOTO).await;
+    assert_eq!(f.ask_as_guest(&file).await, Thumbnail::Pending);
+    let id = f.row().await;
+    let content = object_key(f.home, &file.1);
+    std::fs::remove_file(f.staging.path().join("blobs").join(content.as_ref())).unwrap();
+
+    let never = Box::pin(std::future::pending());
+    let ended = f.renderer.render(&f.scope(), id, true, never, false).await;
+
+    assert_eq!(ended, Ok(()));
+    assert_eq!(
+        f.ask_large_as(AccountId::new(), &file).await,
+        Thumbnail::Unavailable
+    );
+}
+
+#[tokio::test]
+async fn a_lost_file_has_no_preview_and_is_not_tried_again_when_looked_at() {
+    let f = Fixture::on_disk().await;
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+    // The storage is there, and carries its marker, but this file's content is gone.
+    let content = object_key(f.home, &file.1);
+    std::fs::remove_file(f.staging.path().join("blobs").join(content.as_ref())).unwrap();
+
+    f.render().await;
+    f.set("UPDATE core.jobs SET state = 'succeeded'").await;
+
+    assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
+    assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
+    assert_eq!(f.count(JOBS).await, 1);
+    let remembered: bool = f
+        .value("SELECT retry_at > now() + interval '23 hours' FROM core.thumbnails")
+        .await;
+    assert!(remembered);
+}
+
+#[tokio::test]
+async fn a_finished_preview_is_kept_while_storage_is_away() {
+    let f = Fixture::on_disk().await;
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+    f.render().await;
+
+    f.unmount();
+    assert_eq!(f.ask(&file).await, Thumbnail::Pending);
+    f.mount();
+
+    assert!(matches!(f.ask(&file).await, Thumbnail::Ready { .. }));
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn a_ready_preview_that_is_gone_is_made_again() {
     let f = Fixture::new().await;
     let file = f.file(PICTURE).await;
@@ -1050,6 +1190,50 @@ impl Scratch for Small {
     fn usage(&self) -> ScratchUsage {
         ScratchUsage::new(0, 10)
     }
+}
+
+/// A scratch directory nothing can be written to.
+struct Broken(TempScratch);
+
+impl Scratch for Broken {
+    fn dir(&self) -> &Path {
+        self.0.dir()
+    }
+
+    fn create<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<ScratchFile, ScratchError>> {
+        Box::pin(async { Err(std::io::Error::other("read-only").into()) })
+    }
+
+    fn remove<'a>(&'a self, rel: &'a str) -> BoxFuture<'a, Result<(), ScratchError>> {
+        self.0.remove(rel)
+    }
+
+    fn usage(&self) -> ScratchUsage {
+        self.0.usage()
+    }
+}
+
+#[tokio::test]
+async fn a_fault_of_the_scratch_space_is_remembered_for_a_day() {
+    let mut f = Fixture::new().await;
+    f.renderer.scratch = Arc::new(Broken(TempScratch::new()));
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+    let id = f.row().await;
+
+    let made = f
+        .renderer
+        .render(
+            &f.scope(),
+            id,
+            false,
+            Box::pin(std::future::pending()),
+            true,
+        )
+        .await;
+
+    assert_eq!(made, Err("scratch"));
+    assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
 }
 
 #[tokio::test]
