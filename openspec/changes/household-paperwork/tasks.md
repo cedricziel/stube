@@ -54,7 +54,7 @@ About 100 lines. Requires: household-paperwork group 3 ("See all paperwork, and 
 - [x] 6.1 The facet `paperwork_details=none`; prove with `server/crates/stube/tests/paperwork.rs` `letters_without_details_are_listed_until_one_is_saved` and `letters_without_details_show_only_to_people_who_may_see_them`.
 - [x] 6.2 Letters from before the update get it once, by themselves; prove with `letters_from_before_the_update_are_listed_without_anyone_acting` and `the_document_versions_are_raised_only_where_needed`.
 - [x] 6.3 The rebuild gives way to what people change; prove with `stube-search` `a_rebuild_gives_way_to_what_people_change`. Amend `search-source-versions`.
-- [ ] 6.4 Measure the rebuild for 10,000 files, and how long a new file waits to be found meanwhile. Record both in D4.
+- [x] 6.4 Measure the rebuild for 10,000 files, and how long a new file waits to be found meanwhile. Record both in D4.
 
 ## 7. Describe one letter after the other
 

@@ -75,7 +75,9 @@ The search document of the file gets the supplier, the date as `2026-11-03` and 
 
 **Document versions.** Groups 1 to 5 raise none: no file has values before that update, and saving values or reading an office document gives only that file a higher revision, as reading a PDF does today. Group 6 raises `files/file` to 3, because letters from before it lack `paperwork_details`. `files/folder` stays at 2: nothing changes in it. Whoever has to raise a version later takes the next free number, and none is used twice.
 
-**The one rebuild after the update.** The core starts it by itself (`search-source-versions`). It writes only the search index: no file, date or version changes, and no event or activity is made, so no phone or computer syncs anything. The old documents answer until the new ones are there, so the filter fills up during the run. It is one background job, so the other places of the job queue stay free, and what a person changes meanwhile is indexed before what the rebuild still has waiting.
+**The one rebuild after the update.** The core starts it by itself (`search-source-versions`). It writes only the search index: no file, date or version changes, and no event or activity is made, so no phone or computer syncs anything. The old documents answer until the new ones are there, so the filter fills up during the run. Rebuilds have a queue of their own, so other background jobs run as usual (`search-and-activity` D3), and what a person changes meanwhile is indexed before what the rebuild still has waiting.
+
+Measured with 10,000 files on a busy machine (debug build, load 9 to 24), in two rebuilds with a new file every 3 seconds: a rebuild took 100 and 127 seconds. A new file was found 11 seconds after its upload in the median and after 19.5 seconds at the latest (75 files); without a rebuild it took about 1 second. It waits for the page that the rebuild is reading and for the documents that are being written at that moment, not for the rest of the rebuild.
 
 ### D5. The place **Paperwork**
 
