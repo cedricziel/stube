@@ -10,6 +10,7 @@ function shell(restarts = true) {
   const account: AccountAccess = {
     switchTo: () => Promise.resolve(),
     signOut: () => Promise.resolve(),
+    unsaved: () => Promise.resolve({ here: 0, elsewhere: 0 }),
     restart,
   };
   return { account, restart };

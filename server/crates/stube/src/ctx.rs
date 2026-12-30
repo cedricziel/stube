@@ -287,7 +287,7 @@ pub(crate) fn module_ctx(
     let activity: Arc<dyn Activity> = concrete;
     let concrete: Arc<stube_notify::NotifyService> = Arc::clone(&services.notify);
     let notify: Arc<dyn stube_sdk::notify::Notify> = concrete;
-    let mut builder = ModuleCtxBuilder::new(
+    let builder = ModuleCtxBuilder::new(
         manifest,
         section,
         ModuleMetrics::new(manifest.id, Arc::clone(&services.metrics)),
@@ -316,17 +316,6 @@ pub(crate) fn module_ctx(
     .notify(notify)
     // Kept only when the manifest declares `db`.
     .changes(Arc::clone(&services.changes))
-    .service::<dyn stube_sdk::records::Records>(
-        Capability::Records,
-        Arc::new(stube_db::records::RecordStore::new(
-            services.db.clone(),
-            manifest.id,
-            Arc::clone(&services.authz),
-            Arc::clone(&services.changes),
-            Arc::new(ModuleEvents::records()),
-            Arc::clone(&services.cursors),
-        )?),
-    )
     // Kept only when the manifest declares `blobs`.
     .content(services.content.bind(manifest.id))
     // Registered only when the manifest declares `authz`; bound to this module, so a
@@ -380,6 +369,7 @@ pub(crate) fn module_ctx(
             Arc::clone(&services.kind_registry),
         )),
     );
+    let mut builder = records_services(builder, manifest, services)?;
     if let Some(scratch) = services.scratch.for_module(manifest.id) {
         builder = builder.service::<dyn Scratch>(Capability::Scratch, scratch);
     }
@@ -397,6 +387,45 @@ pub(crate) fn module_ctx(
     services.content.register(&ctx);
     services.dates.register(&ctx);
     Ok(ctx)
+}
+
+fn records_services(
+    builder: ModuleCtxBuilder,
+    manifest: &Manifest,
+    services: &SharedServices,
+) -> Result<ModuleCtxBuilder, StartupError> {
+    let declares = |name: &str| {
+        manifest
+            .capabilities
+            .iter()
+            .any(|capability| capability.name() == name)
+    };
+    let both =
+        declares(Capability::Records.name()) && declares(Capability::RecordComparisons.name());
+    let records = stube_db::records::RecordStore::new(
+        services.db.clone(),
+        manifest.id,
+        Arc::clone(&services.authz),
+        Arc::clone(&services.changes),
+        Arc::new(ModuleEvents::records()),
+        Arc::clone(&services.cursors),
+    )?;
+    let records = if both {
+        records.with_comparisons()
+    } else {
+        records
+    };
+    let records = Arc::new(records);
+    let records_service: Arc<dyn stube_sdk::records::Records> = records.clone();
+    let builder =
+        builder.service::<dyn stube_sdk::records::Records>(Capability::Records, records_service);
+    if both {
+        // Record comparisons are host-owned; `record-comparisons` names no ctx accessor.
+        Ok(builder
+            .service::<stube_db::records::RecordStore>(Capability::RecordComparisons, records))
+    } else {
+        Ok(builder.service::<()>(Capability::RecordComparisons, Arc::new(())))
+    }
 }
 
 #[cfg(test)]
@@ -507,8 +536,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// The `notes` module's context, over a migrated database with household `H`.
-    async fn notes_ctx() -> (TestDb, stube_sdk::HouseholdId, stube_sdk::ModuleCtx) {
+    /// Services over a migrated database with household `H`.
+    async fn notes_services() -> (TestDb, stube_sdk::HouseholdId, super::SharedServices) {
         let test_db = TestDb::new().await.unwrap();
         let db = test_db.db().clone();
         migrate(
@@ -600,8 +629,45 @@ pub(crate) mod tests {
             scratch: Arc::new(crate::scratch::ScratchRoot::empty()),
         };
 
+        (test_db, h, services)
+    }
+
+    /// The `notes` module's context, over a migrated database with household `H`.
+    async fn notes_ctx() -> (TestDb, stube_sdk::HouseholdId, stube_sdk::ModuleCtx) {
+        let (test_db, h, services) = notes_services().await;
         let ctx = super::module_ctx(&Notes.manifest(), serde_json::Value::Null, &services).unwrap();
         (test_db, h, ctx)
+    }
+
+    #[tokio::test]
+    async fn module_ctx_retains_opted_in_comparison_store() {
+        const RECORDS: &[Capability] = &[Capability::Records];
+        const COMPARISONS: &[Capability] = &[Capability::RecordComparisons];
+        const BOTH: &[Capability] = &[Capability::Records, Capability::RecordComparisons];
+        let (_db, _household, services) = notes_services().await;
+
+        for (capabilities, keeps_comparison_store, exposes_records) in [
+            (BOTH, true, true),
+            (RECORDS, false, true),
+            (COMPARISONS, false, false),
+        ] {
+            let manifest = Manifest::new("notes", "0.1.0")
+                .contract("^1")
+                .capabilities(capabilities);
+            let ctx = super::module_ctx(&manifest, serde_json::Value::Null, &services).unwrap();
+
+            assert_eq!(
+                ctx.service::<stube_db::records::RecordStore>(Capability::RecordComparisons)
+                    .is_ok(),
+                keeps_comparison_store,
+                "record-comparisons service for {capabilities:?}"
+            );
+            assert_eq!(
+                ctx.records().is_ok(),
+                exposes_records,
+                "records accessor for {capabilities:?}"
+            );
+        }
     }
 
     #[tokio::test]

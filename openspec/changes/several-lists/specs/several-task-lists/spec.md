@@ -132,6 +132,12 @@ alone.
 - **WHEN** Ben's share ends and the owner shares the list with Ben again
 - **THEN** Ben does not see what was deleted before
 
+#### Scenario: Left the household and came back
+
+- **WHEN** Ben leaves the household and joins it again
+- **THEN** Ben does not see what was deleted before in the lists of others
+- **AND** what Ben deleted in Ben's own lists is there again
+
 ### Requirement: Move a task
 
 A person SHALL move a task to another list that they can change. It SHALL get a new ID, and the
@@ -201,6 +207,12 @@ a share SHALL take effect with the next request.
 - **WHEN** the share ends
 - **THEN** B's next request answers 404 on REST, MCP and CalDAV
 - **AND** when the owner leaves instead, B keeps the list, and someone who can change it can take it over once after 30 days
+
+#### Scenario: The access changes while a task is being saved
+
+- **WHEN** a request that saves a task waits while the owner ends or lowers the share
+- **THEN** the access that applies when the task is saved decides
+- **AND** nothing is saved after the share has ended
 
 ### Requirement: Task lists on the phone
 

@@ -32,7 +32,7 @@ use uuid::Uuid;
 use crate::{
     deletions::Kind,
     phone::on_one_line,
-    store::{Store, failed},
+    store::{Hold, Store, failed},
 };
 
 const HOME: &str = "/dav/tasks/";
@@ -301,7 +301,14 @@ async fn answer(
         .await
         .map_err(|_| Status::PAYLOAD_TOO_LARGE)?;
     let refused = |problem: Problem| problem.status();
-    let mut store = Store::open(ctx, principal).await.map_err(refused)?;
+    let hold = if matches!(method, "PUT" | "DELETE") {
+        Hold::Together
+    } else {
+        Hold::Nothing
+    };
+    let mut store = Store::holding(ctx, principal, hold)
+        .await
+        .map_err(refused)?;
     // Lists are added in Stube, which says who sees them. The answer comes before the
     // address, so that it does not tell which ones are taken.
     if matches!(method, "MKCALENDAR" | "MKCOL") {

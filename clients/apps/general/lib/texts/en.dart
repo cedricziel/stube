@@ -229,6 +229,12 @@ class EnglishHubTexts extends HubTexts {
   @override
   String turnedOff(String app) => '$app was turned off';
   @override
+  String switchedTo(String household) => 'Switched to $household';
+  @override
+  String switchedWithDataLeft(String household) =>
+      'Switched to $household. Web sign-in data from the previous household '
+      "couldn't be removed yet; Stube Hub will try again.";
+  @override
   String switchingTo(String household) => 'Switching to $household…';
   @override
   String notifications(int unread) =>

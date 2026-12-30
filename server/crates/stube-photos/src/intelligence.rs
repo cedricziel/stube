@@ -27,6 +27,8 @@ pub struct AssetRef {
     pub revision: i64,
     /// Photo or video; a video's preview is its poster.
     pub kind: AssetKind,
+    /// The file lies in a mounted folder, where thousands can come at once.
+    pub mounted: bool,
 }
 
 /// What a household lets photo intelligence do.
@@ -304,6 +306,7 @@ mod tests {
                 id: Uuid::now_v7(),
                 revision: 2,
                 kind: AssetKind::Photo,
+                mounted: false,
             };
             let owner = GlobalId::from_parts("photos", "asset", asset.id).unwrap();
             let hook = hook.map(|fake| -> &dyn PhotoIntelligence { fake });
@@ -410,6 +413,7 @@ mod tests {
             id: asset,
             revision: 2,
             kind: AssetKind::Photo,
+            mounted: false,
         };
         assert_eq!(
             *fake.calls.lock().unwrap(),

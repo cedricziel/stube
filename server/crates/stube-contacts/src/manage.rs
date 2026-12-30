@@ -99,7 +99,7 @@ fn name(args: Value) -> Result<String, Problem> {
 }
 
 async fn open(ctx: &ModuleCtx, p: &Principal, action: Action) -> Result<Books, Problem> {
-    let books = Books::open(ctx, p, true).await?;
+    let books = Books::alone(ctx, p).await?;
     // The answer names a book and counts its contacts.
     books.readable()?;
     if action == Action::Create {

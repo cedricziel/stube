@@ -4,6 +4,7 @@
   import { onMount, tick } from "svelte";
   import {
     local,
+    audience,
     nameOf,
     request,
     signedOut,
@@ -34,14 +35,6 @@
     /** `imported` names the address book that the contacts are in. */
     done: (result: Result, about?: ProblemError | { book: string }) => void;
   } = $props();
-  const onlyYou =
-    "Only you see these contacts in Stube. Whoever runs the server can reach the stored data.";
-  const audience = {
-    private: onlyYou,
-    added: onlyYou,
-    shared:
-      "Everyone in your household except guests will see and can change these contacts.",
-  };
 
   let chosen = $state<string>();
   const book = $derived(places.find(({ id }) => id === chosen) ?? places[0]);
@@ -260,7 +253,7 @@
         <Choose
           {places}
           disabled={sending || unknown}
-          about={({ kind }: Book) => audience[kind]}
+          about={(place: Book) => audience(place, "these contacts")}
           bind:value={() => book?.id ?? "", (id) => (chosen = id)}
           onchange={() => void check()}
         />
@@ -354,7 +347,7 @@
         {unknown && !sending ? "Close" : "Cancel"}
       </Button>
       {#if book}
-        <p class="hint audience"><b>{name}.</b> {audience[book.kind]}</p>
+        <p class="hint audience"><b>{name}.</b> {audience(book, "these contacts")}</p>
       {/if}
     {/if}
   </div>

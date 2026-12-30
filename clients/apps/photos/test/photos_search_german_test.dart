@@ -239,6 +239,28 @@ void main() {
       await search('see', null, 'Die Suche ist nicht verfügbar');
     });
 
+    testWidgets('a_pause_ends_at_a_24_hour_time_in_${language.name}', (
+      tester,
+    ) async {
+      // The rig's phone is set to 12 hours; German writes "14:05 Uhr" all the same.
+      final rig = await open(tester);
+      rig.publish(
+        DiscoverySnapshot(
+          identity: rig.identity,
+          generation: 1,
+          status: DiscoveryStatus.failed,
+          retryAt: DateTime.now().add(const Duration(minutes: 10)),
+        ),
+      );
+      await tester.pump();
+      final time = find.textContaining(' Uhr noch einmal');
+      expect(time, findsOneWidget);
+      expect(
+        tester.widget<Text>(time).data,
+        matches(RegExp(r'nach \d\d:\d\d Uhr noch einmal')),
+      );
+    });
+
     testWidgets('a_search_that_is_off_is_in_${language.name}', (tester) async {
       final rig = await open(tester);
       rig.publish(searchConfirmed(rig.identity, sources: const []));

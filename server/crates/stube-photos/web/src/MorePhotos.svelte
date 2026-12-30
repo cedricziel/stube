@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Button, Spinner } from "@stube/ui";
+  import { photosTexts } from "./texts/index.ts";
   import { whenNear } from "./when-near.ts";
 
   /**
@@ -26,6 +27,7 @@
     area?: HTMLElement | undefined;
   } = $props();
 
+  const texts = photosTexts();
   let retrying = $state(false);
 
   async function retry(): Promise<void> {
@@ -51,9 +53,10 @@
   {/if}
   {#if now === "error" || retrying}
     <p aria-hidden={says || undefined}>{problem}</p>
-    <Button loading={now === "loading"} onclick={retry}>Try again</Button>
+    <Button loading={now === "loading"} onclick={retry}>{texts.more.retry}</Button
+    >
   {:else if now === "loading"}
-    <Spinner label="Loading more photos" />
+    <Spinner label={texts.more.loading} />
   {/if}
 </div>
 

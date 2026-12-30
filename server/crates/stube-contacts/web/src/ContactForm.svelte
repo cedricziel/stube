@@ -70,7 +70,6 @@
   let card = $state.raw(untrack(() => first));
   let chosen = $state(untrack(() => first?.book ?? places[0]?.id ?? ""));
   const book = $derived(places.find(({ id }) => id === chosen));
-  const kind = $derived(book?.kind ?? "shared");
   const bookName = $derived(book ? nameOf(book) : "Household");
   const draftNow = () =>
     card
@@ -492,7 +491,7 @@
       {/if}
       <p class="hint">
         <b>{bookName}.</b>
-        {audience[kind]}
+        {audience(book)}
       </p>
       {#if card}{@render picture()}{/if}
       <section aria-label="Name">

@@ -318,6 +318,12 @@ abstract class HubTexts {
   /// While Hub opens another household.
   String switchingTo(String household);
 
+  /// Hub now shows [household].
+  String switchedTo(String household);
+
+  /// Hub now shows [household], but web data of the one before is still there.
+  String switchedWithDataLeft(String household);
+
   /// The bell, with how many notices are unread.
   String notifications(int unread);
 

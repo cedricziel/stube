@@ -150,6 +150,12 @@ class _HeldHeadersPreviewClient extends http.BaseClient {
   void close() {}
 }
 
+/// The viewer's question whether the photo may be passed on, which these tests do not count.
+bool _asksToShare(http.BaseRequest request) =>
+    request.url.path == '/api/v1/authz/check';
+
+http.Response _mayNot() => http.Response('{"allowed":false}', 200);
+
 void main() {
   late Directory locks;
 
@@ -259,6 +265,7 @@ void main() {
     final requests = <http.Request>[];
     final failures = <int>[];
     final httpClient = MockClient((request) async {
+      if (_asksToShare(request)) return _mayNot();
       requests.add(request);
       return http.Response.bytes(_pixel, 200);
     });
@@ -481,6 +488,7 @@ void main() {
     final item = _item(1);
     final requests = <http.Request>[];
     final client = MockClient((request) async {
+      if (_asksToShare(request)) return _mayNot();
       requests.add(request);
       return http.Response.bytes(_pixel, 200);
     });
@@ -562,7 +570,8 @@ void main() {
       final active = await session(tester);
       final item = _item(1);
       var requests = 0;
-      final client = MockClient((_) async {
+      final client = MockClient((request) async {
+        if (_asksToShare(request)) return _mayNot();
         requests++;
         return http.Response.bytes(_pixel, 200);
       });

@@ -111,7 +111,12 @@ ended by itself SHALL delete nothing.
 #### Scenario: Sign out and delete
 
 - **WHEN** the person confirms the sign-out
-- **THEN** their unsaved text is deleted from the device, and that of another person is not
+- **THEN** their unsaved text of all their households is deleted from the device, and that of another person is not
+
+#### Scenario: The sign-out fails
+
+- **WHEN** the server does not confirm the sign-out, as without a network
+- **THEN** the text stays and the person is told that they are still signed in
 
 #### Scenario: Save first
 

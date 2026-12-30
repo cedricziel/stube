@@ -46,6 +46,7 @@
   import Move from "./Move.svelte";
   import Reminders from "./Reminders.svelte";
   import RepeatFields from "./RepeatFields.svelte";
+  import { texts } from "./texts/index.ts";
 
   let {
     ctx,
@@ -109,7 +110,7 @@
   /** Someone else was faster. What this person had typed, in words. */
   let newer = $state.raw<{
     typed: [string, string][];
-    asked: string;
+    asked: "saved" | "moved" | "deleted";
     /** The person saved without entering anything again. */
     idle?: boolean;
   }>();
@@ -133,6 +134,8 @@
   let form = $state<HTMLFormElement>();
   let heading = $state<HTMLElement>();
 
+  const t = texts();
+  const f = t.form;
   const locale = $derived(ctx.session.locale);
   const locked = $derived(sending || unconfirmed !== undefined);
   /** One day of a repeating event is open. */
@@ -153,7 +156,7 @@
       .map((value) => ({ value, label: value.replaceAll("_", " ") })),
   );
   const clockName = (zone: string | undefined) =>
-    zoneName(zone) + (zone ? " time" : "");
+    zone ? t.fields.zoneTime(zoneName(zone)) : zoneName(zone);
   /** The draft that the person gave up. Only what is typed after that counts. */
   let discarded = $state<string>();
   const typed = $derived(
@@ -240,6 +243,7 @@
 
   /** Where the server says that something is wrong, by the field that shows it. */
   const pointers: Record<Exclude<keyof Problems, "reminders">, string> = {
+    // eslint-disable-next-line stube/no-literal-text -- a JSON pointer, which nobody reads
     title: "/title",
     start: "/start",
     end: "/end",
@@ -261,7 +265,7 @@
     problems = found;
     refused =
       others.length || !answer.errors.length
-        ? `${answer.title}. ${others.join(" ") || (answer.detail ?? "Nothing was saved.")}`
+        ? `${answer.title}. ${others.join(" ") || (answer.detail ?? f.nothingSaved)}`
         : undefined;
   }
 
@@ -336,7 +340,7 @@
       // It would make a second event when the first save had worked.
       unconfirmed = undefined;
       refused =
-        "This save is too old to repeat, and may have worked. Look for the event in the calendar before you save again.";
+        f.tooOld;
       return void showProblem();
     }
     if (!unconfirmed) {
@@ -408,7 +412,7 @@
         return;
       }
       unconfirmed = undefined;
-      refused = `You cannot change events in ${one.name} any more, so nothing was saved.`;
+      refused = f.cannotChange(one.name);
       void showProblem();
     } else if (status === 409 && lost > 0) {
       unconfirmed = undefined;
@@ -459,7 +463,7 @@
       if (!denied || !target) return;
       // The event is still there, so the other calendar is not.
       newer = undefined;
-      refused = `You cannot use ${target.name} any more, so nothing was moved.`;
+      refused = f.cannotUse(target.name);
       await focusAlert();
     } catch (error) {
       await answer(error, target);
@@ -491,24 +495,23 @@
 >
   <div class="about">
     <h2 id="event-form-title" bind:this={heading} tabindex="-1">
-      {opened ? opened.title : "New event"}
+      {opened ? opened.title : t.page.newEvent}
     </h2>
     {#if opened && one}
-      <p class="scope">Only {inFull(opened.day)}</p>
+      <p class="scope">{t.event.onlyDay(inFull(opened.day))}</p>
     {:else if opened?.following}
       <p class="scope">
-        This and all following days, from {inFull(opened.day)}. The days before
-        it stay as they are.
+        {t.event.following(inFull(opened.day))}
       </p>
     {:else if opened?.repeats}
       <p class="scope">
-        All days of this event. The dates are of the first one.
+        {t.event.allDays}
       </p>
     {/if}
   </div>
   {#snippet entered(words: [string, string][])}
     {#if words.length}
-      <p>You had entered:</p>
+      <p>{f.entered}</p>
       <dl>
         {#each words as [name, text] (name)}
           <dt>{name}</dt>
@@ -520,23 +523,19 @@
   {#if gone}
     <div role="alert" class="newer" tabindex="-1">
       <p>
-        {opened?.repeats && opened.recurrence !== null
-          ? "This event is not on that day any more"
-          : "This event is not in the calendar any more"}, so nothing was saved.
+        {opened?.repeats && opened.recurrence !== null ? f.dayGone : f.gone}
       </p>
       {@render entered(gone)}
     </div>
   {:else if newer}
     <div role="alert" class="newer" tabindex="-1">
       <p>
-        Someone else changed this event in the meantime, so nothing was
-        {newer.asked}. This is the newer version.
+        {f.newer[newer.asked]}
       </p>
       {@render entered(newer.typed)}
       {#if newer.idle}
         <p>
-          Nothing is changed yet. Enter it again and save, or choose Cancel to
-          keep the newer version.
+          {f.idle}
         </p>
       {/if}
     </div>
@@ -545,7 +544,7 @@
     <div class="calendar">
       {#if !opened && targets.length > 1}
         <Choose
-          label="Calendar"
+          label={t.fields.calendar}
           places={targets}
           disabled={locked}
           bind:value={chosen}
@@ -553,7 +552,7 @@
       {/if}
       <p class="audience">
         {#if opened}<b>{place?.name}.</b>{/if}
-        {audience(place, "this event")}
+        {audience(place, "event")}
       </p>
       {#if others[0]}
         {@const only = others.length === 1 ? others[0] : undefined}
@@ -564,12 +563,12 @@
               disabled={locked || typed}
               onclick={() => (moving = only)}
             >
-              Move to {only?.name ?? "…"}
+              {only ? t.menu.moveTo(only.name) : f.moveSomewhere}
             </Button>
           {:else}
             <MenuButton
               size="sm"
-              label="Move to …"
+              label={f.moveSomewhere}
               items={others.map((other) => ({
                 id: other.id,
                 label: other.name,
@@ -578,7 +577,7 @@
             />
           {/if}
           {#if typed}
-            <span class="audience">Save your changes before you move it.</span>
+            <span class="audience">{f.saveFirst}</span>
           {/if}
         </div>
       {/if}
@@ -586,24 +585,23 @@
   {/snippet}
   {#if gone}{:else if opened && !opened.event}
     <p>
-      Stube cannot show the details of this event. Change it in the app that
-      made it. You can delete it here.
+      {t.event.unreadableChange}
     </p>
     {@render calendar()}
   {:else}
     <fieldset disabled={locked}>
       <TextField
-        label="Title"
+        label={t.fields.title}
         bind:value={draft.title}
         required
         maxlength={255}
         autocomplete="off"
         error={problems.title}
       />
-      <Checkbox label="All day" bind:checked={draft.allDay} disabled={locked} />
+      <Checkbox label={t.fields.allDay} bind:checked={draft.allDay} disabled={locked} />
       <div class="moment">
         <TextField
-          label={draft.allDay ? "First day" : "Starts on"}
+          label={draft.allDay ? t.fields.firstDay : t.fields.startsOn}
           type="date"
           min="1800-01-01"
           max="2200-12-31"
@@ -616,7 +614,7 @@
         />
         {#if !draft.allDay}
           <TextField
-            label="Starts at"
+            label={t.fields.startsAt}
             type="time"
             required
             bind:value={
@@ -628,7 +626,7 @@
       </div>
       <div class="moment">
         <TextField
-          label={draft.allDay ? "Last day" : "Ends on"}
+          label={draft.allDay ? t.fields.lastDay : t.fields.endsOn}
           type="date"
           min="1800-01-01"
           max="2200-12-31"
@@ -638,7 +636,7 @@
         />
         {#if !draft.allDay}
           <TextField
-            label="Ends at"
+            label={t.fields.endsAt}
             type="time"
             required
             bind:value={draft.endTime}
@@ -649,7 +647,7 @@
         {#if choosingZone}
           <div data-zone>
             <Select
-              label="Time zone"
+              label={t.fields.timeZone}
               options={zones}
               disabled={locked}
               bind:value={
@@ -667,13 +665,14 @@
               {#if draft.zone === draft.endZone}
                 {clockName(draft.zone)}
               {:else}
-                Starts in {clockName(draft.zone)}, ends in {zoneName(
-                  draft.endZone,
+                {t.fields.twoZones(
+                  clockName(draft.zone),
+                  zoneName(draft.endZone),
                 )}
               {/if}
             </span>
             <Button variant="quiet" size="sm" onclick={chooseZone}>
-              Change time zone
+              {t.fields.changeTimeZone}
             </Button>
           </p>
         {/if}
@@ -697,13 +696,13 @@
         own={opened && changesOf(before, draft).reminders ? opened.changed : 0}
       />
       <TextField
-        label="Place"
+        label={t.fields.place}
         bind:value={draft.location}
         maxlength={1000}
         autocomplete="off"
       />
       <TextField
-        label="Notes"
+        label={t.fields.notes}
         rows={4}
         bind:value={draft.notes}
         maxlength={20000}
@@ -712,32 +711,28 @@
   {/if}
     {#if out}
       <p role="alert" class="failed" tabindex="-1">
-        You are signed out, so nothing can be saved here. What you entered stays
-        on this page. Copy what you need, then reload the page and sign in
-        again.
+        {f.signedOut}
       </p>
     {:else if refused !== undefined || failed}
       <p role="alert" class="failed" tabindex="-1">
         {#if refused}
           {refused}
         {:else if unconfirmed}
-          Could not confirm the save. {opened
-            ? "The change may already be in the calendar. Try again: it is made only once."
-            : "The event may already be in the calendar. Try again: it is added only once."}
+          {opened ? f.changeUnknown : f.addUnknown}
         {:else}
-          Could not save. Check your connection and try again.
+          {f.failed}
         {/if}
       </p>
     {/if}
     {#if opened?.has_reminder && !opened.event && !gone}
       <p class="audience">
-        A phone or another app added a reminder. It stays as it is.
+        {t.reminders.otherAppStays}
       </p>
     {/if}
   <div class="actions" bind:offsetHeight={bar}>
     {#if !gone && (!opened || opened.event)}
       <Button type="submit" variant="primary" loading={sending}>
-        {unconfirmed && !sending ? "Try again" : "Save"}
+        {unconfirmed && !sending ? t.tryAgain : f.save}
       </Button>
     {/if}
     <Button
@@ -748,8 +743,8 @@
       }}
     >
       {gone || (unconfirmed && !sending) || (opened && !opened.event)
-        ? "Close"
-        : "Cancel"}
+        ? t.close
+        : t.cancel}
     </Button>
     {#if opened && !gone}
       <span class="delete">
@@ -759,10 +754,10 @@
           onclick={() => (deleting = true)}
         >
           {one
-            ? "Delete this day"
+            ? t.menu.deleteOne
             : opened.following
-              ? "Delete this and all following days"
-              : "Delete event"}
+              ? t.menu.deleteFollowing
+              : t.menu.delete}
         </Button>
       </span>
     {/if}
@@ -776,15 +771,11 @@
         if (!open) losing = 0;
       }
     }
-    title={losing === 1
-      ? "Lose 1 changed day?"
-      : `Lose ${String(losing)} changed days?`}
-    description={(losing === 1 ? "This day was" : "These days were") +
-      " changed, added or deleted one by one. The new start or repeat replaces that" +
-      `${alsoFor(place)}.`}
+    title={f.lose.title(losing)}
+    description={`${f.lose.description(losing)}${alsoFor(place)}.`}
   >
     {#snippet actions()}
-      <Button onclick={() => (losing = 0)}>Keep editing</Button>
+      <Button onclick={() => (losing = 0)}>{f.keep}</Button>
       <Button
         variant="danger"
         onclick={() => {
@@ -792,7 +783,7 @@
           void save(true);
         }}
       >
-        Save anyway
+        {f.lose.save}
       </Button>
     {/snippet}
   </Dialog>
@@ -806,8 +797,8 @@
         if (!open) answer(false);
       }
     }
-    title="Discard what you entered?"
-    description="It is not saved."
+    title={f.discard.title}
+    description={f.discard.description}
   >
     {#snippet actions()}
       <Button
@@ -815,7 +806,7 @@
           answer(false);
         }}
       >
-        Keep editing
+        {f.keep}
       </Button>
       <Button
         variant="danger"
@@ -823,7 +814,7 @@
           answer(true);
         }}
       >
-        Discard
+        {f.discard.do}
       </Button>
     {/snippet}
   </Dialog>

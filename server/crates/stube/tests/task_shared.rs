@@ -24,7 +24,7 @@ use phone::Phone;
 use serde_json::{Value, json};
 use std::slice::from_ref;
 use std::time::Duration;
-use stube_sdk::db::sqlx;
+use stube_sdk::{db::sqlx, principal::Role};
 use tokio::time::{Instant, sleep};
 use ways::{add, asked, key, lists, member, shape, ways};
 
@@ -484,6 +484,36 @@ async fn access_given_back_shows_no_older_deletion() {
     assert_eq!(deletions(&f, &ben, &club), from_ref(&lamp));
     all.insert(0, lamp);
     assert_eq!(deletions(&f, &anna, &club), all);
+    f.stop().await;
+}
+
+/// Someone who leaves the household and comes back finds nothing that was deleted before, also in
+/// a list that everyone sees.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn member_who_comes_back_sees_no_older_deletion() {
+    let f = setup().await;
+    let (anna, ben, cleo) = (member(&f).await, member(&f).await, member(&f).await);
+    let club = add(&f, &anna, "Club")["id"].clone();
+    let_in(&f, &anna, &club, &home(&f), "editor");
+    let own = add(&f, &ben, "Own")["id"].clone();
+    let (rope, lamp) = (
+        delete(&f, &anna, &club, "Rope"),
+        delete(&f, &ben, &own, "Lamp"),
+    );
+    assert_eq!(deletions(&f, &ben, &club), from_ref(&rope));
+
+    let accounts = stube_identity::accounts::Accounts::new(f.db().clone());
+    let left = accounts.remove_member(f.home, ben.account, ben.account);
+    left.await.unwrap();
+    forgotten(&f, &ben).await;
+    let back = accounts.add_member(f.home, ben.account, Role::Member);
+    back.await.unwrap();
+    assert_eq!(info(&f, &ben, &club)[1], true);
+    assert_eq!(deletions(&f, &ben, &club), NONE);
+    unknown(&f, &ben, &rope);
+    assert_eq!(deletions(&f, &cleo, &club), from_ref(&rope));
+    // His own list is his again, with what he deleted.
+    assert_eq!(deletions(&f, &ben, &own), [lamp]);
     f.stop().await;
 }
 

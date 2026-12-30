@@ -142,7 +142,7 @@ Keep the file until you have looked through your contacts in Stube.
 ## Keep contacts in an address book of your own
 
 Use another address book to keep contacts apart, for example those of a club. Only you see
-it, as with **Private**.
+it, as with **Private**, until you [share it](#share-an-address-book).
 
 1. Choose **More actions → New address book** and give it a name.
 2. Choose it under **Address book** for a new contact or an import. To move a contact that
@@ -156,6 +156,25 @@ To rename or delete it, choose the button with the number of address books above
 then the menu beside its name. Deleting it also deletes its contacts. **More actions →
 Deleted address books** restores it with its contacts for 30 days. **Private** and
 **Household** always stay.
+
+## Share an address book
+
+You can share an address book that you added. **Private** always stays only yours.
+
+1. On the web, choose the button with the number of address books above the list, then the
+   menu beside the name and **Share address book**.
+2. Under **Share with**, choose a person or **Everyone in the household**. That is everyone
+   except guests, also people who join later.
+3. Choose **Can see** to let them look at the contacts, or **Can change** to also let them
+   add, change and delete contacts. Then choose **Share**. Stube asks first and says how
+   many contacts they will see.
+
+The same window changes what somebody can do, or stops the sharing. It works at once in
+Stube. Connected phones follow at their next refresh. Stube cannot take back what somebody
+copied before.
+
+Only you can share, rename or delete the address book. Someone you shared it with by name
+can leave it with **Leave address book** in the same menu. To get it back, they ask you.
 
 ## Save an address book as a file
 

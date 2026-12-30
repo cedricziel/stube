@@ -241,6 +241,12 @@ class GermanHubTexts extends HubTexts {
   @override
   String turnedOff(String app) => 'Die App $app wurde ausgeschaltet';
   @override
+  String switchedTo(String household) => 'Jetzt bei „$household“';
+  @override
+  String switchedWithDataLeft(String household) =>
+      'Jetzt bei „$household“. Anmeldedaten von Webseiten des vorherigen Haushalts '
+      'konnten noch nicht entfernt werden. Stube Hub versucht es wieder.';
+  @override
   String switchingTo(String household) => 'Wechsel zu $household …';
   @override
   String notifications(int unread) =>

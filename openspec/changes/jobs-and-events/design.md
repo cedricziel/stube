@@ -318,6 +318,7 @@ Outcomes:
 
 Maintenance loop, every process, every 1 s, each step in its own `InstanceTx` in batches of 500:
 
+- **Move:** at the start and every 15 s, `scheduled` and `pending` jobs whose kind now runs on another queue go to that queue as `scheduled`. A claim loop only claims the kinds of its queue, so a job from an older server would otherwise wait for ever, and its key would swallow later enqueues.
 - **Promote:** `scheduled` jobs with `run_at <= now()` become `pending` with a D4 `vstart`.
 - **Reap:** select up to 500 `running` jobs (index `jobs_running`) with `lease_expires_at < now() - 5s` in an `InstanceTx`, reading only `(id, household_id, claim_token)`. Each job then takes the failure path with `lease-expired` in its own transaction: a `HouseholdTx` for household jobs, so a dead-letter publish is possible, or an `InstanceTx` for instance jobs, fenced on the claim token it read. A failure on one job is logged and counted (`stube_job_reap_errors_total`) and does not roll back the others.
 - **Schedules:** `… FROM core.job_schedules WHERE enabled AND next_run_at <= now() FOR UPDATE SKIP LOCKED`. Enqueue with `dedup_key = 'schedule:<id>:<next_run_at>'`. A `per_household` schedule fans out over active households where the module is enabled. Then set `next_run_at` to the first occurrence after `now()`, which coalesces missed runs. Cron and DST use `croner` + `jiff` (with its bundled tz database).
