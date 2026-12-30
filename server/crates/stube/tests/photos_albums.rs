@@ -1030,9 +1030,9 @@ async fn album_link_creation_is_refused() {
     f.stop().await;
 }
 
-/// Sharing is switched on for albums only: a single photo still cannot be shared.
+/// A single photo takes links only: it cannot be given to a person.
 #[tokio::test(flavor = "multi_thread")]
-async fn asset_share_creation_stays_not_found() {
+async fn a_direct_share_of_a_photo_is_refused() {
     let f = fixture().await;
     let (asset, _) = seed_photo(&f).await;
     let share = json!({
@@ -1041,7 +1041,7 @@ async fn asset_share_creation_stays_not_found() {
         "role": "viewer",
     });
     let refused = f.rest(&token(&f, f.account), "POST", "/api/v1/shares", Some(share));
-    assert_eq!(refused.status, 404, "{}", refused.text);
+    assert_eq!(refused.status, 400, "{}", refused.text);
     f.stop().await;
 }
 

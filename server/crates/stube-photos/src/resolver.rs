@@ -1,5 +1,5 @@
 //! The `photos/album` object resolver (photos-family-albums design, decision 2). It is what
-//! lets the core's share routes name an album. There is none for a single asset.
+//! lets the core's share routes name an album; a single photo's is in `assets::link`.
 //!
 //! MCP parity exemption: sharing an album is REST only until authorization group 15 ships
 //! `core_share`. `ParityExemption` names a tool without a route, so it cannot record this.
