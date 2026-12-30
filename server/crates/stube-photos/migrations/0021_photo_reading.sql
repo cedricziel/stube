@@ -28,12 +28,14 @@ CREATE TABLE ml_asset_state (
   next_attempt_at timestamptz NOT NULL DEFAULT now(),
   claimed_until   timestamptz,
   claim_token     uuid,
-  PRIMARY KEY (household_id, asset_id)
+  PRIMARY KEY (household_id, asset_id),
+  FOREIGN KEY (household_id, asset_id) REFERENCES assets ON DELETE CASCADE
 );
 -- The order of the work: new photos before the library.
 CREATE INDEX ml_asset_state_todo
   ON ml_asset_state (household_id, from_library, next_attempt_at, asset_id) WHERE clip_needed;
 
+-- A vector says what a photo shows, so it goes with the photo, however that is deleted.
 CREATE TABLE ml_asset_embeddings (
   household_id   uuid NOT NULL,
   asset_id       uuid NOT NULL,
@@ -42,7 +44,8 @@ CREATE TABLE ml_asset_embeddings (
   -- The code checks the dimension against the model.
   embedding      halfvec NOT NULL,
   created_at     timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (household_id, asset_id, model_key)
+  PRIMARY KEY (household_id, asset_id, model_key),
+  FOREIGN KEY (household_id, asset_id) REFERENCES assets ON DELETE CASCADE
 );
 
 SELECT core.enable_tenant_isolation('ml_household_state');

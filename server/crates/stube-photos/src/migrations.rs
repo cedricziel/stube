@@ -270,6 +270,88 @@ mod tests {
         }
     }
 
+    /// Writes what the photo worker's reading leaves for `asset`.
+    async fn insert_reading(
+        tx: &mut stube_sdk::HouseholdTx,
+        asset: Uuid,
+    ) -> Result<(), sqlx::Error> {
+        for statement in [
+            "INSERT INTO m_photos.ml_asset_state (household_id, asset_id, asset_revision) \
+             VALUES (core.current_household(), $1, 1)",
+            "INSERT INTO m_photos.ml_asset_embeddings (household_id, asset_id, model_key, \
+             asset_revision, embedding) VALUES (core.current_household(), $1, 'm@1', 1, '[1,2]')",
+        ] {
+            sqlx::query(statement)
+                .bind(asset)
+                .execute(tx.conn())
+                .await?;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_deleted_photo_takes_its_vector_and_state_along() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let deleted = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();
+        let kept = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();
+        for asset in [deleted, kept] {
+            insert_reading(&mut tx, asset).await.unwrap();
+        }
+
+        sqlx::query("DELETE FROM m_photos.assets WHERE id = $1")
+            .bind(deleted)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+
+        for table in ["ml_asset_state", "ml_asset_embeddings"] {
+            let left: Vec<Uuid> = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT asset_id FROM m_photos.{table}"
+            )))
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+            assert_eq!(left, [kept], "{table}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_photo_that_does_not_exist_gets_no_vector() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let (a, b) = (household(db, "A").await, household(db, "B").await);
+        let mut tx = begin(db, a).await;
+        let foreign = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();
+        tx.commit().await.unwrap();
+
+        for asset in [Uuid::now_v7(), foreign] {
+            for statement in [
+                "INSERT INTO m_photos.ml_asset_embeddings (household_id, asset_id, model_key, \
+                 asset_revision, embedding) \
+                 VALUES (core.current_household(), $1, 'm@1', 1, '[1,2]')",
+                "INSERT INTO m_photos.ml_asset_state (household_id, asset_id, asset_revision) \
+                 VALUES (core.current_household(), $1, 1)",
+            ] {
+                let mut tx = begin(db, b).await;
+                let error = sqlx::query(statement)
+                    .bind(asset)
+                    .execute(tx.conn())
+                    .await
+                    .unwrap_err();
+                let kind = error
+                    .as_database_error()
+                    .map(sqlx::error::DatabaseError::kind);
+                assert!(
+                    matches!(kind, Some(sqlx::error::ErrorKind::ForeignKeyViolation)),
+                    "{error}"
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn asset_unique_per_file() {
         let test_db = migrated().await;
