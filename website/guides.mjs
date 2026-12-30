@@ -54,6 +54,7 @@ export const groups = [
       "photos-getting-started.md",
       "photos-online-library.md",
       "photos-online-search.md",
+      "operations/photo-worker.md",
       "photos-import-library.md",
       "photos-share-import.md",
     ],
