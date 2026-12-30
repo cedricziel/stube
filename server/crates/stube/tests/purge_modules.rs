@@ -52,6 +52,11 @@ INSERT INTO mounts (household_id, id, config_id, folder_id, state, created_by)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000004',
         'nas', '00000000-0000-7000-8000-000000000002', 'ready',
         '00000000-0000-7000-8000-000000000005');
+INSERT INTO missing_nodes (household_id, id, mount_id, kind, parent_id, ext_path, size, version,
+                           content_version, created_at)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-00000000000a',
+        '00000000-0000-7000-8000-000000000004', 'file', '00000000-0000-7000-8000-000000000002',
+        'a.jpg', 1, 1, 1, now());
 INSERT INTO dav_props (household_id, node_id, namespace, name, value)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000003',
         'ns', 'colour', 'red');
