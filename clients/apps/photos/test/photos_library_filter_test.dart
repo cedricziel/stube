@@ -177,13 +177,12 @@ void main() {
     expect(heading.style!.fontWeight, theme.textTheme.titleLarge!.fontWeight);
   });
 
-  testWidgets('the_chips_scroll_sideways_at_320_with_large_text', (
-    tester,
-  ) async {
+  testWidgets('the_chips_wrap_at_320_with_large_text', (tester) async {
     await open(tester, size: const Size(320, 640), textScale: 2);
 
     for (final label in ['All', 'Photos', 'Videos', 'Favourites']) {
       expect(tester.getSize(chip(label)).height, greaterThanOrEqualTo(48));
+      expect(tester.getRect(chip(label)).right, lessThanOrEqualTo(320));
     }
     await choose(
       tester,

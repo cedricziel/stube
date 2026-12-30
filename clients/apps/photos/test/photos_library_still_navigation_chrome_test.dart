@@ -11,6 +11,7 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
+import 'support/bundled_font.dart';
 import 'support/library_session.dart';
 import 'support/vertical_scrollable.dart';
 
@@ -309,6 +310,30 @@ final _none = find.byKey(const ValueKey('none'));
 const _shift = LogicalKeyboardKey.shiftLeft;
 
 void main() {
+  testWidgets('the_date_is_no_smaller_than_the_position_at_large_text', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final rig = await _Rig.open(
+      tester,
+      size: const Size(320, 640),
+      shows: true,
+    );
+
+    // The test font's square letters would not fit any date.
+    await tester.runAsync(loadBundledFont);
+    await tester.pumpAndSettle();
+
+    final date = tester.getRect(find.text('Apr 5, 2026'));
+    final position = tester.getRect(
+      find.byKey(const ValueKey('photos-library-still-position')),
+    );
+    expect(date.height, greaterThanOrEqualTo(position.height));
+    expect(date.top, greaterThanOrEqualTo(tester.getRect(rig.back).bottom));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('photos_library_still_is_titled_with_when_it_was_taken', (
     tester,
   ) async {
