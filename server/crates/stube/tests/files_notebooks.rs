@@ -192,6 +192,50 @@ async fn another_member_sees_only_the_shared_notebook() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_text_of_a_private_notebook_leaves_no_trace_in_a_search() {
+    let n = Notes::new().await;
+    let (account, other, _) = n.other().await;
+    let garden = n.folder(&n.home, "Garden");
+    let diary = n.folder(&n.home, "Diary");
+    for folder in [&garden, &diary] {
+        assert_eq!(n.mark(&n.user, folder).status, 201);
+    }
+    n.share(&garden, account, "viewer");
+    let beans = n.note(&garden, "Beans.md", "Sow next to the Meerrettich.");
+    // More than one search looks at, so what it says about the rest shows too.
+    for day in 0..205 {
+        n.note(&diary, &format!("{day}.md"), "Meerrettich, Meerrettich!");
+    }
+    let search = |token: &str, folder: &str| {
+        let path = format!("/api/files/v1/search?q=meerrettich&media=text&folder={folder}");
+        n.f.rest(token, "GET", &path, None)
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let mine = search(&n.user, &diary);
+        let theirs = search(&other, &garden);
+        if mine.body["truncated"] == true && theirs.body["items"] != json!([]) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "never found: {}",
+            theirs.text
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+
+    assert_eq!(search(&n.user, &garden).body["truncated"], true);
+    let seen = search(&other, &garden);
+    assert_eq!(seen.body["items"].as_array().unwrap().len(), 1);
+    assert_eq!(seen.body["items"][0]["id"], json!(beans));
+    assert_eq!(seen.body["truncated"], false);
+    assert_eq!(seen.body["next_cursor"], Value::Null);
+    assert_eq!(search(&other, &diary).status, 404);
+    n.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn revoked_access_removes_the_notebook() {
     let n = Notes::new().await;
     let (account, other, _) = n.other().await;

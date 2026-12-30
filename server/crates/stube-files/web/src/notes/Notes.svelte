@@ -36,7 +36,6 @@
   import { Desk, type Draft } from "./desk.ts";
   import Folders from "./Folders.svelte";
   import NotePane from "./NotePane.svelte";
-  import OpenNote from "./OpenNote.svelte";
   import Tags from "./Tags.svelte";
   import { DAILY, dayOf } from "./names.ts";
   import { Tree, titleOf } from "./tree.ts";
@@ -67,6 +66,7 @@
   let etag: string | null = null;
   let lost = $state(false);
   let finding = $state(false);
+  let OpenNote = $state.raw<typeof import("./OpenNote.svelte").default>();
   /** The tag whose notes are listed in place of the folders. */
   let tag = $state<string>();
   let width = $state(0);
@@ -484,13 +484,33 @@
   /** Takes the pane away for a moment, which saves what is in it. */
   let entryGone = $state(false);
 
+  /** Loads the box behind the magnifying glass, which the start leaves out. */
+  async function ready(): Promise<void> {
+    OpenNote ??= (await import("./OpenNote.svelte")).default;
+  }
+  // Early, so that the first letters typed after the keys are not lost.
+  $effect(() => {
+    if (current) void ready().catch(() => undefined);
+  });
+
+  function find(): void {
+    finding = true;
+    ready().catch(() => {
+      finding = false;
+      if (!ctx.signal.aborted)
+        ctx.toast("The search could not be loaded. Try again.", {
+          kind: "error",
+        });
+    });
+  }
+
   function onkeydown(event: KeyboardEvent): void {
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey)
       return;
     if (event.key.toLowerCase() !== "o" || !current || !ctx.window.focused)
       return;
     event.preventDefault();
-    finding = true;
+    find();
   }
 </script>
 
@@ -516,13 +536,11 @@
           />
           <span class="tools">
             <IconButton
-              tip="Open a note by its name (Ctrl or Cmd + O)"
+              tip="Open a note by its name or text (Ctrl or Cmd + O)"
               label="Open a note"
               icon="search"
               disabled={!current}
-              onclick={() => {
-                finding = true;
-              }}
+              onclick={find}
             />
             <IconButton
               tip="The note for today"
@@ -729,8 +747,14 @@
   {/key}
 {/if}
 
-{#if finding && current}
-  <OpenNote bind:open={finding} tree={current} onopen={show} />
+{#if OpenNote && finding && current && book}
+  <OpenNote
+    bind:open={finding}
+    api={ctx.api}
+    book={book.id}
+    tree={current}
+    onopen={show}
+  />
 {/if}
 
 <style>

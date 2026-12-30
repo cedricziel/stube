@@ -44,11 +44,17 @@ async function open(width: number, height: number, path = "/") {
     server.files.set(fileId(n), { name, parent, text, version: 1 });
   };
   add(10, "Packing list.md", TRIPS, PACKING_TEXT);
-  add(11, "Lake house.md", TRIPS, "Key is with the neighbour.");
+  add(11, "Lake house.md", TRIPS, "Key is with the neighbour. Pack the blue lamp too.");
   add(12, "Bread.md", HOUSE, "500 g flour, 350 g water, 10 g salt.\n\nBake at 230 °C. #baking");
   add(13, "Books to read.md", BOOK, "- A novel");
-  add(14, "Garden.md", BOOK, "Beans in May");
+  add(14, "Garden.md", BOOK, "Beans in May, not before.\n\nIn October, dig up the dahlias and pack them in dry sand.");
   add(15, "Backpack repair.md", BOOK, "New strap");
+  server.texts.set("pack", {
+    items: [
+      { id: fileId(14), snippet: "Beans in May, not before.\n\nIn October, dig up the dahlias and <b>pack</b> them in dry sand." },
+      { id: fileId(11), snippet: "Key is with the neighbour. <b>Pack</b> the blue lamp too." },
+    ],
+  });
   document.body.style.margin = "0";
   document.body.style.blockSize = "100vh";
   const app = openNotes(server, path);
@@ -110,9 +116,26 @@ describe("Notes in a browser", () => {
     await userEvent.keyboard("{Control>}o{/Control}");
     await userEvent.keyboard("pack");
     await expect.element(page.getByRole("option", { name: "Packing list Trips" })).toBeVisible();
+    await expect.element(page.getByRole("group", { name: "In the text" })).toBeVisible();
     await shot("open-note");
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByText(/Shoes and a rain jacket/)).toBeVisible();
+  });
+
+  it("a_word_in_the_text_opens_its_note_on_a_phone", async () => {
+    const { el } = await open(390, 760);
+    await userEvent.click(page.getByRole("button", { name: "Open a note" }));
+    await userEvent.fill(page.getByRole("combobox"), "pack");
+    const match = page.getByRole("option", { name: /^Garden/ });
+    await expect.element(match).toBeVisible();
+    fits(el);
+    // The word that was found is in view, not cut off.
+    const [row, mark] = [match.element(), match.element().querySelector("mark")].map((one) => one?.getBoundingClientRect());
+    expect(mark?.bottom).toBeLessThanOrEqual(row?.bottom ?? 0);
+    expect(mark?.right).toBeLessThanOrEqual(row?.right ?? 0);
+    await shot("phone-open-note");
+    await userEvent.click(match);
+    await expect.element(page.getByText(/Beans in May/)).toBeVisible();
   });
 
   it("typing_saves_on_leaving", async () => {
@@ -121,7 +144,7 @@ describe("Notes in a browser", () => {
     await userEvent.keyboard("{Control>}{Home}{/Control}New ");
     await shot("edit");
     await userEvent.click(page.getByRole("treeitem", { name: "Garden" }));
-    await expect.element(page.getByText("Beans in May")).toBeVisible();
+    await expect.element(page.getByText(/Beans in May/)).toBeVisible();
     await expect.poll(() => server.files.get(PACKING)?.text).toBe(`New ${PACKING_TEXT}`);
   });
 

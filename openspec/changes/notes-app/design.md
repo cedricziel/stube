@@ -44,7 +44,16 @@ Rollback: restore the backup made before the update with the previous image. Not
 - Names that start with a dot are left out, with everything below them. Those are the settings folders of other programs. They are never read, listed or changed.
 - The answer has an `ETag` for the whole list, whichever page is asked for. The window asks at most every 30 seconds, not while it is hidden and at once when it shows again, with `If-None-Match`, and reads the list again only when it changed. The `/changes` of the space cannot serve here: a person with one shared folder may not read the changes of the Home around it.
 
-Searching in the words of notes uses the search that exists, limited to the notebook's folder.
+## D3a. Searching in the text
+
+**Open note** also searches the text of the notebook, with the search that exists: `GET /search` with the notebook as `folder` and `media=text`. There is one box. The names answer at once from the list of D3. Once typing rests for 250 ms, the notes with the words in their text follow below, under **In the text**, with an excerpt.
+
+- A note that its name found already is not repeated. A match that is not in the list of D3 is left out: a text file that is no note, or something below a name with a dot.
+- An answer to earlier words is dropped. When the search fails, the names stay and the box offers to try again.
+- The core shows the 200 best matches of a query over everything the person may view, and gives no cursor after them. Files keeps those in the folder and sets `truncated` when it saw 200. There is nothing further to ask for, so the box says that there may be more and to add a word, also when none of the 200 is in this notebook. `media=text` keeps pictures and PDFs out of the 200.
+- The 200 are counted after access is checked. So `truncated` says nothing about notes the person may not view.
+- A match opens the note at the top: the answer has an excerpt but no place in the text.
+- The box is loaded once the notebook shows, not with the start of Files.
 
 ## D4. Links and tags
 
