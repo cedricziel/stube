@@ -25,7 +25,7 @@ Ship one group per PR. Start each task with the named failing test. Record simul
 ## 1d. Restore shared lists on the Watch
 
 - [x] 1d.1 Start with `weeklyRows`. Include paged weekly tasks, changed due dates and denied reads in the phone bridge.
-- [ ] 1d.2 Start with `wristResume`. Show weekly rows, handle wake and reauthorization, and let the Crown scroll the first loaded page without touch.
+- [x] 1d.2 Start with `wristResume`. Show weekly rows, handle wake and reauthorization, and let the Crown scroll the first loaded page without touch.
 - [ ] 1d.3 Run focused Flutter and Swift tests, verify and CI. Check the TestFlight build on hardware with a long list and a weekly-only list.
 
 ## 2. Finish shopping on the Watch
