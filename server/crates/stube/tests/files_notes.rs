@@ -394,3 +394,87 @@ async fn without_access_nothing_moves() {
     assert_eq!(n.unpacked(&root), before);
     n.f.stop().await;
 }
+
+impl Notes {
+    /// Uploads the export again as the window does: it asks first, and sends the bytes only of
+    /// what is not there. Answers how many files were new and how many were there.
+    fn bring_again(&self, root: &str, export: &[Brought]) -> (usize, usize) {
+        let mut counts = (0, 0);
+        for (path, bytes, at) in export {
+            let mut parts: Vec<_> = path.split('/').collect();
+            let name = parts.pop().unwrap();
+            let parent = parts
+                .iter()
+                .fold(root.to_owned(), |parent, name| self.ensure(&parent, name));
+            let at = time::OffsetDateTime::from_unix_timestamp(*at).unwrap();
+            let at = at
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap();
+            let body = json!({"parent": parent, "name": name, "modified_at": at,
+                "blob": blake3::hash(bytes).to_hex().to_string(),
+                "on_conflict": "rename", "skip_same": true});
+            let post = || {
+                let path = "/api/files/v1/files";
+                self.f.rest(&self.user, "POST", path, Some(body.clone()))
+            };
+            let mut answer = post();
+            if answer.status == 404 {
+                let sent = self.send(&self.user, "POST", "/api/v1/uploads", bytes, "text/plain");
+                assert_eq!(sent.status, 201, "{}", sent.text);
+                answer = post();
+            }
+            if answer.status == 201 {
+                counts.0 += 1;
+            } else {
+                assert_eq!(answer.status, 200, "{path}: {}", answer.text);
+                counts.1 += 1;
+            }
+        }
+        counts
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_that_stopped_halfway_ends_with_every_file_once() {
+    let n = Notes::new().await;
+    let root = n.folder(&n.home, "My notes");
+    n.bring(&root, &EXPORT[..3]);
+    // The bytes of the next file arrived, and then the connection broke.
+    let sent = n.send(
+        &n.user,
+        "POST",
+        "/api/v1/uploads",
+        EXPORT[3].1,
+        "text/plain",
+    );
+    assert_eq!(sent.status, 201, "{}", sent.text);
+
+    let all = EXPORT.len();
+    assert_eq!(n.bring_again(&root, EXPORT), (all - 3, 3));
+    assert_eq!(n.bring_again(&root, EXPORT), (0, all));
+    let folders = [
+        ".settings/",
+        "Rezepte f\u{fc}r G\u{e4}ste/",
+        "Trips/",
+        "Trips/2011/",
+    ];
+    assert_eq!(n.unpacked(&root), expected(EXPORT, &folders));
+
+    // An assistant that writes the same note again finds the one that is there.
+    let write = |text: &str, key: &str| {
+        let args = json!({"parent": root, "name": "Plan.md", "content": text, "skip_same": true,
+            "on_conflict": "rename", "idempotency_key": key});
+        let made = n.f.mcp_call(&n.agent, "files_write", &args);
+        let made = made.structured();
+        (
+            made["id"].clone(),
+            made["name"].clone(),
+            made["version"].clone(),
+        )
+    };
+    let first = write("One\n", "first");
+    assert_eq!(write("One\n", "second"), first);
+    assert_eq!(write("One\n", "second"), first);
+    assert_eq!(write("Two\n", "third").1, "Plan (1).md");
+    n.f.stop().await;
+}

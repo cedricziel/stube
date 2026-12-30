@@ -5021,6 +5021,11 @@ export interface components {
             parent: string;
             /** @description Require a fresh creation in the caller's private Home. */
             private_home_only?: boolean;
+            /**
+             * @description Write nothing when the folder has a file of that name with these bytes that the caller may
+             *     view. The answer is `200` with that file, also for a hash the caller uploaded nothing of.
+             */
+            skip_same?: boolean;
         };
         /** @description The body of `POST /folders`: either `{parent, name}` or `{space, path, ensure}`. */
         FilesNewFolder: {
@@ -9538,7 +9543,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description With `on_conflict` `replace`, the file with its new content */
+            /** @description With `on_conflict` `replace`, the file with its new content. With `skip_same`, the file that was there */
             200: {
                 headers: {
                     [name: string]: unknown;

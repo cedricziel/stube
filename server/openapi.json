@@ -4330,6 +4330,10 @@
           "private_home_only": {
             "description": "Require a fresh creation in the caller's private Home.",
             "type": "boolean"
+          },
+          "skip_same": {
+            "description": "Write nothing when the folder has a file of that name with these bytes that the caller may\nview. The answer is `200` with that file, also for a hash the caller uploaded nothing of.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -14566,7 +14570,7 @@
                 }
               }
             },
-            "description": "With `on_conflict` `replace`, the file with its new content"
+            "description": "With `on_conflict` `replace`, the file with its new content. With `skip_same`, the file that was there"
           },
           "201": {
             "content": {
