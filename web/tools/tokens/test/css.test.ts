@@ -1,7 +1,11 @@
+import { globSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { renderTokensCss, renderTypographyCss } from "../src/css.ts";
 import { formatValue } from "../src/format.ts";
 import { sources } from "./sources.ts";
+
+const root = join(import.meta.dirname, "../../../..");
 
 /** The declarations of the first rule whose selector is exactly `selector`. */
 function block(css: string, selector: string): string {
@@ -125,10 +129,14 @@ describe("tokens.css", () => {
 describe("typography.css", () => {
   it("typography_classes_generated", () => {
     const css = renderTypographyCss(sources());
-    expect(block(css, ".body")).toContain("font-family: var(--font-sans);");
-    expect(block(css, ".body")).toContain("font-size: 15px;");
-    expect(block(css, ".body")).toContain("line-height: 1.4667;");
-    expect(block(css, ".code")).toContain("font-family: var(--font-mono);");
+    expect(block(css, ".type-body")).toContain(
+      "font-family: var(--font-sans);",
+    );
+    expect(block(css, ".type-body")).toContain("font-size: 15px;");
+    expect(block(css, ".type-body")).toContain("line-height: 1.4667;");
+    expect(block(css, ".type-code")).toContain(
+      "font-family: var(--font-mono);",
+    );
     for (const name of [
       "display",
       "title",
@@ -138,9 +146,35 @@ describe("typography.css", () => {
       "label",
       "meta",
     ]) {
-      expect(css).toContain(`.${name} {`);
+      expect(css).toContain(`.type-${name} {`);
     }
   });
+
+  it("every_type_class_in_the_web_sources_has_a_rule", () => {
+    const css = renderTypographyCss(sources());
+    const used = new Set<string>();
+    for (const file of globSync(
+      ["web/*/src/**/*.svelte", "server/crates/*/web/src/**/*.svelte"],
+      { cwd: root },
+    )) {
+      const source = readFileSync(join(root, file), "utf8");
+      for (const [, classes] of source.matchAll(/class="([^"]*)"/g))
+        for (const name of classes?.split(/\s+/) ?? [])
+          if (name.startsWith("type-")) used.add(name);
+    }
+
+    expect(used.size).toBeGreaterThan(0);
+    expect([...used].filter((name) => !css.includes(`.${name} {`))).toEqual([]);
+  });
+
+  it.each(["web/shell/src/main.ts", "web/shell/src/share/main.ts"])(
+    "%s_links_the_classes_that_module_hosts_copy",
+    (entry) => {
+      expect(readFileSync(join(root, entry), "utf8")).toContain(
+        'import "@stube/tokens/typography.css";',
+      );
+    },
+  );
 });
 
 describe("fonts.css", () => {

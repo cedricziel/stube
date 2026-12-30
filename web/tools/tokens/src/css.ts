@@ -115,7 +115,7 @@ const TYPOGRAPHY_PROPERTIES: Record<string, string> = {
   lineHeight: "line-height",
 };
 
-/** `typography.css`: one class per typography token (`typography.body` → `.body`). */
+/** `typography.css`: one class per typography token (`typography.body` → `.type-body`). */
 export function renderTypographyCss(sources: Sources): string {
   const rules = [`/* ${GENERATED} */\n`];
   for (const token of flatten(sources.base).values()) {
@@ -126,7 +126,7 @@ export function renderTypographyCss(sources: Sources): string {
       const property = TYPOGRAPHY_PROPERTIES[key];
       if (property) props.set(property, formatValue(value, cssAlias));
     }
-    rules.push(rule(`.${token.path.slice("typography.".length)}`, props));
+    rules.push(rule(`.type-${token.path.slice("typography.".length)}`, props));
   }
   return rules.join("\n");
 }
