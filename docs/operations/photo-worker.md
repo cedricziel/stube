@@ -167,17 +167,19 @@ volumes:
 
 Only the first start needs the internet. For a server without it, start the worker once on another computer and copy its models. The names below are those of the Compose files of this repository. With a file of your own, use the name that `docker volume ls` shows for `models`.
 
-1. On the other computer, pack the models into a file of about 680 MB:
+1. On the other computer, pack the models into a file of about 680 MB, and the worker's image into a second one:
 
    ```sh
    docker run --rm --entrypoint tar -v stube_models:/models:ro \
      ghcr.io/cedricziel/stube-ml:edge -C /models -cf - . > models.tar
+   docker save ghcr.io/cedricziel/stube-ml:edge > worker.tar
    ```
 
-2. Bring `models.tar` and the worker's image to your server.
-3. On your server, unpack the models before you start the worker:
+2. Bring `models.tar` and `worker.tar` to your server.
+3. On your server, load the image and unpack the models before you start the worker:
 
    ```sh
+   docker load < worker.tar
    docker run --rm -i --entrypoint tar -v stube_models:/models \
      ghcr.io/cedricziel/stube-ml:edge -C /models -xf - < models.tar
    ```
