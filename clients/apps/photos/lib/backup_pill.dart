@@ -416,10 +416,11 @@ class BackupPill extends StatelessWidget {
                 child: Container(
                   height: line ? null : height,
                   constraints: line ? BoxConstraints(minHeight: height) : null,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: tokens.space3,
-                    vertical: line ? tokens.space1 : 0,
-                  ),
+                  padding:
+                      EdgeInsets.symmetric(horizontal: tokens.space3) +
+                      (line
+                          ? EdgeInsets.symmetric(vertical: tokens.space1)
+                          : EdgeInsets.zero),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
