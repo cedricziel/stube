@@ -64,7 +64,13 @@ void main() {
   Finder signOut(String name) =>
       find.bySemanticsLabel('Sign $name out of all devices');
 
-  Future<void> open(WidgetTester tester, {double textScale = 1}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    double textScale = 1,
+    StubeLanguage language = StubeLanguage.english,
+  }) async {
+    final german = language != StubeLanguage.english;
+    final members = german ? 'Mitglieder des Haushalts' : 'Household members';
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -74,7 +80,7 @@ void main() {
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(textScaler: TextScaler.linear(textScale)),
-          child: child!,
+          child: StubeLanguageScope(language: language, child: child!),
         ),
         home: ModuleShell(
           session: session,
@@ -96,14 +102,11 @@ void main() {
       tester,
       find.descendant(
         of: find.byType(NavigationBar),
-        matching: find.text('Settings'),
+        matching: find.text(german ? 'Einstellungen' : 'Settings'),
       ),
     );
-    await settle(
-      tester,
-      done: () => find.text('Household members').evaluate().isNotEmpty,
-    );
-    await tap(tester, find.text('Household members'));
+    await settle(tester, done: () => find.text(members).evaluate().isNotEmpty);
+    await tap(tester, find.text(members));
   }
 
   Future<void> confirm(WidgetTester tester, {String label = 'Sign out'}) async {
@@ -157,6 +160,88 @@ void main() {
     expect(server.revokedTokens, ['fresh-refresh']);
     expectOwnSessionOnly();
   });
+
+  for (final (language, textScale) in [
+    (StubeLanguage.german, 1.0),
+    (StubeLanguage.germanFormal, 2.0),
+  ]) {
+    testWidgets('the_members_page_is_in_${language.name}', (tester) async {
+      final formal = language == StubeLanguage.germanFormal;
+      final english = RegExp(
+        r'\b(the|your|you|and|is|are|not|to|from|for|again|this|now|member|sign|used|expires|remove|cancel)\b',
+        caseSensitive: false,
+      );
+      final informal = RegExp(
+        r'\b(du|dein\w*|dir|dich|versuche|prüfe|verwende|gib|melde|schick|sieh)\b',
+        caseSensitive: false,
+      );
+      void allGerman() {
+        final texts = tester
+            .widgetList<RichText>(find.byType(RichText))
+            .map((text) => text.text.toPlainText())
+            .where((text) => !text.startsWith('@'))
+            .toList();
+        expect(texts, isNotEmpty);
+        expect(texts.where(english.hasMatch), isEmpty);
+        if (formal) expect(texts.where(informal.hasMatch), isEmpty);
+      }
+
+      Future<void> press(Finder finder) async {
+        await tap(tester, finder);
+        expect(tester.takeException(), isNull);
+        allGerman();
+      }
+
+      Finder button(String label) => find.widgetWithText(FilledButton, label);
+
+      server.roster.first['role'] = 'owner';
+      server.householdRole = 'owner';
+      server.pendingInvites['a'] = {
+        'id': 'a',
+        'role': 'guest',
+        'expires_at': '2027-01-03T12:00:00Z',
+        'max_uses': 1,
+        'uses': 0,
+        'created_at': '2026-12-27T12:00:00Z',
+        'url': '$home/invite/secret-link',
+      };
+      await open(tester, textScale: textScale, language: language);
+      allGerman();
+      expect(
+        find.text('@alex · Haushaltsleitung (${formal ? 'Sie' : 'du'})'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('0 von 1 verwendet'), findsOneWidget);
+
+      browser.answer = FakeBrowser.close;
+      await press(find.bySemanticsLabel('Sam Reed auf allen Geräten abmelden'));
+      expect(find.textContaining('Zugriff auf „Flat“, bis'), findsOneWidget);
+      await confirmAndFinish(tester, label: 'Abmelden');
+      expect(
+        find.textContaining('Sam Reed wurde nicht abgemeldet.'),
+        findsOneWidget,
+      );
+      allGerman();
+      await press(find.text('Abbrechen'));
+
+      await press(find.text('Haushalt verlassen'));
+      expect(find.text('„Flat“ verlassen?'), findsOneWidget);
+      await press(find.text('Abbrechen'));
+      await press(find.bySemanticsLabel('Sam Reed entfernen'));
+      await press(button('Mitglied entfernen'));
+      expect(find.text('Sam Reed wurde aus „Flat“ entfernt.'), findsOneWidget);
+
+      await press(find.text('Widerrufen'));
+      expect(find.textContaining('Die Einladung als Gast'), findsOneWidget);
+      await press(button('Einladung widerrufen'));
+      expect(find.text('Die Einladung wurde widerrufen.'), findsOneWidget);
+
+      await press(button('Mitglied einladen'));
+      await press(button('Einladung erstellen'));
+      expect(find.byTooltip('Einladung teilen'), findsOneWidget);
+      await press(find.text('Fertig'));
+    });
+  }
 
   testWidgets('a_recent_sign_in_opens_no_browser_and_passes_the_choice', (
     tester,

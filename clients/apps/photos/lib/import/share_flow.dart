@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 
 import '../backup/backup_policy.dart' show networkWait;
+import '../texts/share_words.dart';
 import 'import_composition.dart' show ImportComposition, ImportSessionStamp;
 import 'import_session.dart';
 import 'share_confirmation_route.dart';
@@ -25,12 +26,18 @@ final class ShareFlowHost {
     required this.tell,
     required this.showProgress,
     this.signInWords = _nothing,
+    this.words = _english,
   });
+
+  static ShareWords _english() => const EnglishShareWords();
+
+  /// The words of the person's language, read when something is told.
+  final ShareWords Function() words;
 
   static String? _nothing() => null;
 
   /// What to tell the person when the app shows that nobody is signed in (the sign-in or server
-  /// screen): [signInFirstWords], or [openOrSignInWords] when the screen offers a signed-in account
+  /// screen): [ShareWords.signInFirst], or [ShareWords.openOrSignIn], when the screen offers a signed-in account
   /// to open. Null while an account shows, and while the accounts are still being restored, which
   /// is no answer yet.
   final String? Function() signInWords;
@@ -52,23 +59,6 @@ final class ShareFlowHost {
   /// Takes the person to the progress of the share just added to [session].
   final void Function(ImportSession session) showProgress;
 }
-
-/// What the person is told when a share is held and nobody is signed in: it waits for the sign-in.
-const signInFirstWords = 'Sign in to Stube Photos first.';
-
-/// The same when the screen offers another signed-in account to open: opening it takes the share.
-const openOrSignInWords = 'Open an account or sign in first.';
-
-/// What the person is told when taking a share failed unexpectedly. Before Add nothing was sent;
-/// after it something may have been queued and stays visible in Shared photos, so nothing is promised.
-String shareFailureWords({required bool confirmed}) => confirmed
-    ? 'Adding the shared items could not be completed. What was queued stays in Shared photos.'
-    : 'That share could not be added. Nothing was sent.';
-
-/// What a Cancel says when the copies it was to delete could not be removed: nobody can try again
-/// once the screen is gone, and the next cleanup takes them.
-const copiesStayWords =
-    'Stube could not remove the copies of the shared items just now. They are removed later.';
 
 /// Takes the shares the platform holds through the whole way to the engine
 /// (photos-share-import 4.2 and 4.3), for the signed-in session the app shows:
@@ -190,9 +180,7 @@ final class ShareFlow {
       case ShareArrived():
         _run();
       case ShareNotHeld():
-        host.tell(
-          'Stube could not take that share. Try sharing fewer items at once.',
-        );
+        host.tell(host.words().notTaken);
       case CopyProgress():
         break;
     }
@@ -246,7 +234,7 @@ final class ShareFlow {
       // A share another engine copies, or already ended, is its copier's to speak of.
       if (!_delegated && !await _release(held)) return;
       host.tell(
-        shareFailureWords(confirmed: _decision?.state == DecisionState.added),
+        host.words().failed(confirmed: _decision?.state == DecisionState.added),
       );
     }
   }
@@ -281,7 +269,7 @@ final class ShareFlow {
       session.stampNow == pinned;
 
   Future<void> _moved(NativeShare share) =>
-      _refuse(share, _words(Ineligible.generationChanged));
+      _refuse(share, host.words().notTakenFor(Ineligible.generationChanged));
 
   // Ends a share this engine has not begun to copy. Another engine may have: it is the one that
   // ends that share and says what became of it, so nothing is ended or said here. True when it ended.
@@ -309,22 +297,16 @@ final class ShareFlow {
     final before = judge(await session.read());
     if (!_holds(session, pinned)) return _moved(share);
     if (before is NotEligible) {
-      return _refuse(share, _words(before.reason));
+      return _refuse(share, host.words().notTakenFor(before.reason));
     }
     var opening = await session.tryOpen();
     for (var waited = 0; opening is ImportHeldElsewhere; waited++) {
       if (!_holds(session, pinned)) return _moved(share);
       if (waited == holdRetries) {
-        return _refuse(
-          share,
-          'Stube Photos is still busy with this account. Nothing was sent. Share the '
-          'items again in a moment.',
-        );
+        return _refuse(share, host.words().busyGaveUp);
       }
       if (waited == 0) {
-        host.tell(
-          'Stube Photos is busy with this account. The shared items are waiting.',
-        );
+        host.tell(host.words().busyWaiting);
       }
       await Future<void>.delayed(holdEvery);
       // The share was taken for this session and binding: once they are not the shown ones it is
@@ -336,16 +318,16 @@ final class ShareFlow {
     }
     if (!_holds(session, pinned)) return _moved(share);
     if (opening is! ImportOpened) {
-      return _refuse(
-        share,
-        'Stube Photos is not ready to add shared items. Nothing was sent.',
-      );
+      return _refuse(share, host.words().notReady);
     }
     final composition = opening.composition;
     final eligibility = await composition.intake.check();
     if (!_holds(session, pinned)) return _moved(share);
     if (eligibility is! Eligible) {
-      return _refuse(share, _words((eligibility as NotEligible).reason));
+      return _refuse(
+        share,
+        host.words().notTakenFor((eligibility as NotEligible).reason),
+      );
     }
     final account = [
       for (final a in eligibility.accounts)
@@ -390,7 +372,9 @@ final class ShareFlow {
         );
       } on Object {
         // The intake ended the share on the platform itself.
-        if (!preparation.cancelled) host.tell(_words(Ineligible.unavailable));
+        if (!preparation.cancelled) {
+          host.tell(host.words().notTakenFor(Ineligible.unavailable));
+        }
         return;
       } finally {
         showPreparing.cancel();
@@ -401,21 +385,21 @@ final class ShareFlow {
         case _ when preparation.cancelled:
           // The person cancelled while the providers were asked: what was copied is deleted.
           if (outcome is StageRefused && outcome.copiesStay) {
-            host.tell(copiesStayWords);
+            host.tell(host.words().copiesStay);
           }
           if (outcome is Staged) {
             final removed = await ShareDecision(
               share: outcome.share,
               engine: composition.engine,
             ).dismiss();
-            if (removed == DecisionOutcome.failed) host.tell(copiesStayWords);
+            if (removed == DecisionOutcome.failed) {
+              host.tell(host.words().copiesStay);
+            }
           }
         case StageRefused(:final reason):
-          host.tell(_words(reason));
+          host.tell(host.words().notTakenFor(reason));
         case StageFull():
-          host.tell(
-            'Earlier shared items are still waiting. Add or cancel them first.',
-          );
+          host.tell(host.words().earlierWaiting);
         case Staged():
           await _decide(session, pinned, composition, outcome, preparation);
       }
@@ -445,9 +429,7 @@ final class ShareFlow {
     if (staged.result.staged.isEmpty) {
       await decision.dismiss();
       host.tell(
-        _allTooSlow(outcome)
-            ? 'The shared items took too long to open. Nothing was sent.'
-            : 'None of the shared items could be added. Nothing was sent.',
+        _allTooSlow(outcome) ? host.words().allTooSlow : host.words().noneAdded,
       );
       return;
     }
@@ -455,7 +437,7 @@ final class ShareFlow {
     // Staging took time: the share is shown only to the session it was staged for.
     if (context == null || !context.mounted || !_holds(session, pinned)) {
       await decision.dismiss();
-      host.tell(_words(Ineligible.generationChanged));
+      host.tell(host.words().notTakenFor(Ineligible.generationChanged));
       return;
     }
     _decision = decision;
@@ -511,10 +493,9 @@ final class ShareFlow {
         break;
       case ShareRouteOutcome.ended:
         host.tell(switch (result.reason) {
-          ShareRouteReason.accountChanged =>
-            'The account changed, so the shared items were not added.',
-          ShareRouteReason.alreadyDecided => 'That share was already decided.',
-          _ => 'The shared items could not be added.',
+          ShareRouteReason.accountChanged => host.words().accountChanged,
+          ShareRouteReason.alreadyDecided => host.words().alreadyDecided,
+          _ => host.words().notAdded,
         });
     }
   }
@@ -527,19 +508,4 @@ final class ShareFlow {
       outcome.unidentified.isEmpty &&
       outcome.noSpace.isEmpty &&
       outcome.overSize.isEmpty;
-
-  static String _words(Ineligible reason) => switch (reason) {
-    Ineligible.noAccount => 'Sign in to Stube to add shared photos.',
-    Ineligible.noHousehold =>
-      'Choose a household in Stube before adding shared photos.',
-    Ineligible.moduleOff => 'Photos is not turned on in Stube.',
-    Ineligible.signedOut ||
-    Ineligible.householdChanged ||
-    Ineligible.generationChanged =>
-      'The account changed, so the shared items were not added.',
-    Ineligible.shareEnded => 'The share ended before it was copied.',
-    Ineligible.unavailable =>
-      'Stube could not read the shared items. Nothing was added.',
-    _ => 'The shared items could not be added.',
-  };
 }

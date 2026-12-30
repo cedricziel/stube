@@ -134,6 +134,50 @@ abstract class ShareWords {
 
   /// The copies could not be removed.
   String get removeFailed;
+
+  // The short messages the app shows around the sheet: reasons and counts only.
+
+  /// A share is held and the screen offers a signed-in account to open.
+  String get openOrSignIn;
+
+  /// The platform could not take the share.
+  String get notTaken;
+
+  /// Another part of the app holds the account; the share waits.
+  String get busyWaiting;
+
+  /// The same, given up.
+  String get busyGaveUp;
+
+  /// The import did not open.
+  String get notReady;
+
+  /// The room for waiting shares is taken.
+  String get earlierWaiting;
+
+  /// Every item took too long to open.
+  String get allTooSlow;
+
+  /// No item could be added.
+  String get noneAdded;
+
+  /// An unexpected failure, before or after Add.
+  String failed({required bool confirmed});
+
+  /// A Cancel could not remove the copies; nobody can try again.
+  String get copiesStay;
+
+  /// The account changed under the share.
+  String get accountChanged;
+
+  /// The share was decided elsewhere.
+  String get alreadyDecided;
+
+  /// The share ended with no better reason.
+  String get notAdded;
+
+  /// Why the app did not take the share.
+  String notTakenFor(Ineligible reason);
 }
 
 /// English.
@@ -256,4 +300,57 @@ class EnglishShareWords extends ShareWords {
   };
   @override
   String get removeFailed => "Couldn't remove the copies right now. Try again.";
+
+  @override
+  String get openOrSignIn => 'Open an account or sign in first.';
+  @override
+  String get notTaken =>
+      'Stube could not take that share. Try sharing fewer items at once.';
+  @override
+  String get busyWaiting =>
+      'Stube Photos is busy with this account. The shared items are waiting.';
+  @override
+  String get busyGaveUp =>
+      'Stube Photos is still busy with this account. Nothing was sent. Share the '
+      'items again in a moment.';
+  @override
+  String get notReady =>
+      'Stube Photos is not ready to add shared items. Nothing was sent.';
+  @override
+  String get earlierWaiting =>
+      'Earlier shared items are still waiting. Add or cancel them first.';
+  @override
+  String get allTooSlow =>
+      'The shared items took too long to open. Nothing was sent.';
+  @override
+  String get noneAdded =>
+      'None of the shared items could be added. Nothing was sent.';
+  @override
+  String failed({required bool confirmed}) => confirmed
+      ? 'Adding the shared items could not be completed. What was queued stays in Shared photos.'
+      : 'That share could not be added. Nothing was sent.';
+  @override
+  String get copiesStay =>
+      'Stube could not remove the copies of the shared items just now. They are removed later.';
+  @override
+  String get accountChanged =>
+      'The account changed, so the shared items were not added.';
+  @override
+  String get alreadyDecided => 'That share was already decided.';
+  @override
+  String get notAdded => 'The shared items could not be added.';
+  @override
+  String notTakenFor(Ineligible reason) => switch (reason) {
+    Ineligible.noAccount => 'Sign in to Stube to add shared photos.',
+    Ineligible.noHousehold =>
+      'Choose a household in Stube before adding shared photos.',
+    Ineligible.moduleOff => 'Photos is not turned on in Stube.',
+    Ineligible.signedOut ||
+    Ineligible.householdChanged ||
+    Ineligible.generationChanged => accountChanged,
+    Ineligible.shareEnded => 'The share ended before it was copied.',
+    Ineligible.unavailable =>
+      'Stube could not read the shared items. Nothing was added.',
+    _ => notAdded,
+  };
 }

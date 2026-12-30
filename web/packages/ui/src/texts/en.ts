@@ -4,6 +4,11 @@ export const en = {
   choose: "Choose…",
   breadcrumb: "Breadcrumb",
   problem: { signin: "Sign in", retry: "Try again", reload: "Reload" },
+  restore: {
+    action: "Restore",
+    item: (name: string) => `Restore ${name}`,
+    close: "Close",
+  },
   form: {
     save: "Save",
     wholeNumber: "Enter a whole number.",
