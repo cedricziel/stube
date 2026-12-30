@@ -921,7 +921,7 @@
         if (why) message = why;
         else if (failure?.errors[0]?.pointer === "/assignee")
           message =
-            "This person can only look at this list. Choose someone who can change it.";
+            "This person cannot change this list. Choose someone who can.";
         else invalid = true;
         await refresh();
         return;

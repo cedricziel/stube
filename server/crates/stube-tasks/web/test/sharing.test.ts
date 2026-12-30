@@ -59,7 +59,12 @@ function start(list: object, route = "/lists/" + HOUSE) {
       state.sent.push([method, path, body]);
       if (state.refuse)
         return Response.json(
-          { type: "urn:stube:problem:forbidden", title: "Forbidden", status: state.refuse },
+          {
+            type: "urn:stube:problem:forbidden",
+            title: "Forbidden",
+            status: state.refuse,
+            errors: state.refuse === 400 ? [{ pointer: "/assignee", detail: "" }] : [],
+          },
           { status: state.refuse, headers: { "content-type": "application/problem+json" } },
         );
       if (method === "DELETE") return new Response(null, { status: 204 });
@@ -204,6 +209,15 @@ test("goes on with the other lists when one can no longer be changed", async () 
   await view.findByText("You cannot do this any more, so nothing was changed.");
   await view.findByText(/lets you only look at it/);
   expect(view.queryByText(/no longer have access/)).toBeNull();
+});
+
+test("says who cannot do a weekly task, and keeps it open", async () => {
+  const { view, state, press } = start({ ...own, seen_by: "people", people: [BERT] });
+  await press("Edit Bins");
+  state.refuse = 400;
+  await press("Save");
+  await view.findByText("This person cannot change this list. Choose someone who can.");
+  view.getByRole("button", { name: "Save" });
 });
 
 test("leaves a list of somebody else", async () => {

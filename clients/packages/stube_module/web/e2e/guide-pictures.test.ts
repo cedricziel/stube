@@ -583,7 +583,7 @@ describe("the screens the guides show", () => {
       await page.getByRole("button", { name: "Edit Water the plants" }).click();
       await page.getByRole("button", { name: "Move to …" }).click();
       await page.getByRole("menuitem", { name: "Private" }).click();
-      await page.getByRole("dialog").getByText("Only you will see it..").waitFor();
+      await page.getByRole("dialog").getByText("Only you will see it.").waitFor();
       await save(page, "tasks/move.png");
     } finally {
       await close();
