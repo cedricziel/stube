@@ -46,6 +46,27 @@ abstract class BackupSetupWords {
   /// Why the app asks for access.
   String explanation(String device);
 
+  /// The row for full access.
+  String get allPhotos;
+
+  /// What full access means for the backup.
+  String get allPhotosMeans;
+
+  /// The row for access to chosen photos.
+  String get selectedPhotos;
+
+  /// What that means for the backup.
+  String get selectedPhotosMeans;
+
+  /// The row for refusing.
+  String get dontAllow;
+
+  /// What refusing means.
+  String get dontAllowMeans;
+
+  /// The title of the row for [locationExplanation].
+  String get locationTitle;
+
   /// Why Android asks for the location of photos too.
   String get locationExplanation;
 
@@ -271,10 +292,32 @@ class EnglishBackupSetupWords extends BackupSetupWords {
 
   @override
   String explanation(String device) =>
-      'Stube Photos reads your photos and videos to back them up to Stube. '
-      'Your $device will ask for access first. You can share only some photos '
-      'and videos instead, and then only those are backed up. Stube Photos '
-      'never changes or deletes them.';
+      'Stube Photos reads your photos and videos to back them up to Stube, '
+      'and never changes or deletes them. Next, your $device asks which ones '
+      'Stube Photos may read.';
+
+  @override
+  String get allPhotos => 'All photos';
+
+  @override
+  String get allPhotosMeans =>
+      'All your photos and videos can be backed up, new ones too.';
+
+  @override
+  String get selectedPhotos => 'Selected photos';
+
+  @override
+  String get selectedPhotosMeans => 'Only the ones you choose are backed up.';
+
+  @override
+  String get dontAllow => 'Don’t allow';
+
+  @override
+  String get dontAllowMeans =>
+      'Nothing is backed up. You can allow access later in Settings.';
+
+  @override
+  String get locationTitle => 'Photo location';
 
   @override
   String get locationExplanation =>

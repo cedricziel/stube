@@ -3,6 +3,9 @@ import { afterEach } from "vitest";
 import { createTestContext } from "@stube/sdk/testing";
 import type { TestContext } from "@stube/sdk/testing";
 import { mount } from "../src/index.ts";
+import { render } from "@testing-library/svelte";
+import Root from "../src/Root.svelte";
+import { PHOTOS_TEXTS, type PhotosTexts } from "../src/texts/index.ts";
 
 export const asset = (n: number) => `stube:photos:asset:00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 export const album = (n: number, extra: Record<string, unknown> = {}) => ({
@@ -66,6 +69,8 @@ afterEach(() => {
 export interface Options {
   /** Mounts as the shell's app windows do: in a shadow root with a copy of the page's stylesheets. */
   readonly appWindow?: boolean;
+  /** Mounts the window with these texts: no window provides them by itself yet. */
+  readonly texts?: PhotosTexts;
   /** The host has a save dialog of its own, as the Hub app's web view does. */
   readonly hub?: boolean;
   readonly session?: { kind: "user" | "link"; role: string };
@@ -105,8 +110,8 @@ export function open(path: string, options: Options = {}) {
     module: { id: "photos", version: "0.1.0" },
     route: path,
     ...(options.hub ? { save: () => Promise.resolve({ saved: false }) } : {}),
-    ...(options.session
-      ? { session: { kind: options.session.kind, role: options.session.role } }
+    ...(options.session || options.texts
+      ? { session: { ...options.session, ...(options.texts ? { locale: options.texts.locale ?? "en" } : {}) } }
       : {}),
   });
   const requests: string[] = [];
@@ -170,8 +175,12 @@ export function open(path: string, options: Options = {}) {
     }
     return Promise.resolve(new Response(null, { status: 404 }));
   };
-  const handle = mount(element, ctx);
-  mounted.push(() => void handle.unmount());
+  if (options.texts)
+    render(Root, { target: element, props: { ctx }, context: new Map([[PHOTOS_TEXTS, options.texts]]) });
+  else {
+    const handle = mount(element, ctx);
+    mounted.push(() => void handle.unmount());
+  }
   const albumRequests = () => listed;
   return { element, ctx, requests, albumRequests, detailRequests: () => details, photoRequests: () => photoReads, creates };
 }

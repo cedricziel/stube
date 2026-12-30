@@ -4,6 +4,7 @@
   import type { Calendar } from "./api.ts";
   import type { Draft, Problems } from "./form.ts";
   import { inWords, MOST, offered, type DraftReminder } from "./reminders.ts";
+  import { texts } from "./texts/index.ts";
 
   let {
     draft = $bindable(),
@@ -23,6 +24,7 @@
     own: number;
   } = $props();
 
+  const t = texts().reminders;
   const lines = $derived(draft.reminders);
   let group = $state<HTMLElement>();
 
@@ -35,7 +37,7 @@
       (one) => one !== undefined && (one === null || !usual.includes(one)),
     );
     return [
-      { value: "none", label: "No reminder" },
+      { value: "none", label: t.none },
       ...[...new Set([...more, ...usual])].map((one) => ({
         value: value(one),
         label: inWords(one ?? null, draft.allDay, locale),
@@ -58,10 +60,10 @@
   }
 </script>
 
-<div class="reminders" role="group" aria-label="Reminders" bind:this={group}>
+<div class="reminders" role="group" aria-label={t.label} bind:this={group}>
   {#each lines as line, n (n)}
     <Select
-      label={n ? `Reminder ${String(n + 1)}` : "Reminder"}
+      label={t.one(n + 1)}
       options={options(line)}
       disabled={locked}
       bind:value={() => value(line.minutes), (chosen) => {
@@ -73,24 +75,19 @@
   {#if lines.length < MOST && lines.every(({ minutes }) => minutes !== undefined)}
     <div>
       <Button size="sm" disabled={locked} onclick={add}>
-        Add another reminder
+        {t.add}
       </Button>
     </div>
   {/if}
   <div class="about" aria-live="polite">
     {#if lines.some(({ minutes }) => minutes !== undefined)}
       <p>
-        Rings on phones and computers that have this calendar{place?.seen_by ===
-        "you"
-          ? ""
-          : ", for everyone who has it"}. Stube itself does not ring.
+        {t.rings(place?.seen_by === "you")}
       </p>
     {/if}
     {#if own}
       <p>
-        {own === 1
-          ? "1 day was changed on its own. It keeps its own reminders."
-          : `${String(own)} days were changed one by one. They keep their own reminders.`}
+        {t.own(own)}
       </p>
     {/if}
   </div>

@@ -12,6 +12,7 @@
     type LeftOut,
     type Report,
   } from "./import.ts";
+  import { texts } from "./texts/index.ts";
 
   let {
     ctx,
@@ -44,11 +45,12 @@
   let view = $state<HTMLElement>();
   let running: AbortController | undefined;
 
+  const t = texts();
+  const w = t.import;
   const place = $derived(places.find(({ id }) => id === chosen));
   const locked = $derived(storing || unconfirmed);
   const numbers = $derived(new Intl.NumberFormat(ctx.session.locale));
-  const events = (count: number) =>
-    `${numbers.format(count)} ${count === 1 ? "event" : "events"}`;
+  const events = (count: number) => t.events(count, numbers.format(count));
   /** How many events the import would write. */
   const total = $derived(
     preview
@@ -92,14 +94,14 @@
     different = "keep";
     if (picked.size > MAX_BYTES) {
       fail(
-        "This file is larger than 32 MiB. Save a shorter time from the other calendar.",
+        w.tooLarge,
       );
       return;
     }
     try {
       file = { name: picked.name, bytes: await picked.arrayBuffer() };
     } catch {
-      fail("This file could not be read. Choose it again.");
+      fail(w.unreadable);
       return;
     }
     await check();
@@ -160,7 +162,7 @@
     const status = problem?.status ?? 0;
     if (signedOut(error))
       fail(
-        "You are signed out, so nothing can be imported here. Reload the page, sign in again and choose the file again. Events that are already there are not added twice.",
+        w.signedOut,
       );
     else if (problem && [401, 403, 404].includes(status))
       done("denied", problem);
@@ -171,12 +173,12 @@
     } else if (stored) {
       unconfirmed = true;
       fail(
-        "No answer arrived, so the events may already be in the calendar. Try again: events that are already there are not added twice.",
+        w.unknown,
         true,
       );
     } else
       fail(
-        "Could not check the file. Check your connection and try again. Nothing was imported.",
+        w.checkFailed,
         true,
       );
   }
@@ -191,7 +193,7 @@
 {#snippet reasons(groups: LeftOut[])}
   {#if groups.length}
     <div class="group">
-      <h3>Left out</h3>
+      <h3>{w.leftOut}</h3>
       {#each groups as group (group.reason)}
         {@const { what, why } = leftOut(group, numbers.format(group.count))}
         {@const more = group.count - group.parts.length}
@@ -201,12 +203,12 @@
           <ul>
             {#each group.parts as { line, title } (line)}
               <li>
-                <span class="about">Line {numbers.format(line)}</span>
-                <bdi>{title ?? "Without a title"}</bdi>
+                <span class="about">{w.line(numbers.format(line))}</span>
+                <bdi>{title ?? w.noTitle}</bdi>
               </li>
             {/each}
           </ul>
-          {#if more > 0}<p class="about">and {numbers.format(more)} more</p>{/if}
+          {#if more > 0}<p class="about">{w.more(numbers.format(more))}</p>{/if}
         </details>
       {/each}
     </div>
@@ -214,36 +216,33 @@
 {/snippet}
 <div class="import" data-import-page bind:this={view}>
   {#if result}
-    <h2 tabindex="-1">Import finished</h2>
+    <h2 tabindex="-1">{w.finished}</h2>
     <div class="group">
-      <p><b>{events(result.new)} added to {place?.name}</b></p>
-      {#if result.replaced}<p>{events(result.replaced)} replaced</p>{/if}
+      <p><b>{w.added(events(result.new), place?.name ?? "")}</b></p>
+      {#if result.replaced}<p>{w.replaced(events(result.replaced))}</p>{/if}
       {#if result.same}
         <p>
-          {events(result.same)}
-          {result.same === 1 ? "was" : "were"} already there
+          {w.wasSame(result.same, events(result.same))}
         </p>
       {/if}
       {#if result.different > result.replaced}
         <p>
-          {events(result.different - result.replaced)} kept as in Stube, although
-          the file differs
+          {w.kept(events(result.different - result.replaced))}
         </p>
       {/if}
     </div>
     {@render reasons(result.left_out)}
     <div class="actions">
-      <Button variant="primary" onclick={close}>Show calendar</Button>
+      <Button variant="primary" onclick={close}>{w.show}</Button>
     </div>
   {:else}
-    <h2 tabindex="-1">Import a calendar</h2>
+    <h2 tabindex="-1">{w.title}</h2>
     <p>
-      In your other calendar, export the calendar as an .ics file. Choose that
-      file here. You see what it would add before anything is saved.
+      {w.intro}
     </p>
     {#if places.length > 1}
       <Choose
-        label="Import into"
+        label={w.into}
         {places}
         disabled={locked}
         bind:value={
@@ -257,7 +256,7 @@
         }
       />
     {/if}
-    <p class="about">{audience(place, "these events")}</p>
+    <p class="about">{audience(place, "events")}</p>
     <div class="file">
       <!-- By its ending only: phones and servers disagree on the type of such a file. -->
       <input
@@ -265,7 +264,7 @@
         hidden
         type="file"
         accept=".ics"
-        aria-label="Calendar file"
+        aria-label={w.file}
         onchange={(event) => {
           const picked = event.currentTarget.files?.[0];
           if (picked) void choose(picked);
@@ -278,29 +277,26 @@
         disabled={locked}
         onclick={() => picker?.click()}
       >
-        {file ? "Choose another file" : "Choose file"}
+        {file ? w.chooseOther : w.choose}
       </Button>
       {#if file}<bdi>{file.name}</bdi>{/if}
     </div>
     <div role="status" class="group">
       {#if checking}
-        <ProgressBar label="Reading the file" />
-        <p>Reading the file. Nothing is saved yet.</p>
+        <ProgressBar label={w.reading} />
+        <p>{w.readingNote}</p>
       {:else if storing}
-        <ProgressBar label="Importing" />
-        <p>Importing {events(total)}. This can take a minute.</p>
+        <ProgressBar label={w.importing} />
+        <p>{w.importingNote(events(total))}</p>
       {:else if preview}
         <p>
           <b>
-            {preview.new
-              ? `${numbers.format(preview.new)} new ${preview.new === 1 ? "event" : "events"}`
-              : "No new events"}
+            {w.new(preview.new, numbers.format(preview.new))}
           </b>
         </p>
         {#if preview.same}
           <p>
-            {events(preview.same)}
-            {preview.same === 1 ? "is" : "are"} already there
+            {w.same(preview.same, events(preview.same))}
           </p>
         {/if}
       {/if}
@@ -308,19 +304,17 @@
     {#if preview}
       {#if preview.different}
         <RadioGroup
-          legend={`${events(preview.different)} ${preview.different === 1 ? "is" : "are"} already there, but the file differs`}
+          legend={w.different(preview.different, events(preview.different))}
           options={[
             {
               value: "keep",
-              label: "Keep them as in Stube",
+              label: w.keep,
               disabled: locked,
             },
             {
               value: "replace",
-              label: "Replace them with the file",
-              description:
-                "Changes made in Stube since then are lost" +
-                `${alsoFor(place)}.`,
+              label: w.replace,
+              description: `${w.replaceNote}${alsoFor(place)}.`,
               disabled: locked,
             },
           ]}
@@ -329,8 +323,8 @@
       {/if}
       {#if place?.seen_by !== "you" && preview.private}
         <Checkbox
-          label={`Also import ${events(preview.private)} marked private`}
-          description="They are not private any more then."
+          label={w.withPrivate(events(preview.private))}
+          description={w.withPrivateNote}
           disabled={locked}
           checked={withPrivate}
           onchange={(include: boolean) => {
@@ -349,7 +343,7 @@
           loading={checking || storing}
           onclick={() => void (preview ? store() : check())}
         >
-          Try again
+          {t.tryAgain}
         </Button>
       {:else if preview && total}
         <Button
@@ -357,13 +351,13 @@
           loading={storing}
           onclick={() => void store()}
         >
-          Import {events(total)}
+          {w.do(events(total))}
         </Button>
       {:else if preview && !failed}
-        <p class="about">Nothing to import</p>
+        <p class="about">{w.nothing}</p>
       {/if}
       <Button disabled={storing} onclick={close}>
-        {unconfirmed ? "Close" : "Cancel"}
+        {unconfirmed ? t.close : t.cancel}
       </Button>
     </div>
   {/if}

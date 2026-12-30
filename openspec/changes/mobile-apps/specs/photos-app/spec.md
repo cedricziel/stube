@@ -310,6 +310,11 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 
 After a sign-in in Photos, the app SHALL offer backup setup before the library, with "Not now", until that account on that phone answers it, by "Not now" or by setting a backup up. It SHALL NOT offer it to an account that was on the phone at app start and was never offered it, or that has a backup there. It SHALL ask for the photo permission only after the person allows access under its explanation.
 
+#### Scenario: The choices before the system question
+
+- **WHEN** the page that asks for photo access shows, before the system question
+- **THEN** it shows "All photos", "Selected photos" and "Don't allow" as three rows with an icon and one line each on what the choice means for the backup, and on Android alone a fourth row for the location of photos, which says that without it only videos are backed up and photos wait
+
 #### Scenario: The first sign-in offers backup
 
 - **WHEN** a person signs in for the first time on a phone and chooses "Not now"

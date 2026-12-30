@@ -76,11 +76,34 @@ class GermanBackupSetupWords extends BackupSetupWords {
   @override
   String explanation(String device) =>
       'Stube Photos liest ${_say('deine', 'Ihre')} Fotos und Videos, um sie '
-      'bei Stube zu sichern. ${_say('Dein', 'Ihr')} ${_noun(device)} fragt '
-      'vorher, ob das erlaubt ist. '
-      '${_say('Du kannst', 'Sie können')} auch nur einige Fotos und Videos '
-      'freigeben. Dann werden nur diese gesichert. Stube Photos ändert oder '
-      'löscht sie nie.';
+      'bei Stube zu sichern, und ändert oder löscht sie nie. Gleich fragt '
+      '${_say('dein', 'Ihr')} ${_noun(device)}, welche Stube Photos lesen darf.';
+
+  @override
+  String get allPhotos => 'Alle Fotos';
+
+  @override
+  String get allPhotosMeans =>
+      'Alle ${_say('deine', 'Ihre')} Fotos und Videos können gesichert '
+      'werden, auch neue.';
+
+  @override
+  String get selectedPhotos => 'Ausgewählte Fotos';
+
+  @override
+  String get selectedPhotosMeans =>
+      'Gesichert werden nur die, die ${_say('du auswählst', 'Sie auswählen')}.';
+
+  @override
+  String get dontAllow => 'Nicht erlauben';
+
+  @override
+  String get dontAllowMeans =>
+      'Es wird nichts gesichert. ${_say('Du kannst', 'Sie können')} den '
+      'Zugriff später in den Einstellungen erlauben.';
+
+  @override
+  String get locationTitle => 'Aufnahmeort';
 
   @override
   String get locationExplanation =>
