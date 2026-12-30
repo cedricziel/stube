@@ -469,13 +469,8 @@ class _PublishDialogState extends State<_PublishDialog> {
       _pending = request;
     });
     try {
-      final app = await widget.client.post<HouseholdApp>(
-        // api-path: generated TablesApi omits Idempotency-Key; retry replays it.
-        '/api/tables/v1/apps',
-        body: request.body.toJson(),
-        idempotencyKey: request.key,
-        decode: (json) => HouseholdApp.fromJson(json as Map<String, dynamic>),
-      );
+      final app = await TablesApi(widget.client.forMutation(request.key))
+          .publishTableApp(body: request.body);
       if (!mounted || !widget.isCurrent()) return;
       if (!_isAppId(app.id) ||
           !_isTableUuid(app.tableId) ||
@@ -646,12 +641,8 @@ class _RemoveAppDialogState extends State<_RemoveAppDialog> {
       _failed = null;
     });
     try {
-      final removed = await widget.client.delete<HouseholdApp>(
-        // api-path: generated TablesApi omits Idempotency-Key; retry replays it.
-        '/api/tables/v1/apps/${_localAppId(request.appId)}',
-        idempotencyKey: request.key,
-        decode: (json) => HouseholdApp.fromJson(json as Map<String, dynamic>),
-      );
+      final removed = await TablesApi(widget.client.forMutation(request.key))
+          .unpublishTableApp(id: _localAppId(request.appId));
       if (!mounted || !widget.isCurrent()) return;
       if (removed.id != request.appId) {
         setState(() => _failed = copy.unansweredRemove);
