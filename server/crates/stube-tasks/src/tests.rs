@@ -559,3 +559,4 @@ async fn shopping_cursor_is_personal() {
 
 mod chores;
 mod private;
+mod shopping_action;

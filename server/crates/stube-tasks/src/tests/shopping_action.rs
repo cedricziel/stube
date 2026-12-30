@@ -1,0 +1,256 @@
+//! Regression tests for the Tasks shopping action (household-workflows task 2.1).
+//!
+//! They run the service entry `shopping_action::execute(ctx, actor, execution_key, input)`
+//! that the host-bound action handler calls. It returns the receipt's item ID, runs under
+//! the actor's principal, rechecks live membership and destination on every execution and
+//! replay, and commits one item with one household-scoped receipt per execution key.
+
+use super::chores::member;
+use super::*;
+use crate::{Store, deletions::Kind, lists};
+
+async fn create_list(ctx: &ModuleCtx, actor: &Principal, name: &str) -> Uuid {
+    create_list_of(ctx, actor, name, None).await
+}
+
+async fn create_added_list(ctx: &ModuleCtx, actor: &Principal, name: &str) -> Uuid {
+    create_list_of(ctx, actor, name, Some("added")).await
+}
+
+async fn create_list_of(
+    ctx: &ModuleCtx,
+    actor: &Principal,
+    name: &str,
+    kind: Option<&str>,
+) -> Uuid {
+    let mut store = Store::open(ctx, actor).await.unwrap();
+    let list = lists::create(ctx, actor, &mut store, name, kind)
+        .await
+        .unwrap();
+    store.into_transaction().commit().await.unwrap();
+    list.id
+}
+
+async fn delete_list(ctx: &ModuleCtx, actor: &Principal, id: Uuid, revision: i64) {
+    let mut store = Store::open(ctx, actor).await.unwrap();
+    lists::delete(ctx, actor, &mut store, id, revision)
+        .await
+        .unwrap();
+    store.into_transaction().commit().await.unwrap();
+}
+
+async fn delete_item(ctx: &ModuleCtx, actor: &Principal, id: Uuid, revision: i64) {
+    let mut store = Store::open(ctx, actor).await.unwrap();
+    crate::deletions::delete(&mut store, Kind::Item, id, revision)
+        .await
+        .unwrap();
+    store.into_transaction().commit().await.unwrap();
+}
+
+async fn purchase(
+    ctx: &ModuleCtx,
+    actor: &Principal,
+    key: &str,
+    list: Uuid,
+    label: &str,
+) -> Result<Uuid, Problem> {
+    let list_id = GlobalId::from_parts("tasks", "list", list)
+        .unwrap()
+        .to_string();
+    let input = json!({"list_id": list_id, "label": label});
+    crate::shopping_action::execute(ctx, actor, key, &input).await
+}
+
+fn assert_problem(error: Problem, status: u16, type_uri: &str) {
+    assert_eq!(error.status().as_u16(), status);
+    assert_eq!(error.type_uri(), type_uri);
+}
+
+async fn counts(ctx: &ModuleCtx, scope: &TxScope) -> (i64, i64) {
+    let mut tx = ctx.begin(scope).await.unwrap();
+    let counts: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM shopping_items WHERE deleted_at IS NULL),
+                (SELECT count(*) FROM action_receipts)",
+    )
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    counts
+}
+
+#[tokio::test]
+async fn shopping_action_rechecks_member_and_list() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let alex = member(&db, &a, "member").await;
+    let actor = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(alex).unwrap());
+    let trip = create_list(&ctx, &actor, "Trip").await;
+
+    // The owner's private list is not a workflow destination either.
+    let store = Store::open(&ctx, &actor).await.unwrap();
+    let private = store.private.unwrap();
+    store.into_transaction().commit().await.unwrap();
+    assert_problem(
+        purchase(&ctx, &actor, "private-1", private, "Milk")
+            .await
+            .unwrap_err(),
+        403,
+        "urn:stube:problem:forbidden",
+    );
+    let added = create_added_list(&ctx, &actor, "Personal").await;
+    assert_problem(
+        purchase(&ctx, &actor, "added-1", added, "Milk")
+            .await
+            .unwrap_err(),
+        403,
+        "urn:stube:problem:forbidden",
+    );
+    assert_eq!(counts(&ctx, &a).await, (0, 0));
+
+    let first = purchase(&ctx, &actor, "run-1", trip, "Milk").await.unwrap();
+    let mut tx = ctx.begin(&a).await.unwrap();
+    let row: (String, bool, Option<Uuid>) = sqlx::query_as(
+        "SELECT label, checked, list_id FROM shopping_items WHERE id=$1 AND deleted_at IS NULL",
+    )
+    .bind(first)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(row, ("Milk".to_owned(), false, Some(trip)));
+    assert_eq!(counts(&ctx, &a).await, (1, 1));
+
+    let old = create_list(&ctx, &actor, "Old").await;
+    let doomed = purchase(&ctx, &actor, "run-3", old, "Eggs").await.unwrap();
+    delete_item(&ctx, &actor, doomed, 0).await;
+    delete_list(&ctx, &actor, old, 0).await;
+
+    // A deleted list refuses both a fresh execution and a stored key's replay.
+    for key in ["run-3", "run-4"] {
+        assert_problem(
+            purchase(&ctx, &actor, key, old, "Eggs").await.unwrap_err(),
+            404,
+            "urn:stube:problem:not-found",
+        );
+    }
+    assert_eq!(counts(&ctx, &a).await, (1, 2));
+
+    // Demoted in the membership table while the bound principal still says member.
+    let mut tx = db.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id=$2")
+        .bind(a.household())
+        .bind(alex)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    for key in ["run-1", "run-2"] {
+        assert_problem(
+            purchase(&ctx, &actor, key, trip, "Milk").await.unwrap_err(),
+            403,
+            "urn:stube:problem:forbidden",
+        );
+    }
+    assert_eq!(counts(&ctx, &a).await, (1, 2));
+}
+
+#[tokio::test]
+async fn foreign_action_denied() {
+    let (db, a, b) = fixture().await;
+    let ctx = context(&db);
+    let actor_a = shopper(&a, Role::Member)
+        .with_account_id(AccountId::from_uuid(member(&db, &a, "member").await).unwrap());
+    let actor_b = shopper(&b, Role::Member)
+        .with_account_id(AccountId::from_uuid(member(&db, &b, "member").await).unwrap());
+    let list_a = create_list(&ctx, &actor_a, "A list").await;
+    let list_b = create_list(&ctx, &actor_b, "B list").await;
+
+    // Another household's list is hidden exactly like an unknown one.
+    for (actor, list) in [(&actor_a, list_b), (&actor_b, list_a)] {
+        assert_problem(
+            purchase(&ctx, actor, "cross-1", list, "Milk")
+                .await
+                .unwrap_err(),
+            404,
+            "urn:stube:problem:not-found",
+        );
+    }
+    assert_eq!(counts(&ctx, &a).await, (0, 0));
+    assert_eq!(counts(&ctx, &b).await, (0, 0));
+
+    let guest = shopper(&a, Role::Guest)
+        .with_account_id(AccountId::from_uuid(member(&db, &a, "guest").await).unwrap());
+    assert_problem(
+        purchase(&ctx, &guest, "guest-1", list_a, "Milk")
+            .await
+            .unwrap_err(),
+        403,
+        "urn:stube:problem:forbidden",
+    );
+
+    // The same execution key in two households is two independent receipts.
+    let on_a = purchase(&ctx, &actor_a, "shared-key", list_a, "Milk")
+        .await
+        .unwrap();
+    let on_b = purchase(&ctx, &actor_b, "shared-key", list_b, "Bread")
+        .await
+        .unwrap();
+    assert_ne!(on_a, on_b);
+    assert_eq!(counts(&ctx, &a).await, (1, 1));
+    assert_eq!(counts(&ctx, &b).await, (1, 1));
+
+    let mut tx = ctx.begin(&a).await.unwrap();
+    default_purge(&mut tx, "tasks").await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(counts(&ctx, &a).await, (0, 0));
+    assert_eq!(counts(&ctx, &b).await, (1, 1));
+}
+
+#[tokio::test]
+async fn lost_ack_after_purchase_never_readds() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let actor = shopper(&a, Role::Member)
+        .with_account_id(AccountId::from_uuid(member(&db, &a, "member").await).unwrap());
+    let list = create_list(&ctx, &actor, "Pantry").await;
+    let first = purchase(&ctx, &actor, "run-ack", list, "Rice")
+        .await
+        .unwrap();
+
+    // The item and receipt committed, the acknowledgement was lost, and the item is gone.
+    delete_item(&ctx, &actor, first, 0).await;
+    let mut tx = ctx.begin(&a).await.unwrap();
+    let removed = sqlx::query("DELETE FROM shopping_items WHERE id=$1")
+        .bind(first)
+        .execute(tx.conn())
+        .await
+        .unwrap()
+        .rows_affected();
+    tx.commit().await.unwrap();
+    assert_eq!(removed, 1);
+    assert_eq!(counts(&ctx, &a).await, (0, 1));
+
+    // Replaying the execution key returns the stored item ID and inserts nothing.
+    let replay = purchase(&ctx, &actor, "run-ack", list, "Rice")
+        .await
+        .unwrap();
+    assert_eq!(replay, first);
+    assert_eq!(counts(&ctx, &a).await, (0, 1));
+
+    // A fresh key is a new purchase.
+    let fresh = purchase(&ctx, &actor, "run-new", list, "Rice")
+        .await
+        .unwrap();
+    assert_ne!(fresh, first);
+    assert_eq!(counts(&ctx, &a).await, (1, 2));
+
+    // Concurrent identical delivery yields one item and one receipt.
+    let (one, two) = tokio::join!(
+        purchase(&ctx, &actor, "run-both", list, "Bread"),
+        purchase(&ctx, &actor, "run-both", list, "Bread"),
+    );
+    let (one, two) = (one.unwrap(), two.unwrap());
+    assert_eq!(one, two);
+    assert_eq!(counts(&ctx, &a).await, (2, 3));
+}
