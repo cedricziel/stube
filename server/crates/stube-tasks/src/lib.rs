@@ -24,7 +24,7 @@ mod dav;
 mod deletions;
 mod lists;
 mod moves;
-mod phone;
+pub mod phone;
 mod search;
 pub mod shopping;
 mod store;

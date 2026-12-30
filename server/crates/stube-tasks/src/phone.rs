@@ -2,6 +2,7 @@
 //! All the rest, such as notes and alarms, is only in this text and stays as it is.
 
 use http::StatusCode;
+use serde::Serialize;
 use stube_ical::{Refusal, TaskChange, Timestamp};
 use stube_sdk::{FieldError, Problem, db::sqlx};
 use uuid::Uuid;
@@ -10,6 +11,26 @@ use crate::{
     deletions::Kind,
     store::{Store, failed},
 };
+
+/// What a list says about the phone's text of a task, only where it matters.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct OnPhone {
+    /// Whether the phone added something that the web does not show, such as notes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_phone_notes: bool,
+    /// Whether it repeats in a way that only the phone can go on with.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub repeats_on_phone: bool,
+}
+
+impl OnPhone {
+    pub(crate) const fn new(has_phone_notes: bool, repeats_on_phone: bool) -> Self {
+        Self {
+            has_phone_notes,
+            repeats_on_phone,
+        }
+    }
+}
 
 /// The name of a task whose phone gave it none.
 const NO_NAME: &str = "(No name)";
@@ -41,23 +62,34 @@ fn refused(refusal: &Refusal) -> Problem {
 }
 
 impl Store {
-    /// The phone's text, and whether only a phone can go on with its repeat.
-    async fn written(&mut self, id: Uuid) -> Result<Option<(String, bool)>, Problem> {
-        sqlx::query_as("SELECT ical,repeats FROM phone_tasks WHERE item_id=$1 OR chore_id=$1")
-            .bind(id)
-            .fetch_optional(self.tx.conn())
-            .await
-            .map_err(failed)
+    async fn written(&mut self, id: Uuid) -> Result<Option<(String, OnPhone)>, Problem> {
+        let row: Option<(String, bool, bool)> = sqlx::query_as(
+            "SELECT ical,has_more,repeats FROM phone_tasks WHERE item_id=$1 OR chore_id=$1",
+        )
+        .bind(id)
+        .fetch_optional(self.tx.conn())
+        .await
+        .map_err(failed)?;
+        Ok(row.map(|(ical, more, repeats)| (ical, OnPhone::new(more, repeats))))
     }
 
     /// Carries a change from the web over to the phone's text of a locked task.
-    pub(crate) async fn follow(&mut self, id: Uuid, change: &TaskChange) -> Result<(), Problem> {
-        let Some((old, repeats)) = self.written(id).await? else {
-            return Ok(());
+    pub(crate) async fn follow(
+        &mut self,
+        id: Uuid,
+        change: &TaskChange,
+    ) -> Result<OnPhone, Problem> {
+        let Some((old, phone)) = self.written(id).await? else {
+            return Ok(OnPhone::default());
         };
-        if change.done.is_some() && repeats {
-            // A tick would end the whole series there.
-            let (slug, title) = ("only-on-phone", "Tick it off on your phone.");
+        if change.done.is_some() && phone.repeats_on_phone {
+            // A tick would end the whole series there. The phone alone goes on with it.
+            let slug = "only-on-phone";
+            let title = if stube_ical::Task::parse(&old).is_some_and(|task| task.done) {
+                "Reopen it on your phone."
+            } else {
+                "Tick it off on your phone."
+            };
             return Err(Problem::module("tasks", slug, StatusCode::CONFLICT, title));
         }
         let new = stube_ical::change_task(&old, Timestamp::now(), change)
@@ -70,14 +102,14 @@ impl Store {
                 .await
                 .map_err(failed)?;
         }
-        Ok(())
+        Ok(phone)
     }
 
     /// Names the phone's text after the new ID of its task. Links to other tasks go, because
     /// they could name one that only somebody else may see.
-    pub(crate) async fn renamed(&mut self, id: Uuid, list: Uuid) -> Result<(), Problem> {
-        let Some((old, _)) = self.written(id).await? else {
-            return Ok(());
+    pub(crate) async fn renamed(&mut self, id: Uuid, list: Uuid) -> Result<OnPhone, Problem> {
+        let Some((old, phone)) = self.written(id).await? else {
+            return Ok(OnPhone::default());
         };
         let uid = id.to_string();
         let new =
@@ -93,7 +125,7 @@ impl Store {
         .execute(self.tx.conn())
         .await
         .map_err(failed)?;
-        Ok(())
+        Ok(phone)
     }
 
     /// Lets a new task have a name or UID that deleted ones had. They get another ID, so that

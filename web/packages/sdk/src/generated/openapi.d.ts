@@ -7091,9 +7091,13 @@ export interface components {
         };
         ShoppingItem: {
             checked: boolean;
+            /** @description True when a phone added something that is not shown here, such as notes, a place or a reminder. It goes along when the task moves. */
+            has_phone_notes?: boolean;
             /** Format: uuid */
             id: string;
             label: string;
+            /** @description True when it repeats in a way that only the phone's own app can go on with. It cannot be ticked off here. */
+            repeats_on_phone?: boolean;
             /** Format: int64 */
             revision: number;
         };
@@ -7507,6 +7511,8 @@ export interface components {
             assignee: string | null;
             /** Format: date */
             due_on: string;
+            /** @description True when a phone added something that is not shown here, such as notes, a place or a reminder. It goes along when the task moves. */
+            has_phone_notes?: boolean;
             /** Format: uuid */
             id: string;
             /** Format: int64 */

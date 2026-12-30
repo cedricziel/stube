@@ -183,13 +183,19 @@ both accounts on a phone in one step. `/.well-known/caldav` stays with Calendar.
   is done; without `STATUS`, `COMPLETED` or 100 percent say so, and a cancelled one counts as
   done. A change on the web replaces only these lines, a `PERCENT-COMPLETE` that is there, and
   the marks of a newer version (`DTSTAMP`, `LAST-MODIFIED`). `SEQUENCE` goes up when the date
-  moves. All others, such as `DUE`, notes and alarms, stay byte for byte.
+  moves. Alarms at a fixed time then move by as many days, at the same time of the day in the
+  zone of the date, or in UTC without one. All others, such as `DUE`, notes and alarms before
+  the date, stay byte for byte.
 - A weekly task has `DUE` as a date and `RRULE:FREQ=WEEKLY`. Its `DTSTART` is the same date,
   because a rule needs a start. One from a phone that names a time keeps it. A phone that
   completes it moves it on by one week, as **Complete** does. A phone that moves the date
   changes the date. An unassigned one goes to the person who completes it.
+- When a task gets to people who did not see it, the question adds "What you added on your
+  phone, such as notes, goes with it." if its text says more than the web shows. The question
+  of an assistant says so too, and comes every time, because a phone would ring for others.
 - Other repeating tasks from a phone are kept and shown as a task to tick off. Only the phone
-  can tick them off, because a tick by Stube would end the series: 409 `only-on-phone`.
+  can tick them off, because a tick by Stube would end the series: 409 `only-on-phone`. A done
+  one says that it is reopened on the phone.
 - A name that no list can hold is shown shorter, on one line, or as "(No name)". The phone
   keeps its own until somebody changes it on the web.
 - Names, rename, `MKCALENDAR` and deleting a list are refused as for calendars.

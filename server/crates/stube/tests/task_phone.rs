@@ -9,7 +9,6 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 #[path = "common/task_people.rs"]
-#[expect(dead_code, reason = "helpers the other test binaries use")]
 mod people;
 #[path = "common/phone.rs"]
 #[expect(dead_code, reason = "helpers the other test binaries use")]

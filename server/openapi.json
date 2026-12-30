@@ -10019,12 +10019,20 @@
           "checked": {
             "type": "boolean"
           },
+          "has_phone_notes": {
+            "description": "True when a phone added something that is not shown here, such as notes, a place or a reminder. It goes along when the task moves.",
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
           },
           "label": {
             "type": "string"
+          },
+          "repeats_on_phone": {
+            "description": "True when it repeats in a way that only the phone's own app can go on with. It cannot be ticked off here.",
+            "type": "boolean"
           },
           "revision": {
             "format": "int64",
@@ -11355,6 +11363,10 @@
           "due_on": {
             "format": "date",
             "type": "string"
+          },
+          "has_phone_notes": {
+            "description": "True when a phone added something that is not shown here, such as notes, a place or a reminder. It goes along when the task moves.",
+            "type": "boolean"
           },
           "id": {
             "format": "uuid",

@@ -1,6 +1,6 @@
 //! Household weekly assignments.
 use crate::deletions::{self, Deletion, Kind, Restored};
-use crate::phone::on_one_line;
+use crate::phone::{OnPhone, on_one_line};
 use crate::store::{HOUSEHOLD, Store, failed};
 use futures_util::TryStreamExt as _;
 use serde::Serialize;
@@ -38,6 +38,9 @@ pub struct Chore {
     pub assignee: Option<stube_sdk::AccountId>,
     /// Expected revision for a correction.
     pub revision: i64,
+    /// What its phone text needs people to know.
+    #[serde(flatten)]
+    pub phone: OnPhone,
 }
 
 pub(crate) async fn editors(
@@ -133,6 +136,7 @@ impl Store {
                 stube_sdk::AccountId::from_uuid(assignee).map_err(|e| Problem::internal(&e))?,
             ),
             revision: 0,
+            phone: OnPhone::default(),
         })
     }
     /// Advance the occurrence shown to the caller by exactly one week.
@@ -171,7 +175,7 @@ impl Store {
             .checked_add(stube_sdk::time::Duration::days(7))
             .filter(|d| d.year() <= 9999)
             .ok_or_else(|| invalid("/due_on"))?;
-        self.follow(id, &on(next)?).await?;
+        let phone = self.follow(id, &on(next)?).await?;
         let revision = sqlx::query_scalar(
             "UPDATE chores SET due_on=$2,assignee=$3,revision=core.next_version(revision),
              updated_at=now() WHERE id=$1 RETURNING revision",
@@ -188,6 +192,7 @@ impl Store {
             due_on: next.to_string(),
             assignee: Some(assignee),
             revision,
+            phone,
         })
     }
     /// Replaces the name, date and assignee for the revision the member saw.
@@ -221,7 +226,7 @@ impl Store {
             .map_err(failed)?;
         let mut change = on(due)?;
         change.title = (before != title).then(|| on_one_line(title));
-        self.follow(id, &change).await?;
+        let phone = self.follow(id, &change).await?;
         let revision = sqlx::query_scalar(
             "UPDATE chores SET title=$2,due_on=$3,assignee=$4,
              revision=core.next_version(revision),updated_at=now() WHERE id=$1 RETURNING revision",
@@ -239,6 +244,7 @@ impl Store {
             due_on: due_on.to_owned(),
             assignee: Some(assignee),
             revision,
+            phone,
         })
     }
     /// Deletes a chore for the revision the member saw.
@@ -299,12 +305,15 @@ pub(super) async fn selected(
             .map_err(|e| Problem::internal(&e))?,
     };
     let limit = request.limit();
-    let mut rows: Vec<(Uuid, String, Date, Uuid, i64)> = sqlx::query_as(
-        "SELECT id,title,due_on,assignee,revision FROM chores WHERE id>$1 AND list_id IS NOT DISTINCT FROM $3
+    let mut rows: Vec<(Uuid, String, Date, Uuid, i64, bool)> = sqlx::query_as(
+        "SELECT id,title,due_on,assignee,revision,coalesce(p.has_more,false)
+         FROM chores AS t LEFT JOIN phone_tasks AS p ON p.chore_id=t.id
+         WHERE id>$1 AND t.list_id IS NOT DISTINCT FROM $3
          AND deleted_at IS NULL ORDER BY id LIMIT $2",
     )
     .bind(after)
-    .bind(i64::from(limit) + 1).bind(list_id)
+    .bind(i64::from(limit) + 1)
+    .bind(list_id)
     .fetch_all(store.tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
@@ -320,7 +329,7 @@ pub(super) async fn selected(
     };
     let items = rows
         .into_iter()
-        .map(|(id, title, due, account, revision)| Chore {
+        .map(|(id, title, due, account, revision, more)| Chore {
             id,
             title,
             due_on: due.to_string(),
@@ -328,6 +337,7 @@ pub(super) async fn selected(
                 .get(&account)
                 .and_then(|id| stube_sdk::AccountId::from_uuid(*id).ok()),
             revision,
+            phone: OnPhone::new(more, false),
         })
         .collect();
     Ok(Page { items, next_cursor })
