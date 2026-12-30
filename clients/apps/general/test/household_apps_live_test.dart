@@ -3,6 +3,7 @@
 // Hub's real native Tables widget over HTTP.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/modules/module_shell.dart';
@@ -220,6 +221,17 @@ void main() {
       await _runWeb(root, path, 'verify-row', [tableId, 'Drill', 'Shed']);
     });
 
+    // The editor is refused removing the publication, even after confirming.
+    await tester.runAsync(() async {
+      await live.expectMcpProblem(
+        other,
+        'tables_unpublish_app',
+        {'id': _localApp(publishedId), 'idempotency_key': _uuid4()},
+        403,
+        'urn:stube:problem:forbidden',
+      );
+    });
+
     // Revoking the editor removes access while the Hub grid is open.
     await tester.runAsync(() async {
       final table = await live.getJson(
@@ -287,6 +299,24 @@ void main() {
       expect(table.statusCode, 404);
       final mcpLists = await live.mcp(other, 'tables_list_apps', {});
       expect(mcpLists['items'], isEmpty);
+      await live.expectMcpProblem(
+        other,
+        'tables_unpublish_app',
+        {'id': _localApp(publishedId), 'idempotency_key': _uuid4()},
+        404,
+        'urn:stube:problem:not-found',
+      );
+      final ownerApp = await live.getJson(
+        live.owner,
+        '/api/tables/v1/apps/${_localApp(publishedId)}',
+      );
+      expect(ownerApp['id'], publishedId);
+      expect(ownerApp['table_id'], tableId);
+      expect(ownerApp['name'], appName);
+      final ownerList = await live.getJson(live.owner, '/api/tables/v1/apps');
+      expect((ownerList['items'] as List).cast<Map<String, dynamic>>(), [
+        {'id': publishedId, 'name': appName, 'icon': ownerApp['icon']},
+      ]);
     });
 
     // The owner removes the publication through web, then republishes the same table.
@@ -426,11 +456,12 @@ class _Live {
     return jsonDecode(text) as Map<String, dynamic>;
   }
 
-  Future<Map<String, dynamic>> mcp(
+  Future<Map<String, dynamic>> _call(
     Map<String, dynamic> person,
     String name,
-    Map<String, Object?> arguments,
-  ) async {
+    Map<String, Object?> arguments, {
+    Map<String, Object?> extra = const {},
+  }) async {
     final response = await client.post(
       Uri.parse('$origin/mcp'),
       headers: {
@@ -446,8 +477,9 @@ class _Live {
         'id': 1,
         'method': 'tools/call',
         'params': {
-          'name': name,
           'arguments': arguments,
+          'name': name,
+          ...extra,
           '_meta': {
             'io.modelcontextprotocol/protocolVersion': '2026-07-28',
             'io.modelcontextprotocol/clientCapabilities': {
@@ -468,14 +500,77 @@ class _Live {
     final document = jsonDecode(data) as Map<String, dynamic>;
     final result = document['result'] as Map<String, dynamic>?;
     expect(result, isNotNull, reason: text);
-    expect(result!['isError'] ?? false, isFalse, reason: text);
-    return result['structuredContent'] as Map<String, dynamic>;
+    return result!;
+  }
+
+  Future<Map<String, dynamic>> _confirmedCall(
+    Map<String, dynamic> person,
+    String name,
+    Map<String, Object?> arguments,
+  ) async {
+    final first = await _call(person, name, arguments);
+    if (first['resultType'] != 'input_required') return first;
+    return _call(
+      person,
+      name,
+      arguments,
+      extra: {
+        'requestState': first['requestState'],
+        'inputResponses': {
+          'confirm': {
+            'action': 'accept',
+            'content': {'confirm': true},
+          },
+        },
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> mcp(
+    Map<String, dynamic> person,
+    String name,
+    Map<String, Object?> arguments,
+  ) async {
+    final result = await _call(person, name, arguments);
+    expect(result['isError'] ?? false, isFalse, reason: jsonEncode(result));
+    return (result['structuredContent'] as Map).cast<String, dynamic>();
+  }
+
+  Future<Map<String, dynamic>> expectMcpProblem(
+    Map<String, dynamic> person,
+    String name,
+    Map<String, Object?> arguments,
+    int status,
+    String type,
+  ) async {
+    final result = await _confirmedCall(person, name, arguments);
+    final reason = '$name: ${jsonEncode(result)}';
+    expect(result['resultType'], isNot('input_required'), reason: reason);
+    expect(result['isError'], isTrue, reason: reason);
+    final problem = (((result['_meta'] as Map?)?['dev.stube/problem']) as Map?)
+        ?.cast<String, dynamic>();
+    expect(problem, isNotNull, reason: reason);
+    expect(problem, containsPair('status', status), reason: reason);
+    expect(problem, containsPair('type', type), reason: reason);
+    return problem!;
   }
 
   void close() => client.close();
 }
 
 String _localApp(String globalId) => globalId.split(':').last;
+
+String _uuid4() {
+  final random = Random.secure();
+  final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  final hex = bytes
+      .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+      .join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+      '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+}
 
 String _textCell(Map<String, dynamic> row, String field) {
   final cell = (row['cells'] as Map)[field] as Map;
