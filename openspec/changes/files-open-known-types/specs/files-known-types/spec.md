@@ -181,7 +181,7 @@ Files lists SHALL show the first page of a PDF and one frame of a video in place
 
 ### Requirement: Guests see iPhone photos
 
-A view link SHALL show a HEIC or HEIF photo below its root as the large picture, and SHALL keep every other rule of the share page. A PDF and active content SHALL stay downloads for guests.
+A view link SHALL show a HEIC or HEIF photo below its root as the large picture, and SHALL keep every other rule of the share page. The picture SHALL hold no place or other metadata of the original. A PDF and active content SHALL stay downloads for guests.
 
 #### Scenario: A relative without an Apple device
 
@@ -192,9 +192,19 @@ A view link SHALL show a HEIC or HEIF photo below its root as the large picture,
 
 - **WHEN** the link was revoked, or the guest asks for a file outside it or through an upload-only link
 - **THEN** no picture is served and nothing is queued
-- **AND** an ended link answers `401` `urn:stube:problem:unauthenticated`, and a file outside a live link `404` `urn:stube:problem:not-found`
+- **AND** an ended link answers `401` `urn:stube:problem:unauthenticated`, a file outside a live link `404` `urn:stube:problem:not-found`, and an upload-only link, whose token reads nothing, `403` `urn:stube:problem:forbidden` for every file
+
+#### Scenario: The link ends while the picture is made
+
+- **WHEN** a link is revoked while its guest waits for a picture
+- **THEN** the guest's next request answers `401` `urn:stube:problem:unauthenticated`
 
 #### Scenario: Many guests at once
 
 - **WHEN** guests have 50 pictures waiting
-- **THEN** another guest request queues nothing and is asked to come back, and a member's request is still queued
+- **THEN** another guest request queues nothing and is asked to come back, and a member's request is still queued and made before the waiting ones of guests
+
+#### Scenario: A member opens a photo that waits for a guest
+
+- **WHEN** a picture waits for a guest and a member asks for the same one
+- **THEN** it moves to the members' line and is made once

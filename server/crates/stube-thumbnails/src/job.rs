@@ -22,7 +22,10 @@ use crate::decode::{
 
 /// The job kind that makes one preview.
 pub const RENDER_JOB: &str = "core.thumbnails.render";
-/// Its queue, which runs one job at a time unless configured otherwise.
+/// The same for a picture a visitor without an account asked for. It has its own kind only for
+/// its lower priority: a member of the household does not wait behind visitors.
+pub const RENDER_GUEST_JOB: &str = "core.thumbnails.render-guest";
+/// Their queue, which runs one job at a time unless configured otherwise.
 pub const QUEUE: &str = "thumbnails";
 /// How much of a picture is read to learn its size.
 const HEADER: usize = 4 << 20;
@@ -87,23 +90,28 @@ impl ThumbnailsHandle {
     }
 }
 
-/// Contributes the render job.
+/// Contributes the render jobs.
 pub fn contribute(
     handle: &ThumbnailsHandle,
 ) -> impl Fn(&mut Contributions) -> Result<(), ModuleError> + Send + Sync + 'static {
     let handle = handle.clone();
     move |contributions| {
-        contributions.add(kind(handle.clone()));
+        for kind in kinds(&handle) {
+            contributions.add(kind);
+        }
         contributions.add(crate::accounts::subscriber());
         Ok(())
     }
 }
 
-pub(crate) fn kind(handle: ThumbnailsHandle) -> JobKind {
-    JobKind::new(RENDER_JOB, Arc::new(Render(handle)))
-        .queue(QUEUE)
-        .lease(Duration::from_secs(600))
-        .max_attempts(ATTEMPTS)
+pub(crate) fn kinds(handle: &ThumbnailsHandle) -> [JobKind; 2] {
+    [(RENDER_JOB, 0), (RENDER_GUEST_JOB, -1)].map(|(name, priority)| {
+        JobKind::new(name, Arc::new(Render(handle.clone())))
+            .queue(QUEUE)
+            .priority(priority)
+            .lease(Duration::from_secs(600))
+            .max_attempts(ATTEMPTS)
+    })
 }
 
 struct Render(ThumbnailsHandle);

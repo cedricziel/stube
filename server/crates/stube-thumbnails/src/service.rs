@@ -14,11 +14,13 @@ use stube_sdk::{
 use uuid::Uuid;
 
 use crate::decode::output_limit;
-use crate::job::{Payload, RENDER_JOB, ThumbnailsHandle, kind};
+use crate::job::{Payload, RENDER_GUEST_JOB, RENDER_JOB, ThumbnailsHandle, kinds};
 
-/// The most previews waiting to be made for one account, and on the whole server. The
-/// first cap is per account so that reaching it says nothing about what others do.
+/// The most previews waiting to be made for one account, for all requests without an account
+/// together, and on the whole server. The first cap is per account so that reaching it says
+/// nothing about what others do.
 const PER_ACCOUNT: i64 = 200;
+const WITHOUT_ACCOUNT: i64 = 50;
 const ON_SERVER: i64 = 1000;
 
 /// The files previews are made of: pictures, the first page of a PDF, and a frame of a video.
@@ -102,10 +104,12 @@ impl ModuleThumbnails {
     /// The handle of module `module`.
     #[must_use]
     pub fn new(store: BlobStore, module: &'static str, authz: Arc<dyn Authz>) -> Self {
-        // The kind alone, to enqueue by; the core's contribution runs it.
-        let mut kinds = KindRegistry::default();
-        kinds.register(CORE_ID, kind(ThumbnailsHandle::default()));
-        let jobs = Arc::new(ModuleJobs::new(CORE_ID, Arc::new(kinds)));
+        // The kinds alone, to enqueue by; the core's contribution runs them.
+        let mut registry = KindRegistry::default();
+        for kind in kinds(&ThumbnailsHandle::default()) {
+            registry.register(CORE_ID, kind);
+        }
+        let jobs = Arc::new(ModuleJobs::new(CORE_ID, Arc::new(registry)));
         let blobs = Arc::new(store.for_module(CORE_ID, authz));
         Self {
             store,
@@ -268,16 +272,21 @@ impl ModuleThumbnails {
         Ok(())
     }
 
-    /// Whether no further preview may wait for `account`.
+    /// Whether no further preview may wait for `account`, or for anyone without one.
     async fn full(&self, account: Option<Uuid>) -> Result<bool, BlobError> {
         let mut tx = self.store.instance_tx().await?;
         let full = sqlx::query_scalar(
-            "SELECT count(*) FILTER (WHERE t.requested_by = $1) >= $2 OR count(*) >= $3 \
+            "SELECT count(*) FILTER (WHERE t.requested_by IS NOT DISTINCT FROM $1) >= $2 \
+               OR count(*) >= $3 \
              FROM core.thumbnails t JOIN core.jobs j ON j.id = t.job_id \
              WHERE t.state = 'pending' AND j.state IN ('scheduled', 'pending', 'running')",
         )
         .bind(account)
-        .bind(PER_ACCOUNT)
+        .bind(if account.is_some() {
+            PER_ACCOUNT
+        } else {
+            WITHOUT_ACCOUNT
+        })
         .bind(ON_SERVER)
         .fetch_one(tx.conn())
         .await
@@ -306,7 +315,12 @@ impl ModuleThumbnails {
         .await
         .map_err(backend)?;
         match ended {
-            Some(false) => return Ok(Queued::Waiting),
+            Some(false) => {
+                if account.is_some() && !full {
+                    self.take_over(tx, row, account).await?;
+                }
+                return Ok(Queued::Waiting);
+            }
             Some(true) => {
                 sqlx::query(
                     "UPDATE core.thumbnails SET state = 'failed', failure = 'job-ended', \
@@ -332,7 +346,12 @@ impl ModuleThumbnails {
             return Ok(Queued::Capped);
         }
         let payload = serde_json::to_string(&Payload { thumbnail: row.id }).map_err(backend)?;
-        let request = EnqueueRequest::new(RENDER_JOB, payload).dedup_key(row.id.to_string());
+        let kind = if account.is_some() {
+            RENDER_JOB
+        } else {
+            RENDER_GUEST_JOB
+        };
+        let request = EnqueueRequest::new(kind, payload).dedup_key(row.id.to_string());
         let job = self.jobs.enqueue(tx, request).await.map_err(backend)?;
         sqlx::query(
             "UPDATE core.thumbnails SET job_id = $3, requested_by = $4 \
@@ -346,6 +365,34 @@ impl ModuleThumbnails {
         .await
         .map_err(backend)?;
         Ok(Queued::Waiting)
+    }
+
+    /// Moves a picture that waits for a guest to the members' line. The job stays the same
+    /// one, and one that runs already is left alone, so the picture is made once.
+    async fn take_over(
+        &self,
+        tx: &mut HouseholdTx,
+        row: &Row,
+        account: Option<Uuid>,
+    ) -> Result<(), BlobError> {
+        sqlx::query(
+            "WITH moved AS ( \
+               UPDATE core.jobs SET kind = $4, priority = 0, state = 'scheduled', \
+                      updated_at = now() \
+               WHERE household_id = $1 AND id = $2 AND kind = $3 \
+                 AND state IN ('scheduled', 'pending') RETURNING id) \
+             UPDATE core.thumbnails t SET requested_by = $5 FROM moved \
+             WHERE t.household_id = $1 AND t.job_id = moved.id",
+        )
+        .bind(tx.household())
+        .bind(row.job_id)
+        .bind(RENDER_GUEST_JOB)
+        .bind(RENDER_JOB)
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .map_err(backend)?;
+        Ok(())
     }
 
     /// The preview of a ready row. One that is gone or cannot be read is made again.

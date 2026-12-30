@@ -58,6 +58,8 @@ When a file stops referencing a content, the core removes that file's row for it
 
 The client names a file, never a hash. The Files route runs the content route's `view` check on every request, then asks the service for that file and its current content. `v` only makes the URL change with the content; the route serves the current content.
 
+A share link gets no preview, except the large picture of a HEIC or HEIF photo below a view link (files-open-known-types D7). The `view` check is the same, and everything else answers `404` without asking the service.
+
 One queue serves everybody, one preview at a time, so a member can notice that the server is busy. That says nothing about which pictures others have.
 
 ## D8. Photos hands over

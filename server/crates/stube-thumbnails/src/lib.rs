@@ -8,7 +8,7 @@ mod job;
 mod service;
 
 pub use decode::DecoderSettings;
-pub use job::{QUEUE, RENDER_JOB, ThumbnailsHandle, contribute};
+pub use job::{QUEUE, RENDER_GUEST_JOB, RENDER_JOB, ThumbnailsHandle, contribute};
 pub use service::ModuleThumbnails;
 
 use stube_db::migrate::MigrationSource;

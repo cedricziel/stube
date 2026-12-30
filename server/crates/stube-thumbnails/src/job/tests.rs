@@ -9,6 +9,8 @@ use stube_blobs::{Backend, BlobsConfig};
 use stube_db::households::Households;
 use stube_db::migrate::migrate;
 use stube_db::testing::TestDb;
+use stube_jobs::KindRegistry;
+use stube_jobs::queue::{claim, promote_due};
 use stube_sandbox::Failure;
 use stube_sdk::authz::{
     Access, Authz, AuthzError, ListedObjects, ObjectRef, SubjectRef, TupleKey, TupleWrite,
@@ -24,7 +26,8 @@ use stube_testkit::fakes::TempScratch;
 use stube_sdk::{BlobError, ContentGrant};
 
 use super::*;
-use crate::ModuleThumbnails;
+use crate::decode::tests::says_where;
+use crate::{DecoderSettings, ModuleThumbnails};
 
 /// A 4 by 3 picture, as far as its header says.
 const PICTURE: &str = "GIF89a\x04\x00\x03\x00 a picture";
@@ -286,15 +289,15 @@ impl Fixture {
     }
 
     /// A file referencing `bytes`.
-    async fn file(&self, bytes: &str) -> (GlobalId, BlobHash) {
+    async fn file(&self, bytes: impl AsRef<[u8]>) -> (GlobalId, BlobHash) {
         let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
         let hash = self.write(&file, bytes).await;
         (file, hash)
     }
 
     /// Makes `file` reference `bytes`.
-    async fn write(&self, file: &GlobalId, bytes: &str) -> BlobHash {
-        let body = futures_util::stream::iter([Ok(bytes.to_owned().into())]);
+    async fn write(&self, file: &GlobalId, bytes: impl AsRef<[u8]>) -> BlobHash {
+        let body = futures_util::stream::iter([Ok(bytes.as_ref().to_vec().into())]);
         let (meta, receipt) = self
             .files
             .put(&self.scope(), Box::pin(body), None, None)
@@ -326,6 +329,48 @@ impl Fixture {
             .request(&scope, file, hash, "image/gif")
             .await
             .unwrap()
+    }
+
+    /// The large picture for the member with `account`.
+    async fn ask_large_as(
+        &self,
+        account: AccountId,
+        (file, hash): &(GlobalId, BlobHash),
+    ) -> Thumbnail {
+        let member = Principal::mint(PrincipalKind::User, Jti::new("test"), Scopes::default())
+            .with_household_id(self.home)
+            .with_account_id(account);
+        let scope = TxScope::from_principal(&member).unwrap();
+        ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
+            .request_sized(&scope, file, hash, "image/heic", ThumbnailSize::Large)
+            .await
+            .unwrap()
+    }
+
+    /// The answer to a visitor of a share link, who asks for the large picture.
+    async fn ask_as_guest(&self, (file, hash): &(GlobalId, BlobHash)) -> Thumbnail {
+        let link = GlobalId::from_parts("core", "share-link", Uuid::now_v7()).unwrap();
+        let guest = Principal::mint_link(link, self.home, Jti::new("test"), Scopes::default());
+        let scope = TxScope::from_principal(&guest).unwrap();
+        ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
+            .request_sized(&scope, file, hash, "image/heic", ThumbnailSize::Large)
+            .await
+            .unwrap()
+    }
+
+    /// The kind and the preview of the job the worker takes next.
+    async fn next_job(&self) -> (String, Uuid) {
+        let mut registry = KindRegistry::default();
+        for kind in kinds(&ThumbnailsHandle::default()) {
+            registry.register(CORE_ID, kind);
+        }
+        let mut tx = self.store.instance_tx().await.unwrap();
+        promote_due(&mut tx).await.unwrap();
+        let mut claimed = claim(&mut tx, QUEUE, &registry, 1).await.unwrap();
+        tx.commit().await.unwrap();
+        let job = claimed.remove(0);
+        let payload: Payload = serde_json::from_str(&job.payload).unwrap();
+        (job.kind, payload.thumbnail)
     }
 
     /// `account` asks for `pictures` new pictures.
@@ -633,6 +678,73 @@ async fn one_accounts_pending_previews_do_not_cap_another() {
     f.scroll(AccountId::new(), 1).await;
 
     assert_eq!(f.count(JOBS).await, 201);
+}
+
+#[tokio::test]
+async fn waiting_guests_do_not_hold_up_a_member() {
+    let f = Fixture::new().await;
+    for picture in 0..51 {
+        let file = f.file(format!("{PICTURE} {picture}")).await;
+        // The one over the limit hears the same as the others.
+        assert_eq!(f.ask_as_guest(&file).await, Thumbnail::Pending);
+    }
+    assert_eq!(f.count(JOBS).await, 50);
+    assert_eq!(f.next_job().await.0, RENDER_GUEST_JOB);
+
+    f.scroll(AccountId::new(), 1).await;
+
+    assert_eq!(f.count(JOBS).await, 51);
+    assert_eq!(f.next_job().await.0, RENDER_JOB);
+    assert_eq!(f.next_job().await.0, RENDER_GUEST_JOB);
+}
+
+#[tokio::test]
+async fn a_member_takes_over_a_picture_that_waits_for_a_guest() {
+    let f = Fixture::new().await;
+    let mut files = Vec::new();
+    for picture in 0..4 {
+        files.push(f.file(format!("{PICTURE} {picture}")).await);
+        f.ask_as_guest(&files[picture]).await;
+    }
+    let (_, running) = f.next_job().await;
+    let member = AccountId::new();
+
+    // The last in the line, twice, and the one that is being made.
+    for file in [&files[3], &files[3], &files[0]] {
+        assert_eq!(f.ask_large_as(member, file).await, Thumbnail::Pending);
+    }
+
+    assert_eq!(f.count(JOBS).await, 4);
+    let (kind, next) = f.next_job().await;
+    assert_eq!(kind, RENDER_JOB);
+    let of_member: Uuid = f
+        .value("SELECT id FROM core.thumbnails WHERE requested_by IS NOT NULL")
+        .await;
+    assert_eq!(next, of_member);
+    assert_ne!(next, running);
+    for _ in 0..2 {
+        assert_eq!(f.next_job().await.0, RENDER_GUEST_JOB);
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs Linux with Landlock, vips and the sandbox launcher; run with --ignored"]
+async fn real_guest_pictures_say_nothing_about_the_place() {
+    const PHOTO: &[u8] = include_bytes!("../../testdata/gps.heic");
+    let mut f = Fixture::new().await;
+    f.renderer.decode = Arc::new(Vips(DecoderSettings::default()));
+    f.renderer.max_pixels = 1000;
+    let file = f.file(PHOTO).await;
+    assert_eq!(f.ask_as_guest(&file).await, Thumbnail::Pending);
+
+    f.render().await;
+
+    let (width, data) = picture(f.ask_as_guest(&file).await);
+    assert_eq!(width, 40);
+    assert!(says_where(PHOTO) && !says_where(&data));
+    for chunk in [&b"EXIF"[..], b"XMP "] {
+        assert!(!data.windows(4).any(|window| window == chunk), "{chunk:?}");
+    }
 }
 
 #[tokio::test]

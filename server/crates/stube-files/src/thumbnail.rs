@@ -63,10 +63,6 @@ async fn thumbnail_route(
     Query(query): Query<ThumbnailQuery>,
     if_none_match: IfNoneMatch,
 ) -> Result<Response, Problem> {
-    // Previews are for signed-in members: a link visitor gets none and queues none.
-    if principal.kind() == PrincipalKind::Link {
-        return Err(Problem::core(CoreProblem::NotFound));
-    }
     let scope = TxScope::from_principal(&principal)?;
     let mut tx = ctx.begin(&scope).await?;
     let file = live_file(&mut tx, id).await?;
@@ -80,7 +76,8 @@ async fn thumbnail_route(
         )
         .await?;
     tx.rollback().await?;
-    if !allowed {
+    let guest = principal.kind() == PrincipalKind::Link;
+    if !allowed || guest && !for_guests(&query, file.as_ref().map(|(_, kind)| kind.as_str())) {
         return Err(Problem::core(CoreProblem::NotFound));
     }
     // After the check: whoever cannot see the file gets `404`, never `400`.
@@ -102,6 +99,13 @@ async fn thumbnail_route(
         Thumbnail::Pending => Ok((StatusCode::ACCEPTED, [(RETRY_AFTER, RETRY)]).into_response()),
         _ => Err(no_preview()),
     }
+}
+
+/// What a link's visitor gets (design D7 of `files-open-known-types`): the large picture of an
+/// iPhone photo, which few browsers draw. Everything else stays a download.
+fn for_guests(query: &ThumbnailQuery, media_type: Option<&str>) -> bool {
+    matches!(query.wanted(), Ok(ThumbnailSize::Large))
+        && matches!(media_type, Some("image/heic" | "image/heif"))
 }
 
 fn ready(hash: &str, data: Body, if_none_match: &IfNoneMatch) -> Result<Response, Problem> {
@@ -136,7 +140,8 @@ pub(crate) fn routes() -> Vec<RouteSpec> {
     let op = OperationBuilder::new()
         .operation_id(Some("fileThumbnail"))
         .description(Some(
-            "A small picture of what a file shows: of a picture, a PDF or a video.",
+            "A small picture of what a file shows: of a picture, a PDF or a video. A share \
+             link gets only the large picture of a HEIC or HEIF photo.",
         ))
         .tag("files")
         .parameter(query(

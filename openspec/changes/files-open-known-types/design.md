@@ -101,7 +101,18 @@ A first page can show private content in a list. It is visible only to people wh
 
 ## D7. Guests
 
-Guests can open the content of a shared file, so a picture of it tells them nothing new. The reason to offer HEIC to them is that a relative without an Apple device cannot see such a photo after downloading it either. Group 10 lets a view link ask for the large picture of a file below the link. Requests without an account share a limit of 50 waiting pictures, so guests cannot fill the line.
+Guests can open the content of a shared file, so a picture of it tells them nothing new. The reason to offer HEIC to them is that a relative without an Apple device cannot see such a photo after downloading it either. Group 10 lets a view link ask for the large picture of a file below the link. Requests without an account share a limit of 50 waiting pictures across all households, so guests cannot fill the line. The request over the limit gets the same `202` as one that waits, which does not reveal that others are waiting.
+
+Only the large picture of a HEIC or HEIF file is served. The small previews, and pictures of any other type, stay `404` for a link, and the list of the share page keeps its icons.
+
+A guest's picture has its own job kind, `core.thumbnails.render-guest`, with a lower priority, because the priority belongs to the kind. A member's picture therefore goes before the waiting pictures of guests, also on a server with one household. Guests still get their turn: the queue is fair between the two. When a member asks for a picture that waits for a guest, the same job moves to the members' line, so it is still made once.
+
+An earlier version does not know the kind. After going back, up to 50 photos that waited for guests stay pending, also for a member who opens one: the viewer says "Preparing the picture…" and **Download** saves the original. They are made after the next update. Without one, an operator hands them to the kind the earlier version knows, as the database's administrator:
+
+```sql
+UPDATE core.jobs SET kind = 'core.thumbnails.render', priority = 0
+WHERE kind = 'core.thumbnails.render-guest' AND state IN ('scheduled', 'pending');
+```
 
 This was approved on 28 December 2026. Because it touches the share page's rules, group 10 starts after group 4 and once its rules are agreed with the work on the share page. PDFs and active content stay downloads.
 
