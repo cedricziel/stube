@@ -694,3 +694,9 @@ Requires: photos-album-leave-household group 1
 - [x] 66.2 Give New album and Edit album boxed fields and full-width buttons. Failing test `the_new_album_page_has_boxed_fields_and_full_width_buttons` in `clients/apps/photos/test/albums_list_screen_test.dart`.
 - [x] 66.3 Make Delete album look like what it does, apart from Cancel and Save. Failing test `delete_album_stands_apart_in_the_danger_colour` in `clients/apps/photos/test/albums_list_screen_test.dart`.
 - [x] 66.4 Keep the people of Share album on screen at large text, whatever the explanations' length. Failing test `people_come_before_the_explanations_at_large_text` in `clients/apps/photos/test/album_share_view_test.dart`.
+
+## 67. Photos app: backup is offered after the first sign-in (scope `app-photos`)
+
+Replaces the gate of 17.1b, which showed an injected flow to every signed-in session until it was skipped in that run. Production passed no ports then; it now offers the step with the ports of the Backup screen (`PhotosBackup.ports`).
+
+- [x] 67.1 After a sign-in, offer the setup page once per account and phone, in the person's language, with "Not now"; never for an account that was on the phone at app start or has a backup there. Failing tests `the_first_sign_in_offers_backup_once`, `a_session_from_before_is_never_offered_it`, `an_account_with_a_backup_is_not_offered_it`, `the_step_is_in_german` and `production_offers_it` in `clients/apps/photos/test/app_root_backup_onboarding_test.dart`.
