@@ -42,7 +42,7 @@ pub struct Config {
     pub allow_test_models: bool,
     /// The execution device; only `cpu` in the MVP.
     pub device: String,
-    /// Inference threads per session and the preprocessing pool.
+    /// Inference threads per session.
     pub threads: usize,
     /// Images per inference call.
     pub max_batch: usize,
