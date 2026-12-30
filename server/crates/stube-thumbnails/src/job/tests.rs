@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use stube_blobs::api::BlobsApiHandle;
+use stube_blobs::layout::object_key;
 use stube_blobs::store::StoreSettings;
 use stube_blobs::{Backend, BlobsConfig};
 use stube_db::households::Households;
@@ -731,6 +732,27 @@ async fn storage_that_was_away_is_not_remembered_as_a_failed_preview() {
 }
 
 #[tokio::test]
+async fn a_lost_file_has_no_preview_and_is_not_tried_again_when_looked_at() {
+    let f = Fixture::on_disk().await;
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+    // The storage is there, and carries its marker, but this file's content is gone.
+    let content = object_key(f.home, &file.1);
+    std::fs::remove_file(f.staging.path().join("blobs").join(content.as_ref())).unwrap();
+
+    f.render().await;
+    f.set("UPDATE core.jobs SET state = 'succeeded'").await;
+
+    assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
+    assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
+    assert_eq!(f.count(JOBS).await, 1);
+    let remembered: bool = f
+        .value("SELECT retry_at > now() + interval '23 hours' FROM core.thumbnails")
+        .await;
+    assert!(remembered);
+}
+
+#[tokio::test]
 async fn a_finished_preview_is_kept_while_storage_is_away() {
     let f = Fixture::on_disk().await;
     let file = f.file(PICTURE).await;
@@ -849,6 +871,44 @@ impl Scratch for Small {
     fn usage(&self) -> ScratchUsage {
         ScratchUsage::new(0, 10)
     }
+}
+
+/// A scratch directory nothing can be written to.
+struct Broken(TempScratch);
+
+impl Scratch for Broken {
+    fn dir(&self) -> &Path {
+        self.0.dir()
+    }
+
+    fn create<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<ScratchFile, ScratchError>> {
+        Box::pin(async { Err(std::io::Error::other("read-only").into()) })
+    }
+
+    fn remove<'a>(&'a self, rel: &'a str) -> BoxFuture<'a, Result<(), ScratchError>> {
+        self.0.remove(rel)
+    }
+
+    fn usage(&self) -> ScratchUsage {
+        self.0.usage()
+    }
+}
+
+#[tokio::test]
+async fn a_fault_of_the_scratch_space_is_remembered_for_a_day() {
+    let mut f = Fixture::new().await;
+    f.renderer.scratch = Arc::new(Broken(TempScratch::new()));
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+    let id = f.row().await;
+
+    let made = f
+        .renderer
+        .render(&f.scope(), id, Box::pin(std::future::pending()), true)
+        .await;
+
+    assert_eq!(made, Err("scratch"));
+    assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
 }
 
 #[tokio::test]

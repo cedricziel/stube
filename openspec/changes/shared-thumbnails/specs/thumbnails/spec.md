@@ -108,7 +108,12 @@ A picture over the pixel limit, with an unreadable size, or too large for the sc
 
 ### Requirement: A server's failure is temporary
 
-A decoder that fails on a file that was read, whether by a timeout, a memory limit, a killed sandbox or a broken file, SHALL be tried three times and then remembered for 24 hours only, after which the next request tries again. A file that could not be read, or a preview that could not be stored, SHALL NOT be remembered as a failure.
+A decoder or scratch space that fails SHALL be tried three times and then remembered for 24 hours only, after which the next request tries again. A file whose content is lost while the storage is there SHALL be remembered for 24 hours at the first try. A file that cannot be read because storage is away, or a preview that cannot be stored, SHALL NOT be remembered as a failure.
+
+#### Scenario: A lost file
+
+- **WHEN** storage is there, the content of one picture is missing, and a member looks at it twice
+- **THEN** the answer is that there is no preview, and the second look starts no job
 
 #### Scenario: Storage was away
 

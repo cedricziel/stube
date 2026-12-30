@@ -43,4 +43,4 @@ Requires: shared-thumbnails group 4
 
 Requires: shared-thumbnails group 5
 
-- [x] 6.1 Remember a failure only for a file that was read, and keep finished previews while storage is away; prove with `storage_that_was_away_is_not_remembered_as_a_failed_preview` and `a_finished_preview_is_kept_while_storage_is_away`.
+- [x] 6.1 Remember no failure while storage is away, remember a lost file for a day, and keep finished previews while storage is away; prove with `a_lost_file_has_no_preview_and_is_not_tried_again_when_looked_at`, `storage_that_was_away_is_not_remembered_as_a_failed_preview` and `a_finished_preview_is_kept_while_storage_is_away`.

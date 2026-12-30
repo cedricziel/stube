@@ -32,9 +32,12 @@ const PDF_START: usize = 1024;
 /// the list of where everything is can lie in the last.
 const VIDEO_HEAD: u64 = 32 << 20;
 const VIDEO_TAIL: u64 = 16 << 20;
-/// The code of a file that was read and could not be made into a preview, the only failure
-/// that is remembered for a day.
+/// The code of a file that was read and could not be made into a preview.
 const DECODE_FAILED: &str = "decode-failed";
+/// The code of a file whose content is lost, so that another try cannot help.
+const SOURCE_LOST: &str = "source-lost";
+/// The code of a file that cannot be read now, for example because storage is away.
+const SOURCE_UNAVAILABLE: &str = "source-unavailable";
 /// How often a preview is tried before the failure is taken to be the server's.
 const ATTEMPTS: u32 = 3;
 /// The wait between tries, short enough for a screen that is still asking.
@@ -146,6 +149,14 @@ fn retry(code: &'static str) -> JobOutcome {
     }
 }
 
+/// The code of a file that could not be opened.
+fn unread(error: &BlobError) -> &'static str {
+    match error {
+        BlobError::Corrupted => SOURCE_LOST,
+        _ => SOURCE_UNAVAILABLE,
+    }
+}
+
 fn is_pdf(head: &[u8]) -> bool {
     head[..head.len().min(PDF_START)]
         .windows(5)
@@ -199,10 +210,10 @@ pub(crate) struct Renderer {
 }
 
 impl Renderer {
-    /// Makes the preview of row `id`, unless it is no longer wanted. A file that could not
-    /// be decoded on the `last` attempt is remembered for a day. Any other failure, such as
-    /// storage that is away, is not: the next look asks again. Nothing is run or remembered
-    /// on a full disk.
+    /// Makes the preview of row `id`, unless it is no longer wanted. A failure on the
+    /// `last` attempt is remembered for a day, and a lost file at once. Storage or a
+    /// database that is away is not remembered: the next look asks again. Nothing is run
+    /// or remembered on a full disk.
     pub(crate) async fn render(
         &self,
         scope: &TxScope,
@@ -228,11 +239,12 @@ impl Renderer {
         };
         match kept {
             Err(_) if !self.has_room() => self.remove(scope, id).await,
+            Err(SOURCE_LOST) => self.fail(scope, id, SOURCE_LOST, true).await,
             Err(failed) if last => {
-                if failed == DECODE_FAILED {
-                    self.fail(scope, id, failed, true).await?;
-                } else {
+                if matches!(failed, SOURCE_UNAVAILABLE | "database" | "storage") {
                     self.remove(scope, id).await?;
+                } else {
+                    self.fail(scope, id, failed, true).await?;
                 }
                 Err(failed)
             }
@@ -323,13 +335,13 @@ impl Renderer {
             .store
             .read(scope, hash, ByteRange::Full)
             .await
-            .map_err(|_| "source-unavailable")?;
+            .map_err(|error| unread(&error))?;
         let length = read.meta.size;
         // Fused: a picture shorter than the header is read again for the rest.
         let mut body: ByteStream = Box::pin(read.body.fuse());
         let mut head = Vec::new();
         while head.len() < HEADER {
-            let Some(chunk) = body.try_next().await.map_err(|_| "source-unavailable")? else {
+            let Some(chunk) = body.try_next().await.map_err(|_| SOURCE_UNAVAILABLE)? else {
                 break;
             };
             head.extend_from_slice(&chunk);
@@ -404,7 +416,7 @@ impl Renderer {
                 .read(scope, hash, ByteRange::Bounded { first, last })
                 .await
                 .map(|read| read.body)
-                .map_err(|_| "source-unavailable")
+                .map_err(|error| unread(&error))
         };
         let beginning = part(0, VIDEO_HEAD - 1).await?;
         let input = self.copy(work, &[], beginning).await?;
@@ -419,7 +431,7 @@ impl Renderer {
                 .await
                 .map_err(|_| "scratch")?;
             let mut end = part(start, length - 1).await?;
-            while let Some(chunk) = end.try_next().await.map_err(|_| "source-unavailable")? {
+            while let Some(chunk) = end.try_next().await.map_err(|_| SOURCE_UNAVAILABLE)? {
                 file.write_all(&chunk).await.map_err(|_| "scratch")?;
             }
             file.flush().await.map_err(|_| "scratch")?;
@@ -484,7 +496,7 @@ impl Renderer {
         let name = format!("{work}/input");
         let mut file = self.scratch.create(&name).await.map_err(|_| "scratch")?;
         file.write_all(head).await.map_err(|_| "scratch")?;
-        while let Some(chunk) = rest.try_next().await.map_err(|_| "source-unavailable")? {
+        while let Some(chunk) = rest.try_next().await.map_err(|_| SOURCE_UNAVAILABLE)? {
             file.write_all(&chunk).await.map_err(|_| "scratch")?;
         }
         file.flush().await.map_err(|_| "scratch")?;
