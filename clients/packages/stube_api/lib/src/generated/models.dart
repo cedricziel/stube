@@ -7365,7 +7365,7 @@ class NewTableRow {
   };
 }
 
-/// added: only the caller sees the list. shared, also when left out: everyone in the household except guests reads and changes it.
+/// added: only the caller sees the list, until they share it. shared, also when left out: everyone in the household except guests reads and changes it.
 enum NewTaskListKind {
   shared('shared'),
   added('added');
@@ -10829,46 +10829,66 @@ class TaskDeletion {
 
 class TaskList {
   const TaskList({
+    this.canChange,
     this.deletable,
     required this.id,
     this.kind,
     required this.legacy,
     required this.name,
+    this.owner,
+    this.people,
     this.restorableUntil,
     required this.revision,
+    this.seenBy,
     this.tasks,
   });
 
   factory TaskList.fromJson(Map<String, dynamic> json) => TaskList(
+    canChange: json['can_change'] == null ? null : json['can_change'] as bool,
     deletable: json['deletable'] == null ? null : json['deletable'] as bool,
     id: json['id'] as String,
     kind: json['kind'] == null ? null : json['kind'] as String,
     legacy: json['legacy'] == null ? null : json['legacy'] as String,
     name: json['name'] as String,
+    owner: json['owner'] == null ? null : json['owner'] as String,
+    people: json['people'] == null
+        ? null
+        : (json['people'] as List<dynamic>)
+              .map((item) => item as String)
+              .toList(),
     restorableUntil: json['restorable_until'] == null
         ? null
         : DateTime.parse(json['restorable_until'] as String),
     revision: json['revision'] as int,
+    seenBy: json['seen_by'] == null ? null : json['seen_by'] as String,
     tasks: json['tasks'] == null ? null : json['tasks'] as int,
   );
 
+  final bool? canChange;
   final bool? deletable;
   final String id;
   final String? kind;
   final String? legacy;
   final String name;
+  final String? owner;
+  final List<String>? people;
   final DateTime? restorableUntil;
   final int revision;
+  final String? seenBy;
   final int? tasks;
   Map<String, dynamic> toJson() => {
+    if (canChange != null) 'can_change': canChange!,
     if (deletable != null) 'deletable': deletable!,
     'id': id,
     if (kind != null) 'kind': kind!,
     'legacy': legacy,
     'name': name,
+    if (owner != null) 'owner': owner!,
+    if (people != null) 'people': people!.map((item) => item).toList(),
     if (restorableUntil != null)
       'restorable_until': restorableUntil!.toUtc().toIso8601String(),
     'revision': revision,
+    if (seenBy != null) 'seen_by': seenBy!,
     if (tasks != null) 'tasks': tasks!,
   };
 }
