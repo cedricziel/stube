@@ -7,6 +7,7 @@ void main() {
     WidgetTester tester, {
     String? words,
     bool present = true,
+    bool settle = true,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -20,7 +21,9 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (settle) await tester.pumpAndSettle();
+    // The sheet is moved after the frame that asked for it.
+    if (!settle) await tester.pump();
   }
 
   testWidgets('the sheet follows what it is given', (tester) async {
@@ -34,6 +37,18 @@ void main() {
     expect(find.text('two'), findsOneWidget);
 
     await show(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+  });
+
+  testWidgets('a sheet that is no longer wanted slides away', (tester) async {
+    await show(tester, words: 'one');
+    final top = tester.getTopLeft(find.text('one')).dy;
+
+    await show(tester, settle: false);
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(tester.getTopLeft(find.text('one')).dy, greaterThan(top));
+    await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsNothing);
   });
 

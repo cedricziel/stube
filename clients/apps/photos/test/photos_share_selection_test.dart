@@ -338,6 +338,26 @@ void main() {
     expect(find.byType(StubeSheet), findsOneWidget);
   });
 
+  testWidgets('a sheet on its way out takes no more taps', (tester) async {
+    await open(tester, [jpegBaseline420, _png]);
+    await select(tester, [1, 2]);
+    await tap(tester, find.text('Share'));
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.byType(StubeSheet), findsOneWidget);
+    await tester.tap(find.text('Choose where to send'), warnIfMissed: false);
+    await tester.tap(find.text('Cancel'), warnIfMissed: false);
+    await settle(tester);
+
+    expect(find.byType(StubeSheet), findsNothing);
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(sharer.sheets, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the question fits large text on a narrow phone', (tester) async {
     await open(
       tester,

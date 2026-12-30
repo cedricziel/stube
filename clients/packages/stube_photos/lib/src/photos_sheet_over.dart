@@ -19,8 +19,10 @@ class PhotosSheetOver extends StatefulWidget {
 }
 
 class _PhotosSheetOverState extends State<PhotosSheetOver> {
-  final _shown = ValueNotifier<Widget?>(null);
   ModalBottomSheetRoute<void>? _route;
+
+  /// What [_route] shows. Each has its own, so one on its way out keeps what it showed.
+  late ValueNotifier<Widget> _shown;
 
   @override
   void initState() {
@@ -38,9 +40,16 @@ class _PhotosSheetOverState extends State<PhotosSheetOver> {
   void _follow() => WidgetsBinding.instance.addPostFrameCallback((_) {
     if (!mounted) return;
     final sheet = widget.sheet;
-    if (sheet == null) return _remove();
-    _shown.value = sheet;
-    if (_route != null) return;
+    if (sheet == null) {
+      _dismiss(_route);
+      _route = null;
+      return;
+    }
+    if (_route != null) {
+      _shown.value = sheet;
+      return;
+    }
+    final shown = _shown = ValueNotifier(sheet);
     final navigator = Navigator.of(context, rootNavigator: true);
     final strings = MaterialLocalizations.of(context);
     final route = ModalBottomSheetRoute<void>(
@@ -55,9 +64,9 @@ class _PhotosSheetOverState extends State<PhotosSheetOver> {
       useSafeArea: true,
       // A drag would close it without asking.
       enableDrag: false,
-      builder: (_) => ValueListenableBuilder<Widget?>(
-        valueListenable: _shown,
-        builder: (_, shown, _) => shown ?? const SizedBox.shrink(),
+      builder: (_) => ValueListenableBuilder<Widget>(
+        valueListenable: shown,
+        builder: (_, sheet, _) => sheet,
       ),
     );
     _route = route;
@@ -66,19 +75,20 @@ class _PhotosSheetOverState extends State<PhotosSheetOver> {
     });
   });
 
-  void _remove() {
-    final route = _route;
-    _route = null;
-    if (route != null && route.isActive) route.navigator?.removeRoute(route);
+  /// Slides [route] away, or takes it out at once from under another one.
+  static void _dismiss(Route<void>? route) {
+    final navigator = route?.navigator;
+    if (navigator == null || !route!.isActive) return;
+    // A pop passes the sheet's `canPop: false`, which only holds back the person.
+    if (route.isCurrent) return navigator.pop();
+    navigator.removeRoute(route);
   }
 
   @override
   void dispose() {
     final route = _route;
     if (route != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (route.isActive) route.navigator?.removeRoute(route);
-      });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _dismiss(route));
     }
     super.dispose();
   }
