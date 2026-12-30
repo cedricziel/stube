@@ -5,7 +5,7 @@ import { pathId } from "../src/api.ts";
 import { fileId, problem } from "./fixtures.ts";
 import { BOOK, filled, type NotesServer, notePath, openNotes } from "./notes-server.ts";
 import { parseInPage } from "./parse-in-page.ts";
-import { textOf, write } from "./writing.ts";
+import { saveNow, textOf, write } from "./writing.ts";
 
 const GARDEN = fileId(11);
 const base = "- [ ] Milk\n\nOne\n\nTwo\n\nMiddle\n\nTail";
@@ -784,6 +784,152 @@ it("v6_successful_tick_clears_old_refusal_for_later_typing", async () => {
   expect([el.querySelector(".said")?.textContent, gardenFiles(server)]).toEqual([
     "Saved",
     [["Garden.md", ticked(base).replace("Two", "Two MINE")]],
+  ]);
+});
+
+it.each(["stay", "leave"] as const)(
+  "failed_tick_renewal_does_not_save_old_typed_text_after_revert_%s",
+  async (mode) => {
+    let reads = 0;
+    let third = 0;
+    let puts = 0;
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const server = filled();
+    server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text: base, version: 1 });
+    const { api } = server;
+    server.api = {
+      ...api,
+      fetch: async (path, init = {}) => {
+        const method = (init.method ?? "GET").toUpperCase();
+        if (method === "PUT" && path.endsWith("/content")) puts += 1;
+        if (method === "GET" && path.endsWith("/content")) {
+          reads += 1;
+          if (reads === 3) {
+            third += 1;
+            await gate;
+            throw new TypeError("Failed to fetch");
+          }
+        }
+        return api.fetch(path, init);
+      },
+    };
+    const app = openNotes(server, notePath(GARDEN));
+    cleanup.push(() => app.unmount());
+    const area = await app.ui.findByRole("textbox", { name: "Text of Garden" });
+    await pass(1000);
+    const file = server.files.get(GARDEN);
+    if (file) file.version = 2;
+    fireEvent.click(app.ui.getByRole("checkbox", { name: /Milk/ }));
+    await pass(300);
+    write(area, textOf(area).replace("Two", "Two MINE"));
+    saveNow(area);
+    expect(await until(() => third > 0)).toBe(true);
+    write(area, base);
+    if (mode === "leave") await switchTo(app.ui, "Backpack repair");
+    release();
+    await settle();
+    await pass(120_000);
+    await settle();
+    const shown = mode === "leave" ? textOf(await switchTo(app.ui, "Garden")) : textOf(area);
+    expect([
+      shown,
+      gardenFiles(server),
+      server.files.get(GARDEN)?.version,
+      puts,
+    ]).toEqual([base, [["Garden.md", base]], 2, 1]);
+  },
+);
+
+async function refusedUndo(status: number, withTick: boolean) {
+  let no = true;
+  const app = await pageOn(async (_server, method, path, _init, go) =>
+    no && method === "PUT" && path.endsWith("/content") ? denied(status) : go(),
+  );
+  if (withTick) {
+    fireEvent.click(app.ui.getByRole("checkbox", { name: /Milk/ }));
+    await pass(300);
+  }
+  write(app.area, textOf(app.area).replace("Two", "Two MINE"));
+  saveNow(app.area);
+  await settle();
+  write(app.area, base);
+  await settle();
+  no = false;
+  return app;
+}
+
+it.each(
+  [403, 404].flatMap((status) =>
+    [false, true].flatMap((withTick) =>
+      (["reopen", "close"] as const).map((end) => [status, withTick, end] as const),
+    ),
+  ),
+)(
+  "undoing_refused_edit_%i_tick=%s_keeps_saved_text_on_%s",
+  async (status, withTick, end) => {
+    const app = await refusedUndo(status, withTick);
+    if (end === "reopen") {
+      await switchTo(app.ui, "Backpack repair");
+      await settle();
+      const reopened = await switchTo(app.ui, "Garden");
+      await settle();
+      expect([textOf(reopened), gardenFiles(app.server)]).toEqual([
+        base,
+        [["Garden.md", base]],
+      ]);
+      return;
+    }
+    let shut: boolean | undefined;
+    const closing = app.close().then((yes) => {
+      shut = yes;
+    });
+    expect(await until(() => shut !== undefined)).toBe(true);
+    await closing;
+    await settle();
+    expect([shut, gardenFiles(app.server)]).toEqual([true, [["Garden.md", base]]]);
+  },
+  120_000,
+);
+
+it("typing_after_undoing_refused_edit_saves_only_the_new_text", async () => {
+  const app = await refusedUndo(403, true);
+  const later = base.replace("One", "One NEW");
+  write(app.area, later);
+  saveNow(app.area);
+  await settle();
+  expect(gardenFiles(app.server)).toEqual([["Garden.md", later]]);
+});
+
+it("lost_answer_after_landing_then_undo_and_retype_saves_one_text", async () => {
+  let down = true;
+  const { area, server, ui } = await pageOn(async (_server, method, path, _init, go) => {
+    if (down && method === "PUT" && path.endsWith("/content")) {
+      await go();
+      throw new TypeError("Failed to fetch");
+    }
+    return go();
+  });
+  const typed = base.replace("Two", "Two MINE");
+  write(area, typed);
+  saveNow(area);
+  expect(await until(() => server.files.get(GARDEN)?.text === typed)).toBe(true);
+  await pass(500);
+  write(area, base);
+  await pass(500);
+  down = false;
+  const later = base.replace("Two", "Two OTHER");
+  write(area, later);
+  saveNow(area);
+  await settle();
+  await pass(120_000);
+  await settle();
+  expect([gardenFiles(server), server.files.get(GARDEN)?.version, ui.queryByRole("alert")]).toEqual([
+    [["Garden.md", later]],
+    3,
+    null,
   ]);
 });
 

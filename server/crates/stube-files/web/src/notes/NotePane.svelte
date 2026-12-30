@@ -179,6 +179,11 @@
       ? text.trim() !== start.trim()
       : own && base !== undefined && text !== (ticks?.text ?? base.text),
   );
+  // Taken back after a refusal: what was typed must not come back with the note.
+  $effect(() => {
+    if (phase !== "ready" || saving || ticks?.waiting || !base) return;
+    if (text === (ticks?.text ?? base.text)) desk.release(noteId);
+  });
   /** The note is a page to write in. Without its version nothing could be saved. */
   const writing = $derived(
     Writer != null && canEdit && !lost && (fresh || base !== undefined),
@@ -603,7 +608,10 @@
 
   /** Puts what was typed into the file. True when nothing is left to save. */
   async function keep(quiet = false): Promise<boolean> {
-    if (!changed) return true;
+    if (!changed) {
+      desk.release(noteId);
+      return true;
+    }
     pace.saving();
     loud = !quiet || offline || failure !== "";
     const sent = text;
@@ -628,6 +636,12 @@
       if (trouble && trouble.kind !== "changed" && !gone) {
         saving = false;
         return false;
+      }
+      // Taken back while the ticks were on their way: there is nothing to save.
+      if (from && base && text === ticks.text) {
+        desk.release(noteId);
+        saving = false;
+        return true;
       }
     }
     const report = await desk.save(noteId, { ...draft, base }).finally(() => {
@@ -694,8 +708,8 @@
     // After somebody else's change, this pane goes on with the separate note.
     base =
       written.base ?? (other ? undefined : base && { ...base, text: sent });
-    if (text === sent) own = false;
-    else if (!gone) pace.typed();
+    own = text !== sent;
+    if (own && !gone) pace.typed();
     if (base && entry) follow(sent);
     said = "Saved";
     if (other && !written.base) {
