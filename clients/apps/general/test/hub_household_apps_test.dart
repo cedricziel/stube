@@ -38,6 +38,10 @@ class _AppServer extends TablesServer {
   final apps = <String, Map<String, Object?>>{};
   final appCalls = <_AppCall>[];
   final requestLog = <({String method, String path, String account})>[];
+
+  /// Answers the next N non-GET app requests with an unanswered 503 without
+  /// applying them, standing for a reply whose outcome the client cannot see.
+  int unansweredAppWrites = 0;
   var _seq = 0;
 
   String appIdForTable(String tableId) =>
@@ -122,6 +126,10 @@ class _AppServer extends TablesServer {
     ));
     if (request.method != 'GET' && key == null) {
       return _problem(400, 'validation');
+    }
+    if (request.method != 'GET' && unansweredAppWrites > 0) {
+      unansweredAppWrites--;
+      return _problem(503, 'unavailable');
     }
     final tail = request.url.pathSegments.skip(4).toList();
 
@@ -770,6 +778,136 @@ void main() {
     expect(find.text('Tables'), findsWidgets);
     expect(tester.takeException(), isNull);
     semantics.dispose();
+  });
+
+  testWidgets('hub_ambiguous_publish_and_remove_retry_same_key', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    server.clearLog();
+
+    await openHub(tester);
+    await tester.tap(destination('Tables'));
+    await settleOrFail(
+      tester,
+      done: () => find.text('Inventory').evaluate().isNotEmpty,
+      what: 'Tables list',
+    );
+    await tapText(tester, 'Inventory');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Drill').evaluate().isNotEmpty &&
+          find.text('Publish as app').evaluate().isNotEmpty,
+      what: 'owner table',
+    );
+
+    // A 503 leaves the publish outcome unknown; Try again in the same dialog
+    // replays the one POST with its key and body.
+    server.unansweredAppWrites = 1;
+    await tapText(tester, 'Publish as app');
+    final nameField = find
+        .descendant(of: find.byType(Dialog), matching: find.byType(TextField))
+        .first;
+    await tester.enterText(nameField, 'Home Inventory');
+    await tapDialogButton(tester, 'Publish');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.byType(Dialog).evaluate().isNotEmpty &&
+          find
+              .textContaining('Could not confirm the app was published')
+              .evaluate()
+              .isNotEmpty &&
+          find
+              .descendant(
+                of: find.byType(Dialog),
+                matching: find.widgetWithText(FilledButton, 'Try again'),
+              )
+              .evaluate()
+              .isNotEmpty,
+      what: 'unanswered publish in same dialog',
+    );
+    expect(
+      server.appCalls.where((call) => call.method == 'POST'),
+      hasLength(1),
+    );
+    expect(server.apps, isEmpty);
+    await tapDialogButton(tester, 'Try again');
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.apps.isNotEmpty &&
+          find.byType(Dialog).evaluate().isEmpty &&
+          find.text('Remove app').evaluate().isNotEmpty,
+      what: 'published on retry',
+    );
+    final posts = server.appCalls
+        .where(
+          (call) => call.method == 'POST' && call.path == '/api/tables/v1/apps',
+        )
+        .toList();
+    expect(posts, hasLength(2));
+    final publishKey = posts.first.key;
+    expect(publishKey, isNotNull);
+    expect(publishKey, isNotEmpty);
+    expect(posts.last.key, publishKey);
+    expect(posts.first.body?['name'], 'Home Inventory');
+    expect(posts.last.body, posts.first.body);
+
+    // The same for an unanswered removal: same key, same app target, and a
+    // different key from the publish.
+    final appId = server.appIdForTable(seed.tableId);
+    final localApp = _local(appId);
+    server.unansweredAppWrites = 1;
+    await tapText(tester, 'Remove app');
+    await tapDialogButton(tester, 'Remove app');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.byType(Dialog).evaluate().isNotEmpty &&
+          find
+              .textContaining('Could not confirm the removal')
+              .evaluate()
+              .isNotEmpty &&
+          find
+              .descendant(
+                of: find.byType(Dialog),
+                matching: find.widgetWithText(FilledButton, 'Try again'),
+              )
+              .evaluate()
+              .isNotEmpty,
+      what: 'unanswered removal in same dialog',
+    );
+    expect(
+      server.appCalls.where((call) => call.method == 'DELETE'),
+      hasLength(1),
+    );
+    expect(server.apps.keys, contains(localApp));
+    await tapDialogButton(tester, 'Try again');
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.apps.isEmpty &&
+          find.byType(Dialog).evaluate().isEmpty &&
+          find.text('Publish as app').evaluate().isNotEmpty,
+      what: 'removed on retry',
+    );
+    final deletes = server.appCalls
+        .where((call) => call.method == 'DELETE')
+        .toList();
+    expect(deletes, hasLength(2));
+    final removeKey = deletes.first.key;
+    expect(removeKey, isNotNull);
+    expect(removeKey, isNotEmpty);
+    expect(removeKey, isNot(publishKey));
+    expect(deletes.last.key, removeKey);
+    expect(
+      deletes.map((call) => call.path),
+      everyElement('/api/tables/v1/apps/$localApp'),
+    );
+    expect(deletes.last.path, deletes.first.path);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('hub_revocation_clears_published_grid', (tester) async {
