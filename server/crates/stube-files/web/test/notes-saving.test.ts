@@ -307,6 +307,8 @@ describe("Saving while writing", () => {
       refused += 1;
       return problem(507, "urn:stube:problem:insufficient-storage", "Full");
     };
+    // The first save imports the joining code; wait for it before the fake retry clock moves on.
+    await import("../src/notes/join.ts");
     write(area, "Mine");
     for (let n = 0; n < 80; n++) await pass(500);
     expect(refused).toBeGreaterThan(2);
