@@ -11,6 +11,8 @@
     type PickerOutcome,
   } from "./albums.ts";
   import { sharedCaption } from "./album-text.ts";
+  import { addAlbumTexts } from "./texts/add-en.ts";
+  import { photosTexts } from "./texts/index.ts";
   import { albumsTexts } from "./texts/albums-en.ts";
   import AudienceNote from "./AudienceNote.svelte";
   import { memberNames } from "./members.ts";
@@ -33,6 +35,8 @@
   } = $props();
 
   const texts = albumsTexts();
+  const words = addAlbumTexts();
+  const windowTexts = photosTexts();
   const group = $props.id();
   let form: HTMLFormElement | undefined = $state();
   let list: HTMLElement | undefined = $state();
@@ -133,7 +137,7 @@
       : new ProblemError(
           {
             type: "urn:stube:problem:internal",
-            title: error instanceof ProblemError ? error.title : "The albums could not be loaded",
+            title: error instanceof ProblemError ? error.title : texts.loadFailed,
             status: error instanceof ProblemError ? error.status : 500,
           },
           new Response(null, { status: 500 }),
@@ -255,7 +259,7 @@
       } else void focusAdd(mine);
     } catch {
       if (mine !== session) return;
-      message = "The photos couldn't be added";
+      message = windowTexts.add.notAdded;
       retrying = true;
       void focusAdd(mine);
     } finally {
@@ -318,7 +322,7 @@
   </label>
 {/snippet}
 
-<Dialog bind:open title="Add to album" onclose={closed}>
+<Dialog bind:open title={words.title} onclose={closed}>
   <form
     bind:this={form}
     class="form"
@@ -328,9 +332,9 @@
       void submit();
     }}
   >
-    <div bind:this={list} role="group" aria-label="Albums" tabindex="-1" class="list">
+    <div bind:this={list} role="group" aria-label={words.albums} tabindex="-1" class="list">
       {#if status === "loading"}
-        <div class="state"><Spinner label="Loading albums" /></div>
+        <div class="state"><Spinner label={texts.loading} /></div>
       {:else if status === "error" && problem}
         <ProblemView
           {problem}
@@ -339,18 +343,18 @@
           }}
         />
       {:else if items.length === 0}
-        <p class="empty">You have no albums yet. Create one to add these photos to it.</p>
+        <p class="empty">{words.none}</p>
       {:else}
         <fieldset class="albums">
-          <legend class="legend">Choose an album</legend>
+          <legend class="legend">{words.choose}</legend>
           {#each items as album (album.id)}{@render row(album, texts.items(album.count))}{/each}
         </fieldset>
         <div role="status">
-          {#if more === "error"}<p class="count">More albums could not be loaded.</p>{/if}
+          {#if more === "error"}<p class="count">{words.moreFailed}</p>{/if}
         </div>
         {#if nextCursor !== null}
           <div data-more>
-            <Button loading={more === "loading"} onclick={showMore}>Show more albums</Button>
+            <Button loading={more === "loading"} onclick={showMore}>{texts.more}</Button>
           </div>
         {/if}
       {/if}
@@ -360,7 +364,7 @@
           {#each shared as album (album.id)}{@render row(album, sharedCaption(album, names, texts))}{/each}
         </fieldset>
       {:else if sharedFailed}
-        <p class="count" role="status">Shared albums could not be loaded.</p>
+        <p class="count" role="status">{words.sharedFailed}</p>
       {/if}
     </div>
     {#if chosen && mayContribute(chosen)}
@@ -373,14 +377,14 @@
     </div>
   </form>
   {#snippet actions()}
-    <Button {@attach busy} onclick={newAlbum}>New album</Button>
+    <Button {@attach busy} onclick={newAlbum}>{texts.newAlbum}</Button>
     <Button
       {@attach busy}
       onclick={() => {
         if (!submitting) open = false;
       }}
     >
-      Cancel
+      {words.cancel}
     </Button>
     <Button
       variant="primary"
@@ -389,7 +393,7 @@
       loading={submitting}
       onclick={() => void submit()}
     >
-      {retrying ? "Retry" : "Add"}
+      {retrying ? words.retry : words.add}
     </Button>
   {/snippet}
 </Dialog>

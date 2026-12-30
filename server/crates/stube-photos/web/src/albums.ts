@@ -212,37 +212,6 @@ export const mayContribute = (album: { readonly role: string }): boolean =>
 export const offersAdding = (album: AlbumDetail): boolean =>
   mayContribute(album) || (album.role === "owner" && album.audience != null);
 
-/**
- * What a person reads before they add photos to an album: who can see them now, for anyone but the
- * owner that the owner can widen that later, and that an original carries its location. People the
- * household's member list does not name are counted; the person themselves is left out.
- */
-export function audienceNote(
-  audience: AlbumAudience,
-  { role, owner }: Pick<AlbumDetail, "role" | "owner">,
-  names: ReadonlyMap<string, string>,
-  me: string | null,
-): string {
-  const others = new Set([...(owner ? [owner] : []), ...audience.accounts]);
-  if (me !== null) others.delete(me);
-  const isOwner = role === "owner";
-  if (isOwner && owner) others.delete(owner);
-  if (isOwner && !audience.everyone && others.size === 0)
-    return "Nobody else can see this album now.";
-  const named = [...others].flatMap((id) => names.get(id) ?? []);
-  const unnamed = others.size - named.length;
-  if (unnamed > 0)
-    named.push(
-      `${String(unnamed)} ${named.length > 0 ? "other " : ""}${unnamed === 1 ? "person" : "people"}`,
-    );
-  const who = audience.everyone
-    ? "Everyone in the household"
-    : new Intl.ListFormat("en").format(named);
-  const sharer = (owner ? names.get(owner) : undefined) ?? "The owner";
-  const later = isOwner ? "" : `${sharer} can share the album with more people later. `;
-  return `${who} can see what you add. ${later}Originals include where a photo was taken.`;
-}
-
 /** Who can view an album, as it tells a person who may add photos to it. */
 export type AlbumAudience = Schemas["PhotosAlbumAudience"];
 
@@ -586,22 +555,20 @@ export type RemoveAnswer =
   | { readonly kind: "failed"; readonly message: string };
 
 
-const photos = (count: number): string => `${String(count)} ${count === 1 ? "photo" : "photos"}`;
 
 /**
  * What an add did, in a sentence. A photo that was not found and one the member does not hold are
  * worded alike, so the sentence never tells more than the server's answer allows; a photo the album
  * already held is told apart.
  */
-export function addSummary(result: AddResult): string {
+export function addSummary(result: AddResult, texts: PhotosTexts = en): string {
   const already = result.skipped.filter((skipped) => skipped.reason === "already-present").length;
   const failed = result.skipped.length - already;
   const parts: string[] = [];
-  if (result.added.length > 0) parts.push(`Added ${photos(result.added.length)}.`);
-  if (already > 0)
-    parts.push(`${photos(already)} ${already === 1 ? "was" : "were"} already in the album.`);
-  if (failed > 0) parts.push(`${photos(failed)} couldn't be added.`);
-  return parts.length > 0 ? parts.join(" ") : "No photos were added.";
+  if (result.added.length > 0) parts.push(texts.add.added(result.added.length));
+  if (already > 0) parts.push(texts.add.already(already));
+  if (failed > 0) parts.push(texts.add.failed(failed));
+  return parts.length > 0 ? parts.join(" ") : texts.add.nothing;
 }
 
 /** The module-relative path of one album: its whole global id as ONE encoded path segment. */
@@ -660,13 +627,13 @@ export const addBlock = (count: number, texts: PhotosTexts = en): string | null 
  * that may pass (no answer, a 5xx, a 429, a request still running under the same key) is offered
  * again.
  */
-export function addOutcome(error: unknown): Extract<PickerOutcome, { ok: false }> {
+export function addOutcome(error: unknown, texts: PhotosTexts = en): Extract<PickerOutcome, { ok: false }> {
   if (!(error instanceof ProblemError) || retriesWithSameKey(error))
-    return { ok: false, message: "The photos couldn't be added", retry: true };
+    return { ok: false, message: texts.add.notAdded, retry: true };
   if (error.status === 404 || error.status === 403)
-    return { ok: false, message: "You can't add to that album any more", refresh: true };
+    return { ok: false, message: texts.add.notAllowed, refresh: true };
   if (error.status === 409 && error.type === "urn:stube:problem:photos:album-limit")
-    return { ok: false, message: "That album is full" };
+    return { ok: false, message: texts.add.full };
   return { ok: false, message: error.title };
 }
 
