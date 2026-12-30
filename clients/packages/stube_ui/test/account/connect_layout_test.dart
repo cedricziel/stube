@@ -137,6 +137,46 @@ void main() {
     expect(wide.height, greaterThanOrEqualTo(kMinInteractiveDimension));
   });
 
+  testWidgets('connect_follows_the_field_on_a_tall_phone', (tester) async {
+    phone(tester, width: 390, height: 844);
+    await pumpScreen(tester);
+    final t = tokens(tester);
+
+    final field = tester.getRect(find.byType(TextField));
+    expect(
+      tester.getRect(connectButton()).top - field.bottom,
+      lessThanOrEqualTo(t.space8),
+      reason: 'the button is where the eyes are, not at the far edge',
+    );
+  });
+
+  testWidgets('connect_stays_put_when_the_keyboard_opens_with_room', (
+    tester,
+  ) async {
+    phone(tester, width: 390, height: 844);
+    await pumpScreen(tester);
+    final before = tester.getRect(connectButton());
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 336);
+    await tester.pumpAndSettle();
+
+    expect(tester.getRect(connectButton()), before);
+  });
+
+  testWidgets('connect_stays_above_the_keyboard_on_a_small_phone_at_2x', (
+    tester,
+  ) async {
+    phone(tester, height: 568, keyboard: 260, textScale: 2);
+    await pumpScreen(tester);
+
+    expect(
+      tester.getRect(connectButton()).bottom,
+      lessThanOrEqualTo(568 - 260),
+    );
+    expect(connectButton().hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   group('connect_heading_is_a_header_and_first_in_focus_order', () {
     /// The labels of the semantics tree in the order a screen reader moves through it.
     List<String> reading(WidgetTester tester) {

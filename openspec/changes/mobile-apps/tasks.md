@@ -687,3 +687,10 @@ Requires: photos-album-leave-household group 1
 ## 65. Photos app: an album that cannot be read (scope `app-photos`)
 
 - [x] 65.1 Say that the photos couldn't be loaded, and why, with Try again. Failing tests `an_album_that_cannot_be_read` and `an_album_with_no_answer_says_why` in `clients/apps/photos/test/album_page_german_test.dart`.
+
+## 66. Apps: screens that read oddly (scope `ui`)
+
+- [x] 66.1 Put Connect and Open invitation right after their field instead of at the far edge. Failing tests `connect_follows_the_field_on_a_tall_phone` and `open_invitation_follows_the_field` in `clients/packages/stube_ui/test/account/`.
+- [ ] 66.2 Give New album and Edit album the shared fields and buttons.
+- [ ] 66.3 Make Delete album look like what it does, apart from Cancel and Save.
+- [ ] 66.4 Keep the people of Share album on screen at large text, whatever the explanations' length.
