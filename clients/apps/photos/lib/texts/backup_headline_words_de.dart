@@ -97,6 +97,9 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
   String backedUpExcept(int n) => '$backedUp, außer ${_items(n)}';
 
   @override
+  String backedUpLeftOut(int n) => '$backedUp, ${_items(n)} weggelassen';
+
+  @override
   String get sentWaiting => 'Gesendet, wartet auf Bestätigung';
 
   @override

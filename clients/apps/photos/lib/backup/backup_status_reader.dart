@@ -31,6 +31,8 @@ final class LedgerStatusSnapshot {
     this.withoutEdit = 0,
     this.withoutEditRows = const [],
     this.parts = const {},
+    this.leftOutByPerson = 0,
+    this.leftOutByPersonRows = const [],
   });
 
   /// Items of shared albums that wait because they could not be read.
@@ -86,6 +88,12 @@ final class LedgerStatusSnapshot {
   /// A part of each of the newest of them, at most the requested limit.
   final List<AssetRow> withoutEditRows;
 
+  /// Items the person chose to leave out (they count in [leftOut]).
+  final int leftOutByPerson;
+
+  /// A part of each of the newest of them, at most the requested limit.
+  final List<AssetRow> leftOutByPersonRows;
+
   /// Items that are not backed up.
   int get notBackedUp => queued + leftOut;
 }
@@ -138,6 +146,18 @@ extension BackupLedgerStatus on BackupLedger {
                 )
                 ..orderBy([(a) => OrderingTerm.desc(a.takenAt)]))
               .get();
+      final chosen =
+          await (db.select(db.assets)
+                ..where(
+                  (a) =>
+                      a.deviceId.equals(deviceId) &
+                      a.status.equals('skipped') &
+                      a.lastProblem.equals(BackupLedger.leftOutByPerson),
+                )
+                ..orderBy([(a) => OrderingTerm.desc(a.takenAt)]))
+              .get();
+      // One row for each item, however many of its parts were left out.
+      final left = {for (final row in chosen) row.localId: row}.values.toList();
       final unread = await unreadSharedIds(deviceId);
       final parts = await db.itemParts(deviceId, {
         for (final ids in listed.values) ...ids,
@@ -186,8 +206,18 @@ extension BackupLedgerStatus on BackupLedger {
         leftOut: of(PartState.leftOut) + of(PartState.tooLarge),
         queued: of(PartState.waiting),
         failedRows: failedRows,
-        openRows: openRows,
-        parts: parts,
+        openRows: [
+          for (final row in openRows)
+            if (!left.any((l) => l.localId == row.localId)) row,
+        ],
+        parts: {
+          ...parts,
+          ...await db.itemParts(deviceId, {
+            for (final row in left.take(limit)) row.localId,
+          }),
+        },
+        leftOutByPerson: left.length,
+        leftOutByPersonRows: left.take(limit).toList(),
         lastCompletedRun: lastGood == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch(lastGood.endedAt!),

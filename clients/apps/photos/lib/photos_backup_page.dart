@@ -672,6 +672,12 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     await _backUpNow();
   }
 
+  // The choice is sent at once, like the failed items put back.
+  Future<void> _useOriginal(String id) async {
+    await _controller?.backUpOriginal(id);
+    if (mounted) await _backUpNow();
+  }
+
   Future<void> _goToSettings() async {
     final backup = widget.backup;
     if (backup == null) return;
@@ -805,6 +811,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         status: controller.status,
         onRetryFailed: backup == null ? controller.retryFailed : _retryFailed,
         onReload: controller.refresh,
+        onLeaveOut: controller.leaveOut,
+        onTakeBack: (id) => unawaited(controller.leaveOut(id, back: true)),
+        onUseOriginal: (id) => unawaited(_useOriginal(id)),
         destination: _destination,
         // Not before the setup is finished, and not while backup is off.
         pictures: const BackupItemPictures(),

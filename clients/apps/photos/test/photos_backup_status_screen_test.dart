@@ -235,6 +235,89 @@ void main() {
     );
   });
 
+  testWidgets('a_stuck_row_offers_a_way_past_and_left_out_can_return', (
+    tester,
+  ) async {
+    final pressed = <String>[];
+    status.value = PhotosBackupStatus(
+      phase: PhotosBackupPhase.idle,
+      waitingCount: 2,
+      waiting: const [
+        PhotosBackupWaitingItem(
+          id: 'a|photo',
+          name: 'Stuck',
+          hold: PhotosBackupHold.originalEdit,
+          canLeaveOut: true,
+          canUseOriginal: true,
+        ),
+      ],
+      leftOutCount: 1,
+      leftOut: const [
+        PhotosBackupWaitingItem(
+          id: 'b|photo',
+          name: 'Skipped',
+          hold: PhotosBackupHold.leftOut,
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: PhotosBackupStatusScreen(
+          status: status,
+          onRetryFailed: () {},
+          onLeaveOut: (id) => pressed.add('leave $id'),
+          onTakeBack: (id) => pressed.add('back $id'),
+          onUseOriginal: (id) => pressed.add('original $id'),
+          now: () => _now,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Left out · 1'), findsOneWidget);
+    expect(find.textContaining('backed up'), findsWidgets);
+    expect(find.text('All photos and videos backed up'), findsNothing);
+    // The buttons start where the text above them does.
+    expect(
+      tester.getTopLeft(find.text('Back up the original')).dx,
+      tester.getTopLeft(find.text('Stuck')).dx,
+    );
+    await tester.tap(find.text('Back up the original'));
+    await tester.tap(find.text('Leave out'));
+    await tester.ensureVisible(find.text('Include again'));
+    await tester.tap(find.text('Include again'));
+    expect(pressed, ['original a|photo', 'leave a|photo', 'back b|photo']);
+  });
+
+  testWidgets('only_left_out_items_leave_the_backup_done', (tester) async {
+    status.value = PhotosBackupStatus(
+      phase: PhotosBackupPhase.idle,
+      waitingCount: 1,
+      leftOutCount: 1,
+    );
+    for (final (language, headline) in [
+      (StubeLanguage.english, 'Backed up, 1 item left out'),
+      (StubeLanguage.german, 'Gesichert, 1 Objekt weggelassen'),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: StubeLanguageScope(
+            language: language,
+            child: PhotosBackupStatusScreen(
+              status: status,
+              onRetryFailed: () {},
+              now: () => _now,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text(headline), findsOneWidget);
+    }
+  });
+
   LinearProgressIndicator ring(WidgetTester tester) => tester
       .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
 
