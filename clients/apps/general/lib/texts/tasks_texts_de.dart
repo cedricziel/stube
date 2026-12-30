@@ -183,6 +183,11 @@ class GermanTasksTexts extends TasksTexts {
   String get recentNotLoaded =>
       'Die gelöschten Aufgaben konnten nicht geladen werden. Versuche es noch einmal.';
   @override
+  String get connectPhone => 'Handy verbinden';
+  @override
+  String get connectUnknown =>
+      'Dieser Server braucht ein Update, um ein Handy mit den Aufgaben zu verbinden.';
+  @override
   String get recentUnknown =>
       'Dieser Server braucht ein Update, um gelöschte Aufgaben zu zeigen.';
   @override
