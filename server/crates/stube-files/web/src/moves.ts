@@ -88,13 +88,15 @@ async function patiently(send: () => Promise<void>, signal: AbortSignal): Promis
 }
 
 /**
- * Runs `act` on every item, `PARALLEL` at a time; answers the failures. An item refused because of
- * too many requests is sent again after a pause. A closed `signal` stops early.
+ * Runs `act` on every item, `PARALLEL` at a time; answers the failures and calls `onFailure`
+ * as each item finally fails. An item refused because of too many requests is sent again after
+ * a pause. A closed `signal` stops early.
  */
 export async function eachInParallel<T>(
   items: readonly T[],
   act: (item: T) => Promise<void>,
   signal: AbortSignal,
+  onFailure?: (item: T, error: unknown) => void,
 ): Promise<{ item: T; error: unknown }[]> {
   const failures: { item: T; error: unknown }[] = [];
   let next = 0;
@@ -108,6 +110,7 @@ export async function eachInParallel<T>(
         await patiently(() => act(item), signal);
       } catch (error) {
         failures.push({ item, error });
+        onFailure?.(item, error);
       }
     }
   };
