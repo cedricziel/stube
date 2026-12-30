@@ -266,11 +266,13 @@ it.skipIf(process.env["STUBE_LIVE_TABLES"] !== "1" || !live?.other)("web_owner_h
   }
 
   const browser = await chromium.launch();
-  const ownerSession = await openOwnerTables(browser, owner);
-  const { page } = ownerSession;
+  let ownerSession: Awaited<ReturnType<typeof openOwnerTables>> | undefined;
   let signals: string | undefined;
   let child: ReturnType<typeof spawn> | undefined;
   try {
+    const session = await openOwnerTables(browser, owner);
+    ownerSession = session;
+    const { page } = session;
     // The owner builds the inventory in the real web UI: create, rename, columns and an editor grant.
     await page.getByRole("button", { name: "New table", exact: true }).click();
     const create = page.getByRole("dialog", { name: "New table" });
@@ -352,6 +354,7 @@ it.skipIf(process.env["STUBE_LIVE_TABLES"] !== "1" || !live?.other)("web_owner_h
     expect(withRow.items, "Hub-added Drill row is missing").toHaveLength(1);
     const drillId = withRow.items[0].id as string;
     let ids = fieldIds(schema);
+    const priceId = ids["Price"]!;
     expect(withRow.items[0].cells[ids["Name"]!]).toEqual({ kind: "text", value: "Drill" });
     expect(withRow.items[0].cells[ids["Price"]!]).toEqual({ kind: "decimal", value: "12.30" });
     expect(withRow.items[0].cells[ids["Bought"]!]).toEqual({ kind: "date", value: "2027-01-05" });
@@ -372,7 +375,11 @@ it.skipIf(process.env["STUBE_LIVE_TABLES"] !== "1" || !live?.other)("web_owner_h
     await page.getByRole("columnheader", { name: "Cost", exact: true }).waitFor();
     schema = await rest(owner, "GET", `${TABLES}/${tableId}`);
     ids = fieldIds(schema);
-    expect(withRow.items[0].cells[ids["Cost"]!]).toEqual({ kind: "decimal", value: "12.30" });
+    expect(ids["Cost"], "renaming Price keeps its field ID").toBe(priceId);
+    const renamedRows = await rest(editor, "GET", `${TABLES}/${tableId}/rows`);
+    const renamedDrill = renamedRows.items.find((row: any) => row.id === drillId);
+    expect(renamedDrill, "Drill is missing after rename").toBeDefined();
+    expect(renamedDrill!.cells[ids["Cost"]!]).toEqual({ kind: "decimal", value: "12.30" });
 
     await page.getByRole("button", { name: "Open row Drill", exact: true }).click();
     const drillDialog = page.getByRole("dialog", { name: "Row details" });
@@ -546,11 +553,14 @@ it.skipIf(process.env["STUBE_LIVE_TABLES"] !== "1" || !live?.other)("web_owner_h
     ]);
     if (!exit) throw new Error(`Flutter Hub test did not end:\n${secretFree(childOutput)}`);
     expect(exit.code, secretFree(childOutput)).toBe(0);
-    expect(ownerSession.errors).toEqual([]);
+    expect(session.errors).toEqual([]);
   } finally {
-    child?.kill();
-    if (signals) rmSync(signals, { recursive: true, force: true });
-    await ownerSession.close();
-    await browser.close();
+    try {
+      child?.kill();
+      if (signals) rmSync(signals, { recursive: true, force: true });
+      await ownerSession?.close();
+    } finally {
+      await browser.close();
+    }
   }
 }, 240_000);
