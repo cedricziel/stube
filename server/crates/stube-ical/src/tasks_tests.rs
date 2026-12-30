@@ -474,10 +474,11 @@ fn says_whether_the_text_holds_more() {
 
 /// A weekly task with these alarms.
 fn with_alarms(due: &str, triggers: &[&str]) -> String {
-    let alarms: String = triggers
+    let alarms = triggers
         .iter()
         .map(|trigger| format!("BEGIN:VALARM\r\nACTION:DISPLAY\r\n{trigger}\r\nEND:VALARM\r\n"))
-        .collect();
+        .collect::<Vec<_>>()
+        .concat();
     format!(
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:a\r\n{due}\r\nRRULE:FREQ=WEEKLY\r\n{alarms}END:VTODO\r\nEND:VCALENDAR\r\n"
     )
