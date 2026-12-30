@@ -112,6 +112,20 @@ The sheet SHALL name the account, its server and its household, and offer an opt
 - **WHEN** reading the account's albums answers 403 `urn:stube:problem:forbidden`
 - **THEN** the sheet offers no album, says albums cannot be listed, and the person can still confirm an import without an album
 
+### Requirement: The sheet leads with where the items go
+
+The sheet SHALL show the choice "Add to" before what is shared, and SHALL say the items in one line with their number and total size, with small pictures of them where the phone can show them. A progress bar SHALL show only while something is still being prepared. A file SHALL be named only when something is wrong with it.
+
+#### Scenario: Everything is ready
+
+- **WHEN** three prepared items are shared
+- **THEN** the sheet shows one line with "3 items" and their size, no progress bar and no file name
+
+#### Scenario: One item could not be read
+
+- **WHEN** one of the shared items cannot be read
+- **THEN** the sheet names that item as left out
+
 ### Requirement: Imports are private unless the person chooses an album, and sharing is never silent
 
 A confirmed import SHALL land in the person's own home space and join no album unless one is chosen. Because an album's audience cannot be verified in v1, choosing one SHALL show an audience warning that claims neither private nor shared, acknowledged once per destination. Writability SHALL be re-read from the album list right before each add. The import SHALL create no share, link or permission.

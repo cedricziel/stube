@@ -36,6 +36,7 @@ import 'package:photos/import/share_flow.dart'
         signInFirstWords;
 import 'package:photos/import/share_import_setup.dart';
 import 'package:photos/import/share_intake.dart';
+import 'package:photos/import/share_sheet.dart';
 import 'package:photos/import/staging_area.dart'
     show StagingArea, StagingBounds;
 import 'package:photos/main.dart';
@@ -122,6 +123,12 @@ const _oneDone = RunProgress(
   bytesTotal: null,
   stopReason: null,
 );
+
+/// The items of the sheet on screen; it names none of them.
+Iterable<String> sharedNames(WidgetTester tester) => tester
+    .widget<ShareConfirmationSheet>(find.byType(ShareConfirmationSheet))
+    .items
+    .map((item) => item.name);
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -437,8 +444,8 @@ void main() {
         await openSheet(tester);
 
         // The sheet is the only thing that happened: nothing was sent, no batch exists.
-        expect(find.text('IMG_0.jpg'), findsOneWidget);
-        expect(find.text('IMG_1.jpg'), findsOneWidget);
+        expect(sharedNames(tester), contains('IMG_0.jpg'));
+        expect(sharedNames(tester), contains('IMG_1.jpg'));
         expect(find.text('Alex'), findsOneWidget);
         expect(find.text('Home server · Current household'), findsOneWidget);
         expect(sent(), isEmpty);
@@ -718,7 +725,7 @@ void main() {
         'the sheet for the share held at start',
       );
 
-      expect(find.text('IMG_0.jpg'), findsOneWidget);
+      expect(sharedNames(tester), contains('IMG_0.jpg'));
       expect(sent(), isEmpty);
     });
 
@@ -732,8 +739,8 @@ void main() {
       await openSheet(tester, items: 5);
 
       expect(bridge.copies, hasLength(3));
-      expect(find.text('IMG_2.jpg'), findsOneWidget);
-      expect(find.text('IMG_3.jpg'), findsNothing);
+      expect(sharedNames(tester), contains('IMG_2.jpg'));
+      expect(sharedNames(tester), isNot(contains('IMG_3.jpg')));
       expect(sent(), isEmpty);
     });
 
@@ -748,9 +755,9 @@ void main() {
 
       await openSheet(tester, items: 3);
 
-      expect(find.text('IMG_0.jpg'), findsOneWidget);
-      expect(find.text('IMG_1.jpg'), findsOneWidget);
-      expect(find.text('IMG_2.jpg'), findsNothing);
+      expect(sharedNames(tester), contains('IMG_0.jpg'));
+      expect(sharedNames(tester), contains('IMG_1.jpg'));
+      expect(sharedNames(tester), isNot(contains('IMG_2.jpg')));
       expect(sent(), isEmpty);
     });
 
@@ -816,7 +823,7 @@ void main() {
         );
 
         expect(preparing, findsNothing, reason: 'one screen, not two');
-        expect(find.text('IMG_0.jpg'), findsOneWidget);
+        expect(sharedNames(tester), contains('IMG_0.jpg'));
         expect(sent(), isEmpty);
       },
     );
@@ -1200,7 +1207,7 @@ void main() {
           'the sheet once the account is free',
         );
 
-        expect(find.text('IMG_0.jpg'), findsOneWidget);
+        expect(sharedNames(tester), contains('IMG_0.jpg'));
         expect(sent(), isEmpty);
       },
     );
@@ -1341,10 +1348,10 @@ void main() {
 
         // The old share (ended as moved) and the new one (finished by its own staging).
         expect(bridge.log.where((c) => c == 'finish'), hasLength(2));
-        expect(find.text('IMG_0.jpg'), findsOneWidget);
+        expect(sharedNames(tester), contains('IMG_0.jpg'));
         expect(
-          find.text('IMG_1.jpg'),
-          findsNothing,
+          sharedNames(tester),
+          isNot(contains('IMG_1.jpg')),
           reason: 'the old share is gone',
         );
         expect(queueOf(bea).existsSync(), isTrue);

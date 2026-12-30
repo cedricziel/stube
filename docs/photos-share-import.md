@@ -22,8 +22,8 @@ All sample content in this guide is synthetic. The pictures are file names only,
 After you choose Stube Photos, the app opens on **Add to Stube Photos**. It tells you before anything is sent:
 
 - **Who it is for.** Your account, the server and the household. With more than one account or household, you choose one; the sheet never picks another by itself.
-- **What is in it.** Each file with its progress while it is copied to the phone, the items that were left out and why, and the total size.
 - **Where it goes.** **Library only** puts the files in your library in no album. Or choose one of your albums. On Android this includes albums shared with you where you can add; they are marked **Shared with you**. iPhone offers your own albums only. An album that other people can see shows a warning about who can see the files you add, and asks you to confirm it every time.
+- **What is in it.** How many items there are and their total size, with small pictures where the phone can show them, and a progress bar while they are still being copied. A file is named only if it was left out, with the reason.
 - **What it costs.** On Wi-Fi nothing more is asked. On mobile data the sheet shows **Upload over mobile data for this share**, off by default.
 
 Choose **Add** to confirm, or **Cancel**: cancelling deletes what the sheet copied, and nothing is sent.
