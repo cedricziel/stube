@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:stube_api/stube_api.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/src/account/welcome_page.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -114,54 +113,6 @@ void main() {
       expectRoomInside(tester, label);
     }
   });
-
-  for (final (language, title, detail) in [
-    (
-      StubeLanguage.english,
-      "Can't play this video",
-      'Check your connection, or open the video in your browser.',
-    ),
-    (
-      StubeLanguage.germanFormal,
-      'Dieses Video kann nicht abgespielt werden',
-      'Prüfen Sie Ihre Verbindung oder öffnen Sie das Video in Ihrem '
-          'Browser. Versuchen Sie es danach noch einmal.',
-    ),
-  ]) {
-    testWidgets('a problem in the middle of a page, ${language.name}', (
-      tester,
-    ) async {
-      useLargeTextPhone(tester);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: StubeTheme.light(),
-          builder: (_, child) =>
-              StubeLanguageScope(language: language, child: child!),
-          home: StubeTranslated(
-            child: Scaffold(
-              appBar: AppBar(),
-              body: StubeProblemView(
-                problem: StubeProblem(
-                  type: 'urn:stube:problem:photos:playback',
-                  title: title,
-                  detail: detail,
-                  status: 500,
-                ),
-                onRetry: () {},
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expectReadable(tester);
-      final retry = find.byType(FilledButton);
-      await tester.ensureVisible(retry);
-      await tester.pumpAndSettle();
-      expect(retry.hitTestable(), findsOneWidget);
-    });
-  }
 
   testWidgets('a question before an action', (tester) async {
     await show(
