@@ -294,7 +294,7 @@ impl Added {
     }
 
     /// One request at a time in which this person gets one, so that they stay within the
-    /// limit. It comes before the lock on the access of the household.
+    /// limit. It comes after the lock on the access of the household.
     async fn one_at_a_time(self, tx: &mut HouseholdTx, account: Uuid) -> Result<(), Problem> {
         let household = tx.household().uuid();
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
@@ -334,6 +334,8 @@ impl Added {
         more: Columns<'_>,
     ) -> Result<Row, Problem> {
         let (household, account) = (tx.household().uuid(), account(principal)?);
+        // Holds back every change of members and access, as each write of a grant does.
+        ctx.authz()?.write(tx, principal, &[], &[]).await?;
         self.one_at_a_time(tx, account).await?;
         self.room_for_one(tx, account).await?;
         let id = Uuid::now_v7();
@@ -501,10 +503,10 @@ impl Added {
         id: Uuid,
     ) -> Result<(), Problem> {
         let account = account(principal)?;
-        self.one_at_a_time(tx, account).await?;
         let authz = ctx.authz()?;
         // Holds back every change of members and access, before the row is locked.
         authz.write(tx, principal, &[], &[]).await?;
+        self.one_at_a_time(tx, account).await?;
         let owner: Option<Option<Uuid>> = sqlx::query_scalar(self.sql(
             "SELECT account_id FROM {table}
              WHERE household_id=$1 AND id=$2 AND added AND deleted_at IS NULL FOR UPDATE",

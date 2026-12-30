@@ -56,7 +56,7 @@ pub(crate) async fn target(
 /// before everything else in the question.
 async fn gained(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> String {
     let known = async {
-        let mut store = manage::open(ctx, principal).await?;
+        let mut store = Store::open(ctx, principal, false).await?;
         let place = store.named(args["object"].as_str().unwrap_or_default())?;
         let known = manage::describe(ctx, &mut store, place).await?;
         store.commit().await?;

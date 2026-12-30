@@ -9,7 +9,7 @@ use crate::{
     deleted::{Named, calendar_id},
     edit::input,
     fields::{invalid, present},
-    manage::{answer, colour, describe, open},
+    manage::{answer, colour, describe},
 };
 use axum::{
     Extension,
@@ -209,6 +209,14 @@ enum Target {
     Calendar(Place),
     /// The entry with the birthdays, and how many it counts.
     Birthdays(i64),
+}
+
+/// What someone sees changes nobody's access, so this does not hold access alone.
+async fn open(ctx: &ModuleCtx, caller: &Principal) -> Result<Store, Problem> {
+    let store = Store::open(ctx, caller, true).await?;
+    // The answer names a calendar and counts its events.
+    store.readable()?;
+    Ok(store)
 }
 
 /// Opens the calendars of the caller and finds the one that a request means.

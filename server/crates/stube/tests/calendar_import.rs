@@ -441,7 +441,7 @@ async fn nothing_is_stored_when_access_ends_on_the_way() {
         std::thread::sleep(Duration::from_millis(300));
         demote(&f, anna.account).await;
         write!(sending, "{:x}\r\n{rest}\r\n0\r\n\r\n", rest.len()).unwrap();
-        assert_eq!(status(&mut sending), "HTTP/1.1 404", "{choices}");
+        assert_eq!(status(&mut sending), "HTTP/1.1 403", "{choices}");
     }
     assert_eq!(stored(&f).await, []);
     f.stop().await;
