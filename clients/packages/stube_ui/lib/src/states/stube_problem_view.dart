@@ -19,6 +19,7 @@ class StubeProblemView extends StatefulWidget {
   const StubeProblemView({
     required this.problem,
     this.unanswered,
+    this.words,
     this.onRetry,
     this.now = DateTime.now,
     super.key,
@@ -30,6 +31,10 @@ class StubeProblemView extends StatefulWidget {
   /// What the screen could not do, said when no server answered and the app made the problem
   /// itself (`unavailable`). Without it, the problem's own title is shown.
   final String? unanswered;
+
+  /// What the app says itself about a problem that no server reported. It is shown as it is,
+  /// so it comes in the language of the screen.
+  final ({String title, String? detail})? words;
 
   /// Runs the request again; without it no retry is offered.
   final VoidCallback? onRetry;
@@ -102,13 +107,15 @@ class _StubeProblemViewState extends State<StubeProblemView> {
     final unanswered = problem.type == 'urn:stube:problem:unavailable'
         ? widget.unanswered
         : null;
-    final (:title, :detail) = unanswered == null
-        ? says.problem(
-            problem.type,
-            title: problem.title,
-            detail: problem.detail,
-          )
-        : (title: unanswered, detail: null);
+    final (:title, :detail) =
+        widget.words ??
+        (unanswered == null
+            ? says.problem(
+                problem.type,
+                title: problem.title,
+                detail: problem.detail,
+              )
+            : (title: unanswered, detail: null));
     final trace = problem.extensions['trace_id'];
     final canRetry = _canRetry(problem.type) && widget.onRetry != null;
     return Padding(

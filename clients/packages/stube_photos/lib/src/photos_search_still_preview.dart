@@ -5,6 +5,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_search_retry_after.dart';
+import 'texts/viewer_words.dart';
 import 'zoomable_still.dart';
 
 /// One still result of a Photos search, full screen, with Back and local zoom
@@ -42,7 +43,10 @@ class PhotosSearchStillPreview extends StatelessWidget {
   final DateTime Function()? now;
 
   @override
-  Widget build(BuildContext context) => CallbackShortcuts(
+  Widget build(BuildContext context) =>
+      StubeTranslated(child: Builder(builder: _page));
+
+  Widget _page(BuildContext context) => CallbackShortcuts(
     bindings: {
       const SingleActivator(
         LogicalKeyboardKey.escape,
@@ -79,11 +83,18 @@ class PhotosSearchStillPreview extends StatelessWidget {
             container: true,
             child: StubeProblemView(
               problem: _problemOf(failure, (now ?? DateTime.now)()),
+              // English keeps the stand-in's own words.
+              words:
+                  failure.problem == null &&
+                      StubeTranslated.languageOf(context) !=
+                          StubeLanguage.english
+                  ? ViewerWords.of(context).problem(ViewerProblem.preview)
+                  : null,
               onRetry: onRetry,
               now: now ?? DateTime.now,
             ),
           ),
-          _ => const StubeLoading(label: 'Loading photo'),
+          _ => StubeLoading(label: ViewerWords.of(context).loadingPhoto),
         };
       },
     ),
