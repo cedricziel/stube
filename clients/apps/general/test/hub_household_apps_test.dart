@@ -9,8 +9,8 @@ import 'package:general/modules/native_modules.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
-import 'package:stube_api/stube_api.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_core/tables.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/cookie_store.dart';
