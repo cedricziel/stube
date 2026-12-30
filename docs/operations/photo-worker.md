@@ -189,4 +189,14 @@ Open **System → Search** and switch off **Find photos by what they show**. You
 
 You can stop the worker at any time. Search goes on with words. To delete what was read as well, switch the search off for each household first, as above.
 
-To remove the worker, take out what you added, start Stube again and delete the volume `models`.
+To remove the worker, take out what you added. Its containers stay until you remove them, and they keep the volume in use.
+
+With the Compose files of this repository:
+
+```sh
+docker compose --profile ml rm --stop --force ml ml-models
+docker compose up -d --wait
+docker volume rm stube_models
+```
+
+With a Compose file of your own, `docker compose up -d --remove-orphans` starts Stube again and removes the worker's containers. Then delete the volumes `models` and `ml_token`. Compose puts the name of your project before theirs; `docker volume ls` shows them.
