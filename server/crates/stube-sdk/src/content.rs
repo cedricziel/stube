@@ -9,7 +9,8 @@
 //! # WIT
 //!
 //! `wit/content.wit` maps the [`Content`] service to the host interface `content` and
-//! [`ContentSource::open`] to the guest export `open-content`.
+//! [`ContentSource::open`] to the guest export `open-content`; [`Content::presence`] is
+//! `object-presence` and [`ContentSource::presence`] `source-presence`.
 
 use std::fmt;
 use std::ops::Range;
@@ -162,6 +163,23 @@ impl fmt::Debug for ContentRead {
     }
 }
 
+/// Whether an object still exists, as its owner answers [`Content::presence`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum Presence {
+    /// The owner cannot tell now. Whoever keeps data about the object keeps it and asks
+    /// again later.
+    #[default]
+    Unknown,
+    /// The object exists, also when its content cannot be read at the moment.
+    Present,
+    /// The object is in the trash, alone or with a container, and can come back.
+    Trashed,
+    /// The object does not exist and never comes back. Only this answer allows a reader to
+    /// delete what it keeps about the object.
+    Gone,
+}
+
 /// Opens the content of one object type of the contributing module, e.g. `files/file`.
 /// Contributed as `Box<dyn ContentSource>`; one source per type across all modules.
 pub trait ContentSource: Send + Sync {
@@ -179,6 +197,18 @@ pub trait ContentSource: Send + Sync {
         id: &'a GlobalId,
         range: ByteRange,
     ) -> BoxFuture<'a, Result<ContentRead, Problem>>;
+
+    /// Whether each of `ids` still exists, in their order. Runs like [`open`](Self::open).
+    /// Answer [`Presence::Gone`] only from the source's own records, never because
+    /// something else is unavailable. A source without an answer keeps the default.
+    fn presence<'a>(
+        &'a self,
+        _ctx: &'a ModuleCtx,
+        _scope: &'a TxScope,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<Presence>, Problem>> {
+        Box::pin(async move { Ok(vec![Presence::Unknown; ids.len()]) })
+    }
 }
 
 impl Contribution for Box<dyn ContentSource> {
@@ -214,6 +244,19 @@ pub trait Content: Send + Sync {
         via: &'a GlobalId,
         range: ByteRange,
     ) -> BoxFuture<'a, Result<ContentRead, Problem>>;
+
+    /// Whether each of `objects`, all of one type, still exists, in their order. For a module
+    /// that missed the events of another one, because the household had turned it off. Needs
+    /// what [`read`](Self::read) needs of a job or event scope; a principal scope gets
+    /// `forbidden`. An unknown type or an owner the household turned off answers
+    /// [`Presence::Unknown`], never [`Presence::Gone`].
+    fn presence<'a>(
+        &'a self,
+        _scope: &'a TxScope,
+        objects: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<Presence>, Problem>> {
+        Box::pin(async move { Ok(vec![Presence::Unknown; objects.len()]) })
+    }
 }
 
 /// Refuses a type outside the contributing module: a module serves only its own objects'
@@ -315,6 +358,9 @@ mod tests {
             "open-content: func(object: string, range: byte-range)",
             "record content-source { object-type: string }",
             "body: input-stream",
+            "enum presence { unknown, present, trashed, gone }",
+            "source-presence: func(objects: list<string>) -> result<list<presence>, problem>",
+            "object-presence: func(objects: list<string>) -> result<list<presence>, problem>",
             "record content-declarations { content-reads: list<string> }",
         ] {
             let document = if item.starts_with("record content-declarations") {

@@ -19,7 +19,7 @@ use stube_sdk::authz::{
     Access, Authz, AuthzError, ListedObjects, ObjectRef, SubjectRef, TupleKey, TupleWrite,
 };
 use stube_sdk::blobs::{BlobError, BlobHash, ByteRange, RANGE_NOT_SATISFIABLE};
-use stube_sdk::content::{ContentMeta, ContentRead, ContentSource};
+use stube_sdk::content::{ContentMeta, ContentRead, ContentSource, Presence};
 use stube_sdk::contributions::{self, Validators};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::events::{EventHandler, EventSubscriber, EventType};
@@ -82,6 +82,25 @@ impl ContentSource for FileSource {
                 Box::pin(futures_util::stream::iter([Ok(body)])),
             ))
         })
+    }
+
+    fn presence<'a>(
+        &'a self,
+        ctx: &'a ModuleCtx,
+        scope: &'a TxScope,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<Presence>, Problem>> {
+        assert_eq!(ctx.module_id(), "files", "sources run in their own context");
+        let stored = STORED.lock().unwrap();
+        let answers = ids
+            .iter()
+            .map(|id| match stored.get(&(scope.household(), id.uuid())) {
+                Some(Ok(_)) => Ok(Presence::Present),
+                Some(Err(_)) => Err(Problem::core(CoreProblem::Internal)),
+                None => Ok(Presence::Gone),
+            })
+            .collect();
+        Box::pin(async move { answers })
     }
 }
 
@@ -654,4 +673,73 @@ async fn read_for_via_of_other_module_is_forbidden() {
     let result = read_for(&world, "photos", &scope, &f, &via).await;
 
     assert_eq!(type_of(result), FORBIDDEN);
+}
+
+async fn presence(
+    world: &World,
+    module: &'static str,
+    scope: &TxScope,
+    objects: &[GlobalId],
+) -> Result<Vec<Presence>, String> {
+    let answer = world.service.bind(module).presence(scope, objects).await;
+    answer.map_err(|problem| problem.type_uri().to_owned())
+}
+
+#[tokio::test]
+async fn presence_answers_the_job_of_a_subscribing_module_only() {
+    let test_db = migrated().await;
+    let h = household(test_db.db(), "H").await;
+    let world = world(test_db.db(), Vec::new());
+    let missing = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+    let files = [missing, file(h, b"bytes")];
+    let job = TxScope::for_job(h, "photos.catch-up");
+
+    let answer = presence(&world, "photos", &job, &files).await;
+    assert_eq!(answer, Ok(vec![Presence::Gone, Presence::Present]));
+    assert_eq!(presence(&world, "photos", &job, &[]).await, Ok(vec![]));
+
+    let person = TxScope::from_principal(&member(h)).unwrap();
+    for (module, scope) in [("photos", &person), ("notes", &job), ("music", &job)] {
+        let answer = presence(&world, module, scope, &files).await;
+        assert_eq!(answer, Err(FORBIDDEN.to_owned()), "{module}");
+    }
+}
+
+#[tokio::test]
+async fn presence_is_unknown_while_the_owner_is_off_or_the_type_has_no_source() {
+    let test_db = migrated().await;
+    let h = household(test_db.db(), "H").await;
+    let world = world(test_db.db(), Vec::new());
+    let missing = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+    let folder = GlobalId::from_parts("files", "folder", Uuid::now_v7()).unwrap();
+    let job = TxScope::for_job(h, "photos.catch-up");
+
+    let mut tx = common::tx(test_db.db(), h).await;
+    world
+        .modules
+        .set(&mut tx, "files", false, None)
+        .await
+        .unwrap();
+    world.modules.commit(tx).await.unwrap();
+
+    for object in [missing, folder] {
+        let answer = presence(&world, "photos", &job, &[object]).await;
+        assert_eq!(answer, Ok(vec![Presence::Unknown]));
+    }
+}
+
+#[tokio::test]
+async fn presence_passes_an_error_of_the_source_on() {
+    let test_db = migrated().await;
+    let h = household(test_db.db(), "H").await;
+    let world = world(test_db.db(), Vec::new());
+    let files = [file(h, b"bytes"), failing_file(h, INTERNAL)];
+    let folder = GlobalId::from_parts("files", "folder", Uuid::now_v7()).unwrap();
+    let job = TxScope::for_job(h, "photos.catch-up");
+
+    let answer = presence(&world, "photos", &job, &files).await;
+    assert_eq!(answer, Err(INTERNAL.to_owned()));
+    let mixed = [files[0].clone(), folder];
+    let answer = presence(&world, "photos", &job, &mixed).await;
+    assert_eq!(answer, Err(INTERNAL.to_owned()), "one type at a time");
 }

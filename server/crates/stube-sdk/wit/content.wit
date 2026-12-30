@@ -3,7 +3,7 @@
 // implicit in the host call context, so a WASM module cannot read on behalf of anyone
 // else. Every read is authorized by the host before the owning module's
 // `open-content` export runs, so that export never checks permissions.
-package stube:core@1.44.0;
+package stube:core@1.45.0;
 
 interface content-types {
   use wasi:io/streams@0.2.0.{input-stream};
@@ -29,21 +29,27 @@ interface content-types {
   }
   // An RFC 9457 problem, e.g. `urn:stube:problem:not-found` with status 404.
   record problem { type-uri: string, status: u16, detail: option<string> }
+  // `unknown`: keep what depends on the object and ask again. `trashed`: it can come back.
+  // `gone`: it does not exist; the only answer that allows deleting what depends on it.
+  enum presence { unknown, present, trashed, gone }
   // The contribution record: one source per object type `<module>/<type>` of the
   // contributing module.
   record content-source { object-type: string }
 }
 
 interface content {                  // host import; needs the `blobs` capability
-  use content-types.{byte-range, content-read, problem};
+  use content-types.{byte-range, content-read, presence, problem};
   // `object` and `via` are global IDs, `stube:<module>:<type>:<uuid>`.
   read: func(object: string, range: byte-range) -> result<content-read, problem>;
   // Principal scopes only: `view` on `via`, an object of the calling module holding a
   // direct relation to `object`, replaces `view` on `object`.
   read-for: func(object: string, via: string, range: byte-range) -> result<content-read, problem>;
+  // Job and event scopes only; the objects are of one type and answered in order.
+  object-presence: func(objects: list<string>) -> result<list<presence>, problem>;
 }
 
 interface content-source {           // guest export of a module contributing a source
-  use content-types.{byte-range, content-read, problem};
+  use content-types.{byte-range, content-read, presence, problem};
   open-content: func(object: string, range: byte-range) -> result<content-read, problem>;
+  source-presence: func(objects: list<string>) -> result<list<presence>, problem>;
 }
