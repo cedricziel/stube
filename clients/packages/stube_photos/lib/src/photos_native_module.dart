@@ -21,6 +21,7 @@ import 'photos_search_gate.dart';
 import 'photos_search_offer.dart';
 import 'photos_search_screen.dart';
 import 'photos_send_copy.dart';
+import 'texts/library_words.dart';
 
 /// The Photos module as a native module for the General app (mobile-apps task 21.2a).
 ///
@@ -193,15 +194,17 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      StubeTranslated(child: Builder(builder: _page));
+
+  Widget _page(BuildContext context) {
+    final says = LibraryWords.of(context);
     if (_ended || !_armed) return const SizedBox.shrink();
     if (!_module._belongsTo(widget.ctx)) {
-      return const StubeEmptyState(
-        title: "Photos wasn't opened",
+      return StubeEmptyState(
+        title: says.notOpened,
         icon: 'error',
-        description:
-            'This page belongs to another account or household than the one '
-            'signed in, so nothing was loaded.',
+        description: says.notOpenedWhy,
       );
     }
     final session = _session;
@@ -279,7 +282,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
                       builder: (context, _) => Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Text('Albums'),
+                          Text(says.albums),
                           PhotosNewCount(_newAlbums?.value ?? 0),
                         ],
                       ),
@@ -288,7 +291,7 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
                   PhotosLibraryGoToMonthAction(title: _monthTitle),
                   if (shown)
                     IconButton(
-                      tooltip: 'Search',
+                      tooltip: says.search,
                       icon: const StubeIcon('search'),
                       onPressed: _openSearch,
                     ),

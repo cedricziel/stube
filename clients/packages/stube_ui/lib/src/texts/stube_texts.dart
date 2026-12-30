@@ -124,6 +124,12 @@ abstract class StubeTexts {
   String retryIn(int seconds);
   String traceId(String id);
 
+  /// No server answers, and what was saved here is shown.
+  String get offlineSaved;
+
+  /// How many pictures a grid shows beside each other.
+  String get photosPerRow;
+
   /// What a server's problem says: by its [type] where this language knows it, else in the
   /// server's own words, [title] and [detail], which are English (design D7).
   ({String title, String? detail}) problem(
