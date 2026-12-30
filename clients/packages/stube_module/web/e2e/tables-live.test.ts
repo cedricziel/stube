@@ -44,6 +44,24 @@ const secretFree = (text: string): string =>
     .replace(/https?:\/\/\S+/g, "[url]")
     .replace(/"(?:access_token|refresh_token|csrf_token|cookies)"\s*:\s*[^,}\n]+/g, '"secret":"[redacted]"');
 
+type FlutterEnd =
+  | { exited: { code: number | null; signal: NodeJS.Signals | null } }
+  | { error: string };
+
+function watchFlutter(child: ReturnType<typeof spawn>): { end: () => FlutterEnd | undefined; finished: Promise<FlutterEnd> } {
+  let end: FlutterEnd | undefined;
+  const finished = new Promise<FlutterEnd>((resolve) => {
+    const settle = (value: FlutterEnd): void => {
+      if (end) return;
+      end = value;
+      resolve(value);
+    };
+    child.once("error", (error) => settle({ error: `Flutter Hub test could not start: ${secretFree(error.message)}` }));
+    child.once("exit", (code, signal) => settle({ exited: { code, signal } }));
+  });
+  return { end: () => end, finished };
+}
+
 /** The API with a member's Hub token. */
 const hub = (person: Person, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Response> =>
   fetch(at(path), {
@@ -325,25 +343,21 @@ it.skipIf(process.env["STUBE_LIVE_TABLES"] !== "1" || !live?.other)("web_owner_h
     // The mounted Flutter TablesModule runs as Robin with Robin's Hub token on this same server.
     signals = mkdtempSync(join(tmpdir(), "stube-tables-hub-"));
     let childOutput = "";
-    let exited: { code: number | null; signal: NodeJS.Signals | null } | undefined;
     child = spawn("flutter", ["test", "test/tables_live_test.dart"], {
       cwd: join(ROOT, "clients/apps/general"),
       env: { ...process.env, STUBE_TABLES_HUB_SIGNALS: signals },
       stdio: ["ignore", "pipe", "pipe"],
     });
+    const flutter = watchFlutter(child);
     child.stdout?.on("data", (chunk: Buffer) => (childOutput += chunk.toString()));
     child.stderr?.on("data", (chunk: Buffer) => (childOutput += chunk.toString()));
-    const finished = new Promise<void>((resolve) => {
-      child?.on("exit", (code, signal) => {
-        exited = { code, signal };
-        resolve();
-      });
-    });
     const signalFlutter = (name: string): void => writeFileSync(join(signals!, name), "go");
     const waitFlutter = async (name: string, timeoutMs = 60_000): Promise<void> => {
       const started = Date.now();
       while (!existsSync(join(signals!, name))) {
-        if (exited) throw new Error(`Flutter Hub test exited (${String(exited.code ?? exited.signal)}) before ${name}:\n${secretFree(childOutput)}`);
+        const end = flutter.end();
+        if (end && "error" in end) throw new Error(`${end.error} before ${name}:\n${secretFree(childOutput)}`);
+        if (end) throw new Error(`Flutter Hub test exited (${String(end.exited.code ?? end.exited.signal)}) before ${name}:\n${secretFree(childOutput)}`);
         if (Date.now() - started > timeoutMs) throw new Error(`Timed out waiting for Hub ${name}:\n${secretFree(childOutput)}`);
         await delay(50);
       }
@@ -547,12 +561,13 @@ it.skipIf(process.env["STUBE_LIVE_TABLES"] !== "1" || !live?.other)("web_owner_h
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await page.getByRole("cell", { name: "Saw", exact: true }).waitFor();
 
-    const exit = await Promise.race([
-      finished.then(() => exited),
+    const end = await Promise.race([
+      flutter.finished,
       delay(30_000).then(() => undefined),
     ]);
-    if (!exit) throw new Error(`Flutter Hub test did not end:\n${secretFree(childOutput)}`);
-    expect(exit.code, secretFree(childOutput)).toBe(0);
+    if (!end) throw new Error(`Flutter Hub test did not end:\n${secretFree(childOutput)}`);
+    if ("error" in end) throw new Error(`${end.error}:\n${secretFree(childOutput)}`);
+    expect(end.exited.code, secretFree(childOutput)).toBe(0);
     expect(session.errors).toEqual([]);
   } finally {
     try {
@@ -564,3 +579,17 @@ it.skipIf(process.env["STUBE_LIVE_TABLES"] !== "1" || !live?.other)("web_owner_h
     }
   }
 }, 240_000);
+
+it("missing flutter executable records a sanitized start failure", async () => {
+  const child = spawn("https://user:pass@example.test/flutter", [], { stdio: ["ignore", "pipe", "pipe"] });
+  const flutter = watchFlutter(child);
+  try {
+    const end = await Promise.race([flutter.finished, delay(5_000).then(() => undefined)]);
+    if (!end || !("error" in end)) throw new Error(`Expected start failure, got ${String(end)}`);
+    expect(end.error).toMatch(/^Flutter Hub test could not start:/);
+    expect(end.error).not.toContain("user:pass");
+    expect(end.error).not.toMatch(/https?:\/\//);
+  } finally {
+    child.kill();
+  }
+});
