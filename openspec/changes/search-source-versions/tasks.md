@@ -34,7 +34,7 @@ One group, one PR, commit scope `core`. Each task names the failing test that pr
 
 ## 7. A rebuild gives way
 
-- [x] 7.1 What people change is written before the documents of a rebuild (`household-paperwork` group 6); prove with `index::tests::a_rebuild_gives_way_to_what_people_change`.
+- [x] 7.1 What people change is written before the documents of a rebuild (`household-paperwork` group 6); prove with `index::tests::a_rebuild_gives_way_to_what_people_change`, `a_waiting_change_keeps_its_turn_when_a_rebuild_reaches_it` and `a_rebuild_replaces_an_indexed_revision_that_waits_again`.
 
 ## Spec amendments
 

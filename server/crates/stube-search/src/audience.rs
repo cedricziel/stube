@@ -377,6 +377,6 @@ mod tests {
         // The service builds no statement on documents for a query itself: what it reads there
         // is the revision that the queue compares.
         let service = code(&std::fs::read_to_string(format!("{dir}/index.rs")).unwrap());
-        assert_eq!(service.matches("FROM core.search_documents").count(), 3);
+        assert_eq!(service.matches("FROM core.search_documents").count(), 4);
     }
 }

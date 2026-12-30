@@ -42,12 +42,17 @@ A search source SHALL declare the version of its documents. When a household has
 
 ### Requirement: A rebuild gives way to what people change
 
-While documents of a reindex wait to be written, the core SHALL write the documents and removals that a change of an object queued before them, whichever came first.
+While documents of a reindex wait to be written, the core SHALL write the documents and removals that a change of an object queued before them, whichever came first. A waiting change SHALL keep its turn when the reindex submits the same object again.
 
 #### Scenario: A file added during a rebuild
 
 - **WHEN** a rebuild has queued more documents than one step writes, and a person then adds one file and removes another
 - **THEN** the next step writes both changes first, and the rebuild goes on after them
+
+#### Scenario: A rebuild reaches a file whose change still waits
+
+- **WHEN** a person changes a file, and before the change is written the rebuild submits the same file while more than one step of its documents waits
+- **THEN** the next step writes that file, and a rebuild document of a revision that is indexed already still replaces it
 
 ### Requirement: Runs of the core are its own work
 
