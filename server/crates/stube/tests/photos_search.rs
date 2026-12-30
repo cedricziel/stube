@@ -2,6 +2,9 @@
 //! photos they can access and nobody else's, with real tuples and real tokens.
 #![expect(clippy::unwrap_used, reason = "integration setup errors fail the test")]
 
+#[path = "common/files_search.rs"]
+#[expect(dead_code, reason = "helpers the other test binaries use")]
+mod files_search;
 #[path = "common/inprocess.rs"]
 mod inprocess;
 #[path = "common/net.rs"]
@@ -2043,4 +2046,157 @@ async fn indexed_documents(f: &Fixture) -> i64 {
         .fetch_one(tx.conn())
         .await
         .unwrap()
+}
+
+/// Waits until Files published a `file.deleted` and all its events so far passed Photos by.
+async fn wait_until_photos_missed_a_deletion(f: &Fixture) {
+    let mut db = <sqlx::PgConnection as sqlx::Connection>::connect(f.admin_url())
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let missed: Option<bool> = sqlx::query_scalar(
+            "SELECT bool_or(e.type = 'dev.stube.files.file.deleted') \
+                    AND bool_and(coalesce(e.position <= l.position, false)) \
+             FROM core.events e JOIN core.event_lanes l USING (household_id) \
+             WHERE l.subscriber = 'photos.files.live' AND e.module = 'files'",
+        )
+        .fetch_one(&mut db)
+        .await
+        .unwrap();
+        if missed == Some(true) {
+            return;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{missed:?}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+/// Gives the seeded photos the space, name and folder Photos would have stored for their files.
+/// It reads a photo without them again when its file is restored.
+async fn place_like_their_files(f: &Fixture) {
+    let mut db = <sqlx::PgConnection as sqlx::Connection>::connect(f.admin_url())
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE m_photos.assets a SET space_id = n.space_id, file_name = n.name, \
+           folder_path = CASE n.name WHEN 'inside.pdf' THEN 'Old' ELSE '' END \
+         FROM m_files.nodes n WHERE n.id = a.file_id",
+    )
+    .execute(&mut db)
+    .await
+    .unwrap();
+}
+
+/// Puts `photos` into an album of `owner` that `viewer` may view; returns the path of its list.
+fn share_in_album(f: &Fixture, owner: &str, photos: &[Uuid], viewer: AccountId) -> String {
+    let album = f.rest(
+        owner,
+        "POST",
+        "/api/photos/v1/albums",
+        Some(json!({"title": "T"})),
+    );
+    assert_eq!(album.status, 201, "{}", album.text);
+    let album = album.body["id"].as_str().unwrap().to_owned();
+    let items = format!(
+        "/api/photos/v1/albums/{}/assets",
+        album.rsplit(':').next().unwrap()
+    );
+    let all: Vec<String> = photos.iter().map(|id| global(*id)).collect();
+    let added = f.rest(owner, "POST", &items, Some(json!({"assets": all})));
+    assert!(added.status < 300, "{}", added.text);
+    let share = json!({"object": album, "role": "viewer",
+        "subject": format!("stube:core:account:{}", viewer.uuid())});
+    let made = f.rest_with_idempotency(owner, "POST", "/api/v1/shares", Some(share), "s");
+    assert_eq!(made.status, 201, "{}", made.text);
+    items
+}
+
+/// Photos SA-12: files deleted or moved to the trash while Photos was off.
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_catches_up_with_files_changed_while_it_was_off() {
+    let f = fixture().await;
+    promote_admin(&f).await;
+    let scopes = "core:read core:write files:read files:write photos:read photos:write";
+    let owner = f.token("user", scopes, "/api", f.home);
+    let viewer = f.new_member().await;
+    let viewer_token = f.token_for(viewer, "user", scopes, "/api");
+    let root = files_search::root_of(&f, &owner);
+    let folder = json!({"parent": root, "name": "Old"});
+    let folder =
+        f.rest_with_idempotency(&owner, "POST", "/api/files/v1/folders", Some(folder), "f");
+    assert_eq!(folder.status, 201, "{}", folder.text);
+    let folder = folder.body["id"].as_str().unwrap().to_owned();
+    let files = [
+        files_search::upload_pdf(&f, &owner, &root, "deleted.pdf"),
+        files_search::upload_pdf(&f, &owner, &root, "trashed.pdf"),
+        files_search::upload_pdf(&f, &owner, &folder, "inside.pdf"),
+        files_search::upload_pdf(&f, &owner, &root, "kept.pdf"),
+    ];
+    let mut photos = Vec::new();
+    for file in files {
+        photos.push(seed_photo_on(&f, f.account, file).await.0);
+    }
+    place_like_their_files(&f).await;
+    let items = share_in_album(&f, &owner, &photos, viewer);
+    reindex(&f);
+
+    // Which photos a person can open, sees in the album and finds.
+    let seen = |who: &str| {
+        let list = f.rest(who, "GET", &items, None).body["items"].clone();
+        let listed = list.as_array().map_or(0, Vec::len);
+        let found = search(&f, who, FIELDS[0]).len();
+        let open = photos.iter().map(|id| {
+            let path = format!("/api/photos/v1/assets/{id}");
+            f.rest(who, "GET", &path, None).status == 200
+        });
+        (open.collect::<Vec<bool>>(), listed, found)
+    };
+    // An album opens a photo and lists it, but nobody finds a photo through one.
+    let until = async |open: Vec<bool>, count: usize| {
+        let expected = ((open.clone(), count, count), (open, count, 0));
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let now = (seen(&owner), seen(&viewer_token));
+            if now == expected {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{now:?}, not {expected:?}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    };
+    until(vec![true; 4], 4).await;
+
+    set_photos_enabled(&f, false);
+    let folder = folder.rsplit(':').next().unwrap().to_owned();
+    for node in [files[0].to_string(), files[1].to_string(), folder.clone()] {
+        let trashed = f.rest(
+            &owner,
+            "DELETE",
+            &format!("/api/files/v1/nodes/{node}"),
+            None,
+        );
+        assert_eq!(trashed.status, 204, "{}", trashed.text);
+    }
+    let purged = f.rest(
+        &owner,
+        "DELETE",
+        &format!("/api/files/v1/trash/{}", files[0]),
+        None,
+    );
+    assert!(matches!(purged.status, 202 | 204), "{}", purged.text);
+    wait_until_photos_missed_a_deletion(&f).await;
+    set_photos_enabled(&f, true);
+    until(vec![false, false, false, true], 1).await;
+
+    for node in [files[1].to_string(), folder] {
+        let path = format!("/api/files/v1/trash/{node}/restore");
+        let restored = f.rest_with_idempotency(&owner, "POST", &path, Some(json!({})), &node);
+        assert!(restored.status < 300, "{}", restored.text);
+    }
+    until(vec![false, true, true, true], 3).await;
+    f.stop().await;
 }

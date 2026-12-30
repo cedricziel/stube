@@ -68,6 +68,9 @@ services:
       STUBE_SERVER__TRUSTED_PROXIES: ${STUBE_SERVER__TRUSTED_PROXIES:-[]}
       STUBE_DATABASE__URL_FILE: /keys/db/app.url
       STUBE_MCP__ENABLED: ${STUBE_MCP__ENABLED:-false}
+      # Passed only when .env sets them: a server from before them refuses to start with them.
+      STUBE_MODULES__PHOTOS__ML_URL:
+      STUBE_MODULES__PHOTOS__ML_TOKEN_FILE:
     volumes:
       - data:/data
       - keys:/keys
@@ -113,13 +116,18 @@ services:
     restart: unless-stopped
     networks: [backend]
 
-  # Photo intelligence (profile `ml`) until photo-intelligence publishes stube-ml.
+  # The photo worker (profile `ml`, docs/operations/photo-worker.md). `ml-models` downloads the
+  # models once and checks them; `ml` has no way out of the backend network. The limits are for a
+  # small home server: the server and the database go first when all want the processor.
   ml-models:
     <<: *hardening
     image: ${STUBE_ML_IMAGE:-ghcr.io/cedricziel/stube-ml:edge}
-    command: [fetch-models, --models, "${STUBE_ML_PROFILE:-default}"]
+    command: [fetch-models]
     profiles: [ml]
+    environment:
+      STUBE_ML_MODELS: ${STUBE_ML_PROFILE:-default}
     volumes: [models:/models]
+    healthcheck: { disable: true }
     restart: "no"
     networks: [fetch]
 
@@ -129,9 +137,17 @@ services:
     command: [serve]
     profiles: [ml]
     depends_on:
+      # Writes the token.
+      upgrade: { condition: service_completed_successfully }
       ml-models: { condition: service_completed_successfully }
     environment:
+      STUBE_ML_MODELS: ${STUBE_ML_PROFILE:-default}
       STUBE_ML_TOKEN_FILE: /run/ml/token
+      STUBE_ML_THREADS: 2
+      STUBE_ML_MAX_MEMORY: 1GiB
+    mem_limit: ${STUBE_ML_MEMORY:-1536m}
+    cpus: ${STUBE_ML_CPUS:-2}
+    cpu_shares: 256
     volumes:
       - models:/models:ro
       - { type: volume, source: keys, target: /run/ml, read_only: true, volume: { subpath: ml } }

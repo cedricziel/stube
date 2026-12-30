@@ -163,6 +163,17 @@ def render_compose(env: dict[str, str], raw: bool = False):
     return result.stdout if raw else json.loads(result.stdout)
 
 
+def render_text(text: str) -> dict:
+    """`docker compose config` of a file that needs no other file and no setting."""
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(("STUBE_", "COMPOSE_"))}
+    command = ["docker", "compose", "--project-name", "example", "-f", "-", "config", "--format", "json"]
+    with tempfile.TemporaryDirectory() as directory:
+        result = subprocess.run(command, input=text, cwd=directory, env=clean, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise ComposeError(result.stderr.strip())
+    return json.loads(result.stdout)
+
+
 # Compose rules (compose-deployment spec).
 HARDENING = {
     "read_only": lambda v: v is True,
@@ -184,9 +195,11 @@ DEPENDS_ON = {
     "upgrade": {"db": "service_healthy"},
     "stube": {"upgrade": "service_completed_successfully"},
     "backup": {"upgrade": "service_completed_successfully"},
-    "ml": {"ml-models": "service_completed_successfully"},
+    "ml": {"upgrade": "service_completed_successfully", "ml-models": "service_completed_successfully"},
 }
 READ_ONLY_MOUNTS = {("stube", "/backups"), ("backup", "/data"), ("backup", "/keys"), ("ml", "/models"), ("ml", "/run/ml")}
+# The photo worker takes only what a small home server can spare (photo-intelligence D0).
+WORKER_LIMITS = ("mem_limit", "cpus", "cpu_shares")
 VOLUMES = {"db", "data", "keys", "backups", "models", "backup_keys"}
 
 
@@ -210,6 +223,8 @@ def check_compose(config: dict) -> list[str]:
                 errors.append(f"{where} needs stop_signal SIGINT and stop_grace_period 60s")
         else:
             errors += [f"{where} lacks hardening `{key}`" for key, ok in HARDENING.items() if not ok(service.get(key))]
+        if name == "ml":
+            errors += [f"{where} lacks the limit `{key}`" for key in WORKER_LIMITS if not service.get(key)]
         if service.get("privileged"):
             errors.append(f"{where} sets privileged")
         for key in ("network_mode", "pid", "ipc"):

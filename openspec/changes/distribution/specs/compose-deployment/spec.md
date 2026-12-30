@@ -27,7 +27,7 @@ Defines the canonical Docker Compose stack: its services, networks, volumes, sta
 
 ### Requirement: Start order follows readiness, not timing
 
-Services SHALL declare `depends_on` with conditions: `upgrade` waits for `db` `service_healthy`; `stube` and `backup` wait for `upgrade` `service_completed_successfully`; `ml` waits for `ml-models` `service_completed_successfully`. `stube` SHALL NOT depend on `ml` or `geo-data`, so a missing or slow ML worker or a failed dataset download never blocks the server.
+Services SHALL declare `depends_on` with conditions: `upgrade` waits for `db` `service_healthy`; `stube` and `backup` wait for `upgrade` `service_completed_successfully`; `ml` waits for `upgrade`, which writes its token, and for `ml-models`, both `service_completed_successfully`. `stube` SHALL NOT depend on `ml` or `geo-data`, so a missing or slow ML worker or a failed dataset download never blocks the server.
 
 #### Scenario: Database slow to start
 
@@ -133,18 +133,18 @@ The stack SHALL declare the volumes `db` (`/var/lib/postgresql/data`), `data` (`
 - **WHEN** a process in the `ml` container writes to `/models`
 - **THEN** the write fails because the mount is read-only
 
-### Requirement: Photo intelligence is one switch with three values
+### Requirement: Photo intelligence starts only when the operator adds it
 
-`STUBE_ML_PROFILE` SHALL accept `off`, `default` and `quality` (default `default`). With `off`, `ml` and `ml-models` SHALL NOT start and `stube` SHALL receive `clip_model` and `face_model` of `none`. Otherwise `ml-models` SHALL run `fetch-models --models <profile>`, `stube` SHALL receive the worker URL `http://ml:8091` and the token file path, and `ml` SHALL mount only the `ml` subdirectory of `keys`, read-only.
+The Compose profile `ml` SHALL be off by default; without it `ml` and `ml-models` SHALL NOT start and `stube` SHALL receive neither a worker address nor a token file. With it, `ml-models` and `ml` SHALL use the models of `STUBE_ML_PROFILE` (`default` or `quality`, default `default`), `stube` SHALL receive the worker URL `http://ml:8091` and the token file path that `.env.example` offers beside the profile, and `ml` SHALL mount only the `ml` subdirectory of `keys`, read-only.
 
 #### Scenario: Switched off
 
-- **WHEN** `STUBE_ML_PROFILE=off` and the stack starts
+- **WHEN** `COMPOSE_PROFILES` does not name `ml` and the stack starts
 - **THEN** no `ml` or `ml-models` container exists and `stube` reaches readiness
 
 #### Scenario: Token wired
 
-- **WHEN** the profile is `default`
+- **WHEN** the operator adds the profile `ml` and the two settings
 - **THEN** `stube` and `ml` read the same token file and `ml` cannot read `/keys/master.key`
 
 #### Scenario: Wrong token

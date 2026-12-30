@@ -45,13 +45,17 @@ Future<void> _pump(
   Future<void> Function(ModuleItem)? turnOn,
   bool dark = false,
   double textScale = 1,
+  StubeLanguage language = StubeLanguage.english,
 }) => tester.pumpWidget(
   MaterialApp(
     theme: dark ? StubeTheme.dark() : StubeTheme.light(),
     builder: (context, child) => MediaQuery(
       data: MediaQuery.of(context)
           .copyWith(textScaler: TextScaler.linear(textScale)),
-      child: child!,
+      child: StubeLanguageScope(
+        language: language,
+        child: StubeTranslated(child: child!),
+      ),
     ),
     home: Scaffold(
       body: ModulesIndex(
@@ -95,6 +99,65 @@ void main() {
     answer.complete();
     await tester.pumpAndSettle();
     expect(find.textContaining("couldn't"), findsNothing);
+  });
+
+  testWidgets('the_list_of_apps_is_in_german', (tester) async {
+    await _pump(
+      tester,
+      language: StubeLanguage.german,
+      modules: const [
+        ModuleItem(
+          enabled: true,
+          id: 'files',
+          protocols: [],
+          surface: {
+            'nav': {
+              'name': 'Files',
+              'icon': 'folder',
+              'names': {'de': 'Dateien'},
+            },
+          },
+          version: '1.0',
+        ),
+        ModuleItem(
+          enabled: false,
+          id: 'calendar',
+          name: 'Calendar',
+          names: {'de': 'Kalender'},
+          protocols: ['caldav'],
+          version: '1.0',
+        ),
+      ],
+      launch: (_) async => false,
+      turnOn: (_) async =>
+          throw const StubeProblem(type: 'x', title: 'Denied', status: 403),
+    );
+    await tester.tap(find.text('Im Browser öffnen'));
+    await tester.tap(find.text('Einschalten'));
+    await tester.pump();
+
+    expect(
+      [
+        for (final text in tester.widgetList<Text>(find.byType(Text)))
+          text.data,
+      ],
+      unorderedEquals([
+        'Apps filtern',
+        'Dateien',
+        'Browser · Version 1.0',
+        startsWith('https://'),
+        'Im Browser öffnen',
+        'Die App Dateien konnte nicht im Browser geöffnet werden.',
+        'Erneut versuchen',
+        'Kurzbefehl-Link kopieren',
+        'Kalender',
+        'In diesem Haushalt ausgeschaltet',
+        'Einschalten',
+        'Du kannst Kalender nicht einschalten. Bitte die Haushaltsleitung '
+            'oder einen Admin darum.',
+      ]),
+    );
+    expect(find.bySemanticsLabel('Kalender einschalten'), findsOneWidget);
   });
 
   testWidgets('a_switched_off_module_is_called_by_its_own_name', (
@@ -721,6 +784,7 @@ void main() {
       String path = '',
       bool dark = false,
       double textScale = 1,
+      StubeLanguage language = StubeLanguage.english,
       Size size = const Size(390, 844),
     }) {
       tester.view.physicalSize = size;
@@ -732,7 +796,10 @@ void main() {
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context)
                 .copyWith(textScaler: TextScaler.linear(textScale)),
-            child: child!,
+            child: StubeLanguageScope(
+              language: language,
+              child: StubeTranslated(child: child!),
+            ),
           ),
           home: Scaffold(
             body: ModuleBrowserLanding(
@@ -782,6 +849,21 @@ void main() {
         reason: 'the primary action, not a text link',
       );
       expect(_openButton('Music'), findsOneWidget);
+    });
+
+    testWidgets('landing_is_in_german_and_fits_with_large_text', (
+      tester,
+    ) async {
+      await pumpLanding(
+        tester,
+        language: StubeLanguage.germanFormal,
+        textScale: 2,
+        size: const Size(320, 640),
+      );
+      expect(find.text('Öffnet sich in Ihrem Browser.'), findsOneWidget);
+      expect(find.text('Im Browser öffnen'), findsOneWidget);
+      expect(find.textContaining('Prüfen Sie dort'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('landing_says_browser_sign_in_and_household_can_differ', (

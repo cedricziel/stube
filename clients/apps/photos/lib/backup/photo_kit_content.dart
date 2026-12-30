@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:photo_manager/photo_manager.dart';
 
+import 'icloud_download.dart';
 import 'library_identity.dart';
 import 'library_source.dart';
 import 'media_store_content.dart';
@@ -21,7 +22,7 @@ class PhotoKit {
   /// The untouched photo or video, written to a temporary file.
   Future<File?> originalFile(
     AssetEntity entity, {
-    void Function()? onProgress,
+    void Function(double fraction)? onProgress,
   }) => _reporting(
     onProgress,
     (handler) => DarwinAsset(entity).getBaseFile(progressHandler: handler),
@@ -32,7 +33,7 @@ class PhotoKit {
   Future<File?> currentFile(
     AssetEntity entity, {
     required bool pairedVideo,
-    void Function()? onProgress,
+    void Function(double fraction)? onProgress,
   }) => _reporting(onProgress, (handler) async {
     final path = await PhotoManagerPlugin().getFullFile(
       entity.id,
@@ -48,12 +49,12 @@ class PhotoKit {
 
   // Runs [export], telling [onProgress] each time PhotoKit reports on the download.
   Future<T> _reporting<T>(
-    void Function()? onProgress,
+    void Function(double fraction)? onProgress,
     Future<T> Function(PMProgressHandler? handler) export,
   ) async {
     if (onProgress == null) return export(null);
     final handler = _progress ??= PMProgressHandler();
-    final told = handler.stream.listen((_) => onProgress());
+    final told = handler.stream.listen((now) => onProgress(now.progress));
     try {
       return await export(handler);
     } finally {
@@ -102,14 +103,22 @@ final class PhotoKitContent implements LibraryContent {
   @override
   Stream<List<int>> open(String localId, String resource) async* {
     final downloading = StreamController<List<int>>();
-    final export = _export(localId, resource, () {
-      if (!downloading.isClosed) downloading.add(const []);
+    final export = _export(localId, resource, (fraction) {
+      if (downloading.isClosed) return;
+      downloading.add(const []);
+      iCloudDownload.value = (localId: localId, fraction: fraction);
     });
     unawaited(
-      export.then<void>(
-        (_) => downloading.close(),
-        onError: (Object _) => downloading.close(),
-      ),
+      export
+          .then<void>(
+            (_) => downloading.close(),
+            onError: (Object _) => downloading.close(),
+          )
+          .whenComplete(() {
+            if (iCloudDownload.value?.localId == localId) {
+              iCloudDownload.value = null;
+            }
+          }),
     );
     var fetched = false;
     try {
@@ -132,7 +141,7 @@ final class PhotoKitContent implements LibraryContent {
   Future<File> _export(
     String localId,
     String resource,
-    void Function() onProgress,
+    void Function(double fraction) onProgress,
   ) async {
     final unedited = resource.startsWith(uneditedResource);
     final paired = switch (unedited

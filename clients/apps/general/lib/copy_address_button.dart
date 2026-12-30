@@ -70,7 +70,7 @@ class CopyAddressButton extends StatelessWidget {
         '$label copied',
         "Couldn't copy the ${label.toLowerCase()}.",
       ),
-      (true, _) => ('Shortcut link copied', "Couldn't copy the shortcut link."),
+      (true, _) => (says.shortcutCopied, says.shortcutNotCopied),
       _ => (
         says.addressCopied(app: appName != null),
         says.addressNotCopied(app: appName != null),
@@ -92,9 +92,9 @@ class CopyAddressButton extends StatelessWidget {
         ? TextButton(
             onPressed: () => copyAddress(button, address, shortcut: true),
             child: Semantics(
-              label: 'Copy shortcut link for $appName',
+              label: HubTexts.ofScreen(button).copyShortcutFor(appName!),
               excludeSemantics: true,
-              child: const Text('Copy shortcut link'),
+              child: Text(HubTexts.ofScreen(button).copyShortcut),
             ),
           )
         : IconButton(

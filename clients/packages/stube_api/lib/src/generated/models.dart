@@ -10137,6 +10137,67 @@ class TableFieldName {
   Map<String, dynamic> toJson() => {'name': name};
 }
 
+class TableGrant {
+  const TableGrant({required this.role});
+
+  factory TableGrant.fromJson(Map<String, dynamic> json) =>
+      TableGrant(role: TableGrantRole.fromJson(json['role'] as String));
+
+  final TableGrantRole role;
+  Map<String, dynamic> toJson() => {'role': role.toJson()};
+}
+
+enum TableGrantRole {
+  reader('reader'),
+  editor('editor');
+
+  const TableGrantRole(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static TableGrantRole fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown TableGrantRole: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+class TableMember {
+  const TableMember({required this.accountId, required this.role});
+
+  factory TableMember.fromJson(Map<String, dynamic> json) => TableMember(
+    accountId: json['account_id'] as String,
+    role: TableGrantRole.fromJson(json['role'] as String),
+  );
+
+  final String accountId;
+  final TableGrantRole role;
+  Map<String, dynamic> toJson() => {
+    'account_id': accountId,
+    'role': role.toJson(),
+  };
+}
+
+class TableMemberPage {
+  const TableMemberPage({required this.items});
+
+  factory TableMemberPage.fromJson(Map<String, dynamic> json) =>
+      TableMemberPage(
+        items: (json['items'] as List<dynamic>)
+            .map((item) => TableMember.fromJson(item as Map<String, dynamic>))
+            .toList(),
+      );
+
+  final List<TableMember> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
 class TablePatch {
   const TablePatch({required this.cells});
 

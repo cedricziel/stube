@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/backup_start.dart';
+import 'backup/icloud_download.dart';
 import 'backup/item_picture.dart';
 import 'backup/restore_check.dart';
 import 'byte_size.dart';
@@ -38,6 +39,8 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     this.onLeaveOut,
     this.onTakeBack,
     this.onUseOriginal,
+    this.onTryAgain,
+    this.downloading,
     this.onReload,
     this.actions,
     this.bottom,
@@ -50,6 +53,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     this.restore,
     this.destination,
     this.rules,
+    this.footer,
     this.pictures,
     this.range = const PhotosBackupRange(),
     super.key,
@@ -60,6 +64,9 @@ class PhotosBackupStatusScreen extends StatelessWidget {
 
   /// Where the backup saves to and when it runs, below the lists; none by default.
   final Widget? rules;
+
+  /// What ends the page, after [rules].
+  final Widget? footer;
 
   /// What the backup takes of the library; null when that cannot be told, which claims
   /// nothing.
@@ -79,6 +86,12 @@ class PhotosBackupStatusScreen extends StatelessWidget {
 
   /// Backs up the original of a row's item instead of its edit.
   final ValueChanged<String>? onUseOriginal;
+
+  /// Fetches the item of a waiting row once more.
+  final ValueChanged<String>? onTryAgain;
+
+  /// The iCloud download under way, shown on its item's row.
+  final ValueListenable<ICloudDownload?>? downloading;
 
   /// The person asked to read the backup state again; offered only when it could not be read.
   final VoidCallback? onReload;
@@ -136,6 +149,8 @@ class PhotosBackupStatusScreen extends StatelessWidget {
                 onLeaveOut: onLeaveOut,
                 onTakeBack: onTakeBack,
                 onUseOriginal: onUseOriginal,
+                onTryAgain: onTryAgain,
+                downloading: downloading,
                 onReload: onReload,
                 now: now,
                 start: start,
@@ -144,6 +159,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
                 counting: counting,
                 restore: restore,
                 rules: rules,
+                footer: footer,
                 pictures: pictures,
                 destination: destination,
                 range: range,
@@ -162,6 +178,8 @@ class _Body extends StatelessWidget {
     required this.onLeaveOut,
     required this.onTakeBack,
     required this.onUseOriginal,
+    required this.onTryAgain,
+    required this.downloading,
     required this.onReload,
     required this.now,
     required this.start,
@@ -174,10 +192,12 @@ class _Body extends StatelessWidget {
     required this.range,
     required this.pictures,
     required this.rules,
+    required this.footer,
   });
 
   final BackupItemPictures? pictures;
   final Widget? rules;
+  final Widget? footer;
 
   final RestoreNotice? restore;
   final String? destination;
@@ -188,6 +208,8 @@ class _Body extends StatelessWidget {
   final ValueChanged<String>? onLeaveOut;
   final ValueChanged<String>? onTakeBack;
   final ValueChanged<String>? onUseOriginal;
+  final ValueChanged<String>? onTryAgain;
+  final ValueListenable<ICloudDownload?>? downloading;
   final VoidCallback? onReload;
   final DateTime Function() now;
 
@@ -229,6 +251,12 @@ class _Body extends StatelessWidget {
       defaultTargetPlatform,
       automatic: automatic,
       words: words,
+      // A run under way has no button to press, and a row with "Try again" means that one.
+      button: status.phase != PhotosBackupPhase.idle
+          ? PhotosBackupButton.none
+          : item.hold.triesOneItem && onTryAgain != null
+          ? PhotosBackupButton.tryAgain
+          : PhotosBackupButton.backUpNow,
     );
     return item.retryAt == null
         ? label
@@ -238,7 +266,10 @@ class _Body extends StatelessWidget {
   /// What a waiting row that is stuck offers.
   List<(String, VoidCallback)> _offered(BackupListWords words, String id) {
     final item = status.waiting.firstWhere((item) => item.id == id);
+    // Trying again is for a wait on the item itself, and not while a run is at it anyway.
     return [
+      if (item.hold.triesOneItem && status.phase == PhotosBackupPhase.idle)
+        if (onTryAgain case final again?) (words.tryAgain, () => again(id)),
       if (item.canUseOriginal)
         if (onUseOriginal case final use?)
           (words.backUpOriginal, () => use(id)),
@@ -299,39 +330,13 @@ class _Body extends StatelessWidget {
                         small == null &&
                         (actions?.call(id) ?? const []).isEmpty
                     ? null
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          if (about != null)
-                            Text(
-                              about,
-                              style: style.bodyLarge?.copyWith(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                              ),
-                            ),
-                          if (small != null)
-                            Text(small, style: style.bodySmall),
-                          if (actions?.call(id) case final offered?
-                              when offered.isNotEmpty)
-                            Wrap(
-                              spacing: tokens.space5,
-                              children: [
-                                for (final (label, act) in offered)
-                                  TextButton(
-                                    // In line with the text above.
-                                    style: TextButton.styleFrom(
-                                      padding: EdgeInsets.zero,
-                                      alignment:
-                                          AlignmentDirectional.centerStart,
-                                    ),
-                                    onPressed: act,
-                                    child: Text(label),
-                                  ),
-                              ],
-                            ),
-                        ],
+                    : _RowBody(
+                        downloading: downloading,
+                        localId: _localId(id),
+                        words: words,
+                        about: about,
+                        code: small,
+                        offered: actions?.call(id) ?? const [],
                       ),
               ),
             if (count > shown.length)
@@ -496,6 +501,8 @@ class _Body extends StatelessWidget {
                                   defaultTargetPlatform,
                                   words: PhotosTexts.of(context).backupWords,
                                   automatic: automatic,
+                                  // The large view has no button under it.
+                                  button: PhotosBackupButton.none,
                                 ),
                             ],
                           ),
@@ -535,6 +542,11 @@ class _Body extends StatelessWidget {
               ),
             ),
             if (rules case final rules?) SliverToBoxAdapter(child: rules),
+            if (footer case final footer?)
+              SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+                sliver: SliverToBoxAdapter(child: footer),
+              ),
             SliverPadding(padding: EdgeInsets.only(bottom: tokens.space6)),
           ],
         ),
@@ -1497,3 +1509,81 @@ String _at(
 /// A day as the backup screens write it, in English.
 String photosBackupDay(DateTime day) =>
     const EnglishBackupHeadlineWords().day(day);
+
+/// Why a row waits and what it offers, or how far its download is while there is one.
+class _RowBody extends StatelessWidget {
+  const _RowBody({
+    required this.downloading,
+    required this.localId,
+    required this.words,
+    required this.about,
+    required this.code,
+    required this.offered,
+  });
+
+  final ValueListenable<ICloudDownload?>? downloading;
+  final String localId;
+  final BackupListWords words;
+  final String? about;
+  final String? code;
+  final List<(String, VoidCallback)> offered;
+
+  Widget _waits(BuildContext context, StubeTokens tokens) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (about case final about?)
+          Text(
+            about,
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        if (code case final code?) Text(code, style: theme.textTheme.bodySmall),
+        if (offered.isNotEmpty)
+          Wrap(
+            spacing: tokens.space5,
+            children: [
+              for (final (label, act) in offered)
+                TextButton(
+                  // In line with the text above.
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    alignment: AlignmentDirectional.centerStart,
+                  ),
+                  onPressed: act,
+                  child: Text(label),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final downloading = this.downloading;
+    if (downloading == null) return _waits(context, tokens);
+    return ValueListenableBuilder(
+      valueListenable: downloading,
+      builder: (context, now, _) {
+        if (now == null || now.localId != localId) {
+          return _waits(context, tokens);
+        }
+        return Padding(
+          padding: EdgeInsets.only(top: tokens.space2),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: tokens.space2,
+            children: [
+              Text(words.loadingFromCloud((now.fraction * 100).round())),
+              LinearProgressIndicator(value: now.fraction),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

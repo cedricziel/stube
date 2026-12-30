@@ -830,6 +830,34 @@ After three attempts, an item whose original or edit cannot be fetched or read S
 - **WHEN** everything else is backed up
 - **THEN** the screen says "Backed up, 1 item left out", and the pill and Settings say the backup is done
 
+### Requirement: A waiting item can be tried again and shows its download
+
+While no run is going, a row that waits on its own item SHALL offer "Try again", which runs the backup under the same rules as "Back up now". While an item is being fetched from iCloud, its row SHALL show how far the download is in place of its buttons.
+
+#### Scenario: Try again
+
+- **WHEN** the person presses "Try again" on a row
+- **THEN** a backup run starts
+
+#### Scenario: The reason names what can be pressed
+
+- **WHEN** a row offers "Try again"
+- **THEN** its reason names "Try again"; while a run goes, and in the large view, it names no button
+
+#### Scenario: A download is under way
+
+- **WHEN** iCloud reports that a listed item is 40% fetched
+- **THEN** its row shows 40% and a progress bar, without its reason and buttons
+
+### Requirement: The fixed part of the Backup screen holds its buttons
+
+The part of the Backup screen that stays in place SHALL hold only what a person presses there and what concerns the last press or the run under way. The automatic backup switch and what leaving the app does SHALL scroll with the page, after the rules.
+
+#### Scenario: A backup at rest
+
+- **WHEN** the screen of a set up backup is shown
+- **THEN** the switch and the note about leaving scroll with the page
+
 ### Requirement: The Backup screen speaks the app's language
 
 The Backup screen SHALL be worded in the app's language, German with "du" or "Sie", including its lists, buttons, notices and rules. In German the phone's backup is "Sicherung" and a server's copy "Backup".

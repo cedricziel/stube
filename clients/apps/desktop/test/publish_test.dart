@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:stube_api/stube_api.dart' show StubeClient;
+import 'package:stube_api/stube_api.dart' show StubeClient, StubeProblem;
 import 'package:test/test.dart';
 
 import '../bin/stube.dart';
@@ -53,9 +53,18 @@ void main() {
   var race = false;
   var stallUpload = false;
   var stallDownload = false;
+  var putRefusal = 0;
+  var accessRestored = false;
+  var locked = false;
+  final storedPutRefusals = <String, http.Response>{};
   var version = 1;
   var body = 'train';
   String hash(String content) => digest(utf8.encode(content));
+  http.Response problem(int status, String type) => http.Response(
+    jsonEncode({'type': type, 'title': 'Refused', 'status': status}),
+    status,
+    headers: {'content-type': 'application/problem+json'},
+  );
   Map<String, Object> node() => {
     'id': id,
     'parent': folder,
@@ -83,6 +92,10 @@ void main() {
     second = false;
     busy = rateLimited = handshake = race = false;
     stallUpload = stallDownload = false;
+    putRefusal = 0;
+    accessRestored = false;
+    locked = false;
+    storedPutRefusals.clear();
     body = 'train';
     final hold = Completer<void>();
     addTearDown(() {
@@ -110,6 +123,31 @@ void main() {
         }
         if (request.method == 'PUT') {
           requests.add(request);
+          final key = request.headers['idempotency-key']!;
+          final storedRefusal = storedPutRefusals[key];
+          if (storedRefusal != null) {
+            return http.Response(
+              storedRefusal.body,
+              storedRefusal.statusCode,
+              headers: {
+                ...storedRefusal.headers,
+                'idempotency-replayed': 'true',
+              },
+            );
+          }
+          if (locked && !accessRestored) {
+            return problem(409, 'urn:stube:problem:files:locked');
+          }
+          if (putRefusal != 0 && !accessRestored) {
+            final response = problem(
+              putRefusal,
+              putRefusal == 403
+                  ? 'urn:stube:problem:forbidden'
+                  : 'urn:stube:problem:not-found',
+            );
+            storedPutRefusals[key] = response;
+            return response;
+          }
           if (busy) return http.Response('{}', 409);
           if (race) {
             draft.writeAsStringSync('plane');
@@ -117,7 +155,6 @@ void main() {
             version++;
             return http.Response('{}', 412);
           }
-          final key = request.headers['idempotency-key']!;
           if (!versions.containsKey(key)) {
             if (request.headers['if-match'] != '"$version"') {
               return http.Response('{}', 412);
@@ -165,6 +202,145 @@ void main() {
     pair = Pair(home, client, owner);
     await pair.start(folder);
     draft = File('${pair.local.path}/Trip.txt')..writeAsStringSync('bus');
+  });
+  Map<String, dynamic>? pending() {
+    final journal = jsonDecode(
+      File('${home.path}/pair.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    return ((journal['entries'] as Map<String, dynamic>)['Trip.txt']
+            as Map<String, dynamic>)['pending']
+        as Map<String, dynamic>?;
+  }
+
+  String unquote(String value) => value.substring(1, value.length - 1);
+
+  for (final status in [403, 404]) {
+    test(
+      status == 403
+          ? 'refused_final_put_rotates_key_and_stops'
+          : 'missing_final_put_rotates_key_and_stops',
+      () async {
+        putRefusal = status;
+        await expectLater(
+          pair.check(),
+          throwsA(
+            isA<StubeProblem>()
+                .having((e) => e.status, 'status', status)
+                .having(
+                  (e) => e.type,
+                  'type',
+                  status == 403
+                      ? 'urn:stube:problem:forbidden'
+                      : 'urn:stube:problem:not-found',
+                ),
+          ),
+        );
+        expect(requests, hasLength(1));
+        final quoted = requests.single.headers['idempotency-key']!;
+        final saved = pending()!;
+        expect(saved['key'], isNot(unquote(quoted)));
+        expect(saved['key'], matches(RegExp(r'^[A-Za-z0-9_-]{32}$')));
+        expect(saved['bytes'], base64Encode(utf8.encode('bus')));
+        expect(saved['body'], jsonEncode({'blob': hash('bus')}));
+        expect(saved['match'], '"1"');
+        expect(requests.single.headers['if-match'], '"1"');
+        expect(draft.readAsStringSync(), 'bus');
+        expect(version, 1);
+        expect(body, 'train');
+        expect(versions, isEmpty);
+      },
+    );
+  }
+
+  test('restored_access_publishes_once_with_fresh_key', () async {
+    putRefusal = 404;
+    await expectLater(pair.check(), throwsA(isA<StubeProblem>()));
+    expect(requests, hasLength(1));
+    final oldKey = unquote(requests.single.headers['idempotency-key']!);
+    final saved = pending()!;
+    final rotated = saved['key'] as String;
+    expect(rotated, isNot(oldKey));
+    expect(saved['bytes'], base64Encode(utf8.encode('bus')));
+    expect(saved['body'], jsonEncode({'blob': hash('bus')}));
+    expect(saved['match'], '"1"');
+
+    draft.writeAsStringSync('plane');
+    accessRestored = true;
+    final restart = Pair(home, client, owner);
+    await restart.check();
+    expect(requests, hasLength(2));
+    expect(requests[1].headers['idempotency-key'], '"$rotated"');
+    expect(requests[1].headers['if-match'], '"1"');
+    expect(requests[1].body, requests.first.body);
+    expect(version, 2);
+    expect(body, 'bus');
+    expect(versions, hasLength(1));
+    expect(pending(), isNull);
+    expect(draft.readAsStringSync(), 'plane');
+
+    await restart.check();
+    expect(requests, hasLength(3));
+    expect(requests[2].headers['if-match'], '"2"');
+    expect(
+      requests.map((r) => r.headers['idempotency-key']).toSet(),
+      hasLength(3),
+    );
+    expect(version, 3);
+    expect(body, 'plane');
+    expect(versions, hasLength(2));
+    expect(pending(), isNull);
+
+    await restart.check();
+    expect(requests, hasLength(3));
+    expect(version, 3);
+    expect(body, 'plane');
+  });
+
+  test('locked_final_put_rotates_key_but_ambiguous_409_keeps_key', () async {
+    locked = true;
+    await pair.check();
+    expect(requests, hasLength(2));
+    final lockedQuoted = requests.first.headers['idempotency-key']!;
+    expect(requests[1].headers['idempotency-key'], lockedQuoted);
+    final afterLocked = pending()!;
+    expect(afterLocked['key'], isNot(unquote(lockedQuoted)));
+    expect(afterLocked['bytes'], base64Encode(utf8.encode('bus')));
+    expect(afterLocked['body'], jsonEncode({'blob': hash('bus')}));
+    expect(afterLocked['match'], '"1"');
+    expect(version, 1);
+    expect(body, 'train');
+    final rotated = afterLocked['key'] as String;
+
+    locked = false;
+    await pair.check();
+    expect(requests, hasLength(3));
+    expect(requests[2].headers['idempotency-key'], '"$rotated"');
+    expect(requests[2].headers['if-match'], '"1"');
+    expect(version, 2);
+    expect(body, 'bus');
+    expect(pending(), isNull);
+
+    draft.writeAsStringSync('plane');
+    busy = true;
+    await pair.check();
+    expect(requests, hasLength(5));
+    final ambiguousQuoted = requests[3].headers['idempotency-key']!;
+    expect(requests[4].headers['idempotency-key'], ambiguousQuoted);
+    final ambiguous = pending()!;
+    expect(ambiguous['key'], unquote(ambiguousQuoted));
+    expect(ambiguous['bytes'], base64Encode(utf8.encode('plane')));
+    expect(ambiguous['match'], '"2"');
+    expect(version, 2);
+    expect(body, 'bus');
+
+    busy = false;
+    await pair.check();
+    expect(requests, hasLength(6));
+    expect(requests[5].headers['idempotency-key'], ambiguousQuoted);
+    expect(requests[5].headers['if-match'], '"2"');
+    expect(version, 3);
+    expect(body, 'plane');
+    expect(pending(), isNull);
   });
   for (final status in [403, 404]) {
     test(

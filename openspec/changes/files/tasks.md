@@ -359,3 +359,9 @@ Requires: files group 22 ("WebDAV write methods").
 Requires: files group 30 ("Web UI: open-with, sharing, link mode, phone layout").
 
 - [x] 44.1 Hand a folder's ZIP to the browser's own download after asking the route whether it would be refused, and keep the in-page read for link windows; prove with `folder_zip_goes_to_the_browsers_own_download`, `refused_folder_zip_%s_is_said_in_the_page_and_starts_nothing` and the `link-mode.test.ts` case that downloads from a link
+
+## 45. Whether an object still exists
+
+Photos needs it to catch up after it was off (photos SA-12); Music keeps rows of its own for files in the same way.
+
+- [x] 45.1 Add `Content::presence` and `ContentSource::presence` (D15, module contract 1.45) and answer them for `files/file` from the rows; prove with `stube-blobs` `tests/content.rs::presence_answers_the_job_of_a_subscribing_module_only`, `presence_is_unknown_while_the_owner_is_off_or_the_type_has_no_source`, `presence_passes_an_error_of_the_source_on` and `stube-files` `tests/mount_loss.rs::only_a_file_without_a_row_is_gone`.
