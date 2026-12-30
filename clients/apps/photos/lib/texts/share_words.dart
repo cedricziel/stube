@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart' show BuildContext;
 import 'package:stube_ui/stube_ui.dart';
 
+import '../byte_size.dart';
 import '../import/share_eligibility.dart' show Ineligible;
 import 'share_words_de.dart';
 
@@ -79,6 +80,9 @@ abstract class ShareWords {
 
   /// How many items and their [size].
   String summary(int count, String size);
+
+  /// [bytes] as a size, with this language's decimal mark.
+  String size(int bytes);
 
   /// The button that adds.
   String get add;
@@ -185,6 +189,8 @@ class EnglishShareWords extends ShareWords {
       'Without it the upload waits for an allowed network.';
   @override
   String get preparing => 'Preparing';
+  @override
+  String size(int bytes) => byteSize(bytes);
   @override
   String summary(int count, String size) =>
       '${count == 1 ? '1 item' : '$count items'}, $size';

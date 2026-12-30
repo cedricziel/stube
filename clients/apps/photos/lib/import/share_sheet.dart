@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-import '../byte_size.dart';
 import '../device_word.dart';
 import '../texts/share_words.dart';
 import 'album_guard.dart';
@@ -593,7 +592,7 @@ class _ShareConfirmationSheetState extends State<ShareConfirmationSheet> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(_says.summary(count, byteSize(total))),
+              Text(_says.summary(count, _says.size(total))),
               if (pictures) ...<Widget>[
                 SizedBox(height: tokens.space2),
                 _SharePictures(items: widget.items),

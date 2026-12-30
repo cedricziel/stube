@@ -1,3 +1,4 @@
+import '../byte_size.dart';
 import '../import/share_eligibility.dart' show Ineligible;
 import 'share_words.dart';
 
@@ -73,6 +74,8 @@ class GermanShareWords extends ShareWords {
   @override
   String get preparing => 'Wird vorbereitet';
   @override
+  String size(int bytes) => byteSize(bytes, comma: true);
+  @override
   String summary(int count, String size) =>
       '${count == 1 ? '1 Objekt' : '$count Objekte'}, $size';
   @override
@@ -103,12 +106,12 @@ class GermanShareWords extends ShareWords {
       : '$count Objekte ließen sich nicht rechtzeitig öffnen und wurden ausgelassen: $names';
   @override
   String overSize(int count, String names) => count == 1
-      ? '1 Objekt ist für einmal Teilen zu groß und wurde ausgelassen: $names'
-      : '$count Objekte sind für einmal Teilen zu groß und wurden ausgelassen: $names';
+      ? '1 Objekt ist zu groß, um es auf einmal zu teilen, und wurde ausgelassen: $names'
+      : '$count Objekte sind zu groß, um sie auf einmal zu teilen, und wurden ausgelassen: $names';
   @override
   String overCap(int count) => count == 1
-      ? '1 weiteres Objekt geht über die Grenze für einmal Teilen und wurde ausgelassen.'
-      : '$count weitere Objekte gehen über die Grenze für einmal Teilen und wurden ausgelassen.';
+      ? '1 weiteres Objekt wurde ausgelassen, weil es für ein Mal zu viele sind.'
+      : '$count weitere Objekte wurden ausgelassen, weil es für ein Mal zu viele sind.';
   @override
   String noSpace(int count, String names, String device) {
     final dem = device.startsWith('i') ? device : 'Gerät';
@@ -129,8 +132,8 @@ class GermanShareWords extends ShareWords {
       'Diese Wahl geht nicht. Prüfen Sie sie und versuchen Sie es noch einmal.',
     ),
     Ineligible.choiceStale => _say(
-      'Das wurde für ein anderes Konto vorbereitet. Wähle jenes Konto, um es hinzuzufügen.',
-      'Das wurde für ein anderes Konto vorbereitet. Wählen Sie jenes Konto, um es hinzuzufügen.',
+      'Das wurde für ein anderes Konto vorbereitet. Wähle dieses Konto, um es hinzuzufügen.',
+      'Das wurde für ein anderes Konto vorbereitet. Wählen Sie dieses Konto, um es hinzuzufügen.',
     ),
     Ineligible.unavailable => _say(
       'Das ließ sich gerade nicht hinzufügen. Versuche es noch einmal.',

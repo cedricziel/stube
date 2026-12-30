@@ -10,7 +10,9 @@ import 'package:photos/import/destination_rules.dart';
 import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_mobile_data.dart';
 import 'package:photos/import/remote_access.dart';
+import 'package:photos/import/share_eligibility.dart';
 import 'package:photos/import/share_sheet.dart';
+import 'package:photos/texts/share_words_de.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'staging_support.dart';
@@ -553,6 +555,49 @@ void main() {
     // The app has the scope above its navigator; the sheet marks itself.
     Widget german(StubeLanguage language, Widget child) =>
         StubeLanguageScope(language: language, child: child);
+
+    testWidgets('a_size_is_written_with_a_comma', (tester) async {
+      await show(
+        tester,
+        german(
+          StubeLanguage.german,
+          sheet(items: [_item('a.jpg', size: 57700000)]),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 Objekt, 57,7 MB'), findsOneWidget);
+    });
+
+    test('what_was_left_out_reads_as_german', () {
+      const du = GermanShareWords(formal: false);
+      expect(
+        du.overSize(1, 'a.mov'),
+        '1 Objekt ist zu groß, um es auf einmal zu teilen, und wurde '
+        'ausgelassen: a.mov',
+      );
+      expect(
+        du.overSize(2, 'a.mov, b.mov'),
+        '2 Objekte sind zu groß, um sie auf einmal zu teilen, und wurden '
+        'ausgelassen: a.mov, b.mov',
+      );
+      expect(
+        du.overCap(1),
+        '1 weiteres Objekt wurde ausgelassen, weil es für ein Mal zu viele sind.',
+      );
+      expect(
+        du.overCap(3),
+        '3 weitere Objekte wurden ausgelassen, weil es für ein Mal zu viele sind.',
+      );
+      expect(
+        du.refusal(Ineligible.choiceStale),
+        contains('Wähle dieses Konto'),
+      );
+      expect(
+        const GermanShareWords(formal: true).refusal(Ineligible.choiceStale),
+        contains('Wählen Sie dieses Konto'),
+      );
+    });
 
     for (final (language, ask) in [
       (StubeLanguage.german, 'Wähle'),
