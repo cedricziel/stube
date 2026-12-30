@@ -303,6 +303,22 @@ async fn a_caller_who_may_not_read_learns_nothing() {
     assert_eq!((left.status, left.text.as_str()), (204, ""));
     assert_eq!(anna.text(&f, &one.0).body["etag"], left.headers["etag"]);
     assert_eq!(titles(&f, &anna), ["Choir", "Choir"]);
+
+    // Nor that a series with two rules cannot be split, which a reader is told. It is shown on
+    // its first day only.
+    let shared = calendar(&f, &anna, "shared");
+    let rules = choir(["", ""], "RRULE:FREQ=MONTHLY;COUNT=2\r\n");
+    let whole = save(&f, &anna, &shared, &rules);
+    let path = format!(
+        "/events/{}?recurrence_id={FIRST}&and_following=true",
+        whole.0
+    );
+    let told = anna.rest(&f, "DELETE", &path, &whole.1, &Value::Null);
+    assert_eq!(told.status, 400, "{}", told.text);
+    let hidden = send("DELETE", &path, &whole.1, None);
+    assert_eq!(hidden.status, 412, "{}", hidden.text);
+    assert_eq!(hidden.text, refused[0].text);
+    assert_eq!(anna.text(&f, &whole.0).body["etag"], whole.1);
     f.stop().await;
 }
 
