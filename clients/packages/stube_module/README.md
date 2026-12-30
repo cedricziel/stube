@@ -107,6 +107,9 @@ the module's bundle paths and the bridge script go inline, and the page's
 test fails when the policy differs from `stube-web`'s `content_security_policy`
 other than in `script-src` and `frame-ancestors`.
 
+`ModuleWebViewHost.locale` becomes the page's `session.locale`. Without it, the page
+uses the webview's language. A change applies to the next page the host loads.
+
 `host.js` mounts the bundle in a shadow root with the web `ModuleContext`. It
 talks to the app through the `StubeBridge` JavaScript channel; a service the app
 does not provide answers `unavailable`, so its promise rejects with

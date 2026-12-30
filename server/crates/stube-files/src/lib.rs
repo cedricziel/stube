@@ -405,7 +405,15 @@ impl Module for Files {
         Box::pin(async move {
             self.install_job_context(&ctx);
             let config: FilesConfig = ctx.config().map_err(|e| ModuleError(e.to_string()))?;
-            for warning in config.validate(&config::system_paths())? {
+            // Off the async threads, as it waits for the disks.
+            let check = {
+                let config = config.clone();
+                move || config.check(&config::system_paths())
+            };
+            let checked = tokio::task::spawn_blocking(check)
+                .await
+                .map_err(|error| ModuleError(error.to_string()))??;
+            for warning in checked.warnings {
                 tracing::warn!(module = MODULE_ID, "{warning}");
             }
             // At the same time: each hung disk takes its look's whole patience.
@@ -424,7 +432,7 @@ impl Module for Files {
                 }
             }
             // The admin listing reports the mount paths' presence as startup found it.
-            mounts::record_presence(&config);
+            mounts::record_presence(checked.paths);
             Ok(())
         })
     }

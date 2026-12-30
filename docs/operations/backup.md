@@ -266,7 +266,7 @@ a copy of the database only (no files) to `pre-upgrade/` in the backup
 destination and reads it back to check it. A new install, or an update that
 changes nothing in the database, makes no copy. Only after it succeeded does
 `up -d` replace the server. **Admin → Backups** says whether the last update had
-a copy.
+a copy. **Settings → Backups** in Stube Hub says the same.
 
 The copy takes time: about 40 seconds for a library of 200,000 photos, and
 proportionally more for a larger one. The old server answers all that time, so

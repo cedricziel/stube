@@ -5,7 +5,25 @@
   import type { Formats } from "./format.ts";
   import type { ModuleContext } from "@stube/sdk";
   import { copyProblem, copyPrivate, type Trial } from "./private-copy.ts";
-  import { inspect, picker, supported, type Preview } from "./nextcloud.ts";
+  import { inspect, picker, supported, type Directory, type Preview } from "./nextcloud.ts";
+  import type { ArchiveRefusal } from "./nextcloud-archive.ts";
+
+  const ARCHIVE_FAILURE: Record<ArchiveRefusal, string> = {
+    "too-large":
+      "This ZIP is too large. The ZIP and its unpacked contents must each be 64 MiB or smaller. Choose a smaller folder and download it as a ZIP.",
+    "too-many-items":
+      "This ZIP has more than 1,000 items including folders. Choose a smaller folder and download it as a ZIP.",
+    encrypted:
+      "This ZIP contains encrypted entries. Make an unencrypted ZIP of one folder and try again.",
+    "unsafe-path":
+      "This ZIP contains an unsafe entry or path, such as a link, a backslash or “..”. Make a new ZIP of one folder and try again.",
+    "ambiguous-path":
+      "This ZIP has duplicate names or both a file and a folder with the same name. Make a new ZIP of one folder and try again.",
+    "one-folder":
+      "This ZIP must contain one top-level folder. Download that folder as a ZIP and try again.",
+    unreadable:
+      "Couldn’t read this ZIP. Check that it is complete and try a new ZIP of one folder.",
+  };
 
   let {
     ctx,
@@ -28,7 +46,7 @@
   let open = $state(true);
   let busy = $state(false);
   let result = $state.raw<Preview | null>(null);
-  let failed = $state(false);
+  let failure = $state("");
   const controller = new AbortController();
   onDestroy(() => {
     controller.abort();
@@ -41,15 +59,18 @@
     if (busy || ctx.signal.aborted) return;
     const run = AbortSignal.any([ctx.signal, controller.signal]);
     busy = true;
-    failed = false;
+    failure = "";
     result = null;
     fromZip = !!archive;
+    let archiveModule: typeof import("./nextcloud-archive.ts") | undefined;
     try {
-      const root = archive
-        ? await (
-            await import("./nextcloud-archive.ts")
-          ).archiveFolder(archive, run)
-        : await picker.showDirectoryPicker?.({ mode: "read" });
+      let root: Directory | undefined;
+      if (archive) {
+        archiveModule = await import("./nextcloud-archive.ts");
+        root = await archiveModule.archiveFolder(archive, run);
+      } else {
+        root = await picker.showDirectoryPicker?.({ mode: "read" });
+      }
       if (!root) return;
       const preview = await inspect(root, run);
       if (!run.aborted) {
@@ -61,7 +82,9 @@
         !run.aborted &&
         !(error instanceof DOMException && error.name === "AbortError")
       )
-        failed = true;
+        failure = archive
+          ? ARCHIVE_FAILURE[archiveModule?.archiveRefusal(error) ?? "unreadable"]
+          : "Couldn’t read this folder. Check folder access and try again.";
     } finally {
       busy = false;
     }
@@ -273,11 +296,7 @@
           keeps names that a browser can’t read from a folder.
         </p>
       {/if}
-      {#if failed}<p role="alert">
-          {fromZip
-            ? "Couldn’t read this ZIP. Check access and choose a smaller, unencrypted archive with one folder and no links."
-            : "Couldn’t read this folder. Check folder access and try again."}
-        </p>{/if}
+      {#if failure}<p role="alert">{failure}</p>{/if}
     {/if}
     {#if !trial}<p>
         Only local items count. Shares, earlier versions and unsynced items are

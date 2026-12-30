@@ -776,6 +776,7 @@ impl Fixture {
                     "tasks_add_chore".to_owned(),
                     "tasks_complete_chore".to_owned(),
                     "tasks_add_item".to_owned(),
+                    "tasks_add_items".to_owned(),
                     "tasks_set_checked".to_owned(),
                     "tasks_rename_item".to_owned(),
                     "tasks_edit_chore".to_owned(),

@@ -101,6 +101,7 @@ void main() {
   Future<void> open(
     WidgetTester tester, {
     bool dark = false,
+    StubeLanguage? chosen,
     Future<HostPageAssets> Function()? loadHostPage,
     SaveDialog? saveDialog,
   }) async {
@@ -112,6 +113,11 @@ void main() {
         theme: StubeTheme.light(),
         darkTheme: StubeTheme.dark(),
         themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+        builder: (context, child) => StubeLanguageScope(
+          language: chosen ?? StubeLanguage.english,
+          chosen: chosen,
+          child: child!,
+        ),
         home: ModuleShell(
           session: session,
           sessions: sessions,
@@ -489,6 +495,26 @@ void main() {
     expect(platform.controllers, hasLength(1), reason: 'no second webview');
     expect(server.handoffs, [homeId], reason: 'no second web session');
     expect(page().pages.where((p) => p.baseUrl != null), hasLength(1));
+  });
+
+  testWidgets('files_tab_opens_in_the_chosen_language', (tester) async {
+    await open(tester, chosen: StubeLanguage.germanFormal);
+    await openFiles(tester);
+    await waitForPage(tester);
+
+    expect(page().pages.last.html, contains('"locale":"de-x-formal"'));
+  });
+
+  testWidgets('files_tab_keeps_the_phones_region_without_a_choice', (
+    tester,
+  ) async {
+    tester.platformDispatcher.localesTestValue = const [Locale('en', 'GB')];
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+    await open(tester);
+    await openFiles(tester);
+    await waitForPage(tester);
+
+    expect(page().pages.last.html, contains('"locale":"en-GB"'));
   });
 
   testWidgets('files_tab_follows_the_apps_theme', (tester) async {

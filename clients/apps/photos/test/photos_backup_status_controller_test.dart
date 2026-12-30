@@ -875,6 +875,38 @@ void main() {
       expect(holdOf('C'), PhotosBackupHold.notStarted);
     });
 
+    test('a row keeps why it could not be read, and an unknown code', () async {
+      const problems = {
+        'A': 'original-offline',
+        'B': 'original-phone-full',
+        'C': 'original-icloud:CloudPhotoLibraryErrorDomain.81',
+        'D': 'original-edit',
+        'E': 'original-unavailable:PHPhotosErrorDomain.3302',
+      };
+      await scan(problems.keys.toList());
+      for (final MapEntry(:key, :value) in problems.entries) {
+        await ledger.markHashing(_key(key));
+        await ledger.noteWaiting(_key(key), value);
+      }
+
+      final rows = (await readAt(at)).waiting;
+      final said = {for (final row in rows) row.id: (row.hold, row.detail)};
+
+      expect(said, {
+        'A|photo': (PhotosBackupHold.originalOffline, null),
+        'B|photo': (PhotosBackupHold.originalPhoneFull, null),
+        'C|photo': (
+          PhotosBackupHold.originalCloud,
+          'Error code: CloudPhotoLibraryErrorDomain.81',
+        ),
+        'D|photo': (PhotosBackupHold.originalEdit, null),
+        'E|photo': (
+          PhotosBackupHold.unreadableOriginal,
+          'Error code: PHPhotosErrorDomain.3302',
+        ),
+      });
+    });
+
     test('Retry failed leaves the pause and every wait as they are', () async {
       await scan(['A', 'B']);
       await fail('B');

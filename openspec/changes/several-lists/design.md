@@ -138,7 +138,7 @@ person which list is meant.
 ### 9. Many items at once
 
 Enter adds the item and the field stays ready for the next one. Pasting several lines shows
-"Add 12 items" and adds them in one step. Empty lines and list marks at the start (`-`, `*`,
+"Add 12 tasks" and adds them in one step. Empty lines and list marks at the start (`-`, `*`,
 `•`, `[ ]`) are left out. One request takes 1 to 100 items of 200 characters. All are added or
 none, and a problem names the line. A retry with the same key adds nothing twice.
 

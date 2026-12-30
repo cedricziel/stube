@@ -92,7 +92,7 @@ final class ScanSummary {
   final List<AssetKey> due;
 }
 
-final RegExp _problemCode = RegExp(r'^[a-z0-9][a-z0-9._:-]{0,63}$');
+final RegExp _problemCode = RegExp(r'^[a-z0-9][A-Za-z0-9._:-]{0,63}$');
 
 /// Returns [code] when it is a short machine code such as `read-failed`.
 ///

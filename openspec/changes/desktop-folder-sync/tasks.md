@@ -59,3 +59,8 @@
 ## 13. Pair inside Mac Hub
 
 - [x] 13.1 Fail `mac_confirm_receive_and_stop` and `mac_denial_keeps_edits` first. Add the account entry, private destination, in-app confirmation, progress, Finder and safe local stop. Run General tests, analysis, visuals, OpenSpec, verify, Mac verification and required CI before landing.
+
+## 14. Recover Linux folder sync from temporary network failures
+
+- [x] 14.1 Start with failing `real_broken_tls_is_transient_and_keeps_pairing`, `command_retries_handshake_and_reuses_pending_upload`, `window_retries_handshake_and_preserves_pending_edit`, `certificate_verification_failure_is_terminal` and terminal denial coverage first. Share one narrow temporary-failure rule between the command and window for network interruptions with a valid token; retry on the next scheduled pass after a handshake break or timeout; keep denial, certificate rejection, account or household changes, replaced folders and corrupt drafts terminal; preserve pending snapshots and never replay a write blindly. Leave TokenManager and timed-out, busy or refused refresh behavior unchanged; defer refresh recovery to a separate design. Keep abortable idle deadlines and mid-download conflicts as follow-ups.
+- [x] 14.2 Run focused Flutter tests, analysis, `make check-dart-visuals` and `make spec-check`. Coordinator handles server verification, required PR checks and merge. Linux synthetic proof does not close the physical acceptance boxes.

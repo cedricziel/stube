@@ -231,6 +231,18 @@ abstract class HubTexts {
   /// The last backup that worked.
   String lastGoodBackup(String when);
 
+  /// The last update copied the database before changing it.
+  String lastUpdateCopied(String when);
+
+  /// The last update had no destination for a copy of the database.
+  String lastUpdateNoDestination(String when);
+
+  /// The last update ran without the copy step.
+  String lastUpdateNoStep(String when);
+
+  /// The last update could not make its copy; [reason] says why, when known.
+  String lastUpdateWithoutCopy(String when, String? reason);
+
   /// No backup ran for too long.
   String get backupsStopped;
 

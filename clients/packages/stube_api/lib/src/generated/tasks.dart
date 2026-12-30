@@ -27,6 +27,15 @@ class TasksApi {
         decode: (json) => ShoppingItem.fromJson(json as Map<String, dynamic>),
       );
 
+  /// addShoppingItems
+  Future<AddedShoppingItems> addShoppingItems({
+    required AddShoppingItems body,
+  }) => _client.post<AddedShoppingItems>(
+    '/api/tasks/v1/shopping/batch',
+    body: body.toJson(),
+    decode: (json) => AddedShoppingItems.fromJson(json as Map<String, dynamic>),
+  );
+
   /// clearCompletedTasks
   Future<TaskDeletion> clearCompletedTasks({
     required ClearCompletedTasks body,

@@ -29,7 +29,7 @@ On a return visit, a signed-out notice may appear above **Sign in**, as in this 
 
 ## Switch accounts or sign out
 
-Tap your avatar at the top of the Library to open **Settings**. It shows who is signed in and on which server, the backup, the licences and the version of the app and of Stube. When another account is saved on this phone, choose **Switch to** with its name. Choose **Sign out** at the bottom and confirm to sign this phone out. The confirmation says that Stube is asked to end the session, if it can be reached, and that the sign-in and the copies kept for viewing are removed from this phone. Backup history stays.
+Tap your avatar at the top of the Library to open **Settings**. It shows who is signed in and on which server, the backup, the licences and the version of the app and of Stube. When another account is saved on this phone, choose **Switch to** with its name. Choose **Sign out** at the bottom and confirm to sign this phone out. The question says how many items are not backed up yet, and that shared items still being added stop. Signing out asks Stube to end the session and removes the sign-in and the copies kept for viewing from this phone. Backup history stays, so signing in again does not send the same photos twice. If Stube cannot be reached, the app says that the end of the session is not confirmed. To end it, open **Settings**, then **Sessions and devices**, in the web app.
 
 ## Open your albums
 

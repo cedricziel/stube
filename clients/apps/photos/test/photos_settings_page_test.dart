@@ -340,4 +340,19 @@ void main() {
 
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('one_item_being_sent_is_said_in_the_singular_in_german', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      session(),
+      onBackup: (_) {},
+      summary: () async =>
+          const BackupSummary(BackupPillKind.backingUp, count: 1),
+      language: ValueNotifier(StubeLanguage.german),
+    );
+
+    expect(find.text('1 wird gesichert'), findsOne);
+  });
 }

@@ -408,6 +408,35 @@ describe("Admin: folders on the server's disks", () => {
     );
   });
 
+  it("removing_says_when_every_household_may_use_the_folder", async () => {
+    const user = userEvent.setup();
+    openAdmin({
+      route: "/storage",
+      api: api([films({ admin_households: ["*"] })]),
+    });
+    const list = await show(user);
+    await user.click(list.getByRole("button", { name: "More for Films" }));
+    await user.click(
+      screen.getByRole("menuitem", { name: "Remove…", hidden: true }),
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Remove Films?" });
+    expect(dialog.textContent).toContain("Every household may use it now.");
+  });
+
+  it("says_when_a_disk_gives_no_answer", async () => {
+    const state_at_startup = "unreadable";
+    openAdmin({
+      route: "/storage",
+      api: api([folder({ state_at_startup }), films({ state_at_startup })]),
+    });
+
+    const list = await show(userEvent.setup());
+
+    expect(list.getByText(/could not read this folder when it/)).toBeTruthy();
+    expect(list.getByText(/cannot read this folder now/)).toBeTruthy();
+  });
+
   it("renames_an_added_folder", async () => {
     const user = userEvent.setup();
     openAdmin({

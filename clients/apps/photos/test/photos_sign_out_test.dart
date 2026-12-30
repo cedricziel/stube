@@ -1,0 +1,125 @@
+// The sign-out question says what happens to photos still waiting, and never claims that
+// nothing waits when it cannot tell.
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/backup_enrollment.dart' show backupScopeFor;
+import 'package:photos/import/import_queue_file.dart';
+import 'package:photos/photos_sign_out.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+void main() {
+  const waits =
+      '12 items aren’t backed up yet. Signing out doesn’t delete them, and '
+      'nothing is backed up while you’re signed out.';
+  const kept =
+      'Photos already in Stube stay there. If you sign in again, they aren’t '
+      'sent twice.';
+  const shared =
+      'Shared items still being added stop, and you’d need to share them '
+      'again. The originals stay where they are.';
+  const unknown = 'Nothing is backed up while you’re signed out.';
+
+  Future<List<String?>> said(
+    WidgetTester tester, {
+    int? waiting,
+    bool setUp = true,
+    bool? sharing,
+    StubeLanguage language = StubeLanguage.english,
+  }) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (_, child) =>
+            StubeLanguageScope(language: language, child: child!),
+        theme: StubeTheme.light(),
+        home: Scaffold(
+          body: PhotosSignOutWords(
+            key: UniqueKey(),
+            waiting: Future.value((setUp: setUp, items: waiting)),
+            sharing: Future.value(sharing),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return [
+      for (final text in tester.widgetList<Text>(find.byType(Text))) text.data,
+    ];
+  }
+
+  testWidgets('it_counts_what_waits_and_says_shares_stop', (tester) async {
+    expect(await said(tester, waiting: 12, sharing: true), [
+      waits,
+      kept,
+      shared,
+    ]);
+  });
+
+  testWidgets('with_nothing_waiting_it_says_backup_stops', (tester) async {
+    expect(await said(tester, waiting: 0, sharing: false), [unknown, kept]);
+  });
+
+  testWidgets('it_says_nothing_of_a_backup_that_was_never_set_up', (
+    tester,
+  ) async {
+    expect(await said(tester, setUp: false, waiting: 0, sharing: false), [
+      kept,
+    ]);
+  });
+
+  testWidgets('it_claims_no_count_it_does_not_have', (tester) async {
+    expect(await said(tester), [unknown, kept, shared]);
+  });
+
+  testWidgets('one_item_is_said_in_the_singular', (tester) async {
+    final words = await said(tester, waiting: 1, sharing: false);
+    expect(
+      words.first,
+      startsWith('1 item isn’t backed up yet. Signing out doesn’t delete it,'),
+    );
+  });
+
+  testWidgets('it_says_it_in_german', (tester) async {
+    final words = await said(
+      tester,
+      waiting: 12,
+      sharing: true,
+      language: StubeLanguage.german,
+    );
+    expect(words, [
+      '12 Objekte sind noch nicht gesichert. Beim Abmelden werden sie nicht '
+          'gelöscht, und solange du abgemeldet bist, wird nichts gesichert.',
+      'Fotos, die schon in Stube sind, bleiben dort. Wenn du dich wieder '
+          'anmeldest, werden sie nicht noch einmal gesendet.',
+      'Geteiltes, das noch hinzugefügt wird, bricht ab, und du musst es noch '
+          'einmal teilen. Die Originale bleiben, wo sie sind.',
+    ]);
+  });
+
+  testWidgets('one_item_and_none_waiting_in_formal_german', (tester) async {
+    const formal = StubeLanguage.germanFormal;
+    expect(
+      (await said(tester, waiting: 1, sharing: false, language: formal)).first,
+      startsWith('1 Objekt ist noch nicht gesichert.'),
+    );
+    expect(
+      (await said(tester, waiting: 0, sharing: false, language: formal)).first,
+      'Solange Sie abgemeldet sind, wird nichts gesichert.',
+    );
+  });
+
+  test('an_account_with_no_share_queue_has_nothing_being_added', () async {
+    final folder = await Directory.systemTemp.createTemp('sign-out');
+    addTearDown(() => folder.delete(recursive: true));
+
+    expect(
+      await readSharedStillAdding(
+        file: importQueueFileFor(folder),
+        scope: backupScopeFor(Uri.parse('https://home.example.org'), 'a'),
+        open: openExistingImportQueue,
+      ),
+      isFalse,
+    );
+  });
+}

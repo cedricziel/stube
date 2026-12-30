@@ -38,11 +38,9 @@ it.each([
   const review = await within(head).findByRole("button", { name });
 
   expect(Math.abs(middle(add) - middle(review))).toBeLessThan(2);
-  // At 320 px the two tabs leave no room, and the actions take the next line.
-  if (width > 320) {
-    expect(Math.abs(middle(review) - middle(title))).toBeLessThan(2);
-    expect(box(review).left).toBeGreaterThan(box(title).right);
-  } else expect(box(review).top).toBeGreaterThanOrEqual(box(title).bottom);
+  // Below 390 px New album is a plus, so the tabs and actions share a line also at 320.
+  expect(Math.abs(middle(review) - middle(title))).toBeLessThan(2);
+  expect(box(review).left).toBeGreaterThan(box(title).right);
   expect(box(add).left - box(review).right).toBeGreaterThan(0);
   expect(box(add).left - box(review).right).toBeLessThan(24);
   expect(Math.abs(box(head).right - box(add).right)).toBeLessThan(1);

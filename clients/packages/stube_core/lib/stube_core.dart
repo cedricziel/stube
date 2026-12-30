@@ -7,6 +7,8 @@ export 'package:stube_api/stube_api.dart'
         BackupOutcome,
         BackupReport,
         BlobUploadCompletion,
+        LastUpdate,
+        UpdateOutcome,
         HouseholdMember,
         HouseholdMembers,
         ShoppingItem,

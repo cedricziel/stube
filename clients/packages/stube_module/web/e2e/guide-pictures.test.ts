@@ -532,6 +532,26 @@ describe("the screens the guides show", () => {
     }
   });
 
+  it("household-tasks.md: a pasted shopping list", async () => {
+    const { page, close } = await openModule(tasksApp.page, tasks, { ...WIDE, height: 480 });
+    try {
+      await page.getByRole("button", { name: "Shopping" }).click();
+      const field = page.getByRole("textbox", { name: "Task" });
+      await field.click();
+      await field.evaluate((input) => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData("text/plain", "- Milk\n- Bread\n- Apples\n- Coffee\n- Washing powder");
+        input.dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+        );
+      });
+      await page.getByRole("button", { name: "Add 5 tasks" }).waitFor();
+      await save(page, "tasks/paste.png");
+    } finally {
+      await close();
+    }
+  });
+
   it("household-tasks.md: moving a task into Private", async () => {
     const { page, close } = await openModule(tasksApp.page, tasks, { ...WIDE, height: 480 });
     try {

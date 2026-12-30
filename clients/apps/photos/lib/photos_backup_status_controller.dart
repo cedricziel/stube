@@ -490,7 +490,7 @@ class PhotosBackupStatusController {
     return PhotosBackupWaitingItem(
       id: _idOf(row),
       name: _describe(row, parts),
-      detail: detail,
+      detail: detail ?? _systemErrorLine(row),
       // A shared item's wait is for iCloud, not for the server.
       hold: row.lastProblem == BackupLedger.sharedUnreadable
           ? PhotosBackupHold.unreadableShared
@@ -521,13 +521,30 @@ PhotosBackupHold _holdOf(AssetRow row) {
     if (row.lastProblem == OriginalWait.location.problem) {
       return PhotosBackupHold.waitingForLocation;
     }
-    if (row.lastProblem == OriginalWait.unreadable.problem) {
+    final why = row.lastProblem?.split(':').first;
+    if (why == OriginalWait.unreadable.problem) {
       return PhotosBackupHold.unreadableOriginal;
+    }
+    for (final hold in const [
+      PhotosBackupHold.originalOffline,
+      PhotosBackupHold.originalPhoneFull,
+      PhotosBackupHold.originalCloud,
+      PhotosBackupHold.originalEdit,
+    ]) {
+      if (why == hold.code) return hold;
     }
   }
   return row.status == 'pending' && row.lastProblem != null
       ? PhotosBackupHold.retrying
       : PhotosBackupHold.queued;
+}
+
+// The code kept after a reason that does not say enough by itself.
+String? _systemErrorLine(AssetRow row) {
+  final problem = row.lastProblem;
+  if (problem == null || !problem.startsWith('original-')) return null;
+  final colon = problem.indexOf(':');
+  return colon < 0 ? null : 'Error code: ${problem.substring(colon + 1)}';
 }
 
 /// What a list row calls the item of [parts] (else of [row] alone): its kind and the day it was

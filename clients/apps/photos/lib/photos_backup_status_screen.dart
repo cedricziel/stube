@@ -203,7 +203,7 @@ class _Body extends StatelessWidget {
     required IconData icon,
     required Color color,
     required int count,
-    required List<(String, String, String?)> rows,
+    required List<(String, String, String?, String?)> rows,
     required String moreKey,
     String? note,
   }) {
@@ -220,12 +220,29 @@ class _Body extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            for (final (key, name, about) in shown)
+            for (final (key, name, about, small) in shown)
               ListTile(
                 key: ValueKey('photos-backup-$key'),
                 leading: ExcludeSemantics(child: Icon(icon, color: color)),
-                title: Text(name),
-                subtitle: about == null ? null : Text(about),
+                title: Text(name, style: style.titleMedium),
+                subtitle: about == null && small == null
+                    ? null
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          if (about != null)
+                            Text(
+                              about,
+                              style: style.bodyLarge?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                            ),
+                          if (small != null)
+                            Text(small, style: style.bodySmall),
+                        ],
+                      ),
               ),
             if (count > shown.length)
               ListTile(
@@ -298,7 +315,7 @@ class _Body extends StatelessWidget {
                       count: status.failedCount,
                       rows: [
                         for (final item in status.failed)
-                          ('failed-${item.id}', item.name, item.reason),
+                          ('failed-${item.id}', item.name, item.reason, null),
                       ],
                       moreKey: 'failed',
                     ),
@@ -315,7 +332,7 @@ class _Body extends StatelessWidget {
                       count: status.tooLargeCount,
                       rows: [
                         for (final item in status.tooLarge)
-                          ('waiting-${item.id}', item.name, item.detail),
+                          ('waiting-${item.id}', item.name, item.detail, null),
                       ],
                       moreKey: 'too-large',
                     ),
@@ -337,6 +354,7 @@ class _Body extends StatelessWidget {
                             _onlyUnconfirmed(status) || _saidAbove(item)
                                 ? null
                                 : _about(context, item),
+                            item.detail,
                           ),
                       ],
                       moreKey: 'waiting',
