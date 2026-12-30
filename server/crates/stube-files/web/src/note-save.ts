@@ -75,6 +75,8 @@ export interface Request {
   readonly text: string;
   /** Joins two texts that began as `base`; undefined when both have to be kept. */
   readonly join?: ((base: string, mine: string, theirs: string) => Promise<string | undefined>) | undefined;
+  /** The version is unknown: update, join or keep both from `base.text` and the file as it is now. */
+  readonly reconcile?: true;
 }
 
 export interface Report {
@@ -147,7 +149,7 @@ function watched(api: ApiAccess): { api: ApiAccess; sent: () => boolean } {
 
 export async function save(api: ApiAccess, request: Request): Promise<Report> {
   const { base, text } = request;
-  const attempt = `${base.file} ${base.etag} ${text}`;
+  const attempt = `${base.file} ${base.etag} ${text}${request.reconcile ? " reconcile" : ""}`;
   const keys = unanswered.get(attempt) ?? { key: newKey(), copyKey: newKey() };
   unanswered.set(attempt, keys);
   // No window's signal: closing one must not stop a save the person asked for.
@@ -169,7 +171,7 @@ export async function save(api: ApiAccess, request: Request): Promise<Report> {
  */
 export async function saveCopy(
   api: ApiAccess,
-  { parent, name, text, within }: Omit<Request, "base"> & { readonly within?: string | undefined },
+  { parent, name, text, within }: Omit<Request, "base" | "reconcile"> & { readonly within?: string | undefined },
 ): Promise<Report> {
   const attempt = `${parent ?? ""} ${within ?? ""} ${name} ${text}`;
   const keys = unanswered.get(attempt) ?? { key: newKey(), copyKey: newKey() };
@@ -253,7 +255,7 @@ async function put(
 
 async function write(
   api: ApiAccess,
-  { base, parent, name, text, join }: Request,
+  { base, parent, name, text, join, reconcile }: Request,
   keys: { readonly key: string; readonly copyKey: string },
   signal: AbortSignal,
 ): Promise<Report> {
@@ -262,15 +264,17 @@ async function write(
     message: `Saved ${now}.${moved ? " It was renamed or moved since you opened it." : ""}`,
     written: { base: next, name: now },
   });
-  try {
-    const { item, etag } = await put(api, base.file, base.etag, blob, keys.key, signal);
-    return saved(
-      etag ? { file: base.file, etag, text } : undefined,
-      item.name,
-      item.name !== name || (parent !== null && item.parent !== parent),
-    );
-  } catch (error) {
-    if (!(error instanceof ProblemError) || error.status !== 412) throw error;
+  if (!reconcile) {
+    try {
+      const { item, etag } = await put(api, base.file, base.etag, blob, keys.key, signal);
+      return saved(
+        etag ? { file: base.file, etag, text } : undefined,
+        item.name,
+        item.name !== name || (parent !== null && item.parent !== parent),
+      );
+    } catch (error) {
+      if (!(error instanceof ProblemError) || error.status !== 412) throw error;
+    }
   }
   // The same text there means it is saved already: a lost reply, or the same edit elsewhere.
   const current = await holding(api, base.file, text, signal);
