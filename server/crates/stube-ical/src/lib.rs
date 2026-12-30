@@ -29,7 +29,8 @@ pub use alarms::{Reminder, WantedReminder, reminder_words};
 pub use budget::Budget;
 pub use days::{Moment, Occurrence, Window, occurrences};
 pub use edit::{
-    Change, Details, NewReminder, Refusal, change, delete_day, details, first_day, new_reminders,
+    Change, Details, Following, NewReminder, Refusal, change, change_following, delete_day,
+    delete_following, details, details_following, first_day, new_reminders,
 };
 pub use fields::{End, Fault, Fields, Frequency, Point, Repeat, Rule, code, create, day};
 pub use file::{BadFile, CalendarFile, FileEvent, LeftOut, MAX_FILE_BYTES, Reason, digest};
@@ -51,6 +52,8 @@ mod day_tests;
 mod edit_tests;
 #[cfg(test)]
 mod file_tests;
+#[cfg(test)]
+mod following_tests;
 #[cfg(test)]
 mod found_tests;
 #[cfg(test)]

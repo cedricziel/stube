@@ -25,6 +25,9 @@ use std::{
 };
 use stube_content_lines::{Line, fold, lines};
 
+mod following;
+pub use following::{Following, change_following, delete_following, details_following};
+
 const TIME: Duration = Duration::from_secs(2);
 const TIMES: [&str; 3] = ["DTSTART", "DTEND", "DURATION"];
 const RULES: [&str; 2] = ["RRULE", "EXRULE"];
