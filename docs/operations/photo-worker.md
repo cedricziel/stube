@@ -199,4 +199,4 @@ docker compose up -d --wait
 docker volume rm stube_models
 ```
 
-With a Compose file of your own, `docker compose up -d --remove-orphans` starts Stube again and removes the worker's containers. Then delete the volumes `models` and `ml_token`. Compose puts the name of your project before theirs; `docker volume ls` shows them.
+With a Compose file of your own, `docker compose up -d --remove-orphans` starts Stube again and removes the worker's containers. It removes every container of the same Compose project that is not in the file you start, so leave the option out if you run other services in that project from another file, and remove the containers of `ml`, `ml-models` and `ml-token` with `docker rm --force` instead. Then delete the volumes `models` and `ml_token`. Compose puts the name of your project before theirs; `docker volume ls` shows them.
