@@ -1,6 +1,7 @@
 import { ProblemError, type ModuleContext } from "@stube/sdk";
 import { createApiClient } from "@stube/sdk/client";
 import type { components, paths } from "@stube/sdk/openapi";
+import { inPageLanguage } from "@stube/ui";
 import { texts } from "./texts/index.ts";
 
 export type Schemas = components["schemas"];
@@ -110,7 +111,21 @@ export type Fields = Schemas["ContactFields"];
 /** A whole contact in one revision. */
 export type Card = Schemas["ContactCard"];
 
-export const clientOf = (ctx: ModuleContext) => createApiClient<paths>(ctx.api);
+/** Why the server refused, in the language of the page. */
+const refusal = async (response: Response) =>
+  inPageLanguage(
+    (await ProblemError.fromResponse(response)) ??
+      new ProblemError({}, response),
+  );
+
+export const clientOf = (ctx: ModuleContext) =>
+  createApiClient<paths>({
+    fetch: async (path, init) => {
+      const response = await ctx.api.fetch(path, init);
+      if (!response.ok) throw await refusal(response);
+      return response;
+    },
+  });
 
 /** Every request ends, so that no view waits for ever. `wait` is in milliseconds. */
 export const within = (
@@ -136,11 +151,7 @@ export async function request(
     ...init,
     signal: within(ctx, init?.signal ?? undefined, wait),
   });
-  if (!response.ok)
-    throw (
-      (await ProblemError.fromResponse(response)) ??
-      new ProblemError({}, response)
-    );
+  if (!response.ok) throw await refusal(response);
   return response;
 }
 

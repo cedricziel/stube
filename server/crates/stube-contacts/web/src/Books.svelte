@@ -20,7 +20,7 @@
   function about(book: Book) {
     if (ofOther(book)) return t.from(book.whose, book.can_change);
     if (book.seen_by === "you") return t.you;
-    return book.seen_by === "people" ? people(book) : t.household;
+    return book.seen_by === "people" ? t.people(people(book)) : t.household;
   }
 </script>
 

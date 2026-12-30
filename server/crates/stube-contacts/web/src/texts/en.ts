@@ -111,6 +111,8 @@ export const en = {
     label: "Address books to show",
     you: "Only you",
     household: everyone,
+    /** The people of `audience`, on their own. */
+    people: (who: string) => who,
     from: (owner: string | undefined, change: boolean) =>
       `${owner ? `From ${owner}` : "Shared with you"}${change ? "" : ", only to look at"}`,
     more: (name: string) => `More for ${name}`,

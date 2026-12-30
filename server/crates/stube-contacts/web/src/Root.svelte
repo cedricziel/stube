@@ -11,12 +11,14 @@
     Menu,
     MenuButton,
     ProblemView,
+    provideUiTexts,
     ShareDialog,
     sharesWithMe,
     Spinner,
     TextField,
     type MenuItem,
     type Point,
+    type UiTexts,
   } from "@stube/ui";
   import {
     bookOf,
@@ -57,7 +59,17 @@
   import { saveBook } from "./save.ts";
   import { texts } from "./texts/index.ts";
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let {
+    ctx,
+    uiTexts,
+  }: {
+    ctx: ModuleContext;
+    /** The texts of the shared components, unless they are in English. */
+    uiTexts?: UiTexts | undefined;
+  } = $props();
+  untrack(() => {
+    if (uiTexts) provideUiTexts(uiTexts);
+  });
   const t = texts();
   const CONTACT = "/contact/";
   const NEW = "/new";
