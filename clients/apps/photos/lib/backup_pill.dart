@@ -14,7 +14,6 @@ import 'backup/overdue_backup.dart';
 import 'backup/restore_attention.dart';
 import 'photos_backup_status.dart';
 import 'photos_backup_status_controller.dart';
-import 'texts/en.dart';
 import 'texts/photos_texts.dart';
 import 'when_words.dart';
 
@@ -336,13 +335,8 @@ class BackupPill extends StatelessWidget {
     if (summary == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
-    // English like the Library around it, which is not translated yet.
-    final label = backupSummaryWords(
-      context,
-      summary,
-      now(),
-      const EnglishPhotosTexts(),
-    );
+    final says = PhotosTexts.ofScreen(context);
+    final label = backupSummaryWords(context, summary, now(), says);
     final (ink, soft, icon) = switch (summary.kind) {
       BackupPillKind.backedUp || BackupPillKind.backingUp => (
         Color(tokens.colors.success),
@@ -367,8 +361,8 @@ class BackupPill extends StatelessWidget {
     final style = theme.textTheme.bodySmall!.copyWith(color: ink);
     final words = [
       label,
-      ?_shortWords(summary),
-    ].where((text) => _fits(context, text, style)).firstOrNull;
+      ?_shortWords(summary, says),
+    ].where((text) => _fits(context, says.library, text, style)).firstOrNull;
     // One height for words and icon alike, at any text size.
     final height = math.max(
       tokens.space8,
@@ -421,19 +415,24 @@ class BackupPill extends StatelessWidget {
 
   /// What is said where the full words do not fit, or null for only the icon. An old backup
   /// says its age, so that it never looks fresh.
-  String? _shortWords(BackupSummary summary) => switch (summary.kind) {
-    BackupPillKind.needsYou => 'Needs you',
-    BackupPillKind.unreadable => 'Problem',
-    BackupPillKind.backedUp => switch (now().difference(summary.at!)) {
-      < const Duration(days: 1) => 'Backed up',
-      < const Duration(days: 2) => '1 day ago',
-      final age => '${age.inDays} days ago',
-    },
-    _ => null,
-  };
+  String? _shortWords(BackupSummary summary, PhotosTexts says) =>
+      switch (summary.kind) {
+        BackupPillKind.needsYou => says.needsYouShort,
+        BackupPillKind.unreadable => says.problemShort,
+        BackupPillKind.backedUp => switch (now().difference(summary.at!)) {
+          < const Duration(days: 1) => says.backedUpShort,
+          final age => says.backedUpDaysAgo(age.inDays),
+        },
+        _ => null,
+      };
 
-  /// Whether the words fit beside the large title, the account and Go to month.
-  bool _fits(BuildContext context, String label, TextStyle style) {
+  /// Whether the words fit beside the large [title], the account and Go to month.
+  bool _fits(
+    BuildContext context,
+    String title,
+    String label,
+    TextStyle style,
+  ) {
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
     double widthOf(String text, TextStyle? style) {
@@ -448,7 +447,7 @@ class BackupPill extends StatelessWidget {
     }
 
     final others =
-        widthOf('Library', theme.textTheme.displaySmall) +
+        widthOf(title, theme.textTheme.displaySmall) +
         2 * kMinInteractiveDimension +
         tokens.space2 +
         2 * tokens.space4;

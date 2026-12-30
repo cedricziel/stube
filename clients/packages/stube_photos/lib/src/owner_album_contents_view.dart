@@ -27,6 +27,7 @@ import 'photos_share_several_panel.dart';
 import 'photos_sheet_over.dart';
 import 'photos_video_page.dart';
 import 'shared_album_leave.dart';
+import 'texts/library_words.dart';
 import 'texts/viewer_words.dart';
 
 /// What an album's page does as soon as its contents are there, asked for from the album's menu.
@@ -1673,7 +1674,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       onAdd: actions.add,
       onRemove: actions.remove,
       onSave: actions.save,
-      saveLabel: zips ? archiveAction(dialog) : null,
+      saveKind: zips ? archiveKind(dialog) : null,
       question: !_askingRemoval || ids.isEmpty
           ? null
           : 'Remove $words from “${widget.album.title}”? '
@@ -1685,7 +1686,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       hint: !own
           ? _ownHint
           : tooMany && widget.copies != null
-          ? photosShareTooMany
+          ? const EnglishLibraryWords().tooManyToShare
           : null,
     );
   }
@@ -2020,7 +2021,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         assets: chosen,
         title: chosen == null
             ? widget.album.title
-            : '${chosen.length} selected',
+            : LibraryWords.of(context).selected(chosen.length),
         dialog: dialog,
         client: OwnerAlbumContentsClient(
           session: widget.session,

@@ -207,7 +207,7 @@ The worker SHALL ship `models.lock` with each model's key, task, dimension, thre
 
 ### Requirement: Batching, backpressure and resource limits
 
-The worker SHALL bound its resources with `threads` (default `min(4, max(1, cores / 2))`), `max_batch` (16), `max_queue` (64 images per model), `batch_wait` (20 ms), `max_memory` (2 GiB) and `idle_unload` (15 min). It SHALL batch concurrent requests per model, answer 503 `urn:stube:problem:ml-worker:overloaded` with `Retry-After` when a queue is full, refuse a load that would exceed `max_memory`, and unload idle models, keeping the active text model loaded.
+The worker SHALL bound its resources with `threads` per model session (default `min(4, max(1, cores / 2))`), `max_batch` (16), `max_queue` (64 images per model), `batch_wait` (20 ms), `max_memory` (2 GiB) and `idle_unload` (15 min). It SHALL batch concurrent requests per model, answer 503 `urn:stube:problem:ml-worker:overloaded` with `Retry-After` when a queue is full, refuse a load that would exceed `max_memory`, and unload idle models, keeping the active text model loaded.
 
 #### Scenario: Concurrent requests share a batch
 
@@ -223,6 +223,11 @@ The worker SHALL bound its resources with `threads` (default `min(4, max(1, core
 
 - **WHEN** `max_memory` is 1 GiB and the quality face model (estimate 1.1 GiB) is requested
 - **THEN** the request gets 503 with problem type `urn:stube:problem:ml-worker:memory-limit`, and `/v1/models` shows that model as `unloaded`
+
+#### Scenario: Every session keeps to the threads
+
+- **WHEN** `threads` is 2 and the worker opens a text, picture or face session, at start or again after an idle unload
+- **THEN** that session computes with 2 threads, however many cores the machine has
 
 #### Scenario: Idle unload keeps the query model warm
 

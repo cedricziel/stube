@@ -244,7 +244,7 @@ void main() {
       expect(asked.first, '/oauth/token', reason: 'not without a sign-in');
       expect(asked.where((path) => path.endsWith('/session')), hasLength(1));
 
-      await tester.tap(find.bySemanticsLabel('Account, Alex'));
+      await tester.tap(find.bySemanticsLabel('Konto, Alex'));
       await tester.pumpAndSettle();
       await tester.tap(text('Abmelden'));
       await tester.pumpAndSettle();
@@ -316,7 +316,7 @@ void main() {
       );
       await pumpApp(tester, client: client);
       await chosen(StubeLanguage.english);
-      await tester.tap(find.byTooltip('Account'));
+      await tester.tap(find.byTooltip(RegExp(r'^(Account|Konto)$')));
       await tester.pumpAndSettle();
       await tester.tap(text('Language'));
       await tester.pumpAndSettle();

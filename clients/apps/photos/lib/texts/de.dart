@@ -239,6 +239,78 @@ class GermanPhotosTexts extends PhotosTexts {
   String backedUp(String when) => 'Gesichert $when';
 
   @override
+  String get library => 'Mediathek';
+
+  @override
+  String get albums => 'Alben';
+
+  @override
+  String get search => 'Suche';
+
+  @override
+  String get newAlbum => 'Neues Album';
+
+  @override
+  String accountOf(String name) => 'Konto, $name';
+
+  @override
+  String get nextChoiceNotSaved =>
+      'Angemeldet. Dieses Gerät konnte nicht speichern, welches Konto beim nächsten Mal geöffnet werden soll.';
+
+  @override
+  String get choiceNotRead =>
+      'Die gespeicherte Auswahl des Kontos konnte nicht gelesen werden. Das Konto wurde nicht gewechselt.';
+
+  @override
+  String get switchNeedsSignIn =>
+      'Dieses Konto braucht eine neue Anmeldung, bevor es geöffnet werden kann.';
+
+  @override
+  String get switchNotChecked =>
+      'Dieses Konto konnte nicht noch einmal geprüft werden. Das Konto wurde nicht gewechselt.';
+
+  @override
+  String get switchNotPossible =>
+      'Zu diesem Konto lässt sich gerade nicht wechseln.';
+
+  @override
+  String get switchChanged =>
+      'Dieses Konto hat sich geändert, während die Auswahl offen war. Wähle noch einmal.';
+
+  @override
+  String get otherAccountSignedIn =>
+      'Mit dieser Anmeldung wurde das Konto nicht wieder geöffnet. Es wurde kein Konto gewechselt.';
+
+  @override
+  String get notSignedOut =>
+      'Die Auswahl des nächsten Kontos konnte nicht gespeichert werden. Dieses Konto wurde nicht abgemeldet.';
+
+  @override
+  String get signOutBusy =>
+      'Dieses Konto ist gerade beschäftigt und noch angemeldet. Versuche noch einmal, es abzumelden.';
+
+  @override
+  String get signOutNotVerified =>
+      'Stube Photos konnte nicht prüfen, ob dieses Konto abgemeldet ist. Es ist noch angemeldet. Versuche es noch einmal.';
+
+  @override
+  String get signInNotRemoved =>
+      'Dieses Konto ist noch angemeldet. Stube Photos konnte die gespeicherte Anmeldung nicht sicher entfernen. Versuche es noch einmal.';
+
+  @override
+  String get needsYouShort => 'Braucht dich';
+
+  @override
+  String get problemShort => 'Problem';
+
+  @override
+  String get backedUpShort => 'Gesichert';
+
+  // Without "vor", so that it fits beside "Mediathek" on a phone.
+  @override
+  String backedUpDaysAgo(int days) => days == 1 ? '1 Tag' : '$days Tage';
+
+  @override
   String get justNow => 'gerade eben';
 
   @override
@@ -439,6 +511,25 @@ class FormalGermanPhotosTexts extends GermanPhotosTexts {
     SignOutRecoveryStatus.pending || SignOutRecoveryStatus.interrupted => 'Die Abmeldung wurde vielleicht nicht fertig. Wählen Sie ein Konto oder melden Sie sich wieder an.',
     SignOutRecoveryStatus.secret => 'Das Konto ist vielleicht noch angemeldet. Wählen Sie es, um sich noch einmal abzumelden, oder wählen Sie ein anderes Konto.',
   };
+
+  @override
+  String get switchChanged =>
+      'Dieses Konto hat sich geändert, während die Auswahl offen war. Wählen Sie noch einmal.';
+
+  @override
+  String get signOutBusy =>
+      'Dieses Konto ist gerade beschäftigt und noch angemeldet. Versuchen Sie noch einmal, es abzumelden.';
+
+  @override
+  String get signOutNotVerified =>
+      'Stube Photos konnte nicht prüfen, ob dieses Konto abgemeldet ist. Es ist noch angemeldet. Versuchen Sie es noch einmal.';
+
+  @override
+  String get signInNotRemoved =>
+      'Dieses Konto ist noch angemeldet. Stube Photos konnte die gespeicherte Anmeldung nicht sicher entfernen. Versuchen Sie es noch einmal.';
+
+  @override
+  String get needsYouShort => 'Braucht Sie';
 
   @override
   String get backupNeedsYou => 'Sicherung braucht Sie';

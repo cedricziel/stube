@@ -9,11 +9,11 @@ void main() {
 
     await tester.pumpWidget(host(const StubeOfflineBanner()));
 
-    expect(find.textContaining(StubeOfflineBanner.message), findsOneWidget);
+    expect(find.textContaining('Offline, showing saved items'), findsOneWidget);
     // An appearing banner is announced without taking focus.
     expect(
       tester.getSemantics(find.byType(StubeOfflineBanner)),
-      isSemantics(label: StubeOfflineBanner.message, isLiveRegion: true),
+      isSemantics(label: 'Offline, showing saved items', isLiveRegion: true),
     );
     semantics.dispose();
   });

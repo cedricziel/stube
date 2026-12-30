@@ -1,33 +1,23 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'photos_choice_pills.dart';
+import 'texts/library_words.dart';
 
 /// What of the Library is shown. The server does the filtering.
 enum PhotosLibraryFilter {
   /// The whole Library.
-  all('All', 'No photos yet'),
+  all(),
 
   /// Stills only.
-  photos('Photos', 'No photos yet', kind: 'photo'),
+  photos(kind: 'photo'),
 
   /// Videos only.
-  videos('Videos', 'No videos yet', kind: 'video'),
+  videos(kind: 'video'),
 
   /// What this person marked as a favourite.
-  favourites('Favourites', 'No favourites yet', view: 'favourites');
+  favourites(view: 'favourites');
 
-  const PhotosLibraryFilter(
-    this.label,
-    this.emptyTitle, {
-    this.kind,
-    this.view,
-  });
-
-  /// The chip's words.
-  final String label;
-
-  /// What an empty result says.
-  final String emptyTitle;
+  const PhotosLibraryFilter({this.kind, this.view});
 
   /// The timeline's `kind` query.
   final String? kind;
@@ -57,7 +47,7 @@ class PhotosLibraryFilterChips extends StatelessWidget {
     key: const PageStorageKey('photos-library-filters'),
     choices: PhotosLibraryFilter.values,
     selected: selected,
-    label: (filter) => filter.label,
+    label: LibraryWords.of(context).filter,
     icon: (filter) =>
         filter == PhotosLibraryFilter.favourites ? 'favourite' : null,
     onSelected: onSelected,

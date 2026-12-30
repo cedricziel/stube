@@ -6,7 +6,7 @@ import { album, detailOf, json, open, pageOf, photo, problem } from "../albums-h
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 
-const review = "Review suggestion";
+const review = "Album from assistant";
 // IDs from the synthetic gateway fixture. The browser only hands a ZIP to the
 // download manager. Entry names and bytes are checked separately at the gateway.
 const target = album(2, {
@@ -196,7 +196,7 @@ it("a late response cannot replace a new review", async () => {
   await press("Cancel");
   app.reply(() => Promise.resolve(problem("No suggestion", 404)));
   await press(review);
-  await screen.findByText(/No suggestion is available/);
+  await screen.findByText(/No suggested album/);
   pending.resolve(json(app.suggestion));
   await press("Close");
   expect(app.detailRequests()).toEqual([]);
@@ -208,7 +208,7 @@ it("rejects a malformed target before requesting details", async () => {
   const app = setup();
   app.reply(() => Promise.resolve(json({ ...app.suggestion, album: target.id + "/assets" })));
   await press(review);
-  await screen.findByText(/No suggestion is available/);
+  await screen.findByText(/No suggested album/);
   expect(app.detailRequests()).toEqual([]);
   expect(app.ctx.calls.navigate).toEqual([]);
   expect(app.plans).toEqual([]);

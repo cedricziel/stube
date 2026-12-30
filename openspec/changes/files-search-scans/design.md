@@ -107,7 +107,7 @@ The counter `stube_files_scan_text_total{status}` has no household label.
 
 ## D6: Who sees it, and when it goes away
 
-The words go only into the file's own search document. The core checks `view` for each query and builds the sentence in that request, so ending a share hides both at once. No route returns the stored text.
+The words go only into the file's own search document. The core checks `view` for each query and builds the sentence in that request, so ending a share hides both at once. No route returns the stored text. `household-paperwork` D6 derives at most three short values from it, sender, date and amount, for people who may change the file.
 
 | What happens                         | The recognized text                                                           |
 | ------------------------------------ | ----------------------------------------------------------------------------- |

@@ -32,7 +32,7 @@ Files SHALL recognize German and English print in a managed PDF without a text l
 
 ### Requirement: Scans are read only on the household's server and inside the sandbox
 
-Files SHALL render and recognize pages only through the sandbox launcher, with time, memory, page and output limits, and SHALL send nothing to another service. No log, event, trace or error SHALL carry recognized text, a file name or a message of the programs. No route SHALL return the stored text.
+Files SHALL render and recognize pages only through the sandbox launcher, with time, memory, page and output limits, and SHALL send nothing to another service. No log, event, trace or error SHALL carry recognized text, a file name or a message of the programs. No route SHALL return the stored text, except at most a sender, a date and an amount found in it, to people who may change the file.
 
 #### Scenario: A hostile or huge scan
 

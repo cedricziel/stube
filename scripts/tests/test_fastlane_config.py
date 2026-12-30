@@ -525,6 +525,15 @@ class FastlaneConfigTest(unittest.TestCase):
         self.assertIn("MATCH_GIT_PRIVATE_KEY_B64", workflow)
         self.assertIn("Base64.strict_decode64", workflow)
 
+    def test_apple_tv_builds_install_a_verified_xcodegen(self):
+        workflow = SIGNING_WORKFLOW.read_text()
+        step = workflow.split("- name: Install XcodeGen for Apple TV", 1)[1]
+        step = step.split("- name:", 1)[0]
+
+        self.assertRegex(step, r"XCODEGEN_SHA256: [0-9a-f]{64}\n")
+        self.assertLess(step.index("shasum -a 256 -c"), step.index("unzip"))
+        self.assertIn('>> "$GITHUB_PATH"', step)
+
     def test_profile_setup_checks_for_existing_certificate_before_writing(self):
         self.assertTrue(FASTFILE.is_file(), "clients/fastlane/Fastfile is missing")
         fastfile = FASTFILE.read_text()

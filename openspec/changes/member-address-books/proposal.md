@@ -80,7 +80,8 @@ Standards: RFC 2426 (vCard 3.0), RFC 6350 (vCard 4.0, import only), RFC 6352
 Later steps, each needing its own decision:
 
 - Finding and merging duplicates.
-- Showing birthdays in Calendar.
+- Showing birthdays in Calendar. That is the change
+  [`calendar-birthdays`](../calendar-birthdays/proposal.md).
 - Contacts in household search.
 - Editing contact groups. Cards that describe a group are kept and synced.
 - More books for a member, and sharing one with chosen people. They come with
