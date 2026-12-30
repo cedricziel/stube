@@ -274,6 +274,16 @@
     }
   }
 
+  /** Says where to go from a track, an album or an artist that is gone, unless the server does. */
+  function withWayOn(refused: ProblemError): ProblemError {
+    const { status, detail, title, type } = refused;
+    if (!id || detail || ![403, 404].includes(status)) return refused;
+    return new ProblemError(
+      { type, title, status, detail: t.chooseView },
+      new Response(null, { status }),
+    );
+  }
+
   function fail(error: unknown) {
     // Without access to one list, theirs to the others may have ended too.
     const status = error instanceof ProblemError ? error.status : 0;
@@ -283,7 +293,7 @@
     detail = undefined;
     problem =
       error instanceof ProblemError
-        ? inPageLanguage(error)
+        ? withWayOn(inPageLanguage(error))
         : new ProblemError(
             { type: "urn:stube:problem:internal", title: t.loadFailed },
             new Response(null, { status: 500 }),

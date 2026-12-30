@@ -145,6 +145,7 @@ test("shows what the server refuses in German", async () => {
     ),
   });
   expect(await ui.findByText("Das wurde nicht gefunden")).toBeTruthy();
+  expect(ui.getByText(de.chooseView)).toBeTruthy();
 });
 
 test("speaks to a person who chose Sie", async () => {

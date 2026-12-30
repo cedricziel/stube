@@ -123,6 +123,7 @@ test("music_retry_and_revocation", async () => {
   await ui.findByText(track.file_name);
   window.dispatchEvent(new Event("focus"));
   await ui.findByText("Not found");
+  expect(ui.getByText("Choose a library view to continue.")).toBeTruthy();
   expect(ui.queryByText(track.file_name)).toBeNull();
   expect(asked(ctx)).toHaveLength(3);
   await close();
