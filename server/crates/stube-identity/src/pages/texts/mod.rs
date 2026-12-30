@@ -19,6 +19,7 @@ pub(super) struct Texts {
     /// The BCP 47 tag of the language, for the `lang` attribute.
     pub(super) lang: &'static str,
     pub(super) common: Common,
+    pub(super) household_refusal: HouseholdRefusal,
     pub(super) sign_in: SignIn,
     pub(super) invite: Invite,
     pub(super) recovery: Recovery,
@@ -29,6 +30,14 @@ pub(super) struct Texts {
 
 /// The title and the explanation of a page that says one thing.
 pub(super) type Message = (&'static str, &'static str);
+
+/// The page that refuses an account without an active household.
+#[derive(Debug)]
+pub(super) struct HouseholdRefusal {
+    pub(super) title: &'static str,
+    pub(super) detail: &'static str,
+    pub(super) return_to_app: &'static str,
+}
 
 /// What several pages say.
 #[derive(Debug)]

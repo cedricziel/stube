@@ -4,5 +4,5 @@
 {% block content %}
 <h1>{{ title }}</h1>
 <p class="intro">{{ detail }}</p>
-{% if let Some(home) = home %}<a class="button primary" href="/">{{ home }}</a>{% endif %}
+{% if let Some(link) = link %}<a class="button primary" href="{{ link.href }}">{{ link.label }}</a>{% endif %}
 {% endblock %}

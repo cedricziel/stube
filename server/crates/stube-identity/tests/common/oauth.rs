@@ -349,7 +349,8 @@ pub async fn app_client(fx: &Fixture) {
         .unwrap();
 }
 
-async fn insert_client(fx: &Fixture, id: &str, kind: &str, redirect: &str) {
+/// Registers the client `id` of `kind` with `redirect` as its only redirect URI.
+pub async fn insert_client(fx: &Fixture, id: &str, kind: &str, redirect: &str) {
     let mut tx = fx.db().instance_tx().await.unwrap();
     sqlx::query(
         "INSERT INTO core.oauth_clients (id, kind, name, redirect_uris, grant_types, auth_method, created_at) \

@@ -2,7 +2,7 @@
 
 use stube_sdk::Role;
 
-use super::{Common, Device, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
+use super::{Common, Device, HouseholdRefusal, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
 
 pub(in crate::pages) const EN: Texts = Texts {
     lang: "en",
@@ -26,6 +26,11 @@ pub(in crate::pages) const EN: Texts = Texts {
         foreign_form: "This form was not sent from this Stube.",
         unreadable_form: "This form could not be read. Reload the page and try again.",
         expired_form: "This form has expired. Reload the page and try again.",
+    },
+    household_refusal: HouseholdRefusal {
+        title: "This account can’t be used here",
+        detail: "The app needs an account in an active household it can use. Ask somebody in yours for an invitation.",
+        return_to_app: "Return to the app",
     },
     sign_in: SignIn {
         with_provider: |provider| format!("Sign in with {provider}"),
