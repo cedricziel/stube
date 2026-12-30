@@ -103,6 +103,9 @@ pub(super) async fn target(
     if action == "import_cards" {
         return Some(import::target(ctx, p, args).await);
     }
+    if matches!(action, "core_share" | "core_update_share") {
+        return Some(manage::gained(ctx, p, args).await);
+    }
     if let Some(question) = manage::question(ctx, p, action, args).await {
         return Some(question);
     }

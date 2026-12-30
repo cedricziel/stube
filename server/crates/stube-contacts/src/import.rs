@@ -673,7 +673,10 @@ pub(crate) async fn call(
 pub(crate) async fn target(ctx: &ModuleCtx, p: &Principal, args: &Value) -> String {
     let (book, choices) = asked(args);
     let place = match Books::open(ctx, p, true).await {
-        Ok(books) => books.named(&book).ok().map(|place| books.words(place)),
+        Ok(mut books) => match books.named(&book) {
+            Ok(place) => books.words(place).await.ok(),
+            Err(_) => None,
+        },
         Err(_) => None,
     };
     let counts = match &place {
