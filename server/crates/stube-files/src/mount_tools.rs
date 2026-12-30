@@ -12,6 +12,10 @@ use stube_sdk::{FieldError, ModuleCtx, Principal, Problem};
 use crate::mounts::{self, AttachRequest};
 use crate::scan::{self, RescanRequest};
 
+/// A mount's ID in its canonical spelling. The host checks it before it asks the person.
+const MOUNT: &str =
+    "^stube:files:mount:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+
 /// The tools' actions, for the dispatch in [`crate::Files`].
 pub(crate) const ACTIONS: [&str; 4] = ["mounts", "mount_attach", "mount_scan", "mount_detach"];
 
@@ -84,7 +88,11 @@ pub(crate) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
         "type": "object",
         "required": ["id"],
         "additionalProperties": false,
-        "properties": {"id": {"type": "string", "description": "Global mount ID from files_mounts"}},
+        "properties": {"id": {
+            "type": "string",
+            "pattern": MOUNT,
+            "description": "Global mount ID from files_mounts",
+        }},
     });
     Ok([
         ToolSpec::builder(

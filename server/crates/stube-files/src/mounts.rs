@@ -194,10 +194,11 @@ pub(crate) async fn require_manage(ctx: &ModuleCtx, principal: &Principal) -> Re
     managed_household(ctx, principal).await.map(drop)
 }
 
-/// The UUID of a `stube:files:mount:<uuid>` attachment ID.
+/// The UUID of a `stube:files:mount:<uuid>` attachment ID, in its canonical spelling only:
+/// the question before a tool call names the mount of no other one.
 pub(crate) fn mount_uuid(id: &str) -> Option<Uuid> {
-    id.strip_prefix("stube:files:mount:")
-        .and_then(|raw| Uuid::parse_str(raw).ok())
+    let id: GlobalId = id.parse().ok()?;
+    (id.module() == crate::MODULE_ID && id.type_name() == "mount").then(|| id.uuid())
 }
 
 /// The household `principal`'s token is bound to, once `core/household#manage` holds;

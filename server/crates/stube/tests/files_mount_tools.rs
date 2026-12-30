@@ -213,6 +213,41 @@ async fn attaching_and_detaching_wait_for_the_person() {
     w.f.stop().await;
 }
 
+/// The question names the folder by its ID, so an ID it cannot read asks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mount_id_written_another_way_is_refused_before_the_question() {
+    let w = World::new().await;
+    let args = w.attach_args("media");
+    w.confirmed(&w.agent, "files_mount_attach", &args, true);
+    let mount = w.mounts()[0].clone();
+    let uuid = mount["id"].as_str().unwrap().rsplit(':').next().unwrap();
+    for other in [
+        uuid.to_uppercase(),
+        uuid.replace('-', ""),
+        format!("{{{uuid}}}"),
+        format!("urn:uuid:{uuid}"),
+    ] {
+        let id = format!("stube:files:mount:{other}");
+        for tool in ["files_mount_detach", "files_mount_scan"] {
+            let args = json!({"id": id, "idempotency_key": "off"});
+            assert_eq!(w.question(&w.agent, tool, &args), "null", "{tool} {id}");
+            let refused = w.f.mcp_call(&w.agent, tool, &args);
+            assert_eq!(refused.tool_problem()["status"], 400, "{}", refused.text);
+        }
+    }
+    for other in [uuid.to_uppercase(), uuid.replace('-', "")] {
+        let path = format!("{MOUNTS}/stube:files:mount:{other}");
+        assert_eq!(w.f.rest(&w.user, "GET", &path, None).status, 404, "{path}");
+    }
+    // A question about a mount that is not there still says which one was meant.
+    let unknown = format!("stube:files:mount:{}", uuid::Uuid::now_v7());
+    let args = json!({"id": unknown, "idempotency_key": "off"});
+    let asked = w.question(&w.agent, "files_mount_detach", &args);
+    assert!(asked.contains(&unknown), "{asked}");
+    assert_ne!(w.mounts()[0]["state"], "detaching");
+    w.f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_member_and_another_household_are_refused_as_over_rest() {
     let w = World::new().await;
