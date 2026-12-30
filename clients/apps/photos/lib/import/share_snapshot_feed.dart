@@ -5,6 +5,8 @@ import 'package:crypto/crypto.dart';
 
 import '../account_labels.dart';
 import '../backup/account_scope.dart';
+import '../texts/en.dart';
+import '../texts/photos_texts.dart';
 import 'album_guard.dart';
 import 'share_snapshot.dart';
 
@@ -20,6 +22,7 @@ final class SnapshotAccountInput {
     this.name,
     this.email,
     this.language,
+    this.says = const EnglishPhotosTexts(),
   });
 
   /// The server and account the app binds a share to.
@@ -44,6 +47,9 @@ final class SnapshotAccountInput {
 
   /// The tag of the language the person chose for this account, or null for the phone's.
   final String? language;
+
+  /// The words the account is named in: its language, else the phone's.
+  final PhotosTexts says;
 }
 
 /// What the Share extension is told of a sign-in: a one-way name of [signInId], so the folder the
@@ -150,21 +156,30 @@ final class ShareSnapshotFeed {
   }
 
   List<SnapshotEntry> _entriesOf(List<SnapshotAccountInput> accounts) {
-    final labels = buildAccountLabels(
-      [
-        for (final a in accounts)
-          (name: a.name, email: a.email, origin: a.origin),
-      ],
-      compose: (name, origin, email) =>
-          '$name${email == null ? '' : ' ($email)'} on $origin',
-    );
+    final labels = buildAccountLabels([
+      for (final a in accounts)
+        (name: a.name, email: a.email, origin: a.origin),
+    ], compose: const EnglishPhotosTexts().accountOn);
+    // Accounts that read alike are worded alike, so the extension still asks which is meant.
+    String worded(int i) {
+      final label = labels[i];
+      final says =
+          accounts[labels.indexWhere((other) => other.label == label.label)]
+              .says;
+      return says.accountOn(
+        label.name.isEmpty ? says.unnamedAccount : label.name,
+        accounts[i].origin,
+        label.email,
+      );
+    }
+
     return [
       for (var i = 0; i < accounts.length; i++)
         SnapshotEntry(
           scope: accounts[i].scope,
           household: _blank(accounts[i].household),
           signIn: shareSignInId(accounts[i].signInId),
-          label: labels[i].label,
+          label: worded(i),
           language: accounts[i].language,
         ),
     ];
