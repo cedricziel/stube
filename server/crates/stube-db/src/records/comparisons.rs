@@ -1,7 +1,10 @@
-//! Host-only comparison checks under the collection lock and live grants.
+//! Host-only comparison bindings and checks under the collection lock.
 use super::RecordStore;
 use stube_sdk::records::{Collection, ComparisonSource, FieldKind};
-use stube_sdk::{CoreProblem, HouseholdTx, Principal, Problem};
+use stube_sdk::{AccountId, CoreProblem, HouseholdTx, Principal, Problem};
+use uuid::Uuid;
+
+const MAX_BINDINGS_PER_ROW: i64 = 16;
 
 fn hidden() -> Problem {
     Problem::core(CoreProblem::NotFound)
@@ -101,6 +104,182 @@ impl RecordStore {
         {
             return Err(invalid());
         }
+        Ok(())
+    }
+
+    /// Bind one host-owned comparison to a row under the collection lock.
+    ///
+    /// # Errors
+    /// Returns not-found for an opt-out, hidden, foreign or another creator's binding,
+    /// and validation for a non-positive generation, a stale or changed same-generation
+    /// binding or a full row.
+    pub async fn bind_comparison(
+        &self,
+        actor: &Principal,
+        source: &ComparisonSource,
+        binding: Uuid,
+        generation: i64,
+    ) -> Result<(), Problem> {
+        if !self.comparisons {
+            return Err(hidden());
+        }
+        if generation <= 0 {
+            return Err(invalid());
+        }
+        let (mut tx, account) = self.begin(actor).await?;
+        let table = self
+            .authorized(&mut tx, account, source.collection.uuid(), true)
+            .await?;
+        self.verify_comparison(&mut tx, &table, source).await?;
+        let peers: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.record_comparisons
+             WHERE module = $1 AND row_id = $2 AND binding_id <> $3",
+        )
+        .bind(self.module)
+        .bind(source.row.uuid())
+        .bind(binding)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if peers >= MAX_BINDINGS_PER_ROW {
+            return Err(invalid());
+        }
+        let (stock, minimum) = (source.stock.uuid(), source.minimum.uuid());
+        let saved = sqlx::query(
+            "INSERT INTO core.record_comparisons
+               (household_id, binding_id, generation, module, collection_id, row_id,
+                stock_field_id, minimum_field_id, creator_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             ON CONFLICT (household_id, binding_id) DO UPDATE SET
+               generation = EXCLUDED.generation,
+               collection_id = EXCLUDED.collection_id,
+               row_id = EXCLUDED.row_id,
+               stock_field_id = EXCLUDED.stock_field_id,
+               minimum_field_id = EXCLUDED.minimum_field_id
+             WHERE record_comparisons.creator_id = EXCLUDED.creator_id
+               AND record_comparisons.module = EXCLUDED.module
+               AND (
+                 EXCLUDED.generation > record_comparisons.generation
+                 OR (
+                   EXCLUDED.generation = record_comparisons.generation
+                   AND record_comparisons.collection_id = EXCLUDED.collection_id
+                   AND record_comparisons.row_id = EXCLUDED.row_id
+                   AND record_comparisons.stock_field_id = EXCLUDED.stock_field_id
+                   AND record_comparisons.minimum_field_id = EXCLUDED.minimum_field_id
+                 )
+               )",
+        )
+        .bind(tx.household())
+        .bind(binding)
+        .bind(generation)
+        .bind(self.module)
+        .bind(table.id)
+        .bind(source.row.uuid())
+        .bind(stock)
+        .bind(minimum)
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if saved.rows_affected() == 0 {
+            let owner: Option<(AccountId, String)> = sqlx::query_as(
+                "SELECT creator_id, module FROM core.record_comparisons
+                 WHERE binding_id = $1",
+            )
+            .bind(binding)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+            return match owner {
+                Some((creator, module)) if creator == account && module == self.module => {
+                    Err(invalid())
+                }
+                _ => Err(hidden()),
+            };
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Disable the creator's binding generation under the collection lock, even after
+    /// the creator lost source grants.
+    ///
+    /// # Errors
+    /// Returns not-found for an opt-out, hidden, foreign or other creator's binding,
+    /// and conflict when the owner's generation is stale.
+    pub async fn disable_comparison(
+        &self,
+        actor: &Principal,
+        binding: Uuid,
+        generation: i64,
+    ) -> Result<(), Problem> {
+        if !self.comparisons {
+            return Err(hidden());
+        }
+        if generation <= 0 {
+            return Err(invalid());
+        }
+        let (mut tx, account) = self.begin(actor).await?;
+        if !Self::member(&mut tx, account).await? {
+            return Err(hidden());
+        }
+        let collection: Option<Uuid> = sqlx::query_scalar(
+            "SELECT collection_id FROM core.record_comparisons
+             WHERE module = $1 AND binding_id = $2 AND creator_id = $3",
+        )
+        .bind(self.module)
+        .bind(binding)
+        .bind(account)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        let Some(collection) = collection else {
+            return Err(hidden());
+        };
+        let locked: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM core.record_collections
+             WHERE module = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(self.module)
+        .bind(collection)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if locked.is_none() {
+            return Err(hidden());
+        }
+        let deleted = sqlx::query(
+            "DELETE FROM core.record_comparisons
+             WHERE module = $1 AND binding_id = $2 AND creator_id = $3
+               AND generation = $4 AND collection_id = $5",
+        )
+        .bind(self.module)
+        .bind(binding)
+        .bind(account)
+        .bind(generation)
+        .bind(collection)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if deleted.rows_affected() == 0 {
+            let exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                   SELECT 1 FROM core.record_comparisons
+                   WHERE module = $1 AND binding_id = $2 AND creator_id = $3
+                 )",
+            )
+            .bind(self.module)
+            .bind(binding)
+            .bind(account)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+            if exists {
+                return Err(Problem::core(CoreProblem::PreconditionFailed));
+            }
+            return Err(hidden());
+        }
+        tx.commit().await?;
         Ok(())
     }
 }
