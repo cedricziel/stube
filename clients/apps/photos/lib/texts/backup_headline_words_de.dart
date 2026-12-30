@@ -13,7 +13,7 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
   // Android calls the device's kind "phone" or "tablet"; in German it is a "Gerät".
   String _noun(String device) => device.startsWith('i') ? device : 'Gerät';
 
-  String _items(int n) => n == 1 ? '1 Element' : '$n Elemente';
+  String _items(int n) => n == 1 ? '1 Objekt' : '$n Objekte';
 
   String _were(int n) => n == 1 ? 'ist' : 'sind';
 
@@ -83,13 +83,13 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
   @override
   String selectionBackedUp(int? count, DateTime? from, {required bool videos}) {
     final since = from == null ? '' : ' ab dem ${day(from)}';
-    final you = _say('von dir', 'von Ihnen');
+    final chosen = _say('du ausgewählt hast', 'Sie ausgewählt haben');
     return switch (count) {
-      1 => 'Das $you$since ausgewählte Element ist gesichert',
+      1 => 'Das Objekt, das $chosen, ist$since gesichert',
       null =>
-        'Die $you$since ausgewählten Fotos ${videos ? 'und Videos ' : ''}sind '
+        'Die Fotos${videos ? ' und Videos' : ''}, die $chosen, sind$since '
             'gesichert',
-      final n => 'Die $n $you$since ausgewählten Elemente sind gesichert',
+      final n => 'Die $n Objekte, die $chosen, sind$since gesichert',
     };
   }
 
@@ -105,7 +105,7 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
 
   @override
   String failedToBackUp(int n) =>
-      'Die Sicherung von ${n == 1 ? '1 Element' : '$n Elementen'} ist '
+      'Die Sicherung von ${n == 1 ? '1 Objekt' : '$n Objekten'} ist '
       'fehlgeschlagen';
 
   @override
@@ -115,8 +115,8 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
   String backingUp(int? total, int done) {
     if (total != null) {
       return total == 1
-          ? '1 Element wird gesichert'
-          : '$total Elemente werden gesichert';
+          ? '1 Objekt wird gesichert'
+          : '$total Objekte werden gesichert';
     }
     return done == 0
         ? _say(
@@ -171,8 +171,8 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
     final keep = _say('Behalte', 'Behalten Sie');
     final noun = _noun(device);
     return n == 1
-        ? '$keep dieses Element auf diesem $noun, bis Stube es bestätigt hat.'
-        : '$keep diese $n Elemente auf diesem $noun, bis Stube sie bestätigt '
+        ? '$keep dieses Objekt auf diesem $noun, bis Stube es bestätigt hat.'
+        : '$keep diese $n Objekte auf diesem $noun, bis Stube sie bestätigt '
               'hat.';
   }
 
@@ -194,7 +194,7 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
 
   @override
   String get retryFailed =>
-      'Diese Elemente konnten nicht erneut versucht werden. '
+      'Diese Objekte konnten nicht erneut versucht werden. '
       '${_say('Versuche', 'Versuchen Sie')} es noch einmal.';
 
   @override
@@ -234,8 +234,8 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
       'Der Speicher Ihres Haushalts in Stube ist voll',
     ),
     _say(
-      'Bitte die Leute in deinem Haushalt, Speicher freizugeben.',
-      'Bitten Sie die Personen in Ihrem Haushalt, Speicher freizugeben.',
+      'Bitte die Leute in deinem Haushalt, Platz zu schaffen.',
+      'Bitten Sie die Personen in Ihrem Haushalt, Platz zu schaffen.',
     ),
   );
 

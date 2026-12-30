@@ -14,22 +14,22 @@ class GermanBackupListWords extends BackupListWords {
   // Android calls the device's kind "phone" or "tablet"; in German it is a "Gerät".
   String _noun(String device) => device.startsWith('i') ? device : 'Gerät';
 
-  String _items(int n) => n == 1 ? '1 Element' : '$n Elemente';
+  String _items(int n) => n == 1 ? '1 Objekt' : '$n Objekte';
 
   String _gone(int n) =>
       '${_items(n)} ${n == 1 ? 'ist' : 'sind'} nicht mehr bei Stube';
 
   @override
   String more(int n) =>
-      'und ${n == 1 ? '1 weiteres Element' : '$n weitere Elemente'}';
+      'und ${n == 1 ? '1 weiteres Objekt' : '$n weitere Objekte'}';
 
   @override
   String couldNot(int n) => 'Nicht gesichert · $n';
 
   @override
   String withoutEditTitle(int n) => n == 1
-      ? '1 Element ist ohne ${_say('deine', 'Ihre')} Bearbeitung gesichert'
-      : '$n Elemente sind ohne ${_say('deine', 'Ihre')} Bearbeitungen gesichert';
+      ? '1 Objekt ist ohne ${_say('deine', 'Ihre')} Bearbeitung gesichert'
+      : '$n Objekte sind ohne ${_say('deine', 'Ihre')} Bearbeitungen gesichert';
 
   @override
   String withoutEditNote(int n, String device) =>
@@ -50,7 +50,7 @@ class GermanBackupListWords extends BackupListWords {
   String notConfirmed(int n) => 'Noch nicht bestätigt · $n';
 
   @override
-  String waitingTitle(int n) => 'Wartet · $n';
+  String waitingTitle(int n) => 'Ausstehend · $n';
 
   @override
   String resent(int n, {required bool off}) =>
@@ -68,15 +68,18 @@ class GermanBackupListWords extends BackupListWords {
     final which = album == null
         ? 'ein geteiltes Album'
         : 'das geteilte Album „$album“';
-    final where =
-        '„${android ? 'Ordner' : 'Alben'} auf diesem ${_noun(device)}“';
+    final list = android ? 'Ordner' : 'Alben';
+    final where = '„$list auf diesem ${_noun(device)}“';
+    final left = android ? 'das Album' : 'dieses';
     return 'Stube kann $which nicht lesen, deshalb bleibt die Prüfung offen. '
-        '${_say('Um sie ohne das Album abzuschließen, wähle nur ausgewählte und schalte es unter $where aus.', 'Um sie ohne das Album abzuschließen, wählen Sie nur ausgewählte und schalten Sie es unter $where aus.')}';
+        'Um sie ohne das Album abzuschließen, '
+        '${_say('wähle', 'wählen Sie')} unter $where nur einzelne $list aus '
+        'und ${_say('lass', 'lassen Sie')} $left weg.';
   }
 
   @override
   String get unanswered =>
-      'Stube hat bei einigen Elementen nicht geantwortet und prüft später '
+      'Stube hat bei einigen Objekten nicht geantwortet und prüft später '
       'noch einmal.';
 
   @override
@@ -133,5 +136,5 @@ class GermanBackupListWords extends BackupListWords {
   String itemTitle({required bool video}) => video ? 'Video' : 'Foto';
 
   @override
-  String get noPicture => 'Hier gibt es kein Bild von diesem Element.';
+  String get noPicture => 'Hier gibt es kein Bild von diesem Objekt.';
 }
