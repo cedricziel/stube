@@ -1347,6 +1347,28 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn an_album_place_goes_to_the_stored_copy_first() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let b = Backups::new(db).await;
+        let (old, old_file) = b.copy(db, "Old").await;
+        let (mounted, _) = b.copy(db, "Mounted").await;
+        let (stored, _) = b.copy(db, "Stored").await;
+        let mut tx = begin(db, b.tree.home).await;
+        sqlx::query("UPDATE m_photos.assets SET origin = 'external' WHERE id = $1")
+            .bind(mounted)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        b.mark(db, old).await;
+
+        b.tree.file(db, &old_file, FILE_TRASHED).await;
+
+        assert_eq!(b.in_album(db).await, (vec![old, stored], Some(stored)));
+    }
+
+    #[tokio::test]
     async fn restore_makes_no_double() {
         let test_db = migrated().await;
         let db = test_db.db();
@@ -1364,7 +1386,7 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert_eq!(listed.ids, [old]);
-        let in_album = listed.among([(old, false), (new, false)]);
+        let in_album = listed.among([(old, 0), (new, 0)]);
         assert_eq!(in_album.ids, [old]);
     }
 

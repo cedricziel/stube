@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::album_items::ALBUM_UPDATED;
 use crate::albums::{COLLECTION, asset_id, global_id};
+use crate::copies::rank;
 
 /// The most assets one album event names; small under test so that splitting is exercised.
 const EVENT_ASSETS: usize = if cfg!(test) { 2 } else { 1000 };
@@ -29,16 +30,18 @@ pub(crate) async fn hand_over(
 ) -> Result<(), Problem> {
     // The lateral join with `OFFSET 0` keeps the lookup by content hash whatever the
     // planner believes about the table.
-    let twins: Vec<Twin> = sqlx::query_as(
-        "SELECT l.id AS leaving, l.file_id AS file, l.content_blake3 AS content, twin.id AS target, \
-                twin.state = 'failed' AS failed \
+    let twins: Vec<Twin> = sqlx::query_as(concat!(
+        "SELECT l.id AS leaving, l.file_id AS file, l.content_blake3 AS content, \
+                twin.id AS target, ",
+        rank!("twin"),
+        " AS rank \
            FROM m_photos.assets l CROSS JOIN LATERAL ( \
-             SELECT t.id, t.state FROM m_photos.assets t \
+             SELECT t.id, t.state, t.origin FROM m_photos.assets t \
               WHERE t.household_id = l.household_id AND t.content_blake3 = l.content_blake3 \
                 AND t.space_id = l.space_id AND t.trashed_at IS NULL AND t.id <> ALL($2) \
              OFFSET 0) twin \
-          WHERE l.household_id = $1 AND l.id = ANY($2)",
-    )
+          WHERE l.household_id = $1 AND l.id = ANY($2)"
+    ))
     .bind(tx.household())
     .bind(leaving)
     .fetch_all(tx.conn())
@@ -59,7 +62,7 @@ struct Twin {
     file: Uuid,
     content: Vec<u8>,
     target: Uuid,
-    failed: bool,
+    rank: i32,
 }
 
 /// Assets or files to ask about, per account.
@@ -188,8 +191,8 @@ struct Place {
     owner: Uuid,
     leaving: Vec<Uuid>,
     /// Copies that stay and are in the album already, ranked as listings rank them.
-    present: BTreeSet<(bool, Uuid)>,
-    targets: BTreeSet<(bool, Uuid)>,
+    present: BTreeSet<(i32, Uuid)>,
+    targets: BTreeSet<(i32, Uuid)>,
 }
 
 /// Moves each leaving copy's album place to one remaining copy, per adder, if that adder holds
@@ -230,7 +233,7 @@ async fn places(
         place
             .leaving
             .retain(|asset| old.contains(&(*adder, file_of[asset])));
-        let held = |ranked: &BTreeSet<(bool, Uuid)>| {
+        let held = |ranked: &BTreeSet<(i32, Uuid)>| {
             ranked
                 .iter()
                 .map(|(_, asset)| *asset)
@@ -311,8 +314,8 @@ impl Moves {
     }
 }
 
-/// `(album, owner, adder, asset, failed, content)` of an album item.
-type Item = (Uuid, Uuid, Uuid, Uuid, bool, Option<Vec<u8>>);
+/// `(album, owner, adder, asset, rank, content)` of an album item.
+type Item = (Uuid, Uuid, Uuid, Uuid, i32, Option<Vec<u8>>);
 
 /// Places by album, content and adder.
 type Places = BTreeMap<(Uuid, Vec<u8>, Uuid), Place>;
@@ -344,14 +347,16 @@ async fn album_places(
     }
     let contents: BTreeSet<&[u8]> = twins.iter().map(|twin| twin.content.as_slice()).collect();
     // Items that stay count whatever their space: they show the same photo in the album.
-    let items: Vec<Item> = sqlx::query_as(
-        "SELECT al.id, al.owner_account, i.added_by, i.asset_id, a.state = 'failed', a.content_blake3 \
+    let items: Vec<Item> = sqlx::query_as(concat!(
+        "SELECT al.id, al.owner_account, i.added_by, i.asset_id, ",
+        rank!("a"),
+        ", a.content_blake3 \
            FROM albums al \
            JOIN album_items i ON i.household_id = al.household_id AND i.album_id = al.id \
            JOIN m_photos.assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
           WHERE al.household_id = $1 AND al.id = ANY($2) \
-            AND (a.id = ANY($3) OR (a.trashed_at IS NULL AND a.content_blake3 = ANY($4)))",
-    )
+            AND (a.id = ANY($3) OR (a.trashed_at IS NULL AND a.content_blake3 = ANY($4)))"
+    ))
     .bind(tx.household())
     .bind(&albums)
     .bind(of.keys().copied().collect::<Vec<_>>())
@@ -366,7 +371,7 @@ async fn album_places(
     .map_err(|error| Problem::internal(&error))?;
     let leaving: HashSet<Uuid> = leaving.iter().copied().collect();
     let mut staying = Vec::new();
-    for (album, owner, adder, asset, failed, content) in items {
+    for (album, owner, adder, asset, rank, content) in items {
         if let Some(twins) = of.get(&asset) {
             let place = places
                 .entry((album, twins[0].content.clone(), adder))
@@ -375,14 +380,14 @@ async fn album_places(
             place.leaving.push(asset);
             place
                 .targets
-                .extend(twins.iter().map(|twin| (twin.failed, twin.target)));
+                .extend(twins.iter().map(|twin| (twin.rank, twin.target)));
         } else if !leaving.contains(&asset) {
-            staying.push((album, adder, asset, failed, content));
+            staying.push((album, adder, asset, rank, content));
         }
     }
-    for (album, adder, asset, failed, content) in staying {
+    for (album, adder, asset, rank, content) in staying {
         if let Some(place) = content.and_then(|content| places.get_mut(&(album, content, adder))) {
-            place.present.insert((failed, asset));
+            place.present.insert((rank, asset));
         }
     }
     Ok(places)

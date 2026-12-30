@@ -80,7 +80,7 @@ Photos SHALL read an existing library in batches of at most 4 photos and 64 MiB 
 
 ### Requirement: Reading photos gives way to uploads and previews
 
-Photos SHALL NOT start a batch while previews of the household's photos are being made. A photo whose preview has made no progress for 10 minutes SHALL NOT hold it back. Reading SHALL use a queue of its own, and no database transaction SHALL be open while the worker computes.
+Photos SHALL NOT start a batch while previews of the household's photos are being made. A photo whose preview has made no progress for 10 minutes, and any photo in a mounted folder, SHALL NOT hold it back. Reading SHALL use a queue of its own, and no database transaction SHALL be open while the worker computes.
 
 #### Scenario: A phone backup during the first reading
 
@@ -91,6 +91,11 @@ Photos SHALL NOT start a batch while previews of the household's photos are bein
 
 - **WHEN** one photo has waited for its preview for 11 minutes because its disk is not connected, and no other preview was made in the last 2 minutes
 - **THEN** the reading goes on
+
+#### Scenario: A large mounted folder
+
+- **WHEN** previews of 50,000 photos in a mounted folder are being made and a member uploads a photo
+- **THEN** the uploaded photo is read as soon as it has its preview
 
 #### Scenario: Other jobs while the worker hangs
 
