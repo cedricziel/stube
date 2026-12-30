@@ -151,7 +151,7 @@ async fn waiting_request_gets_the_access_of_now() {
                     None
                 }
             };
-            let (answer, ()) = in_time(async {
+            let (answer, ()) = in_time(Box::pin(async {
                 tokio::join!(save(&ctx, &bert, club, phone), async {
                     waiting(&db, 1).await;
                     if let Some(sharing) = sharing {
@@ -159,7 +159,7 @@ async fn waiting_request_gets_the_access_of_now() {
                     }
                     members.commit().await.unwrap();
                 })
-            })
+            }))
             .await;
             assert_eq!(answer, status, "{change} phone:{phone}");
             assert_eq!(tasks(&ctx, &home, club).await, 0);
@@ -184,14 +184,14 @@ async fn nothing_is_saved_after_a_share_ended() {
         sharing.commit().await.unwrap();
         tasks(&ctx, &home, club).await
     };
-    let (then, ()) = in_time(async {
+    let (then, ()) = in_time(Box::pin(async {
         tokio::join!(ended, async {
             let limit = Duration::from_secs(2);
             let _ = tokio::time::timeout(limit, waiting(&db, 1)).await;
             saving.add_item_to("Rope", Some(club)).await.unwrap();
             saving.into_transaction().commit().await.unwrap();
         })
-    })
+    }))
     .await;
     assert_eq!((then, tasks(&ctx, &home, club).await), (1, 1));
 }
@@ -223,14 +223,14 @@ async fn two_that_change_access_at_once_both_succeed() {
     for round in 0..5 {
         let create = json!({"name": format!("New {round}"), "kind": "added"});
         let gone = |at: usize| json!({"id": lists[at], "revision": revisions[at]});
-        let done = in_time(async {
+        let done = in_time(Box::pin(async {
             tokio::join!(
                 ask(&people[0], "create_list", create.clone()),
                 ask(&people[1], "create_list", create.clone()),
                 ask(&people[0], "delete_list", gone(0)),
                 ask(&people[1], "delete_list", gone(1)),
             )
-        })
+        }))
         .await;
         for done in [done.0, done.1, done.2, done.3] {
             done.unwrap();
