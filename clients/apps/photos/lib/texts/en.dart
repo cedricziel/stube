@@ -1,3 +1,5 @@
+import 'package:stube_ui/stube_ui.dart' show shownAddress;
+
 import '../account_selection.dart' show SignOutRecoveryStatus;
 import '../device_word.dart';
 import 'backup_words.dart';
@@ -117,7 +119,7 @@ class EnglishPhotosTexts extends PhotosTexts {
   @override
   String get followsServer => 'You chose to follow this server.';
   @override
-  String dontFollow(Uri server) => "Don't follow $server";
+  String dontFollow(Uri server) => "Don't follow ${shownAddress(server)}";
   @override
   String get choiceNotSaved =>
       "Couldn't save your choice on this $_device. Try again.";

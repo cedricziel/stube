@@ -90,7 +90,7 @@ void main() {
 
     final heading = tester.getSemantics(find.text('Find your Stube'));
     expect(heading.getSemanticsData().flagsCollection.isHeader, isTrue);
-    expect(find.text(home), findsOneWidget);
+    expect(find.text('home.example.org'), findsOneWidget);
     expect(find.text('Found'), findsOneWidget);
     expect(
       tester
@@ -117,8 +117,10 @@ void main() {
 
     await connect(tester, home);
 
-    final row = tester.getSemantics(find.text(home)).getSemanticsData();
-    expect(row.label, allOf(contains(home), contains('Found')));
+    final row = tester
+        .getSemantics(find.text('home.example.org'))
+        .getSemanticsData();
+    expect(row.label, allOf(contains('home.example.org'), contains('Found')));
     expect(row.flagsCollection.isLiveRegion, isTrue);
     expect(row.flagsCollection.isFocused, Tristate.isTrue);
     semantics.dispose();
@@ -176,7 +178,14 @@ void main() {
       await connect(tester, long);
 
       expect(tester.takeException(), isNull, reason: 'no overflow');
-      final row = tester.getRect(find.text(long));
+      final row = tester.getRect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Text &&
+              (widget.semanticsLabel ?? widget.data) ==
+                  shownAddress(Uri.parse(long)),
+        ),
+      );
       expect(row.left, greaterThanOrEqualTo(0));
       expect(row.right, lessThanOrEqualTo(320));
       expect(

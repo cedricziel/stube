@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart' show shownAddress;
 
 import 'support/app_fixture.dart';
 import 'support/consent_fixture.dart';
@@ -48,7 +49,13 @@ void main() {
   /// Every control of the pending step can be used.
   void expectUsable(WidgetTester tester) {
     expect(enabled(tester, c.signIn()), isTrue);
-    expect(enabled(tester, c.textButton("Don't follow $home")), isTrue);
+    expect(
+      enabled(
+        tester,
+        c.textButton("Don't follow ${shownAddress(Uri.parse(home))}"),
+      ),
+      isTrue,
+    );
     expect(enabled(tester, c.textButton('Use a different address')), isTrue);
     expect(
       enabled(
@@ -91,7 +98,7 @@ void main() {
             reason: 'not kept under S2 or S1',
           );
           expect(c.kept(), before);
-          expect(c.text(_second), findsOneWidget);
+          expect(c.text(shownAddress(Uri.parse(_second))), findsOneWidget);
           expect(c.text('Sign-in was cancelled.'), findsNothing);
           expect(c.signInEnabled(tester), isTrue);
           expect(c.logged, ['sign_in_abandoned']);
@@ -125,10 +132,18 @@ void main() {
         await c.followHomeWithDan(tester);
         final gate = Completer<void>();
         await c.pumpApp(tester, write: slowWrite(gate, fail: fail));
-        await tester.tap(c.textButton("Don't follow $home"));
+        await tester.tap(
+          c.textButton("Don't follow ${shownAddress(Uri.parse(home))}"),
+        );
         await tester.pump();
         expect(enabled(tester, c.signIn()), isFalse, reason: 'while it saves');
-        expect(enabled(tester, c.textButton("Don't follow $home")), isFalse);
+        expect(
+          enabled(
+            tester,
+            c.textButton("Don't follow ${shownAddress(Uri.parse(home))}"),
+          ),
+          isFalse,
+        );
 
         gate.complete();
         await settle(
@@ -180,7 +195,10 @@ void main() {
         );
         await tester.tap(find.byTooltip('Back'));
         await tester.pump();
-        expect(c.text('Sign in to $home'), findsOneWidget);
+        expect(
+          c.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+          findsOneWidget,
+        );
       });
     }
   });

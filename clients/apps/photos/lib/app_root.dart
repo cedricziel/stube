@@ -3132,9 +3132,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
                         key: const ValueKey<String>('photos-library-reauth'),
                         app: photosOAuthApp,
                         server: expected.server,
-                        title: StubeTexts.of(dialogContext).signInTo(
-                          '${canonicalOrigin(expected.server.origin)}',
-                        ),
+                        title: StubeTexts.of(dialogContext)
+                            .signInTo(shownAddress(expected.server.origin)),
                         sessions: services.sessions,
                         browser: widget.browser,
                         httpClient: widget.httpClient,
@@ -4370,8 +4369,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           body: _panel(
             services!,
             page.server,
-            StubeTexts.of(context)
-                .signInTo('${canonicalOrigin(page.server.origin)}'),
+            StubeTexts.of(context).signInTo(shownAddress(page.server.origin)),
             page.notice,
             () => _useAnotherAddress(page),
             declineLabel: page.pending == null
