@@ -49,7 +49,7 @@ If Files changed again, repeat the comparison. Restart the regular command after
 
 Press Ctrl+C to pause. Run `dart run bin/stube.dart disconnect` to forget the pairing offline. Confirm only after saving any unsent work. Any queued upload snapshots are saved in separate `Unsent-` folders under `~/.stube-linux`. Both the local documents and the files on the server remain. Access revocation also leaves local copies on this computer.
 
-After a remote update, check the printed `Previous-` folder for late saves from an editor that was already open. An interrupted exchange pauses that document. Copy both drafts somewhere safe, disconnect and pair again. Keep enough free space for snapshots and previous copies. Remove old comparison and previous copies manually only after closing editors and checking the contents.
+After a remote update, check the printed `Previous-` folder for late saves from an editor that was already open. An interrupted exchange pauses that document. If Files changes a document during its download, the check reports **Changed in Files during download. Will check again** and checks the new revision on the next pass. Copy both drafts somewhere safe, disconnect and pair again. Keep enough free space for snapshots and previous copies. Remove old comparison and previous copies manually only after closing editors and checking the contents.
 
 If the server was rebuilt and the browser no longer recognizes the command, run `dart run bin/stube.dart reset-login` and sign in again.
 

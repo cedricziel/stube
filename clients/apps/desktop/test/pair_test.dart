@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -11,7 +12,24 @@ import '../bin/stube.dart';
 import 'login_test.dart' show folder;
 
 final id = folder.replaceFirst('folder', 'file');
+const secondId = 'stube:files:file:00000000-0000-4000-8000-000000000003';
 const owner = ['https://home.example', 'account', 'household'];
+Map<String, Object?> fileJson(
+  String id,
+  String name,
+  String text,
+  int version, {
+  int size = 0,
+}) => {
+  'id': id,
+  'kind': 'file',
+  'size': size,
+  'origin': 'managed',
+  'name': name,
+  'blake3': digest(utf8.encode(text)),
+  'content_version': version,
+  'parent': folder,
+};
 void main() {
   late Directory home;
   late Pair pair;
@@ -20,7 +38,11 @@ void main() {
   var body = 'train';
   var name = 'Trip.txt';
   var size = 0;
+  var version = 1;
   var transfers = 0;
+  var twoFiles = false;
+  String? freshBlake3;
+  Object? nodeFailure;
   late StubeClient client;
   void Function()? during;
   File draft() => File('${pair.local.path}/Trip.txt');
@@ -31,29 +53,39 @@ void main() {
     denied = false;
     name = 'Trip.txt';
     body = 'train';
+    version = 1;
+    twoFiles = false;
+    freshBlake3 = null;
+    nodeFailure = null;
     transfers = 0;
     client = StubeClient(
       baseUrl: Uri.https('home.example'),
       httpClient: MockClient((request) async {
         if (denied) return http.Response('{}', 404);
+        final second = request.url.path.contains(secondId.split(':').last);
         if (request.url.path.endsWith('/content')) {
           transfers++;
           if (interrupted) return http.Response('bad', 200);
           during?.call();
-          return http.Response(body, 200);
+          return http.Response(second ? 'map' : body, 200);
+        }
+        if (request.url.path.contains('/nodes/')) {
+          final failure = nodeFailure;
+          if (failure is int) return http.Response('{}', failure);
+          if (failure != null) throw failure;
+          final node = fileJson(id, name, body, version, size: size);
+          if (freshBlake3 != null) node['blake3'] = freshBlake3;
+          return http.Response(
+            jsonEncode(node),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
         }
         return http.Response(
           jsonEncode({
             'items': [
-              {
-                'id': id,
-                'kind': 'file',
-                'size': size,
-                'origin': 'managed',
-                'name': name,
-                'blake3': digest(utf8.encode(body)),
-                'parent': folder,
-              },
+              fileJson(id, name, body, version, size: size),
+              if (twoFiles) fileJson(secondId, 'Map.txt', 'map', 1),
             ],
             'next_cursor': null,
           }),
@@ -189,6 +221,81 @@ void main() {
     };
     await expectLater(pair.check(), throwsStateError);
     expect(draft().readAsStringSync(), 'train');
+  });
+  test('revision_during_download_retries_next_pass', () async {
+    await pair.start(folder);
+    final checked = pair.lastCheck;
+    body = 'bike';
+    version = 2;
+    during = () {
+      body = 'canoe';
+      version = 3;
+    };
+    await watchOnce(pair);
+    expect(draft().readAsStringSync(), 'train');
+    expect(pair.lastCheck, checked);
+    during = null;
+    await watchOnce(pair);
+    expect(draft().readAsStringSync(), 'canoe');
+  });
+  test('revision_during_first_download_continues', () async {
+    body = 'bike';
+    version = 2;
+    twoFiles = true;
+    during = () {
+      body = 'canoe';
+      version = 3;
+      during = null;
+    };
+    final results = <String>[];
+    final session = Pair(home, client, owner, progress: results.add);
+    await session.start(folder);
+    expect(File('${session.local.path}/Trip.txt').existsSync(), isFalse);
+    expect(File('${session.local.path}/Map.txt').readAsStringSync(), 'map');
+    expect(
+      results,
+      contains('Changed in Files during download. Will check again "Trip.txt"'),
+    );
+    expect(results, contains('Verified "Map.txt"'));
+  });
+  test('corrupt_download_stops', () async {
+    await pair.start(folder);
+    Future<void> guard(
+      String label, {
+      int v = 2,
+      String? digestAfter,
+      String? nameAfter,
+      Object? fail,
+      Matcher error = const TypeMatcher<StateError>(),
+    }) async {
+      body = 'bike';
+      version = 2;
+      name = 'Trip.txt';
+      size = 0;
+      freshBlake3 = digestAfter == null
+          ? null
+          : digest(utf8.encode(digestAfter));
+      nodeFailure = fail;
+      during = () {
+        body = 'canoe';
+        version = v;
+        if (nameAfter != null) name = nameAfter;
+      };
+      await expectLater(pair.check(), throwsA(error), reason: label);
+      expect(draft().readAsStringSync(), 'train', reason: label);
+    }
+
+    await guard('same version');
+    await guard('higher version, wrong digest', v: 3, digestAfter: 'other');
+    await guard('lower version', v: 1);
+    await guard('moved file', v: 3, nameAfter: 'Moved.txt');
+    await guard('getNode times out', v: 3, fail: TimeoutException('timeout'));
+    await guard(
+      'getNode answers 403',
+      v: 3,
+      fail: 403,
+      error: isA<StubeProblem>(),
+    );
   });
   test('edit_during_download_survives', () async {
     await pair.start(folder);
