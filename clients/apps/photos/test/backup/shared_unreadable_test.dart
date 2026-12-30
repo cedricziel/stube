@@ -155,7 +155,8 @@ void main() {
       freeBytes: () async => 100 << 30,
       onStaged: (item) async => handed.add(item.key.localId),
       sharedStillThere: () => assetsStillShared(library, {'trip'}),
-      covers: (_) => !unlisted,
+      covers: (row) =>
+          listingWouldHave(row, includeVideos: true, sharedUnlisted: unlisted),
       retrySharedNow: backUpNow,
       clock: () => now,
       readTimeout: const Duration(milliseconds: 100),
@@ -376,12 +377,72 @@ void main() {
       library.level = LibraryAccess.limited;
       await run();
       expect(await row('gone'), isNotNull);
+    });
 
-      library
-        ..level = LibraryAccess.full
-        ..listingFails = true;
+    test('one_gone_does_not_wait_for_a_shared_album_to_be_listed', () async {
+      library.own = [_asset('gone'), _asset('own')];
+      library.openFails['gone'] = const LibraryOriginalUnavailable();
       await run();
-      expect(await row('gone'), isNotNull);
+      library
+        ..own = [_asset('own')]
+        ..listingFails = true;
+
+      await run();
+
+      expect(await row('gone'), isNull);
+    });
+
+    test('one_that_failed_and_is_gone_is_forgotten', () async {
+      library.own = [_asset('gone'), _asset('own')];
+      library.openFails['gone'] = StateError('damaged');
+      for (var i = 0; i < BackupLedger.maxAttempts; i++) {
+        await run();
+      }
+      expect((await row('gone'))!.status, 'failed');
+
+      library.own = [_asset('own')];
+      await run();
+
+      expect(await row('gone'), isNull);
+    });
+
+    test('one_changed_after_its_backup_and_gone_is_backed_up', () async {
+      const key = AssetKey(
+        deviceId: 'dev-1',
+        localId: 'gone',
+        resource: 'photo',
+      );
+      library.own = [_asset('gone'), _asset('own')];
+      await run();
+      await ledger.markLinking(key);
+      await ledger.markDone(
+        key,
+        fileId: 'stube:files:file:1',
+        fileName: 'gone.jpg',
+      );
+      final sent = (await row('gone'))!.fileBlake3;
+      final changed = LibraryAsset(
+        localId: 'gone',
+        kind: LibraryKind.photo,
+        originalName: 'gone.jpg',
+        modifiedAt: _t0.add(const Duration(days: 1)),
+      );
+      library.own = [changed, _asset('own')];
+      library.openFails['gone'] = const LibraryOriginalUnavailable();
+      await run();
+      expect((await row('gone'))!.status, 'hashing');
+
+      library.own = [_asset('own')];
+      await run();
+
+      final settled = (await row('gone'))!;
+      expect((settled.status, settled.lastProblem), ('done', null));
+      expect((settled.fileId, settled.blake3), ('stube:files:file:1', sent));
+
+      // Taken back out of the trash, its change still has to be sent.
+      library.own = [changed, _asset('own')];
+      final counts = await run();
+      expect(counts.waitingForOriginal, 1);
     });
   });
 }
