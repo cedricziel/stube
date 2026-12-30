@@ -127,6 +127,77 @@ void main() {
     expect(words.deviceDecides('phone'), startsWith('Ihr Gerät entscheidet'));
   });
 
+  test('an_item_reason_names_the_button_beside_it_or_none', () {
+    const holds = [
+      PhotosBackupHold.originalCloud,
+      PhotosBackupHold.originalEdit,
+      PhotosBackupHold.originalOffline,
+      PhotosBackupHold.unreadableOriginal,
+      PhotosBackupHold.originalPhoneFull,
+    ];
+    for (final hold in holds) {
+      for (final (words, now, again) in [
+        (const EnglishBackupWords(), 'Back up now', 'Try again'),
+        (const GermanBackupWords(), 'Jetzt sichern', 'Erneut versuchen'),
+        (
+          const GermanBackupWords(formal: true),
+          'Jetzt sichern',
+          'Erneut versuchen',
+        ),
+      ]) {
+        String says(PhotosBackupButton button) =>
+            hold.messageOn(TargetPlatform.iOS, words: words, button: button);
+        final asIs = says(PhotosBackupButton.backUpNow);
+        expect(says(PhotosBackupButton.tryAgain), asIs.replaceAll(now, again));
+        final none = says(PhotosBackupButton.none);
+        expect(none, isNot(contains(now)), reason: none);
+        expect(none, isNot(matches('[Pp]ress|Tippe|tippe|Tippen|tippen')));
+        expect(none, endsWith('.'));
+        expect(asIs, startsWith(none.substring(0, none.length - 1)));
+      }
+    }
+  });
+
+  test('no_reason_names_a_button_where_there_is_none', () {
+    // A button by its name, or being told to press one.
+    final button = RegExp(
+      'Back up now|Jetzt sichern|Try again|Erneut versuchen|'
+      r'\b[Pp]ress\b|\b[Tt]ippe\b|\b[Tt]ippen Sie\b',
+    );
+    final named = <String>[];
+    for (final hold in PhotosBackupHold.values) {
+      for (final words in const [
+        EnglishBackupWords(),
+        GermanBackupWords(),
+        GermanBackupWords(formal: true),
+      ]) {
+        for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+          for (final automatic in [false, true]) {
+            for (final says in [
+              hold.messageOn(
+                platform,
+                automatic: automatic,
+                words: words,
+                button: PhotosBackupButton.none,
+              ),
+              hold.itemLabelOn(
+                platform,
+                automatic: automatic,
+                words: words,
+                button: PhotosBackupButton.none,
+              ),
+            ]) {
+              if (button.hasMatch(says) || says.trim().isEmpty) {
+                named.add('${hold.name}: $says');
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(named.toSet(), isEmpty);
+  });
+
   test('android_names_no_icloud', () {
     expect(
       PhotosBackupHold.unreadableOriginal.messageOn(

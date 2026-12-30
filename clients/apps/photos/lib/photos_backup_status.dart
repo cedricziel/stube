@@ -6,6 +6,25 @@ import 'package:flutter/foundation.dart'
 import 'device_word.dart';
 import 'texts/backup_words.dart';
 
+/// The button a reason can tell the person to press.
+enum PhotosBackupButton {
+  /// "Back up now", at the bottom of the screen.
+  backUpNow,
+
+  /// "Try again", on the item's own row.
+  tryAgain,
+
+  /// Nothing to press where the reason is shown: it names no button.
+  none,
+}
+
+String _naming(String reason, PhotosBackupButton button) =>
+    button == PhotosBackupButton.tryAgain
+    ? reason
+          .replaceAll('Back up now', 'Try again')
+          .replaceAll('Jetzt sichern', 'Erneut versuchen')
+    : reason;
+
 /// Why the backup is not sending, or why one item is not backed up yet.
 ///
 /// The words are the ones the person reads; the engine decides which hold applies, this file
@@ -296,35 +315,92 @@ enum PhotosBackupHold {
 
   /// [message] as [platform] reads it, with the device's name: only Apple's have an iCloud.
   /// With [automatic] the phone also backs up by itself, so a hold that a later run can end
-  /// says so.
+  /// says so. [button] is what a reason tells the person to press.
   String messageOn(
     TargetPlatform platform, {
     bool automatic = false,
     BackupWords words = const EnglishBackupWords(),
-  }) =>
-      words.hold(
-        this,
-        device: deviceWord(platform),
-        android: platform == TargetPlatform.android,
-        automatic: automatic,
-        short: false,
-      ) ??
-      _on(platform, (automatic ? _automatic : null) ?? _message);
+    PhotosBackupButton button = PhotosBackupButton.backUpNow,
+  }) => _naming(
+    words.hold(
+          this,
+          device: deviceWord(platform),
+          android: platform == TargetPlatform.android,
+          automatic: automatic,
+          press: button != PhotosBackupButton.none,
+          short: false,
+        ) ??
+        _on(
+          platform,
+          (automatic ? _automatic : null) ??
+              (button == PhotosBackupButton.none ? _unpressed : null) ??
+              _message,
+        ),
+    button,
+  );
 
   /// [itemLabel] as [platform] reads it; for [automatic] see [messageOn].
   String itemLabelOn(
     TargetPlatform platform, {
     bool automatic = false,
     BackupWords words = const EnglishBackupWords(),
-  }) =>
-      words.hold(
-        this,
-        device: deviceWord(platform),
-        android: platform == TargetPlatform.android,
-        automatic: automatic,
-        short: true,
-      ) ??
-      _on(platform, _short ?? (automatic ? _automatic : null) ?? _message);
+    PhotosBackupButton button = PhotosBackupButton.backUpNow,
+  }) => _naming(
+    words.hold(
+          this,
+          device: deviceWord(platform),
+          android: platform == TargetPlatform.android,
+          automatic: automatic,
+          press: button != PhotosBackupButton.none,
+          short: true,
+        ) ??
+        _on(
+          platform,
+          _short ??
+              (automatic ? _automatic : null) ??
+              (button == PhotosBackupButton.none ? _unpressed : null) ??
+              _message,
+        ),
+    button,
+  );
+
+  /// Whether it is a wait on one item itself, which "Try again" can be pressed for.
+  bool get triesOneItem => const {
+    originalCloud,
+    originalEdit,
+    originalOffline,
+    unreadableOriginal,
+    unreadableShared,
+  }.contains(this);
+
+  /// The words where there is no button to name; null where [message] names none.
+  String? get _unpressed => switch (this) {
+    serverStillBusy => 'Stube is busy, so some items are not backed up yet.',
+    notStarted => 'Not backed up yet',
+    stillWaiting => 'Still waiting',
+    waitingForSpace =>
+      'Paused: your {device} is too full to send the next item. '
+          'Free up space.',
+    waitingForOriginal => 'Some items could not be read from this {device} or iCloud, so they are not backed up yet.',
+    waitingForLocation =>
+      'Your photos wait until you allow access to their location: open '
+          'Settings and allow Stube Photos to use your photos and their '
+          'location.',
+    unreadableOriginal =>
+      'Could not be read from this {device} or iCloud. Open it once in Photos.',
+    originalOffline =>
+      'It has to come from iCloud, and there was no connection. Connect to '
+          'Wi-Fi.',
+    originalPhoneFull =>
+      'Your {device} is too full to prepare it. Free up space.',
+    originalCloud =>
+      'iCloud did not deliver it. Open it in Photos and wait until it has '
+          'loaded.',
+    originalEdit =>
+      'Its edited version could not be read. Check your internet connection, '
+          'or open it in Photos and wait until it has loaded.',
+    _ => null,
+  };
 
   /// The words while the phone also backs up by itself; null where they are the same.
   String? get _automatic => switch (this) {
