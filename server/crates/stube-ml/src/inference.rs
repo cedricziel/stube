@@ -26,6 +26,7 @@ type FaceQueue = BatchQueue<Bytes, FaceOutput, crate::faces::FaceError>;
 
 #[derive(Clone, Copy)]
 struct InferencePolicy {
+    threads: usize,
     max_batch: usize,
     max_queue: usize,
     batch_wait: Duration,
@@ -106,6 +107,7 @@ impl InferenceSet {
             entries,
             model_dir,
             InferencePolicy {
+                threads: crate::config::Config::default().threads,
                 max_batch,
                 max_queue,
                 batch_wait,
@@ -127,6 +129,7 @@ impl InferenceSet {
             entries,
             model_dir,
             InferencePolicy {
+                threads: config.threads,
                 max_batch: config.max_batch,
                 max_queue: config.max_queue,
                 batch_wait: config.batch_wait,
@@ -174,7 +177,7 @@ impl InferenceSet {
             .iter()
             .filter(|entry| entry.task == Task::ImageText)
         {
-            let result = load_model(entry, model_dir);
+            let result = load_model(entry, model_dir, policy.threads);
             match result {
                 Ok(model) => {
                     models.insert(entry.key.clone(), Arc::new(model));
@@ -193,7 +196,8 @@ impl InferenceSet {
             .iter()
             .map(|(key, model)| (key.clone(), make_text_queue(model, policy)))
             .collect();
-        let (faces, face_errors) = crate::faces::InferenceSet::load(&eligible, model_dir);
+        let (faces, face_errors) =
+            crate::faces::InferenceSet::load(&eligible, model_dir, policy.threads);
         for (key, _) in &face_errors {
             memory.unload(key);
         }
@@ -321,7 +325,7 @@ impl InferenceSet {
     ) -> Result<(), InferenceError> {
         let mut visual = model.visual.lock().unwrap_or_else(PoisonError::into_inner);
         if visual.is_none() {
-            let (session, input, output) = load_visual(&model.visual_path)?;
+            let (session, input, output) = load_visual(&model.visual_path, self.policy.threads)?;
             if input != model.image_input || output != model.image_output {
                 return Err(InferenceError::Runtime);
             }
@@ -481,27 +485,29 @@ impl InferenceSet {
         self.unload_sessions(&evicted);
 
         let result = match entry.task {
-            Task::ImageText => load_model(entry, &self.model_dir).map(|model| {
-                let model = Arc::new(model);
-                self.image_queues
-                    .write()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(key.clone(), make_image_queue(&model, self.policy));
-                self.text_queues
-                    .write()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(key.clone(), make_text_queue(&model, self.policy));
-                self.models
-                    .write()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(key.clone(), model);
-            }),
+            Task::ImageText => {
+                load_model(entry, &self.model_dir, self.policy.threads).map(|model| {
+                    let model = Arc::new(model);
+                    self.image_queues
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(key.clone(), make_image_queue(&model, self.policy));
+                    self.text_queues
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(key.clone(), make_text_queue(&model, self.policy));
+                    self.models
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(key.clone(), model);
+                })
+            }
             Task::Face => {
                 let result = self
                     .faces
                     .write()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .load_one(entry, &self.model_dir)
+                    .load_one(entry, &self.model_dir, self.policy.threads)
                     .map_err(|_| InferenceError::Runtime);
                 if result.is_ok() {
                     self.face_queues
@@ -571,15 +577,16 @@ impl Drop for ModelUse<'_> {
     }
 }
 
-fn load_model(entry: &CatalogEntry, model_dir: &Path) -> Result<ImageTextModel, InferenceError> {
+fn load_model(
+    entry: &CatalogEntry,
+    model_dir: &Path,
+    threads: usize,
+) -> Result<ImageTextModel, InferenceError> {
     let visual_path = ModelSet::model_file(model_dir, &entry.key, "visual.onnx");
     let text_path = ModelSet::model_file(model_dir, &entry.key, "textual.onnx");
     let tokenizer_path = ModelSet::model_file(model_dir, &entry.key, "tokenizer.json");
-    let (visual, image_input, image_output) = load_visual(&visual_path)?;
-    let textual = Session::builder()
-        .map_err(|_| InferenceError::Runtime)?
-        .commit_from_file(text_path)
-        .map_err(|_| InferenceError::Runtime)?;
+    let (visual, image_input, image_output) = load_visual(&visual_path, threads)?;
+    let textual = crate::session::open(text_path, threads).map_err(|_| InferenceError::Runtime)?;
     let tokenizer = Tokenizer::from_file(tokenizer_path).map_err(|_| InferenceError::Tokenizer)?;
     let context_length = entry.context_length.ok_or(InferenceError::Catalog)?;
     let tokenizer = fixed_length(tokenizer, context_length)?;
@@ -690,11 +697,8 @@ fn tokenize(
     Ok((ids, mask))
 }
 
-fn load_visual(path: &Path) -> Result<(Session, String, String), InferenceError> {
-    let visual = Session::builder()
-        .map_err(|_| InferenceError::Runtime)?
-        .commit_from_file(path)
-        .map_err(|_| InferenceError::Runtime)?;
+fn load_visual(path: &Path, threads: usize) -> Result<(Session, String, String), InferenceError> {
+    let visual = crate::session::open(path, threads).map_err(|_| InferenceError::Runtime)?;
     let input = visual
         .inputs()
         .first()

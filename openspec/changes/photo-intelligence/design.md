@@ -143,7 +143,7 @@ Security: the token is ≥ 32 bytes from a file with no group or other permissio
 
 ### D4. Batching and NAS resource limits
 
-Per model, one `BatchQueue`: requests enqueue their images and await a oneshot. The runner takes up to `max_batch` images, waiting at most `batch_wait` after the first, preprocesses on a rayon pool of `threads`, runs one ONNX session call and splits the results. Text and image towers have separate queues so queries never wait behind a 16-image batch; the text queue has `max_batch` 32 and `batch_wait` 5 ms.
+Per model, one `BatchQueue`: requests enqueue their images and await a oneshot. The runner takes up to `max_batch` images, waiting at most `batch_wait` after the first, preprocesses them one after the other, runs one ONNX session call and splits the results. Text and image towers have separate queues so queries never wait behind a 16-image batch; the text queue has `max_batch` 32 and `batch_wait` 5 ms.
 
 | setting (env `STUBE_ML_*` or `stube-ml.toml`) | default | note |
 | --- | --- | --- |
@@ -152,7 +152,7 @@ Per model, one `BatchQueue`: requests enqueue their images and await a oneshot. 
 | `model_dir` | `/models` | read-only at serve time |
 | `models` | `default` | profile (`default`, `quality`) or explicit keys |
 | `device` | `cpu` | only `cpu` in the MVP; any other value refuses startup (F4) |
-| `threads` | `min(4, max(1, cores/2))` | intra-op threads per session and preprocessing pool; leaves half a NAS CPU for Postgres and file serving |
+| `threads` | `min(4, max(1, cores/2))` | intra-op threads per session (text, picture and both face sessions); leaves half a NAS CPU for Postgres and file serving |
 | `max_batch` | 16 | images per inference call |
 | `batch_wait` | 20 ms | |
 | `max_queue` | 64 | images per model before 503 |

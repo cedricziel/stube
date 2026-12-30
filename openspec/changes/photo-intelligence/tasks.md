@@ -34,6 +34,7 @@ Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)").
 - [x] 2.4 Add `/metrics` (OpenMetrics) with the metric families of the spec and a content-free logging filter; prove with failing tests `tests/http.rs::metrics_count_requests_by_outcome` and `logging::tests::request_text_never_logged`
 - [x] 2.5 Bind to loopback by default and expose no outbound client in `serve`; prove with failing test `tests/no_egress.rs::serve_makes_no_outbound_connection` (runs the server in a test network namespace when available, else asserts the `serve` code path holds no `reqwest` client via a compile-time feature split)
 - [x] 2.6 Reserve the module id `ml-worker` in the registry's reserved ids, so the problem namespace `urn:stube:problem:ml-worker:` cannot be claimed by a module (core-foundation amendment, reconciliation F26); prove with failing test `registry::tests::ml_worker_id_is_reserved`
+- [x] 2.7 Give `threads` to every ONNX Runtime session (text, picture and both face sessions, at start and when opened again), which nothing did although the setting was read and checked; prove with failing test `tests/threads.rs::every_session_computes_with_the_configured_threads`
 
 ## 3. Model fetch and verification (`stube-ml`)
 
