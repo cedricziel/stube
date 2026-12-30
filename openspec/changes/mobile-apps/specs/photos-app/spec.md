@@ -539,6 +539,7 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 
 - **WHEN** a member opens New album or Edit album
 - **THEN** the name and description are boxed fields, and the buttons are as wide as the fields, with the one that creates or saves first
+- **AND** Delete album stands apart below them as text in the error colour, and the question that follows deletes with a filled button in that colour
 
 #### Scenario: Distinguish albums with the same name
 
