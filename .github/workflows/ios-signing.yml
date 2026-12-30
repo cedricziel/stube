@@ -41,9 +41,24 @@ jobs:
       - name: Require Xcode 27
         run: xcodebuild -version | grep -E '^Xcode 27([.]|$)'
 
-      - name: Check XcodeGen for Apple TV
+      - name: Install XcodeGen for Apple TV
         if: inputs.app == 'tv'
-        run: xcodegen --version
+        env:
+          XCODEGEN_VERSION: "2.49.1"
+          XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/xcodegen.zip"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $archive" | shasum -a 256 -c -
+          unzip -q -o "$archive" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Check the tvOS SDK for Apple TV
+        if: inputs.app == 'tv'
+        run: xcrun --sdk appletvos --show-sdk-path
 
       - name: Check the watchOS SDK for Hub
         if: env.APP == 'general' || env.APP == 'both'

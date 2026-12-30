@@ -15,7 +15,7 @@ Choose the StubeTV scheme and an Apple TV destination. For a physical device sel
 
 ## Internal TestFlight
 
-Run **Apple signed archives** manually on main, select **tv**, enable **TestFlight** and enter a three-part version. The Xcode 27 runner needs XcodeGen (tested with 2.49.1). Fastlane uses the existing distribution certificate and downloads the **Stube TV App Store** profile for `dev.getstube.tv` in read-only mode. The App Store Connect key JSON needs `in_house` set to false.
+Run **Apple signed archives** manually on main, select **tv**, enable **TestFlight** and enter a three-part version. The workflow installs a pinned XcodeGen, and the Xcode 27 runner needs the tvOS SDK. Fastlane uses the existing distribution certificate and downloads the **Stube TV App Store** profile for `dev.getstube.tv` in read-only mode. The App Store Connect key JSON needs `in_house` set to false.
 
 To check signing locally without uploading, run this from `clients` with the distribution identity installed and `ASC_API_KEY_PATH` pointing to the Fastlane key JSON.
 
