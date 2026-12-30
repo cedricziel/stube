@@ -447,6 +447,15 @@ class _HeldHttp extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
+    // Whether the photo may be shared is not a preview: refused and not counted.
+    if (request.url.path == '/api/v1/authz/check') {
+      return Future.value(
+        http.StreamedResponse(
+          Stream.value(utf8.encode('{"allowed":false}')),
+          200,
+        ),
+      );
+    }
     final local = request.url.path.split('/assets/').last.split('/').first;
     final id = 'stube:photos:asset:$local';
     requestedIds.add(id);
