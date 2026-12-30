@@ -39,6 +39,9 @@ class _Server extends NativeServer {
   /// What the server says about a refused field.
   String? why;
 
+  /// The field it is about.
+  String whyAt = '/name';
+
   /// Applies writes and drops their replies.
   bool lose = false;
 
@@ -290,7 +293,7 @@ class _Server extends NativeServer {
         'status': status,
         if (why != null)
           'errors': [
-            {'pointer': '/name', 'detail': why},
+            {'pointer': whyAt, 'detail': why},
           ],
       }, status);
     }
@@ -1359,6 +1362,45 @@ void main() {
       expect(find.text('Mlik'), findsOneWidget);
       expect(find.text('Done'), findsNothing);
     });
+
+    for (final (language, save, said) in [
+      (
+        StubeLanguage.english,
+        'Save',
+        'This person can only look at this list. Choose someone who can change it.',
+      ),
+      (
+        StubeLanguage.german,
+        'Speichern',
+        'Diese Person kann die Liste nur ansehen. Wähle jemanden, der sie ändern kann.',
+      ),
+      (
+        StubeLanguage.germanFormal,
+        'Speichern',
+        'Diese Person kann die Liste nur ansehen. Wählen Sie jemanden, der sie ändern kann.',
+      ),
+    ]) {
+      testWidgets('says_who_cannot_do_a_task_in_${language.name}', (t) async {
+        house.addAll({
+          'seen_by': 'people',
+          'people': ['alex'],
+        });
+        server.chores.single['assignee'] = 'alex';
+        server.shares.add(_sharedWith('alex'));
+        await open(t, language: language);
+        await select(t, 'Move house');
+        await press(t, find.byTooltip(RegExp('Bins')));
+        server
+          ..status = 400
+          ..problem = 'validation'
+          ..why = 'invalid'
+          ..whyAt = '/assignee';
+        await tap(t, save);
+        expect(find.text(said), findsOneWidget);
+        // The task stays open, to choose somebody else.
+        expect(find.text(save), findsOneWidget);
+      });
+    }
 
     testWidgets('says_who_sees_a_task_after_a_move', (t) async {
       house.addAll({

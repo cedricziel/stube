@@ -132,4 +132,7 @@ class GermanListShareTexts extends ListShareTexts {
   @override
   String get notAllowed =>
       'Das ist nicht mehr erlaubt. Es wurde nichts geändert.';
+  @override
+  String get cannotDoTask =>
+      'Diese Person kann die Liste nur ansehen. ${formal ? 'Wählen Sie' : 'Wähle'} jemanden, der sie ändern kann.';
 }

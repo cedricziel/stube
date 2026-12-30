@@ -583,9 +583,11 @@ class _TasksState extends State<_Tasks> {
           endEdit();
         } else if (e is StubeProblem && e.status == 400) {
           final reason = edit == null ? null : reasonOf(e);
-          message = reason == null
-              ? says.checkDetails
-              : says.nameRefused(reason);
+          message = reason != null
+              ? says.nameRefused(reason)
+              : isAbout(e, '/assignee')
+              ? share.cannotDoTask
+              : says.checkDetails;
         } else if (e is StubeProblem && e.status == 507) {
           message = says.tooManyLists;
         } else {
@@ -644,6 +646,12 @@ class _TasksState extends State<_Tasks> {
       switch (problem.extensions['errors']) {
         [{'detail': final String detail}, ...] => detail,
         _ => null,
+      };
+
+  bool isAbout(StubeProblem problem, String field) =>
+      switch (problem.extensions['errors']) {
+        [{'pointer': final String pointer}, ...] => pointer == field,
+        _ => false,
       };
 
   String listChanged(_ListInfo list) => says.listRenamed(list.name);

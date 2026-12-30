@@ -107,6 +107,9 @@ abstract class ListShareTexts {
 
   /// The person lost the right to do that.
   String get notAllowed;
+
+  /// The weekly task was given to somebody who only sees the list.
+  String get cannotDoTask;
 }
 
 /// English.
@@ -225,4 +228,7 @@ class EnglishListShareTexts extends ListShareTexts {
   @override
   String get notAllowed =>
       'You cannot do this any more, so nothing was changed.';
+  @override
+  String get cannotDoTask =>
+      'This person can only look at this list. Choose someone who can change it.';
 }
