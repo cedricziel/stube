@@ -137,7 +137,7 @@ describe("Settings: connect a phone", () => {
       screen.getByText(/an app for tasks that works with it/),
     ).toBeTruthy();
     // Its lists have names of their own.
-    expect(screen.queryByText(/Household|Calendar|events/)).toBeNull();
+    expect(screen.queryByText(/Private|Calendar|events/)).toBeNull();
     expect(await axeViolations(el)).toEqual([]);
   });
 
