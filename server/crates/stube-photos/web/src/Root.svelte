@@ -80,6 +80,8 @@
   // Fetched beside the timeline rather than with it; see the module's bundle budget.
   const phoneBackups = import("./PhoneBackups.svelte");
   phoneBackups.catch(() => undefined);
+  const mountedPhotos = import("./Mounted.svelte");
+  mountedPhotos.catch(() => undefined);
 
   let { ctx }: { ctx: ModuleContext } = $props();
   /**
@@ -1649,7 +1651,17 @@
   {/await}
 {/snippet}
 
+{#snippet mountedLine()}
+  <!-- As with the phones, a part that cannot be fetched leaves the line out. -->
+  {#await mountedPhotos then { default: Mounted }}
+    <Mounted api={ctx.api} signal={ctx.signal} />
+  {:catch}
+    <!-- Left out. -->
+  {/await}
+{/snippet}
+
 {#snippet foot()}
+  {@render mountedLine()}
   <!-- An export is a download on a computer, so Hub leaves the way in out. -->
   {#if canUpload && offersDownload(ctx)}
     <FootLine onclick={openImport}>Import an exported library</FootLine>

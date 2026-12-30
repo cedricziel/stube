@@ -12,7 +12,9 @@ use stube_sdk::scope::TxScope;
 use stube_sdk::{BoxFuture, CoreProblem, GlobalId, HouseholdId, ModuleCtx, Problem};
 use uuid::Uuid;
 
-use super::{ATTEMPTS, MOUNTED_JOB, MountedPayload, ROOM, Run, SHARE, Share};
+use super::{
+    ATTEMPTS, MOUNTED_JOB, MountedPayload, ROOM, Run, SHARE, Share, progress, waits_for_room,
+};
 use crate::extract::tests::{
     JobControl, JobsRecorder, MemoryBlobs, context_builder, exif_jpeg, insert_asset, test_png_bytes,
 };
@@ -197,6 +199,12 @@ impl Home {
         self.state(asset).await.1.as_deref() == Some("Pixel 8")
     }
 
+    async fn progress(&self) -> (i64, i64) {
+        progress(&mut begin(self.db.db(), self.id).await)
+            .await
+            .unwrap()
+    }
+
     fn queued(&self) -> Vec<(String, String)> {
         let jobs = self.jobs.0.lock().unwrap();
         jobs.iter()
@@ -242,9 +250,12 @@ async fn a_nearly_full_disk_makes_the_reading_wait() {
     }
     assert_eq!(home.state(photo).await, waiting());
     assert!(home.queued().is_empty(), "the schedule asks again");
+    assert_eq!(home.progress().await, (1, 1));
+    assert!(waits_for_room(home.id));
 
     *home.blobs.1.lock().unwrap() = Some(ROOM);
     home.run(SHARE).await;
+    assert!(!waits_for_room(home.id));
     assert!(home.was_read(photo).await);
 }
 

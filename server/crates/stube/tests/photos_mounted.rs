@@ -175,6 +175,7 @@ async fn mounted_photos_through_a_whole_server() {
     a_member_whose_access_ended_sees_no_mounted_photo(&w).await;
     a_link_to_the_folder_opens_no_photo_and_no_preview(&w);
     the_reading_leaves_the_files_as_they_are(&w).await;
+    a_switch_turned_off_for_music_stays_off_for_photos(&w).await;
     a_detached_folder_leaves_no_photo_and_no_preview(&w).await;
     w.f.stop().await;
 }
@@ -248,6 +249,35 @@ async fn a_member_whose_access_ended_sees_no_mounted_photo(w: &World) {
     assert_eq!(timeline.status, 200);
     assert!(!timeline.text.contains("2026-07"), "{}", timeline.text);
     assert_eq!(w.asks(&w.owner), [200; 4]);
+}
+
+async fn a_switch_turned_off_for_music_stays_off_for_photos(w: &World) {
+    let mount = format!("{MOUNTS}/{}", w.mount["id"].as_str().unwrap());
+    let off = json!({"background_reading": false});
+    w.call("PATCH", &mount, Some(off), 200);
+    std::fs::write(w.media.join("second.jpg"), photo()).unwrap();
+    w.call("POST", &format!("{mount}/scan"), Some(json!({})), 202);
+    w.until("SELECT count(*) = 2 FROM m_photos.assets").await;
+    let tried = "SELECT count(*) = 1 FROM m_photos.assets \
+         WHERE state = 'pending' AND tried_at IS NOT NULL AND read_attempts = 0 \
+           AND camera_make IS NULL";
+    w.until(tried).await;
+
+    let member = w.f.new_member().await;
+    let theirs = w.f.token_for(member, "user", SCOPES, "/api");
+    let status = |who: &str| {
+        let path = "/api/photos/v1/status";
+        w.f.rest(who, "GET", path, None).body["mounted"].clone()
+    };
+    let waits = json!({"total": 2, "waiting": 1, "waits_for_room": false});
+    assert_eq!(status(&w.owner), waits);
+    assert_eq!(status(&theirs), Value::Null);
+
+    let on = json!({"background_reading": true});
+    w.call("PATCH", &mount, Some(on), 200);
+    w.until("SELECT count(*) = 2 FROM m_photos.assets WHERE state = 'ready'")
+        .await;
+    assert_eq!(status(&w.owner)["waiting"], 0);
 }
 
 fn a_link_to_the_folder_opens_no_photo_and_no_preview(w: &World) {

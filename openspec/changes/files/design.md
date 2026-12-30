@@ -509,7 +509,7 @@ Files knows the files of a mount from its scan; Photos and Music list them but c
 - **Waiting is not failing.** A disk that is away, hangs or is switched off uses up no attempt of a file. The run goes on with the folder that waits longest, so it reaches the files of every other disk. The same holds for a film whose copy does not fit into the free scratch space. Only a file that cannot be read as a photo, film or song is marked failed, until it changes.
 - **Room.** Previews of mounted photos go to Stube's own disk. Uploads never lose their room to them: a job is told that less is free, by 10 GiB or a tenth of the disk, whichever is less, on top of the reserve, and the same of the household's quota. The run asks before each photo and stops when a photo's previews would not fit. Nothing counts as failed, and the five-minute schedule goes on when there is room.
 - **Leaving.** When a file is gone or its mount is detached, its previews, tags and place in the timeline go too. A member whose access ends no longer sees them.
-- **Progress.** Photos and Music each show the admins who manage mounts how many files are done and how many there are. Counts only, no names. Files does not know these numbers, and the core gets no addition for them.
+- **Progress.** Photos and Music each show the admins who manage mounts how many files are done and how many there are. Counts only, no names. Photos also says when its photos wait for room on the server's disk. Files does not know these numbers, and the core gets no addition for them.
 
 ### D22. Problem types
 
