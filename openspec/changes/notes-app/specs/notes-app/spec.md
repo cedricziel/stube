@@ -349,6 +349,11 @@ A person SHALL be able to move a note to another folder of its notebook in Notes
 - **THEN** in one step the note is in its old folder and the other changed notes have their text from before
 - **AND** the note saved meanwhile keeps every word of the other member, and its links lead where they led
 
+#### Scenario: A list that no move gave
+
+- **WHEN** an Undo lists a note whose last save was an ordinary edit, a note of another notebook or a file that is no note
+- **THEN** its text stays, and in a note of this notebook only links change as in any move
+
 #### Scenario: The old place has changed
 
 - **WHEN** the old folder is gone, or another file has the name there, by the time of Undo

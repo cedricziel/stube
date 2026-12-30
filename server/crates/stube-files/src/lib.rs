@@ -28,6 +28,7 @@ pub mod nodes;
 pub mod note_index;
 pub mod note_links;
 pub mod note_marks;
+pub mod note_move;
 pub mod note_rename;
 pub mod note_tags;
 pub mod notebooks;
@@ -359,6 +360,7 @@ impl Module for Files {
             match action {
                 "rename_note" => Some(note_rename::target(module, ctx.principal(), args).await),
                 "mount_attach" => Some(mount_tools::target(module, ctx.principal(), args).await),
+                "move_note" => Some(note_move::target(module, ctx.principal(), args).await),
                 _ => None,
             }
         })
@@ -393,6 +395,7 @@ impl Module for Files {
                 }
                 "note_links" => note_links::call(module, ctx, &args).await,
                 "rename_note" => note_rename::call(module, ctx, args).await,
+                "move_note" => note_move::call(module, ctx, args).await,
                 "list_note_tags" => note_tags::call(module, ctx, &args).await,
                 "versions" | "restore_version" => versions::call(module, ctx, action, args).await,
                 _ => mcp::call(module, ctx, action, args).await,
@@ -501,7 +504,9 @@ fn add_notebooks(
     contributions.add(path_ids::describe(note_links::spec()));
     contributions.add(note_links::tool().map_err(|error| ModuleError(error.to_string()))?);
     contributions.add(path_ids::describe(note_rename::spec()));
+    contributions.add(path_ids::describe(note_move::spec()));
     contributions.add(note_rename::tool().map_err(|error| ModuleError(error.to_string()))?);
+    contributions.add(note_move::tool().map_err(|error| ModuleError(error.to_string()))?);
     contributions.add(path_ids::describe(note_tags::spec()));
     contributions.add(note_tags::tool().map_err(|error| ModuleError(error.to_string()))?);
     for route in notebooks::routes() {

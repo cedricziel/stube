@@ -77,6 +77,11 @@ impl Target {
     pub(crate) fn renamed(&self, key: &str) -> Self {
         Self::new(self.id, self.parent, self.names.clone(), key)
     }
+
+    /// The same note, called `key`, in the folder `parent`; `names` as in the field.
+    pub(crate) fn moved(&self, parent: Uuid, names: Vec<String>, key: &str) -> Self {
+        Self::new(self.id, Some(parent), names, key)
+    }
 }
 
 /// Where the links of a note look for notes.
@@ -294,18 +299,48 @@ pub(crate) async fn targets(
     place: &Place,
     key: &str,
 ) -> Result<Vec<Target>, Problem> {
-    let ids: Vec<Uuid> = sqlx::query_scalar(concat!(
-        inside!(),
-        "SELECT i.id FROM inside i JOIN m_files.nodes n \
-             ON n.household_id = core.current_household() AND n.id = i.id \
-          WHERE i.kind = 'file' AND n.name_key IN ($3 || '.md', $3 || '.markdown')"
-    ))
-    .bind(place.root)
-    .bind(place.depth)
-    .bind(key)
-    .fetch_all(tx.conn())
-    .await
-    .map_err(|e| Problem::internal(&e))?;
+    let mut found = targets_of(ctx, tx, principal, place, &[key.to_owned()], false).await?;
+    Ok(found.remove(key).unwrap_or_default())
+}
+
+/// The same for several names at once, by name, and with the pictures of these names on request.
+pub(crate) async fn targets_of(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    place: &Place,
+    keys: &[String],
+    pictures: bool,
+) -> Result<HashMap<String, Vec<Target>>, Problem> {
+    macro_rules! named {
+        ($($files:tt)*) => {
+            concat!(
+                inside!($($files)*),
+                "SELECT i.id FROM inside i JOIN m_files.nodes n \
+                     ON n.household_id = core.current_household() AND n.id = i.id \
+                  WHERE i.kind = 'file' AND n.name_key = ANY($3)"
+            )
+        };
+    }
+    let files: Vec<String> = keys
+        .iter()
+        .flat_map(|key| [format!("{key}.md"), format!("{key}.markdown")])
+        .collect();
+    let mut wanted = vec![(named!(), files.as_slice())];
+    if pictures {
+        wanted.push((named!(pictures), keys));
+    }
+    let mut ids: Vec<Uuid> = Vec::new();
+    for (query, names) in wanted {
+        let found: Vec<Uuid> = sqlx::query_scalar(query)
+            .bind(place.root)
+            .bind(place.depth)
+            .bind(names)
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+        ids.extend(found);
+    }
     let mut chains = HashMap::new();
     for ids in ids.chunks(MAX_BATCH) {
         chains.extend(Chain::load_many(tx, ids).await?);
@@ -315,18 +350,21 @@ pub(crate) async fn targets(
         .flat_map(|chain| chain.nodes().iter().map(crate::tree::Ancestor::object))
         .collect();
     let seen = viewable(ctx, tx, principal, objects.into_iter().collect()).await?;
-    Ok(chains
-        .into_iter()
-        .filter(|(_, chain)| seen.contains(&chain.node().object()))
-        .map(|(id, chain)| {
-            let above = chain.nodes()[1..].iter();
-            let names = above
-                .take_while(|folder| folder.id != place.root && seen.contains(&folder.object()))
-                .map(|folder| folder.name.clone())
-                .collect();
-            Target::new(id, chain.node().parent, names, key)
-        })
-        .collect())
+    let mut found: HashMap<String, Vec<Target>> = HashMap::new();
+    for (id, chain) in chains {
+        if !seen.contains(&chain.node().object()) {
+            continue;
+        }
+        let above = chain.nodes()[1..].iter();
+        let names = above
+            .take_while(|folder| folder.id != place.root && seen.contains(&folder.object()))
+            .map(|folder| folder.name.clone())
+            .collect();
+        let key = note_marks::key(&chain.node().name);
+        let target = Target::new(id, chain.node().parent, names, &key);
+        found.entry(key).or_default().push(target);
+    }
+    Ok(found)
 }
 
 async fn route(
