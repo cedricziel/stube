@@ -18,6 +18,7 @@ import 'mac_enrollment.dart';
 import 'mac_remote_stop.dart';
 import 'mac_snapshot.dart';
 import 'mac_stop.dart';
+import 'texts/hub_texts.dart';
 
 // The binding is stored under this key alone, so another account or household
 // can never find it.
@@ -145,6 +146,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
       widget.session.tokens.household != widget.household;
   void _showReplaced() => setState(() {
     _busy = _stopping = false;
+    _endedFolder = null;
     // A stop that finished before the server answered stays finished.
     if (_message == _ended) {
       _message = _unshared;
@@ -290,6 +292,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     _status = null;
     _choice = null;
     _choices = [];
+    _endedFolder = null;
     _stopping = false;
     unawaited(
       _run('Looking for your offline folder…', (source, run) async {
@@ -315,6 +318,8 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
               ? 'Check now for new and updated documents.'
               : _paused;
         }
+        await _readEnded();
+        if (!_active(run)) return '';
         await _stops.report(source, active: () => _active(run));
         return _active(run) ? _list(source) : '';
       }),
@@ -343,6 +348,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
 
   void _show(Map<String, String>? binding) => setState(() {
     _binding = binding;
+    if (binding != null) _endedFolder = null;
     _readStatus();
   });
 
@@ -362,6 +368,21 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
       if (mounted) setState(() => _unreadable = names);
     } on Exception {
       // Documents is out of reach. Keep what is shown.
+    }
+  }
+
+  /// The previous folder of a finished background stop, while none is paired.
+  String? _endedFolder;
+
+  Future<void> _readEnded() async {
+    final run = _generation;
+    try {
+      final name = await _stops.ended();
+      if (!_active(run) || _binding != null || !mounted) return;
+      setState(() => _endedFolder = name);
+    } on Object {
+      if (!_active(run) || _binding != null || !mounted) return;
+      setState(() => _endedFolder = null);
     }
   }
 
@@ -454,14 +475,16 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
   );
 
   @override
-  void _forget() {
+  void _forget({bool explainEnded = true}) {
     _conflicts.clear();
     _pending = [];
     _summary = null;
     _choices = [];
+    _endedFolder = null;
     _message = _ended;
     _show(null);
     unawaited(_readUnreadable());
+    if (explainEnded) unawaited(_readEnded());
   }
 
   Future<void> _receive() => _run('Checking access…', _pass);
@@ -536,7 +559,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
           if ((await _stops.current())?['name'] == binding['name']) rethrow;
         }
         if (!_active(run)) return '';
-        _forget();
+        _forget(explainEnded: pairing != null);
         // Local stop also works without access to the server. A damaged pairing
         // record leaves nothing to acknowledge.
         var shared = pairing != null || !binding.containsKey('pairing');
@@ -663,6 +686,12 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
               value:
                   'Hub kept its data unchanged in Hub Documents / $name. Remove that folder when you no longer need it.',
             ),
+          if (_binding == null)
+            if (_endedFolder case final ended?)
+              StubeValueTile(
+                title: HubTexts.ofScreen(context).endedFolder,
+                value: HubTexts.ofScreen(context).endedFolderValue(ended),
+              ),
           if (_status case final status?) ?_control(status),
           if (_message.isNotEmpty)
             Semantics(liveRegion: true, child: Text(_message)),

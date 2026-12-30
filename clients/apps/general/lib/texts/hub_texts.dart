@@ -577,6 +577,12 @@ abstract class HubTexts {
   /// Opens the folder kept on this Mac.
   String get openOfflineFolder;
 
+  /// A folder whose local or background stop finished.
+  String get endedFolder;
+
+  /// Where [name] was previously kept and what happens to local edits there.
+  String endedFolderValue(String name);
+
   /// Another app shared more than Hub reads.
   String get sharedTooLong;
 

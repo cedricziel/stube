@@ -280,6 +280,12 @@ final class MacStop {
       if (stage == null || stage == StopStage.requested) {
         throw StateError('Drafts are not preserved');
       }
+    } else {
+      try {
+        enrollment.hideNewest();
+      } on Object {
+        // Local Stop still finishes; this open page hides any stale row.
+      }
     }
     final native = await current();
     if (native != null && native['name'] == binding['name']) {
@@ -396,6 +402,42 @@ final class MacStop {
         // Unreachable. The others would only wait for the same server.
         return;
       }
+    }
+  }
+
+  static final _generatedFolder = RegExp(
+    r'^Stube-[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$',
+  );
+
+  /// The previous folder of the newest valid stop that finished and is still a
+  /// plain directory in Hub's Documents. Damaged records, an unreadable or
+  /// invalid marker and an ordinary stop after it hide the row, and an older
+  /// stop never stands in for a newer one.
+  Future<String?> ended() async {
+    final MacPairing? pairing;
+    try {
+      pairing = enrollment.newest();
+    } on StateError {
+      return null;
+    } on FileSystemException {
+      return null;
+    }
+    if (pairing == null) return null;
+    final stage = pairing.stage;
+    if (stage != StopStage.detached && stage != StopStage.acknowledged) {
+      return null;
+    }
+    final name = pairing.binding['name'];
+    if (name == null || !_generatedFolder.hasMatch(name)) return null;
+    try {
+      final documents = await _documents();
+      final folder = Directory('${documents.path}/$name');
+      return FileSystemEntity.typeSync(folder.path, followLinks: false) ==
+              FileSystemEntityType.directory
+          ? name
+          : null;
+    } on FileSystemException {
+      return null;
     }
   }
 

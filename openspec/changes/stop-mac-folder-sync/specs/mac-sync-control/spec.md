@@ -123,3 +123,11 @@ Files SHALL record an owner request independently of Mac acknowledgement. Enroll
 - **WHEN** an agent with unattended Files writes requests a stop for one of two Macs on the same folder
 - **THEN** the host still requires explicit confirmation showing the folder and selected pairing global IDs even without resolved names, and selecting the other Mac produces a distinct prompt
 - **AND** consent never offers unattended execution for this action and the host refuses the stop when it cannot ask
+
+#### Scenario: A finished stop is explained later
+
+- **WHEN** Hub finishes a recorded stop in the background and the member later opens Offline folder with no folder paired
+- **THEN** before any server request the page explains that the previous folder no longer syncs, names its previous Hub Documents location and says changes there stay on this Mac, while folder choices remain available
+- **AND** the page shows nothing for an unfinished stop, any damaged record, an unreadable or invalid hidden-stop marker, another account or household, a missing or non-directory folder, a stored name that is not a generated `Stube-<UUID>` basename, or a newest record whose folder is missing even when an older finished stop remains
+- **AND** stopping an ordinary folder without a pairing record first writes a non-JSON marker with the newest prior pairing ID best effort before detach, so that prior note stays hidden after reopen without changing records; marker failure never blocks Stop and the open page suppresses the stale row; no marker is written without prior records and a later enrolled stop is still shown
+- **AND** a failed read hides the note without blocking the page, pairing again or another active household removes it, and a late read never shows it
