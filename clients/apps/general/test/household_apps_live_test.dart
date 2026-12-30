@@ -26,6 +26,7 @@ import 'support/fixture.dart';
 /// ```
 void main() {
   final livePath = Platform.environment['STUBE_LIVE'];
+  final liveTables = Platform.environment['STUBE_LIVE_TABLES'] == '1';
 
   testWidgets('web_owner_hub_editor_published_inventory', (tester) async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -356,7 +357,7 @@ void main() {
       await _runWeb(root, path, 'verify-row', [tableId, 'Drill', 'Shed']);
     });
     expect(tester.takeException(), isNull);
-  }, skip: livePath == null);
+  }, skip: livePath == null || !liveTables);
 }
 
 class _Live {

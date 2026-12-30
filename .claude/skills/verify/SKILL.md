@@ -695,3 +695,17 @@ Chooses a language in web Settings on a live server and checks that the page loa
 STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
   pnpm exec vitest run --project module-host-page-e2e language-live
 ```
+
+## Verify published household apps across web and Hub
+
+This two-member workflow runs only against a disposable server. The owner publishes, removes and republishes a table app through the real web UI. The second member opens it in Hub's real launcher and saves the original row there. The owner then verifies the saved row on the web. REST and MCP reads confirm the row, and the live test verifies revocation. The web half uses headless Chromium. The Hub half runs on the Flutter host, not a physical device. Physical-device and real-input checks remain open in [#2993](https://github.com/cedricziel/stube/issues/2993).
+
+```bash
+make web-browsers
+cargo build -p stube
+server="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube"
+(cd clients/apps/general && \
+  STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 STUBE_LIVE_TABLES=1 \
+  python3 ../../../scripts/live-server.py "$server" -- \
+  flutter test test/household_apps_live_test.dart)
+```
