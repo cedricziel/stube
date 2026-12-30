@@ -25,7 +25,7 @@ pub(crate) fn contribute(
 }
 
 /// Every field of a [`crate::items::NodeItem`] that every answer carries.
-fn node_schema() -> Value {
+pub(crate) fn node_schema() -> Value {
     json!({"type":"object","required":["id","kind","name","size","blake3"],"properties":{
         "id":{"type":"string"},
         "kind":{"enum":["folder","file"]},

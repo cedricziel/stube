@@ -147,7 +147,8 @@ Requires: files group 9 ("Downloads and archives"), mcp-host group 5 ("Tool pipe
 
 18.2 can land independently of export and purge (17) and the other tools. The managed download and its view check shipped in 9.1–2. The catalog, approval snapshot, provenance and parity fixture shipped in mcp-host 5–6. See `private_copy_listing_matches_rest_and_mcp` for the existing `files_list` proof. Resource dispatch is a separate dependency for 18.3 only.
 
-- [ ] 18.1 Add `files_list_spaces`, `files_stat`, `files_search` and `files_list_trash` with `ParityCase`s; prove with the parity runner and `files_list_without_view_is_not_found_over_mcp`. `files_list_spaces` carries each shared space's `audience` as `GET /spaces` does; the tool does not exist yet
+- [x] 18.1a Add `files_list_trash` with REST/MCP parity tests, optional Home default and schema naming the source space UUID; prove with `files_list_trash_matches_rest_with_pages`, `files_list_trash_without_view_is_not_found`, `files_list_trash_works_with_read_only_scope` and `files_list_trash_defaults_to_own_home_with_only_file_trashed`
+- [ ] 18.1b Add `files_list_spaces`, `files_stat` and `files_search` with `ParityCase`s; prove with the parity runner and `files_list_without_view_is_not_found_over_mcp`. `files_list_spaces` carries each shared space's `audience` as `GET /spaces` does; the tool does not exist yet
 - [x] 18.2 Add `files_read` (text, base64, 1 MiB limit); prove with `files_read_text_matches_rest_download` and `files_read_over_limit_is_payload_too_large`
 - [x] 18.3 Requires the registered module read dispatch in mcp-host 11.1. Add the `files/file` `ResourceSpec` (4 MiB); prove with `resource_read_without_view_is_invalid_params_not_found` and `resource_read_matches_rest_download`
 
