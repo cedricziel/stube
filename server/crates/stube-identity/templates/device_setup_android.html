@@ -1,13 +1,23 @@
 {% extends "base.html" %}
 {% block title %}Continue in DAVx5{% endblock %}
 {% block content %}
+{% let several = accounts.len() > 1 %}
 <h1>Continue in DAVx5</h1>
-<p class="intro">The button opens DAVx5 with the server, your username and a password filled in.</p>
-<p><a class="button primary" href="{{ link.as_str() }}">Open DAVx5</a></p>
+<p class="intro">{% if several %}Each button{% else %}The button{% endif %} opens DAVx5 with the server, your username and a password filled in.{% if several %} There are several because DAVx5 finds one calendar address in each account. Start with the first.{% endif %}</p>
+{% for account in accounts %}
+<p><a class="button{% if loop.first %} primary{% endif %}" href="{{ account.link.as_str() }}">Open DAVx5{% if several %} for {{ account.apps }}{% endif %}</a></p>
+{% endfor %}
 <ol class="steps">
 <li>In DAVx5, tap Login and finish adding the account.</li>
+{% for account in accounts %}
+{% if account.own %}
+{% if several %}<li>Come back to this page and tap <b>Open DAVx5 for {{ account.apps }}</b>. Give this account another name.</li>
+{% endif %}<li>In the account for {{ account.apps }}, select your lists under CalDAV and nothing under CardDAV. They appear in the app <b>Tasks.org</b>, so install it too. If they do not, open the settings of DAVx5 and choose it under Tasks app.</li>
+{% else %}
 <li>Under CalDAV and CardDAV, select <b>Household</b> and let the app sync.</li>
-<li>Close this page. Its button holds a password that opens {{ apps }}.</li>
+{% endif %}
+{% endfor %}
+<li>Close this page. {% if several %}Its buttons hold{% else %}Its button holds{% endif %} a password that opens {{ apps }}.</li>
 </ol>
 <h2>If DAVx5 does not open</h2>
 <ul class="steps">

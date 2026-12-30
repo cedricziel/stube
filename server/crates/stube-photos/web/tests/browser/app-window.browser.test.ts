@@ -136,12 +136,18 @@ describe("Show more in an app window", () => {
     expect(focused()).toBe(root.querySelector("[data-albums-heading]"));
   });
 
-  it("the_last_photos_of_an_album_hand_the_focus_to_its_title", async () => {
+  it("photos_loaded_after_a_retry_hand_the_focus_to_the_first_new_one", async () => {
+    let reads = 0;
     const { root, button, focused } = start(albumPath(album(1).id), {
       detail: () => json(detailOf(1)),
-      assets: (url) => (url.searchParams.has("cursor") ? pageOf([minute(3)]) : pageOf([minute(1), minute(2)], "c1")),
+      assets: (url) =>
+        !url.searchParams.has("cursor")
+          ? pageOf([minute(1), minute(2)], "c1")
+          : (reads += 1) === 1
+            ? new Response("{}", { status: 500 })
+            : pageOf([minute(3)]),
     });
-    (await button("Show more photos")).focus();
+    (await button("Try again")).focus();
 
     await userEvent.keyboard("{Enter}");
 
@@ -149,7 +155,9 @@ describe("Show more in an app window", () => {
       expect(root.querySelectorAll('[role="option"]')).toHaveLength(3);
     });
     await settle();
-    expect(focused()).toBe(root.querySelector("h1"));
+    const list = root.querySelector('[role="listbox"]');
+    expect(focused()).toBe(list);
+    expect(list?.getAttribute("aria-activedescendant")).toBe(root.querySelectorAll('[role="option"]')[2]?.id);
   });
 
   it("photos_that_start_over_hand_the_focus_to_the_title", async () => {
@@ -158,16 +166,22 @@ describe("Show more in an app window", () => {
         JSON.stringify({ type: "about:blank", title: "Bad cursor", status: 400, errors: [{ pointer: "/cursor", detail: "" }] }),
         { status: 400, headers: { "content-type": "application/problem+json" } },
       );
+    let reads = 0;
     const { root, button, focused, photoRequests } = start(albumPath(album(1).id), {
       detail: () => json(detailOf(1)),
-      assets: (url) => (url.searchParams.has("cursor") ? refused() : pageOf([minute(1), minute(2)], "c1")),
+      assets: () => {
+        reads += 1;
+        if (reads === 2) return new Response("{}", { status: 500 });
+        if (reads === 3) return refused();
+        return pageOf([minute(1), minute(2)], reads === 1 ? "c1" : null);
+      },
     });
-    (await button("Show more photos")).focus();
+    (await button("Try again")).focus();
 
     await userEvent.keyboard("{Enter}");
 
     await waitFor(() => {
-      expect(photoRequests()).toHaveLength(3);
+      expect(photoRequests()).toHaveLength(4);
     });
     await settle();
     expect(focused()).toBe(root.querySelector("h1"));

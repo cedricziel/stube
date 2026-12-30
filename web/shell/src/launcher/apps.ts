@@ -71,10 +71,14 @@ export function filterApps(
 
 /**
  * Opens an app, keeping a dynamic app's validated global id in its module route. An existing
- * window of the declaring module is navigated and focused before a new one is opened.
+ * window of the declaring module is navigated and focused before a new one is opened, unless
+ * it holds unfinished input.
  */
 export function openLauncherApp(
-  windows: Pick<Windows, "entries" | "navigate" | "focus" | "open">,
+  windows: Pick<
+    Windows,
+    "entries" | "navigate" | "focus" | "holdsInput" | "open"
+  >,
   app: LauncherApp,
 ): void {
   const module = app.module;
@@ -87,7 +91,7 @@ export function openLauncherApp(
     .entries()
     .filter((entry) => entry.module.id === module.id);
   const target = existing[existing.length - 1];
-  if (target) {
+  if (target && !windows.holdsInput(target.id)) {
     windows.navigate(target.id, app.route);
     windows.focus(target.id);
     return;

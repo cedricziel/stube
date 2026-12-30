@@ -896,6 +896,121 @@ void main() {
       expect(launched, isEmpty);
     });
 
+    /// The page of an app, once it was opened.
+    HostController pageOf(String app) =>
+        platform.controllers.cast<HostController>().singleWhere(
+          (host) => host.pages.last.html.contains('/ui/modules/$app/'),
+        );
+    String? shown(WidgetTester tester) {
+      final hub = tester.widget<StubeScaffold>(find.byType(StubeScaffold));
+      return hub.destinations[hub.current].id;
+    }
+
+    /// Asks from the page of Calendar for a route of another app.
+    Future<void> ask(WidgetTester tester, String app, String? path) async {
+      pageOf('calendar').post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 9,
+          'method': 'openModule',
+          'args': {'moduleId': app, 'path': path},
+        }),
+      );
+      await turnPage(tester);
+    }
+
+    Future<void> openCalendar(WidgetTester tester) async {
+      enableCalendar();
+      await findHits(tester, [event]);
+      await tester.tap(find.text('Dentist'));
+      await turnPage(tester);
+      await ready(tester, pageOf('calendar'));
+      expect(shown(tester), 'calendar');
+    }
+
+    testWidgets('a_birthday_opens_the_contact_and_back_leads_to_the_calendar', (
+      tester,
+    ) async {
+      enableContacts();
+      await openCalendar(tester);
+      final pages = pageOf('calendar').pages.length;
+      for (var time = 0; time < 2; time++) {
+        await ask(tester, 'contacts', '/contact/$card');
+        expect(shown(tester), 'contacts');
+        if (time == 0) await ready(tester, pageOf('contacts'));
+        expect(pageOf('contacts').scripts.join(), contains('/contact/$card'));
+        await tester.binding.handlePopRoute();
+        await turnPage(tester);
+        expect(shown(tester), 'calendar');
+        // The same page as before, not a new one.
+        expect(pageOf('calendar').pages, hasLength(pages));
+      }
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('a_page_opens_nothing_but_a_contact', (tester) async {
+      enableContacts();
+      await openCalendar(tester);
+      for (final (app, path) in [
+        ('contacts', null),
+        ('contacts', '/'),
+        ('contacts', '/new'),
+        ('contacts', '/contact/x'),
+        ('contacts', '/contact/stube:contacts:card:x'),
+        ('contacts', '/contact/${card.toUpperCase()}'),
+        ('contacts', '/contact/${card.replaceFirst('card', 'book')}'),
+        ('contacts', '/contact/${card.replaceFirst('contacts', 'calendar')}'),
+        ('contacts', '/contact/$card?book=1'),
+        ('contacts', '/contact/$card/edit'),
+        ('files', '/contact/$card'),
+        ('system:settings', '/contact/$card'),
+      ]) {
+        await ask(tester, app, path);
+        expect(shown(tester), 'calendar', reason: '$app $path');
+        expect(pageOf('calendar').scripts.last, contains('unavailable'));
+      }
+    });
+
+    // Whether there is such a contact, only Contacts asks, as this person.
+    testWidgets('a_page_is_not_told_whether_the_contact_exists', (
+      tester,
+    ) async {
+      enableContacts();
+      await openCalendar(tester);
+      final answers = <String>[];
+      for (final last in ['1', '2']) {
+        await ask(
+          tester,
+          'contacts',
+          '/contact/${card.replaceRange(55, 56, last)}',
+        );
+        expect(shown(tester), 'contacts');
+        answers.add(pageOf('calendar').scripts.last);
+        await tester.binding.handlePopRoute();
+        await turnPage(tester);
+        expect(shown(tester), 'calendar');
+      }
+      expect(answers.first, answers.last);
+      expect(answers.first, isNot(contains('error')));
+    });
+
+    testWidgets('a_page_that_is_not_shown_opens_nothing', (tester) async {
+      enableContacts();
+      await openCalendar(tester);
+      await tester.tap(inBar('Home'));
+      await turnPage(tester);
+      await ask(tester, 'contacts', '/contact/$card');
+      expect(shown(tester), isNot(anyOf('calendar', 'contacts')));
+      expect(pageOf('calendar').scripts.last, contains('unavailable'));
+    });
+
+    testWidgets('a_page_opens_no_contact_without_the_app', (tester) async {
+      await openCalendar(tester);
+      await ask(tester, 'contacts', '/contact/$card');
+      expect(shown(tester), 'calendar');
+      expect(pageOf('calendar').scripts.last, contains('unavailable'));
+    });
+
     testWidgets('search_event_denied_on_open', (tester) async {
       enableCalendar(authorized: false);
       await findHits(tester, [event]);

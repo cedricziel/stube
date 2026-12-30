@@ -66,7 +66,13 @@ class GermanDevicesTexts extends DevicesTexts {
   // "Private" and "Household" are what the server calls the two collections on the device. The
   // other quoted names are Apple's own.
   @override
-  List<String> steps(PhoneSystem system, String app, String account) {
+  List<String> steps(
+    PhoneSystem system,
+    String app,
+    String account, {
+    bool reminders = false,
+  }) {
+    if (reminders) return _reminders(system);
     final contacts = account == 'CardDAV';
     final check = _say(
       'Speichere auf dem Gerät einen Testkontakt und sieh dann in Stube nach, ob er in „Private“ oder in „Household“ steht.',
@@ -109,6 +115,38 @@ class GermanDevicesTexts extends DevicesTexts {
     };
   }
 
+  List<String> _reminders(PhoneSystem system) => switch (system) {
+    PhoneSystem.iphone => [
+      '${_say('Öffne', 'Öffnen Sie')} auf dem iPhone „Einstellungen“, dann „Apps“, „Erinnerungen“ und „Erinnerungen-Accounts“.',
+      '${_say('Tippe', 'Tippen Sie')} auf „Account hinzufügen“, dann auf „Andere“ und auf „CalDAV-Account“.',
+      _say(
+        'Gib Serveradresse, Benutzername und App-Passwort ein. Schalte „Erinnerungen“ ein und sichere den Account.',
+        'Geben Sie Serveradresse, Benutzername und App-Passwort ein. Schalten Sie „Erinnerungen“ ein und sichern Sie den Account.',
+      ),
+      _say(
+        'Deine Listen erscheinen in „Erinnerungen“ mit den Namen, die sie in Stube haben. Lehne ab, wenn das Gerät etwas zusammenführen oder hochladen will.',
+        'Ihre Listen erscheinen in „Erinnerungen“ mit den Namen, die sie in Stube haben. Lehnen Sie ab, wenn das Gerät etwas zusammenführen oder hochladen will.',
+      ),
+    ],
+    PhoneSystem.mac => [
+      '${_say('Öffne', 'Öffnen Sie')} auf dem Mac die Systemeinstellungen und dort „Internetaccounts“.',
+      '${_say('Klicke', 'Klicken Sie')} auf „Account hinzufügen“, dann auf „Anderen Account hinzufügen“ und auf „CalDAV-Account“.',
+      '${_say('Gib', 'Geben Sie')} Benutzername, App-Passwort und Serveradresse ein. Wenn der Mac nach dem Accounttyp fragt, ${_say('wähle', 'wählen Sie')} „Manuell“.',
+      _say(
+        'Schalte „Erinnerungen“ ein. Dort erscheinen deine Listen mit den Namen, die sie in Stube haben. Lehne ab, wenn der Mac etwas zusammenführen oder hochladen will.',
+        'Schalten Sie „Erinnerungen“ ein. Dort erscheinen Ihre Listen mit den Namen, die sie in Stube haben. Lehnen Sie ab, wenn der Mac etwas zusammenführen oder hochladen will.',
+      ),
+    ],
+    PhoneSystem.android => [
+      '${_say('Installiere', 'Installieren Sie')} die Apps DAVx5 und Tasks.org. DAVx5 synchronisiert ${_say('deine', 'Ihre')} Listen, und Tasks.org zeigt sie an.',
+      '${_say('Füge', 'Fügen Sie')} in DAVx5 ein Konto mit Serveradresse, Benutzername und App-Passwort hinzu.',
+      _say(
+        'Wähle deine Listen aus und lass DAVx5 synchronisieren. Sie erscheinen dann in Tasks.org.',
+        'Wählen Sie Ihre Listen aus und lassen Sie DAVx5 synchronisieren. Sie erscheinen dann in Tasks.org.',
+      ),
+    ],
+  };
+
   @override
   String androidNeeds(String account) =>
       'Android kann $account nicht von selbst und braucht dafür eine zusätzliche App.';
@@ -127,8 +165,8 @@ class GermanDevicesTexts extends DevicesTexts {
   String get disconnectPhone => 'Handy trennen';
   @override
   String get setUpAdvice => _say(
-    '„Dieses Gerät einrichten“ bringt deine Kalender und Kontakte in die Apps, die schon darauf sind. Du tippst weder Adresse noch Passwort ein. Für Fotos und Dateien gibt es eigene Apps von Stube.',
-    '„Dieses Gerät einrichten“ bringt Ihre Kalender und Kontakte in die Apps, die schon darauf sind. Sie tippen weder Adresse noch Passwort ein. Für Fotos und Dateien gibt es eigene Apps von Stube.',
+    '„Dieses Gerät einrichten“ verbindet die Apps, die schon darauf sind, zum Beispiel den Kalender. Du wählst aus, was sie zeigen, und tippst weder Adresse noch Passwort ein. Für Fotos und Dateien gibt es eigene Apps von Stube.',
+    '„Dieses Gerät einrichten“ verbindet die Apps, die schon darauf sind, zum Beispiel den Kalender. Sie wählen aus, was sie zeigen, und tippen weder Adresse noch Passwort ein. Für Fotos und Dateien gibt es eigene Apps von Stube.',
   );
   @override
   String get setUpContinues => _say(
@@ -191,8 +229,8 @@ class GermanDevicesTexts extends DevicesTexts {
       : 'Die Einrichtung geht im Standardbrowser weiter. Das muss Safari sein. Auf der Seite dort ${_say('bekommst du eine Datei für dieses Gerät und siehst, wie du sie installierst', 'bekommen Sie eine Datei für dieses Gerät und sehen, wie Sie sie installieren')}.';
   @override
   String get removeOld => _say(
-    'Hast du Kalender oder Kontakte früher schon von Hand auf diesem Gerät eingerichtet? Dann entferne diese Accounts dort zuerst. Sonst siehst du alles doppelt.',
-    'Haben Sie Kalender oder Kontakte früher schon von Hand auf diesem Gerät eingerichtet? Dann entfernen Sie diese Accounts dort zuerst. Sonst sehen Sie alles doppelt.',
+    'Hast du eine dieser Apps früher schon von Hand auf diesem Gerät eingerichtet? Dann entferne diesen Account dort zuerst. Sonst siehst du alles doppelt.',
+    'Haben Sie eine dieser Apps früher schon von Hand auf diesem Gerät eingerichtet? Dann entfernen Sie diesen Account dort zuerst. Sonst sehen Sie alles doppelt.',
   );
   @override
   String get deviceName => 'Name des Geräts';
@@ -203,6 +241,11 @@ class GermanDevicesTexts extends DevicesTexts {
   String keeps(String name) => _say(
     'Eine Verbindung namens $name öffnet eine App, die du hier nicht ausgewählt hast, und bleibt deshalb bestehen. Du kannst sie in der Liste der verbundenen Handys trennen.',
     'Eine Verbindung namens $name öffnet eine App, die Sie hier nicht ausgewählt haben, und bleibt deshalb bestehen. Sie können sie in der Liste der verbundenen Handys trennen.',
+  );
+  @override
+  String get leftOut => _say(
+    'Eine App, die du weglässt, wird von diesem Gerät entfernt, wenn eine frühere Einrichtung sie dort hinzugefügt hat.',
+    'Eine App, die Sie weglassen, wird von diesem Gerät entfernt, wenn eine frühere Einrichtung sie dort hinzugefügt hat.',
   );
   @override
   String get openingSetUp => 'Die Einrichtung wird geöffnet';

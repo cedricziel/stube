@@ -17,6 +17,7 @@ pub mod authz;
 mod catch_up;
 pub mod config;
 pub mod content;
+mod covers;
 /// Client-visible library events and their title-free data (design D13).
 pub mod events;
 /// Household-scoped REST endpoints for browsing albums.
@@ -70,6 +71,7 @@ impl Module for Music {
         assemble::contribute(contributions);
         artwork::contribute(contributions);
         catch_up::contribute(contributions);
+        covers::contribute(contributions);
         events::contribute(contributions);
         index::contribute(contributions);
         ingest::contribute(contributions);

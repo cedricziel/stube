@@ -64,6 +64,9 @@ pub struct DeviceApp {
     pub name: String,
     /// The account it needs on the device.
     pub protocol: Protocol,
+    /// Whether the address of `/.well-known/` for its protocol leads to it. A device that
+    /// knows only the server finds no other app of the same protocol.
+    pub found: bool,
 }
 
 impl DeviceApp {
@@ -74,7 +77,24 @@ impl DeviceApp {
             id: id.to_owned(),
             name: name.to_owned(),
             protocol,
+            found: true,
         }
+    }
+
+    /// The same app, which a device finds only at its own address.
+    #[must_use]
+    pub fn at_its_own_address(mut self) -> Self {
+        self.found = false;
+        self
+    }
+}
+
+/// `apps` in a sentence, such as "Calendar, Contacts and Tasks".
+pub(crate) fn names<'a>(apps: impl IntoIterator<Item = &'a DeviceApp>) -> String {
+    let names: Vec<&str> = apps.into_iter().map(|app| app.name.as_str()).collect();
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.concat(),
     }
 }
 
@@ -142,8 +162,7 @@ pub struct Account {
 impl Account {
     /// The apps' names in a sentence.
     pub(crate) fn app_names(&self) -> String {
-        let names: Vec<&str> = self.apps.iter().map(|app| app.name.as_str()).collect();
-        names.join(" and ")
+        names(&self.apps)
     }
 }
 

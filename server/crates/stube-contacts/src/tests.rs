@@ -1,3 +1,5 @@
+mod birthdays;
+
 use super::{Books, COLLECTIONS, Card, Contacts};
 use std::sync::Arc;
 use stube_db::{

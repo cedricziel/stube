@@ -97,7 +97,7 @@ in each list what was deleted lately and brings it back.
 
 About 250 lines. A person has their lists on the phone without typing an address.
 
-- [ ] 10.1 Start with `setup_adds_the_tasks_account` and the tests of **Connect a phone** for Tasks, on web and in Hub. Add Tasks to the setup by QR code and by hand, and the button to both screens.
+- [x] 10.1 Start with `setup_adds_the_tasks_account` and the tests of **Connect a phone** for Tasks, on web and in Hub. Add Tasks to the setup by QR code and by hand, and the button to both screens.
 
 ## 11. Share a list or a book through an assistant or the API
 
@@ -128,5 +128,5 @@ Requires: several-calendars group 10 ("Shared calendars on the phone"); several-
 
 About 100 lines of guide and results.
 
-- [ ] 14.1 With synthetic data on two phones, web and Hub: go through the proof in the proposal. On each phone complete a weekly task, and try to rename a list. Record versions and results in #1828 and #1830.
+- [ ] 14.1 With synthetic data on two phones, web and Hub: go through the proof in the proposal. On each phone complete a weekly task, and try to rename a list. On an iPhone that was set up before with Calendar and Contacts, install a new file with Tasks: each account is there once. On Android use both buttons for DAVx5. Record versions and results in #1828 and #1830.
 - [ ] 14.2 Run `make check`, the `verify` skill and applicable CI.

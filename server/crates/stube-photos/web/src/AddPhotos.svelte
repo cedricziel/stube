@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import type { ApiAccess, ProblemError } from "@stube/sdk";
-  import { Button, Dialog, EmptyState, Icon, ProblemView, Spinner } from "@stube/ui";
+  import { Button, Dialog, EmptyState, focusedElement, Icon, ProblemView, Spinner } from "@stube/ui";
   import {
     addOutcome,
     addSummary,
@@ -12,6 +12,7 @@
     retriesWithSameKey,
   } from "./albums.ts";
   import AudienceNote from "./AudienceNote.svelte";
+  import MorePhotos from "./MorePhotos.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import { ACCEPT } from "./upload-destination.ts";
   import { uploading } from "./upload-context.ts";
@@ -78,6 +79,7 @@
   let opening = new AbortController();
 
   const canUpload = uploading();
+  let moreArea: HTMLElement | undefined = $state();
   let picker: HTMLInputElement | undefined = $state();
 
   /** Only now is anything sent: the note on who sees it has been on screen. */
@@ -164,11 +166,12 @@
     const from = items.length;
     try {
       if (!(await readMonths(own))) return;
+      const holdsFocus = moreArea?.contains(focusedElement()) ?? false;
       more = "idle";
-      // The button goes with the last month; the first photo it brought takes the focus.
-      if (read >= months.length) {
+      // "Try again" goes; the first photo it brought takes the focus.
+      if (holdsFocus) {
         active = Math.min(from, items.length - 1);
-        box?.focus();
+        box?.focus({ preventScroll: true });
       }
     } catch {
       if (!own.aborted) more = "error";
@@ -329,10 +332,14 @@
         {/each}
       </div>
       {#if read < months.length}
-        <div class="more">
-          {#if more === "error"}<p class="meta" role="status">More photos could not be loaded.</p>{/if}
-          <Button loading={more === "loading"} onclick={showMore}>Show more photos</Button>
-        </div>
+        <MorePhotos
+          bind:area={moreArea}
+          now={more}
+          problem="More photos could not be loaded."
+          says
+          after={read}
+          onmore={showMore}
+        />
       {/if}
     {/if}
     </div>
@@ -396,11 +403,6 @@
   .grid {
     position: relative;
     outline: none;
-  }
-  .more {
-    display: grid;
-    gap: var(--space-2);
-    justify-items: center;
   }
   .bar {
     display: flex;
