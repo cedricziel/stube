@@ -24,7 +24,7 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
-use crate::visibility;
+use crate::{artwork_http, visibility};
 
 const ALBUMS_OP: &str = "albums";
 const TRACKS_OP: &str = "tracks";
@@ -156,6 +156,8 @@ pub struct AlbumCredit {
     pub id: String,
     /// Album title.
     pub title: String,
+    /// The cover for `GET /artwork/{id}`, when there is one this caller may see.
+    pub artwork: Option<String>,
 }
 
 #[derive(Debug)]
@@ -168,7 +170,7 @@ struct TrackRow {
     mime: String,
     size: i64,
     duration_ms: Option<i32>,
-    album: Option<AlbumCredit>,
+    album: Option<(Uuid, String)>,
 }
 
 /// Pagination parameters for `GET /albums`.
@@ -278,6 +280,8 @@ pub struct AlbumSummary {
     pub track_count: usize,
     /// Total duration of this caller's visible tracks.
     pub duration_ms: i64,
+    /// The cover for `GET /artwork/{id}`, when there is one this caller may see.
+    pub artwork: Option<String>,
 }
 
 #[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
@@ -306,6 +310,8 @@ pub struct AlbumDetail {
     pub duration_ms: i64,
     /// Visible tracks grouped by disc number.
     pub discs: Vec<Disc>,
+    /// The cover for `GET /artwork/{id}`, when there is one this caller may see.
+    pub artwork: Option<String>,
 }
 
 /// Pagination parameters for `GET /artists`.
@@ -345,6 +351,9 @@ pub struct ArtistSummary {
     pub track_count: usize,
     /// Number of this caller's visible albums credited to the artist as album artist.
     pub album_count: usize,
+    /// The picture for `GET /artwork/{id}`: the artist's own or the cover of their newest album,
+    /// of those this caller may see.
+    pub artwork: Option<String>,
 }
 
 #[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
@@ -367,6 +376,8 @@ pub struct ArtistAlbum {
     pub year: Option<i16>,
     /// Number of this artist's visible tracks on the album.
     pub track_count: usize,
+    /// The cover for `GET /artwork/{id}`, when there is one this caller may see.
+    pub artwork: Option<String>,
 }
 
 #[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
@@ -384,6 +395,9 @@ pub struct ArtistDetail {
     pub albums: Vec<ArtistAlbum>,
     /// Albums where the artist is credited on a track but is not an album artist.
     pub appears_on: Vec<ArtistAlbum>,
+    /// The picture for `GET /artwork/{id}`: the artist's own or the cover of their newest album,
+    /// of those this caller may see.
+    pub artwork: Option<String>,
 }
 
 #[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
@@ -935,6 +949,11 @@ pub async fn list_tracks_in(
     };
     let visible_ids: Vec<_> = visible.iter().map(|track| track.id).collect();
     let artists = track_artists(tx, &visible_ids).await?;
+    let seen: Vec<_> = visible
+        .iter()
+        .filter_map(|track| Some(track.album.as_ref()?.0))
+        .collect();
+    let covers = artwork_http::of_albums(ctx, tx, principal, &seen).await?;
     let items = visible
         .into_iter()
         .map(|track| TrackSummary {
@@ -945,7 +964,7 @@ pub async fn list_tracks_in(
             mime: track.mime,
             size: track.size,
             duration_ms: track.duration_ms,
-            album: track.album,
+            album: track.album.map(|album| album_credit(album, &covers)),
             artists: artists.get(&track.id).cloned().unwrap_or_default(),
         })
         .collect();
@@ -1036,14 +1055,14 @@ pub async fn list_artists_in(
             name_key: artist.name_key.clone(),
             id: artist.id,
         });
-        visible.extend(artist_summaries(ctx, tx, principal, &rows).await?);
+        visible.extend(seen_artists(ctx, tx, principal, &rows).await?);
         if batch_len < MAX_BATCH {
             break;
         }
     }
     let next_cursor = if visible.len() > limit {
         visible.truncate(limit);
-        let (_, cursor) = visible
+        let (cursor, ..) = visible
             .last()
             .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
         Some(ctx.cursors().seal(
@@ -1055,10 +1074,22 @@ pub async fn list_artists_in(
     } else {
         None
     };
-    Ok(ArtistPage {
-        items: visible.into_iter().map(|(summary, _)| summary).collect(),
-        next_cursor,
-    })
+    let seen = visible
+        .iter()
+        .flat_map(|(artist, _, count)| count.tracks.iter().map(|track| (artist.id, *track)))
+        .collect();
+    let pictures = artwork_http::of_artists(tx, seen).await?;
+    let items = visible
+        .into_iter()
+        .map(|(artist, name, count)| ArtistSummary {
+            id: global_id("artist", artist.id),
+            name,
+            track_count: count.tracks.len(),
+            album_count: count.albums.len(),
+            artwork: artwork(pictures.get(&artist.id)),
+        })
+        .collect();
+    Ok(ArtistPage { items, next_cursor })
 }
 
 /// Lists genres and counts from the caller's visible, indexed tracks.
@@ -1228,12 +1259,13 @@ fn genre_page(
     })
 }
 
-async fn artist_summaries(
+/// Those of `artists` this caller sees, with their name and what the caller sees of them.
+async fn seen_artists(
     ctx: &ModuleCtx,
     tx: &mut stube_sdk::HouseholdTx,
     principal: &Principal,
     artists: &[ArtistRow],
-) -> Result<Vec<(ArtistSummary, ArtistCursor)>, Problem> {
+) -> Result<Vec<(ArtistCursor, String, ArtistCounts)>, Problem> {
     let ids: Vec<_> = artists.iter().map(|artist| artist.id).collect();
     let credits = artist_track_credits(tx, &ids).await?;
     let track_ids: Vec<_> = credits.iter().map(|credit| credit.track_id).collect();
@@ -1254,19 +1286,12 @@ async fn artist_summaries(
     Ok(artists
         .iter()
         .filter_map(|artist| {
-            let count = counts.get(&artist.id)?;
-            Some((
-                ArtistSummary {
-                    id: global_id("artist", artist.id),
-                    name: artist.name.clone(),
-                    track_count: count.tracks.len(),
-                    album_count: count.albums.len(),
-                },
-                ArtistCursor {
-                    name_key: artist.name_key.clone(),
-                    id: artist.id,
-                },
-            ))
+            let count = counts.remove(&artist.id)?;
+            let cursor = ArtistCursor {
+                name_key: artist.name_key.clone(),
+                id: artist.id,
+            };
+            Some((cursor, artist.name.clone(), count))
         })
         .collect())
 }
@@ -1328,10 +1353,7 @@ async fn collect_visible_tracks(
                     mime,
                     size,
                     duration_ms,
-                    album: album_id.zip(album_title).map(|(id, title)| AlbumCredit {
-                        id: global_id("album", id),
-                        title,
-                    }),
+                    album: album_id.zip(album_title),
                 },
             )
             .collect();
@@ -1395,10 +1417,8 @@ pub async fn detail_track_in(
     .map_err(|error| Problem::internal(&error))?
     .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     let artists = track_artists(tx, &[id]).await?;
-    let album = row.13.zip(row.14).map(|(album_id, title)| AlbumCredit {
-        id: global_id("album", album_id),
-        title,
-    });
+    let covers = artwork_http::of_albums(ctx, tx, principal, row.13.as_slice()).await?;
+    let album = row.13.zip(row.14).map(|album| album_credit(album, &covers));
     Ok(TrackDetail {
         id: global_id("track", id),
         title: row.0,
@@ -1650,6 +1670,8 @@ pub async fn detail_artist_in(
         .map(|credit| credit.track_id)
         .collect::<HashSet<_>>()
         .len();
+    let seen = visible.iter().map(|credit| (id, credit.track_id)).collect();
+    let picture = artwork_http::of_artists(tx, seen).await?.remove(&id);
     let mut albums = HashMap::<Uuid, HashSet<Uuid>>::new();
     let mut appears_on = HashMap::<Uuid, HashSet<Uuid>>::new();
     for credit in visible {
@@ -1667,8 +1689,8 @@ pub async fn detail_artist_in(
             .insert(credit.track_id);
     }
     let album_ids: Vec<_> = albums.keys().chain(appears_on.keys()).copied().collect();
-    let album_rows = sqlx::query_as::<_, (Uuid, String, String, Option<i16>)>(
-        "SELECT id,title,title_key,year FROM m_music.albums \
+    let album_rows = sqlx::query_as::<_, (Uuid, String, Option<i16>)>(
+        "SELECT id,title,year FROM m_music.albums \
          WHERE household_id=core.current_household() AND id=ANY($1) \
          ORDER BY title_key,id",
     )
@@ -1676,15 +1698,17 @@ pub async fn detail_artist_in(
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
+    let covers = artwork_http::of_albums(ctx, tx, principal, &album_ids).await?;
     let mut artist_albums = Vec::new();
     let mut artist_appears_on = Vec::new();
-    for (album_id, title, _title_key, year) in album_rows {
+    for (album_id, title, year) in album_rows {
         if let Some(tracks) = albums.get(&album_id) {
             artist_albums.push(ArtistAlbum {
                 id: global_id("album", album_id),
                 title: title.clone(),
                 year,
                 track_count: tracks.len(),
+                artwork: artwork(covers.get(&album_id)),
             });
         }
         if let Some(tracks) = appears_on.get(&album_id) {
@@ -1693,6 +1717,7 @@ pub async fn detail_artist_in(
                 title,
                 year,
                 track_count: tracks.len(),
+                artwork: artwork(covers.get(&album_id)),
             });
         }
     }
@@ -1704,6 +1729,7 @@ pub async fn detail_artist_in(
         album_count,
         albums: artist_albums,
         appears_on: artist_appears_on,
+        artwork: artwork(picture.as_ref()),
     })
 }
 
@@ -1972,10 +1998,16 @@ pub async fn list_in(
     } else {
         None
     };
-    Ok(AlbumPage {
-        items: visible.into_iter().map(|(_, summary)| summary).collect(),
-        next_cursor,
-    })
+    let seen: Vec<_> = visible.iter().map(|(album, _)| album.id).collect();
+    let covers = artwork_http::of_albums(ctx, tx, principal, &seen).await?;
+    let items = visible
+        .into_iter()
+        .map(|(album, summary)| AlbumSummary {
+            artwork: artwork(covers.get(&album.id)),
+            ..summary
+        })
+        .collect();
+    Ok(AlbumPage { items, next_cursor })
 }
 
 fn json_response(name: &str) -> ApiResponse {
@@ -2062,6 +2094,7 @@ pub(crate) fn album_components() -> Components {
     components
 }
 
+/// Those of `albums` this caller sees; their `artwork` is still to be named.
 async fn visible_summaries(
     ctx: &ModuleCtx,
     tx: &mut stube_sdk::HouseholdTx,
@@ -2094,6 +2127,7 @@ async fn visible_summaries(
                     compilation: album.compilation,
                     track_count: *count,
                     duration_ms: *duration,
+                    artwork: None,
                 };
                 (AlbumCursor::of(album), summary)
             })
@@ -2192,6 +2226,7 @@ pub async fn detail_in(
         });
     }
     let track_count = allowed.len();
+    let covers = artwork_http::of_albums(ctx, tx, principal, &[id]).await?;
     Ok(AlbumDetail {
         id: global_id("album", id),
         title: row.0,
@@ -2200,7 +2235,20 @@ pub async fn detail_in(
         track_count,
         duration_ms,
         discs: discs.into_values().collect(),
+        artwork: artwork(covers.get(&id)),
     })
+}
+
+fn artwork(id: Option<&Uuid>) -> Option<String> {
+    id.map(|id| global_id("artwork", *id))
+}
+
+fn album_credit((id, title): (Uuid, String), covers: &HashMap<Uuid, Uuid>) -> AlbumCredit {
+    AlbumCredit {
+        id: global_id("album", id),
+        title,
+        artwork: artwork(covers.get(&id)),
+    }
 }
 
 fn global_id(kind: &str, id: Uuid) -> String {

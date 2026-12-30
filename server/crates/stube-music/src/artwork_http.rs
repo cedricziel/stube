@@ -7,7 +7,7 @@
 //! MCP parity exemption: a picture for a screen says nothing to an agent. `ParityExemption`
 //! names a tool without a route, so it cannot record this.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axum::body::Body;
 use axum::extract::{Query, State};
@@ -38,36 +38,134 @@ pub struct ArtworkQuery {
     pub size: Option<u32>,
 }
 
+/// Whether a caller who sees track `t` of album `a` sees its artwork `w`: always when it is
+/// embedded, and a folder image when the track lies in its folder.
+macro_rules! shows_cover {
+    () => {
+        " (w.origin='embedded' OR EXISTS ( \
+            SELECT 1 FROM m_music.folder_images i WHERE i.household_id=w.household_id \
+              AND i.file_id=w.origin_file_id AND i.role='album' AND i.trashed_at IS NULL \
+              AND i.space_id=t.space_id AND i.folder_path=t.folder_path)) "
+    };
+}
+
+/// Joins the `artist.*` image `i` that artist `ar` shows.
+macro_rules! artist_image {
+    () => {
+        " JOIN m_music.artwork w ON w.household_id=ar.household_id AND w.id=ar.artwork_id \
+          JOIN m_music.folder_images i ON i.household_id=w.household_id \
+            AND i.file_id=w.origin_file_id AND i.role='artist' AND i.trashed_at IS NULL "
+    };
+}
+
+/// Whether the album folder of track `t` lies beside image `i`.
+macro_rules! beside_image {
+    () => {
+        " t.space_id=i.space_id AND regexp_replace(t.folder_path,'/?[^/]*$','')=i.folder_path "
+    };
+}
+
 /// The live tracks through which a caller sees artwork `$1`: those of an album that shows it,
 /// for a folder image only those in its folder, and for an `artist.*` image those of its artist
 /// whose album folder lies beside the image. Seeing the album or the artist is not enough,
 /// because both span the household and the image can lie in somebody's private folder.
-const USERS_SQL: &str = "\
-    SELECT t.id FROM m_music.albums a \
-      JOIN m_music.artwork w ON w.household_id=a.household_id AND w.id=a.artwork_id \
-      JOIN m_music.tracks t ON t.household_id=a.household_id AND t.album_id=a.id \
-     WHERE a.household_id=core.current_household() AND a.artwork_id=$1 \
-       AND t.state='indexed' AND t.trashed_at IS NULL \
-       AND (w.origin='embedded' OR EXISTS ( \
-         SELECT 1 FROM m_music.folder_images i WHERE i.household_id=w.household_id \
-           AND i.file_id=w.origin_file_id AND i.role='album' AND i.trashed_at IS NULL \
-           AND i.space_id=t.space_id AND i.folder_path=t.folder_path)) \
-    UNION \
-    SELECT t.id FROM m_music.artists ar \
-      JOIN m_music.artwork w ON w.household_id=ar.household_id AND w.id=ar.artwork_id \
-      JOIN m_music.folder_images i ON i.household_id=w.household_id \
-        AND i.file_id=w.origin_file_id AND i.role='artist' AND i.trashed_at IS NULL \
-      CROSS JOIN LATERAL ( \
-        SELECT ta.track_id FROM m_music.track_artists ta \
-         WHERE ta.household_id=ar.household_id AND ta.artist_id=ar.id AND ta.role='artist' \
-        UNION \
-        SELECT at.id FROM m_music.album_artists aa \
-          JOIN m_music.tracks at ON at.household_id=aa.household_id AND at.album_id=aa.album_id \
-         WHERE aa.household_id=ar.household_id AND aa.artist_id=ar.id) credit \
-      JOIN m_music.tracks t ON t.household_id=ar.household_id AND t.id=credit.track_id \
-     WHERE ar.household_id=core.current_household() AND ar.artwork_id=$1 \
-       AND t.state='indexed' AND t.trashed_at IS NULL AND t.space_id=i.space_id \
-       AND regexp_replace(t.folder_path,'/?[^/]*$','')=i.folder_path";
+const USERS_SQL: &str = concat!(
+    "SELECT t.id FROM m_music.albums a \
+       JOIN m_music.artwork w ON w.household_id=a.household_id AND w.id=a.artwork_id \
+       JOIN m_music.tracks t ON t.household_id=a.household_id AND t.album_id=a.id \
+      WHERE a.household_id=core.current_household() AND a.artwork_id=$1 \
+        AND t.state='indexed' AND t.trashed_at IS NULL AND",
+    shows_cover!(),
+    "UNION \
+     SELECT t.id FROM m_music.artists ar",
+    artist_image!(),
+    "CROSS JOIN LATERAL ( \
+         SELECT ta.track_id FROM m_music.track_artists ta \
+          WHERE ta.household_id=ar.household_id AND ta.artist_id=ar.id AND ta.role='artist' \
+         UNION \
+         SELECT at.id FROM m_music.album_artists aa \
+           JOIN m_music.tracks at ON at.household_id=aa.household_id AND at.album_id=aa.album_id \
+          WHERE aa.household_id=ar.household_id AND aa.artist_id=ar.id) credit \
+       JOIN m_music.tracks t ON t.household_id=ar.household_id AND t.id=credit.track_id \
+      WHERE ar.household_id=core.current_household() AND ar.artwork_id=$1 \
+        AND t.state='indexed' AND t.trashed_at IS NULL AND",
+    beside_image!(),
+);
+
+/// The cover of each album `$1` that has one, and for a folder image the tracks in its folder.
+const OF_ALBUMS_SQL: &str = concat!(
+    "SELECT DISTINCT a.id,a.artwork_id,CASE WHEN w.origin='folder' THEN t.id END \
+       FROM m_music.albums a \
+       JOIN m_music.artwork w ON w.household_id=a.household_id AND w.id=a.artwork_id \
+       JOIN m_music.tracks t ON t.household_id=a.household_id AND t.album_id=a.id \
+      WHERE a.household_id=core.current_household() AND a.id=ANY($1) \
+        AND t.state='indexed' AND t.trashed_at IS NULL AND",
+    shows_cover!(),
+);
+
+/// The picture of each artist `$1`, chosen from the tracks `$2` the caller sees of them: the
+/// `artist.*` image one of them lies beside, else the cover of the newest of their albums.
+const OF_ARTISTS_SQL: &str = concat!(
+    "WITH seen AS (SELECT * FROM unnest($1::uuid[],$2::uuid[]) AS s(artist_id,track_id)) \
+     SELECT DISTINCT ON (artist_id) artist_id,artwork_id FROM ( \
+       SELECT ar.id AS artist_id,ar.artwork_id,0 AS rank,NULL::smallint AS year, \
+              NULL::text AS release_date,NULL::uuid AS album_id \
+         FROM seen JOIN m_music.artists ar \
+           ON ar.household_id=core.current_household() AND ar.id=seen.artist_id",
+    artist_image!(),
+    "JOIN m_music.tracks t ON t.household_id=ar.household_id AND t.id=seen.track_id AND",
+    beside_image!(),
+    "UNION ALL \
+       SELECT aa.artist_id,a.artwork_id,1,a.year,a.release_date,a.id \
+         FROM seen JOIN m_music.tracks t \
+           ON t.household_id=core.current_household() AND t.id=seen.track_id \
+         JOIN m_music.album_artists aa ON aa.household_id=t.household_id \
+           AND aa.album_id=t.album_id AND aa.artist_id=seen.artist_id \
+         JOIN m_music.albums a ON a.household_id=t.household_id AND a.id=t.album_id \
+         JOIN m_music.artwork w ON w.household_id=a.household_id AND w.id=a.artwork_id \
+        WHERE",
+    shows_cover!(),
+    ") AS picture \
+     ORDER BY artist_id,rank,year DESC NULLS LAST,release_date DESC NULLS LAST,album_id",
+);
+
+/// The covers that a caller who sees `albums` may see of them, by album; [`respond`] serves the
+/// same.
+pub(crate) async fn of_albums(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    albums: &[Uuid],
+) -> Result<HashMap<Uuid, Uuid>, Problem> {
+    let covers = sqlx::query_as::<_, (Uuid, Uuid, Option<Uuid>)>(OF_ALBUMS_SQL)
+        .bind(albums)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let beside: Vec<_> = covers.iter().filter_map(|(_, _, track)| *track).collect();
+    let seen = crate::visibility::candidates(ctx.authz()?, tx, principal, &beside).await?;
+    Ok(covers
+        .into_iter()
+        .filter(|(_, _, track)| track.is_none_or(|track| seen.contains(&track)))
+        .map(|(album, artwork, _)| (album, artwork))
+        .collect())
+}
+
+/// The picture each artist shows somebody who sees the tracks in `seen`, by artist; every one
+/// of them is also served to that caller by [`respond`].
+pub(crate) async fn of_artists(
+    tx: &mut HouseholdTx,
+    seen: Vec<(Uuid, Uuid)>,
+) -> Result<HashMap<Uuid, Uuid>, Problem> {
+    let (artists, tracks): (Vec<_>, Vec<_>) = seen.into_iter().unzip();
+    let pictures = sqlx::query_as::<_, (Uuid, Uuid)>(OF_ARTISTS_SQL)
+        .bind(&artists)
+        .bind(&tracks)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    Ok(pictures.into_iter().collect())
+}
 
 /// Answers with artwork `id` in the stored size closest to and not below `size`.
 ///
@@ -231,6 +329,7 @@ mod tests {
 
     use super::respond;
     use crate::artwork::tests::{Library, Origin::Home};
+    use crate::http::{AlbumsQuery, ArtistsQuery, TracksQuery};
     use crate::music_test_common as common;
 
     /// A library whose songs `caller` sees only where [`Fixture::show`] says so.
@@ -518,5 +617,206 @@ mod tests {
 
         let picture = fixture.picture(50).await;
         assert_eq!(fixture.width(picture, None).await, Ok(50));
+    }
+
+    impl Fixture {
+        /// The width of the picture `Band` shows `caller` in the list and on its page.
+        async fn band(&self) -> Option<u32> {
+            let ctx = &self.library.world.music;
+            let list = crate::http::list_artists(ctx, &self.caller, &ArtistsQuery::default())
+                .await
+                .unwrap();
+            let [band] = &list.items[..] else {
+                panic!("one artist: {:?}", list.items);
+            };
+            let page = crate::http::detail_artist(ctx, &self.caller, uuid(&band.id))
+                .await
+                .unwrap();
+            assert_eq!(page.artwork, band.artwork);
+            match &band.artwork {
+                Some(id) => Some(self.width(uuid(id), None).await.unwrap()),
+                None => None,
+            }
+        }
+    }
+
+    fn uuid(id: &str) -> Uuid {
+        id.parse::<stube_sdk::GlobalId>().unwrap().uuid()
+    }
+
+    #[tokio::test]
+    async fn an_artist_shows_the_newest_cover_the_caller_may_see() {
+        let fixture = fixture().await;
+        let library = &fixture.library;
+        for (folder, album, cover) in [
+            ("Private/Newest", ("Newest", "2004"), Some(40)),
+            ("Shared/Bare", ("Bare", "2003"), None),
+            ("Shared/Newer", ("Newer", "2002"), Some(30)),
+            ("Shared/Older", ("Older", "2001"), Some(20)),
+        ] {
+            library.track(folder, album, Home, cover).await;
+        }
+        assert_eq!(library.draw().await, Some(40));
+
+        for (folder, picture) in [
+            ("Shared/Bare", None),
+            ("Shared/Older", Some(20)),
+            ("Shared/Newer", Some(30)),
+            ("Private/Newest", Some(40)),
+        ] {
+            fixture.show(folder).await;
+            assert_eq!(fixture.band().await, picture, "{folder}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_artist_picture_out_of_reach_leaves_a_cover_the_caller_may_see() {
+        let fixture = fixture().await;
+        let library = &fixture.library;
+        library
+            .track("Private/Band/One", ("One", "2001"), Home, None)
+            .await;
+        library
+            .track("Shared/Band/Two", ("Two", "2002"), Home, Some(30))
+            .await;
+        library.image("Private/Band", "artist.png", Home, 50).await;
+        library.draw().await;
+
+        fixture.show("Shared/Band/Two").await;
+        assert_eq!(fixture.band().await, Some(30));
+        fixture.show("Private/Band/One").await;
+        assert_eq!(fixture.band().await, Some(50));
+    }
+
+    #[tokio::test]
+    async fn albums_and_tracks_name_their_cover() {
+        let (fixture, id) = album().await;
+        fixture
+            .library
+            .track("Band/Bare", ("Bare", "2002"), Home, None)
+            .await;
+        fixture.library.draw().await;
+        fixture.show("Band/Bare").await;
+        let cover = Some(format!("stube:music:artwork:{id}"));
+        let (ctx, caller) = (&fixture.library.world.music, &fixture.caller);
+
+        let albums = crate::http::list(ctx, caller, &AlbumsQuery::default())
+            .await
+            .unwrap();
+        let [with, without] = &albums.items[..] else {
+            panic!("two albums: {:?}", albums.items);
+        };
+        assert_eq!((&with.artwork, &without.artwork), (&cover, &None));
+        let page = crate::http::detail(ctx, caller, uuid(&with.id))
+            .await
+            .unwrap();
+        assert_eq!(page.artwork, cover);
+        let track = &page.discs[0].tracks[0].id;
+        let track = crate::http::detail_track(ctx, caller, uuid(track))
+            .await
+            .unwrap();
+        assert_eq!(track.album.unwrap().artwork, cover);
+        let tracks = crate::http::list_tracks(ctx, caller, &TracksQuery::default())
+            .await
+            .unwrap();
+        let covers: Vec<_> = tracks
+            .items
+            .into_iter()
+            .map(|track| track.album.unwrap().artwork)
+            .collect();
+        assert_eq!(covers.iter().flatten().count(), 1);
+        let artist = crate::http::list_artists(ctx, caller, &ArtistsQuery::default())
+            .await
+            .unwrap();
+        let artist = crate::http::detail_artist(ctx, caller, uuid(&artist.items[0].id))
+            .await
+            .unwrap();
+        let covers: Vec<_> = artist.albums.iter().map(|album| &album.artwork).collect();
+        assert_eq!(covers, [&cover, &None]);
+    }
+
+    impl Fixture {
+        /// The artwork every read names for the one album `caller` sees, which must agree.
+        async fn named(&self) -> Option<String> {
+            let (ctx, caller) = (&self.library.world.music, &self.caller);
+            let list = crate::http::list(ctx, caller, &AlbumsQuery::default())
+                .await
+                .unwrap();
+            let [album] = &list.items[..] else {
+                panic!("one album: {:?}", list.items);
+            };
+            let page = crate::http::detail(ctx, caller, uuid(&album.id))
+                .await
+                .unwrap();
+            let mut named = vec![page.artwork];
+            let tracks = crate::http::list_tracks(ctx, caller, &TracksQuery::default())
+                .await
+                .unwrap();
+            for track in tracks.items {
+                let detail = crate::http::detail_track(ctx, caller, uuid(&track.id))
+                    .await
+                    .unwrap();
+                named.extend([track.album.unwrap().artwork, detail.album.unwrap().artwork]);
+            }
+            let artists = crate::http::list_artists(ctx, caller, &ArtistsQuery::default())
+                .await
+                .unwrap();
+            for artist in artists.items {
+                let page = crate::http::detail_artist(ctx, caller, uuid(&artist.id))
+                    .await
+                    .unwrap();
+                named.extend([artist.artwork, page.artwork]);
+                named.extend(page.albums.into_iter().map(|album| album.artwork));
+            }
+            for other in &named {
+                assert_eq!(other, &album.artwork, "{named:?}");
+            }
+            album.artwork.clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn an_album_names_a_folder_cover_only_to_who_sees_a_song_beside_it() {
+        for (other, beside) in [
+            ("Shared/Album", "Private/Album"),
+            ("Album/CD2", "Album/CD1"),
+        ] {
+            let fixture = fixture().await;
+            let library = &fixture.library;
+            for folder in [other, beside] {
+                library.track(folder, ("Album", "2001"), Home, None).await;
+            }
+            library.image(beside, "cover.png", Home, 50).await;
+            library.draw().await;
+
+            fixture.show(other).await;
+            assert_eq!(fixture.named().await, None, "{other}");
+
+            fixture.show(beside).await;
+            let picture = fixture.picture(50).await;
+            let cover = Some(format!("stube:music:artwork:{picture}"));
+            assert_eq!(fixture.named().await, cover, "{beside}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_artist_skips_a_folder_cover_the_caller_may_not_see() {
+        let fixture = fixture().await;
+        let library = &fixture.library;
+        for folder in ["Private/Newer", "Shared/Newer"] {
+            library.track(folder, ("Newer", "2002"), Home, None).await;
+        }
+        library.image("Private/Newer", "cover.png", Home, 50).await;
+        library
+            .track("Shared/Older", ("Older", "2001"), Home, Some(20))
+            .await;
+        assert_eq!(library.draw().await, Some(50));
+
+        fixture.show("Shared/Newer").await;
+        assert_eq!(fixture.band().await, None);
+        fixture.show("Shared/Older").await;
+        assert_eq!(fixture.band().await, Some(20));
+        fixture.show("Private/Newer").await;
+        assert_eq!(fixture.band().await, Some(50));
     }
 }
