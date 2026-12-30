@@ -78,6 +78,8 @@ class _Sessions extends AccountSessions {
 
 final shownHome = home.replaceFirst('https://', '');
 
+final _shownSecondServer = _secondServer.replaceFirst('https://', '');
+
 void main() {
   late Phone phone;
   late AccountSession alex;
@@ -232,9 +234,7 @@ void main() {
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
     await tester.tap(
-      find.byKey(
-        const ValueKey<String>('photos-account:Bea on $_secondServer'),
-      ),
+      find.byKey(ValueKey<String>('photos-account:Bea on $_shownSecondServer')),
     );
     await settle(tester, done: () => store.kept!.active == scopeOf(bea));
     await elapse(tester);
@@ -302,8 +302,8 @@ void main() {
     expect(of(alex).language, 'de-x-formal');
     expect(of(bea).language, isNull);
     // The extension shows the name the app writes: in the account's language, else the phone's.
-    expect(of(alex).label, 'Alex auf $home');
-    expect(of(bea).label, 'Bea auf $_secondServer');
+    expect(of(alex).label, 'Alex auf $shownHome');
+    expect(of(bea).label, 'Bea auf $_shownSecondServer');
   });
 
   testWidgets('an_app_that_is_not_armed_writes_nothing', (tester) async {

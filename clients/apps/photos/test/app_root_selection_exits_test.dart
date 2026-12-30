@@ -112,7 +112,14 @@ void main() {
   }
 
   Finder text(String value) => find.text(value);
-  Finder button(String label) => find.widgetWithText(TextButton, label);
+  // A label too wide for its line breaks at dots and is still read whole.
+  Finder button(String label) => find.ancestor(
+    of: find.byWidgetPredicate(
+      (widget) =>
+          widget is Text && (widget.semanticsLabel ?? widget.data) == label,
+    ),
+    matching: find.byType(TextButton),
+  );
 
   Future<void> tap(WidgetTester tester, Finder finder) async {
     await tester.tap(finder);

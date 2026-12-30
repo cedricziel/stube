@@ -166,6 +166,8 @@ void _expectDiscoveryOrigins(Set<String> origins) {
   expect({for (final request in _discovery) request.url.origin}, origins);
 }
 
+final _shownSecondServer = _secondServer.replaceFirst('https://', '');
+
 void main() {
   setUp(_discovery.clear);
   tearDown(_expectPublicDiscovery);
@@ -283,7 +285,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.byKey(
-          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+          ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
         ),
         findsOneWidget,
       );
@@ -1713,7 +1715,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(
-          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+          ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
         ),
       );
       await settle(
@@ -1799,7 +1801,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(
-          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+          ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
         ),
       );
       await settle(
@@ -1889,7 +1891,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(
         find.byKey(
-          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+          ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
         ),
       );
       await settle(
@@ -2001,7 +2003,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(
         find.byKey(
-          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+          ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
         ),
       );
       for (var i = 0; i < 80 && oldLibrary.mounted; i++) {
@@ -2284,7 +2286,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.byKey(
-          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+          ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
         ),
         findsOneWidget,
       );
@@ -2307,7 +2309,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(
-          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+          ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
         ),
       );
       await settle(
@@ -2422,9 +2424,7 @@ void main() {
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
     await tester.tap(
-      find.byKey(
-        const ValueKey<String>('photos-account:Bea on $_secondServer'),
-      ),
+      find.byKey(ValueKey<String>('photos-account:Bea on $_shownSecondServer')),
     );
     await settle(
       tester,
@@ -2487,7 +2487,7 @@ void main() {
       final choice = tester.widget<ListTile>(
         find.descendant(
           of: find.byKey(
-            const ValueKey<String>('photos-account:Bea on $_secondServer'),
+            ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
           ),
           matching: find.byType(ListTile),
         ),
@@ -2513,7 +2513,7 @@ void main() {
       expect(appSessions.signOutCalls, 1);
       expect(
         find.byKey(
-          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+          ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
         ),
         findsNothing,
       );
@@ -2639,7 +2639,7 @@ void main() {
                 accountChoices: [
                   (
                     accountKey: fixture.bea.record.accountKey,
-                    label: 'Bea on $_secondServer',
+                    label: 'Bea on $_shownSecondServer',
                     name: 'Bea',
                     email: null,
                     address: _secondServer,
@@ -2702,7 +2702,7 @@ void main() {
           .widget<ListTile>(
             find.descendant(
               of: find.byKey(
-                const ValueKey<String>('photos-account:Bea on $_secondServer'),
+                ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
               ),
               matching: find.byType(ListTile),
             ),

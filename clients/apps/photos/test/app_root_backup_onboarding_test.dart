@@ -53,6 +53,8 @@ class _Sessions extends AccountSessions {
   );
 }
 
+final _shownSecondServer = _secondServer.replaceFirst('https://', '');
+
 void main() {
   late Phone phone;
   late AccountSession alex;
@@ -254,9 +256,7 @@ void main() {
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
     await tester.tap(
-      find.byKey(
-        const ValueKey<String>('photos-account:Bea on $_secondServer'),
-      ),
+      find.byKey(ValueKey<String>('photos-account:Bea on $_shownSecondServer')),
     );
     await settle(
       tester,

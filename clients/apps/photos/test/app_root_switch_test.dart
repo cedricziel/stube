@@ -156,8 +156,8 @@ void main() {
 
       await askAgain(tester);
 
-      expect(text(home), findsOneWidget);
-      expect(text(_moved), findsOneWidget);
+      expect(text(shownHome), findsOneWidget);
+      expect(text(_shownMoved), findsOneWidget);
       expect(text('Use $_shownMoved'), findsOneWidget);
       expect(text('Keep $shownHome'), findsOneWidget);
       expect(
@@ -341,7 +341,7 @@ void main() {
       );
       expectLiveNotice(
         tester,
-        'Kept $home. Try again to check it, or use a different address.',
+        'Kept $shownHome. Try again to check it, or use a different address.',
       );
       semantics.dispose();
       expect(retry(), findsOneWidget);
@@ -512,8 +512,8 @@ void main() {
       });
     }
 
-    const insecure =
-        "$home pointed to an address that isn't secure. Use a different address.";
+    final insecure =
+        "$shownHome pointed to an address that isn't secure. Use a different address.";
 
     testWidgets('a_release_build_never_offers_a_cleartext_address', (
       tester,
@@ -938,17 +938,17 @@ void main() {
         <String, (Future<void> Function(WidgetTester) reach, String says)>{};
     pages['unchecked'] = (
       (tester) async {},
-      "Couldn't check $home right now. Try again.",
+      "Couldn't check $shownHome right now. Try again.",
     );
 
     for (final entry in <String, (_Moved, String)>{
       'moved_not_a_stube_server': (
         _Moved.notStube,
-        "$_moved didn't answer like a Stube server, so nothing changed.",
+        "$_shownMoved didn't answer like a Stube server, so nothing changed.",
       ),
       'moved_unreachable': (
         _Moved.unavailable,
-        "Couldn't reach $_moved. Check your connection and try again.",
+        "Couldn't reach $_shownMoved. Check your connection and try again.",
       ),
     }.entries) {
       pages[entry.key] = (
@@ -965,7 +965,7 @@ void main() {
         await askAgain(tester);
         await keep(tester);
       },
-      'Kept $home. Try again to check it, or use a different address.',
+      'Kept $shownHome. Try again to check it, or use a different address.',
     );
 
     for (final entry in pages.entries) {

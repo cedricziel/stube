@@ -413,7 +413,7 @@ void main() {
       );
       expectLiveNotice(
         tester,
-        "Added $_third. This phone couldn't forget that you were moving to $_second.",
+        "Added $_shownThird. This phone couldn't forget that you were moving to $_shownSecond.",
       );
       semantics.dispose();
       expect(selectionFile().readAsStringSync(), before);
