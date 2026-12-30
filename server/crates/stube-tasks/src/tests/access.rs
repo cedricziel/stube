@@ -216,13 +216,12 @@ async fn two_that_change_access_at_once_both_succeed() {
     let (db, home, _) = fixture().await;
     let ctx = context(&db);
     let [anna, bert] = members(&db, &ctx, &home).await;
-    let lists = [club(&ctx, &anna).await, club(&ctx, &bert).await];
-    let mut revisions = [0, 0].map(Value::from);
+    let mut lists = [club(&ctx, &anna).await, club(&ctx, &bert).await].map(|id| json!(id));
     let people = [call(&anna), call(&bert)];
     let ask = |who, action, input| crate::api::call(&ctx, who, action, input);
     for round in 0..5 {
         let create = json!({"name": format!("New {round}"), "kind": "added"});
-        let gone = |at: usize| json!({"id": lists[at], "revision": revisions[at]});
+        let gone = |at: usize| json!({"id": lists[at], "revision": 0});
         let done = in_time(Box::pin(async {
             tokio::join!(
                 ask(&people[0], "create_list", create.clone()),
@@ -232,12 +231,9 @@ async fn two_that_change_access_at_once_both_succeed() {
             )
         }))
         .await;
-        for done in [done.0, done.1, done.2, done.3] {
-            done.unwrap();
+        for deleted in [done.2, done.3] {
+            deleted.unwrap();
         }
-        for (at, who) in people.iter().enumerate() {
-            let back = ask(who, "restore_list", json!({"id": lists[at]})).await;
-            revisions[at] = back.unwrap()["revision"].clone();
-        }
+        lists = [done.0, done.1].map(|made| made.unwrap()["id"].clone());
     }
 }
