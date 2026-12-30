@@ -657,7 +657,10 @@ async fn phone_notes_are_in_the_question() {
     for name in ["Present", "Plants"] {
         assert_eq!(named(name)["has_phone_notes"], true);
     }
-    let args = |task: &Value, to: &Value| json!({"id": task["id"], "list_id": to, "revision": task["revision"]});
+    let args = |task: &Value, to: &Value| {
+        json!({"id": task["id"], "list_id": to, "revision": task["revision"],
+            "idempotency_key": Uuid::now_v7()})
+    };
     let question = |tool: &str, task: &Value, to: &Value| {
         let asked = anna.asked(&f, tool, &args(task, to));
         let said = &asked.body["result"]["inputRequests"]["confirm"]["params"]["message"];
