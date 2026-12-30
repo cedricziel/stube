@@ -232,14 +232,14 @@ async fn trash_listing_shows_original_path_from_the_root() {
     let alice = member(db.db(), h, "member").await;
     let ctx = context(db.db());
     let (space, root) = home(&ctx, &alice).await;
-    let (file, leaf) = {
+    let (outer, inner, leaf, file) = {
         let mut tx = begin(db.db(), h).await;
         let outer = linked_folder(&mut tx, &alice, space, root, "Outer").await;
         let inner = linked_folder(&mut tx, &alice, space, outer, "Inner").await;
         let leaf = linked_folder(&mut tx, &alice, space, inner, "Leaf").await;
         let file = linked_file(&mut tx, &alice, space, leaf, "deep.txt").await;
         tx.commit().await.unwrap();
-        (file, leaf)
+        (outer, inner, leaf, file)
     };
     let app = app(&db, ctx, alice, "test");
     let (status, _) = call(
@@ -268,6 +268,15 @@ async fn trash_listing_shows_original_path_from_the_root() {
     assert_eq!(items.len(), 1, "{body}");
     assert_eq!(items[0]["id"], file_gid(file));
     assert_eq!(items[0]["original_path"], "Home/Outer/Inner/Leaf/");
+    assert_eq!(
+        items[0]["original_ancestor_ids"],
+        serde_json::json!([
+            folder_gid(root),
+            folder_gid(outer),
+            folder_gid(inner),
+            folder_gid(leaf),
+        ])
+    );
     assert_eq!(items[0]["parent"], folder_gid(leaf));
 }
 
@@ -278,7 +287,7 @@ async fn trash_listing_cuts_original_path_at_invisible_folders() {
     let alice = member(db.db(), h, "member").await;
     let bob = member(db.db(), h, "member").await;
     let ctx = context(db.db());
-    let (space, root, outer, file, leaf) = {
+    let (space, root, outer, inner, file, leaf) = {
         let mut tx = begin(db.db(), h).await;
         let (space, root) = new_space(&mut tx).await;
         grant(
@@ -313,7 +322,7 @@ async fn trash_listing_cuts_original_path_at_invisible_folders() {
         )
         .await;
         tx.commit().await.unwrap();
-        (space, root, outer, file, leaf)
+        (space, root, outer, inner, file, leaf)
     };
     let alice_app = app(&db, ctx.clone(), alice.clone(), "alice");
     let (status, _) = call(
@@ -363,6 +372,10 @@ async fn trash_listing_cuts_original_path_at_invisible_folders() {
     assert_eq!(items.len(), 1, "{body}");
     assert_eq!(items[0]["id"], file_gid(file));
     assert_eq!(items[0]["original_path"], "…/Inner/Leaf/");
+    assert_eq!(
+        items[0]["original_ancestor_ids"],
+        serde_json::json!([folder_gid(inner), folder_gid(leaf)])
+    );
     assert_eq!(items[0]["parent"], folder_gid(leaf));
     assert!(
         !items[0]["original_path"]
@@ -371,6 +384,8 @@ async fn trash_listing_cuts_original_path_at_invisible_folders() {
             .contains("Outer"),
         "{body}"
     );
+    assert!(!body.to_string().contains(&outer.to_string()), "{body}");
+    assert!(!body.to_string().contains(&root.to_string()), "{body}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -462,6 +477,7 @@ async fn trash_listing_hides_invisible_immediate_parent() {
     assert_eq!(items.len(), 1, "{body}");
     assert_eq!(items[0]["id"], file_gid(file));
     assert_eq!(items[0]["original_path"], "…/");
+    assert_eq!(items[0]["original_ancestor_ids"], serde_json::json!([]));
     assert!(
         items[0]
             .get("parent")
@@ -470,6 +486,98 @@ async fn trash_listing_hides_invisible_immediate_parent() {
     );
     assert!(!body.to_string().contains("Outer"), "{body}");
     assert!(!body.to_string().contains(&outer.to_string()), "{body}");
+    assert!(!body.to_string().contains(&root.to_string()), "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn trash_listing_distinguishes_same_name_ancestor_paths() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let old_folder = {
+        let mut tx = begin(db.db(), h).await;
+        let old_folder = linked_folder(&mut tx, &alice, space, root, "Shared").await;
+        tx.commit().await.unwrap();
+        old_folder
+    };
+    let app = app(&db, ctx, alice.clone(), "test");
+    let (status, _) = call(
+        app.clone(),
+        Method::DELETE,
+        &format!("/api/files/v1/nodes/{old_folder}"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (new_folder, sub, deep) = {
+        let mut tx = begin(db.db(), h).await;
+        let new_folder = linked_folder(&mut tx, &alice, space, root, "Shared").await;
+        let sub = linked_folder(&mut tx, &alice, space, new_folder, "Inner").await;
+        let deep = linked_file(&mut tx, &alice, space, sub, "deep.txt").await;
+        tx.commit().await.unwrap();
+        (new_folder, sub, deep)
+    };
+    for id in [deep, new_folder] {
+        let (status, _) = call(
+            app.clone(),
+            Method::DELETE,
+            &format!("/api/files/v1/nodes/{id}"),
+            "test",
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+
+    let (status, body) = call(
+        app,
+        Method::GET,
+        &format!("/api/files/v1/spaces/{space}/trash"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let items = body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3, "{body}");
+    let item = |id: Uuid| {
+        items
+            .iter()
+            .find(|item| item["id"] == folder_gid(id) || item["id"] == file_gid(id))
+            .unwrap_or_else(|| panic!("missing {id}: {body}"))
+    };
+    let old_item = item(old_folder);
+    let new_item = item(new_folder);
+    let deep_item = item(deep);
+    assert_eq!(old_item["original_path"], "Home/");
+    assert_eq!(new_item["original_path"], "Home/");
+    assert_eq!(deep_item["original_path"], "Home/Shared/Inner/");
+    for folder in [old_folder, new_folder] {
+        assert_eq!(
+            item(folder)["original_ancestor_ids"],
+            serde_json::json!([folder_gid(root)])
+        );
+        assert_eq!(item(folder)["parent"], folder_gid(root));
+    }
+    assert_eq!(
+        deep_item["original_ancestor_ids"],
+        serde_json::json!([folder_gid(root), folder_gid(new_folder), folder_gid(sub),])
+    );
+    assert_eq!(deep_item["parent"], folder_gid(sub));
+    assert!(
+        !deep_item["original_ancestor_ids"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!(folder_gid(old_folder))),
+        "only the item's own twin ancestry is listed: {body}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

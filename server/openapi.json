@@ -4879,6 +4879,13 @@
           },
           {
             "properties": {
+              "original_ancestor_ids": {
+                "description": "Visible folder ancestors of the original parent, root first, as global folder IDs,\nincluding the immediate parent when visible; empty when the immediate parent is\nmissing or not visible, even when a higher folder is visible.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "original_path": {
                 "description": "The visible path it was trashed from; `…/` where ancestors are invisible.",
                 "type": "string"
