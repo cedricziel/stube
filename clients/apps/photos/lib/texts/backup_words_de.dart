@@ -3,6 +3,8 @@ import 'backup_headline_words.dart';
 import 'backup_headline_words_de.dart';
 import 'backup_list_words.dart';
 import 'backup_list_words_de.dart';
+import 'backup_page_words.dart';
+import 'backup_page_words_de.dart';
 import 'backup_words.dart';
 
 /// German, with "du" or, when [formal], with "Sie". The phone's backup is "Sicherung".
@@ -18,6 +20,9 @@ class GermanBackupWords extends BackupWords {
 
   @override
   BackupListWords get lists => GermanBackupListWords(formal: formal);
+
+  @override
+  BackupPageWords get page => GermanBackupPageWords(formal: formal);
 
   String _say(String informal, String polite) => formal ? polite : informal;
 
@@ -114,7 +119,7 @@ class GermanBackupWords extends BackupWords {
         PhotosBackupHold.waitingForSpace =>
           'Nicht genug freier Speicher auf diesem $noun',
         PhotosBackupHold.waitingForOriginal =>
-          'Einige Elemente konnten nicht gelesen werden',
+          'Einige Objekte konnten nicht gelesen werden',
         PhotosBackupHold.waitingForLocation => _say(
           'Wartet, bis du den Zugriff auf den Standort erlaubst',
           'Wartet, bis Sie den Zugriff auf den Standort erlauben',
@@ -135,10 +140,10 @@ class GermanBackupWords extends BackupWords {
         PhotosBackupHold.stillWaiting =>
           'Wartet noch. Die nächste automatische Sicherung versucht es wieder.',
         PhotosBackupHold.serverStillBusy =>
-          'Stube ist ausgelastet, deshalb sind einige Elemente noch nicht '
+          'Stube ist ausgelastet, deshalb sind einige Objekte noch nicht '
               'gesichert. Die nächste automatische Sicherung versucht es wieder.',
         PhotosBackupHold.waitingForOriginal =>
-          'Einige Elemente konnten nicht von diesem $noun$cloud gelesen werden '
+          'Einige Objekte konnten nicht von diesem $noun$cloud gelesen werden '
               'und sind noch nicht gesichert. Die nächste automatische Sicherung '
               'versucht es wieder.',
         _ => null,
@@ -155,9 +160,9 @@ class GermanBackupWords extends BackupWords {
       PhotosBackupHold.offline => 'Wartet auf eine Verbindung',
       PhotosBackupHold.waitingForCharger => 'Wartet auf das Ladegerät',
       PhotosBackupHold.serverBusy =>
-        'Wartet: Stube ist ausgelastet und wird erneut versucht',
+        'Wartet: Stube ist ausgelastet, es wird erneut versucht',
       PhotosBackupHold.serverStillBusy =>
-        'Stube ist ausgelastet, deshalb sind einige Elemente noch nicht '
+        'Stube ist ausgelastet, deshalb sind einige Objekte noch nicht '
             'gesichert. ${_say('Tippe', 'Tippen Sie')} auf „Jetzt sichern“, um '
             'es später noch einmal zu versuchen.',
       PhotosBackupHold.serverUnreachable => 'Wartet auf Stube',
@@ -169,7 +174,7 @@ class GermanBackupWords extends BackupWords {
         'Wartet noch. „Jetzt sichern“ macht weiter.',
       PhotosBackupHold.queued => 'Wartet, bis es an der Reihe ist',
       PhotosBackupHold.systemFull =>
-        'Weitere Elemente kommen mit der nächsten Sicherung',
+        'Weitere Objekte kommen mit der nächsten Sicherung',
       PhotosBackupHold.retrying =>
         'Es gab ein Problem, es wird erneut versucht',
       PhotosBackupHold.tooLarge => 'Zu groß für Stube',
@@ -185,11 +190,11 @@ class GermanBackupWords extends BackupWords {
         'Angehalten: Der Speicher Ihres Haushalts in Stube ist voll',
       ),
       PhotosBackupHold.waitingForSpace =>
-        'Angehalten: $dein ist zu voll, um das nächste Element zu senden. '
+        'Angehalten: $dein ist zu voll, um das nächste Objekt zu senden. '
             '${_say('Gib Speicher frei und tippe dann', 'Geben Sie Speicher frei und tippen Sie dann')} '
             'auf „Jetzt sichern“.',
       PhotosBackupHold.waitingForOriginal =>
-        'Einige Elemente konnten nicht von diesem $noun$cloud gelesen werden und '
+        'Einige Objekte konnten nicht von diesem $noun$cloud gelesen werden und '
             'sind noch nicht gesichert. ${_say('Tippe', 'Tippen Sie')} auf '
             '„Jetzt sichern“, um es noch einmal zu versuchen.',
       PhotosBackupHold.waitingForLocation => _say(

@@ -84,6 +84,39 @@ void main() {
     );
   });
 
+  test('the_german_words_read_as_agreed', () {
+    const words = GermanBackupWords();
+    final from = DateTime(2026, 5, 3);
+
+    expect(words.lists.waitingTitle(2), 'Ausstehend · 2');
+    expect(words.lists.more(2), 'und 2 weitere Objekte');
+    expect(
+      words.headline.selectionBackedUp(5, from, videos: true),
+      'Die 5 Objekte, die du ausgewählt hast, sind ab dem 3. Mai 2026 '
+      'gesichert',
+    );
+    expect(
+      words.headline.selectionBackedUp(1, from, videos: true),
+      'Das Objekt, das du ausgewählt hast, ist ab dem 3. Mai 2026 gesichert',
+    );
+    expect(
+      words.headline.selectionBackedUp(null, null, videos: true),
+      'Die Fotos und Videos, die du ausgewählt hast, sind gesichert',
+    );
+    expect(
+      words.lists.heldUp('Oma', 'iPhone', android: false),
+      contains(
+        'Um sie ohne das Album abzuschließen, wähle unter „Alben auf diesem '
+        'iPhone“ nur einzelne Alben aus und lass dieses weg.',
+      ),
+    );
+    expect(words.headline.householdFull().$2, contains('Platz zu schaffen'));
+    expect(
+      PhotosBackupHold.serverBusy.messageOn(TargetPlatform.iOS, words: words),
+      'Wartet: Stube ist ausgelastet, es wird erneut versucht',
+    );
+  });
+
   test('android_names_no_icloud', () {
     expect(
       PhotosBackupHold.unreadableOriginal.messageOn(

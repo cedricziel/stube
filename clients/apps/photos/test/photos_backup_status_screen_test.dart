@@ -222,7 +222,7 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Zu groß für Stube · 1'), findsOneWidget);
-    expect(find.text('Wartet · 1'), findsOneWidget);
+    expect(find.text('Ausstehend · 1'), findsOneWidget);
 
     await tester.tap(find.text('Row name'));
     await tester.pumpAndSettle();
