@@ -1879,8 +1879,9 @@ impl SearchService {
     /// only yields to a higher upsert, a refresh replaces an equal upsert, and any other
     /// upsert must be higher. A refresh takes over the turn of a waiting change, and becomes a
     /// refresh only when its revision is indexed already: otherwise the row is written anyway,
-    /// and [`claim`] would put it behind a whole rebuild. For a source with an audience, a removed document and one with
-    /// another audience end with the caller's transaction.
+    /// and [`claim`] would put it behind a whole rebuild. For the same reason a change replaces
+    /// an equal refresh whose revision is not indexed. For a source with an audience, a removed
+    /// document and one with another audience end with the caller's transaction.
     async fn queue(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
@@ -1927,6 +1928,10 @@ impl SearchService {
                WHEN p.op = 'delete'          THEN excluded.revision >  p.revision \
                WHEN excluded.refresh         THEN excluded.revision >= p.revision \
                ELSE                               excluded.revision >  p.revision \
+                 OR (excluded.revision = p.revision AND p.refresh AND NOT EXISTS ( \
+                   SELECT FROM core.search_documents d \
+                   WHERE d.household_id = p.household_id AND d.object_id = p.object_id \
+                     AND d.revision >= excluded.revision)) \
              END",
         )
         .bind(household)
@@ -3235,6 +3240,39 @@ mod tests {
             fixture.pending().await,
             vec![(1, "upsert".to_owned(), true); 3]
         );
+    }
+
+    #[tokio::test]
+    async fn a_new_document_that_a_rebuild_read_first_does_not_wait_with_the_rebuild() {
+        let fixture = Fixture::new().await;
+        let (added, known) = (object(1000), object(1001));
+        fixture.submit(known, 1, "known", false).await.unwrap();
+        fixture.drain().await;
+        for value in 1..=u128::try_from(BATCH).unwrap() {
+            fixture
+                .submit(object(value), 1, "rebuilt", true)
+                .await
+                .unwrap();
+        }
+        for id in [added, known] {
+            fixture.submit(id, 1, "rebuilt", true).await.unwrap();
+            fixture.submit(id, 1, "added", false).await.unwrap();
+        }
+
+        let ctx = JobCtx::new(
+            JobId::new(),
+            SEARCH_INDEX_JOB,
+            Some(fixture.household),
+            1,
+            Arc::new(Control),
+        );
+        fixture.service.drain_batch(&ctx, false).await.unwrap();
+
+        assert_eq!(fixture.document(added).await.unwrap().1, "added");
+        // One that search has already keeps what the rebuild read, and its turn.
+        assert_eq!(fixture.document(known).await.unwrap().1, "known");
+        fixture.drain().await;
+        assert_eq!(fixture.document(known).await.unwrap().1, "rebuilt");
     }
 
     #[tokio::test]

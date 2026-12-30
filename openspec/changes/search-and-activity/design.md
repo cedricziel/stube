@@ -244,9 +244,11 @@ At startup, in an `InstanceTx`, the server creates one HNSW index per space. The
      WHEN excluded.op = 'delete' THEN excluded.revision >= p.revision   -- remove(id, rev) replaces a queued upsert at equal revision
      WHEN p.op = 'delete'        THEN excluded.revision >  p.revision   -- a queued delete wins at equal or higher revision
      WHEN excluded.refresh       THEN excluded.revision >= p.revision   -- a refresh never replaces a newer queued upsert
-     ELSE                             excluded.revision >  p.revision
+     ELSE                             excluded.revision >  p.revision   -- or equal, see below
    END
    ```
+   A rebuild can read a new object before its own submission arrives. That submission has an equal revision, so it replaces the rebuild's row, and with it the turn, as long as the revision is not indexed yet.
+
  It then enqueues `core.search-index` with `dedup_key = "drain"`. All of this happens in the caller's `HouseholdTx`. The job is skipped while the module is disabled for the household; rows stay queued.
 2. **Drain.** Each batch transaction first reads `g` with `SELECT generation FROM core.search_settings WHERE household_id = $hh FOR SHARE`. That lock conflicts with the reindex start's `UPDATE`, so a batch either commits before `G` exists or waits and reads `G`. A drain that started before a run can therefore never stamp `G − 1` onto documents it writes after the run began. It then claims up to 200 rows with `FOR UPDATE SKIP LOCKED`. Each row runs in its own savepoint and follows these rules:
    - If a tombstone exists with `revision ≥ row.revision`, the row is dropped.

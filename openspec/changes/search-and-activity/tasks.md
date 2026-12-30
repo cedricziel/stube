@@ -85,5 +85,5 @@ Each group is one PR (< ~500 changed lines). This is change 8, last in the R1 or
 
 ## 16. Queues of their own
 
-- [x] 16.1 Run index jobs and rebuilds on their own queues, and give the place back after a turn (D3); prove with `stube-search` `new_documents_and_other_jobs_do_not_wait_for_a_rebuild`, `another_household_does_not_wait_for_a_rebuild`, `a_rebuild_ends_while_changes_keep_coming`, `a_drain_leaves_the_rest_to_a_new_job_after_its_turn`, `a_change_written_while_a_drain_fails_is_indexed` and `a_change_written_while_the_server_stops_is_indexed_after_the_start`.
+- [x] 16.1 Run index jobs and rebuilds on their own queues, and give the place back after a turn (D3); prove with `stube-search` `new_documents_and_other_jobs_do_not_wait_for_a_rebuild`, `another_household_does_not_wait_for_a_rebuild`, `a_new_document_that_a_rebuild_read_first_does_not_wait_with_the_rebuild`, `a_rebuild_ends_while_changes_keep_coming`, `a_drain_leaves_the_rest_to_a_new_job_after_its_turn`, `a_change_written_while_a_drain_fails_is_indexed` and `a_change_written_while_the_server_stops_is_indexed_after_the_start`.
 - [x] 16.2 Run the search jobs that an older server queued (`jobs-and-events` 23.1); prove with `search_jobs_of_an_older_server_still_run`.
