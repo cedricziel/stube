@@ -935,6 +935,9 @@ base class PhotosBackup {
   /// How many items in this backup's range [ledger] does not hold as they are now, or null
   /// when that cannot be counted: no setup, no access, or a run that is reading the library
   /// itself. A run that starts, or [cancelled] answering true, ends the count. It never prompts.
+  ///
+  /// The count reads the whole library, so with full access it also settles what waits and was
+  /// deleted from the phone, as a run does.
   Future<int?> notRecorded(
     BackupLedger ledger,
     String deviceId, {
@@ -951,18 +954,49 @@ base class PhotosBackup {
       if (access != LibraryAccess.full && access != LibraryAccess.limited) {
         return null;
       }
-      return await countNotRecorded(
+      final listed = <(String, String)>{};
+      bool over() => _closed || busy || (cancelled?.call() ?? false);
+      var sharedUnlisted = false;
+      final count = await countNotRecorded(
         coveredLibrary(
           _source,
           since: setup.since,
           albums: setup.albums,
           sharedAlbums: setup.coveredShared,
+          onSharedUnlisted: () => sharedUnlisted = true,
         ),
         ledger,
         deviceId,
         includeVideos: setup.policy.includeVideos,
-        cancelled: () => _closed || busy || (cancelled?.call() ?? false),
+        cancelled: over,
+        onListed: (asset) {
+          for (final resource in asset.resources) {
+            listed.add((asset.localId, resource));
+          }
+        },
       );
+      if (count != null &&
+          access == LibraryAccess.full &&
+          // Access taken away meanwhile lists nothing.
+          await _source.access() == LibraryAccess.full &&
+          // An unfinished Continue ends only when every item is settled by its run.
+          (setup.continueFolder == null ||
+              setup.state == BackupSetupState.complete) &&
+          !over()) {
+        await ledger.dropUnlisted(
+          deviceId,
+          gone: (row) =>
+              listingWouldHave(
+                row,
+                includeVideos: setup.policy.includeVideos,
+                since: setup.since,
+                sharedUnlisted: sharedUnlisted,
+              ) &&
+              !listed.contains((row.localId, row.resource)),
+        );
+      }
+      // Without its shared albums the library was not counted whole.
+      return sharedUnlisted ? null : count;
     } on Object {
       return null;
     }

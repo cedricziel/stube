@@ -792,6 +792,38 @@ void main() {
     });
   });
 
+  test('counting_settles_a_deleted_item_only_with_the_whole_library', () async {
+    final (backup, _) = await setUpPhone();
+    final own = w.source.items;
+    w.source
+      ..items = [...own, backupWorldPhoto('broken')]
+      ..unreadable.add('broken');
+    await backup.backUpNow();
+    await ends(backup);
+    final setup = (await readBackupSetup(durableOfAccount(), w.scope))!;
+    final ledger = await openExistingBackupLedger(
+      File('${durableOfAccount().path}/$backupLedgerFileName'),
+      w.scope,
+    );
+    addTearDown(ledger.close);
+    Future<int> waiting() async =>
+        (await ledger.unfinishedRows(setup.deviceId)).length;
+    Future<void> count({bool Function()? cancelled}) =>
+        backup.notRecorded(ledger, setup.deviceId, cancelled: cancelled);
+    await count();
+    expect(await waiting(), 1, reason: 'it is still there');
+
+    w.source.items = own;
+    await count(cancelled: () => true);
+    w.source.level = LibraryAccess.limited;
+    await count();
+    expect(await waiting(), 1);
+
+    w.source.level = LibraryAccess.full;
+    await count();
+    expect(await waiting(), 0);
+  });
+
   test('an_item_that_waits_does_not_keep_others_out_of_albums', () async {
     final (backup, settings) = await setUpPhone();
     w.source.items = [...w.source.items, backupWorldPhoto('stuck')];

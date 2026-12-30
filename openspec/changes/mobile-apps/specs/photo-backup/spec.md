@@ -730,12 +730,22 @@ An item whose original the phone does not hand out SHALL be skipped, SHALL be na
 
 #### Scenario: An item gone before it was sent
 
-- **WHEN** a waiting item that was never sent is no longer in the library, the app has full access and the whole listing was read
-- **THEN** the next run removes it from what waits, and one that appears again is backed up as new
+- **WHEN** a waiting or failed item that was never sent is no longer in the library, the app has full access and the whole listing was read
+- **THEN** the next run removes it from the list, and one that appears again is backed up as new
+
+#### Scenario: A deleted item leaves the list without a backup
+
+- **WHEN** the person deletes a waiting item from the phone and opens the Backup screen
+- **THEN** it leaves the list once the library was read, no backup is needed for it, and if nothing else waits the screen no longer says that items could not be read
+
+#### Scenario: A changed item is deleted before its change was sent
+
+- **WHEN** an item was backed up, then changed, and is deleted before the change was sent
+- **THEN** it no longer waits, its earlier backup stays, and if it is taken back out of the phone's trash its change is backed up
 
 #### Scenario: The library was not read as a whole
 
-- **WHEN** access is limited, a shared album could not be listed, videos are left out and the item is a video, the item is from before the start day, or a continued backup is not finished yet
+- **WHEN** access is limited, a shared album could not be listed and the item is from a shared album, videos are left out and the item is a video, the item is from before the start day, or a continued backup is not finished yet
 - **THEN** the item keeps waiting
 
 ### Requirement: An item that cannot be read says why
