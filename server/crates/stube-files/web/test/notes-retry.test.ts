@@ -1481,4 +1481,27 @@ describe("Releasing a taken-back draft", () => {
     desk.release(GARDEN);
     expect(await desk.left(GARDEN)).toMatchObject({ text: JULY });
   });
+
+  it("release_keeps_a_draft_when_a_copy_is_kept", async () => {
+    const server = fresh();
+    intercept(server, async (method, path, _init, go) => {
+      const response = await go();
+      if (isNew(method, path)) {
+        const copy = [...server.files.values()].find((one) => one.name === "Garden (1).md");
+        if (copy) {
+          copy.text = "THEIRS\n\nWater daily";
+          copy.version += 1;
+        }
+      }
+      return response;
+    });
+    const desk = newDesk(server);
+    garden(server, JUNE, 2);
+    const saved = await desk.save(GARDEN, draft(JULY));
+    expect(saved.written).toMatchObject({ name: "Garden (1).md" });
+    expect(saved.written?.base).toBeUndefined();
+    desk.hold(GARDEN, draft(JULY));
+    desk.release(GARDEN);
+    expect(await desk.left(GARDEN)).toMatchObject({ text: JULY });
+  });
 });

@@ -843,6 +843,66 @@ it.each(["stay", "leave"] as const)(
   },
 );
 
+for (const external of ["same", "other"] as const) {
+  for (const leave of [false, true]) {
+    it(`successful_tick_renewal_keeps_other_edit_after_undo_${external}_${leave ? "leave" : "stay"}`, async () => {
+      let reads = 0;
+      let third = 0;
+      let release = (): void => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const server = filled();
+      server.files.set(GARDEN, { name: "Garden.md", parent: BOOK, text: base, version: 1 });
+      const changed = external === "same" ? base.replace("Two", "Two THEIRS") : their;
+      const { api } = server;
+      server.api = {
+        ...api,
+        fetch: async (path, init = {}) => {
+          if ((init.method ?? "GET").toUpperCase() === "GET" && path.endsWith("/content")) {
+            reads += 1;
+            if (reads === 3) {
+              third += 1;
+              const response = await api.fetch(path, init);
+              await gate;
+              return response;
+            }
+          }
+          return api.fetch(path, init);
+        },
+      };
+      const app = openNotes(server, notePath(GARDEN));
+      cleanup.push(() => app.unmount());
+      const area = await app.ui.findByRole("textbox", { name: "Text of Garden" });
+      await pass(1000);
+      const file = server.files.get(GARDEN);
+      if (file) {
+        file.text = changed;
+        file.version = 2;
+      }
+      fireEvent.click(app.ui.getByRole("checkbox", { name: /Milk/ }));
+      await pass(300);
+      const before = textOf(area);
+      write(area, before.replace("Two", "Two MINE"));
+      saveNow(area);
+      expect(await until(() => third > 0)).toBe(true);
+      write(area, before);
+      if (leave) await switchTo(app.ui, "Backpack repair");
+      release();
+      await settle();
+      await pass(120_000);
+      await settle();
+      const expected = ticked(changed);
+      const shown = leave ? textOf(await switchTo(app.ui, "Garden")) : textOf(area);
+      expect([
+        shown,
+        gardenFiles(server),
+        server.writes.some(({ text }) => text.includes("Two MINE")),
+      ]).toEqual([expected, [["Garden.md", expected]], false]);
+    });
+  }
+}
+
 async function refusedUndo(status: number, withTick: boolean) {
   let no = true;
   const app = await pageOn(async (_server, method, path, _init, go) =>
@@ -893,6 +953,24 @@ it.each(
   },
   120_000,
 );
+
+it("opening_and_leaving_before_ready_keeps_the_refused_draft", async () => {
+  const app = await pageOn(async (_server, method, path, _init, go) =>
+    method === "PUT" && path.endsWith("/content") ? denied(403) : go(),
+  );
+  const draft = base.replace("Two", "Two MINE");
+  write(app.area, draft);
+  saveNow(app.area);
+  await settle();
+  await switchTo(app.ui, "Backpack repair");
+  await settle();
+  fireEvent.click(app.ui.getByRole("treeitem", { name: "Garden" }));
+  await Promise.resolve();
+  fireEvent.click(app.ui.getByRole("treeitem", { name: "Backpack repair" }));
+  await settle();
+  const reopened = await switchTo(app.ui, "Garden");
+  expect([textOf(reopened), gardenFiles(app.server)]).toEqual([draft, [["Garden.md", base]]]);
+});
 
 it("typing_after_undoing_refused_edit_saves_only_the_new_text", async () => {
   const app = await refusedUndo(403, true);

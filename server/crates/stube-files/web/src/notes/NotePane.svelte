@@ -609,7 +609,8 @@
   /** Puts what was typed into the file. True when nothing is left to save. */
   async function keep(quiet = false): Promise<boolean> {
     if (!changed) {
-      desk.release(noteId);
+      // Until the page is ready, a draft that was refused may still be on its way into it.
+      if (phase === "ready") desk.release(noteId);
       return true;
     }
     pace.saving();
@@ -628,17 +629,18 @@
       name: from?.name ?? named ?? nameOf(sent),
       text: sent,
     };
-    if (ticks?.waiting) {
+    const pending = ticks;
+    if (pending?.waiting) {
       // Two saves of one version would make the second a conflict.
       desk.hold(noteId, { ...draft, base });
-      const trouble = await ticks.flush();
+      const trouble = await pending.flush();
       // Somebody who leaves gets one try for the text itself, and is told what became of it.
       if (trouble && trouble.kind !== "changed" && !gone) {
         saving = false;
         return false;
       }
       // Taken back while the ticks were on their way: there is nothing to save.
-      if (from && base && text === ticks.text) {
+      if (from && base && (text === base.text || text === pending.text)) {
         desk.release(noteId);
         saving = false;
         return true;
