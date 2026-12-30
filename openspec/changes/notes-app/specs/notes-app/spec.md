@@ -114,7 +114,7 @@ Notes SHALL list all folders and Markdown notes of a notebook, SHALL open a note
 
 ### Requirement: Links between notes
 
-Notes SHALL turn `[[name]]`, `[[name#heading]]` and `[[name|text]]` into links to notes of the same notebook that the reader may view, and SHALL suggest names after `[[`.
+Notes SHALL turn `[[name]]`, `[[name#heading]]` and `[[name|text]]` into links to notes of the same notebook that the reader may view, and SHALL suggest names after `[[`. An ordinary link with a relative address SHALL open the file it names in the notebook, by the same rule as a rename and a move, when the reader may view it. A link with a scheme that is not for the web, mail or a phone number SHALL never open.
 
 #### Scenario: Follow a link
 
@@ -130,6 +130,21 @@ Notes SHALL turn `[[name]]`, `[[name#heading]]` and `[[name|text]]` into links t
 
 - **WHEN** a member types `[[pa`
 - **THEN** only notes of this notebook are suggested, and Enter puts the chosen name in
+
+#### Scenario: Follow an ordinary link
+
+- **WHEN** a member opens `[the list](../Trips/Packing%20list.md#Shoes)`
+- **THEN** the note `Packing list` in `Trips` opens at the heading `Shoes`, and what they typed before is saved
+
+#### Scenario: Another file of the notebook
+
+- **WHEN** a member opens `[the plan](Trips/Plan.pdf)`
+- **THEN** the file opens in Files
+
+#### Scenario: An ordinary link that leads nowhere
+
+- **WHEN** the address leads out of the notebook, or names a file that is missing or that the reader may not view
+- **THEN** nothing opens and no note is started, and a message says so with the same words for a missing and a hidden file
 
 #### Scenario: Inside code
 
