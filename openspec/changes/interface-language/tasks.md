@@ -99,7 +99,8 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 7.1b Start with `opens_the_timeline_in_german`. The timeline, selection and downloads.
 - [x] 7.1c Start with `opens_a_photo_in_german`. The viewer and the details of a photo.
 - [x] 7.1d Start with `names_the_lists_and_what_each_album_holds`. The list of albums, its new album dialog and albums left behind.
-- [ ] 7.1d2 One album and adding to an album.
+- [x] 7.1d2 Start with `says_what_the_album_holds`. The page of one album and its edit, share and leave dialogs.
+- [ ] 7.1d3 The photos of an album and adding to an album.
 - [ ] 7.1e The link window and Shared links.
 - [ ] 7.1f Adding photos, import and export, phone backups and mounted folders.
 - [ ] 7.1g Start with "opens the timeline in German". Switch German on in Photos.

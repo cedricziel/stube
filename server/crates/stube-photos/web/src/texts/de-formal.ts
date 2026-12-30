@@ -1,3 +1,4 @@
+import { albumPageDeFormal } from "./album-de.ts";
 import { albumsDeFormal } from "./albums-de.ts";
 import { de } from "./de.ts";
 import type { PhotosTexts } from "./index.ts";
@@ -6,6 +7,7 @@ import type { PhotosTexts } from "./index.ts";
 export const deFormal: PhotosTexts = {
   ...de,
   albums: albumsDeFormal,
+  albumPage: albumPageDeFormal,
   lazy: {
     ...de.lazy,
     failed: "Dieser Teil konnte nicht geladen werden. Laden Sie die Seite neu und versuchen Sie es noch einmal.",
