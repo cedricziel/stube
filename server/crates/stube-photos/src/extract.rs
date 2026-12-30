@@ -997,6 +997,123 @@ pub(crate) mod tests {
         );
     }
 
+    /// `jpeg` with everything a camera and a person write into a photo, each value holding
+    /// `SECRET`: description, camera, author and position in EXIF, then XMP and a comment.
+    fn with_private_metadata(jpeg: &[u8]) -> Vec<u8> {
+        let texts: [(u16, &str); 4] = [
+            (0x010E, "SECRETCAPTION\0"),
+            (0x010F, "SECRETMAKE\0"),
+            (0x0110, "SECRETCAMERA\0"),
+            (0x013B, "SECRETAUTHOR\0"),
+        ];
+        let entry = |tag: u16, kind: u16, count: u32, value: u32| {
+            [
+                &tag.to_le_bytes()[..],
+                &kind.to_le_bytes(),
+                &count.to_le_bytes(),
+                &value.to_le_bytes(),
+            ]
+            .concat()
+        };
+        // The header, then IFD0 with its entries, its texts and the GPS directory.
+        let entries = texts.len() + 1;
+        let mut at = u32::try_from(8 + 2 + entries * 12 + 4).unwrap();
+        let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+        tiff.extend(u16::try_from(entries).unwrap().to_le_bytes());
+        for (tag, text) in texts {
+            let length = u32::try_from(text.len()).unwrap();
+            tiff.extend(entry(tag, 2, length, at));
+            at += length;
+        }
+        tiff.extend(entry(0x8825, 4, 1, at));
+        tiff.extend(0_u32.to_le_bytes());
+        for (_, text) in texts {
+            tiff.extend(text.as_bytes());
+        }
+        tiff.extend(2_u16.to_le_bytes());
+        tiff.extend(entry(1, 2, 2, u32::from(b'N')));
+        tiff.extend(entry(2, 5, 3, at + 2 + 2 * 12 + 4));
+        tiff.extend(0_u32.to_le_bytes());
+        for degrees in [48_u32, 8, 12] {
+            tiff.extend(degrees.to_le_bytes());
+            tiff.extend(1_u32.to_le_bytes());
+        }
+        let segment = |marker: u8, body: &[u8]| {
+            let length = u16::try_from(body.len() + 2).unwrap();
+            [&[0xFF, marker][..], &length.to_be_bytes(), body].concat()
+        };
+        let mut out = jpeg[..2].to_vec();
+        out.extend(segment(0xE1, &[&b"Exif\0\0"[..], &tiff].concat()));
+        out.extend(segment(
+            0xE1,
+            b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta>SECRETXMP</x:xmpmeta>",
+        ));
+        out.extend(segment(0xFE, b"SECRETCOMMENT"));
+        out.extend(&jpeg[2..]);
+        out
+    }
+
+    /// What a share link serves is a derivative and nothing else, so none of them may hold
+    /// anything the original says about the photo.
+    #[tokio::test]
+    #[ignore = "requires the disposable Linux media toolchain; run with --include-ignored"]
+    async fn derive_worker_leaves_no_private_metadata_in_any_derivative() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let original = with_private_metadata(include_bytes!("../testdata/derive-worker.jpg"));
+        let (asset, _) = insert_asset(
+            db,
+            home,
+            Some("etag-v1"),
+            "image/jpeg",
+            "IMG_1.jpg",
+            original.len(),
+        )
+        .await;
+        let mut tx = crate::test_support::begin(db, home).await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET width = 32, height = 24 WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let blobs = Arc::new(MemoryBlobs::default());
+        let ctx = context_with_blobs(
+            db,
+            original,
+            Arc::new(JobsRecorder::default()),
+            Arc::new(EventRecorder::default()),
+            Arc::<MemoryBlobs>::clone(&blobs),
+        );
+        let job = JobCtx::new(
+            JobId::new(),
+            "photos.derive",
+            Some(home),
+            1,
+            Arc::new(JobControl),
+        );
+        let payload = json!({"asset": asset, "content_version": 1}).to_string();
+
+        let outcome = registered_derive_handler(ctx).run(job, payload).await;
+
+        assert_eq!(outcome, JobOutcome::Done);
+        let stored: Vec<_> = blobs.0.lock().unwrap().values().cloned().collect();
+        assert!(stored.len() >= 2, "a thumbnail and a preview");
+        for bytes in stored {
+            for secret in [&b"SECRET"[..], b"Exif", b"EXIF", b"xmpmeta"] {
+                assert!(
+                    !bytes.windows(secret.len()).any(|window| window == secret),
+                    "a derivative holds {}",
+                    String::from_utf8_lossy(secret)
+                );
+            }
+        }
+    }
+
     async fn assert_pending_photo_thumbnail(
         ctx: &ModuleCtx,
         db: &stube_db::Db,

@@ -437,7 +437,7 @@ async fn write(
 mod tests {
     use std::sync::Arc;
 
-    use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+    use stube_sdk::authz::{ObjectRef, TupleKey, TupleWrite};
     use stube_sdk::principal::{Jti, PrincipalKind};
     use stube_sdk::{HouseholdId, Principal};
     use tower::ServiceExt as _;
@@ -1238,11 +1238,7 @@ mod tests {
             .write(
                 &mut tx,
                 &bob,
-                &[TupleWrite::permanent(TupleKey::new(
-                    ObjectRef::new("photos/asset", shared),
-                    "viewer",
-                    SubjectRef::new("core/account", alice.account_id().unwrap().uuid()),
-                ))],
+                &crate::test_support::through_album(shared, &alice),
                 &[],
             )
             .await
@@ -1312,13 +1308,9 @@ mod tests {
         content(db.db(), home, clip, 2).await;
         let plain = copy(db.db(), home, &bob, 1).await;
         let mut tx = begin(db.db(), home).await;
-        let viewers = [still, clip].map(|id| {
-            TupleWrite::permanent(TupleKey::new(
-                ObjectRef::new("photos/asset", id),
-                "viewer",
-                account(&bob),
-            ))
-        });
+        let viewers = [still, clip]
+            .map(|id| crate::test_support::through_album(id, &bob))
+            .concat();
         engine()
             .write(&mut tx, &alice, &viewers, &[])
             .await

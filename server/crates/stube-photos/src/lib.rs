@@ -129,6 +129,8 @@ impl Module for Photos {
         search::contribute(contributions, self.0.clone());
         album_search::contribute(contributions, self.0.clone());
         contributions.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(resolver::AlbumResolver));
+        contributions
+            .add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(assets::link::AssetResolver));
         contributions.add(surface::surface());
         contributions.add(settings::schema());
         if let Some(intelligence) = &self.2 {
@@ -231,6 +233,6 @@ mod tests {
         assert_eq!(searched, ["photos/album", "photos/asset"]);
         let resolvers = collected.contributions.get::<Box<dyn ObjectResolver>>();
         let types: Vec<_> = resolvers.map(|(_, r)| r.object_type()).collect();
-        assert_eq!(types, ["photos/album"]);
+        assert_eq!(types, ["photos/album", "photos/asset"]);
     }
 }

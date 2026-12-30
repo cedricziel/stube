@@ -16,9 +16,9 @@ pub fn types() -> [AuthzTypeDef; 2] {
             // Exactly one, written at ingestion; `source->view` is the timeline.
             .relation("source", [S::type_("files/file")])
             .relation("in_album", [S::type_("photos/album")])
-            // Sharees as well as links: a share role must accept every sharee, and the
-            // only share Photos creates on an asset is a single-asset link (design D7).
-            .relation("viewer", S::SHAREES_AND_LINK)
+            // A single-photo link and nothing else: a person or group sees a photo
+            // through its file or an album (design D7).
+            .relation("viewer", [S::LINK])
             .permission("library", ["source->view"])
             .permission("view", ["library", "in_album->view", "viewer"])
             .permission("edit", ["source->edit"])
@@ -28,7 +28,7 @@ pub fn types() -> [AuthzTypeDef; 2] {
             // files, which is no consent of the person who shared a photo with them.
             .permission("curate", ["source->edit"])
             .visibility("view")
-            .share_role("viewer", "view"),
+            .link_share_role("viewer", "view"),
         AuthzTypeDef::new("album")
             // An owner made a guest keeps the tuple for a later promotion, and nothing else.
             .relation("owner", [S::ACCOUNT])

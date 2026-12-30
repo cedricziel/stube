@@ -651,12 +651,21 @@ async fn photos_lookup_denied_matches_rest() {
     let (viewed, _) = seed_hashed(&f, f.home, f.account, &hash(0x30)).await;
     seed_hashed(&f, f.home, f.account, &hash(0x31)).await;
     let friend = friend(&f).await;
-    // A direct share gives `view` but not `library`; an album-only asset is the same.
+    // An album gives `view` but not `library`.
+    let album = Uuid::now_v7();
+    grant(
+        &f,
+        f.account,
+        "in_album",
+        ObjectRef::new("photos/asset", viewed),
+        SubjectRef::new("photos/album", album),
+    )
+    .await;
     grant(
         &f,
         f.account,
         "viewer",
-        ObjectRef::new("photos/asset", viewed),
+        ObjectRef::new("photos/album", album),
         SubjectRef::new("core/account", friend.uuid()),
     )
     .await;

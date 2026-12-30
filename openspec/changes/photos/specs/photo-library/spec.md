@@ -785,12 +785,12 @@ Photos SHALL publish `dev.stube.photos.asset.created`, `.updated` and `.deleted`
 
 ### Requirement: Single assets are shared by link
 
-`photos/asset` SHALL accept share links with role `viewer`, created through authorization's share-link endpoint by principals with asset `share` (derived from `share` on the source file). A single-asset link principal SHALL see that asset, its derivatives, its original and, when the link carries it, its motion video, and never location, place names or faces.
+`photos/asset` SHALL accept share links with role `viewer`, a role that only links may hold, created through authorization's share-link endpoint for a photo that is not trashed by principals with asset `share` (derived from `share` on the source file).
 
-#### Scenario: Share one photo
+#### Scenario: A photo cannot be given to a person
 
-- **WHEN** a member with `share` on the file creates a viewer link for the asset and an outsider redeems it
-- **THEN** the outsider can fetch the preview and the original, and `GET /api/photos/v1/assets/{id}` has no `location` or `place`
+- **WHEN** a member shares the asset with another account through `/api/v1/shares`
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation` at `/role`
 
 #### Scenario: Album-only viewer cannot share
 
@@ -806,6 +806,20 @@ Photos SHALL publish `dev.stube.photos.asset.created`, `.updated` and `.deleted`
 
 - **WHEN** the link creation is retried with the same `Idempotency-Key`
 - **THEN** one link exists
+
+### Requirement: A single-photo link gives the preview and nothing about the photo
+
+A single-asset link principal SHALL get that photo's server-made derivatives, named `photo.<ext>` in `Content-Disposition`, and from the asset read only `id`, `kind`, `state`, `width` and `height`. It SHALL NOT get the original, motion, the file name, the capture date, the location, place names, people, albums or account ids.
+
+#### Scenario: Share one photo
+
+- **WHEN** a member with `share` on the file creates a viewer link for the photo and an outsider redeems it
+- **THEN** the outsider can fetch the preview, `GET /api/photos/v1/assets/{id}` has exactly `id`, `kind`, `state`, `width` and `height`, and `/original` is 403
+
+#### Scenario: Nothing of the photo's metadata leaves
+
+- **WHEN** a photo carrying a position, camera, author and caption is derived
+- **THEN** no derivative holds any of them
 
 ### Requirement: A shared album passes a Live Photo's clip to its viewers with the still
 
