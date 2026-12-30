@@ -226,7 +226,8 @@ Tasks declares the capability `events` for it.
 
 **On disk.** Tasks as JSON (RFC 8259), as today: an account export has the same three files as
 a household export, `tasks/lists.json`, `tasks/shopping.json` and `tasks/chores.json`, with only
-the lists that the account owns. Books as `contacts/added/<uuid>.vcf` with `book.json` for the name.
+the lists that the account owns. Books as `contacts/added/<uuid>/contacts.vcf` with `book.json` beside
+it for the name, as calendars.
 
 ## Problems
 
