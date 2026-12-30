@@ -16,6 +16,12 @@ Keep the phone in a pocket during a shopping trip. Use the same session for due 
 - Generate one key per user intent before sending it across the device link. Hub forwards it as Idempotency-Key with the item revision or chore due date where applicable. Set take_over false. Coalesce pending taps and ignore superseded reads. After losing retry state require reconciliation by refresh.
 - No new schemas, tables, files on disk, events, SDK contracts or migrations. Existing module exports remain authoritative. Removing the companion and bridge rolls back the client change without affecting saved edits.
 
+## Returning to a shared list
+
+Use the same selected list ID for both paginated Tasks reads. The phone sends only the weekly task ID, title and due date in an optional chores array. Older replies omit the array. This view mirrors the shared list in Hub, including future and unassigned weekly tasks. The separate Tasks summary filters by assignment and date.
+
+Distinguish a brief inactive phase from leaving the app. Retain the current shopping view across a wrist dip within its existing lifetime. Refresh on return and reauthorize after backgrounding. A stale context can trigger one fresh discovery without the old selection. Never retry a denial as a different list.
+
 ## Risks / Trade-offs
 
 A disconnected Watch cannot learn about immediate revocation. Limit exposure to the foreground shopping view for five minutes in memory and clear it immediately on known invalidation. Revalidate on return. A paired phone may be unable to serve a request while locked. Prove a round trip with Hub backgrounded and the phone locked before expanding beyond Shopping. If it fails, revisit the bridge before shipping.

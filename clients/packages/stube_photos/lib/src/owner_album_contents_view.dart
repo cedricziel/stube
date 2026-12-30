@@ -27,6 +27,7 @@ import 'photos_share_several_panel.dart';
 import 'photos_sheet_over.dart';
 import 'photos_video_page.dart';
 import 'shared_album_leave.dart';
+import 'texts/album_words.dart';
 import 'texts/library_words.dart';
 import 'texts/viewer_words.dart';
 
@@ -258,7 +259,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   /// The video open on its page.
   String? _videoId;
-  Route<String>? _addRoute;
+  Route<AlbumText>? _addRoute;
   Route<void>? _coverRoute;
 
   /// The cover as this page changed it, until the caller's [OwnerAlbumContentsView.album]
@@ -814,7 +815,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         identical(session, widget.session) &&
         widget.isSessionActive(session);
     var sent = false;
-    final route = MaterialPageRoute<String>(
+    final route = MaterialPageRoute<AlbumText>(
       builder: (_) => AlbumAddPage(
         album: widget.album,
         session: session,
@@ -838,7 +839,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     widget.onMembershipChanged?.call();
     setState(() {
       _clearContents();
-      _removalNotice = notice;
+      _removalNotice = notice == null ? null : notice(AlbumWords.of(context));
     });
     unawaited(_loadPage());
   }
@@ -1790,29 +1791,32 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         identical(session, widget.session) &&
         widget.isSessionActive(session);
     final route = MaterialPageRoute<void>(
-      builder: (_) => AlbumPickerPage(
-        title: albumItemWords(ids.length, video: video),
-        back: _pickerBack,
-        child: OwnerAlbumsSection(
-          session: session,
-          addAssetIds: ids,
-          addsVideo: video,
-          onAdded: (failed) {
-            if (chosen && current() && _chosen != null && failed.isNotEmpty) {
-              setState(() => _chosen = {...failed});
-            }
-          },
-          pickerBack: _pickerBack,
-          httpClient: widget.httpClient,
-          isSessionActive: (_) => current(),
-          onAuthenticationFailure: widget.onAuthenticationFailure,
-          retryDeadline: widget.retryDeadline,
-          onRetryAfter: (_, deadline) {
-            widget.onRetryAfter(session, deadline);
-            _watchDeadline();
-          },
-          contributions: widget.contributions,
-          now: widget.now,
+      builder: (_) => StubeTranslated(
+        child: AlbumPickerPage(
+          count: ids.length,
+          video: video,
+          back: _pickerBack,
+          child: OwnerAlbumsSection(
+            session: session,
+            addAssetIds: ids,
+            addsVideo: video,
+            onAdded: (failed) {
+              if (chosen && current() && _chosen != null && failed.isNotEmpty) {
+                setState(() => _chosen = {...failed});
+              }
+            },
+            pickerBack: _pickerBack,
+            httpClient: widget.httpClient,
+            isSessionActive: (_) => current(),
+            onAuthenticationFailure: widget.onAuthenticationFailure,
+            retryDeadline: widget.retryDeadline,
+            onRetryAfter: (_, deadline) {
+              widget.onRetryAfter(session, deadline);
+              _watchDeadline();
+            },
+            contributions: widget.contributions,
+            now: widget.now,
+          ),
         ),
       ),
     );
@@ -2465,7 +2469,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final names = _names;
     final people = [
       if (_owned && audience != null && !audience.everyone && names != null)
-        for (final id in audience.accounts) albumPersonName(names, id),
+        for (final id in audience.accounts)
+          AlbumWords.of(context).person(names, id),
       if (!_owned) ?widget.ownerName,
     ];
     // Null where nothing is known.
@@ -2479,7 +2484,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       // Guest links are not part of the audience.
       words = 'Not shared with anyone at home';
     } else {
-      words = albumSharedWith(audience, people);
+      words = AlbumWords.of(context).sharedWith(audience, people);
     }
     if (words == null && add == null) return const SizedBox.shrink();
     final who = Row(

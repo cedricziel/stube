@@ -1536,25 +1536,22 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       session: widget.session,
       isCurrent: current,
     );
-    // The albums themselves are not translated yet.
-    return StubeUntranslated(
-      child: _panel(
-        const EnglishViewerWords().addToAlbum,
-        back,
-        OwnerAlbumsSection(
-          addAssetIds: [widget.item.id],
-          pickerBack: _pickerBack,
-          session: widget.session,
-          httpClient: client.httpClient,
-          isSessionActive: (session) =>
-              identical(session, widget.session) && current(),
-          onAuthenticationFailure: (_) async {
-            if (current()) _endForSignIn();
-          },
-          retryDeadline: (_) => _albumRetryAfter,
-          onRetryAfter: (_, deadline) => _albumRetryAfter = deadline,
-          now: widget.now,
-        ),
+    return _panel(
+      _says.addToAlbum,
+      back,
+      OwnerAlbumsSection(
+        addAssetIds: [widget.item.id],
+        pickerBack: _pickerBack,
+        session: widget.session,
+        httpClient: client.httpClient,
+        isSessionActive: (session) =>
+            identical(session, widget.session) && current(),
+        onAuthenticationFailure: (_) async {
+          if (current()) _endForSignIn();
+        },
+        retryDeadline: (_) => _albumRetryAfter,
+        onRetryAfter: (_, deadline) => _albumRetryAfter = deadline,
+        now: widget.now,
       ),
     );
   }

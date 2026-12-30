@@ -202,8 +202,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
               setState(() => _albumBar = notice.covers);
               return true;
             },
-            // The albums are not translated yet.
-            child: StubeUntranslated(child: widget.albums),
+            child: widget.albums,
           ),
         ),
       ),

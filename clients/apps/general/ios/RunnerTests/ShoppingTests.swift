@@ -116,3 +116,73 @@ struct ShoppingTests {
   #expect(result["status"] as? String == "ok")
   #expect(result["items"] != nil)
 }
+
+extension ShoppingTests {
+  @Test func weeklyRows() throws {
+    var value = response
+    value["items"] = []
+    value["chores"] = [
+      ["id": "c", "title": "Bins", "due_on": "2026-12-31", "secret": "omit"]
+    ]
+    let bridge = ShoppingBridge()
+    let reply = bridge.reply(value, generation: bridge.generation, paired: true)
+    let rows = try #require(reply["chores"] as? [[String: String]])
+    #expect(rows == [["id": "c", "title": "Bins", "due_on": "2026-12-31"]])
+    var reader = Shopping()
+    let first = reader.begin()
+    reader.receive(reply, for: first, at: now)
+    #expect(reader.page?.chores?.first?.title == "Bins")
+    #expect(reader.showsEmpty == false)
+    reader.disconnect(at: now)
+    #expect(reader.page?.chores == nil)
+    #expect(reader.showsEmpty == false)
+    value["chores"] = nil
+    let refresh = reader.begin()
+    reader.receive(value, for: refresh, at: now)
+    #expect(reader.showsEmpty == true)
+  }
+
+  @Test func wristResume() {
+    var reader = Shopping()
+    let first = reader.begin()
+    reader.receive(response, for: first, at: now)
+    let pending = reader.begin()
+    reader.suspend()
+    var revoked = reader
+    let retry = revoked.receive(["status": "denied"], for: pending, at: now)
+    #expect(!retry)
+    #expect(revoked.page == nil)
+    reader.receive(response, for: pending, at: now.addingTimeInterval(250))
+    let resume = reader.begin()
+    #expect(resume.arguments == ["context": "session", "list": "l"])
+    #expect(reader.page?.items.first?.label == "Milk")
+    reader.receive(["status": "offline"], for: resume, at: now.addingTimeInterval(299))
+    #expect(reader.updated == now)
+    reader.expire(at: now.addingTimeInterval(300))
+    #expect(reader.page == nil)
+  }
+
+  @Test func revalidation() {
+    var reader = Shopping()
+    let first = reader.begin()
+    reader.receive(response, for: first, at: now)
+    reader.close()
+    let resume = reader.begin()
+    let reset = ["status": "reset"]
+    let retry = reader.receive(reset, for: resume, at: now)
+    #expect(retry)
+    #expect(reader.page == nil)
+    let discovery = reader.begin()
+    #expect(discovery.arguments.isEmpty)
+    let stale = reader.receive(reset, for: resume, at: now)
+    #expect(!stale)
+    var denied = reader
+    let again = denied.receive(reset, for: discovery, at: now)
+    #expect(!again)
+    var fresh = response
+    fresh["context"] = "new"
+    fresh["selected"] = "b"
+    reader.receive(fresh, for: discovery, at: now)
+    #expect(reader.page?.name == "Bakery")
+  }
+}
