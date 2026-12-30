@@ -5,6 +5,7 @@ import '../files_link.dart';
 import 'de.dart';
 import 'en.dart';
 import 'members_texts.dart';
+import 'tasks_texts.dart';
 
 /// What Hub says itself; the shared screens have their own in `StubeTexts` (interface-language
 /// design D5). So far the pages before signing in and the account page are translated.
@@ -34,6 +35,9 @@ abstract class HubTexts {
 
   /// The words of the page "Household members".
   MembersTexts get members;
+
+  /// The words of the tasks.
+  TasksTexts get tasksTexts;
 
   /// What the app is for, on the first page.
   String get welcome;

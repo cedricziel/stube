@@ -28,7 +28,9 @@ use crate::names::Name;
 use crate::nodes::{allow, item_in, node_id, row, subtree_height};
 use crate::scan::problem_response;
 use crate::spaces::root_of;
-use crate::tree::{AuthzView, Chain, Kind, OnConflict, Resolved, ViewCheck, resolve_name};
+use crate::tree::{
+    AuthzView, Chain, Kind, OnConflict, Resolved, ViewCheck, global_id, resolve_name,
+};
 
 /// One trashed node as `GET /spaces/{id}/trash` returns it.
 #[derive(Debug, Serialize, ToSchema)]
@@ -339,10 +341,10 @@ async fn list_in(
         {
             continue;
         }
-        let original_path = original_path(tx, node.3, &view).await?;
+        let (original_path, parent) = original_path(tx, node.3, &view).await?;
         let purge_at = trash.1 + Duration::days(retention);
         items.push(TrashItem {
-            node: NodeItem::from_row(node)?,
+            node: NodeItem::from_row(node)?.with_parent(parent),
             original_path,
             trashed_at: format_time(trash.1)?,
             trashed_by: trash.2,
@@ -364,24 +366,29 @@ struct TrashKeyset {
     id: Uuid,
 }
 
-/// The visible path of `parent`, `…/` cut where its ancestors are invisible.
+/// The visible path of `parent` and the parent's global ID when it is visible,
+/// `…/` cut where its ancestors are invisible.
 async fn original_path(
     tx: &mut HouseholdTx,
     parent: Option<Uuid>,
     view: &AuthzView<'_>,
-) -> Result<String, Problem> {
+) -> Result<(String, Option<String>), Problem> {
     let Some(parent) = parent else {
-        return Ok(String::new());
+        return Ok((String::new(), None));
     };
     let Some(chain) = Chain::load(tx, parent).await? else {
-        return Ok(String::new());
+        return Ok((String::new(), None));
     };
     let Some(path) = chain.visible(tx, view).await? else {
-        return Ok("…/".to_owned());
+        return Ok(("…/".to_owned(), None));
     };
     let names: Vec<&str> = path.nodes().iter().map(|node| node.name.as_str()).collect();
     let prefix = if path.is_cut() { "…/" } else { "" };
-    Ok(format!("{prefix}{}/", names.join("/")))
+    let visible_parent = path
+        .nodes()
+        .last()
+        .map(|node| global_id(node.kind, node.id));
+    Ok((format!("{prefix}{}/", names.join("/")), visible_parent))
 }
 
 /// `POST /trash/{id}/restore`.

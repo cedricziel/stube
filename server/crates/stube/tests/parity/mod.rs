@@ -562,19 +562,24 @@ impl Fixture {
         }
     }
 
-    /// Makes the account an owner of its household.
-    pub async fn own_home(&self) {
+    /// Makes the account an owner of `household`.
+    pub async fn own(&self, household: HouseholdId) {
         let mut tx = self.db.db().instance_tx().await.unwrap();
         sqlx::query(
             "UPDATE core.memberships SET role = 'owner' \
              WHERE household_id = $1 AND account_id = $2",
         )
-        .bind(self.home)
+        .bind(household)
         .bind(self.account)
         .execute(tx.conn())
         .await
         .unwrap();
         tx.commit().await.unwrap();
+    }
+
+    /// Makes the account an owner of its household.
+    pub async fn own_home(&self) {
+        self.own(self.home).await;
     }
 
     /// An `instance:admin` token of the web client for the account, which signed in `age`
@@ -776,6 +781,7 @@ impl Fixture {
                     "tables_list_members".to_owned(),
                     "tables_share".to_owned(),
                     "tables_revoke".to_owned(),
+                    "tables_read".to_owned(),
                     "tasks_list_lists".to_owned(),
                     "tasks_create_list".to_owned(),
                     "tasks_rename_list".to_owned(),
@@ -825,6 +831,7 @@ impl Fixture {
                     "files_remove_paperwork".to_owned(),
                     "files_note_links".to_owned(),
                     "files_rename_note".to_owned(),
+                    "files_move_note".to_owned(),
                     "files_list_note_tags".to_owned(),
                     "music_list_tracks".to_owned(),
                     "music_get_track".to_owned(),

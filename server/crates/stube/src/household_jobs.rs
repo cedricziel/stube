@@ -29,6 +29,7 @@ const ADMIN_LIST_OP: &str = "core.jobs.admin.list";
 pub struct InstanceApiHandle {
     db: Arc<OnceLock<stube_db::Db>>,
     update_record: Arc<OnceLock<std::path::PathBuf>>,
+    household_kinds: Arc<OnceLock<Vec<String>>>,
 }
 
 impl InstanceApiHandle {
@@ -40,6 +41,18 @@ impl InstanceApiHandle {
     /// The database, for the core's jobs that need it once it is there.
     pub(crate) fn db_cell(&self) -> &Arc<OnceLock<stube_db::Db>> {
         &self.db
+    }
+
+    /// Names the job kinds that the household routes show.
+    pub fn show_kinds<'a>(&self, kinds: impl IntoIterator<Item = &'a str>) {
+        let _ = self
+            .household_kinds
+            .set(kinds.into_iter().map(str::to_owned).collect());
+    }
+
+    /// The job kinds that the household routes show; none before startup names them.
+    fn household_kinds(&self) -> &[String] {
+        self.household_kinds.get().map_or(&[], Vec::as_slice)
     }
 
     /// Names the file `stube upgrade` leaves about the last update.
@@ -594,7 +607,7 @@ async fn admin_mutate(
     Ok(item)
 }
 
-/// The household's jobs, without their private payloads.
+/// The household's jobs of the kinds in `shown`, without their private payloads.
 ///
 /// # Errors
 ///
@@ -603,6 +616,7 @@ async fn admin_mutate(
 pub async fn list(
     ctx: &ModuleCtx,
     principal: &Principal,
+    shown: &[String],
     query: &JobQuery,
 ) -> Result<JobPage, Problem> {
     let mut tx = household_tx(ctx, principal).await?;
@@ -650,7 +664,11 @@ pub async fn list(
          run_at, created_at, updated_at, finished_at, error_code \
          FROM core.jobs WHERE household_id = ",
     );
-    statement.push_bind(tx.household());
+    statement
+        .push_bind(tx.household())
+        .push(" AND kind = ANY(")
+        .push_bind(shown)
+        .push(")");
     if query.cursor.is_some() {
         statement.push(" AND id < ").push_bind(after);
     }
@@ -696,22 +714,29 @@ pub async fn list(
     Ok(JobPage { items, next_cursor })
 }
 
-/// One household job, hidden when the caller cannot manage the household.
+/// One household job of a kind in `shown`, hidden when the caller cannot manage the
+/// household.
 ///
 /// # Errors
 ///
 /// Returns `household-required` without a household and `not-found` when the caller
-/// cannot manage the household or the job is outside it.
-pub async fn get_job(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result<JobItem, Problem> {
+/// cannot manage the household, the job is outside it or its kind is not shown.
+pub async fn get_job(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    shown: &[String],
+    id: Uuid,
+) -> Result<JobItem, Problem> {
     let mut tx = household_tx(ctx, principal).await?;
     require_manage(ctx, principal, &mut tx, true).await?;
     let item: Option<JobRecord> = stube_sdk::db::sqlx::query_as(
         "SELECT id, kind, queue, state::text AS state, priority, attempt, max_attempts, \
            run_at, created_at, updated_at, finished_at, error_code \
-         FROM core.jobs WHERE household_id = $1 AND id = $2",
+         FROM core.jobs WHERE household_id = $1 AND id = $2 AND kind = ANY($3)",
     )
     .bind(tx.household())
     .bind(id)
+    .bind(shown)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
@@ -725,20 +750,30 @@ pub async fn get_job(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result
 ///
 /// # Errors
 ///
-/// Returns `not-found` for a job outside the household and `conflict` when its state or
-/// deduplication key prevents retrying.
-pub async fn retry(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result<JobItem, Problem> {
-    mutate(ctx, principal, id, Mutation::Retry, None).await
+/// Returns `not-found` for a job outside the household or of a kind not in `shown`, and
+/// `conflict` when its state or deduplication key prevents retrying.
+pub async fn retry(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    shown: &[String],
+    id: Uuid,
+) -> Result<JobItem, Problem> {
+    mutate(ctx, principal, shown, id, Mutation::Retry, None).await
 }
 
 /// Cancel a scheduled, pending or running job.
 ///
 /// # Errors
 ///
-/// Returns `not-found` for a job outside the household and `conflict` when its state
-/// does not allow cancellation.
-pub async fn cancel(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result<JobItem, Problem> {
-    mutate(ctx, principal, id, Mutation::Cancel, None).await
+/// Returns `not-found` for a job outside the household or of a kind not in `shown`, and
+/// `conflict` when its state does not allow cancellation.
+pub async fn cancel(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    shown: &[String],
+    id: Uuid,
+) -> Result<JobItem, Problem> {
+    mutate(ctx, principal, shown, id, Mutation::Cancel, None).await
 }
 
 async fn household_tx(
@@ -793,16 +828,18 @@ fn refuse_purge_retry(mutation: Mutation, kind: &str) -> Result<(), Problem> {
 
 async fn lock_and_load_mutation_job(
     tx: &mut stube_sdk::scope::HouseholdTx,
+    shown: &[String],
     id: Uuid,
     mutation: Mutation,
 ) -> Result<(String, String, Option<String>), Problem> {
     let household = tx.household();
     let initial: Option<(String, Option<String>)> = stube_sdk::db::sqlx::query_as(
         "SELECT kind, dedup_key FROM core.jobs \
-         WHERE household_id = $1 AND id = $2",
+         WHERE household_id = $1 AND id = $2 AND kind = ANY($3)",
     )
     .bind(household)
     .bind(id)
+    .bind(shown)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
@@ -851,13 +888,14 @@ async fn retry_conflicts_with_active_duplicate(
 async fn mutate(
     ctx: &ModuleCtx,
     principal: &Principal,
+    shown: &[String],
     id: Uuid,
     mutation: Mutation,
     completion: Option<&stube_gateway::IdempotencyCompletion>,
 ) -> Result<JobItem, Problem> {
     let mut tx = household_tx(ctx, principal).await?;
     require_manage(ctx, principal, &mut tx, true).await?;
-    let (state, kind, dedup_key) = lock_and_load_mutation_job(&mut tx, id, mutation).await?;
+    let (state, kind, dedup_key) = lock_and_load_mutation_job(&mut tx, shown, id, mutation).await?;
     refuse_purge_retry(mutation, &kind)?;
     if matches!(mutation, Mutation::Retry)
         && (state == "dead" || state == "cancelled")
@@ -951,22 +989,29 @@ fn retry_error(error: &stube_sdk::db::sqlx::Error) -> Problem {
 
 async fn list_route(
     State(ctx): State<ModuleCtx>,
+    Extension(handle): Extension<InstanceApiHandle>,
     principal: HouseholdPrincipal,
     Query(query): Query<JobQuery>,
 ) -> Result<Json<JobPage>, Problem> {
-    Ok(Json(list(&ctx, &principal, &query).await?))
+    Ok(Json(
+        list(&ctx, &principal, handle.household_kinds(), &query).await?,
+    ))
 }
 
 async fn get_route(
     State(ctx): State<ModuleCtx>,
+    Extension(handle): Extension<InstanceApiHandle>,
     principal: HouseholdPrincipal,
     Path(id): Path<Uuid>,
 ) -> Result<Json<JobItem>, Problem> {
-    Ok(Json(get_job(&ctx, &principal, id).await?))
+    Ok(Json(
+        get_job(&ctx, &principal, handle.household_kinds(), id).await?,
+    ))
 }
 
 async fn retry_route(
     State(ctx): State<ModuleCtx>,
+    Extension(handle): Extension<InstanceApiHandle>,
     principal: HouseholdPrincipal,
     Path(id): Path<Uuid>,
     completion: Option<Extension<stube_gateway::IdempotencyCompletion>>,
@@ -974,6 +1019,7 @@ async fn retry_route(
     let item = mutate(
         &ctx,
         &principal,
+        handle.household_kinds(),
         id,
         Mutation::Retry,
         completion.as_ref().map(|Extension(value)| value),
@@ -984,6 +1030,7 @@ async fn retry_route(
 
 async fn cancel_route(
     State(ctx): State<ModuleCtx>,
+    Extension(handle): Extension<InstanceApiHandle>,
     principal: HouseholdPrincipal,
     Path(id): Path<Uuid>,
     completion: Option<Extension<stube_gateway::IdempotencyCompletion>>,
@@ -991,6 +1038,7 @@ async fn cancel_route(
     let item = mutate(
         &ctx,
         &principal,
+        handle.household_kinds(),
         id,
         Mutation::Cancel,
         completion.as_ref().map(|Extension(value)| value),
@@ -1045,7 +1093,7 @@ async fn admin_cancel_route(
 }
 
 /// The household-admin job endpoints of `/api/v1`.
-pub fn routes() -> Vec<RouteSpec> {
+pub fn routes(handle: &InstanceApiHandle) -> Vec<RouteSpec> {
     let mut id = stube_sdk::openapi::openapi::path::Parameter::new("id");
     id.parameter_in = stube_sdk::openapi::openapi::path::ParameterIn::Path;
     id.description = Some("The job's UUID".to_owned());
@@ -1067,18 +1115,30 @@ pub fn routes() -> Vec<RouteSpec> {
                 .tag("jobs"),
             |operation, name| operation.parameter(query_parameter(name)),
         )
-        .response("200", described("A page of household jobs", "JobPage"))
+        .response(
+            "200",
+            described(
+                "A page of the household jobs that people asked for",
+                "JobPage",
+            ),
+        )
         .response("400", problem_response("Invalid query parameters"))
         .build();
     [
-        RouteSpec::new(1, Method::GET, "/jobs", get(list_route), list_op)
-            .with_meta(RouteMeta::rest(&Method::GET).with_extra_scope("core:admin"))
-            .with_components(components.clone()),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/jobs",
+            get(list_route).layer(Extension(handle.clone())),
+            list_op,
+        )
+        .with_meta(RouteMeta::rest(&Method::GET).with_extra_scope("core:admin"))
+        .with_components(components.clone()),
         RouteSpec::new(
             1,
             Method::GET,
             "/jobs/{id}",
-            get(get_route),
+            get(get_route).layer(Extension(handle.clone())),
             OperationBuilder::new()
                 .operation_id(Some("coreGetJob"))
                 .tag("jobs")
@@ -1094,7 +1154,7 @@ pub fn routes() -> Vec<RouteSpec> {
             1,
             Method::POST,
             "/jobs/{id}/retry",
-            post(retry_route),
+            post(retry_route).layer(Extension(handle.clone())),
             OperationBuilder::new()
                 .operation_id(Some("coreRetryJob"))
                 .tag("jobs")
@@ -1111,7 +1171,7 @@ pub fn routes() -> Vec<RouteSpec> {
             1,
             Method::POST,
             "/jobs/{id}/cancel",
-            post(cancel_route),
+            post(cancel_route).layer(Extension(handle.clone())),
             OperationBuilder::new()
                 .operation_id(Some("coreCancelJob"))
                 .tag("jobs")
@@ -1285,7 +1345,10 @@ pub fn contribute(
     contributions: &mut stube_sdk::Contributions,
     instance_handle: &InstanceApiHandle,
 ) -> Result<(), stube_sdk::ModuleError> {
-    for route in routes().into_iter().chain(admin_routes(instance_handle)) {
+    for route in routes(instance_handle)
+        .into_iter()
+        .chain(admin_routes(instance_handle))
+    {
         contributions.add(route);
     }
     contributions.add(crate::instance_audit::route(instance_handle));
@@ -1294,11 +1357,11 @@ pub fn contribute(
 
 #[cfg(test)]
 mod tests {
-    use super::routes;
+    use super::{InstanceApiHandle, routes};
 
     #[test]
     fn job_list_query_parameters_are_optional_in_openapi() {
-        let route = routes()
+        let route = routes(&InstanceApiHandle::default())
             .into_iter()
             .find(|route| route.path == "/jobs")
             .expect("job list route exists");
@@ -1317,7 +1380,7 @@ mod tests {
 
     #[test]
     fn job_admin_documents_problem_responses_and_uuid_path_parameter() {
-        let routes = routes();
+        let routes = routes(&InstanceApiHandle::default());
         let operation = |path: &str, method: &str| {
             let route = routes
                 .iter()

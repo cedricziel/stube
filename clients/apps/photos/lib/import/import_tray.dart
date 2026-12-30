@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../texts/import_words.dart';
 import 'foreground_import.dart';
 import 'import_composition.dart' show ImportComposition;
 import 'import_progress_row.dart' show ImportRowWords;
@@ -59,29 +60,31 @@ final class ImportTrayReading {
   /// Bytes of all open shares; 0 while no file has a size.
   final int bytesTotal;
 
+  /// The row's first line, in English.
+  String get label => labelIn(const EnglishImportWords());
+
+  /// The row's second line, in English.
+  String get detail => detailIn(const EnglishImportWords());
+
   /// The row's first line.
-  String get label {
-    final many = shares > 1;
-    return switch (kind) {
-      ImportTrayKind.needsPerson =>
-        many ? '$shares shares need you' : 'A share needs you',
-      ImportTrayKind.running => many ? 'Uploading $shares shares' : 'Uploading',
-      ImportTrayKind.waiting => many ? '$shares shares paused' : 'Paused',
-    };
-  }
+  String labelIn(ImportWords says) => switch (kind) {
+    ImportTrayKind.needsPerson => says.trayNeedsYou(shares),
+    ImportTrayKind.running => says.trayUploading(shares),
+    ImportTrayKind.waiting => says.trayPaused(shares),
+  };
 
   /// The row's second line: what the person can read of it.
-  String get detail => switch (kind) {
-    ImportTrayKind.needsPerson =>
-      '${reason == _cleanup ? "Couldn't remove temporary copies." : ImportRowWords.pause(reason, byItself: kind == ImportTrayKind.waiting)} '
-          'Tap to open Shared photos.',
-    ImportTrayKind.running => [
-      '$added of $total added',
-      if (leftOut > 0) '$leftOut left out',
-    ].join(' · '),
+  String detailIn(ImportWords says) => switch (kind) {
+    ImportTrayKind.needsPerson => says.trayTap(
+      reason == _cleanup
+          ? says.copiesLeft
+          : ImportRowWords.pause(reason, says: says),
+    ),
+    ImportTrayKind.running => says.counts(added, total, leftOut),
     ImportTrayKind.waiting => ImportRowWords.pause(
       reason,
-      byItself: kind == ImportTrayKind.waiting,
+      byItself: true,
+      says: says,
     ),
   };
 
@@ -267,25 +270,26 @@ class ImportTrayRow extends StatelessWidget {
     listenable: model,
     builder: (context, _) {
       final reading = model.reading;
+      final says = ImportWords.of(context);
       return StubeProgressTray(
-        label: 'Shares in progress',
+        label: says.trayLabel,
         rows: <Widget>[
           if (reading != null)
             Semantics(
               button: true,
-              onTapHint: 'Opens Shared photos',
+              onTapHint: says.trayHint,
               child: InkWell(
                 key: const ValueKey('import-tray-row'),
                 onTap: onOpen,
                 child: StubeProgressRow(
-                  label: reading.label,
+                  label: reading.labelIn(says),
                   done: reading.bytesTotal > 0
                       ? reading.bytesDone
                       : reading.added,
                   total: reading.bytesTotal > 0
                       ? reading.bytesTotal
                       : reading.total,
-                  detail: reading.detail,
+                  detail: reading.detailIn(says),
                 ),
               ),
             ),

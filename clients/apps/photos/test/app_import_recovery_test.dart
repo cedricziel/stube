@@ -235,8 +235,8 @@ void main() {
         }),
       );
 
-  final tile = find.text('Remove unfinished imports');
-  const intro = 'Remove unfinished imports?';
+  var tile = find.text('Remove unfinished imports');
+  var intro = 'Remove unfinished imports?';
 
   // The action lives in Settings, like Backup and Shared photos.
   Future<void> openMenu(WidgetTester tester) async {
@@ -297,6 +297,31 @@ void main() {
   );
 
   group('an ambiguous account', () {
+    testWidgets('the_removal_is_asked_and_answered_in_german', (tester) async {
+      tester.platformDispatcher.localesTestValue = const [Locale('de')];
+      addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+      tile = find.text('Unfertige Importe entfernen');
+      intro = 'Unfertige Importe entfernen?';
+      addTearDown(() {
+        tile = find.text('Remove unfinished imports');
+        intro = 'Remove unfinished imports?';
+      });
+      await arrange(tester);
+      await seed(tester, alex);
+      ambiguousLedger(alex);
+      await start(tester);
+
+      await openDialog(tester);
+      expect(
+        find.textContaining('geht verloren und du müsstest es noch einmal'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Entfernen'));
+      await elapse(tester);
+      await said(tester, 'Unfertige Importe entfernt.');
+      expect(Directory('${durableOf(alex).path}/import').existsSync(), isFalse);
+    });
+
     testWidgets(
       'offers the action only for the account whose import is closed',
       (tester) async {

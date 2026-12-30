@@ -134,6 +134,44 @@ class ClientBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(len(CHECKER.web_errors(packages)), 2)
 
+    def test_tables_web_shares_task_module_allowlist_without_cross_module_imports(self):
+        def manifest(name, **deps):
+            path = self.root / name
+            path.mkdir(parents=True)
+            (path / "package.json").write_text(
+                json.dumps({"name": f"@stube/{name}", **deps})
+            )
+            return path
+
+        tables = manifest(
+            "tables-web",
+            dependencies={"@stube/sdk": "workspace:*", "@stube/ui": "workspace:*"},
+            devDependencies={"@stube/vite-plugin": "workspace:*"},
+        )
+        packages = {
+            "@stube/tables-web": tables,
+            "@stube/sdk": manifest("sdk"),
+            "@stube/ui": manifest("ui"),
+            "@stube/vite-plugin": manifest("vite-plugin"),
+            "@stube/files-web": manifest("files-web"),
+            "@stube/shell": manifest("shell"),
+        }
+        (tables / "src").mkdir()
+        (tables / "src" / "view.ts").write_text(
+            'import { api } from "@stube/sdk";\n'
+            'import { Button } from "@stube/ui";\n'
+        )
+        (tables / "vite.config.ts").write_text(
+            'import { defineConfig } from "@stube/vite-plugin";\n'
+        )
+        self.assertEqual(CHECKER.web_errors(packages), [])
+
+        (tables / "src" / "view.ts").write_text(
+            'import { formats } from "@stube/files-web";\n'
+            'import { Shell } from "@stube/shell";\n'
+        )
+        self.assertEqual(len(CHECKER.web_errors(packages)), 2)
+
     @staticmethod
     def web_fixture():
         temp_root = Path(tempfile.gettempdir()) / f"stube-boundary-{next(tempfile._get_candidate_names())}"

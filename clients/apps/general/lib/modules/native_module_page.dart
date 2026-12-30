@@ -82,6 +82,10 @@ class _NativeModulePageState extends State<NativeModulePage> {
 
   HubTexts get _says => HubTexts.ofScreen(context);
 
+  // Of the apps inside Hub, only Tasks is translated so far.
+  Widget _inItsLanguage(Widget page) =>
+      widget.module.id == 'tasks' ? page : StubeUntranslated(child: page);
+
   Widget _browser() => ModuleBrowserAction(
     module: widget.module,
     serverOrigin: widget.serverOrigin,
@@ -112,9 +116,8 @@ class _NativeModulePageState extends State<NativeModulePage> {
             return StubeLoading(label: _says.openingApp(_name));
           case NativeMountPhase.ready:
             return Material(
-              // The apps inside Hub are not translated yet.
-              child: StubeUntranslated(
-                child: Builder(
+              child: _inItsLanguage(
+                Builder(
                   builder: (context) =>
                       mount.buildPage(context) ?? const SizedBox.shrink(),
                 ),

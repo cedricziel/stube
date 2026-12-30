@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 
+import '../texts/tasks_texts.dart';
+
 final _marks = RegExp(r'^(?:\s*(?:[-*•]|\[[ xX]?\]))*\s*');
 
 /// The text of each line that has some, without the marks of a list.
@@ -11,14 +13,14 @@ List<String> pastedTasks(String text) => [
 ];
 
 /// Why these tasks cannot be added together, if they cannot.
-String? pastedRefusal(List<String> tasks) {
+String? pastedRefusal(TasksTexts says, List<String> tasks) {
   if (tasks.length > 100) {
-    return 'Add at most 100 tasks at once. These are ${tasks.length}.';
+    return says.tooManyTasks(tasks.length);
   }
   final long = tasks.indexWhere((task) => task.runes.length > 200);
   if (long < 0) return null;
   final start = String.fromCharCodes(tasks[long].runes.take(40));
-  return 'Task ${long + 1} has more than 200 characters: “$start…”';
+  return says.taskTooLong(long + 1, start);
 }
 
 /// Keeps the line breaks of several pasted tasks and drops those of a single one.

@@ -3,7 +3,6 @@
 
 use std::borrow::Cow;
 use std::sync::Arc;
-use std::time::Instant;
 
 use axum::Router;
 use axum::extract::Request;
@@ -83,13 +82,9 @@ impl StubeMcp {
         let household = principal
             .household_id()
             .ok_or_else(|| ErrorData::internal_error("the request has no household", None))?;
-        let enabled = self
-            .enablement
-            .enabled(household, Instant::now())
-            .await
-            .map_err(|_| {
-                ErrorData::internal_error("could not read the household's modules", None)
-            })?;
+        let enabled = self.enablement.enabled(household).await.map_err(|_| {
+            ErrorData::internal_error("could not read the household's modules", None)
+        })?;
         Ok(View::new(
             principal.scopes().clone(),
             enabled,
@@ -116,13 +111,9 @@ impl ServerHandler for StubeMcp {
         let household = principal
             .household_id()
             .ok_or_else(|| ErrorData::internal_error("the request has no household", None))?;
-        let enabled = self
-            .enablement
-            .enabled(household, Instant::now())
-            .await
-            .map_err(|_| {
-                ErrorData::internal_error("could not read the household's modules", None)
-            })?;
+        let enabled = self.enablement.enabled(household).await.map_err(|_| {
+            ErrorData::internal_error("could not read the household's modules", None)
+        })?;
         let view = View::new(
             principal.scopes().clone(),
             enabled,
@@ -229,7 +220,7 @@ impl ServerHandler for StubeMcp {
                 },
                 audit: &self.audit,
             });
-        let started = Instant::now();
+        let started = std::time::Instant::now();
         let (result, verdict) = crate::replay::Call {
             pipeline: &self.pipeline,
             name: &request.name,

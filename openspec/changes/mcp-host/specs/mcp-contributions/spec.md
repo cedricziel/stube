@@ -101,17 +101,27 @@ A tool MAY declare extra scopes, with the same meaning as `extra_scopes` on REST
 
 ### Requirement: Per-household module enablement
 
-Tools, resource templates, resources and prompts of a module that is disabled for the token's household SHALL NOT be listed. Calling or reading them SHALL be answered as for an unknown item.
+Tools, resource templates, resources and prompts of a module that is disabled for the token's household SHALL NOT be listed. Calling or reading them SHALL be answered as for an unknown item. A household's module change SHALL apply to the next `tools/list` and `tools/call` request in the writing process, and within 5 seconds in every other process; the MCP host SHALL NOT keep a separate enablement cache that outlives that bound.
 
 #### Scenario: Disabled module disappears
 
 - **WHEN** a household owner disables module `demo` and an agent of that household calls `tools/list` and then `demo_get`
 - **THEN** no `demo_` tool is listed and the call returns JSON-RPC error `-32602`
 
+#### Scenario: Warm cache hides a disabled module before any wait
+
+- **WHEN** an agent of a household whose `demo` module is on lists tools and calls `demo_get`, the owner disables `demo`, and the same agent calls `demo_get` and then `tools/list`
+- **THEN** the call returns JSON-RPC error `-32602` without running the tool and no `demo_` tool is listed
+
+#### Scenario: Warm disabled answer sees the module turned on
+
+- **WHEN** an agent calls `tools/list` and `demo_get` while `demo` is off, the owner turns `demo` on, and the same agent calls `tools/list` and `demo_get`
+- **THEN** the `demo_` tools are listed and `demo_get` runs
+
 #### Scenario: Other households unaffected
 
-- **WHEN** `demo` is disabled in household A and an agent of household B calls `tools/list`
-- **THEN** B's list still contains the `demo_` tools its scopes allow
+- **WHEN** `demo` is disabled in household A and an agent of household B, whose `demo` is on, calls `tools/list` and `demo_get`
+- **THEN** B's list still contains the `demo_` tools its scopes allow and `demo_get` runs
 
 ### Requirement: Arguments validated before dispatch
 

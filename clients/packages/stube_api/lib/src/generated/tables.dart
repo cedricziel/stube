@@ -3,6 +3,8 @@
 
 // ignore_for_file: type=lint
 
+import 'dart:async';
+
 import '../runtime/stube_client.dart';
 import 'models.dart';
 
@@ -168,6 +170,10 @@ class TablesApi {
         body: body.toJson(),
         decode: (json) => HouseholdApp.fromJson(json as Map<String, dynamic>),
       );
+
+  /// readTable
+  Future<Stream<List<int>>> readTable({required String id}) =>
+      _client.getStream('/api/tables/v1/tables/${id}/export');
 
   /// renameTable
   Future<HouseholdTable> renameTable({

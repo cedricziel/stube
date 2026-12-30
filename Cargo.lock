@@ -5973,9 +5973,13 @@ name = "stube-tables"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bytes",
+ "futures-util",
  "serde",
  "serde_json",
  "stube-sdk",
+ "stube-web-embed",
+ "stube-zip-stream",
  "uuid",
 ]
 

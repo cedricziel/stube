@@ -1,32 +1,33 @@
 //! Household inventories backed by the module-bound Records service.
-use std::sync::OnceLock;
+use std::{collections::BTreeMap, io, sync::OnceLock};
 
 use axum::{
     Extension,
+    body::Body,
     extract::{Path, State},
     http::{
-        HeaderMap,
-        header::{ETAG, IF_MATCH},
+        HeaderMap, HeaderValue, StatusCode,
+        header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_MATCH},
     },
     response::{IntoResponse, Response},
 };
+use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use stube_sdk::{
-    AccountId, BoxFuture, Capability, Contributions, CoreProblem, IdempotencyCompletion, Manifest,
-    Migration, Module, ModuleCtx, ModuleError, Principal, Problem, StoredResponse,
+    AccountId, BoxFuture, Capability, Contributions, CoreProblem, GlobalId, IdempotencyCompletion,
+    Manifest, Migration, Module, ModuleCtx, ModuleError, Principal, Problem, StoredResponse,
     http::{HouseholdPrincipal, Json},
-    mcp::{ToolCallCtx, ToolReplay},
-    records::{Collection, FieldKind, Records, Role, SchemaChange},
-    surface::ClientSurface,
+    mcp::{ResourceContents, ToolCallCtx, ToolReplay},
+    records::{Collection, FieldKind, Records, Role, SchemaChange, Snapshot, Value as Cell},
+    surface::{ClientSurface, NavEntry},
+    time::OffsetDateTime,
 };
 use uuid::Uuid;
 
 pub mod apps;
 mod routes;
 mod rows;
-use std::collections::BTreeMap;
-use stube_sdk::records::Value as Cell;
 
 /// Optional household Tables module.
 #[derive(Debug, Default)]
@@ -55,7 +56,14 @@ impl Module for Tables {
 
     fn contribute(&self, out: &mut Contributions) -> Result<(), ModuleError> {
         out.add(apps::app_type());
-        out.add(ClientSurface::new().dynamic_apps());
+        out.add(stube_web_embed::bundle!("web/dist"));
+        out.add(
+            ClientSurface::new()
+                .dynamic_apps()
+                .nav_entry(NavEntry::new("Tables", "grid").named("de", "Tabellen"))
+                .route("/tables")
+                .route("/tables/table/{id}"),
+        );
         routes::contribute(out)
     }
 
@@ -80,6 +88,33 @@ impl Module for Tables {
                 .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
             let request = parse(action, args)?;
             execute(ctx, call.principal(), request, call.replay()).await
+        })
+    }
+
+    fn read_resource<'a>(
+        &'a self,
+        ctx: &'a dyn ToolCallCtx,
+        id: GlobalId,
+    ) -> BoxFuture<'a, Result<ResourceContents, Problem>> {
+        Box::pin(async move {
+            if id.module() != "tables" || id.type_name() != "collection" {
+                return Err(Problem::core(CoreProblem::NotFound));
+            }
+            let module = self
+                .0
+                .get()
+                .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+            let snapshot = module
+                .records()
+                .map_err(|e| Problem::internal(&e))?
+                .export(ctx.principal(), id.uuid())
+                .await?;
+            let bytes = archive_bytes(snapshot, id.uuid()).await?;
+            Ok(ResourceContents::blob(
+                id.to_string(),
+                "application/zip",
+                bytes,
+            ))
         })
     }
 }
@@ -132,6 +167,9 @@ enum Request {
         revision: i64,
     },
     Get {
+        id: Uuid,
+    },
+    Read {
         id: Uuid,
     },
     Create(Title),
@@ -245,12 +283,25 @@ async fn replay_allowed(
             true
         }
         Request::ListApps {} | Request::GetApp { .. } => false,
+        Request::Read { id } => {
+            export_link(records, actor, *id).await?;
+            true
+        }
         _ => {
             let collection: Collection =
                 serde_json::from_value(saved.clone()).map_err(|e| Problem::internal(&e))?;
             records.open(actor, collection.id).await?.role == Role::Owner
         }
     })
+}
+
+async fn export_link(
+    records: &dyn Records,
+    actor: &Principal,
+    id: Uuid,
+) -> Result<String, Problem> {
+    records.open(actor, id).await?;
+    Ok(format!("stube:tables:collection:{id}"))
 }
 
 async fn dispatch(
@@ -267,6 +318,7 @@ async fn dispatch(
         }
         Request::ListMembers { id } => json!({"items": records.grants(actor, id).await?}),
         Request::Get { id } => json!(records.open(actor, id).await?),
+        Request::Read { id } => json!({"uri": export_link(records, actor, id).await?}),
         Request::GetRow { id, row } => json!(records.get(actor, id, row).await?),
         Request::AddRow { id, cells } => json!(records.insert(actor, ticket, id, cells).await?),
         Request::EditRow {
@@ -357,6 +409,85 @@ async fn dispatch(
         Request::UnpublishApp { id } => json!(apps::unpublish(ctx, actor, id, ticket).await?),
     };
     Ok(value)
+}
+
+/// MCP `resources/read` returns a base64 JSON blob that the host holds in memory, so keep it
+/// to the Files resource limit of 4 MiB; larger tables stream over the REST export route.
+const MAX_RESOURCE_ARCHIVE: usize = 4 * 1024 * 1024;
+
+async fn export(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Result<Path<Uuid>, axum::extract::rejection::PathRejection>,
+) -> Result<Response, Problem> {
+    let Path(id) = path.map_err(|_| Problem::core(CoreProblem::NotFound))?;
+    let snapshot = ctx
+        .records()
+        .map_err(|e| Problem::internal(&e))?
+        .export(&p, id)
+        .await?;
+    let body = Body::from_stream(stube_zip_stream::stream(move |writer| async move {
+        write_archive(snapshot, writer)
+            .await
+            .map_err(|_| io::Error::other("table export failed"))
+    }));
+    let mut response = Response::new(body);
+    *response.status_mut() = StatusCode::OK;
+    let headers = response.headers_mut();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/zip"));
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    Ok(response)
+}
+
+fn snapshot_chunks(
+    snapshot: Box<dyn Snapshot>,
+) -> impl futures_util::Stream<Item = Result<bytes::Bytes, io::Error>> {
+    futures_util::stream::unfold(Some(snapshot), |state| async move {
+        let mut snapshot = state?;
+        match snapshot.next().await {
+            Ok(Some(chunk)) => Some((Ok(bytes::Bytes::from(chunk)), Some(snapshot))),
+            Ok(None) => None,
+            Err(problem) => Some((Err(io::Error::other(problem.type_uri().to_owned())), None)),
+        }
+    })
+}
+
+async fn write_archive(
+    snapshot: Box<dyn Snapshot>,
+    mut zip: stube_zip_stream::Writer,
+) -> Result<(), Problem> {
+    let schema = std::str::from_utf8(snapshot.schema())
+        .map_err(|error| Problem::internal(&error))?
+        .to_owned();
+    let at = OffsetDateTime::now_utc();
+    stube_zip_stream::write_text(&mut zip, "schema.json", at, &schema)
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let rows = Box::pin(snapshot_chunks(snapshot));
+    stube_zip_stream::write_stream(&mut zip, "rows.jsonl", at, rows)
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    stube_zip_stream::finish(zip)
+        .await
+        .map_err(|error| Problem::internal(&error))
+}
+
+async fn archive_bytes(snapshot: Box<dyn Snapshot>, id: Uuid) -> Result<Vec<u8>, Problem> {
+    let mut stream = Box::pin(stube_zip_stream::stream(move |writer| async move {
+        write_archive(snapshot, writer)
+            .await
+            .map_err(|_| io::Error::other("table export failed"))
+    }));
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| Problem::internal(&error))?;
+        if chunk.len() > MAX_RESOURCE_ARCHIVE.saturating_sub(bytes.len()) {
+            return Err(Problem::core(CoreProblem::PayloadTooLarge)
+                .with_detail(format!("Download via /api/tables/v1/tables/{id}/export")));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 async fn list(State(ctx): State<ModuleCtx>, p: HouseholdPrincipal) -> Result<Json<Value>, Problem> {

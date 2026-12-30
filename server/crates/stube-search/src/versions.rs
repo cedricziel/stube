@@ -186,13 +186,13 @@ impl SearchService {
                AND r.state IN ('queued', 'running') \
                AND r.created_at < now() - make_interval(mins => $1) \
                AND NOT EXISTS (SELECT 1 FROM core.jobs j \
-                               WHERE j.household_id = r.household_id AND j.kind = $2 \
+                               WHERE j.household_id = r.household_id AND j.kind = ANY($2) \
                                  AND j.payload ->> 'run_id' = r.id::text \
                                  AND j.state IN ('scheduled', 'pending', 'running')) \
              RETURNING r.id, r.kind",
         )
         .bind(JOB_GRACE_MINUTES)
-        .bind(crate::reindex::REINDEX_JOB)
+        .bind([crate::reindex::RUN_JOB, crate::reindex::REINDEX_JOB].as_slice())
         .fetch_all(tx.conn())
         .await
         .map_err(|error| error.to_string())?;
@@ -325,6 +325,8 @@ mod tests {
     use crate::SearchConfig;
     use crate::index::SEARCH_INDEX_JOB;
     use crate::refold::SEARCH_REFOLD_JOB;
+
+    const RUN_JOB: &str = "core.search-run";
 
     struct NoDocuments;
 
@@ -505,7 +507,7 @@ mod tests {
                 .unwrap()
                 .contributions;
             let mut kinds = KindRegistry::from_contributions(&contributions, |_| true);
-            for job in [SEARCH_INDEX_JOB, crate::reindex::REINDEX_JOB] {
+            for job in [SEARCH_INDEX_JOB, crate::reindex::REINDEX_JOB, RUN_JOB] {
                 kinds.register(stube_sdk::CORE_ID, JobKind::new(job, Arc::new(Noop)));
             }
             let service = Arc::new(SearchService::new(
@@ -865,6 +867,57 @@ mod tests {
                 run_of("notes/note", "queued")
             ]
         );
+    }
+
+    /// Both kinds of job are looked up: the one of a person's run, and the older one that it
+    /// had before.
+    #[tokio::test]
+    async fn a_persons_run_is_failed_only_when_its_job_ended() {
+        for job in [RUN_JOB, crate::reindex::REINDEX_JOB] {
+            let f = Fixture::new().await;
+            f.document(f.household, "notes/note").await;
+            f.record(f.household, "notes/note", 2).await;
+            let (person, run) = (Uuid::now_v7(), Uuid::now_v7());
+            let mut tx = f.begin(f.household).await;
+            sqlx::query(
+                "INSERT INTO core.search_reindex_runs \
+                   (id, household_id, kind, generation, state, requested_by, created_at) \
+                 VALUES ($1, $2, 'notes/note', 2, 'running', $3, now() - interval '30 minutes')",
+            )
+            .bind(run)
+            .bind(f.household)
+            .bind(person)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, state) \
+                 VALUES ($1, $2, 'default', $3, 'core', jsonb_build_object('run_id', $4::text), \
+                         'pending')",
+            )
+            .bind(Uuid::now_v7())
+            .bind(f.household)
+            .bind(job)
+            .bind(run.to_string())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let run_in = |state: &str| (Some("notes/note".to_owned()), false, state.to_owned());
+
+            f.run(f.household).await;
+            assert_eq!(f.runs(f.household).await, [run_in("running")], "{job}");
+
+            let mut tx = f.begin(f.household).await;
+            sqlx::query("UPDATE core.jobs SET state = 'dead' WHERE kind = $1")
+                .bind(job)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            f.run(f.household).await;
+            assert_eq!(f.runs(f.household).await, [run_in("failed")], "{job}");
+        }
     }
 
     #[tokio::test]

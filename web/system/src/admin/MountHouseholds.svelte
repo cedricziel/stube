@@ -254,7 +254,7 @@
           {#each mounts as mount (mount.id)}
             <li class="row">
               <div class="text">
-                <span class="name">{mount.label}</span>
+                <span class="type-body-strong">{mount.label}</span>
                 <span class="type-meta muted">{mount.path}</span>
                 <span class="type-meta">{audienceOf(mount)}</span>
                 {#if mount.overlaps_server_folders}
@@ -470,14 +470,6 @@
     align-items: center;
     padding-block: var(--space-3);
     border-block-end: 1px solid var(--line);
-  }
-
-  .name {
-    font: var(--type-body-strong);
-  }
-
-  .text .type-meta {
-    font: var(--type-meta);
   }
 
   .text {
