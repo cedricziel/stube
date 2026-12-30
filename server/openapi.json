@@ -4106,6 +4106,7 @@
             "$ref": "#/components/schemas/FilesNode"
           },
           "job": {
+            "description": "The job that fills the folder. It cannot be looked up; the folder shows the state.",
             "type": "string"
           }
         },
@@ -9217,7 +9218,7 @@
         "description": "The answer of an accepted rescan.",
         "properties": {
           "job": {
-            "description": "The scan job the attachment runs.",
+            "description": "The scan job the attachment runs. It cannot be looked up; the mount shows the state.",
             "type": "string"
           }
         },
@@ -31293,7 +31294,7 @@
                 }
               }
             },
-            "description": "A page of household jobs"
+            "description": "A page of the household jobs that people asked for"
           },
           "400": {
             "content": {

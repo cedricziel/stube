@@ -4878,6 +4878,7 @@ export interface components {
         };
         FilesCopyAccepted: {
             folder: components["schemas"]["FilesNode"];
+            /** @description The job that fills the folder. It cannot be looked up; the folder shows the state. */
             job: string;
         };
         /** @enum {string} */
@@ -6692,7 +6693,7 @@ export interface components {
         };
         /** @description The answer of an accepted rescan. */
         RescanAccepted: {
-            /** @description The scan job the attachment runs. */
+            /** @description The scan job the attachment runs. It cannot be looked up; the mount shows the state. */
             job: string;
         };
         RescanJob: {
@@ -21541,7 +21542,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A page of household jobs */
+            /** @description A page of the household jobs that people asked for */
             200: {
                 headers: {
                     [name: string]: unknown;

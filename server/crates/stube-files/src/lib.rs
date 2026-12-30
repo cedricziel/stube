@@ -545,10 +545,8 @@ fn add_purge_jobs(contributions: &mut Contributions) {
 
 fn add_mount_jobs(contributions: &mut Contributions) {
     contributions.add(mounts::recover_kind());
-    contributions.add(JobKind::new(
-        mounts::DETACH_KIND,
-        Arc::new(mounts::DetachJob),
-    ));
+    contributions
+        .add(JobKind::new(mounts::DETACH_KIND, Arc::new(mounts::DetachJob)).household_visible());
     contributions.add(mounts::recover_schedule());
     // The scheduler only enqueues attachments whose `scan_interval` elapsed; it runs
     // often enough that the longest interval is never late by much.

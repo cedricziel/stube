@@ -396,7 +396,8 @@ pub fn contribute(
         // Never dead-lettered (R69): waiting for a running job also spends attempts.
         contributions.add(
             JobKind::new(PURGE_JOB, Arc::new(PurgeJob(handle.clone())))
-                .max_attempts(i32::MAX.unsigned_abs()),
+                .max_attempts(i32::MAX.unsigned_abs())
+                .household_visible(),
         );
         contributions.add(route(&handle));
         Ok(())
