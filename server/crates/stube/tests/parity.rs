@@ -469,6 +469,42 @@ async fn core_search_denied_returns_no_items() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn degraded_search_rest_and_mcp_match() {
+    let f = Fixture::with_modules(vec![Box::new(parity::SearchNotesWithStoppedWorker)]).await;
+    let note = f.seed_search_note("Invoice", "household text").await;
+    let api_token = f.token("user", "core:read notes:read", "/api", f.home);
+    let mcp_token = f.token("agent", "core:read notes:read", "/mcp", f.home);
+
+    let rest = f.rest(&api_token, "GET", "/api/v1/search?query=invoice", None);
+    let mcp = f.mcp_call(&mcp_token, "core_search", &json!({"query": "invoice"}));
+    for answer in [&rest.body, mcp.structured()] {
+        assert_eq!(answer["items"].as_array().unwrap().len(), 1, "{answer}");
+        assert_eq!(answer["items"][0]["id"], note.to_string());
+        assert_eq!(answer["semantic"], false, "{answer}");
+    }
+
+    let rest = f.rest(
+        &api_token,
+        "GET",
+        "/api/v1/search?query=invoice&mode=semantic",
+        None,
+    );
+    let mcp = f.mcp_call(
+        &mcp_token,
+        "core_search",
+        &json!({"query": "invoice", "mode": "semantic"}),
+    );
+    for problem in [&rest.body, mcp.tool_problem()] {
+        assert_eq!(
+            problem["type"],
+            "urn:stube:problem:search:semantic-unavailable"
+        );
+        assert_eq!(problem["status"], 503);
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn owner_link_parity() {
     use stube_db::ModuleTxSource;
     use stube_sdk::scope::{TxScope, TxSource as _};
