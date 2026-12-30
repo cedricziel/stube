@@ -58,6 +58,14 @@ typedef ObjectShare = ({
 /// A public link as its maker sees it later.
 typedef PublicLink = ({String id, String expiresAt, bool hasPassword});
 
+/// A public link to a photo, among all those the account made.
+typedef PhotoLink = ({
+  String id,
+  String asset,
+  String expiresAt,
+  bool hasPassword,
+});
+
 /// Reads the direct shares and public links of one object: the two questions that decide
 /// whether what is put below a folder stays private to its owner. Both calls need the `share`
 /// permission on the object, so an account that lacks it gets a [StubeProblem] with status 403
@@ -219,6 +227,27 @@ final class SharingClient {
     ).listShareLinks(object: object, mine: true, limit: 100)).items)
       (id: link.id, expiresAt: link.expiresAt, hasPassword: link.hasPassword),
   ];
+
+  /// The live public links the account made to single photos, the newest first.
+  Future<List<PhotoLink>> myPhotoLinks() async {
+    final links = await CoreApi(_client)
+        .listShareLinksAll(mine: true, limit: 100)
+        .where((link) => link.object.type_ == 'photos/asset')
+        .toList();
+    links.sort(
+      (a, b) =>
+          DateTime.parse(b.createdAt).compareTo(DateTime.parse(a.createdAt)),
+    );
+    return [
+      for (final link in links)
+        (
+          id: link.id,
+          asset: link.object.id,
+          expiresAt: link.expiresAt,
+          hasPassword: link.hasPassword,
+        ),
+    ];
+  }
 
   /// Makes a link that shows [object] to whoever has its address.
   Future<({String id, String url})> createLink(

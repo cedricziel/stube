@@ -1210,6 +1210,20 @@ Without a connection the sheet SHALL say so and offer "Try again". When a reques
 - **WHEN** the connection drops after "Create link" was pressed
 - **THEN** the sheet says the link may have been made and lists the links that exist
 
+### Requirement: Shared links in Albums
+
+While the person has a live link to a photo, the foot of My albums SHALL show "Shared links (N)", which opens a page listing those links, the newest first: the photo's picture, labelled for screen readers with its date, when the link expires, whether it has a password, and "End link". A photo that cannot be read SHALL show the photo icon. Links made on the web are listed too.
+
+#### Scenario: The last link is ended
+
+- **WHEN** the person ends the only listed link
+- **THEN** the page says "No shared links", and after Back there is no row
+
+#### Scenario: No connection
+
+- **WHEN** the page is opened without a connection
+- **THEN** it says so and offers "Try again"
+
 ### Requirement: Save to device
 
 The app SHALL let the person save the original of a photo open in the Library viewer to this device's photo library as the unchanged file, only after an explicit action, and SHALL ask the platform for no more than permission to add. The action SHALL be named after the device the person holds ("Save to iPhone", "Save to iPad", "Save to phone" or "Save to tablet"), and its question SHALL be at most two sentences.
