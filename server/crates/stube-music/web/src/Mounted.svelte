@@ -3,6 +3,7 @@
   import type { ModuleContext } from "@stube/sdk";
   import { createApiClient } from "@stube/sdk/client";
   import type { components, paths } from "@stube/sdk/openapi";
+  import { texts } from "./texts/index.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -34,8 +35,10 @@
 
 {#if songs?.waiting}
   <p>
-    Music has read {number.format(songs.total - songs.waiting)} of
-    {number.format(songs.total)} songs from mounted folders.
+    {texts().mounted(
+      number.format(songs.total - songs.waiting),
+      number.format(songs.total),
+    )}
   </p>
 {/if}
 

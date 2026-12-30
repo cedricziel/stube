@@ -27,9 +27,11 @@
   import Player from "./Player.svelte";
   import { artworkUrl } from "./artwork.ts";
   import type { PlayerHandle } from "./player.ts";
+  import { texts } from "./texts/index.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
-  const views = ["Albums", "Artists", "Tracks"];
+  const t = texts();
+  const views = ["albums", "artists", "tracks"] as const;
   type Schemas = components["schemas"];
   /** What a row, a page or the menu shows of a track, an album or an artist. */
   type Entry = { id: string } & Partial<
@@ -79,7 +81,7 @@
   }
 
   const tracks = (count?: number) =>
-    count === undefined ? "" : `${String(count)} ${count === 1 ? "track" : "tracks"}`;
+    count === undefined ? "" : t.tracks(count);
 
   function open(item: Entry) {
     ctx.navigate("/" + (item.id.split(":")[2] ?? "") + "/" + item.id);
@@ -103,12 +105,7 @@
       if (ctx.signal.aborted || mine !== choice) return;
       const gone =
         error instanceof ProblemError && [403, 404].includes(error.status);
-      ctx.toast(
-        gone
-          ? "This album is no longer available to you."
-          : "Couldn’t play this album. Try again.",
-        { kind: "error" },
-      );
+      ctx.toast(gone ? t.albumGone : t.albumFailed, { kind: "error" });
     }
   }
 
@@ -134,7 +131,7 @@
         ? [
             {
               id: "play",
-              label: "Play",
+              label: t.play,
               onselect: () => {
                 play(
                   trackList,
@@ -148,14 +145,14 @@
         ? [
             {
               id: "play",
-              label: "Play album",
+              label: t.playAlbum,
               onselect: () => void playAlbum(item),
             },
           ]
         : []),
       {
         id: "open",
-        label: "Open",
+        label: t.open,
         hint: "Enter",
         onselect: () => {
           open(item);
@@ -181,13 +178,18 @@
   }> {
     const { signal } = ctx;
     if (collection === "tracks") {
-      const search = { ...(file ? { file } : {}), ...(query ? { q: query } : {}) };
+      const search = {
+        ...(file ? { file } : {}),
+        ...(query ? { q: query } : {}),
+      };
       const params = { query: { ...search, ...from } };
-      return (await client.GET("/api/music/v1/tracks", { params, signal })).data;
+      return (await client.GET("/api/music/v1/tracks", { params, signal }))
+        .data;
     }
     const params = { query: from };
     if (collection === "artists")
-      return (await client.GET("/api/music/v1/artists", { params, signal })).data;
+      return (await client.GET("/api/music/v1/artists", { params, signal }))
+        .data;
     return (await client.GET("/api/music/v1/albums", { params, signal })).data;
   }
 
@@ -276,7 +278,7 @@
       error instanceof ProblemError
         ? error
         : new ProblemError(
-            { type: "urn:stube:problem:internal", title: "Couldn’t load music" },
+            { type: "urn:stube:problem:internal", title: t.loadFailed },
             new Response(null, { status: 500 }),
           );
   }
@@ -317,7 +319,10 @@
       const again: Entry[] = [];
       let next: string | undefined;
       do {
-        const answer = await page({ ...(next ? { cursor: next } : {}), ...(rows.length > 50 ? { limit: 200 } : {}) });
+        const answer = await page({
+          ...(next ? { cursor: next } : {}),
+          ...(rows.length > 50 ? { limit: 200 } : {}),
+        });
         if (current !== generation) return;
         again.push(...answer.items);
         next = answer.next_cursor ?? undefined;
@@ -447,7 +452,9 @@
           {item.artists.map((a) => a.name).join(", ")}
         </span>
       {:else if item.year}<span>{item.year}</span>
-      {:else if item.track_count !== undefined}<span>{tracks(item.track_count)}</span>{/if}
+      {:else if item.track_count !== undefined}<span>
+          {tracks(item.track_count)}
+        </span>{/if}
     </span>
   </Button>
 {/snippet}
@@ -455,7 +462,7 @@
 {#snippet playable(item: Entry, list: Entry[])}
   <div class="track" data-item={item.id}>
     <IconButton
-      label={"Play " + (item.title ?? "track")}
+      label={t.playOne(item.title)}
       icon="play"
       size="lg"
       onclick={() => {
@@ -466,7 +473,7 @@
   </div>
 {/snippet}
 
-<section class="music" aria-label="Music library">
+<section class="music" aria-label={t.library}>
   <div
     class="view"
     bind:this={view}
@@ -480,16 +487,16 @@
       },
     }}
   >
-    <nav aria-label="Library">
+    <nav aria-label={t.views.label}>
       {#each views as view (view)}
         <Button
-          variant={collection === view.toLowerCase() ? "primary" : "quiet"}
-          aria-current={collection === view.toLowerCase() ? "page" : undefined}
+          variant={collection === view ? "primary" : "quiet"}
+          aria-current={collection === view ? "page" : undefined}
           onclick={() => {
-            ctx.navigate("/" + view.toLowerCase());
+            ctx.navigate("/" + view);
           }}
         >
-          {view}
+          {t.views[view]}
         </Button>
       {/each}
     </nav>
@@ -506,8 +513,8 @@
           );
         }}
       >
-        <TextField type="search" label="Track title" bind:value={draft} />
-        <Button type="submit">Find</Button>
+        <TextField type="search" label={t.title} bind:value={draft} />
+        <Button type="submit">{t.find}</Button>
       </form>
     {/if}
     {#if problem}
@@ -515,8 +522,8 @@
     {:else if !collection || (file && !loading)}
       <EmptyState
         icon="music"
-        title={file ? "Track unavailable" : "Page unavailable"}
-        description="Choose a library view to continue."
+        title={file ? t.noTrack : t.noPage}
+        description={t.chooseView}
       />
     {:else if detail}
       <div class="head">
@@ -539,7 +546,7 @@
                   play(albumTracks);
                 }}
               >
-                Play album
+                {t.playAlbum}
               </Button>
             {:else if detail.file_name}
               <Button
@@ -548,7 +555,7 @@
                   if (detail) play([detail]);
                 }}
               >
-                Play
+                {t.play}
               </Button>
             {/if}
           </div>
@@ -561,11 +568,11 @@
       {#if detail.file_name}<p>{detail.file_name}</p>{/if}
       {#if detail.albums?.length}{@render albums(detail.albums)}{/if}
       {#if detail.appears_on?.length}
-        <h3>Appears on</h3>
+        <h3>{t.appearsOn}</h3>
         {@render albums(detail.appears_on)}
       {/if}
       {#each detail.discs ?? [] as disc (disc.number)}
-        <h3>Disc {disc.number}</h3>
+        <h3>{t.disc(disc.number)}</h3>
         {#each disc.tracks as track (track.id)}
           {@render playable(track, albumTracks)}
         {/each}
@@ -579,29 +586,29 @@
           {:else}{@render entry(row)}{/if}
         {/each}
       {/if}
-      {#if loading}<Spinner label="Loading music" />
+      {#if loading}<Spinner label={t.loading} />
       {:else if cursor}
-        {#if stalled}<p role="alert">Couldn’t load more.</p>{/if}
+        {#if stalled}<p role="alert">{t.moreFailed}</p>{/if}
         {#key cursor}
           <!-- A new one for each page: an observer says nothing while its button stays in sight. -->
           <div use:near>
-            <Button onclick={() => void more()}>Show more</Button>
+            <Button onclick={() => void more()}>{t.more}</Button>
           </div>
         {/key}
       {:else if !rows.length}
         <EmptyState
           icon="music"
-          title={query ? "No matching tracks" : "No " + collection + " yet"}
-          description={query
-            ? "Try another title."
-            : "Add audio files to Files to see them here."}
+          title={query
+            ? t.empty.noMatch
+            : t.empty[views.find((view) => view === collection) ?? "albums"]}
+          description={query ? t.empty.tryOther : t.empty.add}
         />
       {/if}
     {/if}
   </div>
   <Menu
     id="{menuId}-item"
-    label="Actions for {asked?.item.title ?? asked?.item.name ?? ''}"
+    label={t.actions(asked?.item.title ?? asked?.item.name ?? "")}
     items={menuItems}
     at={asked?.at ?? null}
     ontoggle={(opened: boolean) => {
