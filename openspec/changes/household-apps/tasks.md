@@ -59,3 +59,10 @@ Requires: household-apps group 5; household-apps group 9
 ## 6. Verify one inventory across clients
 
 - [ ] 6.1 Fail `web_owner_hub_editor_published_inventory` against a disposable server. Publish on web, edit in Hub, confirm the original row on web and through REST and MCP, revoke, remove and republish. Record evidence and device limitations in the owning issue. Run focused server, Flutter and web checks, make spec-check, make check, verify and all applicable required CI checks.
+
+### Evidence for 6.1
+
+- `web_owner_hub_editor_published_inventory` passed in the live run recorded in [#2993](https://github.com/cedricziel/stube/issues/2993) with shared setup from Tables #3005 at `724645cf8` (external setup supplied during this run). The run proved synthetic owner web publish, editor Hub row save, owner web readback, REST and MCP readback, revocation returning 404 and clearing the open Hub grid and launcher, owner web unpublish and republish with a new app ID and the original row preserved.
+- The live run already covers the revocation 404 case. Additional denial coverage comes from `web_reader_cannot_manage_or_edit`, `hub_published_link_rechecks_grants_and_refresh`, `missing_app_scope_forbids_route_and_hides_tool`, `disabled_or_unreadable_app_is_missing` and `same_owner_cannot_open_another_households_publication` for role, grant, scope and cross-household denials.
+- Additional retry coverage comes from `publication_retry_reauthorizes_and_preserves_replacement` for idempotent replay across replacement and `web_owner_lookup_failure_is_unknown_and_retryable` for retrying a failed owner lookup.
+- Focused server, web and Flutter checks, `make spec-check` and disposable verify passed. `make check` and required CI checks remain underway. Physical-device and real-input checks remain open.
