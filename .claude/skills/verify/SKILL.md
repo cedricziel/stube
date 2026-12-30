@@ -691,11 +691,11 @@ STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
 
 ## Verify sharing from the page
 
-One person adds a task list and an address book and shares each with a second person from the page. The second person sees them, read-only, until the share ends. CI skips it, like the ones above.
+One person adds a task list and an address book and shares each with a second person from the page. The second person sees them, read-only, until the share ends. A third person never sees them. CI skips it, like the ones above.
 
 ```bash
 make web && cargo build -p stube
-STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 python3 scripts/live-server.py target/debug/stube -- \
+STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=3 python3 scripts/live-server.py target/debug/stube -- \
   pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/sharing-live.test.ts
 ```
 

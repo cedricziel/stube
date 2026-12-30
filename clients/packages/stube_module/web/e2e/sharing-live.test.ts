@@ -4,9 +4,9 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 
 /**
  * One person adds a task list and an address book and shares them from the page. The other person
- * sees them on their own page until the share ends. The tests of the modules use a stand-in for the
+ * sees them on their own page until the share ends, and a third person never does. The tests of the modules use a stand-in for the
  * server, so only this one shows that page and server agree. Runs under `scripts/live-server.py`
- * with `STUBE_LIVE_HOST=localhost` and `STUBE_LIVE_MEMBERS=2`, and is skipped without it.
+ * with `STUBE_LIVE_HOST=localhost` and `STUBE_LIVE_MEMBERS=3`, and is skipped without it.
  */
 interface Person {
   readonly cookies: Record<string, string>;
@@ -14,6 +14,7 @@ interface Person {
 interface Live extends Person {
   readonly origin: string;
   readonly other: Person;
+  readonly third: Person;
 }
 const file = process.env["STUBE_LIVE"];
 const live = file ? (JSON.parse(readFileSync(file, "utf8")) as Live) : undefined;
@@ -58,7 +59,8 @@ async function stop(page: Page): Promise<void> {
 }
 
 it.skipIf(!live)("shares_a_task_list_from_the_page", async () => {
-  const [alex, robin] = await Promise.all([open("tasks", live), open("tasks", live?.other)]);
+  const [alex, robin, kim] = await Promise.all([live, live?.other, live?.third].map((person) => open("tasks", person)));
+  if (!alex || !robin || !kim) throw new Error("three pages");
   await press(alex, "New list");
   await alex.getByLabel("List name").fill("Move house");
   await press(alex, "Create");
@@ -79,6 +81,10 @@ it.skipIf(!live)("shares_a_task_list_from_the_page", async () => {
   await list.click();
   await robin.getByText("Pack the boxes").waitFor();
   expect(await robin.getByRole("textbox", { name: "Task", exact: true }).count()).toBe(0);
+  // Kim gets no list, also with the address that Robin has now.
+  await kim.goto(robin.url());
+  await kim.getByRole("button", { name: "Shopping", exact: true }).waitFor();
+  expect(await kim.getByText(/Move house|Pack the boxes/).count()).toBe(0);
 
   await press(alex, "Share");
   await stop(alex);
@@ -91,7 +97,8 @@ it.skipIf(!live)("shares_a_task_list_from_the_page", async () => {
 });
 
 it.skipIf(!live)("shares_an_address_book_from_the_page", async () => {
-  const [alex, robin] = await Promise.all([open("contacts", live), open("contacts", live?.other)]);
+  const [alex, robin, kim] = await Promise.all([live, live?.other, live?.third].map((person) => open("contacts", person)));
+  if (!alex || !robin || !kim) throw new Error("three pages");
   const books = async (page: Page, step: string): Promise<void> => {
     await page.getByRole("button", { name: /address books$/ }).click();
     await press(page, "More for Sailing club");
@@ -117,6 +124,11 @@ it.skipIf(!live)("shares_an_address_book_from_the_page", async () => {
   await card.click();
   await robin.getByText("You and other people can see this contact. You can only look at it.").waitFor();
   expect(await robin.getByRole("button", { name: "Edit", exact: true }).count()).toBe(0);
+  // Kim gets no contact, also with the address that Robin has now.
+  await kim.goto(robin.url());
+  await kim.reload();
+  await kim.getByText("No contacts yet").waitFor();
+  expect(await kim.getByText(/Ada|Sailing club/).count()).toBe(0);
 
   await books(alex, "Share address book");
   await stop(alex);
