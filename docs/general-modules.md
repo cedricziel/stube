@@ -109,7 +109,7 @@ Hub opens Files only for the account and household it is signed in to. If someth
 
 - **Files couldn't be opened**: choose **Try again**, or **Open in browser**.
 - **No access to Files**: your account may not read Files in this household. Check which household you selected in Settings. Hub does not open a browser from this screen.
-- **Files wasn't opened**: the phone held a web sign-in for another account or household, or an earlier web sign-in could not be removed yet. Nothing was loaded. Choose **Try again**.
+- **Files wasn't opened**: the phone held a web sign-in for another account or household, an earlier web sign-in could not be removed yet, or the page from before had not closed yet. Nothing was loaded. Choose **Try again**.
 - **Sign in again**: your sign-in ended.
 - When the server has no Files page Hub can run, or one that needs a newer app, the tab offers **Open in browser** instead.
 

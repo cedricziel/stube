@@ -15,6 +15,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../modules_index.dart';
 import '../web_session_cleanup.dart';
+import 'ended_page.dart';
 import 'file_selection.dart';
 
 /// Where a [WebModuleMount] stands before and after its host exists.
@@ -25,7 +26,7 @@ enum WebMountPhase {
   /// Settling the last web session's cleanup and loading the host page.
   preparing,
 
-  /// The last web session could not be removed, so nothing was opened.
+  /// The last page is still there or its web session could not be removed, so nothing was opened.
   cleanupPending,
 
   /// No host could be built: the token names no household, or the host page is missing.
@@ -492,15 +493,7 @@ final class WebModuleMount extends ChangeNotifier {
       ?..removeListener(_hostChanged)
       ..dispose();
     handoff?.dispose();
-    if (controller != null) unawaited(_blank(controller));
-  }
-
-  static Future<void> _blank(WebViewController controller) async {
-    try {
-      await controller.loadHtmlString(ModuleWebViewHandoff.blankPage);
-    } on Object {
-      // The page goes with its controller.
-    }
+    if (controller != null) webSession.closing(EndedPage(controller).end);
   }
 }
 

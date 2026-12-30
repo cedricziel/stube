@@ -169,4 +169,17 @@ class EnglishTexts extends StubeTexts {
   String countNew(int count) => '$count new';
   @override
   String moreThanNew(int count) => 'more than $count new';
+
+  @override
+  String get retry => 'Retry';
+  @override
+  String retryIn(int seconds) => 'Retry in $seconds s';
+  @override
+  String traceId(String id) => 'Trace ID: $id';
+  @override
+  ({String title, String? detail}) problem(
+    String type, {
+    required String title,
+    String? detail,
+  }) => (title: title, detail: detail);
 }

@@ -928,4 +928,35 @@ void main() {
     expect(find.textContaining('Lassen Sie den alten Server'), findsOneWidget);
     expect(find.text('Anleitung ausblenden'), findsOneWidget);
   });
+
+  for (final (language, expected) in [
+    (StubeLanguage.german, 'Deine Apps konnten nicht geladen werden'),
+    (StubeLanguage.germanFormal, 'Ihre Apps konnten nicht geladen werden'),
+  ]) {
+    testWidgets('apps_that_cannot_be_read_in_${language.name}', (tester) async {
+      await open(
+        tester,
+        client: MockClient((_) async => throw http.ClientException('offline')),
+        language: language,
+      );
+      expect(
+        [
+          for (final text in tester.widgetList<Text>(find.byType(Text)))
+            text.data,
+        ],
+        [expected, 'Erneut versuchen'],
+      );
+    });
+  }
+
+  testWidgets('a_refused_list_of_apps_asks_in_german_to_sign_in', (
+    tester,
+  ) async {
+    list.status = 403;
+    await open(tester, language: StubeLanguage.german);
+    expect(find.text('Das ist nicht erlaubt'), findsOneWidget);
+    await tester.tap(find.text('Erneut anmelden'));
+    await tester.pump();
+    expect(signInAgain, 1);
+  });
 }

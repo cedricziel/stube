@@ -854,3 +854,51 @@ async fn a_household_withdrawn_during_a_scan_gets_nothing_more() {
     let asked = admitted.asked.load(std::sync::atomic::Ordering::SeqCst);
     assert_eq!(asked, READS_AT_THE_START + 1);
 }
+
+/// Photos deletes what this calls gone, so only a missing row may be.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_file_without_a_row_is_gone() {
+    use stube_sdk::GlobalId;
+    use stube_sdk::content::{ContentSource, Presence};
+
+    let world = World::new().await;
+    world.write("a.txt", b"a");
+    world.scan().await;
+    let mounted = world.row("a.txt").await.unwrap();
+    let (space, root) = home(&world.ctx, &world.owner).await;
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    let folder = common::folder(&mut tx, space, root, "Old").await;
+    let inside = common::file(&mut tx, space, folder, "inside.txt").await;
+    let live = common::file(&mut tx, space, root, "live.txt").await;
+    sqlx::query("UPDATE m_files.nodes SET trashed_at = now() WHERE id = $1")
+        .bind(folder)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    std::fs::rename(&world.path, world.path.with_extension("gone")).unwrap();
+    world.scan().await;
+    assert_eq!(world.state().await, "unavailable");
+
+    let all = common::contributions();
+    let source = all
+        .get::<Box<dyn ContentSource>>()
+        .map(|(_, source)| source)
+        .find(|source| source.object_type() == "files/file")
+        .unwrap();
+    let files = [live, inside, mounted, Uuid::now_v7()]
+        .map(|id| GlobalId::from_parts("files", "file", id).unwrap());
+    let answer = source.presence(&world.ctx, &world.scope(), &files).await;
+    let expected = [
+        Presence::Present,
+        Presence::Trashed,
+        Presence::Present,
+        Presence::Gone,
+    ];
+    assert_eq!(answer.unwrap(), expected);
+
+    let empty = household(world.db.db(), "Empty").await;
+    let scope = TxScope::for_job(empty, SCAN_JOB);
+    let answer = source.presence(&world.ctx, &scope, &files).await;
+    assert_eq!(answer.unwrap(), [Presence::Unknown; 4], "no space at all");
+}

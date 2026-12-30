@@ -267,3 +267,10 @@ A person who asks guests for files keeps the caption, time and place of their ow
 - [x] Keep a photo hidden while its own file is in the trash, whatever a folder at its former path does, and leave what members set alone; prove with `lifecycle::tests::a_folder_restore_shows_no_photo_whose_file_was_trashed_after_it` and `a_folder_restore_leaves_archived_and_hidden_photos_alone`.
 - [x] Take a repeated place as a path change only, and show a photo that another folder's trash hid; prove with `lifecycle::tests::a_repeated_place_changes_the_path_and_nothing_else`, `a_live_file_shows_a_photo_another_folder_hid` and `a_repeated_place_returns_a_hidden_photo_and_leaves_its_copy_as_it_is`.
 - [x] Delete by file ID only, not by folder path; prove with `files_folder_moves::photos_passes_over_an_old_event`.
+
+## Files that changed while Photos was off (SA-12)
+
+A person who turns Photos on again sees their library as it is in Files: no photo whose file was deleted, none whose file is in the trash.
+
+- [x] Ask the owner of an object whether it exists, is in the trash or is gone (files 45.1).
+- [x] Settle every asset with its file, once per household and after each time Photos is turned on; prove with `catch_up::tests::only_a_file_that_is_gone_deletes_its_photo`, `a_photo_files_cannot_answer_for_is_kept_and_asked_about_again`, `an_error_from_files_keeps_every_photo`, `a_photo_that_fails_does_not_hold_up_the_others`, `a_trashed_file_hides_its_photo_and_a_restored_one_brings_it_back`, `a_run_asks_about_shared_photos_first_and_continues_where_it_stopped`, `turning_photos_on_starts_a_new_run`, `a_run_leaves_other_households_alone` and `photos_search::photos_catches_up_with_files_changed_while_it_was_off`.

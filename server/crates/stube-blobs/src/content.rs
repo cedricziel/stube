@@ -11,7 +11,7 @@ use prometheus_client::metrics::family::Family;
 use stube_db::{Db, ModuleTxSource};
 use stube_sdk::authz::{Authz, ObjectRef};
 use stube_sdk::blobs::{ByteRange, RANGE_NOT_SATISFIABLE};
-use stube_sdk::content::{Content, ContentGrant, ContentRead, ContentSource};
+use stube_sdk::content::{Content, ContentGrant, ContentRead, ContentSource, Presence};
 use stube_sdk::contributions::AllContributions;
 use stube_sdk::events::{EventSubscriber, EventType, SubscriberScope};
 use stube_sdk::household_modules::HouseholdModules;
@@ -199,6 +199,25 @@ impl Bound {
                 .is_some_and(|types| types.contains(object_type))
     }
 
+    /// Whether this module subscribes to the events of `object_type`.
+    fn follows(&self, object_type: &str) -> bool {
+        self.shared
+            .subscribed
+            .get(self.module)
+            .is_some_and(|types| types.contains(object_type))
+    }
+
+    /// The context of module `owner`, once it started.
+    fn context(&self, owner: &str) -> Result<ModuleCtx, Problem> {
+        self.shared
+            .contexts
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(owner)
+            .cloned()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))
+    }
+
     /// The source and owner of `object` after the checks every read makes: a known type
     /// served by an enabled module, and a declared one.
     async fn readable<'a>(
@@ -235,14 +254,7 @@ impl Bound {
         object: &GlobalId,
         range: ByteRange,
     ) -> Result<ContentRead, Problem> {
-        let ctx = self
-            .shared
-            .contexts
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(owner)
-            .cloned()
-            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        let ctx = self.context(owner)?;
         let source_scope = TxScope::for_job(scope.household(), SOURCE_JOB);
         let read = source
             .open(&ctx, &source_scope, object, range)
@@ -273,11 +285,7 @@ impl Bound {
                     return Err(not_found());
                 }
             }
-            _ if self
-                .shared
-                .subscribed
-                .get(self.module)
-                .is_some_and(|types| types.contains(&object_type)) => {}
+            _ if self.follows(&object_type) => {}
             _ => return Err(Problem::core(CoreProblem::Forbidden)),
         }
         let mut read = self.open(scope, owner, source, object, range).await?;
@@ -287,6 +295,46 @@ impl Bound {
             .hash
             .map(|hash| ContentGrant::mint(scope.household(), self.module, object.clone(), hash));
         Ok(read)
+    }
+
+    async fn presence_checked(
+        &self,
+        scope: &TxScope,
+        objects: &[GlobalId],
+    ) -> Result<Vec<Presence>, Problem> {
+        let Some(first) = objects.first() else {
+            return Ok(Vec::new());
+        };
+        if matches!(scope.actor(), Actor::Principal(_)) {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        let of_one_type =
+            |id: &GlobalId| (id.module(), id.type_name()) == (first.module(), first.type_name());
+        if !objects.iter().all(of_one_type) {
+            tracing::error!(module = self.module, "presence asked for several types");
+            return Err(Problem::core(CoreProblem::Internal));
+        }
+        let (source, owner, object_type) = match self.readable(scope, first).await {
+            Ok(found) => found,
+            Err(problem) if problem.type_uri() == CoreProblem::NotFound.type_uri() => {
+                return Ok(vec![Presence::Unknown; objects.len()]);
+            }
+            Err(problem) => return Err(problem),
+        };
+        if !self.follows(&object_type) {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        let ctx = self.context(owner)?;
+        let source_scope = TxScope::for_job(scope.household(), SOURCE_JOB);
+        let answers = source
+            .presence(&ctx, &source_scope, objects)
+            .await
+            .map_err(|problem| passed_on(problem, &object_type))?;
+        if answers.len() != objects.len() {
+            tracing::error!(object_type, "content source answered for other objects");
+            return Err(Problem::core(CoreProblem::Internal));
+        }
+        Ok(answers)
     }
 
     async fn read_for_checked(
@@ -363,6 +411,14 @@ impl Content for Bound {
         range: ByteRange,
     ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
         Box::pin(self.read_for_checked(scope, object, via, range))
+    }
+
+    fn presence<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        objects: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<Presence>, Problem>> {
+        Box::pin(self.presence_checked(scope, objects))
     }
 }
 

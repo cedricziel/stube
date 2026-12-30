@@ -701,9 +701,9 @@ void main() {
       ),
     );
     for (final (count, said) in [
-      (0, 'Benachrichtigungen'),
-      (3, 'Benachrichtigungen, 3 ungelesen'),
-      (100, 'Benachrichtigungen, mehr als 99 ungelesen'),
+      (0, 'Mitteilungen'),
+      (3, 'Mitteilungen, 3 ungelesen'),
+      (100, 'Mitteilungen, mehr als 99 ungelesen'),
     ]) {
       unread.value = count;
       await tester.pump();

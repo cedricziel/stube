@@ -168,4 +168,50 @@ class GermanTexts extends StubeTexts {
   String countNew(int count) => '$count neu';
   @override
   String moreThanNew(int count) => 'mehr als $count neu';
+
+  @override
+  String get retry => 'Erneut versuchen';
+  @override
+  String retryIn(int seconds) => 'Erneut versuchen in $seconds s';
+  @override
+  String traceId(String id) => 'Fehler-ID: $id';
+  @override
+  ({String title, String? detail}) problem(
+    String type, {
+    required String title,
+    String? detail,
+  }) => switch (type) {
+    'urn:stube:problem:unauthenticated' => (
+      title: 'Du bist nicht mehr angemeldet',
+      detail: 'Melde dich an und versuche es noch einmal.',
+    ),
+    'urn:stube:problem:rate-limited' => (
+      title: 'Zu oft versucht',
+      detail: 'Warte einen Moment und versuche es dann noch einmal.',
+    ),
+    'urn:stube:problem:not-ready' => (
+      title: 'Stube startet noch',
+      detail: 'Versuche es in einer Minute noch einmal.',
+    ),
+    'urn:stube:problem:internal' => (
+      title: 'Auf dem Server ist etwas schiefgegangen',
+      detail: 'Versuche es später noch einmal.',
+    ),
+    'urn:stube:problem:session-refresh-unavailable' => (
+      title: 'Die Anmeldung konnte nicht erneuert werden',
+      detail: 'Prüfe deine Verbindung und versuche es noch einmal.',
+    ),
+    'urn:stube:problem:forbidden' => (
+      title: 'Das ist nicht erlaubt',
+      detail: _serverSays(detail),
+    ),
+    'urn:stube:problem:not-found' => (
+      title: 'Nicht gefunden',
+      detail: _serverSays(detail),
+    ),
+    _ => (title: 'Das ging nicht', detail: _serverSays(detail ?? title)),
+  };
+
+  static String? _serverSays(String? words) =>
+      words == null ? null : 'Der Server meldet: „$words“';
 }

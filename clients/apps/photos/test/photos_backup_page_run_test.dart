@@ -579,6 +579,30 @@ void main() {
     });
   });
 
+  group('the fixed lower part', () {
+    pageTest('holds the buttons, and the rest scrolls with the page', (
+      tester,
+    ) async {
+      final backup = w.makeBackup(offerAutomatic: true);
+      await tester.runAsync(() => w.register(backup));
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+
+      for (final moved in [
+        find.byType(AutomaticBackupSwitchTile, skipOffstage: false),
+        find.byKey(
+          const ValueKey('photos-backup-foreground-note'),
+          skipOffstage: false,
+        ),
+      ]) {
+        expect(
+          find.ancestor(of: moved, matching: find.byType(CustomScrollView)),
+          findsOneWidget,
+        );
+      }
+    });
+  });
+
   group('backup turned off', () {
     pageTest('offers no run and no automatic switch', (tester) async {
       final backup = w.makeBackup(offerAutomatic: true);

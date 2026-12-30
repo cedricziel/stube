@@ -127,12 +127,15 @@ class _NotificationsPageState extends State<NotificationsPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) =>
+      StubeTranslated(child: Builder(builder: _page));
+
+  Widget _page(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('Notifications'),
+      title: Text(HubTexts.of(context).notifications(0)),
       actions: [
         IconButton(
-          tooltip: 'Notification settings',
+          tooltip: HubTexts.of(context).notificationSettings,
           onPressed: _openSettings,
           icon: const Icon(Icons.settings_outlined),
         ),
@@ -156,14 +159,16 @@ class _NotificationsPageState extends State<NotificationsPage> {
   }
 
   Widget _body(BuildContext context, NotificationsController controller) {
+    final says = HubTexts.of(context);
     final items = controller.items;
     final problem = controller.problem;
     if (items == null) {
       if (problem == null) {
-        return const StubeLoading(label: 'Loading notifications');
+        return StubeLoading(label: says.loadingNotifications);
       }
       return StubeProblemView(
         problem: problem,
+        unanswered: says.notificationsNotLoaded,
         onRetry: () => unawaited(controller.retry()),
       );
     }
@@ -173,8 +178,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
           _Stale(
             // True whether the phone is offline or the server said no.
             message: controller.failedOnMore
-                ? "Couldn't load more notifications."
-                : "Couldn't refresh. This list may be out of date.",
+                ? says.moreNotificationsNotLoaded
+                : says.notificationsNotRefreshed,
             onRetry: () => unawaited(controller.retry()),
           ),
         if (controller.unread.value > 0 && items.isNotEmpty)
@@ -182,15 +187,15 @@ class _NotificationsPageState extends State<NotificationsPage> {
             alignment: AlignmentDirectional.centerEnd,
             child: TextButton(
               onPressed: () => unawaited(
-                _change(controller.markAllRead, "Couldn't mark them read."),
+                _change(controller.markAllRead, says.notMarkedRead),
               ),
-              child: const Text('Mark all read'),
+              child: Text(says.markAllRead),
             ),
           ),
         Expanded(
           // Emptied by dismissing, with more still to read, is not empty.
           child: items.isEmpty && controller.nextCursor == null
-              ? const StubeEmptyState(icon: 'bell', title: 'No notifications')
+              ? StubeEmptyState(icon: 'bell', title: says.noNotifications)
               : ListView(
                   children: [
                     for (final notice in items)
@@ -201,7 +206,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                         onDismiss: () => unawaited(
                           _change(
                             () => controller.dismiss(notice),
-                            "Couldn't dismiss the notification.",
+                            says.notDismissed,
                           ),
                         ),
                       ),
@@ -211,7 +216,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                           onPressed: controller.loading
                               ? null
                               : () => unawaited(controller.loadMore()),
-                          child: const Text('Show more'),
+                          child: Text(says.showMore),
                         ),
                       ),
                   ],
@@ -241,7 +246,10 @@ class _Stale extends StatelessWidget {
             liveRegion: true,
             child: StubeMessageBlock.error(message: message),
           ),
-          TextButton(onPressed: onRetry, child: const Text('Retry')),
+          TextButton(
+            onPressed: onRetry,
+            child: Text(StubeTexts.ofScreen(context).retry),
+          ),
         ],
       ),
     );
@@ -264,6 +272,7 @@ class _NoticeRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final theme = Theme.of(context);
+    final says = HubTexts.of(context);
     final local = notice.createdAt.toLocal();
     final words = MaterialLocalizations.of(context);
     // Notices are kept 90 days, so the year says nothing.
@@ -272,12 +281,12 @@ class _NoticeRow extends StatelessWidget {
         '${words.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
     final from = switch (notice.actor) {
       null => null,
-      (name: final name?) => 'From $name',
-      _ => 'From someone who left',
+      (name: final name?) => says.fromPerson(name),
+      _ => says.fromFormerMember,
     };
     final subject = notice.subject?.title;
     final spoken = [
-      if (!notice.read) 'Unread',
+      if (!notice.read) says.unread,
       notice.title,
       ?subject,
       ?from,
@@ -321,7 +330,7 @@ class _NoticeRow extends StatelessWidget {
       children: [
         Expanded(child: row),
         IconButton(
-          tooltip: ['Dismiss ${notice.title}', ?subject].join(', '),
+          tooltip: says.dismiss([notice.title, ?subject].join(', ')),
           onPressed: onDismiss,
           icon: const Icon(Icons.close),
         ),

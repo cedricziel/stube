@@ -77,11 +77,26 @@ class TablesApi {
         decode: (json) => HouseholdTable.fromJson(json as Map<String, dynamic>),
       );
 
+  /// getTableApp
+  Future<HouseholdApp> getTableApp({required String id}) =>
+      _client.get<HouseholdApp>(
+        '/api/tables/v1/apps/${id}',
+        decode: (json) => HouseholdApp.fromJson(json as Map<String, dynamic>),
+      );
+
   /// getTableRow
   Future<TableRow> getTableRow({required String id, required String row}) =>
       _client.get<TableRow>(
         '/api/tables/v1/tables/${id}/rows/${row}',
         decode: (json) => TableRow.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listTableApps
+  Future<HouseholdAppListing> listTableApps() =>
+      _client.get<HouseholdAppListing>(
+        '/api/tables/v1/apps',
+        decode: (json) =>
+            HouseholdAppListing.fromJson(json as Map<String, dynamic>),
       );
 
   /// listTableMembers
@@ -146,6 +161,14 @@ class TablesApi {
     decode: (json) => HouseholdTablePage.fromJson(json as Map<String, dynamic>),
   );
 
+  /// publishTableApp
+  Future<HouseholdApp> publishTableApp({required NewHouseholdApp body}) =>
+      _client.post<HouseholdApp>(
+        '/api/tables/v1/apps',
+        body: body.toJson(),
+        decode: (json) => HouseholdApp.fromJson(json as Map<String, dynamic>),
+      );
+
   /// renameTable
   Future<HouseholdTable> renameTable({
     required String id,
@@ -194,4 +217,11 @@ class TablesApi {
     ifMatch: ifMatch,
     decode: (json) => HouseholdTable.fromJson(json as Map<String, dynamic>),
   );
+
+  /// unpublishTableApp
+  Future<HouseholdApp> unpublishTableApp({required String id}) =>
+      _client.delete<HouseholdApp>(
+        '/api/tables/v1/apps/${id}',
+        decode: (json) => HouseholdApp.fromJson(json as Map<String, dynamic>),
+      );
 }

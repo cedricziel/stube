@@ -100,6 +100,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "link-uploads",
         sql: include_str!("../migrations/0019_link_uploads.sql"),
     },
+    Migration {
+        version: 20,
+        name: "file-catch-up",
+        sql: include_str!("../migrations/0020_file_catch_up.sql"),
+    },
 ];
 
 #[cfg(test)]
@@ -110,7 +115,7 @@ mod tests {
     use crate::test_support::{begin, household, migrated};
 
     /// Every table the migrations create; the RLS test writes one row into each.
-    const TABLES: [&str; 16] = [
+    const TABLES: [&str; 17] = [
         "m_photos.assets",
         "m_photos.asset_overrides",
         "m_photos.asset_account_state",
@@ -127,6 +132,7 @@ mod tests {
         "m_photos.left_album_photos",
         "m_photos.album_visits",
         "m_photos.phone_backups",
+        "m_photos.file_catch_up",
     ];
 
     /// Inserts an asset for `file_id`; returns its id or the database error.
@@ -153,6 +159,8 @@ mod tests {
         let mut tx = begin(db, home).await;
         let asset = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();
         for statement in [
+            "INSERT INTO m_photos.file_catch_up (household_id, run) \
+             VALUES (core.current_household(), $1)",
             "INSERT INTO m_photos.asset_overrides (household_id, asset_id, updated_by) \
              VALUES (core.current_household(), $1, $1)",
             "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, \

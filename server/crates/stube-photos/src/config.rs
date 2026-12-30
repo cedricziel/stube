@@ -36,6 +36,17 @@ const DECODE_MEMORY: std::ops::RangeInclusive<u64> = 64 * 1024 * 1024..=64 * 102
 const MAX_PIXELS_TEXT: (&str, &str) = ("1000000", "1000000000");
 const MAX_PIXELS: std::ops::RangeInclusive<u64> = 1_000_000..=1_000_000_000;
 
+/// How long one call to the photo worker may take, and its range.
+const ML_TIMEOUT_TEXT: (&str, &str) = ("1s", "10m");
+const ML_TIMEOUT: std::ops::RangeInclusive<Duration> =
+    Duration::from_secs(1)..=Duration::from_secs(600);
+
+/// The fewest bytes of the photo worker's token; the worker refuses a shorter one too.
+const MIN_ML_TOKEN_BYTES: usize = 32;
+
+/// What `clip_model` may name: the model photos are read with, or none.
+const CLIP_MODELS: [&str; 2] = ["clip-xlmr-b32", "none"];
+
 /// The formats `extra_formats` may add (design D6).
 const EXTRA_FORMATS: [&str; 3] = ["avif", "webp", "jpeg"];
 
@@ -82,6 +93,35 @@ pub struct PhotosConfig {
     pub geocoding: Option<serde_json::Value>,
     /// `[modules.photos.map]`.
     pub map: MapConfig,
+    /// The photo worker's address; `None` or an empty value means there is no worker.
+    #[serde(deserialize_with = "optional_text")]
+    pub ml_url: Option<String>,
+    /// The token the photo worker asks for.
+    pub ml_token: Option<MlToken>,
+    /// How long one call to the photo worker may take.
+    #[serde(deserialize_with = "duration")]
+    pub ml_timeout: Duration,
+    /// The model photos are read with, or `none`.
+    pub clip_model: String,
+}
+
+/// The photo worker's token. Neither `Debug` nor an error of parsing it shows its value.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MlToken(String);
+
+impl std::fmt::Debug for MlToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MlToken")
+    }
+}
+
+impl<'de> Deserialize<'de> for MlToken {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match serde_json::Value::deserialize(deserializer) {
+            Ok(serde_json::Value::String(token)) => Ok(Self(token)),
+            _ => Err(serde::de::Error::custom("must be a text")),
+        }
+    }
 }
 
 impl Default for PhotosConfig {
@@ -102,6 +142,10 @@ impl Default for PhotosConfig {
             derivatives: DerivativesConfig::default(),
             geocoding: None,
             map: MapConfig::default(),
+            ml_url: None,
+            ml_token: None,
+            ml_timeout: Duration::from_secs(60),
+            clip_model: CLIP_MODELS[0].to_owned(),
         }
     }
 }
@@ -207,6 +251,45 @@ impl PhotosConfig {
         {
             return Err(ModuleError(format!(
                 "{PREFIX}.map.tile_url: must be an http:// or https:// URL"
+            )));
+        }
+        self.validate_worker()
+    }
+
+    fn validate_worker(&self) -> Result<(), ModuleError> {
+        check_range(
+            "ml_timeout",
+            ML_TIMEOUT.contains(&self.ml_timeout),
+            ML_TIMEOUT_TEXT,
+        )?;
+        if !CLIP_MODELS.contains(&self.clip_model.as_str()) {
+            return Err(ModuleError(format!(
+                "{PREFIX}.clip_model: must be one of {}",
+                CLIP_MODELS.join(", ")
+            )));
+        }
+        let Some(url) = &self.ml_url else {
+            return Ok(());
+        };
+        let plain = url::Url::parse(url).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+        });
+        if !plain {
+            return Err(ModuleError(format!(
+                "{PREFIX}.ml_url: must be an http:// or https:// URL without a user, query or fragment"
+            )));
+        }
+        if self
+            .ml_token
+            .as_ref()
+            .is_none_or(|token| token.0.len() < MIN_ML_TOKEN_BYTES)
+        {
+            return Err(ModuleError(format!(
+                "{PREFIX}.ml_token: must have at least {MIN_ML_TOKEN_BYTES} bytes when ml_url is set"
             )));
         }
         Ok(())
@@ -318,6 +401,13 @@ pub(crate) fn resolve_tool_path(configured: Option<&Path>, tool: &str) -> Option
 
 pub(crate) fn resolve_sandbox_runner(configured: Option<&Path>) -> Option<PathBuf> {
     stube_sandbox::resolve_runner(configured)
+}
+
+/// A text of which an empty one counts as not set, so that Compose can always pass it.
+fn optional_text<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?.filter(|text| !text.is_empty()))
 }
 
 /// A duration written as `<integer><unit>` with `s`, `m`, `h` or `d`.
@@ -533,6 +623,91 @@ mod tests {
             "{message}"
         );
         assert!(message.contains("not executable"), "{message}");
+    }
+
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn no_worker_is_the_default() {
+        let config = PhotosConfig::parse(&json!({})).unwrap();
+
+        assert_eq!(config.ml_url, None);
+        assert_eq!(config.ml_token, None);
+        assert_eq!(config.ml_timeout, Duration::from_secs(60));
+        assert_eq!(config.clip_model, "clip-xlmr-b32");
+        assert_eq!(config.validate(), Ok(()));
+    }
+
+    #[test]
+    fn empty_url_is_no_worker() {
+        let config = PhotosConfig::parse(&json!({"ml_url": "", "ml_token": "short"})).unwrap();
+
+        assert_eq!(config.ml_url, None);
+        assert_eq!(config.validate(), Ok(()));
+    }
+
+    #[test]
+    fn token_required_with_a_url() {
+        let with = |token: serde_json::Value| {
+            PhotosConfig::parse(&json!({"ml_url": "http://ml:8091", "ml_token": token})).unwrap()
+        };
+        assert_eq!(with(json!(TOKEN)).validate(), Ok(()));
+
+        for token in [json!(null), json!(""), json!(&TOKEN[1..])] {
+            let message = error(&with(token));
+            assert!(message.starts_with("modules.photos.ml_token:"), "{message}");
+            assert!(!message.contains(&TOKEN[1..]), "{message}");
+        }
+    }
+
+    #[test]
+    fn the_token_is_never_printed() {
+        let config = PhotosConfig::parse(&json!({"ml_token": TOKEN})).unwrap();
+        assert!(!format!("{config:?}").contains(TOKEN));
+
+        let message = PhotosConfig::parse(&json!({"ml_token": 123_456_789}))
+            .unwrap_err()
+            .0;
+        assert!(message.starts_with("modules.photos.ml_token:"), "{message}");
+        assert!(!message.contains("123456789"), "{message}");
+    }
+
+    #[test]
+    fn a_worker_address_is_a_plain_http_url() {
+        for url in [
+            "ml:8091",
+            "ftp://ml:8091",
+            "http://user:secret@ml:8091",
+            "http://ml:8091/?a=secret",
+            "http://ml:8091/#secret",
+        ] {
+            let config = PhotosConfig::parse(&json!({"ml_url": url, "ml_token": TOKEN})).unwrap();
+            let message = error(&config);
+            assert!(message.starts_with("modules.photos.ml_url:"), "{message}");
+            assert!(!message.contains("secret"), "{message}");
+        }
+    }
+
+    #[test]
+    fn unknown_clip_model_names_key() {
+        let none = PhotosConfig::parse(&json!({"clip_model": "none"})).unwrap();
+        assert_eq!(none.validate(), Ok(()));
+
+        let config = PhotosConfig::parse(&json!({"clip_model": "siglip2-b16"})).unwrap();
+        let message = error(&config);
+        assert!(
+            message.starts_with("modules.photos.clip_model:"),
+            "{message}"
+        );
+        assert!(message.contains("clip-xlmr-b32"), "{message}");
+    }
+
+    #[test]
+    fn a_worker_call_ends_within_its_range() {
+        for text in ["0s", "11m"] {
+            let config = PhotosConfig::parse(&json!({"ml_timeout": text})).unwrap();
+            assert!(error(&config).starts_with("modules.photos.ml_timeout:"));
+        }
     }
 
     #[test]

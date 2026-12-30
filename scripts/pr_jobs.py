@@ -94,6 +94,9 @@ def jobs_for(path: str) -> set[str]:
         "clients/packages/stube_tokens/lib/src/tokens.g.dart",
     }:
         return {"dart", "architecture", "web"}
+    if path == "docs/operations/photo-worker.md":
+        # Tests compare its Compose example with the stack and start its token service.
+        return {"architecture", "ml-image"}
     if path == ".claude/skills/verify/SKILL.md":
         return {"architecture"}
     if path.endswith(".md") and not path.startswith(("web/", "server/")):

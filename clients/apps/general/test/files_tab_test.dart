@@ -1620,6 +1620,143 @@ void main() {
     expect(files.html.last, ModuleWebViewHandoff.blankPage);
   });
 
+  /// Changes the household to [name] from Settings, up to the uncovered shell.
+  Future<void> switchTo(WidgetTester tester, String name) async {
+    await openSettings(tester);
+    await tester.tap(find.text('Household'));
+    await idle(tester);
+    await tester.tap(
+      find.descendant(of: find.byType(StubeSheet), matching: find.text(name)),
+    );
+    await tester.pump();
+    await settle(
+      tester,
+      done: () =>
+          find.textContaining('Switching to').evaluate().isEmpty &&
+          find.byType(StubeLoading).evaluate().isEmpty,
+    );
+    await idle(tester);
+  }
+
+  testWidgets(
+    'a_page_that_does_not_end_opens_nothing_until_try_again_has_closed_it',
+    (tester) async {
+      await open(tester);
+      await mountFiles(tester);
+      final old = page()..staysOpen = true;
+      await switchTo(tester, 'Cabin');
+
+      await openFiles(tester);
+      expect(find.text('Opening Files…'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await idle(tester);
+      expect(find.text("Files wasn't opened"), findsOneWidget);
+      expect(find.textContaining("hasn't closed yet"), findsOneWidget);
+      expect(find.textContaining("couldn't be removed"), findsNothing);
+
+      // Try again closes first, so a page that still stays keeps the next one away.
+      final asked = old.html.length;
+      await tester.tap(find.text('Try again'));
+      await tester.pump();
+      expect(old.html.length, greaterThan(asked));
+      await tester.pump(const Duration(seconds: 5));
+      await idle(tester);
+      expect(find.text("Files wasn't opened"), findsOneWidget);
+      expect(platform.controllers, [old]);
+      expect(server.handoffs, [homeId], reason: 'no new web session began');
+
+      old.staysOpen = false;
+      await tester.tap(find.text('Try again'));
+      await waitForPage(tester);
+      await pageHasEnded(old);
+      expect(platform.controllers, hasLength(2));
+      expect(server.handoffs, [homeId, cabinId]);
+    },
+  );
+
+  testWidgets('a_page_that_ends_late_holds_the_next_web_session_back', (
+    tester,
+  ) async {
+    await open(tester);
+    await mountFiles(tester);
+    final old = page()..staysOpen = true;
+    await switchTo(tester, 'Cabin');
+    await openFiles(tester);
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(platform.controllers, [old]);
+    expect(server.handoffs, [homeId]);
+
+    old.staysOpen = false;
+    await settle(tester, done: () => platform.controllers.length == 2);
+    await waitForPage(tester);
+
+    await pageHasEnded(old);
+    expect(find.text("Files wasn't opened"), findsNothing);
+    expect(server.handoffs, [homeId, cabinId]);
+  });
+
+  testWidgets('sign_out_does_not_wait_for_a_page_that_does_not_end', (
+    tester,
+  ) async {
+    await open(tester);
+    await mountFiles(tester);
+    final old = page()..staysOpen = true;
+    await switchTo(tester, 'Cabin');
+    await openFiles(tester);
+    expect(find.text('Opening Files…'), findsOneWidget);
+
+    // The note about the switch lies over the button.
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger).first)
+        .removeCurrentSnackBar();
+    await openSettings(tester);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
+    await idle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    var waited = 0;
+    while (signedOut.isEmpty && waited < 200) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 10));
+      waited++;
+    }
+
+    expect(signedOut, [null]);
+    expect(cookies.clears, 2, reason: 'the switch and the sign-out');
+    expect(old.shown, isNot(ModuleWebViewHandoff.blankPage));
+    await tester.pump(const Duration(seconds: 6));
+    expect(platform.controllers, [old]);
+    expect(server.handoffs, [homeId]);
+  });
+
+  testWidgets(
+    'a_second_switch_while_a_page_ends_opens_only_the_last_household',
+    (tester) async {
+      await open(tester);
+      await mountFiles(tester);
+      final old = page()..staysOpen = true;
+      await switchTo(tester, 'Cabin');
+      await openFiles(tester);
+      expect(find.text('Opening Files…'), findsOneWidget);
+      await switchTo(tester, 'Flat');
+      await openFiles(tester);
+      expect(platform.controllers, [old]);
+
+      old.staysOpen = false;
+      await settle(tester, done: () => platform.controllers.length == 2);
+      await waitForPage(tester);
+      await idle(tester);
+
+      expect(platform.controllers, hasLength(2));
+      expect(server.handoffs, [
+        homeId,
+        homeId,
+      ], reason: 'never the household left');
+    },
+  );
+
   const fileUuid = '0190aa00-0000-7000-8000-000000000003';
 
   void saveObject(HostController from, Object? object, {int callId = 40}) =>

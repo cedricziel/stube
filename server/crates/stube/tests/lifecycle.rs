@@ -230,6 +230,41 @@ fn module_secret_read_from_file() {
     assert!(loaded.secrets.contains(&"token-123456".to_owned()));
 }
 
+#[test]
+fn photos_reads_the_worker_token_from_its_file() {
+    let dir = TempDir::new().unwrap();
+    let token_file = dir.path().join("token");
+    std::fs::write(&token_file, "0123456789abcdef0123456789abcdef\n").unwrap();
+    // What Compose passes: the address is empty until the operator starts the worker.
+    for (url, token) in [
+        ("http://ml:8091", Some(&token_file)),
+        ("", Some(&token_file)),
+        ("", None),
+    ] {
+        let mut env = vec![
+            (
+                "STUBE_DATABASE__URL",
+                "postgres://u@localhost/db".to_owned(),
+            ),
+            ("STUBE_MODULES__PHOTOS__ML_URL", url.to_owned()),
+        ];
+        if let Some(path) = token {
+            env.push((
+                "STUBE_MODULES__PHOTOS__ML_TOKEN_FILE",
+                path.display().to_string(),
+            ));
+        }
+        let modules: Vec<Box<dyn Module>> = vec![
+            Box::new(stube_files::Files::default()),
+            Box::new(stube_photos::Photos::default()),
+        ];
+
+        let loaded = server::load(&sources(&env, &dir), modules);
+
+        assert!(loaded.is_ok(), "{url}: {:?}", loaded.err());
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn required_module_migrated_and_started_first() {
     let db = TestDb::new().await.unwrap();

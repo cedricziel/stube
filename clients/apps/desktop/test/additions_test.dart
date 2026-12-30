@@ -14,6 +14,9 @@ import 'pair_test.dart' show owner;
 void main() {
   final nodes = <String, Map<String, dynamic>>{};
   final creates = <http.Request>[];
+  final puts = <http.Request>[];
+  final storedCreateRefusals = <String, http.Response>{};
+  final appliedPuts = <String, String>{};
   late Directory home;
   late StubeClient client;
   late Pair a, b;
@@ -22,19 +25,35 @@ void main() {
   void Function()? during;
   var taken = false;
   var denied = false;
+  var createRefusal = 0;
+  var accessRestored = false;
+  var locked = false;
+  var ambiguous = false;
   String hash(String s) => digest(utf8.encode(s));
   http.Response json(Object data) => http.Response(
     jsonEncode(data),
     200,
     headers: {'content-type': 'application/json'},
   );
+  http.Response problem(int status, String type) => http.Response(
+    jsonEncode({'type': type, 'title': 'Refused', 'status': status}),
+    status,
+    headers: {'content-type': 'application/problem+json'},
+  );
   setUp(() async {
     during = null;
     taken = false;
     nodes.clear();
     creates.clear();
+    puts.clear();
+    storedCreateRefusals.clear();
+    appliedPuts.clear();
     lost = false;
     denied = false;
+    createRefusal = 0;
+    accessRestored = false;
+    locked = false;
+    ambiguous = false;
     home = Directory.systemTemp.createTempSync();
     addTearDown(() => home.deleteSync(recursive: true));
     client = StubeClient(
@@ -64,6 +83,26 @@ void main() {
           });
         }
         if (path.endsWith('/content')) {
+          if (request.method == 'PUT') {
+            puts.add(request);
+            final key = request.headers['idempotency-key']!;
+            final node = nodes.values.singleWhere(
+              (n) => path.contains((n['id'] as String).split(':').last),
+            );
+            if (!appliedPuts.containsKey(key)) {
+              if (request.headers['if-match'] !=
+                  '"${node['content_version']}"') {
+                return problem(412, 'urn:stube:problem:precondition-failed');
+              }
+              final blob =
+                  (jsonDecode(request.body) as Map<String, dynamic>)['blob']
+                      as String;
+              node['blake3'] = blob;
+              node['content_version'] = (node['content_version'] as int) + 1;
+              appliedPuts[key] = blob;
+            }
+            return json(node);
+          }
           during?.call();
           expect(request.method, 'GET');
           final node = nodes.values.singleWhere(
@@ -75,18 +114,44 @@ void main() {
           );
         }
         if (denied) return http.Response('{}', 403);
+        if (request.method == 'GET' && path.contains('/nodes/')) {
+          final node = nodes.values.singleWhere(
+            (n) => path.contains((n['id'] as String).split(':').last),
+          );
+          return json(node);
+        }
         creates.add(request);
-        if (taken) {
+        final key = request.headers['idempotency-key']!;
+        final storedRefusal = storedCreateRefusals[key];
+        if (storedRefusal != null) {
           return http.Response(
-            '{"type":"urn:stube:problem:files:name-conflict"}',
-            409,
-            headers: {'content-type': 'application/problem+json'},
+            storedRefusal.body,
+            storedRefusal.statusCode,
+            headers: {...storedRefusal.headers, 'idempotency-replayed': 'true'},
           );
         }
         final body = jsonDecode(request.body) as Map<String, dynamic>;
         final kind = path.endsWith('/folders') ? 'folder' : 'file';
         if (kind == 'file') expect(body['on_conflict'], 'fail');
-        final key = request.headers['idempotency-key']!;
+        if (locked && !accessRestored) {
+          return problem(409, 'urn:stube:problem:files:locked');
+        }
+        if (ambiguous && !accessRestored) {
+          return problem(409, 'urn:stube:problem:conflict');
+        }
+        if (createRefusal != 0 && !accessRestored) {
+          final response = problem(
+            createRefusal,
+            createRefusal == 403
+                ? 'urn:stube:problem:forbidden'
+                : 'urn:stube:problem:not-found',
+          );
+          storedCreateRefusals[key] = response;
+          return response;
+        }
+        if (taken) {
+          return problem(409, 'urn:stube:problem:files:name-conflict');
+        }
         final n = nodes.putIfAbsent(
           key,
           () => {
@@ -97,7 +162,7 @@ void main() {
             'parent': body['parent'],
             'origin': 'managed',
             'content_version': 1,
-            'blake3': body['blob'],
+            'blake3': body['blake3'] ?? body['blob'],
           },
         );
         if (lost) throw http.ClientException('lost reply');
@@ -201,5 +266,152 @@ void main() {
       ),
       hasLength(1),
     );
+  });
+  Map<String, dynamic>? creating() {
+    final journal = jsonDecode(
+      File('${a.home.path}/pair.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    return journal['creating'] as Map<String, dynamic>?;
+  }
+
+  String unquote(String value) => value.substring(1, value.length - 1);
+
+  for (final isFolder in [false, true]) {
+    for (final status in [403, 404]) {
+      final kind = isFolder ? 'folder' : 'file';
+      final code = status == 403 ? 'refused' : 'missing';
+      test('${code}_final_${kind}_create_rotates_key_and_stops', () async {
+        if (isFolder) {
+          Directory('${a.local.path}/draft').createSync();
+        } else {
+          save(a, 'draft', 'a');
+        }
+        createRefusal = status;
+        await expectLater(
+          a.check(),
+          throwsA(
+            isA<StubeProblem>()
+                .having((e) => e.status, 'status', status)
+                .having(
+                  (e) => e.type,
+                  'type',
+                  status == 403
+                      ? 'urn:stube:problem:forbidden'
+                      : 'urn:stube:problem:not-found',
+                ),
+          ),
+        );
+        expect(creates, hasLength(1));
+        final quoted = creates.single.headers['idempotency-key']!;
+        final saved = creating()!;
+        expect(saved['key'], isNot(unquote(quoted)));
+        expect(saved['key'], matches(RegExp(r'^[A-Za-z0-9_-]{32}$')));
+        expect(saved['path'], 'draft');
+        expect(saved['parent'], folder);
+        if (isFolder) {
+          expect(saved['bytes'], isNull);
+          expect(saved['hash'], isNull);
+          expect(jsonDecode(creates.single.body), {
+            'parent': folder,
+            'name': 'draft',
+          });
+        } else {
+          expect(saved['bytes'], base64Encode(utf8.encode('a')));
+          expect(saved['hash'], hash('a'));
+          expect(jsonDecode(creates.single.body), {
+            'parent': folder,
+            'name': 'draft',
+            'blob': hash('a'),
+            'on_conflict': 'fail',
+          });
+        }
+        expect(nodes, isEmpty);
+      });
+    }
+  }
+
+  test('restored_access_create_publishes_once_with_fresh_key', () async {
+    save(a, 'new', 'a');
+    createRefusal = 404;
+    await expectLater(a.check(), throwsA(isA<StubeProblem>()));
+    expect(creates, hasLength(1));
+    final oldKey = unquote(creates.single.headers['idempotency-key']!);
+    final originalBody = creates.single.body;
+    final saved = creating()!;
+    final rotated = saved['key'] as String;
+    expect(rotated, isNot(oldKey));
+    expect(saved['bytes'], base64Encode(utf8.encode('a')));
+    expect(saved['hash'], hash('a'));
+
+    save(a, 'new', 'b');
+    accessRestored = true;
+    final restart = Pair(a.home, client, owner);
+    await restart.check();
+    expect(creates, hasLength(2));
+    expect(creates[1].headers['idempotency-key'], '"$rotated"');
+    expect(creates[1].body, originalBody);
+    expect(nodes, hasLength(1));
+    expect(nodes.values.single['name'], 'new');
+    expect(nodes.values.single['blake3'], hash('a'));
+    expect(nodes.values.single['content_version'], 1);
+    expect(creating(), isNull);
+    expect(File('${a.local.path}/new').readAsStringSync(), 'b');
+
+    await restart.check();
+    expect(nodes, hasLength(1));
+    expect(puts, hasLength(1));
+    expect(puts.single.headers['if-match'], '"1"');
+    expect(puts.single.headers['idempotency-key'], isNot('"$rotated"'));
+    expect(puts.single.body, jsonEncode({'blob': hash('b')}));
+    expect(nodes.values.single['blake3'], hash('b'));
+    expect(nodes.values.single['content_version'], 2);
+    expect(File('${a.local.path}/new').readAsStringSync(), 'b');
+
+    await restart.check();
+    expect(puts, hasLength(1));
+    expect(nodes, hasLength(1));
+  });
+
+  test('locked_final_create_rotates_key_but_ambiguous_409_keeps_key', () async {
+    save(a, 'locked', 'a');
+    locked = true;
+    await a.check();
+    expect(creates, hasLength(2));
+    final lockedQuoted = creates.first.headers['idempotency-key']!;
+    expect(creates[1].headers['idempotency-key'], lockedQuoted);
+    final afterLocked = creating()!;
+    expect(afterLocked['key'], isNot(unquote(lockedQuoted)));
+    expect(afterLocked['bytes'], base64Encode(utf8.encode('a')));
+    expect(afterLocked['hash'], hash('a'));
+    expect(afterLocked['parent'], folder);
+    expect(nodes, isEmpty);
+    final rotated = afterLocked['key'] as String;
+
+    locked = false;
+    await a.check();
+    expect(creates, hasLength(3));
+    expect(creates[2].headers['idempotency-key'], '"$rotated"');
+    expect(creates[2].body, creates.first.body);
+    expect(nodes, hasLength(1));
+    expect(creating(), isNull);
+
+    save(a, 'ambiguous', 'a');
+    ambiguous = true;
+    await a.check();
+    expect(creates, hasLength(5));
+    final ambiguousQuoted = creates[3].headers['idempotency-key']!;
+    expect(creates[4].headers['idempotency-key'], ambiguousQuoted);
+    final ambiguousPending = creating()!;
+    expect(ambiguousPending['key'], unquote(ambiguousQuoted));
+    expect(ambiguousPending['bytes'], base64Encode(utf8.encode('a')));
+    expect(ambiguousPending['path'], 'ambiguous');
+    expect(nodes, hasLength(1));
+
+    ambiguous = false;
+    await a.check();
+    expect(creates, hasLength(6));
+    expect(creates[5].headers['idempotency-key'], ambiguousQuoted);
+    expect(nodes, hasLength(2));
+    expect(creating(), isNull);
   });
 }

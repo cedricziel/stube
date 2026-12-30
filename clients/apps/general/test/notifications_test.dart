@@ -68,6 +68,7 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(390, 844),
     double textScale = 1,
+    StubeLanguage language = StubeLanguage.english,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -78,7 +79,7 @@ void main() {
         builder: (context, child) => MediaQuery.withClampedTextScaling(
           minScaleFactor: textScale,
           maxScaleFactor: textScale,
-          child: child!,
+          child: StubeLanguageScope(language: language, child: child!),
         ),
         home: ModuleShell(
           session: session,
@@ -483,5 +484,79 @@ void main() {
     expect(launched.single.fragment, 'notes');
     expect(launched.single.path, startsWith('/app/calendar/event/'));
     expect(launched.single.host, 'home.example.org');
+  });
+
+  testWidgets('the_search_is_in_german', (tester) async {
+    households.modules[homeId] = [
+      navModule('photos', 'Photos', icon: 'photos', german: 'Fotos'),
+      navModule('files', 'Files', icon: 'folder', german: 'Dateien'),
+    ];
+    Map<String, Object?> hit(String type, String id, String title) => {
+      'id': id,
+      'title': title,
+      'type': type,
+      'mime': null,
+      'deep_link': '/$type',
+      'icon': 'file',
+      'score': 1.0,
+      'snippet': '',
+      'updated_at': '2026-01-01T00:00:00Z',
+    };
+    server.tripHits = [
+      hit('photos/album', noticeAlbum, 'Hillside'),
+      hit(
+        'files/file',
+        'stube:files:file:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5',
+        'Garten.md',
+      ),
+      hit('recipes/recipe', 'stube:recipes:recipe:1', 'Kuchen'),
+    ];
+    await open(tester, language: StubeLanguage.german);
+    final search = find.byTooltip('Im Haushalt suchen');
+    await waitFor(tester, search);
+    await tester.tap(search);
+    await waitFor(tester, find.byType(HouseholdSearchPage));
+    await settle(tester);
+
+    Future<List<String?>> found(String words) async {
+      await tester.enterText(find.byType(TextField), words);
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await settle(tester);
+      return [
+        for (final text in tester.widgetList<Text>(
+          find.descendant(
+            of: find.byType(HouseholdSearchPage),
+            matching: find.byType(Text),
+          ),
+        ))
+          text.data,
+      ];
+    }
+
+    expect(
+      await found('garten'),
+      unorderedEquals([
+        'Im Haushalt suchen',
+        'Suchbegriffe',
+        'Hillside',
+        'Fotos · Album',
+        'Garten.md',
+        'Dateien · Notiz',
+        'Einige Ergebnisse lassen sich nicht in Hub öffnen.',
+      ]),
+    );
+    expect(find.byTooltip('Suchen'), findsOneWidget);
+
+    server.tripHits = [];
+    expect(await found('nichts'), contains('Keine Treffer'));
+
+    server.searchFailure = 500;
+    expect(
+      await found('noch etwas'),
+      containsAll([
+        'Der Haushalt konnte nicht durchsucht werden',
+        'Erneut versuchen',
+      ]),
+    );
   });
 }

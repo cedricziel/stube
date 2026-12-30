@@ -55,15 +55,12 @@ final class ModuleWebViewNavigation {
   /// The main frame failed to load.
   final void Function()? onLoadFailed;
 
-  static const _blank = 'about:blank';
-
   final ModuleNavigationPolicy _policy;
   final WebViewController _controller;
   final ExternalLinkOpener _open;
   final Future<void> Function() _onUnauthenticated;
 
   bool _disposed = false;
-  bool _blanked = false;
   bool _reported = false;
   int _generation = 0;
 
@@ -81,11 +78,8 @@ final class ModuleWebViewNavigation {
           if (generation == _generation) _onHttpError(error);
         },
         onPageFinished: (url) {
-          if (generation != _generation) return;
-          if (!_disposed) {
+          if (generation == _generation && !_disposed) {
             onPageFinished?.call(url);
-          } else if (url == _blank) {
-            _blanked = true;
           }
         },
         onWebResourceError: (error) {
@@ -101,18 +95,10 @@ final class ModuleWebViewNavigation {
 
   /// Stops reacting: every later navigation is cancelled and nothing is
   /// reported. Call it when the web session ends.
-  ///
-  /// The one exception is the blank page the owner loads next, until it has
-  /// loaded: iPhone and Mac ask here for that load too, and refusing it would
-  /// leave the old page running.
   void dispose() => _disposed = true;
 
   NavigationDecision _onNavigationRequest(NavigationRequest request) {
-    if (_disposed) {
-      return !_blanked && request.isMainFrame && request.url == _blank
-          ? NavigationDecision.navigate
-          : NavigationDecision.prevent;
-    }
+    if (_disposed) return NavigationDecision.prevent;
     if (ownPage?.call(request) ?? false) return NavigationDecision.navigate;
     final verdict = _policy.decide(
       request.url,
@@ -122,7 +108,7 @@ final class ModuleWebViewNavigation {
       case ModuleNavigationVerdict.allow:
         // `about:blank` is the only page besides its own that a host with a
         // page of its own follows.
-        return ownPage == null || request.url == _blank
+        return ownPage == null || request.url == 'about:blank'
             ? NavigationDecision.navigate
             : NavigationDecision.prevent;
       case ModuleNavigationVerdict.openInBrowser:

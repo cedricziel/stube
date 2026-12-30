@@ -110,6 +110,7 @@ class GermanBackupWords extends BackupWords {
     required String device,
     required bool android,
     required bool automatic,
+    required bool press,
     required bool short,
   }) {
     // Android calls the device's kind "phone" or "tablet"; in German it is a "Gerät".
@@ -154,6 +155,46 @@ class GermanBackupWords extends BackupWords {
         _ => null,
       };
       if (next != null) return next;
+    }
+    if (!press) {
+      final said = switch (hold) {
+        PhotosBackupHold.serverStillBusy =>
+          'Stube ist ausgelastet, deshalb sind einige Objekte noch nicht '
+              'gesichert.',
+        PhotosBackupHold.notStarted => 'Noch nicht gesichert',
+        PhotosBackupHold.stillWaiting => 'Wartet noch',
+        PhotosBackupHold.waitingForSpace =>
+          'Angehalten: $dein ist zu voll, um das nächste Objekt zu senden. '
+              '${_say('Gib Speicher frei.', 'Geben Sie Speicher frei.')}',
+        PhotosBackupHold.waitingForOriginal =>
+          'Einige Objekte konnten nicht von diesem $noun$cloud gelesen werden '
+              'und sind noch nicht gesichert.',
+        PhotosBackupHold.waitingForLocation => _say(
+          'Deine Fotos warten, bis du den Zugriff auf ihren Standort erlaubst: '
+              'Öffne die Einstellungen und erlaube Stube Photos, deine Fotos '
+              'und ihren Standort zu verwenden.',
+          'Ihre Fotos warten, bis Sie den Zugriff auf ihren Standort erlauben: '
+              'Öffnen Sie die Einstellungen und erlauben Sie Stube Photos, Ihre '
+              'Fotos und ihren Standort zu verwenden.',
+        ),
+        PhotosBackupHold.unreadableOriginal =>
+          'Konnte nicht von diesem $noun$cloud gelesen werden. '
+              '${android ? _say('Prüfe, ob es sich auf deinem Gerät öffnen lässt.', 'Prüfen Sie, ob es sich auf Ihrem Gerät öffnen lässt.') : _say('Öffne es einmal in Fotos.', 'Öffnen Sie es einmal in Fotos.')}',
+        PhotosBackupHold.originalOffline =>
+          'Es muss aus iCloud geladen werden, und es gab keine Verbindung. '
+              '${_say('Verbinde dich mit dem WLAN.', 'Verbinden Sie sich mit dem WLAN.')}',
+        PhotosBackupHold.originalPhoneFull =>
+          '$dein ist zu voll, um es vorzubereiten. '
+              '${_say('Gib Speicher frei.', 'Geben Sie Speicher frei.')}',
+        PhotosBackupHold.originalCloud =>
+          'iCloud hat es nicht geliefert. '
+              '${_say('Öffne es in Fotos und warte, bis es geladen ist.', 'Öffnen Sie es in Fotos und warten Sie, bis es geladen ist.')}',
+        PhotosBackupHold.originalEdit =>
+          'Die bearbeitete Version konnte nicht gelesen werden. '
+              '${_say('Prüfe deine Internetverbindung oder öffne es in Fotos und warte, bis es geladen ist.', 'Prüfen Sie Ihre Internetverbindung oder öffnen Sie es in Fotos und warten Sie, bis es geladen ist.')}',
+        _ => null,
+      };
+      if (said != null) return said;
     }
     return switch (hold) {
       PhotosBackupHold.roaming => 'Angehalten: $dein ist im Roaming',
