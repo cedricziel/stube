@@ -833,7 +833,8 @@ async fn a_costly_event_does_not_hide_later_ones() {
     let part = "BEGIN:STANDARD\r\nDTSTART:00010101T000000\r\nTZOFFSETFROM:+0000\r\nTZOFFSETTO:+0100\r\nRRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30\r\nEND:STANDARD\r\n";
     let costly = format!(
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:Own\r\n{}END:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:costly\r\nSUMMARY:Costly\r\nDTSTART;TZID=Own:20270305T080000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
-        part.repeat(2_800)
+        // Two parts are more than the limit. Without it, a hundred take longer than an answer may.
+        part.repeat(100)
     );
     // IDs are in order of time, so the costly event is read first.
     for (name, source) in [("costly", &*costly), ("pickup", PICKUP)] {
@@ -841,9 +842,8 @@ async fn a_costly_event_does_not_hide_later_ones() {
         assert_eq!(saved.status, 201, "{}", saved.text);
     }
     let callers = callers(&f);
-    let asked = std::time::Instant::now();
+    // An answer that takes too long says that it is incomplete.
     let month = occurrences(&f, &callers, &MARCH);
-    assert!(asked.elapsed().as_secs() < 3);
     assert_eq!(month.body["incomplete"], false, "{}", month.text);
     let items = month.body["items"].as_array().unwrap();
     assert_eq!(items.len(), 3, "{}", month.text);
