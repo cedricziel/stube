@@ -15,6 +15,10 @@ export const en = {
       safe: "Backups and storage",
       setup: "Setup",
     },
+    intros: {
+      members: "Who belongs to this household and what each person may do.",
+      invitations: "Let someone join this household with a link.",
+    },
     sections: {
       backups: "Backups",
       members: "Members",
@@ -29,7 +33,6 @@ export const en = {
   overview: {
     name: "Household name",
     renamed: "Household renamed.",
-    yourRole: (role: string) => `Your role: ${role}`,
   },
   members: {
     roleOf: (person: string) => `Role of ${person}`,

@@ -103,80 +103,88 @@
 </script>
 
 <h2 class="type-title">{t.admin.sections.invitations}</h2>
+<p class="intro">{t.admin.intros.invitations}</p>
 <Loaded {load}>
-  {#if created}
-    <div class="created">
-      <TextField
-        label={t.invitations.link}
-        value={created.url}
-        readonly
-        description={t.invitations.once}
-      />
-      <div class="actions">
-        <Button variant="primary" onclick={() => void copy(created?.url ?? "")}>
-          {t.invitations.copy}
-        </Button>
-        <Button
-          onclick={() => {
-            created = null;
-          }}
-        >
-          {t.common.done}
-        </Button>
-      </div>
-    </div>
-  {:else}
-    <form class="form" onsubmit={create}>
-      <Select label={t.invitations.role} options={roles} bind:value={role} />
-      <Select
-        label={t.invitations.validFor}
-        options={VALIDITY}
-        bind:value={days}
-      />
-      <div>
-        <Button type="submit" variant="primary" loading={creating}>
-          {t.invitations.create}
-        </Button>
-      </div>
-    </form>
-  {/if}
-  {#if failure}
-    <p class="error" role="alert">{failure}</p>
-  {/if}
-
-  <h3 class="type-heading">{t.invitations.pending}</h3>
-  {#if invitations.length === 0}
-    <p class="muted">{t.invitations.none}</p>
-  {:else}
-    <ul class="list" aria-label={t.invitations.list}>
-      {#each invitations as invitation (invitation.id)}
-        <li class="row">
-          <div class="text">
-            <span class="type-body-strong">
-              {roleName(invitation.role, t.roles)}
-            </span>
-            <span class="type-meta muted">
-              {t.invitations.state(
-                dateTime(ctx.session, invitation.expires_at),
-                invitation.uses,
-                invitation.max_uses,
-              )}
-            </span>
-          </div>
+  <div class="card">
+    {#if created}
+      <div class="created">
+        <TextField
+          label={t.invitations.link}
+          value={created.url}
+          readonly
+          description={t.invitations.once}
+        />
+        <div class="actions">
           <Button
-            loading={revoking.has(invitation.id)}
-            aria-label={t.invitations.revokeOne(
-              roleName(invitation.role, t.roles),
-              dateTime(ctx.session, invitation.expires_at),
-            )}
-            onclick={() => void revoke(invitation)}
+            variant="primary"
+            onclick={() => void copy(created?.url ?? "")}
           >
-            {t.invitations.revoke}
+            {t.invitations.copy}
           </Button>
-        </li>
-      {/each}
-    </ul>
-  {/if}
+          <Button
+            onclick={() => {
+              created = null;
+            }}
+          >
+            {t.common.done}
+          </Button>
+        </div>
+      </div>
+    {:else}
+      <form class="form" onsubmit={create}>
+        <Select label={t.invitations.role} options={roles} bind:value={role} />
+        <Select
+          label={t.invitations.validFor}
+          options={VALIDITY}
+          bind:value={days}
+        />
+        <div>
+          <Button type="submit" variant="primary" loading={creating}>
+            {t.invitations.create}
+          </Button>
+        </div>
+      </form>
+    {/if}
+    {#if failure}
+      <p class="error" role="alert">{failure}</p>
+    {/if}
+  </div>
+
+  <div class="card">
+    <h3 class="type-heading">{t.invitations.pending}</h3>
+    {#if invitations.length === 0}
+      <p class="muted">{t.invitations.none}</p>
+    {:else}
+      <ul class="list" aria-label={t.invitations.list}>
+        {#each invitations as invitation (invitation.id)}
+          <li class="row">
+            <div class="text">
+              <span class="type-body-strong">
+                {roleName(invitation.role, t.roles)}
+              </span>
+              <span class="type-meta muted">
+                {t.invitations.state(
+                  dateTime(ctx.session, invitation.expires_at),
+                  invitation.uses,
+                  invitation.max_uses,
+                )}
+              </span>
+            </div>
+            <Button
+              loading={revoking.has(invitation.id)}
+              aria-label={t.invitations.revokeOne(
+                roleName(invitation.role, t.roles),
+                dateTime(ctx.session, invitation.expires_at),
+              )}
+              onclick={() => void revoke(invitation)}
+            >
+              {t.invitations.revoke}
+            </Button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
 </Loaded>
 
 <style>
@@ -184,16 +192,11 @@
   .created {
     display: grid;
     gap: var(--space-4);
-    max-inline-size: 28rem;
   }
 
   .actions {
     display: flex;
     gap: var(--space-2);
-  }
-
-  h3 {
-    margin-block: var(--space-6) var(--space-2);
   }
 
   p {
@@ -226,7 +229,6 @@
   }
 
   .error {
-    margin-block-start: var(--space-3);
     color: var(--danger);
   }
 </style>
