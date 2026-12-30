@@ -151,6 +151,17 @@ Search SHALL mark a file that is paperwork and has no sender, no date and no amo
 - **THEN** REST and `core_search` return the first letter only
 - **AND** it leaves the answer when its sender, date or amount is saved, and returns when they are cleared
 
+#### Scenario: One letter after the other
+
+- **WHEN** a member opens **Without details**, selects **Add details**, corrects a suggestion and selects **Save and next**
+- **THEN** the next letter without details below it opens, and after the last one Files says "All done"
+- **AND** nothing was saved that the member did not save, and closing with something typed asks first
+
+#### Scenario: Nothing to describe
+
+- **WHEN** every letter that the member can see has a sender, a date or an amount
+- **THEN** the filter is not offered
+
 #### Scenario: Another person's letter without details
 
 - **WHEN** another member, a member whose share ended or somebody in another household asks

@@ -12,6 +12,8 @@ interface Values {
   currency: string | null;
 }
 const none: Values = { supplier: null, document_date: null, amount_minor: null, currency: null };
+const isBare = (values: Values | null): boolean =>
+  values !== null && Object.values(values).every((value) => value === null);
 const BILLS = folderId(70);
 
 /** The table is at its end; `reachEnd` scrolls there. */
@@ -63,6 +65,9 @@ function paperworkServer(pageSize = 100) {
     /** What the search has not learned yet. */
     unknown: new Set<string>(),
     searches: [] as URLSearchParams[],
+    /** Letters that this person may not change. */
+    readOnly: new Set<string>(),
+    suggested: undefined as Values | undefined,
     refuse: undefined as ((query: URLSearchParams) => Response | undefined) | undefined,
     /** The requests that wait until `release`, or until the page gives them up. */
     holds: undefined as ((url: string) => boolean) | undefined,
@@ -95,22 +100,28 @@ function paperworkServer(pageSize = 100) {
         if (query.has("facets")) {
           const years = new Set(all.flatMap(([, { values }]) => values?.document_date?.slice(0, 4) ?? []));
           const values = [...years].map((value) => ({ value, count: 1 }));
-          return Response.json({ items: [], facets: [{ key: "paperwork_year", values }], facets_exact: true });
+          const bare = all.filter(([, file]) => isBare(file.values)).length;
+          const details = { key: "paperwork_details", values: bare > 0 ? [{ value: "none", count: bare }] : [] };
+          return Response.json({ items: [], facets: [{ key: "paperwork_year", values }, details], facets_exact: true });
         }
         const year = query.get("facet.paperwork_year");
         const words = query.get("query");
         const hits = all.filter(
           ([, { name, values, words: text }]) =>
             (!year || values?.document_date?.startsWith(year)) &&
+            (!query.has("facet.paperwork_details") || isBare(values)) &&
             (!words || `${name} ${values?.supplier ?? ""} ${text}`.toLowerCase().includes(words.toLowerCase())),
         );
-        const from = Number(query.get("cursor") ?? 0);
-        const to = from + server.pageSize;
+        // As the real one, a cursor names a place and no number of files before it.
+        const order = [...files.keys()];
+        const after = order.indexOf(query.get("cursor") ?? "");
+        const left = hits.filter(([id]) => order.indexOf(id) > after);
+        const found = left.slice(0, server.pageSize);
         return Response.json({
-          items: hits.slice(from, to).map(([id, { name }]) => ({ id, type: "files/file", title: name })),
+          items: found.map(([id, { name }]) => ({ id, type: "files/file", title: name })),
           facets: [],
           facets_exact: true,
-          next_cursor: to < hits.length ? String(to) : null,
+          next_cursor: left.length > found.length ? found.at(-1)?.[0] : null,
         });
       }
       if (pathname === "/api/files/v1/nodes/stat") {
@@ -127,6 +138,13 @@ function paperworkServer(pageSize = 100) {
       if (last === "path" && id && file)
         return Response.json({
           items: [node(HOME, ""), ...(file.parent === HOME ? [] : [node(file.parent, "Bills")]), node(id, file.name)],
+        });
+      if (last === "paperwork" && file && (init?.method ?? "GET") === "GET")
+        return Response.json({
+          paperwork: file.values,
+          etag: '"1"',
+          can_edit: !server.readOnly.has(id ?? ""),
+          suggested: server.suggested ?? null,
         });
       if (last === "paperwork" && file) {
         file.values = init?.method === "PUT" ? (JSON.parse(init.body as string) as Values) : null;
@@ -385,6 +403,215 @@ describe("more than one page", () => {
     fireEvent.input(page().getByLabelText("Search paperwork"), { target: { value: "bill 149" } });
     await shows("Bill 149");
     expect(page().queryByText(/only the 200 best matches/)).toBeNull();
+  });
+});
+
+describe("letters without details", () => {
+  const filter = () => page().queryByRole<HTMLInputElement>("checkbox", { name: "Without details" });
+  const dialog = async (name = "Add details") => within(await page().findByRole("dialog", { name }));
+  async function describeLetter(name: string) {
+    fireEvent.click(await page().findByRole("button", { name: `Add details to ${name}` }));
+    const form = await dialog();
+    await form.findByLabelText("Sender");
+    return form;
+  }
+  const type = (form: Awaited<ReturnType<typeof dialog>>, text: string): void => {
+    fireEvent.input(form.getByLabelText("Sender"), { target: { value: text } });
+  };
+  const press = (form: Awaited<ReturnType<typeof dialog>>, name: string): void => {
+    fireEvent.click(form.getByRole("button", { name }));
+  };
+  const supplierOf = (server: Server, id: string) => server.files.get(id)?.values?.supplier;
+
+  it("the_filter_is_offered_only_when_a_letter_has_no_details", async () => {
+    const server = paperworkServer();
+    server.add("Power.pdf", { supplier: "Stadtwerke", document_date: "2026-11-03" });
+    const first = open(server);
+    await shows("Power.pdf");
+    await waitFor(() => {
+      expect(server.searches.some((query) => query.has("facets"))).toBe(true);
+    });
+    expect(filter()).toBeNull();
+    expect(page().queryByRole("button", { name: /^Add details/ })).toBeNull();
+    await cleanup?.();
+    document.body.replaceChildren();
+    expect(first.route.query.size).toBe(0);
+
+    server.add("Scan.pdf", {});
+    const ctx = open(server, "/paperwork?year=2026");
+    await shows("Power.pdf");
+    await waitFor(() => {
+      expect(filter()).not.toBeNull();
+    });
+    fireEvent.click(page().getByRole("checkbox", { name: "Without details" }));
+    // A letter without a date is in no year.
+    await shows("Scan.pdf");
+    expect(ctx.route.query.toString()).toBe("details=none");
+    expect(await axeViolations(document.body)).toEqual([]);
+    await choose("2026");
+    await shows("Power.pdf");
+    expect(filter()?.checked).toBe(false);
+  });
+
+  it("save_and_next_keeps_the_place", async () => {
+    const server = paperworkServer(2);
+    server.suggested = { ...none, supplier: "Waterworks" };
+    const ids = ["1", "2", "3", "4", "5"].map((name) => server.add(name, {}));
+    server.readOnly.add(ids[2] ?? "");
+    open(server, "/paperwork?details=none");
+    await shows("1", "2");
+    const form = await describeLetter("2");
+    expect(form.getByText("Suggested")).toBeTruthy();
+    expect(await axeViolations(document.body)).toEqual([]);
+    const read = server.searches.length;
+    press(form, "Save and next");
+    // The next page is read for it, and a letter that cannot be changed is passed over.
+    await form.findByText("4");
+    await form.findByText("Suggested");
+    // Whoever hears the page is told, and stands in the first field.
+    expect(form.getByRole("status").textContent).toBe("Saved. Next letter: 4");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(form.getByLabelText("Sender"));
+    });
+    expect(supplierOf(server, ids[1] ?? "")).toBe("Waterworks");
+    expect(server.searches.slice(read).every((query) => query.has("cursor"))).toBe(true);
+    type(form, "School");
+    press(form, "Save");
+    await waitFor(() => {
+      expect(page().queryByRole("dialog")).toBeNull();
+    });
+    expect(supplierOf(server, ids[3] ?? "")).toBe("School");
+    expect(names().slice(0, 2)).toEqual(["1", "3"]);
+    await waitFor(() => {
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Add details to 5");
+    });
+  });
+
+  it("the_end_of_a_page_is_not_the_end_of_the_letters", async () => {
+    const server = paperworkServer(1);
+    server.add("1", {});
+    server.add("2", {});
+    open(server, "/paperwork?details=none");
+    const form = await describeLetter("1");
+    type(form, "School");
+    press(form, "Save");
+    await waitFor(() => {
+      expect(page().queryByRole("dialog")).toBeNull();
+    });
+    expect(page().queryByText("All done")).toBeNull();
+    reachEnd();
+    await shows("2");
+  });
+
+  it("the_next_letter_waits_for_a_page_that_the_table_reads", async () => {
+    const server = paperworkServer(1);
+    server.add("1", {});
+    server.add("2", {});
+    open(server, "/paperwork?details=none");
+    const form = await describeLetter("1");
+    type(form, "School");
+    server.holds = (url) => url.includes("cursor=");
+    reachEnd();
+    await waitFor(() => {
+      expect(server.waiting).toBe(1);
+    });
+    press(form, "Save and next");
+    await waitFor(() => {
+      expect(form.queryByLabelText("Sender")).toBeNull();
+    });
+    server.release();
+    await form.findByText("2");
+    await form.findByLabelText("Sender");
+    expect(server.waiting).toBe(1);
+  });
+
+  it("the_last_letter_ends_with_all_done", async () => {
+    const server = paperworkServer();
+    server.add("Power.pdf", { supplier: "Stadtwerke" });
+    server.add("Scan.pdf", {});
+    open(server, "/paperwork?details=none");
+    const form = await describeLetter("Scan.pdf");
+    expect(form.getByRole<HTMLButtonElement>("button", { name: "Save and next" }).disabled).toBe(true);
+    type(form, "School");
+    press(form, "Save and next");
+    const end = await dialog("All done");
+    expect(end.getByRole("status").textContent).toBe("Saved. That was the last letter.");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(end.getByRole("button", { name: "Close" }));
+    });
+    press(end, "Close");
+    await page().findByText("Every letter has a sender, a date or an amount.");
+    await waitFor(() => {
+      expect(document.activeElement?.textContent).toContain("All done");
+    });
+    expect(await axeViolations(document.body)).toEqual([]);
+  });
+
+  it("closing_with_unsaved_values_asks_first", async () => {
+    const server = paperworkServer();
+    server.suggested = { ...none, supplier: "Waterworks" };
+    const id = server.add("Scan.pdf", {});
+    open(server);
+    // Nobody typed the suggestion, so nothing is lost with it.
+    press(await describeLetter("Scan.pdf"), "Cancel");
+    await waitFor(() => {
+      expect(page().queryByRole("dialog")).toBeNull();
+    });
+    let form = await describeLetter("Scan.pdf");
+    type(form, "School");
+    press(form, "Cancel");
+    press(await dialog("Close without saving?"), "Keep editing");
+    form = await dialog();
+    expect((await form.findByLabelText<HTMLInputElement>("Sender")).value).toBe("School");
+    press(form, "Cancel");
+    press(await dialog("Close without saving?"), "Close without saving");
+    await waitFor(() => {
+      expect(page().queryByRole("dialog")).toBeNull();
+    });
+    expect(supplierOf(server, id)).toBeNull();
+  });
+
+  it("the_letter_is_shown_only_where_it_can_be", async () => {
+    const server = paperworkServer();
+    const [photo, office] = [server.add("Photo.jpg", {}), server.add("Letter.docx", {})];
+    const types = new Map([[photo, "image/jpeg"], [office, "application/vnd.oasis.opendocument.text"]]);
+    const fetch = server.fetch.bind(server);
+    server.fetch = (url, init) => {
+      if (url.includes("/content")) return new Response("picture", { headers: { "content-type": "image/jpeg" } });
+      const answer = fetch(url, init);
+      if (!url.endsWith("/nodes/stat")) return answer;
+      const { ids } = JSON.parse(init?.body as string) as { ids: string[] };
+      const items = [photo, office]
+        .filter((id) => ids.includes(id))
+        .map((id) => ({ ...node(id, server.files.get(id)?.name ?? "", { media_type: types.get(id) ?? null }), paperwork: none }));
+      return Response.json({ items, not_found: ids.filter((id) => !types.has(id)) });
+    };
+    open(server);
+    const form = await describeLetter("Photo.jpg");
+    press(form, "Show the letter");
+    expect((await form.findByRole("img", { name: "Photo.jpg" })).getAttribute("src")).toBe("blob:list");
+    expect(await axeViolations(document.body)).toEqual([]);
+    type(form, "School");
+    press(form, "Save and next");
+    await form.findByText("Letter.docx");
+    await form.findByLabelText("Sender");
+    expect(form.queryByRole("button", { name: /the letter$/ })).toBeNull();
+  });
+
+  it("a_letter_that_was_not_saved_keeps_what_was_typed", async () => {
+    const server = paperworkServer();
+    server.add("Scan.pdf", {});
+    server.add("Next.pdf", {});
+    open(server);
+    const form = await describeLetter("Scan.pdf");
+    const fetch = server.fetch.bind(server);
+    server.fetch = (url, init) =>
+      init?.method === "PUT" ? problem(503, "urn:stube:problem:unavailable") : fetch(url, init);
+    type(form, "School");
+    press(form, "Save and next");
+    await form.findByText("Could not confirm that it was saved. Try again.");
+    expect(form.getByLabelText<HTMLInputElement>("Sender").value).toBe("School");
+    expect(form.getByText("Scan.pdf")).toBeTruthy();
   });
 });
 

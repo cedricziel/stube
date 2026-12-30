@@ -61,6 +61,14 @@ Select **Paperwork** at the side of Files. On a phone, open **More** in Files. Y
 - Choose a **Year** to see only the letters of that year, sorted by the date on them. Letters without a date are under **All years**.
 - Type in **Search paperwork** to find a sender, an amount or words in a letter. The list then holds the 200 best matches at most.
 - Select a name to open the letter, or the folder beside it to see the letter in its folder. There you can change its values in **Details**.
+- Select **Without details** to see only the letters that have no sender, date and amount yet. It is there only while you have such letters.
+
+  ![Three scanned letters without sender, date and amount, each with Add details](images/files/paperwork-without-details.png)
+
+- Select **Add details** beside such a letter to fill them in. Stube suggests what it found in the letter. **Show the letter** lets you check it when it is a PDF or a picture. Open an office document from the list instead. Nothing is saved until you select **Save**, or **Save and next** to go on with the next letter.
+
+  ![A scanned letter on a phone, above the suggested sender, date and amount](images/files/paperwork-details-phone.png)
+
 - To take a file out of the list, open its **Details**, select **Edit** and then **Remove from paperwork**.
 
 In a browser, **Download list** saves what the list shows as a table (`.csv`) that you can open in a spreadsheet: name, folder, sender, date, amount, currency and a link to the file. Commas separate the columns, and amounts have a point, such as `84.20`. If your spreadsheet asks when it opens the file, choose the comma. The table is a copy: it does not change later, and anyone you send it to can read it. Hub cannot save the table yet.

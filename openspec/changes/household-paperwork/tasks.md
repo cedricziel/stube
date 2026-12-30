@@ -54,12 +54,12 @@ About 100 lines. Requires: household-paperwork group 3 ("See all paperwork, and 
 - [x] 6.1 The facet `paperwork_details=none`; prove with `server/crates/stube/tests/paperwork.rs` `letters_without_details_are_listed_until_one_is_saved` and `letters_without_details_show_only_to_people_who_may_see_them`.
 - [x] 6.2 Letters from before the update get it once, by themselves; prove with `letters_from_before_the_update_are_listed_without_anyone_acting` and `the_document_versions_are_raised_only_where_needed`.
 - [x] 6.3 The rebuild gives way to what people change; prove with `stube-search` `a_rebuild_gives_way_to_what_people_change`. Amend `search-source-versions`.
-- [ ] 6.4 Measure the rebuild for 10,000 files, and how long a new file waits to be found meanwhile. Record both in D4.
+- [x] 6.4 Measure the rebuild for 10,000 files, and how long a new file waits to be found meanwhile. Record both in D4.
 
 ## 7. Describe one letter after the other
 
 About 300 lines. Requires: household-paperwork group 6 ("Letters without details, in search"). A member opens the letters without details from the list and fills them in, one after the other.
 
-- [ ] 7.1 The filter **Without details**, offered only when there is such a letter; prove with `web/test/paperwork.test.ts` `the_filter_is_offered_only_when_a_letter_has_no_details`.
-- [ ] 7.2 **Add details** on such a letter opens the form with its suggestions, **Save and next** goes on from the same place in the list, and the last one ends with "All done"; prove with `save_and_next_keeps_the_place`, `the_last_letter_ends_with_all_done`, `closing_with_unsaved_values_asks_first`, an axe check, and the compact Files host test `letters_are_described_on_a_phone`.
-- [ ] 7.3 The guide, with a picture from synthetic data. Measure the start size of Files.
+- [x] 7.1 The filter **Without details**, offered only when there is such a letter; prove with `web/test/paperwork.test.ts` `the_filter_is_offered_only_when_a_letter_has_no_details`.
+- [x] 7.2 **Add details** on such a letter opens the form with its suggestions, **Save and next** goes on from the same place in the list, and the last one ends with "All done"; prove with `save_and_next_keeps_the_place`, `the_end_of_a_page_is_not_the_end_of_the_letters`, `the_last_letter_ends_with_all_done`, `closing_with_unsaved_values_asks_first`, an axe check, and the compact Files host test `letters_are_described_on_a_phone`.
+- [x] 7.3 The guide, with a picture from synthetic data. Measure the start size of Files.
