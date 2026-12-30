@@ -1192,6 +1192,30 @@ describe("Restoring one item from the trash", () => {
     expect(tries).toBeGreaterThan(1);
   });
 
+  it("omits_a_prioritized_item_when_the_remaining_slot_is_too_small", async () => {
+    const listed = item(fileId(240), `first-${"a".repeat(448)}`, null);
+    const squeezed = item(fileId(241), `second-${"b".repeat(100)}`, null);
+    const { el, ctx } = open({
+      [TRASH]: page(listed, squeezed),
+      [restoreKey(listed.id)]: () => restored(listed),
+      [restoreKey(squeezed.id)]: () => restored(squeezed),
+    });
+    await waitFor(() => row(el, "first-"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      const message = ctx.calls.toast.at(-1)?.message ?? "";
+      expect(message.length).toBeLessThanOrEqual(500);
+      expect(message).toContain(`${listed.name} restored.`);
+      expect(message).not.toContain("… restored.");
+      expect(message).not.toContain("second-");
+      expect(message).toContain("1 more result omitted.");
+    });
+  });
+
   it("bounds_a_long_mixed_restore_message_with_priority_and_omitted_count", async () => {
     const renamed = item(fileId(200), "old.txt");
     const fallback = item(fileId(201), `main-${"c".repeat(70)}`);

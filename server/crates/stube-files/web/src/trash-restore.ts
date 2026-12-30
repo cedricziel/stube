@@ -280,6 +280,7 @@ function boundedRestoredMessage(restored: readonly RestoredItem[]): string {
     const room = detailBudget - used - spacer;
     if (room <= 0) break;
     const full = itemRestoredMessage(item);
+    if (full.length > room && room < 120) break;
     const fitted = full.length <= room ? full : fitItemMessage(item, room);
     if (fitted === undefined) break;
     details.push(fitted);
