@@ -233,6 +233,7 @@
     | FolderView
     | PlaceView;
   let view = $state.raw<View>({ kind: "loading" });
+  let PlaceList = $state.raw<(typeof import("./PlaceList.svelte"))["default"]>();
   let selected = $state.raw<readonly string[]>([]);
   let details = $state(false);
   /**
@@ -383,14 +384,34 @@
     previewing = null;
     moving = [];
     moveOpen = false;
-    (at.kind === "folder"
-      ? load(at.id, signal)
-      : loadPlace(ctx, at.place, formats, signal, (next) => {
-          view = next;
-        })
-    ).then(
-      (next) => {
+    let ready = false;
+    const loadPlaceList =
+      at.kind === "place" &&
+      at.place.key !== "mounts" &&
+      at.place.key !== "paperwork";
+    const run = async (): Promise<void> => {
+      try {
+        let next: View;
+        if (at.kind === "folder") {
+          next = await load(at.id, signal);
+        } else {
+          const place = loadPlace(ctx, at.place, formats, signal, (later) => {
+            if (!signal.aborted && ready) view = later;
+          });
+          if (loadPlaceList) {
+            const [nextPlace, module] = await Promise.all([
+              place,
+              import("./PlaceList.svelte"),
+            ]);
+            if (signal.aborted) return;
+            PlaceList = module.default;
+            next = nextPlace;
+          } else {
+            next = await place;
+          }
+        }
         if (signal.aborted) return;
+        ready = true;
         view = next;
         ctx.window.setTitle(
           next.kind === "folder" ? labelOf(next.folder) : next.title,
@@ -406,12 +427,12 @@
           }, logged);
         }
         if (hadFocus) void tick().then(movedFocus);
-      },
-      (error: unknown) => {
+      } catch (error) {
         if (!signal.aborted)
           view = { kind: "failed", problem: toProblem(error) };
-      },
-    );
+      }
+    };
+    void run();
     return () => {
       untrack(keepRows);
       ctx.signal.removeEventListener("abort", stop);
@@ -2064,13 +2085,9 @@
           {/await}
         {:else}
           {#key route.path}
-            {#await import("./PlaceList.svelte")}
-              <div class="center"><Spinner label="Loading" /></div>
-            {:then { default: PlaceList }}
+            {#if PlaceList}
               <PlaceList {ctx} place={view} onopen={openEntry} />
-            {:catch error}
-              <ProblemView problem={toProblem(error)} onretry={retry} />
-            {/await}
+            {/if}
           {/key}
         {/if}
       {:else}

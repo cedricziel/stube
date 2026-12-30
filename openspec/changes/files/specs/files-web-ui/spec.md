@@ -29,6 +29,16 @@ The Files window SHALL show a sidebar (Home, shared spaces, Shared with me, Tras
 - **WHEN** a user opens "Shared with me"
 - **THEN** the view lists files and folders shared with the user, with the sharer's name, and opening one shows its contents
 
+#### Scenario: Place list fails to load
+
+- **WHEN** the Files window opens a place whose list module or data fails to load
+- **THEN** it shows the error state with **Try again**, and retrying loads the place list once both are ready
+
+#### Scenario: Navigation focuses a place list
+
+- **WHEN** focus is in a folder list and the person navigates to Trash
+- **THEN** once the Trash place list mounts, focus moves to its listbox
+
 #### Scenario: Unavailable mount
 
 - **WHEN** an attached mount is unavailable
