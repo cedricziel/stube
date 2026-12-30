@@ -316,7 +316,7 @@ class _Body extends StatelessWidget {
                           if (actions?.call(id) case final offered?
                               when offered.isNotEmpty)
                             Wrap(
-                              spacing: tokens.space2,
+                              spacing: tokens.space5,
                               children: [
                                 for (final (label, act) in offered)
                                   TextButton(
