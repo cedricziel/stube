@@ -119,6 +119,7 @@ Before activation:
 | `photos.derive.again`     | the work of `photos.derive` for a photo that failed before, enqueued only by the `photos.heic.decode.recovery.v2` snapshot lane: it sets each HEIC or HEIF photo (by its type, or by its name when the type is `application/octet-stream`, which `v1` left out) with `decode-failed`, not trashed and at the snapshot's content version, back to `pending`. No new extraction, because `decode-failed` comes only after one. The lane stores its place in the transaction that enqueues the job, so a photo that fails again is not tried by this lane a second time; priority -1, so new uploads need not wait for the backlog | 10 min / 5     |
 | `photos.sidecar`          | write the Stube XMP sidecar blob (D5); dedup `sidecar:<asset>`, `run_at` +30 s debounce          | 1 min / 8        |
 | `photos.pair-sweep`       | recurring, every hour per household: with `live_photos_pairing` on, finds clips without a still that have a possible photo and enqueues `photos.pair` for them and writes nothing itself (D3); with it off, clears `motion_of` of the paired clips in pages of 1024 (SA-7); priority -1 | 1 min / 3        |
+| `photos.waiting-check`    | recurring, every hour per household: queues photos again that stayed `pending` for over an hour and whose file can be read, at most three times each (SA-13); 50 per job, priority -1 | 2 min / 3        |
 | `photos.catch-up`         | recurring, every five minutes per household, and after Photos was turned on: asks Files whether the file of each asset still exists and takes over deletions and the trash state (SA-12); reads one row when no run is due; default queue, priority 1 | 5 min / 5        |
 | `photos.reindex-folder`, `photos.folder-lifecycle` | batch work from folder events                                         | 5 min / 8        |
 | `photos.member-removed`   | per-account cleanup and album ownership transfer (D20)                                          | 5 min / 8        |
@@ -639,3 +640,13 @@ A household can turn Photos off. Files' events then pass it by, and turning it o
 - **How.** 200 assets per step and one transaction per changed asset. A job works for 20 seconds, then queues the next one. `file_catch_up` (migration 20) keeps the place, so a run that breaks off continues within five minutes. A run that Photos was turned on after cannot end the new one. The job runs on the default queue, because a backup can fill the `photos` queue.
 
 Left open: an XMP file that was deleted while Photos was off keeps its row in `sidecar_files`. Rollback: restore the backup made before the update with the previous image, because an older binary refuses a database with a migration it does not know.
+
+### SA-13: A photo that waits without a job is picked up again (D3)
+
+`photos.extract` and `photos.derive` give up after 8 and 5 attempts, which is about 20 minutes. When storage was away for longer, the photo stayed `pending` for ever, without details, pictures or both.
+
+- **The check.** `photos.waiting-check` runs every hour per household and looks at managed, untrashed photos that have been `pending` for over an hour. That is longer than all attempts take, and the check runs behind the other jobs of its queue. It queues `photos.extract` for them, which leads to the pictures as for a new photo. It also finds photos that were given up before this version.
+- **Reading first.** Before that, it reads one byte of each photo's file. If storage is away, the run ends there and uses up no try, so an hour without storage costs one read. A file that is lost while others can be read is passed over and does not hold up the rest.
+- **Three tries.** `assets.waiting_tries` (migration 25) counts how often a photo whose file could be read was queued again. After three the photo is left alone, so one that ends the decoder each time cannot keep the server busy. New content and a finished photo set it back to 0. A photo that was read and cannot be decoded is `failed`, not `pending`, and the check does not touch it.
+
+Left open: a later reading of a finished photo, such as for faces or the pairing identifier, that was given up is not found by this check.

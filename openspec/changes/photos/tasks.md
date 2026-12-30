@@ -279,3 +279,9 @@ A person who turns Photos on again sees their library as it is in Files: no phot
 
 - [x] Ask the owner of an object whether it exists, is in the trash or is gone (files 45.1).
 - [x] Settle every asset with its file, once per household and after each time Photos is turned on; prove with `catch_up::tests::only_a_file_that_is_gone_deletes_its_photo`, `a_photo_files_cannot_answer_for_is_kept_and_asked_about_again`, `an_error_from_files_keeps_every_photo`, `a_photo_that_fails_does_not_hold_up_the_others`, `a_trashed_file_hides_its_photo_and_a_restored_one_brings_it_back`, `a_run_asks_about_shared_photos_first_and_continues_where_it_stopped`, `turning_photos_on_starts_a_new_run`, `a_run_leaves_other_households_alone` and `photos_search::photos_catches_up_with_files_changed_while_it_was_off`.
+
+## Photos that wait without a job (SA-13)
+
+A person whose storage was away sees the details and pictures of all their photos once it is back.
+
+- [x] Queue photos that stayed `pending` again, every hour and at most three times each; prove with `waiting::tests::a_photo_given_up_without_storage_gets_its_details_when_storage_is_back`, `a_photo_with_details_whose_pictures_were_given_up_is_queued_again`, `the_picture_appears_after_storage_was_away`, `storage_that_is_away_costs_one_read_and_no_try`, `a_lost_file_does_not_hold_up_the_other_photos`, `a_photo_that_never_ends_is_tried_three_times`, `only_photos_that_wait_are_queued` and `ingest::tests::content_update_requeues_extraction_for_new_version`.

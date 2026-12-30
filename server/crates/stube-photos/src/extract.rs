@@ -1544,6 +1544,12 @@ pub(crate) mod tests {
         assert!(refused.unwrap_err().0.contains("modules.photos.vips_path"));
     }
 
+    pub(crate) fn extract_handler(ctx: ModuleCtx) -> ExtractJob {
+        let context = Arc::new(OnceLock::new());
+        context.set(ctx).unwrap();
+        ExtractJob::new(context)
+    }
+
     fn registered_derive_handler(ctx: ModuleCtx) -> Arc<dyn JobHandler> {
         derive_handler_with(ctx, None)
     }
@@ -2044,7 +2050,7 @@ pub(crate) mod tests {
         )
     }
 
-    fn context_with_services(
+    pub(crate) fn context_with_services(
         db: &stube_db::Db,
         content: Arc<dyn Content>,
         modules: Arc<dyn stube_sdk::household_modules::HouseholdModules>,

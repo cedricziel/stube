@@ -504,7 +504,7 @@ pub(crate) async fn derive(
         }
     }
     let revision: Option<i64> = sqlx::query_scalar(
-        "UPDATE m_photos.assets SET state = 'ready', error_code = NULL, \
+        "UPDATE m_photos.assets SET state = 'ready', error_code = NULL, waiting_tries = 0, \
          content_blake3 = CASE WHEN origin = 'external' THEN $3 ELSE COALESCE(content_blake3, $3) END, \
          file_etag = $6, thumbhash = $4, read_attempts = 0, \
          revision = revision + 1, updated_at = now() \
