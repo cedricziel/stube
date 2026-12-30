@@ -1,7 +1,10 @@
 // Household apps in Hub: publish, open through /app/<global id>, remove and lose access.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/app_root.dart' show generalOAuthApp;
 import 'package:general/modules/module_shell.dart';
@@ -13,6 +16,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/tables.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/bundled_font.dart';
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/household_server.dart';
@@ -279,6 +283,38 @@ int _appDetailReads(_AppServer server, String local, {String? account}) =>
         )
         .length;
 
+Future<void> _loadMaterialIcons() async {
+  final flutterRoot = Platform.environment['FLUTTER_ROOT'];
+  if (flutterRoot == null) {
+    fail('Run this capture through flutter so FLUTTER_ROOT is set.');
+  }
+  final icons = await File(
+    '$flutterRoot/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
+  ).readAsBytes();
+  await (FontLoader(
+    'MaterialIcons',
+  )..addFont(Future.value(ByteData.sublistView(icons)))).load();
+}
+
+const _shotKey = ValueKey('hub-household-apps-shot');
+
+Future<void> _saveShot(
+  WidgetTester tester,
+  String directory,
+  String name,
+) async {
+  expect(tester.takeException(), isNull);
+  final boundary = tester.renderObject<RenderRepaintBoundary>(
+    find.byKey(_shotKey),
+  );
+  await tester.runAsync(() async {
+    final image = await boundary.toImage(pixelRatio: 2);
+    final png = await image.toByteData(format: ui.ImageByteFormat.png);
+    await File('$directory/$name').writeAsBytes(png!.buffer.asUint8List());
+    image.dispose();
+  });
+}
+
 void main() {
   late Phone phone;
   late ServerRegistry registry;
@@ -343,24 +379,30 @@ void main() {
     AccountSessions? usingSessions,
     AccountSession? asSession,
     Size size = const Size(390, 844),
+    ThemeData? theme,
+    Key? captureKey,
+    DateTime Function()? now,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: StubeTheme.light(),
-        home: ModuleShell(
-          session: asSession ?? session,
-          sessions: usingSessions ?? sessions,
-          httpClient: server,
-          webSession: WebSessionCleanup(FakeCookieStore()),
-          nativeModules: hubModulesFor(registry),
-          openInBrowser: (url) => fail('unexpected external browser fallback'),
-          onSignInAgain: () {},
-          onSignedOut: (_, _) {},
-        ),
+    final app = MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: theme ?? StubeTheme.light(),
+      home: ModuleShell(
+        session: asSession ?? session,
+        sessions: usingSessions ?? sessions,
+        httpClient: server,
+        webSession: WebSessionCleanup(FakeCookieStore()),
+        nativeModules: hubModulesFor(registry),
+        openInBrowser: (url) => fail('unexpected external browser fallback'),
+        onSignInAgain: () {},
+        onSignedOut: (_, _) {},
+        now: now ?? DateTime.now,
       ),
+    );
+    await tester.pumpWidget(
+      captureKey == null ? app : RepaintBoundary(key: captureKey, child: app),
     );
     await settleOrFail(
       tester,
@@ -817,4 +859,141 @@ void main() {
     expect(server.unauthorized, isEmpty);
     expect(tester.takeException(), isNull);
   });
+
+  // Opt-in visual review captures of the real Hub household apps flow.
+  // Run with HUB_APP_SHOTS=/tmp/apps-hub-shots and --plain-name opt_in_household_apps_shots.
+  final shotsDir = Platform.environment['HUB_APP_SHOTS'];
+  for (final mode in [
+    (name: 'compact', size: const Size(390, 844)),
+    (name: 'wide', size: const Size(1024, 768)),
+  ]) {
+    for (final evening in [false, true]) {
+      final themeName = evening ? 'evening' : 'day';
+      final prefix = '${mode.name}-$themeName';
+      testWidgets('opt_in_household_apps_shots_$prefix', (tester) async {
+        await tester.runAsync(() async {
+          await loadBundledFont();
+          await _loadMaterialIcons();
+          await Directory(shotsDir!).create(recursive: true);
+        });
+        final seed = await _seedInventory(server);
+        await _share(server, seed.tableId, TableGrantRole.editor);
+        server.clearLog();
+        await openHub(
+          tester,
+          size: mode.size,
+          theme: evening ? StubeTheme.dark() : StubeTheme.light(),
+          captureKey: _shotKey,
+          now: () => DateTime(2026, 12, 30, 10),
+        );
+        await settleOrFail(
+          tester,
+          done: () => homeTile('tables').evaluate().isNotEmpty,
+          what: 'owner Home tiles',
+        );
+
+        // Owner table with Publish as app before publishing.
+        await tester.tap(destination('Tables'));
+        await settleOrFail(
+          tester,
+          done: () => find.text('Inventory').evaluate().isNotEmpty,
+          what: 'Tables list',
+        );
+        await tapText(tester, 'Inventory');
+        await settleOrFail(
+          tester,
+          done: () =>
+              find.text('Drill').evaluate().isNotEmpty &&
+              find.text('Publish as app').evaluate().isNotEmpty,
+          what: 'owner table with Publish as app',
+        );
+        await settle(tester);
+        await _saveShot(tester, shotsDir!, '$prefix-owner-table.png');
+
+        // Publish dialog on the owner table.
+        await tapText(tester, 'Publish as app');
+        await settleOrFail(
+          tester,
+          done: () => find.byType(Dialog).evaluate().isNotEmpty,
+          what: 'publish dialog',
+        );
+        await settle(tester);
+        await _saveShot(tester, shotsDir, '$prefix-publish-dialog.png');
+
+        // Close, then publish through the dialog for the Home and removal states.
+        await tapText(tester, 'Cancel');
+        await settleOrFail(
+          tester,
+          done: () => find.byType(Dialog).evaluate().isEmpty,
+          what: 'closed publish dialog',
+        );
+        await tapText(tester, 'Publish as app');
+        await settleOrFail(
+          tester,
+          done: () => find.byType(Dialog).evaluate().isNotEmpty,
+          what: 'publish dialog again',
+        );
+        final nameField = find
+            .descendant(
+              of: find.byType(Dialog),
+              matching: find.byType(TextField),
+            )
+            .first;
+        await tester.enterText(nameField, 'Home Inventory');
+        await tapDialogButton(tester, 'Publish');
+        await settleOrFail(
+          tester,
+          done: () =>
+              server.appCalls.any(
+                (call) =>
+                    call.method == 'POST' && call.path == '/api/tables/v1/apps',
+              ) &&
+              find.byType(Dialog).evaluate().isEmpty &&
+              find.text('Remove app').evaluate().isNotEmpty,
+          what: 'published app',
+        );
+        final appId = server.appIdForTable(seed.tableId);
+
+        // Native Hub Home with Tables and the published app.
+        await tapHome(tester);
+        await settleOrFail(
+          tester,
+          done: () =>
+              homeTile('tables').evaluate().isNotEmpty &&
+              homeTile(appId).evaluate().isNotEmpty,
+          what: 'Home with Tables and published app',
+        );
+        await tester.pump(const Duration(milliseconds: 400));
+        await _saveShot(tester, shotsDir, '$prefix-home.png');
+
+        // Owner table opened from Home, then the remove confirmation.
+        await openAppFromHome(tester, appId, what: 'owner');
+        await settleOrFail(
+          tester,
+          done: () => find.text('Remove app').evaluate().isNotEmpty,
+          what: 'owner table with Remove app',
+        );
+        await tapText(tester, 'Remove app');
+        await settleOrFail(
+          tester,
+          done: () => find.byType(Dialog).evaluate().isNotEmpty,
+          what: 'remove confirmation',
+        );
+        await settle(tester);
+        await _saveShot(tester, shotsDir, '$prefix-remove-confirmation.png');
+
+        await tester.tap(
+          find.descendant(
+            of: find.byType(Dialog),
+            matching: find.widgetWithText(TextButton, 'Cancel'),
+          ),
+        );
+        await settleOrFail(
+          tester,
+          done: () => find.byType(Dialog).evaluate().isEmpty,
+          what: 'closed remove confirmation',
+        );
+      }, skip: shotsDir == null);
+    }
+  }
 }
