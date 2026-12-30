@@ -32,6 +32,9 @@ const PDF_START: usize = 1024;
 /// the list of where everything is can lie in the last.
 const VIDEO_HEAD: u64 = 32 << 20;
 const VIDEO_TAIL: u64 = 16 << 20;
+/// The code of a file that was read and could not be made into a preview, the only failure
+/// that is remembered for a day.
+const DECODE_FAILED: &str = "decode-failed";
 /// How often a preview is tried before the failure is taken to be the server's.
 const ATTEMPTS: u32 = 3;
 /// The wait between tries, short enough for a screen that is still asking.
@@ -196,8 +199,10 @@ pub(crate) struct Renderer {
 }
 
 impl Renderer {
-    /// Makes the preview of row `id`, unless it is no longer wanted. A failure on the
-    /// `last` attempt is remembered for a day. Nothing is run or remembered on a full disk.
+    /// Makes the preview of row `id`, unless it is no longer wanted. A file that could not
+    /// be decoded on the `last` attempt is remembered for a day. Any other failure, such as
+    /// storage that is away, is not: the next look asks again. Nothing is run or remembered
+    /// on a full disk.
     pub(crate) async fn render(
         &self,
         scope: &TxScope,
@@ -224,7 +229,11 @@ impl Renderer {
         match kept {
             Err(_) if !self.has_room() => self.remove(scope, id).await,
             Err(failed) if last => {
-                self.fail(scope, id, failed, true).await?;
+                if failed == DECODE_FAILED {
+                    self.fail(scope, id, failed, true).await?;
+                } else {
+                    self.remove(scope, id).await?;
+                }
                 Err(failed)
             }
             kept => kept,
@@ -366,17 +375,17 @@ impl Renderer {
             .await
             .map_err(|failure| {
                 tracing::warn!(?failure, "making a preview failed");
-                "decode-failed"
+                DECODE_FAILED
             })?;
         let bytes = directory
             .read_regular_file(OUTPUT, output_limit(asked))
             .await
-            .map_err(|_| "decode-failed")?;
+            .map_err(|_| DECODE_FAILED)?;
         // Whatever the installed libvips keeps of the picture's metadata, none is stored.
-        let bytes = stube_image_size::webp::without_metadata(&bytes).ok_or("decode-failed")?;
+        let bytes = stube_image_size::webp::without_metadata(&bytes).ok_or(DECODE_FAILED)?;
         let (width, height) = stube_image_size::size(&bytes)
             .filter(|(width, height)| *width.max(height) <= u32::from(asked.pixels()))
-            .ok_or("decode-failed")?;
+            .ok_or(DECODE_FAILED)?;
         Ok(Some((bytes, width, height)))
     }
 
@@ -446,18 +455,18 @@ impl Renderer {
         }
         .map_err(|failure| {
             tracing::warn!(?failure, "drawing a PDF or a video failed");
-            "decode-failed"
+            DECODE_FAILED
         })?;
         let page = directory
             .read_regular_file(PAGE, PAGE_LIMIT)
             .await
-            .map_err(|_| "decode-failed")?;
+            .map_err(|_| DECODE_FAILED)?;
         // The program read a stranger's file, so what it wrote is checked before `vips` reads it.
         let expected = page.starts_with(b"\x89PNG\r\n\x1a\n")
             && stube_image_size::size(&page)
                 .is_some_and(|(width, height)| width.max(height) <= PAGE_SIDE);
         if !expected {
-            return Err("decode-failed");
+            return Err(DECODE_FAILED);
         }
         let picture = root.join(PAGE);
         tokio::fs::write(&picture, page)
@@ -529,8 +538,8 @@ impl Renderer {
         .bind(tx.household())
         .bind(id)
         .bind(meta.hash.as_bytes().as_slice())
-        .bind(i32::try_from(width).map_err(|_| "decode-failed")?)
-        .bind(i32::try_from(height).map_err(|_| "decode-failed")?)
+        .bind(i32::try_from(width).map_err(|_| DECODE_FAILED)?)
+        .bind(i32::try_from(height).map_err(|_| DECODE_FAILED)?)
         .execute(tx.conn())
         .await
         .map_err(|_| "database")?;

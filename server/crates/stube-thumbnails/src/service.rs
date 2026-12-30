@@ -348,7 +348,8 @@ impl ModuleThumbnails {
         Ok(Queued::Waiting)
     }
 
-    /// The preview of a ready row. One that is gone or cannot be read is made again.
+    /// The preview of a ready row. One that is gone or cannot be read is made again, but
+    /// not while the storage is away.
     async fn ready(&self, scope: &TxScope, row: &Row) -> Result<Thumbnail, BlobError> {
         let (Some(hash), Some(width), Some(height)) = (&row.thumb_hash, row.width, row.height)
         else {
@@ -372,6 +373,9 @@ impl ModuleThumbnails {
             None
         };
         let Some(data) = data else {
+            if self.store.check_storage().await.is_err() {
+                return Ok(Thumbnail::Pending);
+            }
             self.remake(scope, row.id, &owner).await?;
             return Ok(Thumbnail::Pending);
         };

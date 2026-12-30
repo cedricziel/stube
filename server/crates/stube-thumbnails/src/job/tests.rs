@@ -232,11 +232,38 @@ struct Fixture {
     free: Arc<AtomicU64>,
     decoder: Arc<Writes>,
     renderer: Renderer,
-    _staging: tempfile::TempDir,
+    staging: tempfile::TempDir,
 }
 
 impl Fixture {
     async fn new() -> Self {
+        let staging = tempfile::tempdir().unwrap();
+        Self::over(Backend::in_memory(staging.path().to_owned()), staging).await
+    }
+
+    /// With the files in a directory, which can go away like a disk.
+    async fn on_disk() -> Self {
+        let data = tempfile::tempdir().unwrap();
+        let backend = Backend::open(&BlobsConfig::default(), data.path())
+            .await
+            .unwrap();
+        Self::over(backend, data).await
+    }
+
+    /// Takes the disk away. What it was mounted on stays, and is empty.
+    fn unmount(&self) {
+        let blobs = self.staging.path().join("blobs");
+        std::fs::rename(&blobs, self.staging.path().join("disk")).unwrap();
+        std::fs::create_dir(blobs).unwrap();
+    }
+
+    fn mount(&self) {
+        let blobs = self.staging.path().join("blobs");
+        std::fs::remove_dir_all(&blobs).unwrap();
+        std::fs::rename(self.staging.path().join("disk"), blobs).unwrap();
+    }
+
+    async fn over(backend: Backend, staging: tempfile::TempDir) -> Self {
         let db = TestDb::new().await.unwrap();
         migrate(
             db.db(),
@@ -249,11 +276,10 @@ impl Fixture {
         )
         .await
         .unwrap();
-        let staging = tempfile::tempdir().unwrap();
         let free = Arc::new(AtomicU64::new(1 << 40));
         let store = BlobStore::new(
             db.db().clone(),
-            Backend::in_memory(staging.path().to_owned()).with_free_space(free.clone()),
+            backend.with_free_space(free.clone()),
             StoreSettings::from(&BlobsConfig::default()),
         );
         let home = Households::new(db.db().clone())
@@ -277,7 +303,7 @@ impl Fixture {
             free,
             decoder,
             renderer,
-            _staging: staging,
+            staging,
         }
     }
 
@@ -677,6 +703,46 @@ async fn a_timeout_is_tried_again_after_a_day() {
     f.set("UPDATE core.thumbnails SET retry_at = now()").await;
     assert_eq!(f.ask(&file).await, Thumbnail::Pending);
     assert_eq!(f.count(JOBS).await, 2);
+}
+
+#[tokio::test]
+async fn storage_that_was_away_is_not_remembered_as_a_failed_preview() {
+    let f = Fixture::on_disk().await;
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+    let id = f.row().await;
+    let scope = f.scope();
+
+    f.unmount();
+    for last in [false, false, true] {
+        let made = f
+            .renderer
+            .render(&scope, id, Box::pin(std::future::pending()), last)
+            .await;
+        assert_eq!(made, Err("source-unavailable"));
+    }
+    // The runner gives the job up after its last attempt.
+    f.set("UPDATE core.jobs SET state = 'dead'").await;
+    f.mount();
+
+    assert_eq!(f.ask(&file).await, Thumbnail::Pending);
+    f.render().await;
+    assert!(matches!(f.ask(&file).await, Thumbnail::Ready { .. }));
+}
+
+#[tokio::test]
+async fn a_finished_preview_is_kept_while_storage_is_away() {
+    let f = Fixture::on_disk().await;
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+    f.render().await;
+
+    f.unmount();
+    assert_eq!(f.ask(&file).await, Thumbnail::Pending);
+    f.mount();
+
+    assert!(matches!(f.ask(&file).await, Thumbnail::Ready { .. }));
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

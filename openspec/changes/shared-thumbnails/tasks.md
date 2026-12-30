@@ -38,3 +38,9 @@ Requires: shared-thumbnails group 4
 - [x] 5.1 Previews in the list and grid for rows in view, with at most 12 pictures waiting; prove with `web/test/previews.test.ts` (only rows in view are asked, 60 new pictures ask about 12, top first, `Retry-After` is followed, a 429 pauses without an error, asking stops when a row leaves, the icon stays on failure, the object URL is released).
 - [x] 5.2 Before and after pictures at 1440 and 390 pixels, day and evening, and the Files user guide; prove with `web/tests/browser/previews.test.ts`.
 - [x] 5.3 Run the focused local checks and the `verify` skill, with a preview check added to it; every required CI check passes.
+
+## 6. Storage that is away
+
+Requires: shared-thumbnails group 5
+
+- [x] 6.1 Remember a failure only for a file that was read, and keep finished previews while storage is away; prove with `storage_that_was_away_is_not_remembered_as_a_failed_preview` and `a_finished_preview_is_kept_while_storage_is_away`.

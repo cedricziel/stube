@@ -34,9 +34,11 @@ The web client keeps at most 12 pictures waiting for an answer, top of the view 
 There are two kinds of failure, both stored as `failed` with the `recipe`: the preview recipe, the pixel limit and the scratch quota.
 
 - **Over a limit.** The picture is over the pixel limit, its size cannot be read, or it does not fit the scratch quota. It is remembered until the recipe changes; rows with an outdated recipe are removed at startup.
-- **The server.** A timeout, a memory limit, a killed sandbox or launcher, or an I/O error, which a busy or small server causes too. The job tries three times, then `retry_at` is set 24 hours ahead. A request after that tries again. A failure that cannot be told apart counts as this kind, which includes a broken file: the sandbox does not say why the decoder failed.
+- **The server.** A timeout, a memory limit, or a killed sandbox or launcher, which a busy or small server causes too. The job tries three times, then `retry_at` is set 24 hours ahead. A request after that tries again. A failure that cannot be told apart counts as this kind, which includes a broken file: the sandbox does not say why the decoder failed.
 
-A `ready` row whose blob cannot be read is removed and made again.
+A file that cannot be read, or a preview that cannot be stored, is no failure of the picture: after the last try the row is removed, so the next look asks again. This covers storage that is away.
+
+A `ready` row whose blob cannot be read is removed and made again. While storage is away the row stays and the answer is `pending`.
 
 When the disk is below the existing reserve, no job is queued or run, nothing is remembered, and uploads are not affected.
 
