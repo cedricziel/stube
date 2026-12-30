@@ -1162,11 +1162,58 @@ class _Explanation extends StatelessWidget {
         Text(words.explanationTitle, style: text.titleLarge),
         SizedBox(height: tokens.space4),
         Text(words.explanation(deviceWord()), style: text.bodyLarge),
-        if (defaultTargetPlatform == TargetPlatform.android) ...<Widget>[
-          SizedBox(height: tokens.space2),
-          Text(words.locationExplanation, style: text.bodyLarge),
+        for (final (icon, choice, means) in [
+          ('photos', words.allPhotos, words.allPhotosMeans),
+          ('check', words.selectedPhotos, words.selectedPhotosMeans),
+          ('close', words.dontAllow, words.dontAllowMeans),
+          if (defaultTargetPlatform == TargetPlatform.android)
+            ('info', words.locationTitle, words.locationExplanation),
+        ]) ...<Widget>[
+          SizedBox(height: tokens.space4),
+          _AccessRow(icon: icon, title: choice, means: means),
         ],
       ],
+    );
+  }
+}
+
+/// One answer to the system question and what it means for the backup.
+class _AccessRow extends StatelessWidget {
+  const _AccessRow({
+    required this.icon,
+    required this.title,
+    required this.means,
+  });
+
+  final String icon;
+  final String title;
+  final String means;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final text = Theme.of(context).textTheme;
+    return MergeSemantics(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          StubeIcon(
+            icon,
+            size: tokens.iconLg,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+          SizedBox(width: tokens.space3),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(title, style: text.titleMedium),
+                Text(means, style: text.bodyMedium),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
