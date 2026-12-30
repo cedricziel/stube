@@ -466,7 +466,12 @@
     if (!entry) return;
     try {
       const found = await readNote(ctx.api, entry.id, ctx.signal);
-      if (gone || changed || ticks?.waiting) return;
+      if (gone || changed) return;
+      if (ticks?.waiting) {
+        // Looks again once the tick is saved or taken back.
+        seen = "";
+        return;
+      }
       problem = undefined;
       if (!found) {
         phase = "large";

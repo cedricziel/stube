@@ -1388,4 +1388,43 @@ describe("Lost notes in the page", () => {
       files: [["Garden.md", text]],
     });
   });
+
+  it("shows_newer_version_after_tick_and_untick_during_load", async () => {
+    const server = fresh(tickBase);
+    let gate: Promise<void> | undefined;
+    let free = (): void => undefined;
+    let reading = 0;
+    let reads = 0;
+    intercept(server, async (method, path, _init, go) => {
+      if (method === "GET" && path.endsWith("/content")) reads += 1;
+      const response = await go();
+      if (gate && method === "GET" && path.endsWith("/content")) {
+        reading += 1;
+        await gate;
+      }
+      return response;
+    });
+    const { ui } = await page(server);
+    await pass(1000);
+    gate = new Promise<void>((resolve) => {
+      free = resolve;
+    });
+    garden(server, tickBase.replace("Tail", "Tail THEIRS"), 2);
+    expect(await until(() => reading > 0)).toBe(true);
+    fireEvent.click(milk(ui));
+    fireEvent.click(milk(ui));
+    free();
+    gate = undefined;
+    await pass(3000);
+    await settle();
+    const text = tickBase.replace("Tail", "Tail THEIRS");
+    expect(textOf(ui.getByRole("textbox"))).toBe(text);
+    const settled = reads;
+    await pass(60_000);
+    await settle();
+    expect({ page: textOf(ui.getByRole("textbox")), reads }).toEqual({
+      page: text,
+      reads: settled,
+    });
+  });
 });
