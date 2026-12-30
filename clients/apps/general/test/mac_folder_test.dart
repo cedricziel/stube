@@ -32,6 +32,10 @@ class _HubWire extends http.BaseClient {
 
 const root = 'stube:files:folder:00000000-0000-4000-8000-000000000001';
 const folder = 'stube:files:folder:00000000-0000-4000-8000-000000000002';
+const stoppedName = 'Stube-12345678-1234-4123-8123-123456789ABC';
+const nextStoppedName = 'Stube-87654321-4321-4432-8432-CBA987654321';
+const laterStoppedName = 'Stube-11111111-1111-4111-8111-111111111111';
+const otherHousehold = 'stube:identity:household:h2';
 void main() {
   late Phone phone;
   late AccountSession session;
@@ -40,6 +44,7 @@ void main() {
   late Map<String, String>? binding;
   late List<String> reports, contacts;
   late bool full;
+  late String createdName;
   Completer<void>? contact;
   // Null for an ordinary folder, which must never ask.
   ({String state, int status, String? id}) Function()? pairing;
@@ -55,7 +60,7 @@ void main() {
   late List<String> contactKeys;
   late String local;
   late FakeUploadServer uploads;
-  late http.Client transport;
+  late http.Client transport, sessionServer;
   late int downloads, lookups;
   late bool refuseWrite, loseReply;
   late String remote;
@@ -87,12 +92,35 @@ void main() {
     reads = 0;
     contactKeys = [];
     full = false;
+    createdName = 'Stube-Test';
     local = '';
+    sessionServer = MockClient((request) async {
+      if (request.url.path != '/oauth/token') {
+        return http.Response('{}', 404);
+      }
+      final header = base64Url
+          .encode(utf8.encode(jsonEncode({'hh': otherHousehold})))
+          .replaceAll('=', '');
+      return http.Response(
+        jsonEncode({
+          'access_token': 'e30.$header.sig',
+          'refresh_token': refreshToken,
+          'expires_in': 3600,
+          'scope': 'openid profile offline_access core:read core:write',
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
   });
   tearDown(() => phone.dispose());
   Future<void> open(
     WidgetTester tester, {
     bool waitForInspection = true,
+    bool unconfirmed = false,
+    StubeLanguage language = StubeLanguage.english,
+    bool translated = false,
+    Future<Directory> Function()? documents,
   }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('dev.stube.general/offline'),
@@ -120,7 +148,7 @@ void main() {
               'source': args['source'] as String,
               'folder': args['folder'] as String,
               'identity': '1:2',
-              'name': 'Stube-Test',
+              'name': createdName,
             };
           case 'saveSibling':
           case 'readSibling':
@@ -289,19 +317,25 @@ void main() {
       );
     });
     transport = AbortAwareClient(_HubWire(client, uploads));
+    final page = MacFolderPage(
+      documents:
+          documents ??
+          () async =>
+              full ? throw const FileSystemException('full') : phone.support,
+      storage: phone.sessions().durableFor(session),
+      session: session,
+      household: session.tokens.household!,
+      httpClient: transport,
+      isCurrent: () => true,
+      onAuthenticationFailure: (_) async {},
+      unconfirmed: unconfirmed,
+    );
     await tester.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
-        home: MacFolderPage(
-          documents: () async =>
-              full ? throw const FileSystemException('full') : phone.support,
-          storage: phone.sessions().durableFor(session),
-          session: session,
-          household: session.tokens.household!,
-          httpClient: transport,
-          isCurrent: () => true,
-          onAuthenticationFailure: (_) async {},
-        ),
+        builder: (_, child) =>
+            StubeLanguageScope(language: language, child: child!),
+        home: translated ? StubeTranslated(child: page) : page,
       ),
     );
     await tester.pumpAndSettle();
@@ -321,9 +355,15 @@ void main() {
 
   Future<void> uploader(WidgetTester t, {bool reduced = false}) async {
     final auth = signedIn();
+    final sessions = AccountSessions(
+      base: phone.accounts,
+      secrets: phone.secrets,
+      hooks: const AccountSignOutHooks.none(),
+      httpClient: sessionServer,
+    );
     final adoption = await real(
       t,
-      () => phone.sessions().adopt(
+      () => sessions.adopt(
         serverAt(home),
         SignInSucceeded(
           account: auth.account,
@@ -617,6 +657,252 @@ void main() {
   );
 
   const remoteStop = 'Stop from another device';
+
+  File damage() {
+    final intent = phone.support
+        .listSync(recursive: true)
+        .whereType<File>()
+        .singleWhere((f) => f.path.endsWith('/pending/intent'));
+    return intent..writeAsStringSync('{"folder"');
+  }
+
+  void writable(bool value) {
+    final directory = phone
+        .sessions()
+        .durableFor(session)
+        .listSync()
+        .whereType<Directory>()
+        .singleWhere((d) => d.path.contains('/pairings-'));
+    Process.runSync('chmod', [value ? '700' : '500', directory.path]);
+  }
+
+  Future<void> stoppedInBackground(
+    WidgetTester t, {
+    String name = stoppedName,
+  }) async {
+    createdName = name;
+    await create(t);
+    Directory('${phone.support.path}/$name').createSync();
+    await control(t);
+    await t.pumpWidget(const SizedBox());
+    pairing = () => stopRequested;
+    await real(t, reconnect().check);
+    expect(binding, isNull);
+    expect(enrollment().stopping().pending, isEmpty);
+  }
+
+  testWidgets('background_remote_stop_is_explained_on_reopen', (t) async {
+    await stoppedInBackground(t);
+    await open(t);
+    expect(find.text('The previous folder no longer syncs'), findsOneWidget);
+    expect(
+      find.textContaining('Previous folder: Hub Documents / $stoppedName'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Changes there stay on this Mac'),
+      findsOneWidget,
+    );
+    expect(find.text('Trip'), findsOneWidget);
+  });
+
+  testWidgets('ended_folder_shows_while_the_server_stalls', (t) async {
+    createdName = stoppedName;
+    await create(t);
+    Directory('${phone.support.path}/$stoppedName').createSync();
+    await control(t);
+    final stopping = enrollment().beginStop(binding!);
+    enrollment()
+      ..advance(stopping, StopStage.preserved)
+      ..advance(stopping, StopStage.detached);
+    binding = null;
+    await t.pumpWidget(const SizedBox());
+    contact = Completer<void>();
+    await open(t, waitForInspection: false);
+    await settleOrFail(
+      t,
+      done: () => find
+          .text('The previous folder no longer syncs')
+          .evaluate()
+          .isNotEmpty,
+      what: 'ended note before the server answers',
+    );
+    expect(find.textContaining('Hub Documents / $stoppedName'), findsOneWidget);
+    expect(contacts, isEmpty);
+    contact!.complete();
+    await t.pumpAndSettle();
+  });
+
+  testWidgets('ended_folder_hides_after_pairing_again', (t) async {
+    await stoppedInBackground(t);
+    await open(t);
+    expect(find.text('The previous folder no longer syncs'), findsOneWidget);
+    createdName = nextStoppedName;
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    expect(binding?['name'], nextStoppedName);
+    expect(find.text('The previous folder no longer syncs'), findsNothing);
+    expect(find.text('Stop and keep files'), findsOneWidget);
+  });
+
+  testWidgets('ended_folder_never_returns_after_an_ordinary_copy_stops', (
+    t,
+  ) async {
+    await stoppedInBackground(t);
+    await open(t);
+    expect(find.text('The previous folder no longer syncs'), findsOneWidget);
+    createdName = nextStoppedName;
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    Directory('${phone.support.path}/$nextStoppedName').createSync();
+    await tap(t, 'Stop and keep files');
+    expect(binding, isNull);
+    expect(find.text('The previous folder no longer syncs'), findsNothing);
+    expect(find.textContaining(stoppedName), findsNothing);
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    expect(find.text('The previous folder no longer syncs'), findsNothing);
+    expect(find.textContaining(stoppedName), findsNothing);
+    expect(find.text('Trip'), findsOneWidget);
+    await real(t, () => Future<void>.delayed(const Duration(milliseconds: 5)));
+    createdName = laterStoppedName;
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    Directory('${phone.support.path}/$laterStoppedName').createSync();
+    await control(t);
+    final stoppedBefore = contacts.where((kind) => kind == 'stopped').length;
+    await t.tap(find.text('Stop and keep files'));
+    await settleOrFail(
+      t,
+      done: () =>
+          binding == null &&
+          contacts.where((kind) => kind == 'stopped').length > stoppedBefore &&
+          find
+              .textContaining(
+                'Previous folder: Hub Documents / $laterStoppedName',
+              )
+              .evaluate()
+              .isNotEmpty,
+      what: 'later enrolled stop',
+    );
+    expect(find.text('The previous folder no longer syncs'), findsOneWidget);
+    expect(find.textContaining(stoppedName), findsNothing);
+  });
+
+  testWidgets('ordinary_stop_hides_prior_folder_when_marker_fails', (t) async {
+    await stoppedInBackground(t);
+    await open(t);
+    expect(find.text('The previous folder no longer syncs'), findsOneWidget);
+    writable(false);
+    addTearDown(() => writable(true));
+    createdName = nextStoppedName;
+    await tap(t, 'Trip');
+    await tap(t, 'Create private copy');
+    Directory('${phone.support.path}/$nextStoppedName').createSync();
+    await tap(t, 'Stop and keep files');
+    expect(binding, isNull);
+    expect(find.text('The previous folder no longer syncs'), findsNothing);
+    expect(find.textContaining(stoppedName), findsNothing);
+  });
+
+  testWidgets('unreadable_draft_stays_above_the_ended_folder', (t) async {
+    createdName = stoppedName;
+    await unsent(t);
+    Directory('${phone.support.path}/$stoppedName').createSync();
+    await real(t, () => enrollment().enroll(binding!, MacLabel.work));
+    damage();
+    await t.pumpWidget(const SizedBox());
+    await open(t);
+    await t.tap(find.text('Stop and keep files'));
+    await settleOrFail(
+      t,
+      done: () =>
+          binding == null &&
+          contacts.contains('stopped') &&
+          find
+              .text('The previous folder no longer syncs')
+              .evaluate()
+              .isNotEmpty,
+      what: 'unreadable draft and ended folder',
+    );
+    expect(find.text('An unsent copy could not be read'), findsOneWidget);
+    expect(
+      t.getTopLeft(find.text('An unsent copy could not be read')).dy,
+      lessThan(
+        t.getTopLeft(find.text('The previous folder no longer syncs')).dy,
+      ),
+    );
+  });
+
+  testWidgets('another_household_hides_the_ended_folder', (t) async {
+    await stoppedInBackground(t);
+    await open(t, unconfirmed: true);
+    expect(find.text('The previous folder no longer syncs'), findsOneWidget);
+    final switched = await real(
+      t,
+      () => session.tokens.switchHousehold(otherHousehold),
+    );
+    expect(switched, HouseholdSwitch.switched);
+    await tap(t, 'Reload');
+    expect(find.text('The previous folder no longer syncs'), findsNothing);
+    expect(find.textContaining('Another household is active'), findsOneWidget);
+  });
+
+  testWidgets('late_ended_read_never_leaks_after_household_change', (t) async {
+    await stoppedInBackground(t);
+    final held = Completer<Directory>();
+    await open(
+      t,
+      waitForInspection: false,
+      unconfirmed: true,
+      documents: () => held.future,
+    );
+    expect(find.text('The previous folder no longer syncs'), findsNothing);
+    final switched = await real(
+      t,
+      () => session.tokens.switchHousehold(otherHousehold),
+    );
+    expect(switched, HouseholdSwitch.switched);
+    held.complete(phone.support);
+    await t.pumpAndSettle();
+    expect(find.text('The previous folder no longer syncs'), findsNothing);
+    expect(find.textContaining('Another household is active'), findsOneWidget);
+  });
+
+  testWidgets('ended_folder_follows_the_screen_language', (t) async {
+    await stoppedInBackground(t);
+    await open(t, language: StubeLanguage.german);
+    expect(find.text('The previous folder no longer syncs'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'Syncing was stopped on this Mac or from another device.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Der vorherige Ordner wird nicht mehr abgeglichen'),
+      findsNothing,
+    );
+    for (final language in [StubeLanguage.german, StubeLanguage.germanFormal]) {
+      await t.pumpWidget(const SizedBox());
+      await open(t, language: language, translated: true);
+      expect(
+        find.text('Der vorherige Ordner wird nicht mehr abgeglichen'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(
+          'Der Abgleich wurde auf diesem Mac oder von einem anderen Gerät beendet.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Vorheriger Ordner: Hub Documents / $stoppedName'),
+        findsOneWidget,
+      );
+      expect(find.text('The previous folder no longer syncs'), findsNothing);
+    }
+  });
 
   testWidgets('upgrade_keeps_unenrolled_sync', (t) async {
     await create(t);
@@ -1093,14 +1379,6 @@ void main() {
     );
   });
 
-  File damage() {
-    final intent = phone.support
-        .listSync(recursive: true)
-        .whereType<File>()
-        .singleWhere((f) => f.path.endsWith('/pending/intent'));
-    return intent..writeAsStringSync('{"folder"');
-  }
-
   testWidgets('stop_with_a_damaged_draft_says_what_it_kept', (t) async {
     await unsent(t);
     await real(t, () => enrollment().enroll(binding!, MacLabel.work));
@@ -1243,16 +1521,6 @@ void main() {
     await t.pumpAndSettle();
     expect(enrollment().stopping().pending.single.id, old.id);
   });
-
-  void writable(bool value) {
-    final directory = phone
-        .sessions()
-        .durableFor(session)
-        .listSync()
-        .whereType<Directory>()
-        .singleWhere((d) => d.path.contains('/pairings-'));
-    Process.runSync('chmod', [value ? '700' : '500', directory.path]);
-  }
 
   testWidgets('unsaved_old_record_keeps_ordinary_folder_usable', (t) async {
     await open(t);

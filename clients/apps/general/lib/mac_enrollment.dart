@@ -235,6 +235,47 @@ final class MacEnrollment {
     return value;
   }
 
+  static const _hiddenMarker = 'hidden-stop';
+
+  /// The newest valid record, unless damaged history, an unreadable or invalid
+  /// marker, or an ordinary stop after it hides the row.
+  MacPairing? newest() {
+    final (:valid, :needsRecovery) = _records();
+    if (needsRecovery > 0 || valid.isEmpty) return null;
+    final hidden = _hidden();
+    final newest = valid.reduce((a, b) => a.id.compareTo(b.id) >= 0 ? a : b);
+    if (hidden != null && newest.id.compareTo(hidden) <= 0) return null;
+    return newest;
+  }
+
+  String? _hidden() {
+    final file = File('${_directory.path}/$_hiddenMarker');
+    final type = FileSystemEntity.typeSync(file.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) return null;
+    if (type != FileSystemEntityType.file) throw _blocked();
+    final value = file.readAsStringSync();
+    if (!_valid.hasMatch(value)) throw _blocked();
+    return value;
+  }
+
+  /// Hide the newest valid record and older records because an ordinary folder
+  /// stopped without a pairing record. Writes only a marker older apps ignore.
+  void hideNewest() {
+    final valid = _records().valid;
+    if (valid.isEmpty) return;
+    final newest = valid.reduce((a, b) => a.id.compareTo(b.id) >= 0 ? a : b);
+    final String? hidden;
+    try {
+      hidden = _hidden();
+    } on Object {
+      return;
+    }
+    if (hidden != null && hidden.compareTo(newest.id) >= 0) return;
+    File('${_directory.path}/$_hiddenMarker.tmp')
+      ..writeAsStringSync(newest.id, flush: true)
+      ..renameSync(File('${_directory.path}/$_hiddenMarker').path);
+  }
+
   /// Count damaged records separately so unrelated stops can still drain.
   /// A pending stop alone never proves detach.
   ({List<MacPairing> pending, int needsRecovery}) stopping() {

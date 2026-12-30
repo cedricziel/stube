@@ -427,6 +427,14 @@ class EnglishHubTexts extends HubTexts {
   String get appsNotRefreshed => "Couldn't refresh your apps.";
   @override
   String get openOfflineFolder => 'Open offline folder';
+  @override
+  String get endedFolder => 'The previous folder no longer syncs';
+  @override
+  String endedFolderValue(String name) =>
+      'Syncing was stopped on this Mac or from another device. '
+      'Previous folder: Hub Documents / $name. '
+      'Changes there stay on this Mac. '
+      'To sync again, create a new private copy.';
 }
 
 String _named(String greeting, String name) =>
