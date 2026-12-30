@@ -245,7 +245,22 @@ Authorization and token requests SHALL accept an RFC 8707 `resource` of `<public
 
 ### Requirement: Consent
 
-For non-first-party clients the server SHALL show a consent page naming the client, its redirect host, whether it is unverified, the account, the household and what each scope allows, and record a grant per (account, client, household, resource). Later requests within the granted scopes skip consent unless `prompt=consent`. Extension sections are rendered from each `ConsentExtension` that applies to the requested resource.
+For non-first-party clients the server SHALL show a consent page naming the client, its redirect host, whether it is unverified, the account, the household and what each scope allows, and record a grant per (account, client, household, resource). Later requests within the granted scopes skip consent unless `prompt=consent` or the request resumed from interactive sign-in. Extension sections are rendered from each `ConsentExtension` that applies to the requested resource.
+
+#### Scenario: Saved approval after a fresh interactive sign-in
+
+- **WHEN** a third-party client has a saved `/api` grant for the account and household, and a fresh browser signs in interactively for a new authorization request
+- **THEN** the consent page is shown again with `form-action` allowing the origin of the validated redirect (or its private-use scheme), no code is issued before Allow, and allowing redirects to the validated redirect URI with `code`, `state` and `iss`
+
+#### Scenario: Saved approval with an already signed-in session
+
+- **WHEN** the same signed-in browser session requests within the saved grant without a new sign-in
+- **THEN** consent is skipped and the client redirect to the validated redirect URI carries `code`, `state` and `iss`
+
+#### Scenario: Deny after a fresh interactive sign-in
+
+- **WHEN** the person clicks Deny on the consent page shown after a fresh interactive sign-in
+- **THEN** the client is redirected with `error=access_denied`, `state` and `iss`, and no code is issued
 
 #### Scenario: Deny consent
 

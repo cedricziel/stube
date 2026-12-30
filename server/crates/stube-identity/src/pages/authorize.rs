@@ -194,10 +194,14 @@ async fn proceed(
         return sign_in_first(authorizer, req, query);
     }
     let first_party = req.client.kind == ClientKind::FirstParty;
-    // A third-party client within an existing grant needs no page. Grants
-    // say nothing about `/mcp`, whose approval the MCP consent extension
-    // records (design.md §6), so an `/mcp` request always asks.
-    if !first_party
+    // A third-party client within an existing grant needs no page, unless the
+    // request just returned from interactive sign-in: the sign-in form's
+    // `form-action 'self'` would block a 303 to the client, so the Allow page
+    // (with its widened `form-action`) must show first. Grants say nothing
+    // about `/mcp`, whose approval the MCP consent extension records
+    // (design.md §6), so an `/mcp` request always asks.
+    if !resumed
+        && !first_party
         && !req.prompt.consent
         && req.resource == authorizer.api_resource()
         && let [membership] = memberships.as_slice()
