@@ -1,5 +1,11 @@
 //! The calendars that a person can read.
-use crate::{Store, api::parameter, database_error, fields::invalid};
+use crate::{
+    Store,
+    api::parameter,
+    birthdays::{self, Entry},
+    database_error,
+    fields::invalid,
+};
 use axum::{
     Json,
     extract::{Query, State, rejection::QueryRejection},
@@ -207,7 +213,8 @@ pub(crate) struct CalendarInfo {
     calendar_colour: Option<CalendarColour>,
     /// Whether the caller hides it on their screens. Nobody else sees that.
     hidden: bool,
-    /// How many events are in it. A series counts once.
+    /// How many events are in it. A series counts once. For birthdays, those in the next 12
+    /// months.
     pub(crate) events: i64,
     /// Whether the caller can change its events, with the scopes that they have here.
     can_change: bool,
@@ -225,6 +232,33 @@ pub(crate) struct CalendarInfo {
     /// Only for a deleted calendar: until when it can be restored (RFC 3339).
     #[serde(skip_serializing_if = "Option::is_none")]
     restorable_until: Option<String>,
+    /// Only when true: this entry shows the birthdays of the contacts that the caller sees. It
+    /// takes no events, and a birthday changes in its contact.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    birthdays: Option<bool>,
+}
+
+impl CalendarInfo {
+    /// The entry "Birthdays" with this many in it. Its `kind` is one that clients know: they can
+    /// hold on to an older list of kinds and would refuse the whole answer for a new one.
+    pub(crate) fn birthdays(entry: Entry, events: i64) -> Self {
+        Self {
+            id: entry.global(),
+            kind: CalendarKind::Private,
+            name: "Birthdays".to_owned(),
+            colour: entry.display.colour,
+            calendar_colour: entry.display.calendar_colour,
+            hidden: entry.display.hidden,
+            events,
+            can_change: false,
+            seen_by: CalendarSeenBy::You,
+            owner: None,
+            can_take_over: None,
+            people: None,
+            restorable_until: None,
+            birthdays: Some(true),
+        }
+    }
 }
 
 /// The calendars that the caller can read.
@@ -407,6 +441,7 @@ impl Store {
                 can_take_over: takes.then_some(true),
                 people: named.then(|| others.into_iter().map(person).collect()),
                 restorable_until: until.map_err(|error| Problem::internal(&error))?,
+                birthdays: None,
             });
         }
         Ok(described)
@@ -458,12 +493,20 @@ async fn collections(
 ) -> Result<CalendarCollections, Problem> {
     let mut store = Store::open(ctx, principal, false).await?;
     // Access comes before the question.
+    let mut entry = None;
     if which.map_err(|error| invalid("", &error))?.deleted {
         store = store.deleted(ctx, principal).await?;
+    } else {
+        entry = store.birthdays().await?;
     }
     let places: Vec<_> = store.places().collect();
-    let items = store.described(ctx, &places).await?;
+    let mut items = store.described(ctx, &places).await?;
     store.commit().await?;
+    if let Some(entry) = entry
+        && let Some(events) = birthdays::count(ctx, principal).await?
+    {
+        items.push(CalendarInfo::birthdays(entry, events));
+    }
     Ok(CalendarCollections { items })
 }
 
@@ -523,7 +566,7 @@ pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "list_calendars",
         "List calendars",
-        "List the calendars that the person can read, with the ID that calendar_create_event needs. The shared calendar belongs to the household: every member except guests reads and changes its events. Nobody else sees the events of the private one. For each, seen_by says who sees it now and can_change whether the person can add, change and delete events there. One that a person added and that has no owner any more can be taken over when can_take_over is true. The person hides those with hidden true on their screens, and calendar_set_display changes that. With calendar_colour, the person chose the colour for themselves. With deleted it lists what calendar_restore_calendar can bring back.",
+        "List the calendars that the person can read, with the ID that calendar_create_event needs. The shared calendar belongs to the household: every member except guests reads and changes its events. Nobody else sees the events of the private one. For each, seen_by says who sees it now and can_change whether the person can add, change and delete events there. One that a person added and that has no owner any more can be taken over when can_take_over is true. The person hides those with hidden true on their screens, and calendar_set_display changes that. With calendar_colour, the person chose the colour for themselves. The one with birthdays true shows the birthdays of the contacts that the person can see. It takes no events, and is missing when Contacts is off or you may not read contacts. With deleted it lists what calendar_restore_calendar can bring back.",
     )
     .input_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean","description":DELETED}},"additionalProperties":false}))
     .output_schema(crate::api::inline(
