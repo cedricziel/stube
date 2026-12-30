@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Contract tests for the photo worker image (photo-intelligence tasks 24.1 and 24.2).
+# Contract tests for the photo worker image (photo-intelligence tasks 24.1, 24.2 and 24.4).
 #
 # Usage: deploy/tests/ml_image_test.sh <image> [test ...]
 # Needs a local Docker daemon. `fetch_models_writes_only_models_dir` downloads the published
-# default model (640 MB) and `serve_reaches_ready_without_egress` starts from it. Every
+# default model (640 MB), and the tests after it use that and the token of the next one. Every
 # container, volume and network carries the label dev.stube.test=ml-image and is removed on exit.
 set -euo pipefail
 
@@ -15,8 +15,11 @@ MODEL=clip-xlmr-b32@1
 # What the Compose stack gives every Stube container.
 HARDENED=(--read-only --cap-drop ALL --security-opt no-new-privileges:true)
 FAILED=()
+ANSWER=$(mktemp)
+SEARCHES=$(mktemp)
 
 cleanup() {
+  rm -f "$ANSWER" "$SEARCHES"
   docker ps -aq --filter "label=$LABEL" --filter "name=$RUN_ID" | xargs -r docker rm -f >/dev/null
   docker volume ls -q --filter "label=$LABEL" | grep "^$RUN_ID" | xargs -r docker volume rm >/dev/null || true
   docker network rm "$RUN_ID" >/dev/null 2>&1 || true
@@ -79,11 +82,54 @@ serve_reaches_ready_without_egress() {
   [ "$(docker inspect -f '{{.State.ExitCode}}' "$RUN_ID-serve")" = 0 ] || fail "had to be killed"
 }
 
+# The numbers of design D0, measured: 500 photos in batches of 16 while searches arrive,
+# inside the limits of the Compose stack. Prints memory and time per photo.
+reads_500_photos_within_the_limits() {
+  local photos address token parts batch sent=0 started ended memory
+  photos=("$(cd "$(dirname "$0")/../.." && pwd)"/server/crates/stube-ml/tests/fixtures/golden/*.jpg)
+  docker run -d --name "$RUN_ID-limits" --label "$LABEL" "${HARDENED[@]}" --network "$RUN_ID" \
+    --memory 1536m --cpus 2 --cpu-shares 256 -e STUBE_ML_THREADS=2 -e STUBE_ML_MAX_MEMORY=1GiB \
+    -e "STUBE_ML_MODELS=$MODEL" -v "$RUN_ID-models:/models:ro" -v "$RUN_ID-token:/run/ml:ro" \
+    --health-interval 2s "$IMAGE" >/dev/null
+  for _ in $(seq 60); do
+    [ "$(docker inspect -f '{{.State.Health.Status}}' "$RUN_ID-limits")" != healthy ] || break
+    sleep 2
+  done
+  address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$RUN_ID-limits")
+  token=$(docker exec "$RUN_ID-limits" cat /run/ml/token)
+  # The process's own memory. The kernel also counts the model files it keeps cached.
+  used() { docker exec "$RUN_ID-limits" awk '/^VmRSS|^RssAnon|^VmHWM/ {printf "%s %d MB  ", $1, $2 / 1024}' /proc/1/status; }
+  echo "    ready: $(used)"
+  started=$(date +%s%N)
+  while [ $sent -lt 500 ]; do
+    parts=()
+    for batch in $(seq 16); do
+      parts+=(-F "image=@${photos[$(((sent + batch) % ${#photos[@]}))]};type=image/jpeg")
+    done
+    curl -fsS --max-time 60 -H "Authorization: Bearer $token" --json "{\"model\":\"$MODEL\",\"texts\":[\"ein Hund am Strand $sent\"]}" \
+      "http://$address:8091/v1/text-embeddings" -o /dev/null -w '%{time_total}\n' >>"$SEARCHES" &
+    curl -fsS --max-time 60 -H "Authorization: Bearer $token" --form-string "model=$MODEL" "${parts[@]}" \
+      "http://$address:8091/v1/image-embeddings" -o "$ANSWER" || fail "no answer after $sent photos"
+    python3 -c 'import json, sys; assert all(len(r["embedding"]) == 512 for r in json.load(open(sys.argv[1]))["results"])' \
+      "$ANSWER" || fail "a photo was not read"
+    wait $! || fail "a search got no answer after $sent photos"
+    sent=$((sent + 16))
+  done
+  ended=$(date +%s%N)
+  memory=$(docker exec "$RUN_ID-limits" cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0)
+  echo "    after $sent photos: $(used) container peak $((memory / 1024 / 1024)) MB"
+  echo "    $(((ended - started) / 1000000 / sent)) ms per photo with 2 cores"
+  echo "    slowest of $(wc -l <"$SEARCHES") searches meanwhile: $(sort -g "$SEARCHES" | tail -1) s"
+  [ "$(docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' "$RUN_ID-limits")" = "false 0" ] ||
+    fail "ran out of memory"
+}
+
 ALL_TESTS=(
   runs_non_root_with_read_only_root
   has_no_model_files
   fetch_models_writes_only_models_dir
   serve_reaches_ready_without_egress
+  reads_500_photos_within_the_limits
 )
 if [ $# -gt 0 ]; then TESTS=("$@"); else TESTS=("${ALL_TESTS[@]}"); fi
 for test in "${TESTS[@]}"; do

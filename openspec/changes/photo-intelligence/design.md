@@ -50,14 +50,14 @@ The user decided to build the search part first, without faces. This section say
 | Download | 640 MB: `visual.onnx` 351,781,430 bytes, `textual.onnx` 279,104,527, `tokenizer.json` 9,096,718, licence and notice. The `default` profile also brings the two face models (39 MB), which nothing asks for until faces are built |
 | Verification | size and SHA-256 of every file are pinned in `models.lock`, which is compiled into the worker. They are checked while downloading and again at every start; a file that differs is not used (D6) |
 
-**On by default, and what that means.** The household setting `semantic_search` is `true`, for new households and for those that exist when the server is updated. It has an effect where a worker is configured. Starting the worker is the operator's step (Compose profile `ml`), because it needs memory and a download that an update must not take by itself. A server without a worker starts and searches as before: it reads no photo, waits for nothing and shows members no notice.
+**On by default, and what that means.** The household setting `semantic_search` is `true`, for new households and for those that exist when the server is updated. It has an effect where a worker is configured. Starting the worker is the operator's step, because it needs memory and a download that an update must not take by itself: the Compose profile `ml`, and the worker's address and token file for the server. The server gets these two only when `.env` sets them, because a server from before this release refuses a setting it does not know, and a new Compose file must still start an older image. A server without a worker starts and searches as before: it reads no photo, waits for nothing and shows members no notice.
 
 **Limits on a small home server.**
 
 | | limit | what enforces it |
 | --- | --- | --- |
-| Memory of the worker | 1.5 GB | container limit in Compose; the worker refuses models beyond `max_memory` 1 GiB. Expected: about 0.8 GB while reading, 0.3 GB otherwise (Python measurement; task 24.4 measures the worker) |
-| CPU of the worker | 2 cores, and only what others leave | container limit `cpus: 2` with `cpu_shares: 256`, a quarter of the normal weight, so the server and the database come first |
+| Memory of the worker | 1.5 GB | container limit in Compose, changeable in `.env`; the worker refuses models beyond `max_memory` 1 GiB. Expected: about 0.8 GB while reading, 0.3 GB otherwise (Python measurement; task 24.4 measures the worker) |
+| CPU of the worker | 2 cores, and only what others leave | container limit `cpus: 2`, changeable in `.env`, and 2 threads, with `cpu_shares: 256`, a quarter of the normal weight, so the server and the database come first |
 | Memory in the server | one batch: at most 16 previews and 64 MiB | the job reads no more before it calls the worker |
 | Work at a time | one batch per server | queue `ml`, concurrency 1, priority -1 |
 | Existing library | at most half the time | after each batch of library photos the job rests as long as the batch took, so the average is about one core |
@@ -572,7 +572,7 @@ This change amends search-and-activity's query path in `stube-search` (reconcili
 
 | key | default | rule |
 | --- | --- | --- |
-| `ml_url` | none | `http` or `https` URL without userinfo, query or fragment. Without it no worker is configured: the server starts, reads no photo and searches words. An empty value counts as none, so Compose can pass it always |
+| `ml_url` | none | `http` or `https` URL without userinfo, query or fragment. Without it no worker is configured: the server starts, reads no photo and searches words. An empty value counts as none |
 | `ml_token` | none | required when `ml_url` is set; ≥ 32 bytes |
 | `ml_timeout` | `60s` | per worker call (1 s to 10 min) |
 | `clip_model` | `clip-xlmr-b32` | `clip-xlmr-b32` or `none` until group 11; then any catalog id of task `image-text` |

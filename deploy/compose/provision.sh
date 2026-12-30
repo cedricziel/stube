@@ -9,8 +9,14 @@ export PGPASSWORD PGHOST="$STUBE_OPS__DB_HOST" PGUSER="$STUBE_OPS__ADMIN_USER" P
 url_file=/keys/db/app.url
 
 umask 077
-# ml/ holds the ML worker's token (task 13.4); the worker mounts only that subdirectory.
+# ml/ holds the photo worker's token; the worker mounts only that subdirectory.
 mkdir -p /keys/db /keys/ml
+token_file=/keys/ml/token
+if [ ! -f "$token_file" ] || [ "$(wc -c <"$token_file")" -lt 32 ]; then
+  od -An -vtx1 -N32 /dev/urandom | tr -d ' \n' >"$token_file.tmp"
+  chmod 0400 "$token_file.tmp"
+  mv -f "$token_file.tmp" "$token_file"
+fi
 if [ -s "$url_file" ]; then
   password=$(sed -n 's|^postgres://stube:\([0-9a-f]*\)@.*|\1|p' "$url_file")
 fi
