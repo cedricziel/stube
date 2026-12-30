@@ -21,11 +21,27 @@ pub(super) fn list_type() -> AuthzTypeDef {
         .visibility("view")
 }
 
-/// Renders a list found by search or by its ID.
-pub(super) struct Resolver;
+/// Renders a list found by search, by its ID or in a share.
+pub(super) struct Resolver {
+    /// One that a person added. The core asks for those that the caller can see.
+    added: bool,
+}
+
+impl Resolver {
+    pub(super) const ALL: [Self; 2] = [Self { added: false }, Self { added: true }];
+
+    const fn type_name(&self) -> &'static str {
+        if self.added { ADDED.name() } else { "list" }
+    }
+}
+
 impl ObjectResolver for Resolver {
     fn object_type(&self) -> &'static str {
-        "tasks/list"
+        if self.added {
+            "tasks/added"
+        } else {
+            "tasks/list"
+        }
     }
     fn resolve<'a>(
         &'a self,
@@ -36,13 +52,15 @@ impl ObjectResolver for Resolver {
         Box::pin(async move {
             let ids: Vec<_> = ids
                 .iter()
-                .filter(|id| id.module() == "tasks" && id.type_name() == "list")
+                .filter(|id| id.module() == "tasks" && id.type_name() == self.type_name())
                 .map(GlobalId::uuid)
                 .collect();
             let mut tx = ctx.begin(scope).await?;
-            let rows: Vec<(Uuid, String, OffsetDateTime)> = sqlx::query_as(
-                "SELECT id,name,now() FROM household_lists WHERE id=ANY($1) AND deleted_at IS NULL",
-            )
+            let rows: Vec<(Uuid, String, OffsetDateTime)> = sqlx::query_as(if self.added {
+                "SELECT id,name,now() FROM lists WHERE id=ANY($1) AND added AND deleted_at IS NULL"
+            } else {
+                "SELECT id,name,now() FROM household_lists WHERE id=ANY($1) AND deleted_at IS NULL"
+            })
             .bind(ids)
             .fetch_all(tx.conn())
             .await
@@ -50,7 +68,7 @@ impl ObjectResolver for Resolver {
             tx.commit().await?;
             rows.into_iter()
                 .map(|(id, name, read)| {
-                    let global = GlobalId::from_parts("tasks", "list", id)
+                    let global = GlobalId::from_parts("tasks", self.type_name(), id)
                         .map_err(|e| Problem::internal(&e))?;
                     Ok(ObjectSummary::new(
                         global,

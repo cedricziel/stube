@@ -80,7 +80,7 @@ async fn delete_list(ctx: &ModuleCtx, actor: &Principal, id: Uuid, revision: i64
 
 async fn delete_item(ctx: &ModuleCtx, actor: &Principal, id: Uuid, revision: i64) {
     let mut store = Store::open(ctx, actor).await.unwrap();
-    crate::deletions::delete(&mut store, Kind::Item, id, revision)
+    crate::deletions::delete(ctx, &mut store, (Kind::Item, id), revision)
         .await
         .unwrap();
     store.into_transaction().commit().await.unwrap();

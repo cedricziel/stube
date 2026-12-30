@@ -192,7 +192,9 @@ impl Module for Tasks {
         PRIVATE.contribute(contributions, self.0.clone());
         contributions.add(ADDED.authz_type());
         ADDED.contribute(contributions, self.0.clone());
-        contributions.add::<Box<dyn ObjectResolver>>(Box::new(lists::Resolver));
+        for resolver in lists::Resolver::ALL {
+            contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolver));
+        }
         contributions.add(chores::chore_type());
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(chores::Resolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(Self::default()));

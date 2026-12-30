@@ -354,10 +354,10 @@ async fn deleted_tasks_leave_export_and_resolution() {
     let bins = chores::bins(&ctx, &a, Uuid::now_v7()).await;
     let who = shopper(&a, Role::Member);
     let mut store = super::Store::open(&ctx, &who).await.unwrap();
-    delete(&mut store, Kind::Item, milk.uuid(), 1)
+    delete(&ctx, &mut store, (Kind::Item, milk.uuid()), 1)
         .await
         .unwrap();
-    delete(&mut store, Kind::Chore, bins.uuid(), 0)
+    delete(&ctx, &mut store, (Kind::Chore, bins.uuid()), 0)
         .await
         .unwrap();
     let trip = super::lists::create(&ctx, &who, &mut store, "Trip", None);
@@ -426,7 +426,7 @@ async fn owned_lists_stay_out_of_export_search_and_links() {
     for [list, item, chore] in owned {
         let id = |kind, id| [GlobalId::from_parts("tasks", kind, id).unwrap()];
         let found = [
-            super::lists::Resolver
+            super::lists::Resolver::ALL[0]
                 .resolve(&ctx, &a, &id("list", list))
                 .await
                 .unwrap(),
