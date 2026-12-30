@@ -51,7 +51,10 @@ void main() {
     late String nameField;
     late String locationField;
     late String publishedId;
+    late String controlAppId;
     final appName = 'Home Inventory';
+    const controlAppName = 'Supply Closet';
+    const controlIcon = 'grid';
 
     await tester.runAsync(() async {
       final modules = await live.getJson(
@@ -273,6 +276,39 @@ void main() {
     );
     expect(find.byType(TextField), findsNothing);
     expect(find.byType(Dialog), findsNothing);
+
+    // A second table and publication created through REST must reach Hub,
+    // proving the launcher applies the post-revocation response.
+    await tester.runAsync(() async {
+      final controlTable = await live.sendJson(
+        other,
+        'POST',
+        '/api/tables/v1/tables',
+        body: {'title': 'Supplies'},
+      );
+      final controlTableId = controlTable['id'] as String;
+      final published = await live.sendJson(
+        other,
+        'POST',
+        '/api/tables/v1/apps',
+        body: {
+          'table_id': controlTableId,
+          'name': controlAppName,
+          'icon': controlIcon,
+        },
+      );
+      controlAppId = published['id'] as String;
+      expect(controlAppId, isNot(publishedId));
+      expect(published['table_id'], controlTableId);
+      expect(published['name'], controlAppName);
+      expect(published['icon'], controlIcon);
+      final listed = await live.getJson(other, '/api/tables/v1/apps');
+      expect((listed['items'] as List).cast<Map<String, dynamic>>(), [
+        {'id': controlAppId, 'name': controlAppName, 'icon': controlIcon},
+      ]);
+    });
+
+    final controlTile = find.byKey(ValueKey('home-tile-$controlAppId'));
     final homeRequestMark = hubClient.requestCount;
     await tester.tap(_destination('Home'));
     await settleOrFail(
@@ -293,15 +329,22 @@ void main() {
     for (final call in afterHome) {
       expect(call.statusCode, 200, reason: 'Hub apps refresh must succeed');
       final body = jsonDecode(call.body!) as Map<String, dynamic>;
-      expect(body['items'], isEmpty);
+      expect((body['items'] as List).cast<Map<String, dynamic>>(), [
+        {'id': controlAppId, 'name': controlAppName, 'icon': controlIcon},
+      ]);
     }
     await tester.pump();
     await settleOrFail(
       tester,
-      done: () => homeTile.evaluate().isEmpty,
-      what: 'Hub launcher dropping the revoked app',
+      done: () =>
+          homeTile.evaluate().isEmpty && controlTile.evaluate().isNotEmpty,
+      what: 'Hub launcher dropping the revoked app and showing the new app',
       timeout: const Duration(seconds: 45),
     );
+    expect(homeTile, findsNothing);
+    expect(controlTile, findsOneWidget);
+    expect(find.text(appName), findsNothing);
+    expect(find.text(controlAppName), findsWidgets);
     expect(find.text('Tables'), findsWidgets);
 
     await tester.runAsync(() async {
@@ -321,8 +364,17 @@ void main() {
         '/api/tables/v1/tables/$tableId',
       );
       expect(table.statusCode, 404);
+      final editorApps = await live.getJson(other, '/api/tables/v1/apps');
+      final editorItems = (editorApps['items'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(editorItems, [
+        {'id': controlAppId, 'name': controlAppName, 'icon': controlIcon},
+      ]);
       final mcpLists = await live.mcp(other, 'tables_list_apps', {});
-      expect(mcpLists['items'], isEmpty);
+      expect(mcpLists, editorApps);
+      final mcpItems = (mcpLists['items'] as List).cast<Map<String, dynamic>>();
+      expect(mcpItems.single['id'], controlAppId);
+      expect(mcpItems.single['id'], isNot(publishedId));
       await live.expectMcpProblem(
         other,
         'tables_unpublish_app',
@@ -476,7 +528,11 @@ class _Live {
     }
     final response = await http.Response.fromStream(await client.send(request));
     final text = response.body;
-    expect(response.statusCode, 200, reason: '$method $path: $text');
+    expect(
+      response.statusCode,
+      200,
+      reason: '$method $path failed with HTTP ${response.statusCode}',
+    );
     return jsonDecode(text) as Map<String, dynamic>;
   }
 
@@ -523,7 +579,7 @@ class _Live {
               '{}';
     final document = jsonDecode(data) as Map<String, dynamic>;
     final result = document['result'] as Map<String, dynamic>?;
-    expect(result, isNotNull, reason: text);
+    expect(result, isNotNull, reason: '$name returned no MCP result');
     return result!;
   }
 
@@ -533,11 +589,22 @@ class _Live {
     Map<String, Object?> arguments,
   ) async {
     final first = await _call(person, name, arguments);
-    final reason = '$name before confirming: ${jsonEncode(first)}';
-    expect(first['resultType'], 'input_required', reason: reason);
+    expect(
+      first['resultType'],
+      'input_required',
+      reason: '$name must ask for confirmation first',
+    );
     final requestState = first['requestState'];
-    expect(requestState, isA<String>(), reason: reason);
-    expect(requestState as String, isNotEmpty, reason: reason);
+    expect(
+      requestState,
+      isA<String>(),
+      reason: '$name confirmation must carry request state',
+    );
+    expect(
+      requestState as String,
+      isNotEmpty,
+      reason: '$name confirmation request state must not be empty',
+    );
     return _call(
       person,
       name,
@@ -560,7 +627,11 @@ class _Live {
     Map<String, Object?> arguments,
   ) async {
     final result = await _call(person, name, arguments);
-    expect(result['isError'] ?? false, isFalse, reason: jsonEncode(result));
+    expect(
+      result['isError'] ?? false,
+      isFalse,
+      reason: '$name returned an MCP error',
+    );
     return (result['structuredContent'] as Map).cast<String, dynamic>();
   }
 
@@ -572,14 +643,25 @@ class _Live {
     String type,
   ) async {
     final result = await _confirmedCall(person, name, arguments);
-    final reason = '$name: ${jsonEncode(result)}';
-    expect(result['resultType'], isNot('input_required'), reason: reason);
-    expect(result['isError'], isTrue, reason: reason);
+    expect(
+      result['resultType'],
+      isNot('input_required'),
+      reason: '$name asked for confirmation again after accepting',
+    );
+    expect(result['isError'], isTrue, reason: '$name must fail');
     final problem = (((result['_meta'] as Map?)?['dev.stube/problem']) as Map?)
         ?.cast<String, dynamic>();
-    expect(problem, isNotNull, reason: reason);
-    expect(problem, containsPair('status', status), reason: reason);
-    expect(problem, containsPair('type', type), reason: reason);
+    expect(problem, isNotNull, reason: '$name must return a problem');
+    expect(
+      problem,
+      containsPair('status', status),
+      reason: '$name problem status must be $status',
+    );
+    expect(
+      problem,
+      containsPair('type', type),
+      reason: '$name problem type must be $type',
+    );
     return problem!;
   }
 
