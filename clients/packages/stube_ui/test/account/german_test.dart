@@ -89,7 +89,7 @@ void main() {
 
   test('sie_never_says_du', () {
     final du = RegExp(
-      r'(?<!\p{L})(du|dich|dir|dein\p{L}*|euer\p{L}*|eur\p{L}+|bist|hast|kannst|gib|füge|komm|melde|prüfe|kehre|versuche|verwende|finde|frage|warte)(?!\p{L})',
+      r'(?<!\p{L})(du|dich|dir|dein\p{L}*|euer\p{L}*|eur\p{L}+|bist|hast|kannst|gib|füge|komm|melde|prüfe|kehre|versuche|verwende|finde|frage|warte|kopiere|öffne|sieh)(?!\p{L})',
       unicode: true,
       caseSensitive: false,
     );

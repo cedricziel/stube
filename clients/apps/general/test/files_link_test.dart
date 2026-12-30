@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/files_link.dart';
+import 'package:general/texts/en.dart';
 import 'package:stube_module/stube_module.dart';
 
 import 'support/household_server.dart';
@@ -214,7 +215,7 @@ void main() {
         final (link, refusal) = parse(input.$1);
         expect(link, isNull);
         expect(refusal, input.$2);
-        final message = filesLinkMessage(
+        final message = const EnglishHubTexts().linkRefused(
           refusal!,
           host: 'home.example.org',
           household: 'Flat',

@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../files_link.dart';
 import 'de.dart';
 import 'en.dart';
 
@@ -575,4 +576,71 @@ abstract class HubTexts {
 
   /// Opens the folder kept on this Mac.
   String get openOfflineFolder;
+
+  /// Another app shared more than Hub reads.
+  String get sharedTooLong;
+
+  /// The field for a link.
+  String get link;
+
+  /// Empties that field.
+  String get clearLink;
+
+  /// Drops the words around a link in the field.
+  String get useLinkOnly;
+
+  /// While a link opens.
+  String get opening;
+
+  /// Shows the address inside a shortcut link.
+  String get reviewShortcut;
+
+  /// Opens a link.
+  String get open;
+
+  /// What a link shows, for [copyAddress] and the like.
+  String fileOrFolder({required bool folder});
+
+  /// A link did not open, for no known reason.
+  String get linkNotOpened;
+
+  /// The browser did not take a link.
+  String get linkNotInBrowser;
+
+  /// What another app handed over is not a link for Hub. It never repeats the link.
+  String get linkNotForHub;
+
+  /// The household changed while the page was open.
+  String get linkInOtherHousehold;
+
+  /// The app of a link has no destination.
+  String get appHasNoTab;
+
+  /// Music cannot play here.
+  String get noMusicHere;
+
+  /// Without Files, only the address of an app opens.
+  String get pasteAppAddress;
+
+  /// The household has no Files.
+  String get noFilesHere;
+
+  /// What to put in the field for a link, on the server at [host]. [shared]: another app filled it.
+  String linkIntro({
+    required String host,
+    required bool shared,
+    required bool files,
+    required bool photos,
+    required bool music,
+  });
+
+  /// Why a link did not open. [host] is the signed-in server's own and [household] the name of its
+  /// household, if known, never anything from the link. [pasted] is false for a link another app
+  /// handed over, which nobody pasted.
+  String linkRefused(
+    FilesLinkRefusal refusal, {
+    required String host,
+    String? household,
+    bool pasted = true,
+  });
 }
