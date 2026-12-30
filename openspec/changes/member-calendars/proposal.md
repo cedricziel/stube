@@ -89,11 +89,12 @@ Later steps, each needing its own decision:
 - Invitations to people outside the household and replies to them.
 - Free/busy lookup and finding a time.
 - Subscribing to calendar feeds.
-- Events in household search and birthdays from Contacts.
+- Events in household search.
 
 More calendars for each member, colours, sharing with chosen people and day and week
 views are the change [`several-calendars`](../several-calendars/proposal.md).
-Private itself stays private and cannot be shared.
+Private itself stays private and cannot be shared. Birthdays from Contacts are the change
+[`calendar-birthdays`](../calendar-birthdays/proposal.md).
 
 Connecting a phone from inside the app is
 [#2230](https://github.com/cedricziel/stube/issues/2230).

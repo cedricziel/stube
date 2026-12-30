@@ -96,6 +96,7 @@ screen in German.
 ## 8. Calendar, Contacts and Tasks in German
 
 - [ ] 8.1 Start with "opens the month in German" and "opens a person in German". Translate the web screens after the open changes there have merged.
+- [ ] 8.2 Start with "names birthdays in German": the entry is called "Geburtstage", and a birthday says "Geburtstag" and the age in German, on web and in Hub. The calendar page keeps these phrases in one file and chooses them by the field `birthdays` (`calendar-birthdays`, design decision 8).
 
 ## 9. Guides in German
 
