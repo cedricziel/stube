@@ -1,3 +1,6 @@
+/** A typed number as the server stores it, or what to say about it. */
+export type TypedDecimal = { value: string } | { problem: string };
+
 /** Tables in English. */
 export const en = {
   /** What a column holds. */
@@ -6,6 +9,12 @@ export const en = {
     decimal: "Decimal",
     date: "Date",
     boolean: "Boolean",
+  },
+  /** Stored numbers and dates as a person reads and types them. They stay text, so no digit is lost. */
+  values: {
+    decimal: (stored: string) => stored,
+    date: (stored: string) => stored,
+    typedDecimal: (typed: string): TypedDecimal => ({ value: typed }),
   },
   yes: "Yes",
   no: "No",

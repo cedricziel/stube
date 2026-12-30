@@ -35,6 +35,11 @@ export function checkFilter(
       return { kind: "ready", filter: { field: field.id, value } };
     return { kind: "invalid", message: t.enterBoolean };
   }
+  if (field.kind === "decimal") {
+    const typed = texts().values.typedDecimal(text);
+    if ("problem" in typed) return { kind: "invalid", message: typed.problem };
+    return { kind: "ready", filter: { field: field.id, value: typed.value } };
+  }
   return { kind: "ready", filter: { field: field.id, value: text } };
 }
 
