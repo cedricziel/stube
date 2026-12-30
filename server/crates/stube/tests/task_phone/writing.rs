@@ -299,6 +299,7 @@ async fn other_repeats_are_kept() {
     created(&phone, &path, &todo("filter", monthly));
     let task = anna.found(&f, shopping).remove(0);
     assert_eq!(task["checked"], false);
+    assert_eq!(task["repeats_on_phone"], true);
     let refused = check(&f, &anna, &task, true);
     assert_eq!(refused.status, 409);
     assert_eq!(refused.body["title"], "Tick it off on your phone.");
@@ -320,8 +321,14 @@ async fn other_repeats_are_kept() {
         put(&phone, &path, Some(&now.headers["etag"]), &ended).status,
         204
     );
-    let task = json!({"id": task["id"], "revision": anna.found(&f, shopping)[0]["revision"]});
-    assert_eq!(anna.found(&f, shopping)[0]["checked"], true);
+    let task = anna.found(&f, shopping).remove(0);
+    assert_eq!(
+        (&task["checked"], &task["repeats_on_phone"]),
+        (&json!(true), &json!(true))
+    );
+    let refused = check(&f, &anna, &task, false);
+    assert_eq!(refused.status, 409);
+    assert_eq!(refused.body["title"], "Reopen it on your phone.");
     let gone = format!("{item}?revision={}", task["revision"]);
     anna.send(&f, "DELETE", &gone, Value::Null);
     assert_eq!(phone.send("GET", &path, &[], "").status, 404);
@@ -616,5 +623,92 @@ async fn notes_reach_no_record() {
         assert_eq!(found, 0, "{words}");
     }
     pool.close().await;
+    f.stop().await;
+}
+
+/// The fixture lets the assistant change things unattended. A phone would ring for others, so
+/// the person is asked all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn phone_notes_are_in_the_question() {
+    let f = setup().await;
+    let (anna, phone) = member(&f).await;
+    let [shopping, chores, private] = &anna.lists;
+    let plain = todo("plain", "SUMMARY:Plain\r\n");
+    let plain = plain.split("DESCRIPTION").next().unwrap().to_owned();
+    let plain = plain + "X-ORDER:12\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+    created(&phone, &format!("{PRIVATE}plain.ics"), &plain);
+    created(
+        &phone,
+        &format!("{PRIVATE}gift.ics"),
+        &todo("gift", "SUMMARY:Present\r\n"),
+    );
+    let weekly = "SUMMARY:Plants\r\nDUE;VALUE=DATE:20270105\r\nRRULE:FREQ=WEEKLY\r\n";
+    created(
+        &phone,
+        &format!("{PRIVATE}plants.ics"),
+        &todo("plants", weekly),
+    );
+    let found = anna.found(&f, private);
+    let named = |name: &str| {
+        let is = |task: &&Value| task["label"] == name || task["title"] == name;
+        found.iter().find(is).unwrap().clone()
+    };
+    assert_eq!(named("Plain").get("has_phone_notes"), None);
+    for name in ["Present", "Plants"] {
+        assert_eq!(named(name)["has_phone_notes"], true);
+    }
+    let args = |task: &Value, to: &Value| json!({"id": task["id"], "list_id": to, "revision": task["revision"]});
+    let question = |tool: &str, task: &Value, to: &Value| {
+        let asked = anna.asked(&f, tool, &args(task, to));
+        let said = &asked.body["result"]["inputRequests"]["confirm"]["params"]["message"];
+        let said = said.as_str();
+        said.unwrap_or_else(|| panic!("{tool} {task} to {to}: {}", asked.text))
+            .to_owned()
+    };
+    let seen = "To the household, seen by all but guests";
+    let notes = ", with what a phone added, such as notes";
+    for (tool, name, to, says) in [
+        (
+            "move_item",
+            "Plain",
+            shopping,
+            format!("{seen}: Plain, list Shopping"),
+        ),
+        (
+            "move_item",
+            "Present",
+            shopping,
+            format!("{seen}{notes}: Present, list Shopping"),
+        ),
+        (
+            "move_chore",
+            "Plants",
+            chores,
+            format!("{seen}{notes}: Plants, list Chores"),
+        ),
+    ] {
+        let said = question(tool, &named(name), to);
+        assert!(said.ends_with(&format!("\"{says}\"")), "{said}");
+    }
+    let refused = f.mcp_call(
+        &anna.agent,
+        "tasks_move_item",
+        &args(&named("Present"), shopping),
+    );
+    assert!(
+        refused.text.contains("confirmation-required"),
+        "{}",
+        refused.text
+    );
+    assert_eq!(anna.found(&f, private).len(), 3);
+
+    // Between lists that the same people see, nothing more is shown to anybody.
+    let moved = anna.tool(&f, "move_item", &args(&named("Present"), shopping));
+    let moved = &moved.body["result"]["structuredContent"];
+    assert_eq!(moved["has_phone_notes"], true, "{moved}");
+    let said = question("move_item", moved, private);
+    assert!(!said.contains("such as notes"), "{said}");
+    let said = question("move_item", moved, &add(&f, &anna, "Garden", "shared"));
+    assert!(!said.contains("such as notes"), "{said}");
     f.stop().await;
 }

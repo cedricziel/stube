@@ -10010,26 +10010,38 @@ class ShellManifest {
 class ShoppingItem {
   const ShoppingItem({
     required this.checked,
+    this.hasPhoneNotes,
     required this.id,
     required this.label,
+    this.repeatsOnPhone,
     required this.revision,
   });
 
   factory ShoppingItem.fromJson(Map<String, dynamic> json) => ShoppingItem(
     checked: json['checked'] as bool,
+    hasPhoneNotes: json['has_phone_notes'] == null
+        ? null
+        : json['has_phone_notes'] as bool,
     id: json['id'] as String,
     label: json['label'] as String,
+    repeatsOnPhone: json['repeats_on_phone'] == null
+        ? null
+        : json['repeats_on_phone'] as bool,
     revision: json['revision'] as int,
   );
 
   final bool checked;
+  final bool? hasPhoneNotes;
   final String id;
   final String label;
+  final bool? repeatsOnPhone;
   final int revision;
   Map<String, dynamic> toJson() => {
     'checked': checked,
+    if (hasPhoneNotes != null) 'has_phone_notes': hasPhoneNotes!,
     'id': id,
     'label': label,
+    if (repeatsOnPhone != null) 'repeats_on_phone': repeatsOnPhone!,
     'revision': revision,
   };
 }
@@ -11356,6 +11368,7 @@ class WeeklyChore {
   const WeeklyChore({
     required this.assignee,
     required this.dueOn,
+    this.hasPhoneNotes,
     required this.id,
     this.revision,
     required this.title,
@@ -11364,6 +11377,9 @@ class WeeklyChore {
   factory WeeklyChore.fromJson(Map<String, dynamic> json) => WeeklyChore(
     assignee: json['assignee'] == null ? null : json['assignee'] as String,
     dueOn: json['due_on'] as String,
+    hasPhoneNotes: json['has_phone_notes'] == null
+        ? null
+        : json['has_phone_notes'] as bool,
     id: json['id'] as String,
     revision: json['revision'] == null ? null : json['revision'] as int,
     title: json['title'] as String,
@@ -11371,12 +11387,14 @@ class WeeklyChore {
 
   final String? assignee;
   final String dueOn;
+  final bool? hasPhoneNotes;
   final String id;
   final int? revision;
   final String title;
   Map<String, dynamic> toJson() => {
     'assignee': assignee,
     'due_on': dueOn,
+    if (hasPhoneNotes != null) 'has_phone_notes': hasPhoneNotes!,
     'id': id,
     if (revision != null) 'revision': revision!,
     'title': title,

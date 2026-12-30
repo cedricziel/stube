@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     deletions::Kind,
-    phone::on_one_line,
+    phone::{OnPhone, on_one_line},
     store::{Store, failed},
 };
 
@@ -26,6 +26,9 @@ pub struct Item {
     pub checked: bool,
     /// Expected revision for a correction.
     pub revision: i64,
+    /// What its phone text needs people to know.
+    #[serde(flatten)]
+    pub phone: OnPhone,
 }
 
 impl Store {
@@ -59,6 +62,7 @@ impl Store {
             label: label.to_owned(),
             checked: false,
             revision: 0,
+            phone: OnPhone::default(),
         })
     }
 
@@ -82,14 +86,14 @@ impl Store {
                 .fetch_one(self.tx.conn())
                 .await
                 .map_err(failed)?;
+        let change = TaskChange {
+            done: (current != checked).then_some(checked),
+            ..TaskChange::default()
+        };
+        let phone = self.follow(id, &change).await?;
         let revision = if current == checked {
             version
         } else {
-            let change = TaskChange {
-                done: Some(checked),
-                ..TaskChange::default()
-            };
-            self.follow(id, &change).await?;
             sqlx::query_scalar(
                 "UPDATE shopping_items SET checked = $2, revision = core.next_version(revision),
                 updated_at = now() WHERE id = $1 RETURNING revision",
@@ -105,6 +109,7 @@ impl Store {
             label,
             checked,
             revision,
+            phone,
         })
     }
 
@@ -131,7 +136,7 @@ impl Store {
             title: (before != label).then(|| on_one_line(label)),
             ..TaskChange::default()
         };
-        self.follow(id, &change).await?;
+        let phone = self.follow(id, &change).await?;
         let (checked, revision) = sqlx::query_as(
             "UPDATE shopping_items SET label = $2, revision = core.next_version(revision),
             updated_at = now() WHERE id = $1 RETURNING checked, revision",
@@ -146,6 +151,7 @@ impl Store {
             label: label.to_owned(),
             checked,
             revision,
+            phone,
         })
     }
 }
@@ -199,9 +205,10 @@ pub(super) async fn selected(
             .map_err(|e| Problem::internal(&e))?,
     };
     let limit = request.limit();
-    let mut rows: Vec<(Uuid, String, bool, i64)> = sqlx::query_as(
-        "SELECT id, label, checked, revision FROM shopping_items
-         WHERE id > $1 AND list_id IS NOT DISTINCT FROM $3 AND deleted_at IS NULL
+    let mut rows: Vec<(Uuid, String, bool, i64, bool, bool)> = sqlx::query_as(
+        "SELECT id, label, checked, revision, coalesce(p.has_more, false), coalesce(p.repeats, false)
+         FROM shopping_items AS t LEFT JOIN phone_tasks AS p ON p.item_id = t.id
+         WHERE id > $1 AND t.list_id IS NOT DISTINCT FROM $3 AND deleted_at IS NULL
          ORDER BY id LIMIT $2",
     )
     .bind(after)
@@ -221,11 +228,12 @@ pub(super) async fn selected(
     };
     let items = rows
         .into_iter()
-        .map(|(id, label, checked, revision)| Item {
+        .map(|(id, label, checked, revision, more, repeats)| Item {
             id,
             label,
             checked,
             revision,
+            phone: OnPhone::new(more, repeats),
         })
         .collect();
     Ok(Page { items, next_cursor })
