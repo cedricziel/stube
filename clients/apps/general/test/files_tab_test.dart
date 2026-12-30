@@ -152,6 +152,23 @@ void main() {
 
   HostController page() => platform.page;
 
+  /// The page of a mount that ended is gone, and nothing else can take its place.
+  Future<void> pageHasEnded(HostController gone) async {
+    expect(gone.shown, ModuleWebViewHandoff.blankPage);
+    for (final url in [
+      'about:blank',
+      'https://home.example.org/',
+      'https://home.example.org/app/files',
+      'https://example.com/',
+    ]) {
+      expect(
+        await gone.delegate.navigate(url),
+        NavigationDecision.prevent,
+        reason: url,
+      );
+    }
+  }
+
   /// What a page that is no longer the app's still posts reaches nobody.
   Future<void> lateMessageShowsNothing(
     WidgetTester tester,
@@ -862,7 +879,7 @@ void main() {
 
     expect(find.text(message), findsNothing);
     expect(signedOut, [null]);
-    expect(files.html.last, ModuleWebViewHandoff.blankPage);
+    await pageHasEnded(files);
     files.post(
       bridgeChannelName,
       jsonEncode({
@@ -945,7 +962,7 @@ void main() {
       await idle(tester);
 
       expect(find.text(message), findsNothing);
-      expect(old.html.last, ModuleWebViewHandoff.blankPage);
+      await pageHasEnded(old);
       await lateMessageShowsNothing(tester, old);
       expect(cookies.clears, 1, reason: 'the switch clears the store once');
 

@@ -158,6 +158,10 @@ class HostController extends FakeController {
   void Function(String script)? onScript;
   final pages = <({String html, String? baseUrl})>[];
 
+  /// The page the person has: a load the navigation delegate refuses leaves the one before
+  /// running, as on iPhone and Mac.
+  String? shown;
+
   /// The page posts [message] to the channel `name`, as `postMessage` does.
   void post(String name, String message) =>
       channels[name]!.onMessageReceived(JavaScriptMessage(message: message));
@@ -185,5 +189,9 @@ class HostController extends FakeController {
   Future<void> loadHtmlString(String html, {String? baseUrl}) async {
     await super.loadHtmlString(html, baseUrl: baseUrl);
     pages.add((html: html, baseUrl: baseUrl));
+    final url = baseUrl ?? 'about:blank';
+    if (await delegate.navigate(url) == NavigationDecision.prevent) return;
+    shown = html;
+    if (baseUrl == null) delegate.onPageFinished!(url);
   }
 }
