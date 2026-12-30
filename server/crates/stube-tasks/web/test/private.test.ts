@@ -93,10 +93,11 @@ test("says who sees a new task", async () => {
   await view.findByText("Only you can see and edit the tasks in this list.");
   expect(view.queryByText(/except guests/)).toBeNull();
   expect(view.queryByRole("button", { name: "Edit list" })).toBeNull();
-  // A new list is for the household, whatever list is open.
+  // The form for a new list asks who sees it, whatever list is open.
   await view.findByText("Your list is empty.");
   await fireEvent.click(view.getByRole("button", { name: "New list" }));
-  await view.findByText(/Everyone in this household except guests/);
+  view.getByRole("radiogroup", { name: "Who sees it" });
+  expect(view.queryByText(/^Only you can see and edit/)).toBeNull();
   expect((await axe.run(container)).violations.map((v) => v.id)).toEqual([]);
 });
 

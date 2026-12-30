@@ -81,6 +81,7 @@ test("named lists mix tasks and survive rename", async () => {
   await view.findByText("Your list is empty.");
   await click("New list");
   await fill("List name", "Trip");
+  await fireEvent.click(view.getByLabelText("Everyone in your household"));
   await click("Create");
   await view.findByRole("heading", { name: "Trip" });
   await view.findByText("Your list is empty.");
