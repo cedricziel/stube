@@ -180,7 +180,7 @@ void main() {
         .readAsStringSync();
     final section = text.substring(
       text.indexOf('### Send a copy without metadata (JPEG only)'),
-      text.indexOf('### Save to device'),
+      text.indexOf('### Save to your phone'),
     );
 
     expect(section, contains('Remove metadata (JPEG only)'));
@@ -210,12 +210,12 @@ void main() {
       expect(section, contains(why));
     }
     expect(section, contains('deletes the downloaded original before'));
-    expect(section, contains('Save to device'));
+    expect(section, contains('Save to phone'));
   });
 
   test('photos_library_guide_describes_save_to_device', () {
     final section = openOnePhoto();
-    expect(section, contains('### Save to device'));
+    expect(section, contains('### Save to your phone'));
     expect(section, contains('where and when the photo was taken'));
     expect(section, contains('only adds'));
     expect(section, contains('Save again'));

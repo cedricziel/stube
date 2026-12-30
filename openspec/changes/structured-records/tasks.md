@@ -32,4 +32,4 @@ Each group is one PR. Start with the named failing tests. Extend Rust, WIT and t
 
 ## 7. SDK integration
 
-- [ ] 7.1 Fail `inventory_uses_only_public_records_contract` in a consumer fixture spanning create, rename, query and export. Verify WIT package version and existing native compatibility. Update stube-core-extension and stube-module guidance. Run focused Rust and database tests, architecture, spec-check, make check, verify and applicable required CI checks.
+- [x] 7.1 Fail `inventory_uses_only_public_records_contract` in a consumer fixture spanning create, rename, query and export. Verify WIT package version and existing native compatibility. Update stube-core-extension and stube-module guidance. Run focused Rust and database tests, architecture, spec-check, make check, verify and applicable required CI checks.

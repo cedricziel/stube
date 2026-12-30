@@ -363,7 +363,7 @@ Hub reads Photos the first time you open its tab, for the account and household 
 
 To send a photo to another app, open it and choose **Send copy**. Choose **Preview** for a screen-sized copy or keep **Original** for the full file. Both may include metadata such as where and when you took the photo. For supported JPEGs, choose **Original** and turn on **Remove metadata** to leave that information out. If Hub cannot remove it, nothing is shared. Choose **Cancel** to go back without downloading the original, or confirm and pick a destination in your phone’s share sheet. This sends a file and grants no access to the rest of the library.
 
-To save a photo to your device’s library, use **Save to device** in the standalone Stube Photos app.
+To save a photo to your device’s library, use **Save to phone** (named after your device) in the standalone Stube Photos app.
 
 If your account has no access to Photos in this household, the page says so and offers **Check again**; there is no browser fallback, because the browser would not have more access. If Hub cannot reach the server it offers **Try again**, and **Sign in again** when your sign-in ended. When the server runs a Photos version this Hub cannot show, the tab is the **Open in browser** page, and Settings → Modules lists Photos as Browser. Settings → Modules lists Photos as Native while its library is open.
 

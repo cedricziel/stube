@@ -724,7 +724,7 @@ void main() {
       );
       await open(tester, sendCopy: saving);
 
-      await tester.tap(find.byTooltip('Save to device'));
+      await tester.tap(find.byTooltip('Save to phone'));
       await tester.pump();
 
       expect(remove, findsNothing);
@@ -746,7 +746,7 @@ void main() {
     });
 
     Future<void> chooseSave(WidgetTester tester) async {
-      await tester.tap(find.byTooltip('Save to device'));
+      await tester.tap(find.byTooltip('Save to phone'));
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('photos-send-copy-confirm')));
       await tester.pump();
@@ -764,22 +764,27 @@ void main() {
       await open(tester);
 
       expect(find.byTooltip('Send copy'), findsOneWidget);
-      expect(find.byTooltip('Save to device'), findsNothing);
+      expect(find.byTooltip('Save to phone'), findsNothing);
     });
 
     testWidgets('save_to_device_asks_first_then_saves_the_original_unchanged', (
       tester,
     ) async {
       await open(tester, sendCopy: savingService);
-      expect(find.byTooltip('Save to device'), findsOneWidget);
+      expect(find.byTooltip('Save to phone'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Save to device'));
+      await tester.tap(find.byTooltip('Save to phone'));
       await tester.pump();
 
-      expect(find.textContaining('original file, unchanged'), findsOneWidget);
       expect(warning, findsOneWidget);
-      expect(find.textContaining('Nothing is sent to anyone'), findsOneWidget);
-      expect(find.text('Save to device'), findsOneWidget);
+      expect(
+        find.text(
+          'Adds the original, unchanged, to your Photos library on this phone. '
+          'It can include where and when the photo was taken.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Save to phone'), findsOneWidget);
       expect(
         originalRequests(),
         0,
@@ -812,11 +817,11 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('photos-send-copy-dismiss')));
       await tester.pump();
 
-      await tester.tap(find.byTooltip('Save to device'));
+      await tester.tap(find.byTooltip('Save to phone'));
       await tester.pump();
 
       expect(
-        find.textContaining('You saved this photo already'),
+        find.textContaining('another copy of the original'),
         findsOneWidget,
       );
       expect(find.text('Save again'), findsOneWidget);

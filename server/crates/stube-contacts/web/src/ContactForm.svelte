@@ -890,6 +890,8 @@
     padding-block: var(--space-3);
     border-block-start: 1px solid var(--line);
     background: var(--surface);
+    /* The form goes on under the arrows above the keyboard, which one can see through. */
+    box-shadow: 0 var(--space-12) var(--surface), 0 calc(2 * var(--space-12)) var(--surface), 0 calc(3 * var(--space-12)) var(--surface);
   }
   /* What has the focus is above that line. */
   fieldset :global(:is(input, textarea, button, [role="combobox"])) {

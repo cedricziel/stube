@@ -156,4 +156,69 @@ class GermanShareWords extends ShareWords {
     'Die Kopien ließen sich gerade nicht entfernen. Versuche es noch einmal.',
     'Die Kopien ließen sich gerade nicht entfernen. Versuchen Sie es noch einmal.',
   );
+  @override
+  String get openOrSignIn => _say(
+    'Öffne zuerst ein Konto oder melde dich an.',
+    'Öffnen Sie zuerst ein Konto oder melden Sie sich an.',
+  );
+  @override
+  String get notTaken => _say(
+    'Stube konnte das Geteilte nicht annehmen. Versuche, weniger Objekte auf einmal zu teilen.',
+    'Stube konnte das Geteilte nicht annehmen. Versuchen Sie, weniger Objekte auf einmal zu teilen.',
+  );
+  @override
+  String get busyWaiting =>
+      'Stube Photos ist mit diesem Konto beschäftigt. Die geteilten Objekte warten.';
+  @override
+  String get busyGaveUp => _say(
+    'Stube Photos ist noch mit diesem Konto beschäftigt. Nichts wurde gesendet. Teile die Objekte gleich noch einmal.',
+    'Stube Photos ist noch mit diesem Konto beschäftigt. Nichts wurde gesendet. Teilen Sie die Objekte gleich noch einmal.',
+  );
+  @override
+  String get notReady =>
+      'Stube Photos kann gerade nichts Geteiltes hinzufügen. Nichts wurde gesendet.';
+  @override
+  String get earlierWaiting => _say(
+    'Früher Geteiltes wartet noch. Füge es zuerst hinzu oder brich es ab.',
+    'Früher Geteiltes wartet noch. Fügen Sie es zuerst hinzu oder brechen Sie es ab.',
+  );
+  @override
+  String get allTooSlow =>
+      'Die geteilten Objekte ließen sich nicht rechtzeitig öffnen. Nichts wurde gesendet.';
+  @override
+  String get noneAdded =>
+      'Keines der geteilten Objekte konnte hinzugefügt werden. Nichts wurde gesendet.';
+  @override
+  String failed({required bool confirmed}) => confirmed
+      ? 'Das Hinzufügen der geteilten Objekte wurde nicht fertig. Was eingereiht wurde, bleibt unter Geteilte Fotos.'
+      : 'Das Geteilte konnte nicht hinzugefügt werden. Nichts wurde gesendet.';
+  @override
+  String get copiesStay =>
+      'Stube konnte die Kopien der geteilten Objekte gerade nicht entfernen. Sie werden später entfernt.';
+  @override
+  String get accountChanged =>
+      'Das Konto hat gewechselt, deshalb wurden die geteilten Objekte nicht hinzugefügt.';
+  @override
+  String get alreadyDecided => 'Über das Geteilte wurde schon entschieden.';
+  @override
+  String get notAdded =>
+      'Die geteilten Objekte konnten nicht hinzugefügt werden.';
+  @override
+  String notTakenFor(Ineligible reason) => switch (reason) {
+    Ineligible.noAccount => _say(
+      'Melde dich bei Stube an, um geteilte Fotos hinzuzufügen.',
+      'Melden Sie sich bei Stube an, um geteilte Fotos hinzuzufügen.',
+    ),
+    Ineligible.noHousehold => _say(
+      'Wähle in Stube einen Haushalt, bevor du geteilte Fotos hinzufügst.',
+      'Wählen Sie in Stube einen Haushalt, bevor Sie geteilte Fotos hinzufügen.',
+    ),
+    Ineligible.moduleOff => 'Photos ist in Stube nicht eingeschaltet.',
+    Ineligible.signedOut ||
+    Ineligible.householdChanged ||
+    Ineligible.generationChanged => accountChanged,
+    Ineligible.shareEnded => 'Das Teilen endete, bevor kopiert wurde.',
+    Ineligible.unavailable => 'Stube konnte die geteilten Objekte nicht lesen. Nichts wurde hinzugefügt.',
+    _ => notAdded,
+  };
 }

@@ -13,10 +13,10 @@
     Dialog,
     formAboveKeyboard,
     RadioGroup,
+    RestoreDialog,
     itemMenu,
   } from "@stube/ui";
   import { completeWord, type Menus } from "./item-actions.ts";
-  import DeletedLists from "./DeletedLists.svelte";
   import ItemMenus from "./ItemMenus.svelte";
   import TaskEditor from "./TaskEditor.svelte";
   import { pastedItems, refusal } from "./pasted.ts";
@@ -1334,12 +1334,22 @@
       </Dialog>
     {/if}
     {#if restoring}
-      <DeletedLists
-        lists={deleted}
-        locale={ctx.session.locale}
+      <RestoreDialog
+        title="Deleted lists"
+        description="You can restore a list for 30 days, with all its tasks. Only you see it."
+        items={deleted}
+        about={({ tasks = 0, restorable_until: day }: List) =>
+          (tasks === 1 ? "1 task" : String(tasks) + " tasks") +
+          (day
+            ? ", until " +
+              new Intl.DateTimeFormat(ctx.session.locale, {
+                dateStyle: "long",
+              }).format(new Date(day))
+            : "")}
+        none="You have no deleted lists."
         disabled={locked}
-        restore={restoreList}
-        close={() => (restoring = false)}
+        onrestore={restoreList}
+        onclose={() => (restoring = false)}
       />
     {/if}
     <ItemMenus
@@ -1362,7 +1372,7 @@
 
 <style>
   section {
-    height: calc(100% - var(--keyboard, 0px));
+    height: 100%;
     container-type: inline-size;
     color: var(--ink);
     font: var(--type-body);
@@ -1483,6 +1493,8 @@
   @container (max-width: 40rem) {
     .workspace {
       display: block;
+      /* As high as what is in it, or the room for a keyboard would not follow that. */
+      height: auto;
     }
     .wide {
       display: none;

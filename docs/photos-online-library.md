@@ -116,11 +116,11 @@ In the question before **Choose where to send**, the switch **Remove metadata (J
 - **Supported JPEG photos only.** For a photo of any other type, such as HEIC (the default format on many iPhones), nothing is sent and the app says so. The same goes for a JPEG the app cannot rewrite with certainty. Many recent phone photos are in that group: they carry extra pictures or data after the image, such as a motion clip, a depth map or an HDR gain map, or a colour profile the app does not know. The app would have to copy that data unread, so it refuses instead. It never sends the original in its place; you can turn the switch off and send the original yourself.
 - **Colour profiles.** The app keeps a colour profile only when it is exactly one of a short list of standard sRGB, Display P3 and Adobe RGB profiles that were read tag by tag and hold no personal or device data. A profile's optional ID field is dropped, which does not change the colours. Any other profile means the photo is refused.
 - The app checks the rewritten file and deletes the downloaded original before the share sheet opens. The choice is not remembered: the switch is off every time.
-- **Save to device**, backup and import are not affected.
+- **Save to phone**, backup and import are not affected.
 
-### Save to device
+### Save to your phone
 
-**Save to device**, next to Send copy, adds the original file of the photo to the Photos library on your phone. It asks first, saying that the original can include where and when the photo was taken. **Save to device** in that question fetches the original, unchanged and with its metadata, and adds it; nothing is sent to anyone and no link is made.
+**Save to phone**, next to Send copy, adds the original file of the photo to the Photos library on your phone. The app names the button after what you hold: **Save to iPhone**, **Save to iPad**, **Save to phone** or **Save to tablet**. It asks first, saying that the original can include where and when the photo was taken. The same button in that question fetches the original, unchanged and with its metadata, and adds it; nothing is sent to anyone and no link is made.
 
 - On iOS the first save asks for permission to add photos. The app only adds: it never reads your library for this. If you said no, the app says so and saves nothing; you can allow it later in Settings.
 - Android needs no permission to add a photo.

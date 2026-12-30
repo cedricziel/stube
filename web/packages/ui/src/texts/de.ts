@@ -10,6 +10,11 @@ export const de: UiTexts = {
     retry: "Erneut versuchen",
     reload: "Neu laden",
   },
+  restore: {
+    action: "Wiederherstellen",
+    item: (name) => `${name} wiederherstellen`,
+    close: "Schließen",
+  },
   form: {
     save: "Speichern",
     wholeNumber: "Hier gehört eine ganze Zahl hin.",

@@ -184,7 +184,11 @@
   onMount(() => {
     const page = form?.parentElement;
     if (!page) return;
-    const measure = () => (room = page.getBoundingClientRect().height);
+    const measure = () => {
+      const { paddingTop, paddingBottom } = getComputedStyle(page);
+      // The room at its end is under the keyboard, but for as much as there is at the top.
+      room = page.clientHeight + parseFloat(paddingTop) - parseFloat(paddingBottom);
+    };
     // Before the one that brings the field into view, which depends on the line with Save.
     const size = new ResizeObserver(measure);
     size.observe(page);
@@ -936,6 +940,8 @@
       margin: 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-4));
       padding: var(--space-3) var(--space-4);
       background: var(--surface);
+      /* The form goes on under the arrows above the keyboard, which one can see through. */
+      box-shadow: 0 var(--space-12) var(--surface), 0 calc(2 * var(--space-12)) var(--surface), 0 calc(3 * var(--space-12)) var(--surface);
     }
     /* What has the focus is above the line. */
     .pinned > :global(:not(.actions)),

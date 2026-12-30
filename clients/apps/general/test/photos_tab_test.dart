@@ -1178,7 +1178,7 @@ void main() {
       tester,
       done: () => find.byTooltip('Send copy').evaluate().isNotEmpty,
     );
-    expect(find.byTooltip('Save to device'), findsNothing);
+    expect(find.byTooltip('Save to phone'), findsNothing);
     await tester.tap(find.byTooltip('Send copy'));
     await idle(tester);
     expect(

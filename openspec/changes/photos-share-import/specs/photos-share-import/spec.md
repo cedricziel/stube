@@ -131,10 +131,16 @@ The sheet SHALL show the choice "Add to" before what is shared, and SHALL say th
 - **WHEN** the person's language is German with "du" or "Sie"
 - **THEN** every word of the sheet and of its preparing view is German in that form
 
+#### Scenario: Messages around the sheet
+
+- **WHEN** the app tells the person something about a share outside the sheet
+- **THEN** the message is in the person's language
+
 #### Scenario: The iPhone extension's language
 
 - **WHEN** the iPhone extension shows its sheet
 - **THEN** it speaks the language chosen for the shown account as the app last wrote it, and the phone's language when none was chosen
+- **AND** the account's name, which the app writes, is worded in the same language
 
 ### Requirement: Imports are private unless the person chooses an album, and sharing is never silent
 

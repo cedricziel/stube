@@ -12,6 +12,9 @@ import 'package:photos/import/share_eligibility.dart';
 import 'package:photos/import/share_snapshot.dart';
 import 'package:photos/import/share_snapshot_feed.dart';
 import 'package:photos/import/share_snapshot_setup.dart';
+import 'package:photos/texts/de.dart';
+import 'package:photos/texts/en.dart';
+import 'package:photos/texts/photos_texts.dart';
 
 const ada = AccountScope(server: 'https://home.example', account: 'ada');
 const bob = AccountScope(server: 'https://home.example', account: 'bob');
@@ -24,6 +27,7 @@ SnapshotAccountInput input(
   String? signInId = 'raw-sign-in-ada',
   String? name = 'Ada',
   String? language,
+  PhotosTexts says = const EnglishPhotosTexts(),
 }) => SnapshotAccountInput(
   scope: scope,
   origin: 'https://home.example',
@@ -31,6 +35,7 @@ SnapshotAccountInput input(
   signInId: signInId,
   name: name,
   language: language,
+  says: says,
 );
 
 final class MemoryStore implements SnapshotStore {
@@ -75,6 +80,36 @@ const others = AlbumListing(id: 'a2', role: 'viewer', name: 'Not mine');
 }
 
 void main() {
+  test('each_account_is_named_in_its_own_language', () async {
+    final t = make();
+    await t.feed.refresh(
+      accounts: [
+        input(ada, says: const GermanPhotosTexts()),
+        input(bob, signInId: 'raw-b', name: 'Bob'),
+      ],
+      active: ada,
+    );
+
+    expect(
+      [for (final a in t.store.kept!.accounts) a.label],
+      ['Ada auf https://home.example', 'Bob on https://home.example'],
+    );
+  });
+
+  test('accounts_that_read_the_same_stay_alike_across_languages', () async {
+    final t = make();
+    await t.feed.refresh(
+      accounts: [
+        input(ada, says: const GermanPhotosTexts()),
+        input(bob, signInId: 'raw-b'),
+      ],
+      active: ada,
+    );
+
+    // The extension then asks which one is meant, as before.
+    expect({for (final a in t.store.kept!.accounts) a.label}, hasLength(1));
+  });
+
   test('the_chosen_language_stays_with_its_account', () async {
     final t = make();
     await t.feed.refresh(

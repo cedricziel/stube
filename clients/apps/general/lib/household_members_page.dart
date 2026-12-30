@@ -5,7 +5,8 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'share_address_button.dart';
-import 'step_up_message.dart';
+import 'texts/hub_texts.dart';
+import 'texts/members_texts.dart';
 
 /// The roster of the household selected in Settings.
 class HouseholdMembersPage extends StatefulWidget {
@@ -67,7 +68,14 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
   // Members whose sign-out was sent without a reply. Only a confirmed one settles it.
   final _unconfirmed = <String>{};
 
-  static const _denied = 'Access denied. Check your household role.';
+  // Kept, so an answer that arrives after the page closed can still be worded.
+  late MembersTexts _says;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _says = HubTexts.ofScreen(context).members;
+  }
 
   bool get _manages => const {'owner', 'admin'}.contains(widget.household.role);
 
@@ -86,8 +94,8 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
         _pending = null;
         _revoking = null;
         _pendingError = switch (error) {
-          StubeProblem(status: 403) => _denied,
-          _ => 'Could not load invitations.',
+          StubeProblem(status: 403) => _says.deniedRole,
+          _ => _says.invitationsNotLoaded,
         };
       });
     }
@@ -115,9 +123,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
             ));
   }
 
-  String get _onlyOwner =>
-      'You are the only owner of ${widget.household.name}, so you cannot leave '
-      'it. To leave, first make someone else an owner in web Admin.';
+  String get _onlyOwner => _says.onlyOwner(widget.household.name);
 
   // A service account never signs in, so it could not come back.
   bool _maySignOut(List<HouseholdMember> members, HouseholdMember target) =>
@@ -144,9 +150,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
     final name = member.displayName;
     final house = widget.household.name;
     final self = member.id == _me;
-    final gone = self
-        ? 'You are no longer a member of $house.'
-        : '$name is no longer a member of $house.';
+    final gone = _says.gone(name, house, self: self);
     String notice;
     var left = false;
     try {
@@ -156,24 +160,18 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       if (current == null) {
         notice = gone;
       } else if (current.role != member.role) {
-        notice = self
-            ? 'Your role changed, so you are still a member. Check it and try '
-                  'again.'
-            : "$name's role changed, so nothing was removed. Check it and try "
-                  'again.';
+        notice = _says.roleChanged(name, self: self);
       } else if (self && !_mayLeave(members)) {
         notice = _onlyOwner;
       } else if (!self && !_mayRemove(members, current)) {
-        notice = _denied;
+        notice = _says.deniedRole;
       } else {
         await widget.client.removeMember(
           member.id,
           household: widget.household.id,
         );
         left = self;
-        notice = self
-            ? 'You left $house. Sign in again to continue.'
-            : '$name was removed from $house.';
+        notice = _says.removed(name, house, self: self);
       }
     } on Object catch (error) {
       if (!mounted) return;
@@ -181,15 +179,13 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
         case StubeProblem(status: 404):
           notice = gone;
         case StubeProblem(status: 403):
-          notice = _denied;
+          notice = _says.deniedRole;
         case StubeProblem(status: 409) when self:
           notice = _onlyOwner;
         default:
           setState(() {
             _removeBusy = false;
-            _removeFailure = self
-                ? 'No confirmation received. Retry to check your membership.'
-                : 'No confirmation received. Retry to check $name.';
+            _removeFailure = _says.removalUnconfirmed(name, self: self);
           });
           return;
       }
@@ -214,12 +210,11 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
     final house = widget.household.name;
     final members = await client.listMembers();
     final current = members.where((m) => m.id == member.id).firstOrNull;
-    if (current == null) return '$name is no longer a member of $house.';
+    if (current == null) return _says.gone(name, house, self: false);
     if (current.role != member.role) {
-      return "$name's role changed, so this request was not sent. Check it "
-          'and try again.';
+      return _says.signOutNotSent(name);
     }
-    if (!_maySignOut(members, current)) return _denied;
+    if (!_maySignOut(members, current)) return _says.deniedRole;
     try {
       await client.signOutMember(
         member.id,
@@ -235,7 +230,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       rethrow;
     }
     _unconfirmed.remove(member.id);
-    return '$name was signed out of $house on all devices.';
+    return _says.signedOut(name, house);
   }
 
   Future<String> _signOutWithFreshSignIn(HouseholdMember member) {
@@ -272,20 +267,20 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
         notice = await _signOutWithFreshSignIn(member);
       }
     } on StepUpStopped catch (stop) {
-      failure = stepUpMessage(stop.problem, household: widget.household.name);
+      failure = _says.stepUp(stop.problem, house: widget.household.name);
     } on StubeProblem catch (problem) {
       switch (problem) {
         case StubeProblem(status: 403):
-          notice = _denied;
+          notice = _says.deniedRole;
         case StubeProblem(status: 404):
-          failure = 'The server could not find this member.';
+          failure = _says.memberNotFound;
         case StubeProblem(type: stepUpRequired):
-          failure = 'The server still asks for a newer sign-in.';
+          failure = _says.stillAsksForSignIn;
         default:
-          failure = 'The server did not confirm this.';
+          failure = _says.notConfirmed;
       }
     } on Object {
-      failure = 'The server did not confirm this.';
+      failure = _says.notConfirmed;
     }
     if (!mounted) return;
     final name = member.displayName;
@@ -296,12 +291,12 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       if (failure == null) {
         _removing = null;
         _memberNotice = unconfirmed
-            ? '$notice An earlier request may have signed $name out.'
+            ? '$notice ${_says.mayBeSignedOut(name)}'
             : notice;
       } else {
         _removeFailure = unconfirmed
-            ? '$failure $name may still be signed in. Retry to make sure.'
-            : '$failure $name was not signed out.';
+            ? '$failure ${_says.mayBeSignedIn(name)}'
+            : '$failure ${_says.notSignedOut(name)}';
       }
     });
     if (failure == null) await _load();
@@ -327,7 +322,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       TextButton(
         onPressed: onCancel,
         style: touchTarget(),
-        child: const Text('Cancel'),
+        child: Text(_says.cancel),
       ),
       FilledButton(
         onPressed: onConfirm,
@@ -341,30 +336,24 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
     final name = member.displayName;
     final house = widget.household.name;
     final self = member.id == _me;
-    final you = self ? ' (you)' : '';
     final VoidCallback? choose = _confirming || _removeBusy || _revokeBusy
         ? null
         : () => _selectMember(member);
     return [
       StubeValueTile(
         title: name,
-        value: '@${member.username} · ${_role(member)}$you',
+        value:
+            '@${member.username} · ${_says.memberRole(member.role, self: self)}',
       ),
       if (_removing?.id == member.id && _signOut) ...[
-        Semantics(header: true, child: Text('Sign $name out of all devices?')),
+        Semantics(header: true, child: Text(_says.signOutQuestion(name))),
         ..._confirmation(
-          question:
-              'Browsers, apps and connected devices such as phone backup lose '
-              'access to $house until $name signs in again. $name stays a '
-              'member and nothing is deleted. Other households are not '
-              'affected. You may have to sign in again yourself first.',
+          question: _says.signOutEffect(name, house),
           choice: CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
-            title: Text(
-              'Also revoke app passwords and access tokens for $house',
-            ),
-            subtitle: const Text('Otherwise they keep working.'),
+            title: Text(_says.revokeToo(house)),
+            subtitle: Text(_says.otherwiseKept),
             value: _revokeApps,
             onChanged: _removeBusy
                 ? null
@@ -372,46 +361,25 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
           ),
           failure: _removeFailure,
           busy: _removeBusy,
-          busyLabel: _signingIn ? 'Waiting for your sign-in' : 'Signing out',
-          action: _removeFailure == null ? 'Sign out' : 'Retry sign-out',
+          busyLabel: _signingIn ? _says.waitingForSignIn : _says.signingOut,
+          action: _says.confirmSignOut(again: _removeFailure != null),
           onCancel: () => _selectMember(null),
           onConfirm: () => unawaited(_signOutMember(_removing!)),
         ),
       ] else if (_removing?.id == member.id) ...[
         Semantics(
           header: true,
-          child: Text(self ? 'Leave $house?' : 'Remove $name from $house?'),
+          child: Text(_says.removeQuestion(name, house, self: self)),
         ),
         ..._confirmation(
-          question: self
-              ? 'You lose access to $house at once, and your app passwords '
-                    'and access tokens for it are deleted. Your own files '
-                    'and photos stay on the server, where other members '
-                    'cannot open them. Unless you join again, your private '
-                    'calendar, calendars that only you can see, your private '
-                    'contacts and your private task list are deleted after 30 '
-                    'days. Calendars that you share stay for the people who can '
-                    'see them. '
-                    'What you shared with others stays shared. Stube Hub '
-                    'signs you out; sign in again to use another household.'
-              : '$name loses access to $house at once, and their app '
-                    'passwords and access tokens for it are deleted. Their '
-                    'own files and photos stay on the server, where other '
-                    'members cannot open them. Unless they join again, their '
-                    'private calendar, any calendars that only they can see, '
-                    'their private contacts and their private task list are '
-                    'deleted after 30 days. Any calendars that they share stay '
-                    'for the people who can see them. '
-                    'What they shared with others stays shared.',
+          question: _says.removeEffect(name, house, self: self),
           failure: _removeFailure,
           busy: _removeBusy,
-          busyLabel: self ? 'Leaving household' : 'Removing member',
-          action: switch ((self, _removeFailure != null)) {
-            (true, false) => 'Leave household',
-            (true, true) => 'Retry leaving',
-            (false, false) => 'Remove member',
-            (false, true) => 'Retry removal',
-          },
+          busyLabel: _says.removing(self: self),
+          action: _says.confirmRemoval(
+            self: self,
+            again: _removeFailure != null,
+          ),
           onCancel: () => _selectMember(null),
           onConfirm: () => unawaited(_remove(_removing!)),
         ),
@@ -419,7 +387,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
         TextButton(
           onPressed: choose,
           style: touchTarget(),
-          child: const Text('Leave household'),
+          child: Text(_says.confirmRemoval(self: true, again: false)),
         )
       else if (self)
         Text(_onlyOwner)
@@ -430,15 +398,12 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
                 ? null
                 : () => _selectMember(member, signOut: true),
             style: touchTarget(),
-            child: Text(
-              'Sign out of all devices',
-              semanticsLabel: 'Sign $name out of all devices',
-            ),
+            child: Text(_says.signOut(), semanticsLabel: _says.signOut(name)),
           ),
         TextButton(
           onPressed: choose,
           style: touchTarget(),
-          child: Text('Remove', semanticsLabel: 'Remove $name'),
+          child: Text(_says.remove(), semanticsLabel: _says.remove(name)),
         ),
       ],
     ];
@@ -457,16 +422,14 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       _revokeBusy = true;
       _revokeFailure = null;
     });
-    const gone =
-        'This invitation is no longer pending. It may have been used, revoked '
-        'or expired. Check the member list.';
+    final gone = _says.invitationGone;
     String notice;
     try {
       // Revoking also succeeds for a used invitation, so look first.
       final current = await widget.client.listInvitations();
       if (current.any((row) => row.id == invitation.id)) {
         await widget.client.revokeInvitation(invitation.id);
-        notice = 'Invitation revoked.';
+        notice = _says.revoked;
       } else {
         notice = gone;
       }
@@ -480,14 +443,13 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
             _revokeBusy = false;
             _revoking = null;
             _pending = null;
-            _pendingError = _denied;
+            _pendingError = _says.deniedRole;
           });
           return;
         default:
           setState(() {
             _revokeBusy = false;
-            _revokeFailure =
-                'No confirmation received. Retry to check this invitation.';
+            _revokeFailure = _says.revokeUnconfirmed;
           });
           return;
       }
@@ -514,7 +476,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       Semantics(
         header: true,
         child: Text(
-          'Pending invitations',
+          _says.invitations,
           style: Theme.of(context).textTheme.titleMedium,
         ),
       ),
@@ -523,13 +485,15 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
       if (_pendingError case final message?)
         StubeMessageBlock.error(message: message)
       else if (pending != null && pending.isEmpty)
-        const Text('No pending invitations.'),
+        Text(_says.noInvitations),
       for (final invitation in pending ?? const <PendingInvitation>[]) ...[
         StubeValueTile(
-          title: _roleName(invitation.role),
-          value:
-              'Expires ${_expiry(invitation)} · '
-              'used ${invitation.uses} of ${invitation.maxUses}',
+          title: _says.role(invitation.role),
+          value: _says.invitationState(
+            _expiry(invitation),
+            uses: invitation.uses,
+            of: invitation.maxUses,
+          ),
         ),
         if (_revoking?.id != invitation.id)
           TextButton(
@@ -539,23 +503,23 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
                 : () => _select(invitation),
             style: touchTarget(),
             child: Text(
-              'Revoke',
-              semanticsLabel:
-                  'Revoke ${_roleName(invitation.role)} invitation, '
-                  'expires ${_expiry(invitation)}',
+              _says.revoke,
+              semanticsLabel: _says.revokeOne(
+                invitation.role,
+                _expiry(invitation),
+              ),
             ),
           )
         else
           ..._confirmation(
-            question:
-                'Revoke the ${_roleName(invitation.role)} invitation that '
-                'expires ${_expiry(invitation)}? Its link stops working.',
+            question: _says.revokeQuestion(
+              invitation.role,
+              _expiry(invitation),
+            ),
             failure: _revokeFailure,
             busy: _revokeBusy,
-            busyLabel: 'Revoking invitation',
-            action: _revokeFailure == null
-                ? 'Revoke invitation'
-                : 'Retry revoke',
+            busyLabel: _says.revoking,
+            action: _says.confirmRevoke(again: _revokeFailure != null),
             onCancel: () => _select(null),
             onConfirm: () => unawaited(_revoke(invitation)),
           ),
@@ -588,10 +552,9 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
     } on Object catch (error) {
       if (!mounted) return;
       _failure = switch (error) {
-        StubeProblem(status: 403) =>
-          'Access denied. Check your household role.',
-        FormatException() => 'Could not verify the invitation link.',
-        _ => 'No confirmation received. Retry to recover the same invitation.',
+        StubeProblem(status: 403) => _says.deniedRole,
+        FormatException() => _says.linkUnverified,
+        _ => _says.inviteUnconfirmed,
       };
     } finally {
       if (mounted) setState(() => _creating = false);
@@ -600,43 +563,35 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
 
   List<Widget> _actions() {
     if (_left) return const [];
-    if (_creating) return [const StubeLoading(label: 'Creating invitation')];
+    if (_creating) return [StubeLoading(label: _says.inviting)];
     if (_link case final link?) {
       return [
-        const Text(
-          'Share this one-use link privately. It stays valid for seven days unless used or revoked.',
-        ),
+        Text(_says.shareAdvice),
         shareAddressButton(
           link,
-          appName: 'invitation',
+          label: _says.shareInvitation,
           key: const ValueKey('share-invitation'),
         ),
         ?shareError(link),
-        TextButton(onPressed: _dismiss, child: const Text('Done')),
+        TextButton(onPressed: _dismiss, child: Text(_says.done)),
       ];
     }
     if (_attempt?.expired == true) {
       return [
-        const Text(
-          'Too late to retry safely. The first invitation may still be valid.',
-        ),
-        TextButton(onPressed: _dismiss, child: const Text('Done')),
+        Text(_says.inviteTooLate),
+        TextButton(onPressed: _dismiss, child: Text(_says.done)),
       ];
     }
     if (_confirming) {
       return [
-        Text('Invite a member to ${widget.household.name}?'),
-        const Text(
-          'Anyone with the link can join once as a member within seven days.',
-        ),
+        Text(_says.inviteQuestion(widget.household.name)),
+        Text(_says.inviteEffect),
         if (_failure case final message?)
           StubeMessageBlock.error(message: message),
-        TextButton(onPressed: _dismiss, child: const Text('Cancel')),
+        TextButton(onPressed: _dismiss, child: Text(_says.cancel)),
         FilledButton(
           onPressed: () => unawaited(_create()),
-          child: Text(
-            _attempt == null ? 'Create invitation' : 'Retry invitation',
-          ),
+          child: Text(_says.confirmInvite(again: _attempt != null)),
         ),
       ];
     }
@@ -652,7 +607,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
               _confirming = true;
             });
           },
-          child: const Text('Invite a member'),
+          child: Text(_says.invite),
         ),
       TextButton(
         onPressed: () {
@@ -660,7 +615,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
           _memberNotice = null;
           unawaited(_load());
         },
-        child: const Text('Reload'),
+        child: Text(_says.reload),
       ),
     ];
   }
@@ -690,37 +645,21 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
     } on Object catch (error) {
       if (!mounted) return;
       _error = switch (error) {
-        StubeProblem(status: 403) => 'Access denied. Check your household.',
-        _ => 'Could not load household members.',
+        StubeProblem(status: 403) => _says.deniedHousehold,
+        _ => _says.notLoaded,
       };
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
-  String _roleName(String role) => switch (role) {
-    'owner' => 'Owner',
-    'admin' => 'Admin',
-    'member' => 'Member',
-    'guest' => 'Guest',
-    _ => role,
-  };
-
-  String _role(HouseholdMember member) => switch (member.role) {
-    'admin' => 'Household admin',
-    'owner' => 'Household owner',
-    'member' => 'Member',
-    'guest' => 'Guest',
-    _ => member.role,
-  };
-
   @override
   Widget build(BuildContext context) {
     final members = _members;
     return Scaffold(
-      appBar: AppBar(title: const Text('Household members')),
+      appBar: AppBar(title: Text(_says.title)),
       body: _loading
-          ? const StubeLoading(label: 'Loading members')
+          ? StubeLoading(label: _says.loading)
           : StubeActionPage(
               body: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -736,9 +675,7 @@ class _HouseholdMembersPageState extends State<HouseholdMembersPage>
                       widget.household.name,
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
-                    const Text(
-                      'These roles apply to this household only. Server administration is separate.',
-                    ),
+                    Text(_says.rolesAdvice),
                     for (final member in members) ..._member(members, member),
                     if (_manages) ..._invitations(),
                   ],

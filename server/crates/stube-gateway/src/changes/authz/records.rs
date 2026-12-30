@@ -221,3 +221,5 @@ mod rows;
 mod query;
 
 mod export;
+
+mod consumer;

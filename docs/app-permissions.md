@@ -59,7 +59,7 @@ This applies to Stube Photos on Android 13 or later.
 
 This applies to Stube Photos and Stube Hub on iPhone.
 
-**When.** When you save a picture from Stube to your iPhone for the first time. In Stube Photos, choose **Save to device**. In Stube Hub, choose **Send copy**, and then the choice that saves the picture to your iPhone.
+**When.** When you save a picture from Stube to your iPhone for the first time. In Stube Photos, choose **Save to iPhone**. In Stube Hub, choose **Send copy**, and then the choice that saves the picture to your iPhone.
 
 **Why.** The app needs access to add the picture to your photo library.
 

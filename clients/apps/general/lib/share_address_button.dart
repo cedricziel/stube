@@ -9,16 +9,18 @@ mixin AddressSharing<T extends StatefulWidget> on State<T> {
   bool _sharing = false;
   String? _failedAddress;
 
-  /// Anchors the sheet to the button beside the displayed canonical address.
+  /// Anchors the sheet to the button beside the displayed canonical address. It is named after
+  /// [appName], or says [label].
   Widget shareAddressButton(
     String address, {
     String? appName,
+    String? label,
     bool enabled = true,
     Key? key,
   }) => Builder(
     key: key ?? ValueKey(address),
     builder: (button) => IconButton(
-      tooltip: HubTexts.ofScreen(button).shareAddress(appName),
+      tooltip: label ?? HubTexts.ofScreen(button).shareAddress(appName),
       onPressed: enabled && !_sharing ? () => _share(button, address) : null,
       icon: const Icon(Icons.share),
     ),

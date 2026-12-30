@@ -1,11 +1,15 @@
 import '../files_link.dart';
 import 'hub_texts.dart';
+import 'members_texts.dart';
+import 'members_texts_de.dart';
 
 /// Hub in German with "du".
 class GermanHubTexts extends HubTexts {
   /// Creates the texts.
   const GermanHubTexts();
 
+  @override
+  MembersTexts get members => const GermanMembersTexts();
   @override
   String get welcome =>
       'Die Dateien und Apps deiner Familie, auf eurem eigenen Server zu Hause.';
@@ -549,6 +553,8 @@ class FormalGermanHubTexts extends GermanHubTexts {
   /// Creates the texts.
   const FormalGermanHubTexts();
 
+  @override
+  MembersTexts get members => const GermanMembersTexts(formal: true);
   @override
   String get welcome =>
       'Die Dateien und Apps Ihrer Familie, auf Ihrem eigenen Server zu Hause.';

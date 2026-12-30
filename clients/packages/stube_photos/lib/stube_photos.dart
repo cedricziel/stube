@@ -7,6 +7,7 @@ export 'src/album_contributions.dart';
 export 'src/album_share_view.dart';
 export 'src/album_sharing.dart';
 export 'src/byte_size.dart';
+export 'src/device_word.dart';
 export 'src/owner_album_contents_view.dart';
 export 'src/owner_albums_section.dart';
 export 'src/photos_album_card.dart';

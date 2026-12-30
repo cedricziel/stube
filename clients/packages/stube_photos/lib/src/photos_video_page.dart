@@ -4,10 +4,10 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
-
 import 'package:video_player/video_player.dart';
 
 import 'album_removal_question.dart';
+import 'device_word.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_link_problem.dart';
 import 'photos_send_copy.dart';
@@ -338,7 +338,7 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
                             ),
                             if (widget.copies?.saver != null)
                               IconButton(
-                                tooltip: 'Save to device',
+                                tooltip: 'Save to ${deviceWord()}',
                                 icon: const Icon(Icons.download),
                                 onPressed: copy.busy
                                     ? null

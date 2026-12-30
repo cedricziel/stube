@@ -29,7 +29,6 @@ import 'backup/restore_attention.dart';
 import 'backup/run_keeper.dart';
 import 'backup/staging_space.dart' show freeBytesOf;
 import 'backup_pill.dart';
-import 'device_word.dart';
 import 'import/album_guard.dart' show AlbumListing;
 import 'import/albums_adapter.dart' show SdkAlbums;
 import 'import/foreground_import.dart' show ForegroundImport;
@@ -66,6 +65,7 @@ import 'sign_out_ledger.dart';
 import 'signed_in_screen.dart';
 import 'texts/en.dart';
 import 'texts/photos_texts.dart';
+import 'texts/share_words.dart';
 
 /// What Photos asks the server for when it signs in: its own callback and the scopes of
 /// the modules it shows.
@@ -1147,11 +1147,16 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   // The notice that tells a held share to wait for an account; it goes when one opens.
   _SignInNotice? _signInNotice;
 
+  ShareWords _shareWords() => mounted
+      ? ShareWords.inLanguage(StubeLanguageScope.of(context))
+      : const EnglishShareWords();
+
   void _tellShare(String words) {
     if (!mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return;
-    if (words != signInFirstWords && words != openOrSignInWords) {
+    final says = _shareWords();
+    if (words != says.signInFirst && words != says.openOrSignIn) {
       messenger.showSnackBar(SnackBar(content: Text(words)));
       return;
     }
@@ -1340,8 +1345,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           signInWords: () {
             final page = _page;
             if (page is! _Connect && page is! _SignIn) return null;
-            return page.openable.isEmpty ? signInFirstWords : openOrSignInWords;
+            return page.openable.isEmpty
+                ? _shareWords().signInFirst
+                : _shareWords().openOrSignIn;
           },
+          words: _shareWords,
         ),
       );
     }
@@ -3887,6 +3895,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   SnapshotAccountInput _snapshotInputOf(AccountSession session) {
     final record = session.record;
     final revoked = session.tokens.serverConfirmedRevocation;
+    final language = AccountLanguage(
+      session,
+      directories: _services!.directories,
+      httpClient: widget.httpClient,
+    ).saved();
     return SnapshotAccountInput(
       scope: _snapshotScopeOf(session),
       origin: canonicalOrigin(record.server).toString(),
@@ -3894,11 +3907,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       signInId: record.signInId,
       name: record.name,
       email: record.email,
-      language: AccountLanguage(
-        session,
-        directories: _services!.directories,
-        httpClient: widget.httpClient,
-      ).saved(),
+      language: language,
+      says: PhotosTexts.inLanguage(
+        StubeLanguage.ofTag(language) ?? StubeLanguageScope.deviceOf(context),
+      ),
     );
   }
 
