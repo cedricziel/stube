@@ -97,7 +97,7 @@ async fn task_from_the_phone_is_on_the_web() {
     assert_eq!(now["id"], found[0]["id"]);
     assert_eq!(read(&phone, &path).text, done);
     finds(&f, &anna, "Oat", &["tasks/item"]).await;
-    assert_eq!(anna.hits(&f, "almond"), [] as [Value; 0]);
+    assert_eq!(anna.hits(&f, "almond"), Vec::<Value>::new());
 
     // A weekly one belongs to who writes it, in any list.
     let weekly = "DUE;VALUE=DATE:20270105\r\nRRULE:FREQ=WEEKLY\r\n";
@@ -115,7 +115,7 @@ async fn task_from_the_phone_is_on_the_web() {
     let secret = format!("{PRIVATE}gift.ics");
     let tag = created(&phone, &secret, &gift);
     assert_eq!(anna.found(&f, private).len(), 1);
-    assert_eq!(anna.hits(&f, "Present"), [] as [Value; 0]);
+    assert_eq!(anna.hits(&f, "Present"), Vec::<Value>::new());
     assert_eq!(other.send("GET", &secret, &[], "").status, 404);
     assert_eq!(put(&other, &secret, Some(&tag), &gift).status, 412);
     // The same name in one's own list says nothing about the other's.
