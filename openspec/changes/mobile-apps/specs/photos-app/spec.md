@@ -535,6 +535,11 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the name field takes focus and the keyboard's Done action submits only when the corresponding button is enabled
 - **AND** Escape performs the editor's Cancel or Done action without leaving the underlying list or picker, and cannot cancel a pending write
 
+#### Scenario: The album editor's fields and buttons
+
+- **WHEN** a member opens New album or Edit album
+- **THEN** the name and description are boxed fields, and the buttons are as wide as the fields, with the one that creates or saves first
+
 #### Scenario: Distinguish albums with the same name
 
 - **WHEN** a member browses Albums or chooses a destination in Add to album
