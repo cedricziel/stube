@@ -168,11 +168,11 @@ export interface paths {
         get: operations["getCalendarEvent"];
         put: operations["putCalendarEvent"];
         post?: never;
-        /** @description Deletes the event with all its days, or one of them */
+        /** @description Deletes the event with all its days, one of them, or one and all following ones */
         delete: operations["deleteCalendarEvent"];
         options?: never;
         head?: never;
-        /** @description Changes the named fields of an event or of one of its days. Everything else that a calendar app stored stays as it is. A new start or repeat that would lose days that were changed one by one answers 409 until discard_changed_days is true */
+        /** @description Changes the named fields of an event, of one of its days, or of a day and all following ones, which then become an event of their own. Everything else that a calendar app stored stays as it is. A new start or repeat that would lose days that were changed one by one answers 409 until discard_changed_days is true */
         patch: operations["updateCalendarEvent"];
         trace?: never;
     };
@@ -4028,6 +4028,13 @@ export interface components {
             /** @description 1 to 60 characters. Not Private or Household, which say who sees those calendars. */
             name: string;
         };
+        /** @description An event that now ends before a day from which on another one goes on. */
+        CalendarEndedEvent: {
+            /** @description Its new revision, to send in `If-Match`. */
+            etag: string;
+            /** @description The event's global ID. */
+            id: string;
+        };
         /** @description An event as it is stored, and as a form shows it. */
         CalendarEvent: {
             /** @description The revision to send in `If-Match`. */
@@ -4040,6 +4047,13 @@ export interface components {
         };
         /** @description What to change about an event. What is left out stays as it is. */
         CalendarEventChange: {
+            /**
+             * @description This day and all following ones, beside `recurrence_id`. The event then ends before that
+             *     day, and a new event with its own ID goes on from there. Its reminders and its days that
+             *     were changed one by one go along. On the first day it is the whole event.
+             * @default false
+             */
+            and_following?: boolean;
             /**
              * @description Allows a new start or repeat although days that were changed, left out or added
              *     one by one are lost.
@@ -4222,6 +4236,11 @@ export interface components {
             end: string;
             /** @description The revision to send in `If-Match`. */
             etag: string;
+            /**
+             * @description Whether the series starts with this day. From there on, `and_following` is the whole
+             *     event.
+             */
+            first: boolean;
             /** @description The event's global ID. All days of a series share it. */
             id: string;
             place: string | null;
@@ -4287,6 +4306,8 @@ export interface components {
         };
         /** @description An event after a change. */
         CalendarSavedEvent: {
+            /** @description The event that ended, when this one is new and has its following days. */
+            ended?: components["schemas"]["CalendarEndedEvent"];
             /** @description The new revision, to send in `If-Match`. */
             etag: string;
             event: components["schemas"]["CalendarEventFields"];
@@ -8033,6 +8054,8 @@ export interface operations {
     getCalendarEvent: {
         parameters: {
             query?: {
+                /** @description The day in recurrence_id and all following ones. On the first day, the whole event */
+                and_following?: boolean;
                 /** @description One day of a repeating event, by the recurrence_id that the list of occurrences has for it. The whole event when left out */
                 recurrence_id?: string;
             };
@@ -8154,6 +8177,8 @@ export interface operations {
     deleteCalendarEvent: {
         parameters: {
             query?: {
+                /** @description The day in recurrence_id and all following ones. On the first day, the whole event */
+                and_following?: boolean;
                 /** @description One day of a repeating event, by the recurrence_id that the list of occurrences has for it. The whole event when left out */
                 recurrence_id?: string;
             };
@@ -8235,7 +8260,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The event, or the day, after the change. The quoted ETag identifies this revision */
+            /** @description The event, or the day, after the change. The quoted ETag identifies this revision. With and_following it is that of the event in the path, and the answer has both */
             200: {
                 headers: {
                     ETag?: string;

@@ -1677,6 +1677,21 @@ class CalendarDraft {
   };
 }
 
+/// An event that now ends before a day from which on another one goes on.
+class CalendarEndedEvent {
+  const CalendarEndedEvent({required this.etag, required this.id});
+
+  factory CalendarEndedEvent.fromJson(Map<String, dynamic> json) =>
+      CalendarEndedEvent(
+        etag: json['etag'] as String,
+        id: json['id'] as String,
+      );
+
+  final String etag;
+  final String id;
+  Map<String, dynamic> toJson() => {'etag': etag, 'id': id};
+}
+
 /// An event as it is stored, and as a form shows it.
 class CalendarEvent {
   const CalendarEvent({
@@ -1710,6 +1725,7 @@ class CalendarEvent {
 /// What to change about an event. What is left out stays as it is.
 class CalendarEventChange {
   const CalendarEventChange({
+    this.andFollowing,
     this.discardChangedDays,
     this.end,
     this.location,
@@ -1723,6 +1739,9 @@ class CalendarEventChange {
 
   factory CalendarEventChange.fromJson(Map<String, dynamic> json) =>
       CalendarEventChange(
+        andFollowing: json['and_following'] == null
+            ? null
+            : json['and_following'] as bool,
         discardChangedDays: json['discard_changed_days'] == null
             ? null
             : json['discard_changed_days'] as bool,
@@ -1765,6 +1784,7 @@ class CalendarEventChange {
         title: json['title'] == null ? null : json['title'] as String,
       );
 
+  final bool? andFollowing;
   final bool? discardChangedDays;
   final CalendarMoment? end;
   final Patch<String>? location;
@@ -1775,6 +1795,7 @@ class CalendarEventChange {
   final CalendarMoment? start;
   final String? title;
   Map<String, dynamic> toJson() => {
+    if (andFollowing != null) 'and_following': andFollowing!,
     if (discardChangedDays != null) 'discard_changed_days': discardChangedDays!,
     if (end != null) 'end': end!.toJson(),
     if (location != null)
@@ -2188,6 +2209,7 @@ class CalendarOccurrence {
     required this.changed,
     required this.end,
     required this.etag,
+    required this.first,
     required this.id,
     required this.place,
     required this.recurrenceId,
@@ -2204,6 +2226,7 @@ class CalendarOccurrence {
         changed: json['changed'] as bool,
         end: json['end'] as String,
         etag: json['etag'] as String,
+        first: json['first'] as bool,
         id: json['id'] as String,
         place: json['place'] == null ? null : json['place'] as String,
         recurrenceId: json['recurrence_id'] == null
@@ -2220,6 +2243,7 @@ class CalendarOccurrence {
   final bool changed;
   final String end;
   final String etag;
+  final bool first;
   final String id;
   final String? place;
   final String? recurrenceId;
@@ -2233,6 +2257,7 @@ class CalendarOccurrence {
     'changed': changed,
     'end': end,
     'etag': etag,
+    'first': first,
     'id': id,
     'place': place,
     'recurrence_id': recurrenceId,
@@ -2345,24 +2370,29 @@ class CalendarRevision {
 /// An event after a change.
 class CalendarSavedEvent {
   const CalendarSavedEvent({
+    this.ended,
     required this.etag,
     required this.event,
     required this.id,
   });
 
-  factory CalendarSavedEvent.fromJson(Map<String, dynamic> json) =>
-      CalendarSavedEvent(
-        etag: json['etag'] as String,
-        event: CalendarEventFields.fromJson(
-          json['event'] as Map<String, dynamic>,
-        ),
-        id: json['id'] as String,
-      );
+  factory CalendarSavedEvent.fromJson(
+    Map<String, dynamic> json,
+  ) => CalendarSavedEvent(
+    ended: json['ended'] == null
+        ? null
+        : CalendarEndedEvent.fromJson(json['ended'] as Map<String, dynamic>),
+    etag: json['etag'] as String,
+    event: CalendarEventFields.fromJson(json['event'] as Map<String, dynamic>),
+    id: json['id'] as String,
+  );
 
+  final CalendarEndedEvent? ended;
   final String etag;
   final CalendarEventFields event;
   final String id;
   Map<String, dynamic> toJson() => {
+    if (ended != null) 'ended': ended!.toJson(),
     'etag': etag,
     'event': event.toJson(),
     'id': id,
