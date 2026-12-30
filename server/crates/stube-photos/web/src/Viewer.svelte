@@ -316,7 +316,7 @@
     lastShape = shape;
     if (first || !changed) return;
     void tick().then(() => {
-      if (!open || adding) return;
+      if (!open || adding || linking) return;
       const active = focusedElement();
       const stranded =
         !active ||
@@ -726,7 +726,7 @@
   ]);
 
   function onkeydown(event: KeyboardEvent): void {
-    if (!open || adding || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!open || adding || linking || event.altKey || event.ctrlKey || event.metaKey) return;
     // What the window hears of a key in an app says it is on the app, not on the control.
     const [on] = event.composedPath();
     // The player's own controls take the arrow keys, to seek.
