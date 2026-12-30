@@ -99,6 +99,8 @@ export const en = {
       "It is no longer enabled for this household. The window closes when you use it.",
     stopped: "This app stopped working",
     unfit: "This app can't run in this version of Stube",
+    finishFirst:
+      "Finish what you are typing in this window, then open the link again.",
     notHere: "This app is not available in this household.",
     notInBrowser: (app: string) => `${app} cannot be opened in the browser.`,
     noItem: "This item was not found.",

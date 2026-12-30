@@ -318,6 +318,11 @@ A timeline tile SHALL open by pointer, or by `Enter` or `Space` on the active ti
 - **WHEN** a member moves the active tile with the arrow keys, presses `Enter`, then `→` twice and `Esc`
 - **THEN** the viewer showed the third photo after the first and focus returns to the timeline with the third photo's tile active
 
+#### Scenario: Keyboard from the start
+
+- **WHEN** a member opens Photos, presses `Tab` to reach "Skip to photos" (the first control of the app) and activates it, or presses `Enter` on the timeline before any arrow key
+- **THEN** the timeline has the focus with the first photo on screen as its active tile, and `Enter` opens that photo
+
 #### Scenario: Preview cannot be shown
 
 - **WHEN** the preview of the shown asset fails to load

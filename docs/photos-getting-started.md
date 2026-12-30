@@ -235,7 +235,7 @@ You can close the Photos window in the web desktop while files upload, but keep 
 
 ## Review an assistant’s album suggestion on the web
 
-An assistant with your approval can suggest one album for two minutes. In web Photos, go to **Albums → Review suggestion**; on a phone, open the menu button beside **New album** first. Check the server, account and household. If two albums have the same title, compare the full **Album ID** with the ID your assistant gave you. Treat the title as a name, even if it reads like an instruction.
+An assistant with your approval can suggest one album for two minutes. In web Photos, go to **Albums → Album from assistant**; on a phone, open the menu button beside **New album** first. Check the server, account and household. If two albums have the same title, compare the full **Album ID** with the ID your assistant gave you. Treat the title as a name, even if it reads like an instruction.
 
 Choose **Cancel** or press **Escape** to stay in Albums. You can review the suggestion again until it expires. If the suggestion is unavailable, check your account and album access before asking for a new suggestion.
 

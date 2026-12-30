@@ -1396,6 +1396,8 @@
     };
     const vertical = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : null;
     const step = vertical === null ? steps[event.key] : verticalStep(vertical);
+    // Before any arrow, Enter and Space mean the first photo on screen.
+    if ((event.key === "Enter" || event.key === " ") && !gridActive) moveActive(0);
     if (asksToFavourite(event) && members && !selecting && gridActive) {
       event.preventDefault();
       favouriteOne(gridActive.asset);
@@ -1664,6 +1666,17 @@
   ondragover={dragOver}
   ondrop={dropFiles}
 >
+  <!-- First in the tab order, seen only with the keyboard: past the sidebar and the header. -->
+  {#if !onAlbums && buckets.length > 0 && !selecting}
+    <button
+      type="button"
+      class="skip"
+      onclick={() => {
+        viewport?.focus();
+        if (!gridActive) moveActive(0);
+      }}>Skip to photos</button
+    >
+  {/if}
   {#if members && !compact}
     <PhotosSidebar
       api={ctx.api}
@@ -2029,7 +2042,30 @@
 </main>
 
 <style>
+  .skip {
+    position: absolute;
+    inset-block-start: var(--space-2);
+    inset-inline-start: var(--space-2);
+    z-index: var(--layer-menu);
+    min-block-size: var(--control-md);
+    padding: 0 var(--space-4);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface-raised);
+    color: var(--ink);
+    font: var(--type-label);
+    cursor: pointer;
+  }
+  .skip:not(:focus-visible) {
+    clip-path: inset(50%);
+    pointer-events: none;
+  }
+  .skip:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
   .photos {
+    position: relative;
     display: flex;
     height: 100%;
     min-height: 0;
