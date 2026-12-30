@@ -233,5 +233,56 @@ void main() {
       await tester.pump();
       expect(retry.hitTestable(), findsOneWidget);
     });
+
+    testWidgets(
+      'the motion title keeps clear of a side cutout, ${language.name}',
+      (tester) async {
+        useLargeTextPhone(tester);
+        // On its side, with the camera cut into the left edge.
+        tester.view.physicalSize = const Size(600, 390);
+        tester.view.padding = const FakeViewPadding(left: 44);
+        final locks = (await tester.runAsync(
+          () => Directory.systemTemp.createTemp('photos-large-text'),
+        ))!;
+        addTearDown(() => locks.deleteSync(recursive: true));
+        final session = (await tester.runAsync(() => sendCopySession(locks)))!;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: StubeTheme.light(),
+            builder: (_, child) =>
+                StubeLanguageScope(language: language, child: child!),
+            home: PhotosVideoPage(
+              assetId:
+                  'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-000000000001',
+              session: session,
+              isCurrent: () => true,
+              motion: true,
+              createClient: ({required session, required isCurrent}) =>
+                  OwnerAlbumContentsClient(
+                    session: session,
+                    httpClient: MockClient((_) async => http.Response('', 200)),
+                    isCurrent: isCurrent,
+                    onAuthenticationFailure: (_) async {},
+                    endSessionOnAuthenticationFailure: false,
+                  ),
+              onReauthenticationRequired: () {},
+            ),
+          ),
+        );
+        for (var i = 0; i < 10; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+
+        final title = find.text(
+          language == StubeLanguage.english
+              ? 'Motion photo'
+              : 'Foto mit Bewegung',
+        );
+        expect(tester.getRect(title).left, greaterThanOrEqualTo(44));
+      },
+    );
   }
 }
