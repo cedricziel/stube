@@ -31,14 +31,14 @@ const PATH: &str = "/status";
 struct PhotosStatus {
     /// Null on a server that cannot read photos.
     intelligence: Option<PhotosIntelligence>,
-    /// Photos in mounted folders; null unless the caller manages the household and it has some.
+    /// Photos and videos in mounted folders; null unless the caller manages the household and it has some.
     mounted: Option<MountedPhotos>,
 }
 
-/// How far Photos is with the photos in mounted folders.
+/// How far Photos is with the photos and videos in mounted folders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 pub(crate) struct MountedPhotos {
-    /// All photos in mounted folders.
+    /// All photos and videos in mounted folders.
     #[schema(minimum = 0)]
     pub(crate) total: i64,
     /// Those that are not read yet.
@@ -150,7 +150,7 @@ pub(crate) fn route(hook: &Hook) -> RouteSpec {
         .description(Some(
             "Whether photos are found by what they show, and whether some are still being read. \
              People who manage the household also learn how the photo worker is, and how many \
-             photos in mounted folders are read.",
+             photos and videos in mounted folders are read.",
         ))
         .response("200", json_response("The status", "PhotosStatus"))
         .response(
@@ -179,7 +179,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "Says whether photos are found by what they show (`semantic.enabled`), and whether the \
          library is still being read for the first time (`semantic.reading`), so that a search \
          can miss photos. For people who manage the household `worker.state` says how the photo \
-         worker is, and `mounted` how many photos in mounted folders there are (`total`), how \
+         worker is, and `mounted` how many photos and videos in mounted folders there are (`total`), how \
          many are not read yet (`waiting`), and whether they wait until the server has more room \
          (`waits_for_room`).",
     )

@@ -6772,10 +6772,10 @@
         "type": "object"
       },
       "MountedPhotos": {
-        "description": "How far Photos is with the photos in mounted folders.",
+        "description": "How far Photos is with the photos and videos in mounted folders.",
         "properties": {
           "total": {
-            "description": "All photos in mounted folders.",
+            "description": "All photos and videos in mounted folders.",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
@@ -9089,7 +9089,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/MountedPhotos",
-                "description": "Photos in mounted folders; null unless the caller manages the household and it has some."
+                "description": "Photos and videos in mounted folders; null unless the caller manages the household and it has some."
               },
               {
                 "type": "null"
@@ -24280,7 +24280,7 @@
     },
     "/api/photos/v1/status": {
       "get": {
-        "description": "Whether photos are found by what they show, and whether some are still being read. People who manage the household also learn how the photo worker is, and how many photos in mounted folders are read.",
+        "description": "Whether photos are found by what they show, and whether some are still being read. People who manage the household also learn how the photo worker is, and how many photos and videos in mounted folders are read.",
         "operationId": "getPhotosStatus",
         "responses": {
           "200": {
