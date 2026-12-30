@@ -67,8 +67,9 @@
 <p class="type-body muted">{reach(server)}</p>
 <Tabs label={t.phone.device} tabs={devices}>
   {#snippet panel(system)}
-    {@const steps =
-      system === "iphone"
+    {@const steps = phone.reminders
+      ? t.phone.reminders[system]
+      : system === "iphone"
         ? t.phone.iphone(app, phone.account)
         : system === "mac"
           ? t.phone.mac(phone.account)
@@ -78,7 +79,9 @@
     {/if}
     <ol>
       {#each steps as step (step)}<li>{step}</li>{/each}
-      {#if system !== "android"}<li>{t.phone.use(app, phone.account)}</li>{/if}
+      {#if system !== "android" && !phone.reminders}
+        <li>{t.phone.use(app, phone.account)}</li>
+      {/if}
       {#if contacts}
         <li>
           {t.phone.check}

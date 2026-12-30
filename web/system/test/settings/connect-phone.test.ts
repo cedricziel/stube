@@ -36,6 +36,7 @@ const api = {
     modules: [
       { id: "calendar", protocols: ["caldav"] },
       { id: "contacts", protocols: ["carddav"] },
+      { id: "tasks", protocols: ["caldav"] },
       { id: "music", protocols: ["subsonic"] },
     ],
   },
@@ -115,6 +116,29 @@ describe("Settings: connect a phone", () => {
     expect(screen.getByText(/Private for your own events/)).toBeTruthy();
     await user.click(screen.getByRole("tab", { name: "Android" }));
     expect(screen.getByText(/Select Private and Household/)).toBeTruthy();
+  });
+
+  it("connects_tasks_to_the_reminders", async () => {
+    const user = userEvent.setup();
+    const { el } = connect("tasks");
+    await phones();
+    expect(
+      screen.getByRole("heading", { name: "Connect a phone to Tasks" }),
+    ).toBeTruthy();
+    expect(screen.getByText("https://home.example/dav/tasks/")).toBeTruthy();
+    expect(
+      screen.getByText(/Apps, Reminders and Reminders Accounts/),
+    ).toBeTruthy();
+    expect(screen.getByText(/names they have in Stube/)).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "Mac" }));
+    expect(screen.getByText(/Turn on Reminders/)).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "Android" }));
+    expect(
+      screen.getByText(/an app for tasks that works with it/),
+    ).toBeTruthy();
+    // Its lists have names of their own.
+    expect(screen.queryByText(/Household|Calendar|events/)).toBeNull();
+    expect(await axeViolations(el)).toEqual([]);
   });
 
   it("lists_only_this_app_and_household", async () => {

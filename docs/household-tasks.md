@@ -68,6 +68,35 @@ On the web, right-click a task or a list to open its actions. On a touch screen,
 
 Household search finds list names, item names and chore names. Select a result to open its list, on the web or in Stube Hub. In Hub, search from **Settings** with **Search household**. Only members who can use Tasks get results. Deleted tasks and those in lists that only you see do not appear.
 
+## Use your lists in the app for reminders
+
+Your lists can also be in **Reminders** on an iPhone, iPad or Mac, or in an app for tasks on Android. Tick off, add and change tasks there or in Stube. Every list that you can use in Stube is there with the same name. Your server needs HTTPS.
+
+No one has tried this on a real device yet. The words on your device can differ.
+
+1. On the device itself, open **Tasks** on the web, in Safari on an Apple device. Select **Connect a phone** below the tasks, then **Set up this device**. To set up a phone or tablet from a computer, choose **Set up another device** there and scan the code.
+2. Check the device name and the apps. Every app that is on in your household is selected, and each one gets its own account on the device.
+3. Follow the next page. [Set up an iPhone, iPad or Mac](household-contacts.md#set-up-an-iphone-ipad-or-mac) explains the steps on Apple devices.
+
+On Android, install **DAVx5** and an app for tasks that works with it. The page then has one button for Calendar and Contacts and one for Tasks, because DAVx5 finds one calendar address in each account. Use one after the other, and give the second account another name. In the account for Tasks, select your lists under CalDAV and nothing under CardDAV. Otherwise you see your contacts twice.
+
+If Stube already set up the device without Tasks:
+
+- **iPhone, iPad or Mac:** use the same device name and leave all apps selected. The new file replaces the old one, so a file with Tasks alone would take Calendar and Contacts off the device.
+- **Android:** select only Tasks. The account that is there stays.
+
+To connect by hand:
+
+1. Select **Connect a phone**. The page shows the server address, which ends in `/dav/tasks/`, and your username.
+2. Choose **Create app password** and name the phone. The password opens Tasks only and is shown once.
+3. Add the account on the device.
+   - **iPhone:** open **Settings → Apps → Reminders → Reminders Accounts → Add Account → Other → Add CalDAV Account**. Turn on **Reminders** for it.
+   - **Mac:** open **System Settings → Internet Accounts → Add Account → Add Other Account → CalDAV account**. If the Mac asks for an account type, choose **Manual**. Turn on **Reminders** for it.
+   - **Android:** add the account in an app that syncs CalDAV.
+4. Stop if the device asks to merge or upload its own reminders.
+
+You cannot add, rename or delete a list on the device. Do that in Stube. **Connected phones** on the same page lists the devices, and **Disconnect** ends the connection of one.
+
 ## What happens when someone leaves
 
 Tasks in a shared list stay in the household. Nobody can read the lists that only the person who left could see, and they are kept for 30 days. Whoever joins the same household again in that time finds them as before. After that they are deleted. To take your tasks with you, use **Settings → My data → Export my data** on the web before you leave. The export of a whole household leaves private lists out and says so.

@@ -140,6 +140,25 @@ export const deFormal: Texts = {
       "Fügen Sie in dieser App ein Konto mit Serveradresse, Benutzername und App-Passwort hinzu.",
       `Wählen Sie „Private“ und „Household“ aus und lassen Sie die App synchronisieren. Beide erscheinen dann in der App „${app}“ auf Ihrem Handy.`,
     ],
+    reminders: {
+      iphone: [
+        "Öffnen Sie auf dem iPhone „Einstellungen“, dann „Apps“, „Erinnerungen“ und „Erinnerungen-Accounts“.",
+        "Tippen Sie auf „Account hinzufügen“, dann auf „Andere“ und auf „CalDAV-Account“.",
+        "Geben Sie Serveradresse, Benutzername und App-Passwort ein. Schalten Sie „Erinnerungen“ ein und sichern Sie den Account.",
+        "Ihre Listen erscheinen in „Erinnerungen“ mit den Namen, die sie in Stube haben. Lehnen Sie ab, wenn das Gerät etwas zusammenführen oder hochladen will.",
+      ],
+      mac: [
+        "Öffnen Sie auf dem Mac die Systemeinstellungen und dort „Internetaccounts“.",
+        "Klicken Sie auf „Account hinzufügen“, dann auf „Anderen Account hinzufügen“ und auf „CalDAV-Account“.",
+        "Geben Sie Benutzername, App-Passwort und Serveradresse ein. Wenn der Mac nach dem Accounttyp fragt, wählen Sie „Manuell“.",
+        "Schalten Sie „Erinnerungen“ ein. Dort erscheinen Ihre Listen mit den Namen, die sie in Stube haben. Lehnen Sie ab, wenn der Mac etwas zusammenführen oder hochladen will.",
+      ],
+      android: [
+        "Installieren Sie eine App, die CalDAV synchronisiert, und eine Aufgaben-App, die mit ihr zusammenarbeitet.",
+        "Fügen Sie in der ersten App ein Konto mit Serveradresse, Benutzername und App-Passwort hinzu.",
+        "Wählen Sie Ihre Listen aus und lassen Sie die App synchronisieren. Sie erscheinen dann in der Aufgaben-App.",
+      ],
+    },
     use: (app, account) =>
       `Verwenden Sie in „${app}“ den Eintrag „Private“ für Ihre eigenen ${account === "CardDAV" ? "Kontakte" : "Termine"} und „Household“ für gemeinsame. Lehnen Sie ab, wenn das Gerät etwas zusammenführen oder hochladen will.`,
     check:
@@ -150,7 +169,7 @@ export const deFormal: Texts = {
   deviceSetup: {
     ...de.deviceSetup,
     intro:
-      "Bringt Ihre Kalender und Kontakte in die Apps, die schon auf einem Gerät sind. Sie tippen weder Adresse noch Passwort ein. Für Fotos und Dateien gibt es eigene Apps von Stube.",
+      "Verbindet die Apps, die schon auf einem Gerät sind, zum Beispiel den Kalender. Sie wählen aus, was sie zeigen, und tippen weder Adresse noch Passwort ein. Für Fotos und Dateien gibt es eigene Apps von Stube.",
     fromHere:
       "Ein Handy oder Tablet richten Sie von hier aus mit einem Code ein. Auf einem Mac öffnen Sie diese Seite dort und wählen",
     fileAdvice:
@@ -164,7 +183,7 @@ export const deFormal: Texts = {
     beforeFile:
       "Verwenden Sie Safari. Andere Browser bieten vielleicht nicht an, die Datei zu installieren.",
     removeOld:
-      "Haben Sie Kalender oder Kontakte früher schon von Hand auf dem Gerät eingerichtet? Dann entfernen Sie diese Accounts dort zuerst. Sonst sehen Sie alles doppelt.",
+      "Haben Sie eine der Apps unten früher schon von Hand auf dem Gerät eingerichtet? Dann entfernen Sie diesen Account dort zuerst. Sonst sehen Sie alles doppelt.",
     nameAdvice: "Sie finden ihn in der Liste der verbundenen Handys.",
     replaces: (name) =>
       `${name} ist schon verbunden. Die neue Verbindung ersetzt die alte, sobald das Gerät sie verwendet. Für ein anderes Gerät geben Sie einen anderen Namen ein.`,

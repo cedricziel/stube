@@ -245,6 +245,26 @@ export const en = {
       "In that app, add an account with the server address, username and app password.",
       `Select Private and Household and let the app sync. They then appear in your phone’s ${app.toLowerCase()} app.`,
     ],
+    /** The same for Tasks, whose lists go to the app for reminders. */
+    reminders: {
+      iphone: [
+        "Open the iPhone’s Settings, then Apps, Reminders and Reminders Accounts.",
+        "Tap Add Account, then Other, then Add CalDAV Account.",
+        "Enter the server address, username and app password. Turn on Reminders, then save.",
+        "Your lists appear in Reminders with the names they have in Stube. Decline any offer to merge or upload.",
+      ],
+      mac: [
+        "Open System Settings on the Mac, then Internet Accounts.",
+        "Click Add Account, then Add Other Account, then CalDAV account.",
+        "Enter the username, app password and server address. If the Mac asks for an account type, choose Manual.",
+        "Turn on Reminders. Your lists appear there with the names they have in Stube. Decline any offer to merge or upload.",
+      ],
+      android: [
+        "Install an app that syncs CalDAV and an app for tasks that works with it.",
+        "In the first app, add an account with the server address, username and app password.",
+        "Select your lists and let the app sync. They then appear in the app for tasks.",
+      ],
+    },
     use: (app: string, account: Account) =>
       `In ${app}, use Private for your own ${account === "CardDAV" ? "contacts" : "events"} and Household for shared ones. Decline any offer to merge or upload.`,
     check:
@@ -255,7 +275,7 @@ export const en = {
   /** Setting a device up with a code or a file. */
   deviceSetup: {
     intro:
-      "Adds your calendars and contacts to the apps that are already on a device. You type no address and no password. Photos and Files have their own Stube apps.",
+      "Connects the apps that are already on a device, such as its calendar. You choose what they show, and type no address and no password. Photos and Files have their own Stube apps.",
     /** Before the name of the button `here`. */
     fromHere:
       "Set up a phone or tablet from here with a code. On a Mac, open this page there and choose",
@@ -276,7 +296,7 @@ export const en = {
       "Android needs an extra app for this. Install the app DAVx5 first.",
     beforeFile: "Use Safari. Other browsers may not offer to install the file.",
     removeOld:
-      "If you added Calendar or Contacts to the device by hand before, remove those accounts from it first. Otherwise you see everything twice.",
+      "If you added one of the apps below to the device by hand before, remove that account from it first. Otherwise you see everything twice.",
     nameAdvice: "You see it in the list of connected phones.",
     replaces: (name: string) =>
       `${name} is already connected. This setup replaces that connection once the device uses it. For another device, enter another name.`,

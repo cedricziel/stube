@@ -236,18 +236,18 @@ in **Admin → Apps**. Each person connects with their own account.
 No one has tried this on a real device yet. The words on your device can differ. If a
 step fails, connect by hand as described below.
 
-If you added Calendar or Contacts of this household to the device by hand before, remove
-those accounts from the device first. Otherwise you see everything twice.
+If you added Calendar, Contacts or Tasks of this household to the device by hand before,
+remove those accounts from the device first. Otherwise you see everything twice.
 
 1. On the device itself, open **Contacts** in Hub or on the web in Safari. Choose
    **Connect a phone** and then **Set up this device**. Hub continues in your default
    browser, which must be Safari.
-2. Check the device name and the apps. Contacts and Calendar are both selected. The server may
+2. Check the device name and the apps. Every app that is on is selected. The server may
    ask for a new sign-in first. If the name is already connected, the setup replaces that
    connection as soon as the device uses the new one. A connection that also opens an app
    you did not choose stays. You can disconnect it in **Connected phones**.
 3. The next page names the server, the account and the device. Check that the account is
-   yours. With someone else's link, what you add to your calendar and contacts goes to
+   yours. With someone else's link, what you add to these apps on the device goes to
    them. Choose **Download setup file**. The link works once and for 10 minutes. It also
    ends when you sign out of Stube or change your password. If no file arrives, choose
    **No file arrived** on the same page.
