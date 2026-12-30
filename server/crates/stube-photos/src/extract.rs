@@ -1053,6 +1053,29 @@ pub(crate) mod tests {
         out
     }
 
+    /// Which of the marks of [`with_private_metadata`] `bytes` hold, and whether an EXIF or XMP
+    /// block is there at all, which is where the position would be.
+    fn private_marks(bytes: &[u8]) -> Vec<&'static str> {
+        [
+            "SECRETCAPTION",
+            "SECRETMAKE",
+            "SECRETCAMERA",
+            "SECRETAUTHOR",
+            "SECRETXMP",
+            "SECRETCOMMENT",
+            "Exif",
+            "EXIF",
+            "xmpmeta",
+        ]
+        .into_iter()
+        .filter(|mark| {
+            bytes
+                .windows(mark.len())
+                .any(|window| window == mark.as_bytes())
+        })
+        .collect()
+    }
+
     /// What a share link serves is a derivative and nothing else, so none of them may hold
     /// anything the original says about the photo.
     #[tokio::test]
@@ -1062,6 +1085,20 @@ pub(crate) mod tests {
         let db = test_db.db();
         let home = household(db, "Photos").await;
         let original = with_private_metadata(include_bytes!("../testdata/derive-worker.jpg"));
+        // The control: the marks are in the original, and the search for them finds them.
+        assert_eq!(
+            private_marks(&original),
+            [
+                "SECRETCAPTION",
+                "SECRETMAKE",
+                "SECRETCAMERA",
+                "SECRETAUTHOR",
+                "SECRETXMP",
+                "SECRETCOMMENT",
+                "Exif",
+                "xmpmeta",
+            ]
+        );
         let (asset, _) = insert_asset(
             db,
             home,
@@ -1082,9 +1119,20 @@ pub(crate) mod tests {
         .unwrap();
         tx.commit().await.unwrap();
         let blobs = Arc::new(MemoryBlobs::default());
-        let ctx = context_with_blobs(
+        // Every format a derivative can be stored in.
+        let mut config = crate::test_support::pairing_off();
+        config["derivatives"] = json!({"extra_formats": ["avif", "webp", "jpeg"]});
+        let ctx = context_with_config(
+            config,
             db,
-            original,
+            Arc::new(FixtureContent {
+                bytes: original,
+                etag: "etag-v1".to_owned(),
+                media_type: "image/jpeg".to_owned(),
+                offline: false,
+                sidecars: vec![],
+            }),
+            Arc::new(stube_testkit::fakes::AllModulesOn),
             Arc::new(JobsRecorder::default()),
             Arc::new(EventRecorder::default()),
             Arc::<MemoryBlobs>::clone(&blobs),
@@ -1102,16 +1150,22 @@ pub(crate) mod tests {
 
         assert_eq!(outcome, JobOutcome::Done);
         let stored: Vec<_> = blobs.0.lock().unwrap().values().cloned().collect();
-        assert!(stored.len() >= 2, "a thumbnail and a preview");
-        for bytes in stored {
-            for secret in [&b"SECRET"[..], b"Exif", b"EXIF", b"xmpmeta"] {
-                assert!(
-                    !bytes.windows(secret.len()).any(|window| window == secret),
-                    "a derivative holds {}",
-                    String::from_utf8_lossy(secret)
-                );
-            }
+        // A thumbnail and a preview, each as WebP, JPEG and AVIF.
+        assert_eq!(stored.len(), 6);
+        for bytes in &stored {
+            let kind = bytes.get(..12).unwrap_or_default();
+            assert_eq!(private_marks(bytes), [""; 0], "{kind:?}");
         }
+        let holds = |mark: &[u8]| {
+            stored
+                .iter()
+                .filter(|bytes| bytes.windows(mark.len()).any(|window| window == mark))
+                .count()
+        };
+        assert_eq!(
+            (holds(b"WEBP"), holds(b"JFIF"), holds(b"ftypavif")),
+            (2, 2, 2)
+        );
     }
 
     async fn assert_pending_photo_thumbnail(
