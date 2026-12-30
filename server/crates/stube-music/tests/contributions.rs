@@ -147,8 +147,8 @@ fn assert_music_events(collected: &Collected) {
         .collect();
     assert_eq!(
         event_types.len(),
-        12,
-        "Music declares twelve library events"
+        13,
+        "Music declares thirteen library events"
     );
     assert!(
         event_types

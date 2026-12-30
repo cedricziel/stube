@@ -349,15 +349,14 @@ async fn retire_track_for_non_audio(
     file_id: Uuid,
     version: i64,
 ) -> Result<bool, ErrorCode> {
-    let Some((track_id, stored_version, trashed, track_revision)) =
-        track_state(tx, file_id).await?
+    let Some((track_id, stored_version, _, track_revision)) = track_state(tx, file_id).await?
     else {
         return Ok(true);
     };
     if version <= stored_version {
         return Ok(false);
     }
-    remove_track(ctx, tx, scope, event, track_id, trashed, track_revision).await?;
+    remove_track(ctx, tx, scope, event, track_id, track_revision).await?;
     Ok(true)
 }
 
@@ -391,7 +390,7 @@ async fn handle_file_visibility(
         } else if was_trashed == Some(false) {
             crate::assemble::enqueue(ctx, tx).await?;
             let version = revision(tx, track_id).await?;
-            crate::events::publish_track(ctx, tx, crate::events::TRACK_DELETED, track_id, version)
+            crate::events::publish_track(ctx, tx, crate::events::TRACK_TRASHED, track_id, version)
                 .await?;
         }
     } else if let Some(image) = folder_image(&file.data.name) {
@@ -554,14 +553,12 @@ async fn delete_file(
     file_id: Uuid,
     version: i64,
 ) -> Result<(), ErrorCode> {
-    if let Some((track_id, stored_version, trashed, track_revision)) =
-        track_state(tx, file_id).await?
-    {
+    if let Some((track_id, stored_version, _, track_revision)) = track_state(tx, file_id).await? {
         // Files deletes a trashed file at the version it was trashed with.
         if version < stored_version {
             return Ok(());
         }
-        remove_track(ctx, tx, scope, event, track_id, trashed, track_revision).await?;
+        remove_track(ctx, tx, scope, event, track_id, track_revision).await?;
     }
     let removed = sqlx::query(
         "DELETE FROM m_music.folder_images WHERE household_id=core.current_household() \
@@ -587,7 +584,6 @@ async fn remove_track(
     scope: &TxScope,
     event: &EventEnvelope,
     track_id: Uuid,
-    trashed: bool,
     track_revision: i64,
 ) -> Result<(), ErrorCode> {
     let event_data = crate::events::track_event_data(tx, track_id).await?;
@@ -619,20 +615,17 @@ async fn remove_track(
             })?;
     }
     crate::assemble::enqueue(ctx, tx).await?;
-    if !trashed {
-        let removal = track_revision.saturating_add(1);
-        crate::events::publish(
-            ctx,
-            tx,
-            crate::events::TRACK_DELETED,
-            event_data.0,
-            event_data.1,
-            removal,
-        )
-        .await?;
-        crate::search::remove(ctx, tx, "track", track_id, removal).await?;
-    }
-    Ok(())
+    let removal = track_revision.saturating_add(1);
+    crate::events::publish(
+        ctx,
+        tx,
+        crate::events::TRACK_DELETED,
+        event_data.0,
+        event_data.1,
+        removal,
+    )
+    .await?;
+    crate::search::remove(ctx, tx, "track", track_id, removal).await
 }
 
 #[derive(Debug, Deserialize)]
@@ -1981,7 +1974,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "dev.stube.music.track.created",
-                "dev.stube.music.track.deleted"
+                "dev.stube.music.track.trashed"
             ]
         );
         assert_eq!(published[1].subject_version, Some(1));
@@ -2037,7 +2030,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "dev.stube.music.track.created",
-                "dev.stube.music.track.deleted",
+                "dev.stube.music.track.trashed",
                 "dev.stube.music.track.created"
             ]
         );
@@ -2295,6 +2288,16 @@ mod tests {
             let event = file_event(&fixture, &kind, 2, gone.clone());
             deliver(&fixture, &event).await.unwrap();
         }
+        let events = fixture.world.events.published();
+        let types: Vec<&str> = events.iter().map(|event| event.type_.as_str()).collect();
+        assert_eq!(
+            types,
+            [
+                "dev.stube.music.track.created",
+                "dev.stube.music.track.trashed",
+                "dev.stube.music.track.deleted"
+            ]
+        );
 
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
         let kept = sqlx::query_scalar::<_, bool>(
