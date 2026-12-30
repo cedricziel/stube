@@ -135,6 +135,11 @@ impl Store {
             .ok_or_else(|| Problem::core(CoreProblem::Forbidden))
     }
 
+    /// The lists that the caller may use, the household's deleted ones too.
+    pub(crate) fn lists(&self) -> &[Uuid] {
+        &self.lists
+    }
+
     pub(crate) fn is_private(&self, list: Uuid) -> bool {
         self.private == Some(list)
     }

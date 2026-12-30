@@ -75,11 +75,14 @@ About 450 lines. A person keeps the club's numbers apart from the family's.
 
 ## 9. Tasks in the phone's reminders
 
-Two pull requests, about 450 and 450 lines: reading `VTODO`, then the address. A person ticks off
+Four pull requests, about 450 lines each: reading `VTODO`, the address to read from, writing
+to it, and the questions and dates that go with phone text. A person ticks off
 milk in the shop with the phone's own app.
 
 - [x] 9.1 Start with `changing_a_task_keeps_every_other_line`, `reads_tasks_of_common_phones` and `refuses_what_is_not_one_task` in `stube-ical`.
-- [ ] 9.2 Start with `phone_finds_every_list_with_its_name`, `foreign_deleted_and_unknown_lists_answer_alike`, `task_from_the_phone_is_on_the_web`, `web_change_keeps_notes_and_alarms`, `phone_completes_a_weekly_task`, `other_repeats_are_kept`, `removed_member_gets_nothing` and `phone_cannot_rename_or_add_a_list`. Add `/dav/tasks/`.
+- [x] 9.2 Start with `phone_finds_every_list_with_its_name`, `a_task_reads_as_on_the_web`, `foreign_deleted_and_unknown_lists_answer_alike`, `a_task_that_moved_cannot_be_followed`, `removed_member_gets_nothing`, `phone_cannot_rename_or_add_a_list` and `a_phone_asks_within_limits`. Add `/dav/tasks/`, to read only.
+- [ ] 9.3 Start with `task_from_the_phone_is_on_the_web`, `web_change_keeps_notes_and_alarms`, `phone_completes_a_weekly_task`, `other_repeats_are_kept` and `a_phone_and_the_web_at_once`. Keep what a phone writes, also in exports and after leaving.
+- [ ] 9.4 Ask before phone text gets a larger audience, always when an assistant moves a task with a reminder. Refuse to tick off other repeats. Move alarms with a fixed time.
 
 ## 10. Connect the reminders
 

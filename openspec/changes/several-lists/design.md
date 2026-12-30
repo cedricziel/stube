@@ -156,6 +156,13 @@ both accounts on a phone in one step. `/.well-known/caldav` stays with Calendar.
 | `/dav/tasks/private/` | Private |
 | `/dav/tasks/<uuid>/` | Every other list, household or added, with its name |
 
+- A list that the person cannot use, a deleted one and an unknown one give the same 404. That
+  comes before any ETag is looked at, so an old one never gets 304 or 412.
+- The ETag of a task is its ID and revision. Every change raises the revision, and a moved
+  task has another ID. A task that no phone wrote is `<id>.ics`, made from its fields.
+- One request has room for 200 names in 64 KiB, one answer for 8 MiB, as for calendars. A
+  request that names a file outside its list is refused as a whole with 400, before any task is
+  looked up.
 - Each list says `supported-calendar-component-set` `VTODO`, and privileges as in decision 9
   of `several-calendars`.
 - A task to tick off is one `VTODO`. `SUMMARY` is its name, `STATUS` and `COMPLETED` whether it

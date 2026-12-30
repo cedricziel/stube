@@ -20,6 +20,7 @@ mod api;
 mod batch;
 pub mod chores;
 mod corrections;
+mod dav;
 mod deletions;
 mod lists;
 mod moves;
@@ -152,6 +153,9 @@ impl Module for Tasks {
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         api::contribute(contributions)?;
+        for route in dav::routes() {
+            contributions.add(route);
+        }
         deletions::contribute(contributions, self.0.clone());
         search::contribute(contributions, &self.0);
         contributions.add(item_type());
