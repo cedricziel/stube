@@ -308,7 +308,12 @@ void main() {
       await refuse(tester);
 
       expect(tester.takeException(), isNull, reason: 'no overflow');
-      for (final shown in [find.text(_refused), find.text(_notice)]) {
+      // In the narrower line under a boxed field, the message may carry a place
+      // to break after its dot.
+      final refused = find.byWidgetPredicate(
+        (w) => w is Text && w.data?.replaceAll('\u200B', '') == _refused,
+      );
+      for (final shown in [refused, find.text(_notice)]) {
         await tester.ensureVisible(shown);
         await tester.pump();
         final rect = tester.getRect(shown);

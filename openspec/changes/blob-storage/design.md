@@ -173,6 +173,10 @@ server_side_encryption = ""       # "", "AES256", "aws:kms"
 
 Sizes are integers or `<n><unit>` with `B`, `KiB`…`TiB` or `KB`…`TB`; durations are `0` or `<n>` with `s`, `m`, `h` or `d`. Secrets follow the core's `_FILE` convention for environment variables (R45). With `backend = "s3"` and no `blobs.s3.bucket`, startup fails naming that key.
 
+**Marker.** An unmounted disk leaves an empty directory that takes writes, and the probe cannot tell it from the storage. So the storage carries `<root>/.stube-storage` with an id, and `core.blob_storage` (one row, instance scope, migration `0003_blob_storage.sql`) records the same id. It is outside `v1`, so the orphan search and the backup never see it. `BlobStore::check_storage` runs before the content is written, and after it is written but before the object is looked for, so content written below an absent disk is not found once the disk is back. Creating an upload and its last append check too, before bytes are sent in vain and while the upload is still `open`. The oldest blobs decide at the first start because newer ones may lie below an absent disk. The blobs also decide when the ids differ or the database has none, as after a restore of a database and a storage from different times: a wrong refusal would stop uploads on a healthy server. The database then takes the marker's id, never the other way round, so that a second server on the same storage is not cut off; the takeover of a different id is logged. An old copy of this server's own storage carries the same id and is not told apart; this is accepted. The error is `BlobError::Backend` (500), which every client retries; a 503 with a sentence a person understands needs a new SDK variant and follows separately.
+
+One case is not noticed: a server whose database knows no stored blob, with or without a recorded id, and whose disk is missing at the start. It has nothing to compare with, and refusing would block every new server.
+
 ### 4. Schema `core` (migration `stube-blobs/0001_blobs.sql`, forward-only)
 
 ```sql
@@ -585,6 +589,7 @@ If the household quota cannot fit the ZIP, `put` returns `InsufficientStorage { 
 - **Forward.** Migration `0001_blobs.sql` creates the seven tables in schema `core` and applies the RLS helpers. It touches no existing table. On first start, the backend probe writes `v1/README.txt`.
 - **Rollback (R23).** Restore the pre-upgrade database backup and run the previous binary. The objects stay on disk and are recoverable through the manifest. Orphans left by the rollback are cleaned up by scrub once this change is deployed again. No down migration is shipped.
 - **Ordering.** This is change 7 and lands after changes 1–6, so no task group needs a `Requires:` line.
+- **Marker.** Migration `0003_blob_storage.sql` adds one small table. The first start after it writes the marker. To roll back, restore the backup from before the upgrade; the previous binary ignores the marker.
 
 ## Problem types
 

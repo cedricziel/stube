@@ -140,3 +140,7 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 
 - [x] 18.1 Check free space as blobs are written, keep a built-in reserve, and answer 507 for a full disk; prove with `store.rs::tests::space_is_checked_as_bytes_arrive`, `space::tests::the_reserve_is_a_gigabyte_or_five_percent`, `space::tests::a_full_disk_is_insufficient_storage` and a live run on a small volume
 - [x] 18.2 Check the disk on every append, apart from the quota a declared length reserved at creation; prove with `space_tests.rs` and a live run of a declared-length resumable upload
+
+## 19. Missing storage
+
+- [x] 19.1 Mark the storage and make uploads and clean-up wait while the marker is missing or names another server; prove with `tests/storage_away.rs` and, for a disk that goes away during an upload, `an_upload_is_not_stored_when_the_disk_goes_away_while_it_is_written`, `an_upload_waits_open_for_the_disk_and_is_then_completed` and `an_interrupted_upload_is_not_given_up_while_the_disk_is_away` in `commit_tests.rs`

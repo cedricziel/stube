@@ -474,6 +474,9 @@ export function editFailure(error: unknown): EditFailure {
   return { kind: "failed", message: error.title, retry: false };
 }
 
+/** The first page is short to be there soon; the ones after it are the longest the server gives. */
+const NEXT_PAGE = 200;
+
 /**
  * One page of an album's photos, after `cursor` when there is one. It never asks for hidden photos:
  * the server leaves the caller's own hidden photos and a still's paired clip out, and so does this.
@@ -489,7 +492,7 @@ export async function listAlbumAssets(
   // A later page's cursor carries the time it counts from.
   const since = newSince === undefined ? {} : { new_since: newSince };
   const { data, response } = await clientOf(api).GET("/api/photos/v1/albums/{id}/assets", {
-    params: { path: { id: localId(id) }, query: cursor ? { cursor } : since },
+    params: { path: { id: localId(id) }, query: cursor ? { cursor, limit: NEXT_PAGE } : since },
     signal,
     failure,
   });

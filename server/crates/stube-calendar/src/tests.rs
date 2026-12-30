@@ -16,6 +16,21 @@ use stube_sdk::{
 };
 use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer, NoSearch};
 
+/// As when Contacts is off.
+struct NoDates;
+
+impl stube_sdk::Dates for NoDates {
+    fn read<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: &'a str,
+        _: std::ops::Range<stube_sdk::time::Date>,
+        _: usize,
+    ) -> BoxFuture<'a, Result<Option<stube_sdk::DatedObjects>, stube_sdk::Problem>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
 /// Takes every job and runs none.
 struct NoJobs;
 
@@ -99,6 +114,7 @@ fn context(db: &TestDb) -> ModuleCtx {
     .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn Jobs>(Capability::Jobs, Arc::new(NoJobs))
     .service::<()>(Capability::Events, Arc::new(()))
+    .service::<dyn stube_sdk::Dates>(Capability::Dates, Arc::new(NoDates))
     .search(Arc::new(NoSearch))
     .sealer(Arc::new(NoSealer))
     .household_modules(Arc::new(AllModulesOn))

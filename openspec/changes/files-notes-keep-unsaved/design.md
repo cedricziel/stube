@@ -2,9 +2,15 @@
 
 ## D1. What is kept
 
-One record for each unsaved draft: the text, the name, the note, the folder and version it began from, and for a new note its `Idempotency-Key`. Nothing else: no saved note, no earlier text, no list of notes. Everything a person could read is encrypted.
+One record for each unsaved draft: the text, the name, the note, the folder and version it began from. Nothing else: no text the server confirmed, no list of notes. The one earlier text it may hold is that of a save without an answer. Everything a person could read is encrypted.
 
-The record is written shortly after typing pauses, and again when the page is hidden. It is deleted when the server confirms exactly this text. When the person typed on meanwhile, the record of the newer text stays.
+A save can end without a clear answer, so the record also holds:
+
+- **The attempt**, at most one, stored before the request goes out and deleted as soon as it is confirmed or refused: the exact text sent, its two `Idempotency-Key`s, the name and folder it was sent to, and the note and version it replaces. After a reload this attempt is settled first, then the newer text is sent.
+- **What is confirmed without a known version**: the note and a hash of the text, not the text.
+- **A separate note** that the text goes on in after a conflict.
+
+The record is written shortly after typing pauses, and again when the page is hidden. When the server refuses a save, only the attempt goes and the newest text stays, also when that is the text that was sent. It is deleted when the server confirms the text that was sent, also as part of a joined text or in a separate note. Account, household, draft and text must all match, so a late answer never deletes a newer record. When the person typed on meanwhile, the record of the newer text stays.
 
 ## D2. What the key protects
 
@@ -38,7 +44,7 @@ Notes reads the note from the server first.
 
 - The server has this text: the record is deleted.
 - The version is the one the text began from: the text goes back into the page and saves as usual.
-- The note changed meanwhile: the rules of `notes-daily-use` apply. The text they began from comes from the note's versions. When it cannot be read, both texts are kept.
+- The note changed meanwhile: the rules of `notes-daily-use` apply. The text they began from comes from the version whose hash matches exactly. The text that was sent need not be in the history, since a save may have joined it with another. Without such a version both texts are kept.
 - A new note: the creation is sent again with its key. Once the key is too old to repeat, Notes asks before it makes the note.
 - Access ended, or the note is gone: Notes shows the person's own text with **Copy text** and **Save as a new note**, in a notebook they choose. It is deleted after either. The answer does not say which of the two happened.
 

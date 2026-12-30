@@ -346,7 +346,12 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
     final app = widget.appName;
     final account = setup.account;
     final stacked = MediaQuery.textScalerOf(context).scale(1) > 1.3;
-    final steps = _says.steps(_device, app, account);
+    final steps = _says.steps(
+      _device,
+      app,
+      account,
+      reminders: widget.client.app == 'tasks',
+    );
     final first = _thisSystem;
     return [
       SegmentedButton<PhoneSystem>(

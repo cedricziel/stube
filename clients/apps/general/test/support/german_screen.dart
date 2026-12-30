@@ -11,7 +11,7 @@ final _informal = RegExp(
 );
 
 /// The screen has words, and none of them is English or, when [formal], says "du". [names] are
-/// words that people gave.
+/// words that people gave, also where a sentence quotes one.
 void expectGerman(
   WidgetTester tester, {
   bool formal = false,
@@ -24,12 +24,17 @@ void expectGerman(
       .toList();
   expect(texts, isNotEmpty);
   for (final text in texts) {
-    expectGermanText(text, formal: formal);
+    expectGermanText(
+      names.fold(text, (text, name) => text.replaceAll('„$name“', '')),
+      formal: formal,
+    );
   }
 }
 
 /// [text] has no English word and, when [formal], does not say "du".
 void expectGermanText(String text, {bool formal = false}) {
-  expect(text, isNot(matches(_english)));
+  // An app that is called so in every language.
+  final words = text.replaceAll('Tasks.org', '');
+  expect(words, isNot(matches(_english)));
   if (formal) expect(text, isNot(matches(_informal)));
 }

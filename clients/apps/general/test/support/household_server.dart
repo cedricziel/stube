@@ -450,6 +450,7 @@ class HouseholdServer {
             for (final (id, protocol) in [
               ('calendar', 'caldav'),
               ('contacts', 'carddav'),
+              ('tasks', 'caldav'),
             ])
               {
                 'id': id,

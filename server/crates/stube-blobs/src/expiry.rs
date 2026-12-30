@@ -170,6 +170,9 @@ impl BlobStore {
                 self.upload_expiry(),
             )
             .await?;
+        if !interrupted.is_empty() {
+            self.check_storage().await?;
+        }
         let mut recovered = Recovered::default();
         let mut failed = None;
         for (household, id) in interrupted {
@@ -351,6 +354,9 @@ impl BlobStore {
         tx.commit()
             .await
             .map_err(|error| BlobError::Backend(error.to_string()))?;
+        if !stale.is_empty() {
+            self.check_storage().await?;
+        }
         let mut gone = 0;
         let mut failed = None;
         for (household, hash) in stale {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Icon } from "@stube/ui";
   import { onMount, tick } from "svelte";
-  import { colours, type Calendar } from "./api.ts";
+  import { colours, isPrivate, type Calendar } from "./api.ts";
   import { keyOf } from "./item-actions.ts";
   import { bars, blocks, DAY } from "./layout.ts";
   import {
@@ -101,7 +101,7 @@
       after ? "continues on the next day" : undefined,
       event.changed
         ? "changed"
-        : event.repeats && !event.too_often
+        : event.repeats && !event.too_often && !event.birthday
           ? "repeats"
           : undefined,
     ]
@@ -205,7 +205,7 @@
   {@const where = place(event)}
   <span class="text" class:short={height < 50}>
     <span class="title">
-      {#if where?.kind === "private"}<Icon name="lock" size="sm" />{/if}
+      {#if isPrivate(where)}<Icon name="lock" size="sm" />{/if}
       {event.title || "Untitled"}
     </span>
     <span>{when(event, day)}</span>
@@ -279,7 +279,9 @@
               >
                 {#if span}
                   <span class="over" class:wide={span > 1} style:--span={span}>
-                    {#if place(event)?.kind === "private"}
+                    {#if event.birthday}
+                      <Icon name="birthday" size="sm" />
+                    {:else if isPrivate(place(event))}
                       <Icon name="lock" size="sm" />
                     {/if}
                     {event.title || "Untitled"}

@@ -321,7 +321,7 @@ impl Decode for Vips {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Every source was made from one 40 by 20 picture whose EXIF names a camera and a
@@ -334,7 +334,7 @@ mod tests {
     ];
 
     /// The camera, and the latitude as EXIF writes it in either byte order.
-    fn says_where(bytes: &[u8]) -> bool {
+    pub(crate) fn says_where(bytes: &[u8]) -> bool {
         let latitude = [48_u32, 1, 8, 1];
         let little: Vec<u8> = latitude
             .iter()

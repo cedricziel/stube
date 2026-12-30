@@ -214,6 +214,12 @@ abstract class TasksTexts {
   /// The deleted tasks could not be read.
   String get recentNotLoaded;
 
+  /// Shows how a phone gets the lists.
+  String get connectPhone;
+
+  /// The server cannot do that.
+  String get connectUnknown;
+
   /// The server cannot say what was deleted.
   String get recentUnknown;
 
@@ -445,6 +451,11 @@ class EnglishTasksTexts extends TasksTexts {
   String recentRestored(String name) => 'Restored “$name”.';
   @override
   String get recentNotLoaded => 'Could not load the deleted tasks. Try again.';
+  @override
+  String get connectPhone => 'Connect a phone';
+  @override
+  String get connectUnknown =>
+      'This server needs an update to connect a phone to your tasks.';
   @override
   String get recentUnknown =>
       'This server needs an update to show deleted tasks.';

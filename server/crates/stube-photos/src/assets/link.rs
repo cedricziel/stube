@@ -13,8 +13,8 @@ use uuid::Uuid;
 
 use super::{download_name, visible_asset};
 
-/// All a share link is told about a photo: enough to show the picture. A new field on
-/// [`super::PhotosAsset`] therefore never reaches a link.
+/// What `GET /assets/{id}` answers a share link instead of `PhotosAsset`: enough to show the
+/// picture and nothing else, so a new field there never reaches a link.
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct PhotosLinkAsset {
     /// The global asset id, `stube:photos:asset:<uuid>`.
