@@ -92,6 +92,21 @@ describe("Admin navigation in a narrow app window", () => {
     },
     "GET /api/v1/storage/quotas": quotas,
     "GET /api/v1/storage/usage": usage,
+    "GET /api/v1/household/modules": {
+      items: [
+        {
+          id: "notes",
+          name: "Notes",
+          version: "1",
+          enabled: false,
+          protocols: [],
+        },
+      ],
+    },
+    "GET /api/v1/search/settings": { language: "english" },
+    "GET /.well-known/stube": {},
+    "GET /api/v1/household/join-rules": { items: [], providers: [] },
+    "GET /api/v1/household/audit/recoveries": { items: [] },
   };
 
   it.each([
@@ -100,6 +115,9 @@ describe("Admin navigation in a narrow app window", () => {
     ["/overview", 1],
     ["/storage", 2],
     ["/data", 2],
+    ["/apps", 1],
+    ["/search", 2],
+    ["/sign-in", 4],
   ])(
     "the_section_%s_says_what_it_is_for_and_holds_cards",
     async (route, cards) => {

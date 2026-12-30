@@ -133,7 +133,7 @@
     {#each rules as rule (rule.id)}
       <li class="row">
         <div class="text">
-          <span class="type-body-strong">{describeMatch(rule)}</span>
+          <span class="name">{describeMatch(rule)}</span>
           <span class="type-meta muted">
             {t.joinRules.from(
               providerName(rule.provider_id),
@@ -225,6 +225,14 @@
     display: grid;
     flex: 1;
     gap: var(--space-1);
+  }
+
+  .name {
+    font: var(--type-body-strong);
+  }
+
+  .text .type-meta {
+    font: var(--type-meta);
   }
 
   .form {
