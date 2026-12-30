@@ -1,10 +1,7 @@
 //! What a change does not name stays: every other day of the event, at its exact time.
 use super::*;
-use std::{
-    fs,
-    path::Path,
-    time::{Duration, Instant},
-};
+use crate::guard::FOLLOWED;
+use std::{fs, path::Path, time::Duration};
 
 const SAMPLES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -494,7 +491,7 @@ fn a_zone_of_another_program_needs_no_definition_to_leave_a_day_out() {
     assert_eq!(starts(&left, "UTC").len(), 2);
 }
 
-/// The time for one change counts for the whole file, not for each zone in it.
+/// The limit for one change counts for the whole file, not for each zone in it.
 #[test]
 fn many_zones_cost_as_little_as_one() {
     use std::fmt::Write as _;
@@ -511,15 +508,14 @@ fn many_zones_cost_as_little_as_one() {
     }
     let source = format!("BEGIN:VCALENDAR\nVERSION:2.0\n{zones}BEGIN:VEVENT\nUID:one\nSUMMARY:One\nDTSTART;TZID=Zone 0:20270305T100000\nRRULE:FREQ=DAILY\nEND:VEVENT\n{parts}END:VCALENDAR\n").replace('\n', "\r\n");
     assert!(Resource::parse(&source).is_some());
-    let started = Instant::now();
+    // The limit of a change and that of the days around this one. Each zone takes 15,000.
+    let most = 550_000;
+    FOLLOWED.set(0);
     let _ = change(&source, Some("2029-01-01T09:00:00Z"), now(), &title());
+    assert!(FOLLOWED.get() <= most, "{}", FOLLOWED.get());
+    FOLLOWED.set(0);
     let _ = delete_day(&source, "2029-01-01T09:00:00Z", now());
-    // Two calls; unoptimized code reads one such zone in some milliseconds.
-    assert!(
-        started.elapsed() < Duration::from_secs(6),
-        "{:?}",
-        started.elapsed()
-    );
+    assert!(FOLLOWED.get() <= most, "{}", FOLLOWED.get());
 }
 
 /// A zone that only the file knows, with the clocks of Berlin.

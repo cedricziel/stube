@@ -370,6 +370,8 @@ fn limits_hold_and_cost_little() {
         change_task(&largest, now(), &named("Longer")),
         Err(Refusal::TooLarge)
     );
+    // A clock, because reading a task follows no rule and takes no steps. This takes a tenth of
+    // a second.
     assert!(began.elapsed() < Duration::from_secs(20));
 }
 

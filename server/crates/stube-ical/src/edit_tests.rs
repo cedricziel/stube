@@ -1,4 +1,5 @@
 use super::*;
+use crate::guard::FOLLOWED;
 use std::{fs, path::Path, time::Duration};
 
 const SAMPLES: &str = concat!(
@@ -502,14 +503,12 @@ fn a_large_or_damaged_event_costs_little() {
         .collect();
     source.insert_str(part.end, &days);
     assert!(Resource::parse(&source).is_some());
-    let started = std::time::Instant::now();
+    // Counted, because a clock also measures how busy the machine is. All these days name one
+    // zone, which must not be followed again for each of them.
+    FOLLOWED.set(0);
     let left = delete_day(&source, "2027-03-29T21:00:00Z", now()).unwrap();
     assert!(!left.unwrap().contains("RECURRENCE-ID:20270329T210000Z"));
-    assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        started.elapsed()
-    );
+    assert!(FOLLOWED.get() <= 50_000, "{}", FOLLOWED.get());
 
     for name in ["own-zone-changed", "this-and-future", "clock-gap"] {
         let source = sample(name);
