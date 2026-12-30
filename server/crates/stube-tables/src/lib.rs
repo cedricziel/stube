@@ -22,7 +22,6 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
-mod app_api;
 pub mod apps;
 mod routes;
 mod rows;
@@ -79,9 +78,6 @@ impl Module for Tables {
                 .0
                 .get()
                 .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
-            if app_api::owns(action) {
-                return app_api::call(ctx, call, action, args).await;
-            }
             let request = parse(action, args)?;
             execute(ctx, call.principal(), request, call.replay()).await
         })
@@ -98,6 +94,14 @@ struct Title {
 #[serde(deny_unknown_fields)]
 struct GrantRole {
     role: Role,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewApp {
+    table_id: Uuid,
+    name: String,
+    icon: String,
 }
 
 #[derive(Deserialize)]
@@ -162,6 +166,26 @@ enum Request {
         account: AccountId,
         revision: i64,
     },
+    ListApps {},
+    GetApp {
+        id: Uuid,
+    },
+    PublishApp(NewApp),
+    UnpublishApp {
+        id: Uuid,
+    },
+}
+
+impl Request {
+    fn is_app(&self) -> bool {
+        matches!(
+            self,
+            Self::ListApps {}
+                | Self::GetApp { .. }
+                | Self::PublishApp(_)
+                | Self::UnpublishApp { .. }
+        )
+    }
 }
 
 fn parse(action: &str, args: Value) -> Result<Request, Problem> {
@@ -189,7 +213,7 @@ async fn execute(
     let records = ctx.records().map_err(|e| Problem::internal(&e))?;
     let ticket = match replay {
         Some(ToolReplay::Stored(value)) => {
-            if !replay_allowed(records, actor, &request, value).await? {
+            if !replay_allowed(ctx, records, actor, &request, value).await? {
                 return Err(Problem::core(CoreProblem::Forbidden));
             }
             return Ok(value.clone());
@@ -197,10 +221,11 @@ async fn execute(
         Some(ToolReplay::Execute(ticket)) => Some(ticket),
         None => None,
     };
-    dispatch(records, actor, request, ticket).await
+    dispatch(ctx, records, actor, request, ticket).await
 }
 
 async fn replay_allowed(
+    ctx: &ModuleCtx,
     records: &dyn Records,
     actor: &Principal,
     request: &Request,
@@ -213,6 +238,13 @@ async fn replay_allowed(
             records.open(actor, *id).await?.role,
             Role::Owner | Role::Editor
         ),
+        Request::PublishApp(_) | Request::UnpublishApp { .. } => {
+            let entry: apps::App =
+                serde_json::from_value(saved.clone()).map_err(|e| Problem::internal(&e))?;
+            apps::reauthorize(ctx, actor, entry.table_id).await?;
+            true
+        }
+        Request::ListApps {} | Request::GetApp { .. } => false,
         _ => {
             let collection: Collection =
                 serde_json::from_value(saved.clone()).map_err(|e| Problem::internal(&e))?;
@@ -222,6 +254,7 @@ async fn replay_allowed(
 }
 
 async fn dispatch(
+    ctx: &ModuleCtx,
     records: &dyn Records,
     actor: &Principal,
     request: Request,
@@ -310,6 +343,18 @@ async fn dispatch(
                 .grant(actor, ticket, id, revision, account, None)
                 .await?
         ),
+        Request::ListApps {} => json!({
+            "items": apps::list(ctx, actor)
+                .await?
+                .into_iter()
+                .map(|app| json!({"id":app.id,"name":app.name,"icon":app.icon}))
+                .collect::<Vec<_>>()
+        }),
+        Request::GetApp { id } => json!(apps::get(ctx, actor, id).await?),
+        Request::PublishApp(input) => json!(
+            apps::publish(ctx, actor, input.table_id, &input.name, &input.icon, ticket).await?
+        ),
+        Request::UnpublishApp { id } => json!(apps::unpublish(ctx, actor, id, ticket).await?),
     };
     Ok(value)
 }
@@ -376,13 +421,57 @@ async fn rest(
     } else {
         ticket.map(|Extension(t)| ToolReplay::Execute(t))
     };
+    let tagged = !request.is_app();
     let value = execute(ctx, actor, request, replay.as_ref()).await?;
-    let tag = format!("\"{}\"", value["revision"]);
-    let mut response = ([(ETAG, tag)], Json(value)).into_response();
+    let mut response = if tagged {
+        let tag = format!("\"{}\"", value["revision"]);
+        ([(ETAG, tag)], Json(value)).into_response()
+    } else {
+        Json(value).into_response()
+    };
     if let Some(Extension(stored)) = saved {
         response.extensions_mut().insert(stored);
     }
     Ok(response)
+}
+
+async fn list_apps(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+) -> Result<Json<Value>, Problem> {
+    execute(&ctx, &p, Request::ListApps {}, None)
+        .await
+        .map(Json)
+}
+
+async fn get_app(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Result<Path<Uuid>, axum::extract::rejection::PathRejection>,
+) -> Result<Response, Problem> {
+    let Path(id) = path.map_err(|_| Problem::core(CoreProblem::NotFound))?;
+    rest(&ctx, &p, Request::GetApp { id }, None, None).await
+}
+
+async fn publish_app(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    ticket: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+    Json(input): Json<NewApp>,
+) -> Result<Response, Problem> {
+    rest(&ctx, &p, Request::PublishApp(input), ticket, saved).await
+}
+
+async fn unpublish_app(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Result<Path<Uuid>, axum::extract::rejection::PathRejection>,
+    ticket: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+) -> Result<Response, Problem> {
+    let Path(id) = path.map_err(|_| Problem::core(CoreProblem::NotFound))?;
+    rest(&ctx, &p, Request::UnpublishApp { id }, ticket, saved).await
 }
 
 fn revision(headers: &HeaderMap) -> Result<i64, Problem> {

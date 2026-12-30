@@ -23,6 +23,7 @@ const APP: &str = "/apps/{id}";
 const MEMBERS: &str = "/tables/{id}/members";
 const MEMBER: &str = "/tables/{id}/members/{account}";
 const ACCOUNT_DESCRIPTION: &str = "Account global ID in the form `stube:core:account:<UUID>`";
+const APP_ID_DESCRIPTION: &str = "The app's local UUID, the last part of its global ID";
 
 fn reference(name: &str) -> Value {
     json!({"$ref":format!("#/components/schemas/{name}")})
@@ -251,6 +252,47 @@ fn endpoints() -> [Endpoint; 6] {
     ]
 }
 
+fn app_endpoints() -> [Endpoint; 4] {
+    [
+        (
+            "list_apps",
+            "listTableApps",
+            "List launcher apps you can open",
+            Method::GET,
+            APPS,
+            get(super::list_apps),
+            None,
+        ),
+        (
+            "get_app",
+            "getTableApp",
+            "Read a launcher app and the table it opens",
+            Method::GET,
+            APP,
+            get(super::get_app),
+            None,
+        ),
+        (
+            "publish_app",
+            "publishTableApp",
+            "Publish a table you own as a launcher app",
+            Method::POST,
+            APPS,
+            post(super::publish_app),
+            Some("NewHouseholdApp"),
+        ),
+        (
+            "unpublish_app",
+            "unpublishTableApp",
+            "Remove a launcher app you own",
+            Method::DELETE,
+            APP,
+            delete(super::unpublish_app),
+            None,
+        ),
+    ]
+}
+
 fn request_args(
     definitions: &Value,
     action: &str,
@@ -258,13 +300,21 @@ fn request_args(
     read: bool,
     body: Option<&str>,
 ) -> (Value, Vec<Value>) {
+    let app = path.starts_with(APPS);
     let mut args = body.map_or_else(
         || json!({"type":"object","additionalProperties":false,"properties":{}}),
         |name| tool_schema(&definitions[name], definitions),
     );
     let mut params = vec![];
     for (name, description) in [
-        ("id", "Table UUID"),
+        (
+            "id",
+            if app {
+                APP_ID_DESCRIPTION
+            } else {
+                "Table UUID"
+            },
+        ),
         ("field", "Field UUID"),
         ("row", "Row UUID"),
     ] {
@@ -275,7 +325,11 @@ fn request_args(
         params.push(json!({
             "name":name,"in":"path","description":description,"required":true,"schema":uuid
         }));
-        args["properties"][name] = uuid;
+        args["properties"][name] = if app && name == "id" {
+            json!({"type":"string","format":"uuid","description":description})
+        } else {
+            uuid
+        };
     }
     if path.contains("{account}") {
         let schema = json!({"type":"string","description":ACCOUNT_DESCRIPTION});
@@ -285,13 +339,13 @@ fn request_args(
         }));
         args["properties"]["account"] = schema;
     }
-    if !read && path != ROOT && path != ROWS {
+    if !read && !app && path != ROOT && path != ROWS {
         params.push(
             json!({"name":"If-Match","in":"header","required":true,"schema":{"type":"string"}}),
         );
         args["properties"]["revision"] = json!({"type":"integer","format":"int64"});
     }
-    if action != "list" {
+    if !matches!(action, "list" | "list_apps") {
         args["required"] = json!(
             args["properties"]
                 .as_object()
@@ -322,20 +376,23 @@ fn build_endpoint(
     components: &Components,
     (action, operation, description, method, path, handler, body): Endpoint,
 ) -> Result<(RouteSpec, ToolSpec), ModuleError> {
-    let listing = matches!(action, "list" | "list_rows" | "list_members");
+    let tagged =
+        !path.starts_with(APPS) && !matches!(action, "list" | "list_rows" | "list_members");
     let read = method == Method::GET;
     let output = match action {
         "list" => "HouseholdTablePage",
         "list_members" => "TableMemberPage",
+        "list_apps" => "HouseholdAppListing",
         "list_rows" => "TableRowPage",
         "delete_row" => "DeletedTableRow",
         "get_row" | "add_row" | "edit_row" => "TableRow",
+        "get_app" | "publish_app" | "unpublish_app" => "HouseholdApp",
         _ => "HouseholdTable",
     };
     let mut op = json!({"operationId":operation,"tags":["tables"],"responses":{"200":{
         "description":description,"content":{"application/json":{"schema":reference(output)}}
     }}});
-    if !listing {
+    if tagged {
         op["responses"]["200"]["headers"] = json!({"ETag":{"schema":{"type":"string"}}});
     }
     let (args, params) = request_args(definitions, action, path, read, body);
@@ -377,115 +434,11 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
         .into_iter()
         .chain(row_endpoints())
         .chain(member_endpoints())
+        .chain(app_endpoints())
     {
         let (route, tool) = build_endpoint(&definitions, &components, spec)?;
         out.add(route);
         out.add(tool);
-    }
-    contribute_apps(out, &definitions, &components)
-}
-
-fn contribute_apps(
-    out: &mut Contributions,
-    definitions: &Value,
-    components: &Components,
-) -> Result<(), ModuleError> {
-    let app_id = json!({
-        "type":"string","format":"uuid",
-        "description":"The app's local UUID, the last part of its global ID"
-    });
-    for (action, operation, description, method, path, handler, output, body) in [
-        (
-            "list_apps",
-            "listTableApps",
-            "List launcher apps you can open",
-            Method::GET,
-            APPS,
-            get(super::app_api::list),
-            "HouseholdAppListing",
-            None,
-        ),
-        (
-            "get_app",
-            "getTableApp",
-            "Read a launcher app and the table it opens",
-            Method::GET,
-            APP,
-            get(super::app_api::get),
-            "HouseholdApp",
-            None,
-        ),
-        (
-            "publish_app",
-            "publishTableApp",
-            "Publish a table you own as a launcher app",
-            Method::POST,
-            APPS,
-            post(super::app_api::publish),
-            "HouseholdApp",
-            Some("NewHouseholdApp"),
-        ),
-        (
-            "unpublish_app",
-            "unpublishTableApp",
-            "Remove a launcher app you own",
-            Method::DELETE,
-            APP,
-            delete(super::app_api::unpublish),
-            "HouseholdApp",
-            None,
-        ),
-    ] {
-        let read = method == Method::GET;
-        let mut op = json!({"operationId":operation,"tags":["tables"],"responses":{"200":{
-            "description":description,"content":{"application/json":{"schema":reference(output)}}
-        }}});
-        let mut args = body.map_or_else(
-            || json!({"type":"object","additionalProperties":false,"properties":{}}),
-            |name| tool_schema(&definitions[name], definitions),
-        );
-        let mut params = vec![];
-        if path.contains("{id}") {
-            params.push(json!({
-                "name":"id","in":"path","description":app_id["description"],"required":true,
-                "schema":{"type":"string","format":"uuid"}
-            }));
-            args["properties"]["id"] = app_id.clone();
-        }
-        op["parameters"] = json!(params);
-        if let Some(name) = body {
-            op["requestBody"] = json!({
-                "required":true,"content":{"application/json":{"schema":reference(name)}}
-            });
-        }
-        if path.contains("{id}") || body.is_some() {
-            args["required"] = json!(
-                args["properties"]
-                    .as_object()
-                    .into_iter()
-                    .flat_map(serde_json::Map::keys)
-                    .collect::<Vec<_>>()
-            );
-        }
-        let mut meta = RouteMeta::rest(&method);
-        let destructive = action == "unpublish_app";
-        let mut tool = ToolSpec::builder(action, description, description)
-            .rest_counterpart(method.as_str(), path)
-            .annotations(ToolAnnotations::new(read, destructive, read, false))
-            .input_schema(args)
-            .output_schema(tool_schema(&definitions[output], definitions))
-            .output_trust(OutputTrust::UserControlled);
-        if !read {
-            meta = meta.with_idempotency(IdempotencyMode::ReplayAuthorized);
-            tool = tool.transactional_replay();
-        }
-        let operation = serde_json::from_value(op).map_err(|e| ModuleError(e.to_string()))?;
-        out.add(
-            RouteSpec::new(1, method, path, handler, operation)
-                .with_meta(meta)
-                .with_components(components.clone()),
-        );
-        out.add(tool.build().map_err(|e| ModuleError(e.to_string()))?);
     }
     Ok(())
 }
