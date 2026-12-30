@@ -31,6 +31,7 @@ import 'package:stube_ui/stube_ui.dart';
 import '../backup_health.dart';
 import '../checked_copy.dart';
 import '../connect_phone_page.dart';
+import '../dynamic_apps.dart';
 import '../files_link.dart';
 import '../files_link_opener.dart';
 import '../home/home_page.dart';
@@ -185,6 +186,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// The household's modules as last read, or null before the first read and after a list that
   /// can no longer be used. The Modules screen follows it.
   final ValueNotifier<List<ModuleItem>?> _modules = ValueNotifier(null);
+
+  /// Session-only launcher entries from enabled providers; cleared on any session change.
+  List<DynamicAppEntry> _dynamicApps = const [];
+  int _dynamicRun = 0;
   Route<void>? _accountRoute;
   CheckedCopyLifetime? _copyLifetime;
   Route<void>? _modulesRoute;
@@ -380,6 +385,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       _stopChecks();
       _ended = false;
       _paired = null;
+      _dropDynamicApps(notify: false);
     }
   }
 
@@ -590,6 +596,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       });
     }
     _retireMounts(notify: false, disposing: true);
+    _dynamicRun++;
+    _dynamicApps = const [];
     unawaited(_discovered?.cancel());
     _discovery?.unbind(reason: DiscoveryUnbind.signOut);
     _notices?.dispose();
@@ -858,7 +866,111 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       unawaited(_loadRecent());
       // What was seen in Photos since is gone from the card.
       _countPhotos(throttled: false);
+      if (_modules.value case final modules?) _refreshDynamicApps(modules);
     }
+  }
+
+  void _dropDynamicApps({bool notify = true}) {
+    _dynamicRun++;
+    if (_dynamicApps.isEmpty) return;
+    if (!notify || !mounted) {
+      _dynamicApps = const [];
+      return;
+    }
+    setState(() => _dynamicApps = const []);
+  }
+
+  void _refreshDynamicApps(List<ModuleItem> items) {
+    _dynamicRun++;
+    final run = _dynamicRun;
+    if (_dynamicApps.isNotEmpty) setState(() => _dynamicApps = const []);
+    final session = widget.session;
+    final household = session.tokens.household;
+    if (household == null || !_isCurrentHousehold(household)) return;
+    final providers = [
+      for (final module in dynamicAppProviders(items))
+        if (session.tokens.hasScope('${module.id}:read')) module,
+    ];
+    if (providers.isEmpty) return;
+    bool current() =>
+        mounted &&
+        run == _dynamicRun &&
+        identical(session, widget.session) &&
+        _isCurrentHousehold(household);
+    final ids = [for (final provider in providers) provider.id];
+    final found = <String, List<DynamicAppEntry>>{};
+    for (final provider in providers) {
+      unawaited(() async {
+        List<DynamicAppEntry>? apps;
+        try {
+          apps = await readDynamicApps(
+            moduleId: provider.id,
+            session: session,
+            httpClient: widget.httpClient,
+            isCurrent: current,
+            onAuthenticationFailure: _endSession,
+          );
+        } on Object {
+          // A failed provider keeps its entries cleared and static modules usable.
+        }
+        if (!current() || apps == null) return;
+        found[provider.id] = apps;
+        setState(() {
+          _dynamicApps = [for (final id in ids) ...?found[id]];
+        });
+      }());
+    }
+  }
+
+  Future<void> _openDynamicApp(DynamicAppEntry app) async {
+    if (!mounted || _signingOut || _switching != null) return;
+    final household = widget.session.tokens.household;
+    if (household == null || !_isCurrentHousehold(household)) return;
+    if (!_dynamicApps.any((entry) => entry.id == app.id)) return;
+    final modules = _modules.value ?? const <ModuleItem>[];
+    final module = modules
+        .where((item) => item.id == app.moduleId && declaresDynamicApps(item))
+        .firstOrNull;
+    if (module == null ||
+        !widget.session.tokens.hasScope('${module.id}:read')) {
+      _failDynamicApp(app);
+      return;
+    }
+    final path = '/app/${app.id}';
+    if (moduleDestination(module) != null) {
+      if (widget.nativeModules.containsKey(module.id)) {
+        final mount = _nativeMounts[module.id];
+        if (mount == null ||
+            mount.retired ||
+            switch (mount.phase) {
+              NativeMountPhase.idle ||
+              NativeMountPhase.preparing ||
+              NativeMountPhase.ready => true,
+              _ => false,
+            }) {
+          _closeModules();
+          setState(() => _open = module.id);
+          _nativeMountFor(module.id).openRoute(path);
+          return;
+        }
+      } else if (_webModules.contains(module.id) &&
+          widget.loadHostPage != null) {
+        final mount = _mounts[module.id];
+        if (mount == null ||
+            mount.retired ||
+            mount.phase != WebMountPhase.unavailable) {
+          if (await _showWebRoute(module.id, path)) return;
+          if (!mounted || !_isCurrentHousehold(household)) return;
+        }
+      }
+    }
+    _failDynamicApp(app);
+  }
+
+  void _failDynamicApp(DynamicAppEntry app) {
+    if (!mounted) return;
+    _toast(HubTexts.of(context).appCannotOpen(app.name), ToastKind.error);
+    _refreshDynamicApps(_modules.value ?? const <ModuleItem>[]);
   }
 
   void _dropRecent() {
@@ -1541,6 +1653,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// Stop work tied to the departing household or account.
   void _dropAccountWork() {
     _accountWork++;
+    _dropDynamicApps();
     _dropRecent();
     _dropNewPhotos();
     _dropNotices();
@@ -1907,6 +2020,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   Future<void> _refresh() async {
     _refreshPending.value = true;
     if (_switching != null || _signingOut) return;
+    _dropDynamicApps();
     final generation = ++_generation;
     final client = HouseholdModulesClient(
       session: widget.session,
@@ -2034,6 +2148,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   void _failed(StubeProblem problem) {
+    _dropDynamicApps();
     final keep = _modules.value != null && !_mustSignInAgain(problem);
     if (keep) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -2098,6 +2213,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _deliverSharedFiles();
     _countPhotos();
     _startNotices();
+    _refreshDynamicApps(items);
     // Read the files when what Home shows changes; a return reads them on its own.
     if (_open == _homeId &&
         (before == null || wasOpen != _open || hadFiles != _hostsFiles)) {
@@ -2313,6 +2429,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             label: module.name,
             icon: module.icon,
             onTap: () => _selectDestination(module.id),
+          ),
+        for (final app in _dynamicApps)
+          HomeTile(
+            id: app.id,
+            label: app.name,
+            icon: app.icon,
+            onTap: () => unawaited(_openDynamicApp(app)),
           ),
         if (searchable.isNotEmpty)
           HomeTile(

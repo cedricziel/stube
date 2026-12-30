@@ -44,6 +44,8 @@ A module never ships navigation code. It declares a `ClientSurface` (nav entry, 
 
 The web shell lists dynamic launcher apps only for authorized modules that declare `dynamic_apps`, fetches entries from the declaring module in the active session, validates global app IDs and built-in icons, opens them through the declaring bundle, keeps static navigation when a provider fails, and clears entries on sign-out, household switch or disablement.
 
+Hub's signed-in launcher lists those dynamic apps on Home only for enabled authorized providers whose token has the module's read scope, validates global app IDs, built-in icons and names of at most 80 Unicode scalars, opens native modules through `/app/<global app ID>`, and fails closed without an external browser fallback. Entries live only in the session: clear them on sign-out, household switch, failed refresh, disablement or late replies, and keep static navigation usable. Run `flutter test test/hub_launcher_dynamic_apps_test.dart` in `clients/apps/general`.
+
 ## Web UI for a module
 
 A module's web UI lives in `server/crates/stube-<module>/web/`, a pnpm workspace package with `src/index.ts` as its entry. The entry exports `mount(el, ctx)` and optionally `backgrounds`, typed by `@stube/sdk` (client-architecture design D3). Build it with `@stube/vite-plugin` in `vite.config.ts`:

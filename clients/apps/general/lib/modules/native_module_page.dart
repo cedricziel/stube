@@ -5,6 +5,7 @@ import 'package:stube_core/stube_core.dart' hide ModuleInfo;
 import 'package:stube_module/stube_module.dart' as host;
 import 'package:stube_ui/stube_ui.dart';
 
+import '../dynamic_apps.dart';
 import '../modules_index.dart';
 import '../texts/hub_texts.dart';
 import 'module_status_page.dart';
@@ -88,12 +89,15 @@ class _NativeModulePageState extends State<NativeModulePage> {
       ? page
       : StubeUntranslated(child: page);
 
-  Widget _browser() => ModuleBrowserAction(
-    module: widget.module,
-    serverOrigin: widget.serverOrigin,
-    openInBrowser: widget.openInBrowser,
-    path: widget.mount.pendingPath,
-  );
+  Widget _browser() {
+    final path = widget.mount.pendingPath;
+    return ModuleBrowserAction(
+      module: widget.module,
+      serverOrigin: widget.serverOrigin,
+      openInBrowser: widget.openInBrowser,
+      path: isDynamicAppPath(path) ? '' : path,
+    );
+  }
 
   Widget _page(String title, String description, List<Widget> actions) =>
       Material(
