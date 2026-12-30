@@ -113,6 +113,9 @@ async fn comparison_requires_tables_opt_in_and_current_grant() {
     assert_invalid(records.check_comparison(&h.admin, &same).await);
     let text = rebind(note, source.minimum.clone(), source.row.clone());
     assert_invalid(records.check_comparison(&h.admin, &text).await);
+    let missing = gid("field", Uuid::now_v7());
+    let missing_both = rebind(missing.clone(), missing, source.row.clone());
+    assert_hidden(records.check_comparison(&h.admin, &missing_both).await);
     let row = GlobalId::from_parts("other", "record", source.row.uuid()).unwrap();
     let wrong_module = rebind(source.stock.clone(), source.minimum.clone(), row);
     assert_hidden(records.check_comparison(&h.admin, &wrong_module).await);
@@ -137,6 +140,7 @@ async fn comparison_requires_tables_opt_in_and_current_grant() {
         .unwrap();
     tx.commit().await.unwrap();
     assert_hidden(records.check_comparison(&h.admin, &source).await);
+    assert_hidden(records.check_comparison(&h.admin, &same).await);
 }
 
 #[tokio::test]
