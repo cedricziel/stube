@@ -1,5 +1,6 @@
 import { Blob as NodeBlob } from "node:buffer";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { save } from "../src/note-save.ts";
 import { find } from "../src/notes/began.ts";
 import { hashOf } from "../src/notes/kept.ts";
 import { fileId, problem } from "./fixtures.ts";
@@ -52,8 +53,19 @@ it("a_text_that_a_save_joined_is_never_guessed", async () => {
   for (const etag of ['"2"', ""])
     expect(await find(api, "Milk and eggs", await from("Milk", etag), signal)).toEqual({
       kind: "goes-on",
-      base: { file: NOTE, etag },
+      base: { file: NOTE, etag: "" },
     });
+});
+
+it.each(['"2"', '"1"', ""])("a_save_never_replaces_a_text_that_was_joined: %s", async (etag) => {
+  const { api, files } = note("Bread, Milk", 2, [[1, "Bread"]]);
+  const found = await find(api, "Milk and eggs", await from("Milk", etag), signal);
+  if (found.kind !== "goes-on") throw new Error(found.kind);
+  // Joining would need the text it began from.
+  const join = () => Promise.reject(new Error("Nothing to join"));
+  await save(api, { base: found.base, parent: BOOK, name: "List.md", text: "Milk and eggs", join });
+  expect([...files.values()].map((one) => one.text).sort()).toEqual(["Bread, Milk", "Milk and eggs"]);
+  expect(files.get(NOTE)?.text).toBe("Bread, Milk");
 });
 
 it("without_the_history_both_texts_are_kept", async () => {
@@ -61,7 +73,7 @@ it("without_the_history_both_texts_are_kept", async () => {
   server.history = false;
   expect(await find(server.api, "Milk and eggs", await from("Milk", '"2"'), signal)).toEqual({
     kind: "goes-on",
-    base: { file: NOTE, etag: '"2"' },
+    base: { file: NOTE, etag: "" },
   });
 });
 

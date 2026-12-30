@@ -173,6 +173,22 @@ it("another_window_keeps_its_text", async () => {
   expect(await texts(second)).toEqual(["Milk"]);
 });
 
+it("a_window_that_closed_takes_no_text_again", async () => {
+  const first = await window();
+  await first.put("one", text("Milk"));
+  await first.close();
+  expect(await first.put("one", text("Milk and more"))).toBe(false);
+  expect(await first.drop("one")).toBe(false);
+  expect(await first.take()).toEqual([]);
+  // While it closes, too. A window that was about to take them does not hold on to them.
+  const second = await window();
+  const taking = second.take();
+  const closing = second.close();
+  expect(await second.put("two", text("Eggs"))).toBe(false);
+  await Promise.all([taking, closing]);
+  expect(await texts(await window())).toEqual(["Milk"]);
+});
+
 it("signing_out_deletes_and_nothing_comes_after_it", async () => {
   const [mine, theirs] = [await window(), await window(ben)];
   await mine.put("one", text("Milk"));

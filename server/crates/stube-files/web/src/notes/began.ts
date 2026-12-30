@@ -8,7 +8,10 @@ import { type Began, hashOf } from "./kept.ts";
 export type Found =
   /** The server has exactly this text. */
   | { readonly kind: "saved" }
-  /** Without a text in `base`, nothing tells what somebody else changed: a save keeps both. */
+  /**
+   * Without a text in `base`, nothing tells what somebody else changed. It then names no version
+   * either, also not the present one, so a save replaces nothing and keeps both.
+   */
   | { readonly kind: "goes-on"; readonly base: Base }
   /** The note is gone, or not for this person any more. Which of the two is not said. */
   | { readonly kind: "no-access" }
@@ -26,7 +29,7 @@ export async function find(api: ApiAccess, text: string, began: Began, signal: A
     if (current !== undefined && now?.etag && (hash ? (await hashOf(current)) === hash : now.etag === etag))
       return { kind: "goes-on", base: { file, etag: now.etag, text: current } };
     const before = hash ? await earlier(api, file, etag, hash, signal) : undefined;
-    return { kind: "goes-on", base: { file, etag, ...(before !== undefined && { text: before }) } };
+    return { kind: "goes-on", base: before === undefined ? { file, etag: "" } : { file, etag, text: before } };
   } catch (error) {
     if (error instanceof ProblemError && (error.status === 403 || error.status === 404)) return { kind: "no-access" };
     // Whatever else it is, the text stays on the device.

@@ -185,6 +185,7 @@ export class Kept {
   /** What each text should be on the device; null once it is to go. */
   readonly #now = new Map<string, KeptText | null>();
   readonly #running = new Map<string, Promise<boolean>>();
+  #closed = false;
 
   private constructor(db: IDBDatabase, scope: string, key: Key, signal: AbortSignal) {
     this.#db = db;
@@ -249,6 +250,10 @@ export class Kept {
       const rows = (): IDBObjectStore => this.#db.transaction(TEXTS).objectStore(TEXTS);
       for (const [, id] of (await answer(rows().getAllKeys(all(this.#scope)))) as [string, string][]) {
         if (this.#locks.has(id) || !(await this.#own(id))) continue;
+        if (this.#closed) {
+          await this.#leave(id);
+          break;
+        }
         // Read with the lock: the window that had it may have saved the text by now.
         const row = await answer(rows().get([this.#scope, id]) as IDBRequest<Row | undefined>);
         const text = row && (await this.#open(row));
@@ -263,8 +268,9 @@ export class Kept {
     return taken;
   }
 
-  /** Gives the texts back, for the next window. */
+  /** Gives the texts back, for the next window. What was put before is written first; nothing is after. */
   async close(): Promise<void> {
+    this.#closed = true;
     await Promise.all(this.#running.values());
     await Promise.all([...this.#locks.keys()].map((id) => this.#leave(id)));
     this.#db.close();
@@ -287,6 +293,7 @@ export class Kept {
 
   /** One write at a time for each text, and only of the newest. */
   #set(id: string, text: KeptText | null): Promise<boolean> {
+    if (this.#closed) return Promise.resolve(false);
     this.#now.set(id, text);
     const running = this.#running.get(id) ?? this.#write(id);
     this.#running.set(id, running);
