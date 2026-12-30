@@ -8,6 +8,8 @@ import 'package:general/files_link.dart';
 import 'package:general/incoming_links.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/private_link.dart';
+import 'package:general/texts/de.dart';
+import 'package:general/texts/en.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -93,13 +95,19 @@ void main() {
     await phone.dispose();
   });
 
-  Future<void> openShell(WidgetTester tester, {bool hosted = true}) async {
+  Future<void> openShell(
+    WidgetTester tester, {
+    bool hosted = true,
+    StubeLanguage language = StubeLanguage.english,
+  }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
+        builder: (_, child) =>
+            StubeLanguageScope(language: language, child: child!),
         home: ModuleShell(
           session: session,
           sessions: sessions,
@@ -611,7 +619,7 @@ void main() {
 
         await deliver(tester, link);
 
-        expect(notice(privateLinkRefusedMessage), findsOneWidget);
+        expect(notice(const EnglishHubTexts().linkNotForHub), findsOneWidget);
         expect(
           find.byWidgetPredicate(
             (w) => w is Text && (w.data ?? '').contains('secret-token'),
@@ -877,7 +885,7 @@ void main() {
 
         await deliver(tester, link);
 
-        expect(notice(privateLinkRefusedMessage), findsOneWidget);
+        expect(notice(const EnglishHubTexts().linkNotForHub), findsOneWidget);
         expect(
           find.byWidgetPredicate(
             (w) => w is Text && (w.data ?? '').contains('secret-token'),
@@ -1012,5 +1020,11 @@ void main() {
       isNull,
       reason: 'even wrapped in a private link it opens no Files page',
     );
+  });
+
+  testWidgets('a_refused_link_is_explained_in_german', (tester) async {
+    await openShell(tester, language: StubeLanguage.german);
+    await deliver(tester, 'dev.stube.general:/close?url=secret');
+    expect(notice(const GermanHubTexts().linkNotForHub), findsOneWidget);
   });
 }

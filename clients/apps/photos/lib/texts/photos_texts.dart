@@ -287,4 +287,51 @@ abstract class PhotosTexts {
 
   /// Sign-out: how many items are not backed up.
   String signOutWaiting(int count);
+
+  // Backup settings.
+
+  /// Share new photos question.
+  String get shareNewPhotosQuestion;
+
+  /// Sharing unknown.
+  String get sharingUnknown;
+
+  /// New phone album photos shared.
+  String get newPhoneAlbumPhotosShared;
+
+  /// Turn off.
+  String get turnOff;
+
+  /// Turn off backup question.
+  String get turnOffBackupQuestion;
+
+  /// Turn off backup meaning.
+  String get turnOffBackupMeaning;
+
+  /// Reading settings.
+  String get readingSettings;
+
+  /// Saved.
+  String get saved;
+
+  /// Backup off.
+  String get backupOff;
+
+  /// Turn backup on.
+  String get turnBackupOn;
+
+  /// Albums in stube.
+  String get albumsInStube;
+
+  /// Create phone albums.
+  String get createPhoneAlbums;
+
+  /// Only added.
+  String get onlyAdded;
+
+  /// Turn off backup.
+  String get turnOffBackup;
+
+  /// Backed up stays.
+  String get backedUpStays;
 }

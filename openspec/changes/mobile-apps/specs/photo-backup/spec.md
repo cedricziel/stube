@@ -366,7 +366,7 @@ The Photos app SHALL show the backup state (up to date, backing up with item and
 #### Scenario: Where and when, on the Backup screen
 
 - **WHEN** a set-up backup that is on is shown
-- **THEN** below the lists the screen says "Set up to save to Photos/" and the folder's name, and offers the mobile data choice, "Only while charging" and "Include videos", each saved as it is changed
+- **THEN** below the lists under "Saves to" the screen says "Photos/" and the folder's name, and offers the mobile data choice, "Only while charging" and "Include videos", each saved as it is changed
 - **AND** "Include videos" says that videos already backed up stay on the server; turning it on again sends the older videos too
 - **AND** while the setup is unfinished or backup is off none of this is offered
 - **AND** changing one of these writes nothing else; in particular an unreadable choice about phone albums stays as it is
@@ -885,6 +885,16 @@ Each item the Backup screen lists SHALL show its picture when the phone has one.
 
 The Backup screen SHALL let the person change the album choice, the network rule, the charger rule and whether videos are included on a set-up phone, and the backup settings SHALL let them turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again, which SHALL bring automatic backup back if it was on before. Neither SHALL delete anything on the server or on the phone.
 
+#### Scenario: The phone albums switch applies at once
+
+- **WHEN** the person turns "Create my phone albums in Stube" on where it would fill a shared album, and then cancels the question
+- **THEN** nothing is saved and the switch stays off; without a shared album it is saved at once, and a choice that cannot be saved puts the switch back and says so
+
+#### Scenario: Turning backup off asks
+
+- **WHEN** the person chooses "Turn off backup"
+- **THEN** the app asks first, and Cancel leaves backup on
+
 #### Scenario: A changed rule applies to what is next
 
 - **WHEN** the person changes "Wi-Fi only" to allow mobile data
@@ -979,7 +989,7 @@ While backup on this phone adds photos to a Stube album, the screens that show w
 
 #### Scenario: The choice changes
 
-- **WHEN** the person changes the albums on the Backup screen, or saves the backup settings or turns backup on there
+- **WHEN** the person changes the albums on the Backup screen, or changes the backup settings or turns backup on there
 - **THEN** the app asks again who sees the albums backup fills
 
 #### Scenario: Another album

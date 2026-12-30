@@ -14,7 +14,7 @@ Who benefits: every household member who writes notes. The smallest usable outco
 - **New note** in one step.
 - **Links** with `[[name]]`, `[[name#heading]]` and `[[name|text]]`, with suggestions while typing, and **Linked from**.
 - **Tags** with `#tag`, pictures with `![[picture.png]]`, and a note for today.
-- **Renaming a note** in Notes keeps the links to it working.
+- **Renaming or moving a note** in Notes keeps the links to it working.
 
 Reading and editing Markdown in Files stays. A notebook is an ordinary folder of Markdown files: versions, search, WebDAV, desktop sync, downloads and export work as before, and nothing is converted.
 
@@ -34,7 +34,8 @@ All routes are below `/api/files/v1`, all tools have the prefix `files_`, and ea
 | Folders and notes of a notebook | `GET /notebooks/{id}/notes` | `files_list_notes` |
 | What a note links to, and what links to it | `GET /notes/{id}/links` | `files_note_links` |
 | Tags of a notebook, and the notes with one | `GET /notebooks/{id}/tags` | `files_list_tags` |
-| Rename a note and the links to it | `POST /notes/{id}/rename` | `files_rename_note` |
+| Rename a note and the links to it | `POST /files/{id}/note-rename` | `files_rename_note` |
+| Move a note within its notebook, and undo it, with the links | `POST /files/{id}/note-move` | `files_move_note` |
 
 Reading, writing, versions, search and sharing keep their routes and tools.
 
@@ -51,7 +52,8 @@ Everything belongs to Files, except one addition to the SDK: a module may offer 
 - A full offline copy on the phone. `files-offline-notes` still decides what a device may keep.
 - Writing together at the same time.
 - Links between notebooks.
-- Changing links when a file is renamed in Files, over WebDAV or by desktop sync (design D6).
+- Moving whole folders in Notes, and moving a note to another notebook with its links.
+- Changing links when a file is renamed or moved in Files, over WebDAV or by desktop sync (design D6).
 - Reading or changing the settings folders of other programs.
 
 ## Capabilities

@@ -9,6 +9,7 @@ import 'package:general/modules/module_shell.dart';
 import 'package:general/open_link_page.dart';
 import 'package:general/private_link.dart';
 import 'package:general/shared_link.dart';
+import 'package:general/texts/en.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -86,6 +87,7 @@ void main() {
     bool hosted = true,
     SharedLinkInbox? shared,
     IncomingLinks? incoming,
+    StubeLanguage language = StubeLanguage.english,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -95,6 +97,8 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
+        builder: (_, child) =>
+            StubeLanguageScope(language: language, child: child!),
         home: ModuleShell(
           session: session,
           sessions: sessions,
@@ -1664,7 +1668,10 @@ void main() {
         await paste(tester, raw);
         await inspect(tester);
         expect(fieldText(tester), raw);
-        expect(find.text(privateLinkRefusedMessage), findsOneWidget);
+        expect(
+          find.text(const EnglishHubTexts().linkNotForHub),
+          findsOneWidget,
+        );
       }
       expect(server.manifestReads, hasLength(reads));
       expect(server.resolves, isEmpty);
@@ -1935,4 +1942,63 @@ void main() {
       expect(routePushes(), hasLength(before));
     });
   });
+
+  for (final (language, intro, denied) in [
+    (
+      StubeLanguage.german,
+      'Füge eine Adresse aus Einstellungen → Apps oder einen Link zu einem '
+          'Ordner oder einer Datei auf home.example.org ein.',
+      'Dieser Ordner oder diese Datei ist im Haushalt „Flat“ nicht verfügbar. '
+          'Vielleicht wurde etwas gelöscht, nicht mit dir geteilt oder gehört '
+          'zu einem anderen Haushalt.',
+    ),
+    (
+      StubeLanguage.germanFormal,
+      'Fügen Sie eine Adresse aus Einstellungen → Apps oder einen Link zu '
+          'einem Ordner oder einer Datei auf home.example.org ein.',
+      'Dieser Ordner oder diese Datei ist im Haushalt „Flat“ nicht verfügbar. '
+          'Vielleicht wurde etwas gelöscht, nicht mit Ihnen geteilt oder '
+          'gehört zu einem anderen Haushalt.',
+    ),
+  ]) {
+    testWidgets('the_page_for_a_link_is_in_${language.name}', (tester) async {
+      server.objects[homeId] = {};
+      await openShell(tester, language: language, textScale: 2);
+      await chooseSettings(tester);
+      final row = find.text('Link öffnen');
+      await settle(tester, done: () => row.evaluate().isNotEmpty);
+      await tester.ensureVisible(row);
+      await tester.pump();
+      await tester.tap(row);
+      await idle(tester);
+
+      Iterable<String?> said() => tester
+          .widgetList<Text>(
+            find.descendant(
+              of: find.byType(OpenLinkPage),
+              matching: find.byType(Text),
+            ),
+          )
+          .map((text) => text.data);
+      expect(
+        said(),
+        unorderedEquals([
+          'Link öffnen',
+          intro,
+          'Link',
+          'https://home.example.org/app/…',
+          'Öffnen',
+        ]),
+      );
+
+      await paste(tester, 'Schau mal: $folderLink');
+      expect(said(), contains('Nur den Link verwenden'));
+      expect(find.byTooltip('Link leeren'), findsOneWidget);
+      await paste(tester, folderLink);
+      await tester.tap(find.widgetWithText(FilledButton, 'Öffnen'));
+      await settle(tester, done: () => find.text(denied).evaluate().isNotEmpty);
+      expect(find.text(denied), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

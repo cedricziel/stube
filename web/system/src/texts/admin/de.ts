@@ -35,6 +35,11 @@ export const de: AdminTexts = {
       setup: "Einrichtung",
     },
     intros: {
+      backups:
+        "Backups dieses Servers, um nach einem Ausfall alles zurückzuholen.",
+      storage:
+        "Sieh, wie viel Platz jede Person belegt, und lege Grenzen fest.",
+      data: "Alles als Kopie mitnehmen oder den Haushalt löschen.",
       members: "Wer zum Haushalt gehört und was jede Person darf.",
       invitations: "Lade jemanden mit einem Link in diesen Haushalt ein.",
     },

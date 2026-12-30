@@ -1,3 +1,4 @@
+import '../files_link.dart';
 import 'hub_texts.dart';
 
 /// Hub in German with "du".
@@ -458,6 +459,89 @@ class GermanHubTexts extends HubTexts {
       'Vorheriger Ordner: Hub Documents / $name. '
       'Änderungen dort bleiben auf diesem Mac. '
       'Für einen neuen Abgleich eine neue private Kopie erstellen.';
+
+  @override
+  String get sharedTooLong =>
+      'Der geteilte Text ist zu lang. Füge nur den Link ein.';
+  @override
+  String get link => 'Link';
+  @override
+  String get clearLink => 'Link leeren';
+  @override
+  String get useLinkOnly => 'Nur den Link verwenden';
+  @override
+  String get opening => 'Wird geöffnet …';
+  @override
+  String get reviewShortcut => 'Kurzbefehl prüfen';
+  @override
+  String get open => 'Öffnen';
+  @override
+  String fileOrFolder({required bool folder}) => folder ? 'Ordner' : 'Datei';
+  @override
+  String get linkNotOpened =>
+      'Der Link konnte nicht geöffnet werden. Versuche es noch einmal.';
+  @override
+  String get linkNotInBrowser =>
+      'Der Link konnte nicht im Browser geöffnet werden.';
+  @override
+  String get linkNotForHub =>
+      'Diesen Link kann Hub nicht öffnen. Öffne ihn noch einmal dort, wo du ihn bekommen hast.';
+  @override
+  String get linkInOtherHousehold =>
+      'Öffne den Link noch einmal im aktuellen Haushalt.';
+  @override
+  String get appHasNoTab =>
+      'Diese App hat keinen Tab in Hub. Sieh unter Einstellungen → Apps nach.';
+  @override
+  String get noMusicHere => 'Musik ist in diesem Haushalt nicht verfügbar.';
+  @override
+  String get pasteAppAddress =>
+      'Füge die Adresse einer App aus Einstellungen → Apps auf diesem Server ein.';
+  @override
+  String get noFilesHere =>
+      'Hub kann diesen Link nicht öffnen. Die App Dateien ist hier nicht verfügbar.';
+  @override
+  String linkIntro({
+    required String host,
+    required bool shared,
+    required bool files,
+    required bool photos,
+    required bool music,
+  }) => shared
+      ? 'Eine andere App hat das geteilt. Prüfe, ob es ${_linkKinds('ein', files: files, photos: photos, music: music)} auf $host ist, und öffne es dann.'
+      : 'Füge ${_linkKinds('einen', files: files, photos: photos, music: music)} auf $host ein.';
+  @override
+  String linkRefused(
+    FilesLinkRefusal refusal, {
+    required String host,
+    String? household,
+    bool pasted = true,
+  }) => switch (refusal) {
+    FilesLinkRefusal.empty =>
+      pasted
+          ? 'Füge zuerst die Adresse einer App oder einen Link aus Dateien ein.'
+          : _noWebAddress,
+    FilesLinkRefusal.notALink =>
+      pasted
+          ? 'Das ist kein Weblink. Füge einen einzelnen, vollständigen Link ein.'
+          : _noWebAddress,
+    FilesLinkRefusal.unsafe =>
+      'Dieser Link kann nicht geöffnet werden: Er enthält Anmeldedaten oder wird anders aufgerufen als $host. Kopiere ihn noch einmal aus Dateien.',
+    FilesLinkRefusal.notFiles => 'Hub kann diesen Link nicht öffnen. Verwende einen Link zu einem Ordner oder einer Datei.',
+    FilesLinkRefusal.notCanonical => 'Das ist kein Link zu einem Ordner oder einer Datei, den Hub öffnen kann. Kopiere ihn noch einmal aus der Adresszeile von Dateien.',
+    FilesLinkRefusal.denied =>
+      'Du hast ${_inHousehold(household)} keinen Zugriff auf Dateien. Bitte einen Admin des Haushalts darum.',
+    FilesLinkRefusal.notFound =>
+      'Dieser Ordner oder diese Datei ist ${_inHousehold(household)} nicht verfügbar. Vielleicht wurde etwas gelöscht, nicht mit dir geteilt oder gehört zu einem anderen Haushalt.',
+    FilesLinkRefusal.unavailable => 'Der Link konnte nicht geprüft werden. Prüfe deine Verbindung und versuche es noch einmal.',
+    FilesLinkRefusal.signInAgain =>
+      'Deine Anmeldung ist abgelaufen. Melde dich erneut an.',
+    FilesLinkRefusal.otherServer =>
+      'Dieser Link gehört zu einem anderen Server. Hub öffnet nur Links zu $host.',
+    FilesLinkRefusal.filesOff =>
+      'Die App Dateien ist ${_inHousehold(household)} nicht eingeschaltet.',
+    FilesLinkRefusal.filesUnsupported => 'Die App Dateien auf diesem Server kann diesen Link noch nicht in Hub öffnen.',
+  };
 }
 
 /// Hub in German with "Sie": only the texts that differ.
@@ -582,7 +666,94 @@ class FormalGermanHubTexts extends GermanHubTexts {
   String get appsNotLoaded => 'Ihre Apps konnten nicht geladen werden';
   @override
   String get appsNotRefreshed => 'Ihre Apps konnten nicht aktualisiert werden.';
+
+  @override
+  String get sharedTooLong =>
+      'Der geteilte Text ist zu lang. Fügen Sie nur den Link ein.';
+  @override
+  String get linkNotOpened =>
+      'Der Link konnte nicht geöffnet werden. Versuchen Sie es noch einmal.';
+  @override
+  String get linkNotForHub =>
+      'Diesen Link kann Hub nicht öffnen. Öffnen Sie ihn noch einmal dort, wo Sie ihn bekommen haben.';
+  @override
+  String get linkInOtherHousehold =>
+      'Öffnen Sie den Link noch einmal im aktuellen Haushalt.';
+  @override
+  String get appHasNoTab =>
+      'Diese App hat keinen Tab in Hub. Sehen Sie unter Einstellungen → Apps nach.';
+  @override
+  String get pasteAppAddress =>
+      'Fügen Sie die Adresse einer App aus Einstellungen → Apps auf diesem Server ein.';
+  @override
+  String linkIntro({
+    required String host,
+    required bool shared,
+    required bool files,
+    required bool photos,
+    required bool music,
+  }) => shared
+      ? 'Eine andere App hat das geteilt. Prüfen Sie, ob es ${_linkKinds('ein', files: files, photos: photos, music: music)} auf $host ist, und öffnen Sie es dann.'
+      : 'Fügen Sie ${_linkKinds('einen', files: files, photos: photos, music: music)} auf $host ein.';
+  @override
+  String linkRefused(
+    FilesLinkRefusal refusal, {
+    required String host,
+    String? household,
+    bool pasted = true,
+  }) => switch (refusal) {
+    FilesLinkRefusal.empty =>
+      pasted
+          ? 'Fügen Sie zuerst die Adresse einer App oder einen Link aus Dateien ein.'
+          : _noWebAddress,
+    FilesLinkRefusal.notALink =>
+      pasted
+          ? 'Das ist kein Weblink. Fügen Sie einen einzelnen, vollständigen Link ein.'
+          : _noWebAddress,
+    FilesLinkRefusal.unsafe =>
+      'Dieser Link kann nicht geöffnet werden: Er enthält Anmeldedaten oder wird anders aufgerufen als $host. Kopieren Sie ihn noch einmal aus Dateien.',
+    FilesLinkRefusal.notFiles => 'Hub kann diesen Link nicht öffnen. Verwenden Sie einen Link zu einem Ordner oder einer Datei.',
+    FilesLinkRefusal.notCanonical => 'Das ist kein Link zu einem Ordner oder einer Datei, den Hub öffnen kann. Kopieren Sie ihn noch einmal aus der Adresszeile von Dateien.',
+    FilesLinkRefusal.denied =>
+      'Sie haben ${_inHousehold(household)} keinen Zugriff auf Dateien. Bitten Sie einen Admin des Haushalts darum.',
+    FilesLinkRefusal.notFound =>
+      'Dieser Ordner oder diese Datei ist ${_inHousehold(household)} nicht verfügbar. Vielleicht wurde etwas gelöscht, nicht mit Ihnen geteilt oder gehört zu einem anderen Haushalt.',
+    FilesLinkRefusal.unavailable => 'Der Link konnte nicht geprüft werden. Prüfen Sie Ihre Verbindung und versuchen Sie es noch einmal.',
+    FilesLinkRefusal.signInAgain =>
+      'Ihre Anmeldung ist abgelaufen. Melden Sie sich erneut an.',
+    _ => super.linkRefused(
+      refusal,
+      host: host,
+      household: household,
+      pasted: pasted,
+    ),
+  };
 }
 
 String _named(String greeting, String name) =>
     name.isEmpty ? greeting : '$greeting, $name';
+
+const _noWebAddress =
+    'Dieser Link enthält keine Webadresse, die Hub öffnen kann.';
+
+String _inHousehold(String? name) =>
+    name == null ? 'in diesem Haushalt' : 'im Haushalt „$name“';
+
+/// What the field for a link takes. [a] is the article of "Link" in the sentence around it.
+String _linkKinds(
+  String a, {
+  required bool files,
+  required bool photos,
+  required bool music,
+}) {
+  final shown = [
+    if (files) ...['einem Ordner', 'einer Datei'],
+    if (photos) ...['einem Foto', 'einem Album'],
+    if (music) 'einem Musiktitel',
+  ];
+  const address = 'eine Adresse aus Einstellungen → Apps';
+  if (shown.isEmpty) return address;
+  final last = shown.removeLast();
+  final list = shown.isEmpty ? last : '${shown.join(', ')} oder $last';
+  return '$address oder $a Link zu $list';
+}

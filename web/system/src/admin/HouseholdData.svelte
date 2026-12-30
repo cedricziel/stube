@@ -60,8 +60,9 @@
 </script>
 
 <h2 class="type-title">{t.admin.sections.data}</h2>
+<p class="intro">{t.admin.intros.data}</p>
 {#if deleted}
-  <div class="part">
+  <div class="card">
     <p class="type-body" role="status">{t.data.deleted(name)}</p>
     <p class="type-body">
       {t.data.accessEnds} <a href="/">{t.data.toSignIn}</a>
@@ -72,14 +73,14 @@
     {#if failure}
       <p class="error" role="alert">{failure}</p>
     {/if}
-    <section class="part">
+    <section class="card">
       <h3 class="type-heading">{t.data.export}</h3>
       <p class="type-meta muted">
         {t.data.exportAdvice}
       </p>
       <Export {ctx} scope="household" label={t.data.exportAll} />
     </section>
-    <section class="part">
+    <section class="card danger">
       <h3 class="type-heading">{t.data.delete}</h3>
       <p class="type-meta muted">
         {t.data.deleteEffect}
@@ -129,12 +130,6 @@
 </Dialog>
 
 <style>
-  .part {
-    display: grid;
-    gap: var(--space-2);
-    margin-block-end: var(--space-8);
-  }
-
   p {
     margin: 0;
   }

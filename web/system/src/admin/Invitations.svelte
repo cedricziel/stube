@@ -159,7 +159,7 @@
         {#each invitations as invitation (invitation.id)}
           <li class="row">
             <div class="text">
-              <span class="type-body-strong">
+              <span class="name">
                 {roleName(invitation.role, t.roles)}
               </span>
               <span class="type-meta muted">
@@ -222,6 +222,14 @@
   .text {
     display: grid;
     gap: var(--space-1);
+  }
+
+  .name {
+    font: var(--type-body-strong);
+  }
+
+  .text .type-meta {
+    font: var(--type-meta);
   }
 
   .muted {

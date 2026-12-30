@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:general/files_link.dart';
 import 'package:general/private_link.dart';
 import 'package:general/shared_link.dart';
+import 'package:general/texts/de.dart';
+import 'package:general/texts/en.dart';
 
 /// The private-use link's own shape (mobile-apps task 26.1d). Whether the web URL inside it names
 /// a Files object of the signed-in server is `FilesLink`'s decision, proven in files_link_test.dart.
@@ -155,22 +157,28 @@ void main() {
   });
 
   test('the_refusal_never_repeats_the_link', () {
-    expect(privateLinkRefusedMessage, isNot(contains('dev.stube')));
-    expect(privateLinkRefusedMessage, isNot(contains('http')));
+    expect(const EnglishHubTexts().linkNotForHub, isNot(contains('dev.stube')));
+    expect(const EnglishHubTexts().linkNotForHub, isNot(contains('http')));
   });
 
   test('a_link_nobody_pasted_is_not_told_to_paste', () {
-    for (final refusal in FilesLinkRefusal.values) {
-      expect(
-        filesLinkMessage(
-          refusal,
-          host: 'home.example.org',
-          household: 'Flat',
-          pasted: false,
-        ),
-        isNot(contains('Paste')),
-        reason: '$refusal',
-      );
+    for (final (says, paste) in const [
+      (EnglishHubTexts(), 'Paste'),
+      (GermanHubTexts(), 'Füge'),
+      (FormalGermanHubTexts(), 'Fügen'),
+    ]) {
+      for (final refusal in FilesLinkRefusal.values) {
+        expect(
+          says.linkRefused(
+            refusal,
+            host: 'home.example.org',
+            household: 'Flat',
+            pasted: false,
+          ),
+          isNot(contains(paste)),
+          reason: '$refusal',
+        );
+      }
     }
   });
 }

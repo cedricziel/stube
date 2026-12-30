@@ -1311,63 +1311,67 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final household = widget.session.tokens.household;
     final run = ++_linkRun;
     final route = MaterialPageRoute<void>(
-      builder: (context) => OpenLinkPage(
-        hostsFiles: _hostsFiles,
-        hostsPhotos: _hostsPhotos,
-        hostsMusic: _hostsMusic,
-        appNameForAddress: (text) {
-          final app = _appForAddress(text);
-          return app == null ? null : moduleDestination(app)?.name;
-        },
-        serverOrigin: widget.session.server.origin,
-        sharedText: sharedText,
-        open: (text) async {
-          bool current() =>
-              household != null &&
-              _isCurrentHousehold(household) &&
-              run == _linkRun &&
-              context.mounted &&
-              ModalRoute.isCurrentOf(context) == true;
-          if (!current()) {
-            return 'Open the link again in the current household.';
-          }
+      builder: (context) {
+        final says = HubTexts.of(context);
+        final language = StubeLanguageScope.of(context).tag;
+        return OpenLinkPage(
+          hostsFiles: _hostsFiles,
+          hostsPhotos: _hostsPhotos,
+          hostsMusic: _hostsMusic,
+          appNameForAddress: (text) {
+            final app = _appForAddress(text);
+            return app == null
+                ? null
+                : moduleDestination(app, language: language)?.name;
+          },
+          serverOrigin: widget.session.server.origin,
+          sharedText: sharedText,
+          open: (text) async {
+            bool current() =>
+                household != null &&
+                _isCurrentHousehold(household) &&
+                run == _linkRun &&
+                context.mounted &&
+                ModalRoute.isCurrentOf(context) == true;
+            if (!current()) {
+              return says.linkInOtherHousehold;
+            }
 
-          final module = _appForAddress(text);
-          if (module != null) {
-            // A browser tab shows its own confirmation. Never launch the pasted URL.
-            if (_selectTab(module)) return null;
-            return 'That app has no tab in Hub. Check Settings → Modules.';
-          }
-          if (_musicPath(text) case final path?) {
-            if (await _showWebRoute('music', path)) return null;
-            return 'Music is unavailable in this household.';
-          }
-          if (_photosPath(text) case final path?) {
-            // This page closes itself next; a page opened before that would close instead.
-            unawaited(
-              ModalRoute.of(context)!.popped.then((_) {
-                if (household != null && _isCurrentHousehold(household)) {
-                  _showPhotos(path);
-                }
-              }),
-            );
-            return null;
-          }
-          if (!_hostsFiles) {
-            final (file, _) = FilesLink.parse(
-              text,
-              widget.session.server.origin,
-            );
-            return file == null
-                ? 'Paste an app address from Settings → Modules on this server.'
-                : _filesUnavailable;
-          }
-          return _filesLinkOpener(
-            isCurrent: current,
-            showRoute: _showFilesRoute,
-          ).open(text);
-        },
-      ),
+            final module = _appForAddress(text);
+            if (module != null) {
+              // A browser tab shows its own confirmation. Never launch the pasted URL.
+              if (_selectTab(module)) return null;
+              return says.appHasNoTab;
+            }
+            if (_musicPath(text) case final path?) {
+              if (await _showWebRoute('music', path)) return null;
+              return says.noMusicHere;
+            }
+            if (_photosPath(text) case final path?) {
+              // This page closes itself next; a page opened before that would close instead.
+              unawaited(
+                ModalRoute.of(context)!.popped.then((_) {
+                  if (household != null && _isCurrentHousehold(household)) {
+                    _showPhotos(path);
+                  }
+                }),
+              );
+              return null;
+            }
+            if (!_hostsFiles) {
+              final (file, _) = FilesLink.parse(
+                text,
+                widget.session.server.origin,
+              );
+              return file == null ? says.pasteAppAddress : says.noFilesHere;
+            }
+            return _filesLinkOpener(
+              isCurrent: current,
+              showRoute: _showFilesRoute,
+            ).open(text);
+          },
+        );
+      },
     );
     _linkRoute = route;
     unawaited(
@@ -1390,6 +1394,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     isCurrent: isCurrent,
     onAuthenticationFailure: _endSession,
     showRoute: showRoute,
+    says: HubTexts.of(context),
   );
 
   void _linksChanged() {
@@ -1417,6 +1422,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// is fetched, the text is never repeated, and an answer that arrives after a newer link, a
   /// household switch, a sign-out or disposal opens nothing and says nothing.
   Future<void> _openIncomingLink(IncomingLinks links, String link) async {
+    final says = HubTexts.of(context);
     final run = ++_intakeRun;
     bool current() => mounted && run == _intakeRun;
     String? message;
@@ -1425,10 +1431,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       if (UniversalLink.looksLike(link)) {
         message = await _openUniversalLink(links, link, current);
       } else if (web == null) {
-        message = privateLinkRefusedMessage;
+        message = says.linkNotForHub;
       } else if (_appForAddress(web) case final module?) {
         if (current() && !_selectIncomingTab(module)) {
-          message = 'That app has no tab in Hub. Check Settings → Modules.';
+          message = says.appHasNoTab;
         }
       } else if (musicTrackPath(web, widget.session.server.origin)
           case final path?) {
@@ -1436,10 +1442,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       } else if (_photosPath(web) case final path?) {
         if (current()) _showPhotos(path);
       } else if (widget.loadHostPage == null) {
-        message = filesLinkMessage(
+        message = says.linkRefused(
           FilesLinkRefusal.filesUnsupported,
           host: widget.session.server.origin.host,
-          household: 'this household',
         );
       } else {
         message = await _filesLinkOpener(
@@ -1453,7 +1458,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         ).open(web, pasted: false);
       }
     } on Object {
-      message = "Couldn't open that link. Try again.";
+      message = says.linkNotOpened;
     } finally {
       links.done(link);
     }
@@ -1471,8 +1476,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     String link,
     bool Function() current,
   ) async {
+    final says = HubTexts.of(context);
     final url = UniversalLink.parse(link);
-    if (url == null) return privateLinkRefusedMessage;
+    if (url == null) return says.linkNotForHub;
 
     final module = _appForAddress(link);
     if (module != null && current() && _selectIncomingTab(module)) return null;
@@ -1489,7 +1495,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       if (!current()) return null;
       links.browsed(link);
       final opened = await widget.openInBrowser(url);
-      return opened ? null : "Couldn't open that link in the browser.";
+      return opened ? null : says.linkNotInBrowser;
     }
 
     final origin = widget.session.server.origin;
@@ -1497,12 +1503,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (files == null) {
       return fallbackFor(refusal!) == UniversalLinkFallback.browser
           ? inBrowser()
-          : filesLinkMessage(
-              refusal,
-              host: origin.host,
-              household: 'this household',
-              pasted: false,
-            );
+          : says.linkRefused(refusal, host: origin.host, pasted: false);
     }
     if (widget.loadHostPage == null) return inBrowser();
 
@@ -1578,9 +1579,6 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return null;
   }
 
-  static const _filesUnavailable =
-      "Hub can't open that link. Files isn't available here.";
-
   static const _photosId = 'photos';
   static const _tasksId = 'tasks';
 
@@ -1603,11 +1601,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   Future<String?> _openIncomingTrack(String path) async {
+    final says = HubTexts.of(context);
     if (_hostsMusic) {
       _closeModules();
       if (await _showWebRoute('music', path)) return null;
     }
-    return 'Music is unavailable in this household.';
+    return says.noMusicHere;
   }
 
   bool get _hostsTasks =>
@@ -1677,8 +1676,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           _linkRun++;
           _navigator?.removeRoute(earlier);
         }
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text(_filesUnavailable)));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(HubTexts.of(context).noFilesHere)),
+        );
         return;
       }
     }

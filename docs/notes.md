@@ -92,7 +92,9 @@ If you can open only a part of the notebook, only the note gets the new name. Li
 
 Notes can change the links in at most 200 notes at a time. When more link here, it tells you the number and offers **Rename only the note**. Links to the old name then stop working.
 
-A rename in Files, or by another program, changes no links.
+Ordinary links such as `[the recipe](Recipes/Bread.md)` get the new name too. After the update that brings this, Notes reads your notes once more in the background. Until it has read a note, a rename leaves the ordinary links in it as they are and does not count them. Links in double square brackets are not affected.
+
+A rename or a move in Files, or by another program, changes no links.
 
 ## Delete a note
 

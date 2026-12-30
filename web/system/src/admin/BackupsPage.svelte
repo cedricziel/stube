@@ -9,4 +9,5 @@
 </script>
 
 <h2 class="type-title">{t.admin.sections.backups}</h2>
+<p class="intro">{t.admin.intros.backups}</p>
 <Backups {ctx} heading={false} />

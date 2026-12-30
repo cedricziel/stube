@@ -265,6 +265,27 @@ pub(crate) async fn sources(
     .map_err(|e| Problem::internal(&e))
 }
 
+/// The live notes of `place` with an ordinary link to a note `key`, and the path it names.
+pub(crate) async fn addresses(
+    tx: &mut HouseholdTx,
+    place: &Place,
+    key: &str,
+) -> Result<Vec<Source>, Problem> {
+    sqlx::query_as(concat!(
+        inside!(),
+        "SELECT i.id, i.parent_id AS folder, i.name, m.text FROM inside i \
+           JOIN m_files.note_marks m \
+             ON m.household_id = core.current_household() AND m.note_id = i.id \
+          WHERE m.key = $3 AND m.kind = 'address'"
+    ))
+    .bind(place.root)
+    .bind(place.depth)
+    .bind(key)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))
+}
+
 /// The notes of `place` with the name `key` that the caller may view.
 pub(crate) async fn targets(
     ctx: &ModuleCtx,

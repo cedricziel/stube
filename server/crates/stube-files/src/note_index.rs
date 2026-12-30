@@ -32,11 +32,12 @@ pub const JOB: &str = "files.note-index";
 
 /// Raise it when [`note_marks::read`] finds something else in the same text: every note is
 /// read again and keeps its old marks until then.
-const RULES: i16 = 1;
+const RULES: i16 = 2;
 /// The notes one run reads at most, and how long it goes on starting them.
 const RUN: Budget = Budget {
     notes: 200,
     time: Duration::from_secs(30),
+    rules: RULES,
 };
 /// A longer note has no marks.
 const MAX_BYTES: usize = 1024 * 1024;
@@ -67,6 +68,8 @@ macro_rules! stale {
 pub(crate) struct Budget {
     pub(crate) notes: usize,
     pub(crate) time: Duration,
+    /// Notes read by older rules than these are read again.
+    pub(crate) rules: i16,
 }
 
 /// A note and the content it has.
@@ -87,7 +90,7 @@ pub(crate) async fn run(ctx: &ModuleCtx, scope: &TxScope, budget: Budget) -> Res
         stale!(),
         "ORDER BY n.modified_at DESC LIMIT $2"
     ))
-    .bind(RULES)
+    .bind(budget.rules)
     .bind(i64::try_from(budget.notes + 1).unwrap_or(i64::MAX))
     .fetch_all(tx.conn())
     .await
@@ -240,8 +243,14 @@ async fn replace(tx: &mut HouseholdTx, id: Uuid, text: &str) -> Result<(), Probl
         .tags
         .into_iter()
         .map(|tag| ("tag", name_key(&tag), tag));
+    // Only what may lead to a note; other files keep their names.
+    let addresses = marks.addresses.into_iter().filter_map(|address| {
+        let path = address.path;
+        note_marks::is_note(&path).then(|| ("address", note_marks::key(&path), path))
+    });
     let rows: BTreeSet<(&str, String, String)> = links
         .chain(tags)
+        .chain(addresses)
         .filter(|(_, _, text)| (1..=MAX_TEXT).contains(&text.len()) && !text.contains('\0'))
         .collect();
     let mut columns = (Vec::new(), Vec::new(), Vec::new());

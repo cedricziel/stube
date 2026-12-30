@@ -5,6 +5,7 @@ import 'package:stube_module/module_web_view.dart'
 import 'package:stube_module/stube_module.dart';
 
 import 'files_link.dart';
+import 'texts/hub_texts.dart';
 
 /// Opens a pasted Files link in the Files page (mobile-apps task 26.1a).
 ///
@@ -22,7 +23,11 @@ final class FilesLinkOpener {
     required this.isCurrent,
     required this.onAuthenticationFailure,
     required this.showRoute,
+    required this.says,
   });
+
+  /// The words for a link that does not open.
+  final HubTexts says;
 
   /// The signed-in account.
   final AccountSession session;
@@ -52,10 +57,10 @@ final class FilesLinkOpener {
     final host = session.server.origin.host;
     String message(FilesLinkRefusal refusal, [String? household]) {
       onRefusal?.call(refusal);
-      return filesLinkMessage(
+      return says.linkRefused(
         refusal,
         host: host,
-        household: household ?? 'this household',
+        household: household,
         pasted: pasted,
       );
     }
@@ -87,14 +92,14 @@ final class FilesLinkOpener {
     if (!same()) return message(FilesLinkRefusal.unavailable);
 
     final UiManifest manifest;
-    final String name;
+    final String? name;
     try {
       manifest = UiManifest.fromJson(json);
       final about = json['household']! as Map<String, Object?>;
       if (about['id'] != household) {
         return message(FilesLinkRefusal.unavailable);
       }
-      name = (about['name'] as String?) ?? 'this household';
+      name = about['name'] as String?;
     } on Object {
       return message(FilesLinkRefusal.unavailable);
     }

@@ -11,6 +11,7 @@ import 'files_link.dart';
 import 'private_link.dart';
 import 'share_address_button.dart';
 import 'shared_link.dart';
+import 'texts/hub_texts.dart';
 
 /// Settings → Open a link (mobile-apps task 26.1a): the person pastes an app address
 /// or a Files folder or file link from their own server.
@@ -66,9 +67,7 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
     text: _tooLong ? null : widget.sharedText,
   );
   final _focus = FocusNode();
-  late String? _error = _tooLong
-      ? 'The shared text is too long. Paste just the Files link.'
-      : null;
+  late String? _error = _tooLong ? HubTexts.of(context).sharedTooLong : null;
   bool _busy = false;
   bool _edited = false;
 
@@ -107,7 +106,7 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
       if (file == null) return null;
       address = canonicalOrigin(widget.serverOrigin)
           .replace(path: '/app${file.route}');
-      name = 'Files ${file.kind}';
+      name = HubTexts.of(context).fileOrFolder(folder: file.kind == 'folder');
     }
     final shortcut = PrivateLink.shortcut(address);
     if (shortcut == null) return null;
@@ -135,7 +134,7 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
         uri == null ||
         (uri.scheme != 'https' && uri.scheme != 'http') ||
         uri.host.isEmpty) {
-      setState(() => _error = privateLinkRefusedMessage);
+      setState(() => _error = HubTexts.of(context).linkNotForHub);
       _focus.requestFocus();
       return;
     }
@@ -180,11 +179,12 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
       _busy = true;
       _error = null;
     });
+    final failure = HubTexts.of(context).linkNotOpened;
     String? message;
     try {
       message = await widget.open(_link.text);
     } on Object {
-      message = "Couldn't open that link. Try again.";
+      message = failure;
     }
     if (!mounted) return;
     if (message == null) {
@@ -200,14 +200,16 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Open a link')),
-      body: CallbackShortcuts(
-        bindings: {
-          if (!_busy && _link.text.isNotEmpty)
-            const SingleActivator(LogicalKeyboardKey.escape): _clearLink,
-        },
-        child: _reviewForm(context),
+    return StubeTranslated(
+      child: Scaffold(
+        appBar: AppBar(title: Text(HubTexts.of(context).openLink)),
+        body: CallbackShortcuts(
+          bindings: {
+            if (!_busy && _link.text.isNotEmpty)
+              const SingleActivator(LogicalKeyboardKey.escape): _clearLink,
+          },
+          child: Builder(builder: _reviewForm),
+        ),
       ),
     );
   }
@@ -215,24 +217,20 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
   Widget _reviewForm(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
+    final says = HubTexts.of(context);
     final error = _error;
-    final supported = switch ((widget.hostsFiles, widget.hostsPhotos)) {
-      (true, true) => 'an address from Modules, a Files link or a Photos link',
-      (true, false) => 'an address from Modules or a Files link',
-      (false, true) => 'an address from Modules or a Photos link',
-      (false, false) => 'an address from Modules',
-    };
-    final accepted = widget.hostsMusic
-        ? '$supported or a Music track link'
-        : supported;
     return StubeActionPage(
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Text(
-            widget.sharedText == null
-                ? 'Paste $accepted on ${widget.serverOrigin.host}.'
-                : 'Another app shared this. Check it is $accepted on ${widget.serverOrigin.host}, then open it.',
+            says.linkIntro(
+              host: widget.serverOrigin.host,
+              shared: widget.sharedText != null,
+              files: widget.hostsFiles,
+              photos: widget.hostsPhotos,
+              music: widget.hostsMusic,
+            ),
             style: text.bodyLarge,
           ),
           SizedBox(height: tokens.space6),
@@ -258,11 +256,11 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
               }),
               onSubmitted: (_) => unawaited(_submit()),
               decoration: InputDecoration(
-                labelText: 'Link',
+                labelText: says.link,
                 suffixIcon: _link.text.isEmpty
                     ? null
                     : IconButton(
-                        tooltip: 'Clear link',
+                        tooltip: says.clearLink,
                         onPressed: _busy ? null : _clearLink,
                         icon: const Icon(Icons.close),
                       ),
@@ -280,7 +278,7 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
           if (_addressInMessage() case final address?)
             TextButton(
               onPressed: () => _showAddress(address),
-              child: const Text('Use link only'),
+              child: Text(says.useLinkOnly),
             ),
           ?_addressActions(Theme.of(context).platform),
         ],
@@ -290,10 +288,10 @@ class _OpenLinkPageState extends State<OpenLinkPage> with AddressSharing {
           onPressed: _busy ? null : () => unawaited(_submit()),
           child: Text(
             _busy
-                ? 'Opening…'
+                ? says.opening
                 : _shortcut
-                ? 'Review shortcut'
-                : 'Open',
+                ? says.reviewShortcut
+                : says.open,
           ),
         ),
       ],

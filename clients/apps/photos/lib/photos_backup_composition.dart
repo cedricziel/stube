@@ -705,6 +705,18 @@ base class PhotosBackup {
       sharedWith: () => _sharedPhoneAlbums(durable),
       newlyShared: (chosen, shared) =>
           _newlySharedAlbums(durable, chosen, shared),
+      sharedWithPhoneAlbums: () async {
+        final saved = await setup();
+        return _sharedAmong(
+          await albumsFilledWith(
+            durable,
+            source: _source,
+            chosen: saved.albums,
+            shared: saved.sharedAlbums ?? const {},
+            on: true,
+          ),
+        );
+      },
       albums: albums.withUnread(() => ledger.unreadSharedByAlbum(deviceId)),
       read: () async {
         final saved = await setup();
