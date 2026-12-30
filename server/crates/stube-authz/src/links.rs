@@ -2753,7 +2753,7 @@ mod tests {
         assert_eq!(row.object.subtitle, None);
         assert_eq!(row.object.mime, None);
         assert_eq!(row.object.web_url, None);
-        assert!(row.object.deep_link.is_empty());
+        assert_eq!(row.object.deep_link, "");
         // Nobody else gets such a row, not even a household admin, and no other query does.
         for (who, query) in [
             (&bob, &mine),
