@@ -351,7 +351,7 @@ void main() {
       server.due = '2027-01-03';
       final first = await read({});
       expect(first['lists'], [
-        {'id': 'home', 'name': 'Shopping'},
+        {'id': 'home', 'name': 'Shopping', 'legacy': 'shopping'},
         {'id': 'garden', 'name': 'Chores'},
       ]);
       expect(first['items'], hasLength(1));

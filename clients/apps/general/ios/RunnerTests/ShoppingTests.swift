@@ -130,7 +130,7 @@ extension ShoppingTests {
     value["lists"] = [["id": "l", "name": "Market"], ["id": "c", "name": "Chores"]]
     let first = reader.begin()
     reader.receive(value, for: first, at: now)
-    #expect(reader.page?.otherLists.map(\.name) == ["Chores"])
+    #expect(reader.pageForList("c") == nil)
     let next = reader.begin(list: "c")
     #expect(next.arguments == ["context": "session", "list": "c"])
     value["selected"] = "c"
@@ -139,8 +139,28 @@ extension ShoppingTests {
     reader.receive(value, for: next, at: now)
     #expect(reader.page?.name == "Chores")
     #expect(reader.page?.chores?.first?.title == "Bins")
-    #expect(reader.page?.otherLists.map(\.name) == ["Market"])
+    #expect(reader.pageForList("l") == nil)
+    #expect(reader.pageForList("c")?.name == "Chores")
     #expect(reader.begin().list == "c")
+  }
+
+  @Test func mixedList() throws {
+    var value = response
+    value["items"] = [
+      ["id": "a", "label": "Milk", "checked": true, "revision": 1],
+      ["id": "b", "label": "Tea", "checked": false, "revision": 1],
+    ]
+    value["chores"] = [
+      ["id": "a", "title": "Wash", "due_on": "2027-01-03"],
+      ["id": "b", "title": "Bins", "due_on": "2026-12-31"],
+    ]
+    var reader = Shopping()
+    let request = reader.begin()
+    reader.receive(value, for: request, at: now)
+    let page = try #require(reader.pageForList("l"))
+    #expect(page.remaining.map(\.label) == ["Tea"])
+    #expect(page.weekly.map(\.title) == ["Bins", "Wash"])
+    #expect(page.completed.map(\.label) == ["Milk"])
   }
 
   @Test func weeklyRows() throws {

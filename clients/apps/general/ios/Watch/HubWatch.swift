@@ -20,6 +20,7 @@ struct HubWatch: App {
 
 final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   @Published private(set) var shopping = Shopping()
+  @Published var path: [String] = []
   private var active = false
   private var retry: Task<Void, Never>?
   private var lastInvalidation: String?
@@ -58,7 +59,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       disconnected(list: list, canRetry: canRetry)
       return
     }
-    let request = shopping.begin(list: list)
+    let request = shopping.begin(list: list ?? path.last)
     session.sendMessage(request.arguments) { response in
       DispatchQueue.main.async {
         let rediscover = self.shopping.receive(response, for: request, at: .now)
@@ -129,90 +130,159 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
 struct ShoppingView: View {
   @ObservedObject var phone: Phone
-  @Environment(\.scenePhase) private var phase
-  @FocusState private var scrollFocused: Bool
   private var shopping: Shopping { phone.shopping }
 
   var body: some View {
-    List {
-      if let message = shopping.message {
-        Text(message)
-        if let updated = shopping.updated {
-          Text("Updated \(updated, style: .time)")
-        }
-      }
-      if let page = shopping.page {
-        Text(page.household).font(.headline)
-        if let name = page.name {
-          Text(name).accessibilityAddTraits(.isHeader)
-          if shopping.showsEmpty { Text("No items") }
-          if shopping.weeklyUnavailable {
-            Text("Weekly tasks unavailable. Update and reopen Hub on iPhone, then refresh.")
-              .font(.footnote)
-          }
-          ForEach(page.items) { item in
-            Label(item.label, systemImage: item.checked ? "checkmark.circle.fill" : "circle")
-              .accessibilityLabel(Text(item.label))
-              .accessibilityValue(item.checked ? "Checked" : "Unchecked")
-          }
-          ForEach(page.chores ?? []) { chore in
-            VStack(alignment: .leading) {
-              Text(chore.title)
-              Text("Due \(chore.dueDate)")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            }
-            .accessibilityElement(children: .combine)
-          }
-        } else if page.lists.isEmpty {
-          Text("No shared shopping lists")
-        }
-        if !page.otherLists.isEmpty {
-          Section("Other lists") {
-            ForEach(page.otherLists) { list in
-              Button {
-                phone.refresh(list: list.id)
-              } label: {
-                HStack {
-                  Text(list.name)
-                  Spacer()
-                  Image(systemName: "chevron.forward")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+    NavigationStack(path: $phone.path) {
+      List {
+        status
+        if let page = shopping.page, shopping.message == nil {
+          Section {
+            ForEach(page.lists) { list in
+              NavigationLink(value: list.id) {
+                Label {
+                  Text(list.name).font(.headline)
+                } icon: {
+                  switch list.legacy {
+                  case "shopping": Image(systemName: "cart.fill").foregroundStyle(.mint)
+                  case "chores": Image(systemName: "repeat").foregroundStyle(.orange)
+                  default: Image(systemName: "list.bullet").foregroundStyle(.cyan)
+                  }
                 }
               }
-              .accessibilityHint("Open list")
             }
+            if page.lists.isEmpty { Text("No shared lists") }
+          } header: {
+            Label(page.household, systemImage: "house.fill")
           }
         }
+        if let label = Shopping.buildLabel(Bundle.main.infoDictionary ?? [:]) {
+          Text("Watch \(label)")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .listRowBackground(Color.clear)
+        }
       }
-      if shopping.loading {
-        ProgressView("Loading")
-      } else {
-        Button("Refresh", systemImage: "arrow.clockwise") { phone.refresh() }
-      }
-      if let label = Shopping.buildLabel(Bundle.main.infoDictionary ?? [:]) {
-        Text("Watch \(label)")
-          .font(.footnote)
-          .foregroundStyle(.secondary)
-          .listRowBackground(Color.clear)
+      .navigationTitle("Lists")
+      .modifier(WatchControls(phone: phone, list: nil))
+      .navigationDestination(for: String.self) { id in
+        List {
+          status
+          if let page = shopping.pageForList(id) {
+            if shopping.showsEmpty { Label("No items", systemImage: "tray") }
+            if shopping.weeklyUnavailable {
+              Text("Weekly tasks unavailable. Update and reopen Hub on iPhone, then refresh.")
+                .font(.footnote)
+            }
+            TaskRows(page: page)
+          } else if shopping.message == nil {
+            ProgressView("Loading")
+          }
+        }
+        .navigationTitle(shopping.page?.lists.first { $0.id == id }?.name ?? "List")
+        .modifier(WatchControls(phone: phone, list: id))
+        .onAppear {
+          if shopping.pageForList(id) == nil { phone.refresh(list: id) }
+        }
       }
     }
-    .id(shopping.page?.selected)
-    .focused($scrollFocused)
-    .defaultFocus($scrollFocused, true)
-    .task(id: shopping.updated) {
-      await Task.yield()
-      if phase == .active && !Task.isCancelled { scrollFocused = true }
+    .onChange(of: shopping.page?.context) { _, context in
+      if context == nil { phone.path = [] }
     }
-    .onChange(of: phase) { _, phase in scrollFocused = phase == .active }
-    .navigationTitle(shopping.page?.name ?? "Lists")
     .task(id: shopping.deadline) {
       guard let deadline = shopping.deadline else { return }
       do {
         try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
         phone.expire()
       } catch {}
+    }
+  }
+
+  @ViewBuilder private var status: some View {
+    if let message = shopping.message {
+      VStack(alignment: .leading) {
+        Text(message)
+        if let updated = shopping.updated {
+          Text("Updated \(updated, style: .time)").font(.footnote)
+        }
+      }
+    } else if shopping.page == nil {
+      ProgressView("Loading")
+    }
+  }
+}
+
+private struct WatchControls: ViewModifier {
+  @ObservedObject var phone: Phone
+  let list: String?
+  @Environment(\.scenePhase) private var phase
+  @FocusState private var scrollFocused: Bool
+
+  func body(content: Content) -> some View {
+    content
+      .focused($scrollFocused)
+      .defaultFocus($scrollFocused, true)
+      .task(id: phone.shopping.updated) {
+        await Task.yield()
+        if phase == .active && !Task.isCancelled { scrollFocused = true }
+      }
+      .onChange(of: phase) { _, phase in scrollFocused = phase == .active }
+      .toolbar {
+        ToolbarItem(placement: .bottomBar) {
+          if phone.shopping.loading {
+            ProgressView()
+          } else {
+            Button("Refresh", systemImage: "arrow.clockwise") { phone.refresh(list: list) }
+          }
+        }
+      }
+  }
+}
+
+private struct TaskRows: View {
+  let page: Shopping.Page
+
+  var body: some View {
+    let remaining = page.remaining
+    let weekly = page.weekly
+    let completed = page.completed
+    if !remaining.isEmpty {
+      Section("To do · \(remaining.count)") {
+        ForEach(remaining) { item in
+          Label(item.label, systemImage: "circle.fill")
+            .labelStyle(TaskLabelStyle())
+        }
+      }
+    }
+    if !weekly.isEmpty {
+      Section("Weekly · \(weekly.count)") {
+        ForEach(weekly) { chore in
+          VStack(alignment: .leading) {
+            Text(chore.title).font(.headline)
+            Label("Due \(chore.dueDate)", systemImage: "repeat")
+              .font(.footnote)
+              .foregroundStyle(.orange)
+          }
+          .accessibilityElement(children: .combine)
+        }
+      }
+    }
+    if !completed.isEmpty {
+      Section("Done · \(completed.count)") {
+        ForEach(completed) { item in
+          Label(item.label, systemImage: "checkmark")
+            .foregroundStyle(.secondary)
+        }
+      }
+    }
+  }
+}
+
+private struct TaskLabelStyle: LabelStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    HStack {
+      configuration.icon.font(.caption2).foregroundStyle(.mint)
+      configuration.title
     }
   }
 }

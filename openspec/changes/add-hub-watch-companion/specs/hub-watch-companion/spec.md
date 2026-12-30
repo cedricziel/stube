@@ -117,8 +117,14 @@ The Watch SHALL display its own marketing version and build number at the bottom
 - **THEN** the Watch explains that weekly tasks are unavailable and avoids claiming the list is empty.
 - **AND** a denial clears all household data while leaving the local build visible.
 
-#### Scenario: Switch from shopping to recurring chores
+#### Scenario: Browse shared lists
 
-- **WHEN** another shared list is available
-- **THEN** the Watch groups list buttons under “Other lists” with a disclosure chevron.
-- **AND** selecting Chores opens the new list at the top with its name in the navigation title and its weekly rows. Refreshing the same list preserves its scroll position.
+- **WHEN** a member launches Hub on the Watch
+- **THEN** the household and shared lists appear as named navigation links with distinct symbols for shopping, chores and custom lists. The build appears below them.
+- **AND** opening a list shows only that list’s rows from the top, with a native back button and refresh control. Returning to the directory requires no new request.
+
+#### Scenario: Scan a mixed list
+
+- **WHEN** a shared list includes open items, weekly tasks and checked items
+- **THEN** open items appear first, followed by weekly tasks in due-date order and checked items last. Each weekly row shows its due date.
+- **AND** switching lists never shows another list's rows while waiting. Offline access is limited to the already open list.

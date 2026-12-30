@@ -12,6 +12,7 @@ struct Shopping {
   struct Page: Codable {
     struct ListInfo: Codable, Identifiable {
       let id, name: String
+      let legacy: String?
     }
     struct Item: Codable, Identifiable {
       let id, label: String
@@ -40,7 +41,9 @@ struct Shopping {
     let items: [Item]
     var chores: [Chore]?
     var isEmpty: Bool { items.isEmpty && (chores ?? []).isEmpty }
-    var otherLists: [ListInfo] { lists.filter { $0.id != selected } }
+    var remaining: [Item] { items.filter { !$0.checked } }
+    var completed: [Item] { items.filter(\.checked) }
+    var weekly: [Chore] { (chores ?? []).sorted { $0.dueOn < $1.dueOn } }
     var name: String? { lists.first { $0.id == selected }?.name }
   }
 
@@ -61,6 +64,10 @@ struct Shopping {
   var showsEmpty: Bool { message == nil && !weeklyUnavailable && page?.isEmpty == true }
   var loading: Bool { pending != nil }
   var deadline: Date? { updated?.addingTimeInterval(300) }
+
+  func pageForList(_ id: String) -> Page? {
+    page?.selected == id ? page : nil
+  }
 
   func isPending(_ request: Request) -> Bool { pending?.id == request.id }
 
