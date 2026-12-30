@@ -18,24 +18,12 @@ enum PhotosBackupButton {
   none,
 }
 
-// The closing instruction of a reason, in the words this file and the German ones use.
-final _press = RegExp(
-  r'(, then press| Then press| und tippe dann auf| und tippen Sie dann auf'
-  r'| Tippe dann auf| Tippen Sie dann auf) [“„](Back up now|Jetzt sichern)[”“]\.',
-);
-
-String _naming(String reason, PhotosBackupButton button) => switch (button) {
-  PhotosBackupButton.backUpNow => reason,
-  PhotosBackupButton.tryAgain =>
-    reason
-        .replaceAll('Back up now', 'Try again')
-        .replaceAll('Jetzt sichern', 'Erneut versuchen'),
-  // What followed a comma or "und" still needs its full stop.
-  PhotosBackupButton.none => reason.replaceAllMapped(
-    _press,
-    (m) => m[1]!.startsWith(',') || m[1]!.startsWith(' und') ? '.' : '',
-  ),
-};
+String _naming(String reason, PhotosBackupButton button) =>
+    button == PhotosBackupButton.tryAgain
+    ? reason
+          .replaceAll('Back up now', 'Try again')
+          .replaceAll('Jetzt sichern', 'Erneut versuchen')
+    : reason;
 
 /// Why the backup is not sending, or why one item is not backed up yet.
 ///
@@ -339,9 +327,15 @@ enum PhotosBackupHold {
           device: deviceWord(platform),
           android: platform == TargetPlatform.android,
           automatic: automatic,
+          press: button != PhotosBackupButton.none,
           short: false,
         ) ??
-        _on(platform, (automatic ? _automatic : null) ?? _message),
+        _on(
+          platform,
+          (automatic ? _automatic : null) ??
+              (button == PhotosBackupButton.none ? _unpressed : null) ??
+              _message,
+        ),
     button,
   );
 
@@ -357,9 +351,16 @@ enum PhotosBackupHold {
           device: deviceWord(platform),
           android: platform == TargetPlatform.android,
           automatic: automatic,
+          press: button != PhotosBackupButton.none,
           short: true,
         ) ??
-        _on(platform, _short ?? (automatic ? _automatic : null) ?? _message),
+        _on(
+          platform,
+          _short ??
+              (automatic ? _automatic : null) ??
+              (button == PhotosBackupButton.none ? _unpressed : null) ??
+              _message,
+        ),
     button,
   );
 
@@ -371,6 +372,35 @@ enum PhotosBackupHold {
     unreadableOriginal,
     unreadableShared,
   }.contains(this);
+
+  /// The words where there is no button to name; null where [message] names none.
+  String? get _unpressed => switch (this) {
+    serverStillBusy => 'Stube is busy, so some items are not backed up yet.',
+    notStarted => 'Not backed up yet',
+    stillWaiting => 'Still waiting',
+    waitingForSpace =>
+      'Paused: your {device} is too full to send the next item. '
+          'Free up space.',
+    waitingForOriginal => 'Some items could not be read from this {device} or iCloud, so they are not backed up yet.',
+    waitingForLocation =>
+      'Your photos wait until you allow access to their location: open '
+          'Settings and allow Stube Photos to use your photos and their '
+          'location.',
+    unreadableOriginal =>
+      'Could not be read from this {device} or iCloud. Open it once in Photos.',
+    originalOffline =>
+      'It has to come from iCloud, and there was no connection. Connect to '
+          'Wi-Fi.',
+    originalPhoneFull =>
+      'Your {device} is too full to prepare it. Free up space.',
+    originalCloud =>
+      'iCloud did not deliver it. Open it in Photos and wait until it has '
+          'loaded.',
+    originalEdit =>
+      'Its edited version could not be read. Check your internet connection, '
+          'or open it in Photos and wait until it has loaded.',
+    _ => null,
+  };
 
   /// The words while the phone also backs up by itself; null where they are the same.
   String? get _automatic => switch (this) {

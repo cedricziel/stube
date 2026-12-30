@@ -60,12 +60,14 @@ abstract class BackupWords {
 
   /// What [hold] says, or null for [hold]'s own English words. [device] is what the person
   /// calls their device, [android] whether it is one without iCloud, [automatic] whether the
-  /// phone also backs up by itself, and [short] asks for a row's short label.
+  /// phone also backs up by itself, [press] whether there is a button to name, and [short]
+  /// asks for a row's short label.
   String? hold(
     PhotosBackupHold hold, {
     required String device,
     required bool android,
     required bool automatic,
+    required bool press,
     required bool short,
   });
 
@@ -113,6 +115,7 @@ class EnglishBackupWords extends BackupWords {
     required String device,
     required bool android,
     required bool automatic,
+    required bool press,
     required bool short,
   }) => null;
 

@@ -158,6 +158,46 @@ void main() {
     }
   });
 
+  test('no_reason_names_a_button_where_there_is_none', () {
+    // A button by its name, or being told to press one.
+    final button = RegExp(
+      'Back up now|Jetzt sichern|Try again|Erneut versuchen|'
+      r'\b[Pp]ress\b|\b[Tt]ippe\b|\b[Tt]ippen Sie\b',
+    );
+    final named = <String>[];
+    for (final hold in PhotosBackupHold.values) {
+      for (final words in const [
+        EnglishBackupWords(),
+        GermanBackupWords(),
+        GermanBackupWords(formal: true),
+      ]) {
+        for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+          for (final automatic in [false, true]) {
+            for (final says in [
+              hold.messageOn(
+                platform,
+                automatic: automatic,
+                words: words,
+                button: PhotosBackupButton.none,
+              ),
+              hold.itemLabelOn(
+                platform,
+                automatic: automatic,
+                words: words,
+                button: PhotosBackupButton.none,
+              ),
+            ]) {
+              if (button.hasMatch(says) || says.trim().isEmpty) {
+                named.add('${hold.name}: $says');
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(named.toSet(), isEmpty);
+  });
+
   test('android_names_no_icloud', () {
     expect(
       PhotosBackupHold.unreadableOriginal.messageOn(
