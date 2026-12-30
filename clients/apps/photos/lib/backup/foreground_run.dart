@@ -993,11 +993,12 @@ final class _Session {
         freeBytes: run.freeBytes,
         cancel: _halt.future,
         continued: _continued,
-        covers: (row) =>
-            !sharedUnlisted &&
-            (_withVideos ||
-                (row.resource != 'video' && row.resource != 'paired_video')) &&
-            isOnOrAfter(run.since, row.takenAt ?? row.modifiedAt),
+        covers: (row) => listingWouldHave(
+          row,
+          includeVideos: _withVideos,
+          since: run.since,
+          sharedUnlisted: sharedUnlisted,
+        ),
         sharedStillThere: shared == null
             ? null
             : () => assetsStillShared(run.source, shared),

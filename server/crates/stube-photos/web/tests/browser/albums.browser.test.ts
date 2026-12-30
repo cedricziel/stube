@@ -142,7 +142,7 @@ describe("Albums at desktop width", () => {
       expect(document.activeElement?.textContent.trim()).toBe(label);
     }
     await userEvent.tab();
-    expect(document.activeElement?.textContent.trim()).toBe("Review suggestion");
+    expect(document.activeElement?.textContent.trim()).toBe("Album from assistant");
     await userEvent.tab();
     expect(document.activeElement?.textContent.trim()).toBe("New album");
     await userEvent.tab();

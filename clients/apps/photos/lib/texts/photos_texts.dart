@@ -269,6 +269,66 @@ abstract class PhotosTexts {
   /// Backed up.
   String backedUp(String when);
 
+  /// The Library: its place in the bar and its title.
+  String get library;
+
+  /// The albums: their place in the bar and their title.
+  String get albums;
+
+  /// The search.
+  String get search;
+
+  /// Starts an album.
+  String get newAlbum;
+
+  /// The account button, once the account has a name.
+  String accountOf(String name);
+
+  /// Signed in, but another account may open next time.
+  String get nextChoiceNotSaved;
+
+  /// The stored choice could not be read, so nothing was switched.
+  String get choiceNotRead;
+
+  /// The account to switch to needs a new sign-in.
+  String get switchNeedsSignIn;
+
+  /// The account to switch to could not be checked, so nothing was switched.
+  String get switchNotChecked;
+
+  /// The account cannot be switched to now.
+  String get switchNotPossible;
+
+  /// The account changed while the person chose.
+  String get switchChanged;
+
+  /// Another account signed in than the one shown, so nothing was switched.
+  String get otherAccountSignedIn;
+
+  /// The next account could not be stored, so nobody was signed out.
+  String get notSignedOut;
+
+  /// Signing out has to wait for the account.
+  String get signOutBusy;
+
+  /// Whether the account could be signed out is not known.
+  String get signOutNotVerified;
+
+  /// The stored sign-in could not be removed, so the account stays signed in.
+  String get signInNotRemoved;
+
+  /// [backupNeedsYou] where there is little room.
+  String get needsYouShort;
+
+  /// [backupProblem] where there is little room.
+  String get problemShort;
+
+  /// [backedUp] on the last day, where there is little room.
+  String get backedUpShort;
+
+  /// [backedUp] some [days] ago, where there is little room.
+  String backedUpDaysAgo(int days);
+
   /// Just now.
   String get justNow;
 

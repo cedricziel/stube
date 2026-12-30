@@ -64,7 +64,7 @@ class PhotosNewCount extends StatelessWidget {
     return Padding(
       padding: EdgeInsetsDirectional.only(start: tokens.space2),
       child: Semantics(
-        label: '$count new',
+        label: StubeTexts.ofScreen(context).countNew(count),
         excludeSemantics: true,
         child: PhotosNewMark('$count'),
       ),

@@ -17,6 +17,8 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
 
+final shownHome = home.replaceFirst('https://', '');
+
 void main() {
   late Phone phone;
 
@@ -242,7 +244,7 @@ void main() {
       expect(asked.first, '/oauth/token', reason: 'not without a sign-in');
       expect(asked.where((path) => path.endsWith('/session')), hasLength(1));
 
-      await tester.tap(find.bySemanticsLabel('Account, Alex'));
+      await tester.tap(find.bySemanticsLabel('Konto, Alex'));
       await tester.pumpAndSettle();
       await tester.tap(text('Abmelden'));
       await tester.pumpAndSettle();
@@ -314,7 +316,7 @@ void main() {
       );
       await pumpApp(tester, client: client);
       await chosen(StubeLanguage.english);
-      await tester.tap(find.byTooltip('Account'));
+      await tester.tap(find.byTooltip(RegExp(r'^(Account|Konto)$')));
       await tester.pumpAndSettle();
       await tester.tap(text('Language'));
       await tester.pumpAndSettle();
@@ -402,7 +404,7 @@ void main() {
         // The server list keeps the address but drops the sign-in setup it cannot trust, so the
         // server is saved and cannot be checked: not "isn't saved".
         expect(
-          text("Couldn't check $home right now. Try again."),
+          text("Couldn't check $shownHome right now. Try again."),
           findsOneWidget,
         );
         expect(button('Try again'), findsOneWidget);

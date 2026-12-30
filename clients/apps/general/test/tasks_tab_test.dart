@@ -346,14 +346,29 @@ void main() {
         return channel.codec.decodeEnvelope(reply!) as Map<Object?, Object?>;
       }
 
+      server.garden = 'Chores';
+      server.assignedTo = 'garden';
+      server.due = '2027-01-03';
       final first = await read({});
       expect(first['lists'], [
         {'id': 'home', 'name': 'Shopping'},
+        {'id': 'garden', 'name': 'Chores'},
       ]);
       expect(first['items'], hasLength(1));
+      expect(first['chores'], isEmpty);
+      final selection = {'context': first['context'], 'list': 'garden'};
+      final weekly = await read(selection);
+      expect(weekly['items'], isEmpty);
+      expect(weekly['chores'], [
+        {'id': 'bins', 'title': 'Bins', 'due_on': '2027-01-03'},
+      ]);
+      server.due = '2027-01-10';
       server.includeEggs = true;
       final refresh = await read({'context': first['context'], 'list': 'home'});
       expect(refresh['items'], hasLength(2));
+      expect((await read(selection))['chores'], [
+        {'id': 'bins', 'title': 'Bins', 'due_on': '2027-01-10'},
+      ]);
       await t.pumpWidget(const SizedBox.shrink());
       expect(calls, contains('invalidate'));
       expect(await read({}), {'status': 'signedOut'});

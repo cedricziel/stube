@@ -68,52 +68,52 @@ class GermanPhotosTexts extends PhotosTexts {
       'Die Anmeldung dieses Servers ist nicht die, bei der du dich angemeldet hast. Deshalb verwendet die App sie nicht. Prüfe die Adresse.';
   @override
   String unreachable(Uri server) =>
-      '$server ist nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal.';
+      '${shownAddress(server)} ist nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal.';
   @override
   String notStube(Uri server) =>
-      '$server hat nicht wie ein Stube-Server geantwortet. In einem öffentlichen WLAN oder hinter einem Proxy melde dich zuerst im Netz an und versuche es dann noch einmal, oder verwende eine andere Adresse.';
+      '${shownAddress(server)} hat nicht wie ein Stube-Server geantwortet. In einem öffentlichen WLAN oder hinter einem Proxy melde dich zuerst im Netz an und versuche es dann noch einmal, oder verwende eine andere Adresse.';
   @override
   String setupWrong(Uri server) =>
-      'Die Anmeldung von $server war gerade nicht richtig eingerichtet. Versuche es noch einmal oder verwende eine andere Adresse.';
+      'Die Anmeldung von ${shownAddress(server)} war gerade nicht richtig eingerichtet. Versuche es noch einmal oder verwende eine andere Adresse.';
   @override
   String insecure(Uri server) =>
-      '$server ist nicht sicher. Deshalb verwendet die App diese Adresse nicht.';
+      '${shownAddress(server)} ist nicht sicher. Deshalb verwendet die App diese Adresse nicht.';
   @override
   String notSaved(Uri server) =>
-      '$server konnte auf diesem Gerät nicht gespeichert werden. Versuche es noch einmal.';
+      '${shownAddress(server)} konnte auf diesem Gerät nicht gespeichert werden. Versuche es noch einmal.';
   @override
   String unchecked(Uri server) =>
-      '$server konnte gerade nicht geprüft werden. Versuche es noch einmal.';
+      '${shownAddress(server)} konnte gerade nicht geprüft werden. Versuche es noch einmal.';
   @override
   String insecureClaim(Uri server) =>
-      '$server hat auf eine Adresse verwiesen, die nicht sicher ist. Verwende eine andere Adresse.';
+      '${shownAddress(server)} hat auf eine Adresse verwiesen, die nicht sicher ist. Verwende eine andere Adresse.';
   @override
   String get savedHere => 'Auf diesem Gerät gespeichert:';
   @override
   String get claimsNow => 'Der Server nennt jetzt diese Adresse:';
   @override
-  String keep(Uri old) => '$old behalten';
+  String keep(Uri old) => '${shownAddress(old)} behalten';
   @override
   String moved(Uri old, Uri moved) =>
-      '$old sagt, dass es jetzt unter $moved zu finden ist. Mach nur weiter, wenn du das erwartest.';
+      '${shownAddress(old)} sagt, dass es jetzt unter ${shownAddress(moved)} zu finden ist. Mach nur weiter, wenn du das erwartest.';
   @override
   String accountStays(Uri old, Uri moved) =>
-      'Dein Konto auf $old bleibt, wie es ist. Auf $moved meldest du dich neu an.';
+      'Dein Konto auf ${shownAddress(old)} bleibt, wie es ist. Auf ${shownAddress(moved)} meldest du dich neu an.';
   @override
   String kept(Uri old) =>
-      '$old wurde behalten. Versuche es noch einmal, um den Server zu prüfen, oder verwende eine andere Adresse.';
+      '${shownAddress(old)} wurde behalten. Versuche es noch einmal, um den Server zu prüfen, oder verwende eine andere Adresse.';
   @override
   String switchFailed(Uri old, Uri moved) =>
-      'Der Wechsel von $old zu $moved hat gerade nicht funktioniert. Versuche es noch einmal.';
+      'Der Wechsel von ${shownAddress(old)} zu ${shownAddress(moved)} hat gerade nicht funktioniert. Versuche es noch einmal.';
   @override
   String movedNotStube(Uri moved) =>
-      '$moved hat nicht wie ein Stube-Server geantwortet. Es wurde nichts geändert. In einem öffentlichen WLAN oder hinter einem Proxy melde dich zuerst im Netz an und versuche es dann noch einmal, oder verwende eine andere Adresse.';
+      '${shownAddress(moved)} hat nicht wie ein Stube-Server geantwortet. Es wurde nichts geändert. In einem öffentlichen WLAN oder hinter einem Proxy melde dich zuerst im Netz an und versuche es dann noch einmal, oder verwende eine andere Adresse.';
   @override
   String movedSetupWrong(Uri moved) =>
-      'Die Anmeldung von $moved lässt sich nicht verwenden. Es wurde nichts geändert. Verwende eine andere Adresse.';
+      'Die Anmeldung von ${shownAddress(moved)} lässt sich nicht verwenden. Es wurde nichts geändert. Verwende eine andere Adresse.';
   @override
   String followed(Uri old, Uri moved) =>
-      'Du hast den Wechsel von $old zu $moved gewählt. Melde dich bei $moved an.';
+      'Du hast den Wechsel von ${shownAddress(old)} zu ${shownAddress(moved)} gewählt. Melde dich bei ${shownAddress(moved)} an.';
   @override
   String get followsServer => 'Du hast den Wechsel zu diesem Server gewählt.';
   @override
@@ -123,7 +123,7 @@ class GermanPhotosTexts extends PhotosTexts {
       'Deine Auswahl konnte auf diesem Gerät nicht gespeichert werden. Versuche es noch einmal.';
   @override
   String addedStillMoving(Uri added, String pending) =>
-      '$added wurde hinzugefügt. Der begonnene Wechsel zu $pending ist auf diesem Gerät noch gespeichert.';
+      '${shownAddress(added)} wurde hinzugefügt. Der begonnene Wechsel zu ${shownAddress(Uri.parse(pending))} ist auf diesem Gerät noch gespeichert.';
   @override
   String get unnamedAccount => 'Konto';
   @override
@@ -237,6 +237,78 @@ class GermanPhotosTexts extends PhotosTexts {
 
   @override
   String backedUp(String when) => 'Gesichert $when';
+
+  @override
+  String get library => 'Mediathek';
+
+  @override
+  String get albums => 'Alben';
+
+  @override
+  String get search => 'Suche';
+
+  @override
+  String get newAlbum => 'Neues Album';
+
+  @override
+  String accountOf(String name) => 'Konto, $name';
+
+  @override
+  String get nextChoiceNotSaved =>
+      'Angemeldet. Dieses Gerät konnte nicht speichern, welches Konto beim nächsten Mal geöffnet werden soll.';
+
+  @override
+  String get choiceNotRead =>
+      'Die gespeicherte Auswahl des Kontos konnte nicht gelesen werden. Das Konto wurde nicht gewechselt.';
+
+  @override
+  String get switchNeedsSignIn =>
+      'Dieses Konto braucht eine neue Anmeldung, bevor es geöffnet werden kann.';
+
+  @override
+  String get switchNotChecked =>
+      'Dieses Konto konnte nicht noch einmal geprüft werden. Das Konto wurde nicht gewechselt.';
+
+  @override
+  String get switchNotPossible =>
+      'Zu diesem Konto lässt sich gerade nicht wechseln.';
+
+  @override
+  String get switchChanged =>
+      'Dieses Konto hat sich geändert, während die Auswahl offen war. Wähle noch einmal.';
+
+  @override
+  String get otherAccountSignedIn =>
+      'Mit dieser Anmeldung wurde das Konto nicht wieder geöffnet. Es wurde kein Konto gewechselt.';
+
+  @override
+  String get notSignedOut =>
+      'Die Auswahl des nächsten Kontos konnte nicht gespeichert werden. Dieses Konto wurde nicht abgemeldet.';
+
+  @override
+  String get signOutBusy =>
+      'Dieses Konto ist gerade beschäftigt und noch angemeldet. Versuche noch einmal, es abzumelden.';
+
+  @override
+  String get signOutNotVerified =>
+      'Stube Photos konnte nicht prüfen, ob dieses Konto abgemeldet ist. Es ist noch angemeldet. Versuche es noch einmal.';
+
+  @override
+  String get signInNotRemoved =>
+      'Dieses Konto ist noch angemeldet. Stube Photos konnte die gespeicherte Anmeldung nicht sicher entfernen. Versuche es noch einmal.';
+
+  @override
+  String get needsYouShort => 'Braucht dich';
+
+  @override
+  String get problemShort => 'Problem';
+
+  @override
+  String get backedUpShort => 'Gesichert';
+
+  // Without "vor", so that it fits beside "Mediathek" on a phone.
+  @override
+  String backedUpDaysAgo(int days) => days == 1 ? '1 Tag' : '$days Tage';
 
   @override
   String get justNow => 'gerade eben';
@@ -375,43 +447,43 @@ class FormalGermanPhotosTexts extends GermanPhotosTexts {
       'Die Anmeldung dieses Servers ist nicht die, bei der Sie sich angemeldet haben. Deshalb verwendet die App sie nicht. Prüfen Sie die Adresse.';
   @override
   String unreachable(Uri server) =>
-      '$server ist nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen Sie es noch einmal.';
+      '${shownAddress(server)} ist nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen Sie es noch einmal.';
   @override
   String notStube(Uri server) =>
-      '$server hat nicht wie ein Stube-Server geantwortet. In einem öffentlichen WLAN oder hinter einem Proxy melden Sie sich zuerst im Netz an und versuchen Sie es dann noch einmal, oder verwenden Sie eine andere Adresse.';
+      '${shownAddress(server)} hat nicht wie ein Stube-Server geantwortet. In einem öffentlichen WLAN oder hinter einem Proxy melden Sie sich zuerst im Netz an und versuchen Sie es dann noch einmal, oder verwenden Sie eine andere Adresse.';
   @override
   String setupWrong(Uri server) =>
-      'Die Anmeldung von $server war gerade nicht richtig eingerichtet. Versuchen Sie es noch einmal oder verwenden Sie eine andere Adresse.';
+      'Die Anmeldung von ${shownAddress(server)} war gerade nicht richtig eingerichtet. Versuchen Sie es noch einmal oder verwenden Sie eine andere Adresse.';
   @override
   String notSaved(Uri server) =>
-      '$server konnte auf diesem Gerät nicht gespeichert werden. Versuchen Sie es noch einmal.';
+      '${shownAddress(server)} konnte auf diesem Gerät nicht gespeichert werden. Versuchen Sie es noch einmal.';
   @override
   String unchecked(Uri server) =>
-      '$server konnte gerade nicht geprüft werden. Versuchen Sie es noch einmal.';
+      '${shownAddress(server)} konnte gerade nicht geprüft werden. Versuchen Sie es noch einmal.';
   @override
   String insecureClaim(Uri server) =>
-      '$server hat auf eine Adresse verwiesen, die nicht sicher ist. Verwenden Sie eine andere Adresse.';
+      '${shownAddress(server)} hat auf eine Adresse verwiesen, die nicht sicher ist. Verwenden Sie eine andere Adresse.';
   @override
   String moved(Uri old, Uri moved) =>
-      '$old sagt, dass es jetzt unter $moved zu finden ist. Machen Sie nur weiter, wenn Sie das erwarten.';
+      '${shownAddress(old)} sagt, dass es jetzt unter ${shownAddress(moved)} zu finden ist. Machen Sie nur weiter, wenn Sie das erwarten.';
   @override
   String accountStays(Uri old, Uri moved) =>
-      'Ihr Konto auf $old bleibt, wie es ist. Auf $moved melden Sie sich neu an.';
+      'Ihr Konto auf ${shownAddress(old)} bleibt, wie es ist. Auf ${shownAddress(moved)} melden Sie sich neu an.';
   @override
   String kept(Uri old) =>
-      '$old wurde behalten. Versuchen Sie es noch einmal, um den Server zu prüfen, oder verwenden Sie eine andere Adresse.';
+      '${shownAddress(old)} wurde behalten. Versuchen Sie es noch einmal, um den Server zu prüfen, oder verwenden Sie eine andere Adresse.';
   @override
   String switchFailed(Uri old, Uri moved) =>
-      'Der Wechsel von $old zu $moved hat gerade nicht funktioniert. Versuchen Sie es noch einmal.';
+      'Der Wechsel von ${shownAddress(old)} zu ${shownAddress(moved)} hat gerade nicht funktioniert. Versuchen Sie es noch einmal.';
   @override
   String movedNotStube(Uri moved) =>
-      '$moved hat nicht wie ein Stube-Server geantwortet. Es wurde nichts geändert. In einem öffentlichen WLAN oder hinter einem Proxy melden Sie sich zuerst im Netz an und versuchen Sie es dann noch einmal, oder verwenden Sie eine andere Adresse.';
+      '${shownAddress(moved)} hat nicht wie ein Stube-Server geantwortet. Es wurde nichts geändert. In einem öffentlichen WLAN oder hinter einem Proxy melden Sie sich zuerst im Netz an und versuchen Sie es dann noch einmal, oder verwenden Sie eine andere Adresse.';
   @override
   String movedSetupWrong(Uri moved) =>
-      'Die Anmeldung von $moved lässt sich nicht verwenden. Es wurde nichts geändert. Verwenden Sie eine andere Adresse.';
+      'Die Anmeldung von ${shownAddress(moved)} lässt sich nicht verwenden. Es wurde nichts geändert. Verwenden Sie eine andere Adresse.';
   @override
   String followed(Uri old, Uri moved) =>
-      'Sie haben den Wechsel von $old zu $moved gewählt. Melden Sie sich bei $moved an.';
+      'Sie haben den Wechsel von ${shownAddress(old)} zu ${shownAddress(moved)} gewählt. Melden Sie sich bei ${shownAddress(moved)} an.';
   @override
   String get followsServer => 'Sie haben den Wechsel zu diesem Server gewählt.';
   @override
@@ -439,6 +511,25 @@ class FormalGermanPhotosTexts extends GermanPhotosTexts {
     SignOutRecoveryStatus.pending || SignOutRecoveryStatus.interrupted => 'Die Abmeldung wurde vielleicht nicht fertig. Wählen Sie ein Konto oder melden Sie sich wieder an.',
     SignOutRecoveryStatus.secret => 'Das Konto ist vielleicht noch angemeldet. Wählen Sie es, um sich noch einmal abzumelden, oder wählen Sie ein anderes Konto.',
   };
+
+  @override
+  String get switchChanged =>
+      'Dieses Konto hat sich geändert, während die Auswahl offen war. Wählen Sie noch einmal.';
+
+  @override
+  String get signOutBusy =>
+      'Dieses Konto ist gerade beschäftigt und noch angemeldet. Versuchen Sie noch einmal, es abzumelden.';
+
+  @override
+  String get signOutNotVerified =>
+      'Stube Photos konnte nicht prüfen, ob dieses Konto abgemeldet ist. Es ist noch angemeldet. Versuchen Sie es noch einmal.';
+
+  @override
+  String get signInNotRemoved =>
+      'Dieses Konto ist noch angemeldet. Stube Photos konnte die gespeicherte Anmeldung nicht sicher entfernen. Versuchen Sie es noch einmal.';
+
+  @override
+  String get needsYouShort => 'Braucht Sie';
 
   @override
   String get backupNeedsYou => 'Sicherung braucht Sie';

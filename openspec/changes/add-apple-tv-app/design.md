@@ -4,11 +4,11 @@ The Flutter apps have no tvOS target. SwiftUI supplies focus navigation and AVKi
 
 ## Decisions
 
-Use XcodeGen and native system styles. A household-scoped personal token from Settings avoids account passwords on the TV. Use HTTPS, no redirects, an ephemeral session without cookies or cache, and clear the session when backgrounded. Read album pages in server order and tracks by title. Translate Photos IDs to UUIDs and retain Music global IDs. Feed AVFoundation bounded HTTP byte ranges through a resource loader so the token stays out of player URLs.
+Use XcodeGen and native system styles. The public stube-tv client requests only photos:read and music:read through phone approval. Use HTTPS, no redirects, an ephemeral session without cookies or cache, and clear visible content when backgrounded. Read album pages in server order and tracks by title. Translate Photos IDs to UUIDs and retain Music global IDs. Feed AVFoundation bounded HTTP byte ranges through a resource loader so the token stays out of player URLs.
 
 ## Risks / Trade-offs
 
-Entering a token each session costs time on a remote. The iPhone keyboard can help. Original formats depend on tvOS decoding. No database, events, disk library, SDK changes or migrations. Remove the target to roll back.
+A shared TV stays signed in until revocation or expiry. Keep only the rotating refresh credential in device-only Keychain storage, bound to the HTTPS origin. Remember the address separately. Original formats depend on tvOS decoding. No database, events, disk library, SDK changes or migrations. Remove the target to roll back.
 
 ## Signing
 

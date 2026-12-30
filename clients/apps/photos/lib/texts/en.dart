@@ -70,52 +70,52 @@ class EnglishPhotosTexts extends PhotosTexts {
       "This server's sign-in setup is not the one you signed in to, so the app won't use it. Check the address.";
   @override
   String unreachable(Uri server) =>
-      "Couldn't reach $server. Check your connection and try again.";
+      "Couldn't reach ${shownAddress(server)}. Check your connection and try again.";
   @override
   String notStube(Uri server) =>
-      "$server didn't answer like a Stube server. If you're on a public Wi-Fi or behind a proxy, sign in to the network and try again, or use a different address.";
+      "${shownAddress(server)} didn't answer like a Stube server. If you're on a public Wi-Fi or behind a proxy, sign in to the network and try again, or use a different address.";
   @override
   String setupWrong(Uri server) =>
-      "$server's sign-in setup didn't look right just now. Try again, or use a different address.";
+      "${shownAddress(server)}'s sign-in setup didn't look right just now. Try again, or use a different address.";
   @override
   String insecure(Uri server) =>
-      "$server isn't secure, so the app won't use it.";
+      "${shownAddress(server)} isn't secure, so the app won't use it.";
   @override
   String notSaved(Uri server) =>
-      "Couldn't save $server on this $_device. Try again.";
+      "Couldn't save ${shownAddress(server)} on this $_device. Try again.";
   @override
   String unchecked(Uri server) =>
-      "Couldn't check $server right now. Try again.";
+      "Couldn't check ${shownAddress(server)} right now. Try again.";
   @override
   String insecureClaim(Uri server) =>
-      "$server pointed to an address that isn't secure. Use a different address.";
+      "${shownAddress(server)} pointed to an address that isn't secure. Use a different address.";
   @override
   String get savedHere => 'Saved on this $_device:';
   @override
   String get claimsNow => 'The server claims it is now at:';
   @override
-  String keep(Uri old) => 'Keep $old';
+  String keep(Uri old) => 'Keep ${shownAddress(old)}';
   @override
   String moved(Uri old, Uri moved) =>
-      "$old says it's now at $moved. Only continue if you expect this.";
+      "${shownAddress(old)} says it's now at ${shownAddress(moved)}. Only continue if you expect this.";
   @override
   String accountStays(Uri old, Uri moved) =>
-      'Your account on $old stays as it is. You would sign in again on $moved.';
+      'Your account on ${shownAddress(old)} stays as it is. You would sign in again on ${shownAddress(moved)}.';
   @override
   String kept(Uri old) =>
-      'Kept $old. Try again to check it, or use a different address.';
+      'Kept ${shownAddress(old)}. Try again to check it, or use a different address.';
   @override
   String switchFailed(Uri old, Uri moved) =>
-      "Couldn't switch $old to $moved right now. Try again.";
+      "Couldn't switch ${shownAddress(old)} to ${shownAddress(moved)} right now. Try again.";
   @override
   String movedNotStube(Uri moved) =>
-      "$moved didn't answer like a Stube server, so nothing changed. If you're on a public Wi-Fi or behind a proxy, sign in to the network and try again, or use a different address.";
+      "${shownAddress(moved)} didn't answer like a Stube server, so nothing changed. If you're on a public Wi-Fi or behind a proxy, sign in to the network and try again, or use a different address.";
   @override
   String movedSetupWrong(Uri moved) =>
-      "$moved's sign-in setup can't be used, so nothing changed. Use a different address.";
+      "${shownAddress(moved)}'s sign-in setup can't be used, so nothing changed. Use a different address.";
   @override
   String followed(Uri old, Uri moved) =>
-      'You chose to follow $old to $moved. Sign in to $moved.';
+      'You chose to follow ${shownAddress(old)} to ${shownAddress(moved)}. Sign in to ${shownAddress(moved)}.';
   @override
   String get followsServer => 'You chose to follow this server.';
   @override
@@ -125,7 +125,7 @@ class EnglishPhotosTexts extends PhotosTexts {
       "Couldn't save your choice on this $_device. Try again.";
   @override
   String addedStillMoving(Uri added, String pending) =>
-      "Added $added. This phone couldn't forget that you were moving to $pending.";
+      "Added ${shownAddress(added)}. This phone couldn't forget that you were moving to ${shownAddress(Uri.parse(pending))}.";
   @override
   String get unnamedAccount => 'Account';
   @override
@@ -237,6 +237,78 @@ class EnglishPhotosTexts extends PhotosTexts {
 
   @override
   String backedUp(String when) => 'Backed up $when';
+
+  @override
+  String get library => 'Library';
+
+  @override
+  String get albums => 'Albums';
+
+  @override
+  String get search => 'Search';
+
+  @override
+  String get newAlbum => 'New album';
+
+  @override
+  String accountOf(String name) => 'Account, $name';
+
+  @override
+  String get nextChoiceNotSaved =>
+      "Signed in. This phone couldn't save which account to open next time.";
+
+  @override
+  String get choiceNotRead =>
+      "Couldn't read the saved account choice. This account wasn't switched.";
+
+  @override
+  String get switchNeedsSignIn =>
+      'This account needs a new sign-in before it can be opened.';
+
+  @override
+  String get switchNotChecked =>
+      "Couldn't recheck this account. It wasn't switched.";
+
+  @override
+  String get switchNotPossible =>
+      "This account isn't available to switch to right now.";
+
+  @override
+  String get switchChanged =>
+      'This account changed while the picker was open. Choose again.';
+
+  @override
+  String get otherAccountSignedIn =>
+      'That sign-in did not restore this account. No account was switched.';
+
+  @override
+  String get notSignedOut =>
+      "Couldn't save the next account choice. This account wasn't signed out.";
+
+  @override
+  String get signOutBusy =>
+      'This account is busy. It is still signed in; try signing out again.';
+
+  @override
+  String get signOutNotVerified =>
+      "Stube Photos couldn't verify this account's sign-out state. It is still signed in; try again.";
+
+  @override
+  String get signInNotRemoved =>
+      'This account is still signed in. Stube Photos couldn’t safely remove the saved sign-in; try again.';
+
+  @override
+  String get needsYouShort => 'Needs you';
+
+  @override
+  String get problemShort => 'Problem';
+
+  @override
+  String get backedUpShort => 'Backed up';
+
+  @override
+  String backedUpDaysAgo(int days) =>
+      days == 1 ? '1 day ago' : '$days days ago';
 
   @override
   String get justNow => 'just now';

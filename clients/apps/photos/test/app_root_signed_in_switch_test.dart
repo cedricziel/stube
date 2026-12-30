@@ -294,7 +294,7 @@ void main() {
         .isNotEmpty) {
       return;
     }
-    await tester.tap(find.byTooltip('Account'));
+    await tester.tap(find.byTooltip(RegExp(r'^(Account|Konto)$')));
     await tester.pumpAndSettle();
   }
 
@@ -367,7 +367,8 @@ void main() {
     expect(started.isCompleted, isTrue);
   }
 
-  String label(String who, [String origin = home]) => '$who on $origin';
+  String label(String who, [String origin = home]) =>
+      '$who on ${origin.replaceFirst('https://', '')}';
 
   Finder accountRow(String label) =>
       find.byKey(ValueKey<String>('photos-account:$label'));
@@ -595,9 +596,9 @@ void main() {
     await tester.tap(find.text('Zu Bea wechseln'));
     await finishRestore(
       tester,
-      done: () => find.bySemanticsLabel('Account, Bea').evaluate().isNotEmpty,
+      done: () => find.bySemanticsLabel('Konto, Bea').evaluate().isNotEmpty,
     );
-    expect(find.bySemanticsLabel('Account, Bea'), findsOneWidget);
+    expect(find.bySemanticsLabel('Konto, Bea'), findsOneWidget);
     expect(stored()['account'], bea.record.accountKey);
   });
 
@@ -617,6 +618,15 @@ void main() {
       findsOneWidget,
     );
     expect(stored()['account'], alex.record.accountKey);
+
+    // The language of the account can arrive after the notice.
+    final device = tester.platformDispatcher;
+    addTearDown(device.clearLocalesTestValue);
+    device.localesTestValue = const [Locale('de')];
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('Dieses Gerät konnte nicht'), findsOneWidget);
+    expect(find.bySemanticsLabel('Konto, Bea'), findsOneWidget);
   });
 
   testWidgets('revalidation_rejects_a_target_whose_token_was_removed', (

@@ -158,13 +158,14 @@ Future<ScanOutcome> scanLibrary(
 ///
 /// Rows are looked up a batch at a time, so a large library never holds up the caller's
 /// isolate. [cancelled] is asked after each item; once it answers true the reading stops and
-/// there is no count.
+/// there is no count. [onListed] is told of each item read.
 Future<int?> countNotRecorded(
   LibrarySource source,
   BackupLedger ledger,
   String deviceId, {
   required bool includeVideos,
   bool Function()? cancelled,
+  void Function(LibraryListing asset)? onListed,
 }) async {
   var count = 0;
   final batch = <LibraryListing>[];
@@ -193,6 +194,7 @@ Future<int?> countNotRecorded(
 
   await for (final asset in source.listing()) {
     if (cancelled?.call() ?? false) return null;
+    onListed?.call(asset);
     if (!includeVideos && asset.kind == LibraryKind.video) continue;
     // As a run that leaves videos out sees it: a Live Photo is its still alone.
     batch.add(includeVideos ? asset : asset.withoutPairedVideo());

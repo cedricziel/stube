@@ -46,6 +46,9 @@ class _PendingChoice {
   }
 }
 
+final _shownSecond = _second.replaceFirst('https://', '');
+final shownHome = home.replaceFirst('https://', '');
+
 void main() {
   late Phone phone;
   late AccountSession base;
@@ -201,9 +204,9 @@ void main() {
       await pump(tester, restored, selectionWrite: choice.write);
 
       final labels = [
-        'Open Alex on $home',
-        'Open Bea on $_second',
-        'Open Cy on $home',
+        'Open Alex on $shownHome',
+        'Open Bea on $_shownSecond',
+        'Open Cy on $shownHome',
       ];
       final tops = [for (final l in labels) tester.getTopLeft(button(l)).dy];
       expect(tops, [...tops]..sort(), reason: 'restore order, top to bottom');
@@ -240,10 +243,15 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(button('Open Alex on $home'), findsOneWidget);
-      expect(button('Open Bea on $home'), findsOneWidget);
+      expect(button('Open Alex on $shownHome'), findsOneWidget);
+      expect(button('Open Bea on $shownHome'), findsOneWidget);
 
-      await openAndSave(tester, button('Open Bea on $home'), choice, 'Bea');
+      await openAndSave(
+        tester,
+        button('Open Bea on $shownHome'),
+        choice,
+        'Bea',
+      );
       expect(stored()['account'], bea.record.accountKey);
     });
 
@@ -267,7 +275,7 @@ void main() {
         ),
       );
 
-      final label = 'Open Alex on $home';
+      final label = 'Open Alex on $shownHome';
       expect(button(label), findsNWidgets(2));
       for (final choice in tester.widgetList<TextButton>(button(label))) {
         expect(choice.onPressed, isNull);
@@ -323,8 +331,8 @@ void main() {
           },
         );
 
-        final sharedLabel = 'Open Alex on $home';
-        final uniqueLabel = 'Open Alex (unique@example.org) on $home';
+        final sharedLabel = 'Open Alex on $shownHome';
+        final uniqueLabel = 'Open Alex (unique@example.org) on $shownHome';
         expect(button(sharedLabel), findsNWidgets(2));
         expect(
           find.textContaining('cannot be distinguished'),
@@ -448,10 +456,13 @@ void main() {
         ),
       );
 
-      expect(button('Open Alex on $home'), findsOneWidget);
-      expect(button('Open Bea on $home'), findsOneWidget);
-      expect(button('Open Account (cy@example.org) on $home'), findsOneWidget);
-      expect(button('Open Account on $home'), findsNWidgets(2));
+      expect(button('Open Alex on $shownHome'), findsOneWidget);
+      expect(button('Open Bea on $shownHome'), findsOneWidget);
+      expect(
+        button('Open Account (cy@example.org) on $shownHome'),
+        findsOneWidget,
+      );
+      expect(button('Open Account on $shownHome'), findsNWidgets(2));
     });
   });
 }

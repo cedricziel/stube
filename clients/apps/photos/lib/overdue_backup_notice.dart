@@ -94,11 +94,7 @@ class _OverdueBackupNoticeState extends State<OverdueBackupNotice>
 
   @override
   Widget build(BuildContext context) {
-    // Without a way to open it, this is on the Backup screen, which is translated. The library
-    // it is also shown on is not yet.
-    final says = widget.onOpen == null
-        ? PhotosTexts.of(context).backupWords
-        : PhotosTexts.ofScreen(context).backupWords;
+    final says = PhotosTexts.ofScreen(context).backupWords;
     final said = [
       if (_restore case final restore?) _restoreWords(says, restore),
       if (_overdue case final overdue?) _words(says, overdue),

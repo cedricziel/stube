@@ -41,12 +41,12 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
+        // Above the navigator, as in Hub, so that the pages it opens have it too.
+        builder: (_, child) =>
+            StubeLanguageScope(language: language, child: child!),
         home: Scaffold(
-          body: StubeLanguageScope(
-            language: language,
-            child: StubeUntranslated(
-              child: Builder(builder: (context) => module.build(context, ctx)),
-            ),
+          body: StubeUntranslated(
+            child: Builder(builder: (context) => module.build(context, ctx)),
           ),
         ),
       ),
@@ -114,6 +114,12 @@ void main() {
 
     expect(find.widgetWithText(TextButton, 'Alben'), findsOneWidget);
     expect(find.text('1 Objekt'), findsOneWidget);
+
+    await tester.tap(find.text('Alben'));
+    await tester.pumpAndSettle();
+    await settle(tester);
+    expect(find.text('Meine Alben'), findsOneWidget);
+    expect(find.byTooltip('Zurück'), findsOneWidget);
   });
 
   testWidgets('a_context_of_another_household_loads_nothing', (tester) async {

@@ -130,7 +130,12 @@ class _SignedInPageState extends State<SignedInPage> with AddressSharing {
                 Text(serverName, style: text.bodyLarge),
               Row(
                 children: [
-                  Expanded(child: Text(address, style: text.bodyMedium)),
+                  Expanded(
+                    child: AddressText(
+                      shownAddress(session.server.origin),
+                      style: text.bodyMedium,
+                    ),
+                  ),
                   CopyAddressButton(
                     key: ValueKey(widget.session),
                     address: address,
@@ -184,7 +189,9 @@ class _ConfirmSignOut extends StatelessWidget {
   @override
   Widget build(BuildContext context) => StubeTranslated(
     child: AlertDialog(
-      title: Text(HubTexts.of(context).signOutOf(origin)),
+      title: Text(
+        HubTexts.of(context).signOutOf(shownAddress(Uri.parse(origin))),
+      ),
       scrollable: true,
       content: Text(HubTexts.of(context).signOutMeaning),
       actions: <Widget>[

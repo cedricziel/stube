@@ -77,6 +77,9 @@ class _Net extends http.BaseClient {
       );
 }
 
+final _shownMoved = _moved.replaceFirst('https://', '');
+final _shownSecond = _second.replaceFirst('https://', '');
+
 void main() {
   late Phone phone;
   late List<http.BaseRequest> discoveryGets;
@@ -322,7 +325,7 @@ void main() {
         await tester.tap(find.byTooltip('Account'));
         await settleFrames(tester);
         await tester.tap(
-          find.byKey(const ValueKey<String>('photos-account:Bea on $_second')),
+          find.byKey(ValueKey<String>('photos-account:Bea on $_shownSecond')),
         );
         await settle(tester, done: () => shows('Bea'));
         await elapse(tester);
@@ -537,7 +540,7 @@ void main() {
       );
       await tap(
         tester,
-        find.text('Use $_moved'),
+        find.text('Use $_shownMoved'),
         'Sign in to ${shownAddress(Uri.parse(_moved))}',
       );
     }

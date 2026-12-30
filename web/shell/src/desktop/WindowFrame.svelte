@@ -11,6 +11,7 @@
   import * as wm from "../wm/index.ts";
   import { lowQuery } from "./low.ts";
   import { pointerDrag } from "./pointer.ts";
+  import { watchInput } from "./held-input.ts";
   import { movingFocus, remember } from "../keys/regions.ts";
   import AppTile from "../apps/AppTile.svelte";
   import { iconOf } from "../dock/dock.ts";
@@ -198,7 +199,10 @@
       if (entry.turnedOff) void windows.close(state.id);
       else if (!focused) windows.focus(state.id);
     };
+    const input = watchInput(el);
     const offs = [
+      input.stop,
+      windows.holder(state.id, input.holds),
       on(el, "pointerdown", raise, { capture: true }),
       on(el, "focusin", (event) => {
         remember(el, event);

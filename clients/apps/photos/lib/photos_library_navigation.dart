@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'texts/photos_texts.dart';
+
 /// Photos' two destinations, Library first, with the Account avatar on the bar
 /// and the Library title beside it.
 ///
@@ -167,7 +169,11 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      StubeTranslated(child: Builder(builder: _screen));
+
+  Widget _screen(BuildContext context) {
+    final says = PhotosTexts.ofScreen(context);
     final pages = <Widget>[
       _slot(
         _libraryBucket,
@@ -214,23 +220,23 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
         showBar: _current == 0 || !_albumBar,
         destinations: <StubeDestination>[
           StubeDestination(
-            label: 'Library',
-            title: 'Library',
+            label: says.library,
+            title: says.library,
             subtitle: _monthTitle,
             largeTitle: true,
             icon: 'photos',
             page: retainedPages,
           ),
           StubeDestination(
-            label: 'Albums',
-            title: 'Albums',
+            label: says.albums,
+            title: says.albums,
             icon: 'album',
             newCount: widget.newAlbums,
             page: retainedPages,
           ),
           if (_searchOffered)
             StubeDestination(
-              label: 'Search',
+              label: says.search,
               icon: 'search',
               page: retainedPages,
             ),
@@ -291,7 +297,7 @@ class _NewAlbumButton extends StatelessWidget {
       final scheme = Theme.of(context).colorScheme;
       return IconButton.filled(
         focusNode: action.focusNode,
-        tooltip: 'New album',
+        tooltip: PhotosTexts.ofScreen(context).newAlbum,
         onPressed: onPressed,
         // The bar's icon colour would otherwise sit on the filled circle.
         icon: Icon(
@@ -304,7 +310,7 @@ class _NewAlbumButton extends StatelessWidget {
       focusNode: action.focusNode,
       onPressed: onPressed,
       icon: const Icon(Icons.add),
-      label: const Text('New album'),
+      label: Text(PhotosTexts.ofScreen(context).newAlbum),
     );
   }
 }
@@ -395,11 +401,12 @@ class _AccountAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final trimmed = name.trim();
+    final says = PhotosTexts.ofScreen(context);
     return IconButton(
-      tooltip: 'Account',
+      tooltip: says.account,
       onPressed: onPressed,
       icon: Semantics(
-        label: trimmed.isEmpty ? 'Account' : 'Account, $trimmed',
+        label: trimmed.isEmpty ? says.account : says.accountOf(trimmed),
         excludeSemantics: true,
         child: PhotosAccountCircle(name: trimmed),
       ),
