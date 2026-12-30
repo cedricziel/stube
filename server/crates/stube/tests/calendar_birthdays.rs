@@ -430,12 +430,6 @@ fn writes(f: &Fixture, who: &Person, calendar: &str, own: &(String, String)) -> 
         ("DELETE", path.clone(), "", Value::Null),
         ("POST", format!("{path}/restore"), "", json!({})),
         ("POST", format!("{path}/take-over"), "", json!({})),
-        (
-            "PATCH",
-            format!("{path}/display"),
-            "",
-            json!({"hidden": true}),
-        ),
         ("GET", format!("{path}/export"), "", Value::Null),
         ("POST", "/events".into(), "", event(calendar, "Mine")),
         ("PUT", format!("/events/{}", Uuid::now_v7()), "", saved),
@@ -460,7 +454,6 @@ fn writes(f: &Fixture, who: &Person, calendar: &str, own: &(String, String)) -> 
         ("delete_calendar", to.clone()),
         ("restore_calendar", to.clone()),
         ("take_over_calendar", to.clone()),
-        ("set_display", json!({"calendar": calendar, "hidden": true})),
         ("create_event", event(calendar, "Mine")),
         (
             "import_events",
@@ -739,13 +732,15 @@ async fn connected_assistant_accepts_birthdays() {
     let list = anna.tool(&f, "list_calendars", &json!({}));
     let days = anna.tool(&f, "list_occurrences", &query);
     let one = entry(&f, &anna).unwrap();
+    let choice = json!({"calendar": one["id"], "colour": "red"});
+    let shown = anna.tool(&f, "set_display", &choice);
     assert_eq!(days.structured()["items"][0]["title"], "Robin");
     let mut new_kind = one.clone();
     new_kind["kind"] = "birthdays".into();
     for (tool, answer, accepted) in [
         ("calendar_list_calendars", list.structured(), true),
         ("calendar_list_occurrences", days.structured(), true),
-        ("calendar_set_display", &one, true),
+        ("calendar_set_display", shown.structured(), true),
         ("calendar_set_display", &new_kind, false),
         (
             "calendar_list_calendars",
@@ -760,5 +755,154 @@ async fn connected_assistant_accepts_birthdays() {
             "{tool}"
         );
     }
+    f.stop().await;
+}
+
+fn display(f: &Fixture, who: &Person, calendar: &str, choice: &Value) -> Reply {
+    let path = format!("/calendars/{}/display", last(calendar));
+    who.rest(f, "PATCH", &path, "", choice)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn somebody_elses_entry_is_not_found() {
+    let f = both().await;
+    let (anna, mut ben) = (member(&f).await, member(&f).await);
+    let theirs = entry_id(&f, &anna);
+    let unknown = format!("stube:calendar:birthdays:{}", Uuid::now_v7());
+    let mine = entry_id(&f, &ben);
+    let choice = json!({"hidden": true, "colour": "green"});
+    let refused = |ben: &Person, calendar: &str| {
+        let rest = display(&f, ben, calendar, &choice);
+        assert_eq!((rest.status, rest.problem()), (404, NOT_FOUND));
+        let mut input = choice.clone();
+        input["calendar"] = calendar.into();
+        let tool = ben.tool(&f, "set_display", &input);
+        assert!(tool.text.contains(NOT_FOUND), "{}", tool.text);
+        shape(&rest, last(calendar))
+    };
+    assert_eq!(refused(&ben, &theirs), refused(&ben, &unknown));
+    // Their own, for an app that may not read contacts.
+    let all = std::mem::replace(
+        &mut ben.callers,
+        scoped(&f, ben.account, "core:read calendar:read calendar:write"),
+    );
+    refused(&ben, &mine);
+    ben.callers = all;
+    for who in [&anna, &ben] {
+        let entry = entry(&f, who).unwrap();
+        assert_eq!(
+            (&entry["hidden"], &entry["colour"]),
+            (&json!(false), &json!("pink"))
+        );
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn display_parity_for_birthdays() {
+    let f = both().await;
+    let (anna, ben) = (member(&f).await, member(&f).await);
+    contact(&f, &anna, &book(&f, &anna, "shared"), "Robin", "1987-03-10");
+    let household = calendars(&f, &anna)[0]["id"].as_str().unwrap().to_owned();
+    anna.create(&f, &household, "Practice");
+    let one = entry_id(&f, &anna);
+    let bens = entry(&f, &ben);
+    for (choice, hidden, colour) in [
+        (json!({"hidden": true}), true, "pink"),
+        (json!({"colour": "green"}), true, "green"),
+        (json!({"hidden": false}), false, "green"),
+        (json!({"colour": null}), false, "pink"),
+        (json!({"hidden": true, "colour": "red"}), true, "red"),
+    ] {
+        let rest = display(&f, &anna, &one, &choice);
+        assert_eq!(rest.status, 200, "{}", rest.text);
+        assert_eq!(
+            (&rest.body["hidden"], &rest.body["colour"]),
+            (&json!(hidden), &json!(colour))
+        );
+        let own = (colour != "pink").then(|| json!("pink"));
+        assert_eq!(rest.body.get("calendar_colour"), own.as_ref(), "{choice}");
+        assert_eq!(rest.body["events"], 1);
+        let mut input = choice.clone();
+        input["calendar"] = one.as_str().into();
+        let tool = anna.tool(&f, "set_display", &input);
+        assert_eq!(tool.structured(), &rest.body, "{}", tool.text);
+        assert_eq!(entry(&f, &anna).as_ref(), Some(&rest.body));
+    }
+    let wrong = display(&f, &anna, &one, &json!({}));
+    assert_eq!(wrong.status, 400, "{}", wrong.text);
+
+    // Hidden: gone with `shown`, there without.
+    let mut query = MARCH.to_vec();
+    assert_eq!(titles(&days(&f, &anna, &query)), ["Robin", "Practice"]);
+    query.push(("shown", "true"));
+    assert_eq!(titles(&days(&f, &anna, &query)), ["Practice"]);
+    assert_eq!(titles(&days(&f, &ben, &query)), ["Robin", "Practice"]);
+    query.push(("calendar", &one));
+    assert_eq!(days(&f, &anna, &query).len(), 0);
+    assert_eq!(entry(&f, &ben), bens);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retried_colour_answers_once() {
+    let f = both().await;
+    let anna = member(&f).await;
+    let one = entry_id(&f, &anna);
+    let path = format!("{API}/calendars/{}/display", last(&one));
+    let headers = [
+        ("Content-Type", "application/json".to_owned()),
+        ("Idempotency-Key", format!("\"{}\"", Uuid::now_v7())),
+    ];
+    let green = json!({"colour": "green"}).to_string();
+    let send = |token: &str| f.rest_with_headers(token, "PATCH", &path, &headers, Some(&green));
+    let first = send(&anna.callers.0);
+    assert_eq!(
+        (first.status, &first.body["colour"]),
+        (200, &json!("green"))
+    );
+    let input = json!({"calendar": one, "colour": "red", "idempotency_key": Uuid::now_v7()});
+    let tool = || f.mcp_call(&anna.callers.1, "calendar_set_display", &input);
+    let red = tool();
+    assert_eq!(red.structured()["colour"], "red");
+
+    // The answer of then, and the colour of now.
+    display(&f, &anna, &one, &json!({"colour": "blue"}));
+    let again = send(&anna.callers.0);
+    assert!(again.idempotency_replayed());
+    assert_eq!((again.status, &again.body), (200, &first.body));
+    assert_eq!(tool().structured(), red.structured());
+    assert_eq!(entry(&f, &anna).unwrap()["colour"], "blue");
+
+    // Without Contacts, the earlier answer is not given either.
+    switch_contacts(&f, &anna, false).await;
+    assert_eq!(send(&anna.callers.0).status, 404);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_calendar_takes_another_colour_than_birthdays() {
+    let f = both().await;
+    let anna = member(&f).await;
+    let add = |n: usize| {
+        let made = anna.rest(
+            &f,
+            "POST",
+            "/calendars",
+            "",
+            &json!({"name": format!("Club {n}")}),
+        );
+        assert_eq!(made.status, 201, "{}", made.text);
+        made.body["colour"].as_str().unwrap().to_owned()
+    };
+    let one = entry_id(&f, &anna);
+    let first = add(1);
+    display(&f, &anna, &one, &json!({"colour": "grey"}));
+    let mut colours = vec![first];
+    colours.extend((2..5).map(add));
+    colours.sort();
+    assert!(!colours.contains(&"grey".to_owned()), "{colours:?}");
+    colours.dedup();
+    assert_eq!(colours.len(), 4);
     f.stop().await;
 }

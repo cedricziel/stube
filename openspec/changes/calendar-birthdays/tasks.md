@@ -37,7 +37,7 @@ About 490 lines. An assistant can answer "whose birthday is it this week?".
 
 About 220 lines. A person who does not want birthdays switches them off for all their devices, over REST and MCP.
 
-- [ ] 4.1 Start with `display_parity_for_birthdays`, `retried_colour_answers_once`, `somebody_elses_entry_is_not_found` and `new_calendar_takes_another_colour_than_birthdays`. Let `display` take the entry.
+- [x] 4.1 Start with `display_parity_for_birthdays`, `retried_colour_answers_once`, `somebody_elses_entry_is_not_found` and `new_calendar_takes_another_colour_than_birthdays`. Let `display` take the entry.
 
 ## 5. See them on web and in Hub
 

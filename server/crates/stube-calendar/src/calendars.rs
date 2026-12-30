@@ -357,9 +357,10 @@ impl Store {
 
     /// The first colour that none of the caller's calendars has.
     pub(crate) async fn free_colour(&mut self) -> Result<CalendarColour, Problem> {
-        let used = self.displays().await?;
+        let mut used: Vec<_> = self.displays().await?.into_values().collect();
+        used.extend(self.birthdays().await?.map(|entry| entry.display));
         let mut all = CalendarColour::ALL.into_iter();
-        let free = all.find(|colour| used.values().all(|used| used.colour != *colour));
+        let free = all.find(|colour| used.iter().all(|used| used.colour != *colour));
         Ok(free.unwrap_or(CalendarColour::Teal))
     }
 
