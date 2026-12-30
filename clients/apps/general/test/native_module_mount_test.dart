@@ -188,6 +188,7 @@ void main() {
     final m = await started(factories: const []);
 
     expect(m.phase, NativeMountPhase.browser);
+    expect(m.offered, isTrue);
     expect(server.count('/api/v1/me/session'), 0);
     await expectNothingBuilt(m);
   });
@@ -205,7 +206,7 @@ void main() {
     final m = await started();
 
     expect(m.phase, NativeMountPhase.browser);
-    expect(m.notice, isNotEmpty);
+    expect(m.offered, isFalse);
     await expectNothingBuilt(m);
   });
 

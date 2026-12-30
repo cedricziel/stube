@@ -320,4 +320,148 @@ abstract class HubTexts {
 
   /// Opens that album.
   String get openAlbum;
+
+  /// How Hub runs an app itself, without a web page.
+  String get runsNative;
+
+  /// How Hub runs the web page of an app.
+  String get runsWeb;
+
+  /// An app that only a browser opens.
+  String get runsInBrowser;
+
+  /// How an app runs and its version.
+  String appDetails(String mode, String version);
+
+  /// The title of the list of apps.
+  String get appList;
+
+  /// Reads the list of apps again.
+  String get refreshApps;
+
+  /// While that goes on.
+  String get refreshingApps;
+
+  /// The household has no app turned on.
+  String get noAppsOn;
+
+  /// What will be in the empty list.
+  String get noAppsOnMeaning;
+
+  /// The field that narrows the list.
+  String get filterApps;
+
+  /// Empties that field.
+  String get clearAppFilter;
+
+  /// Nothing matches that field.
+  String get noMatchingApps;
+
+  /// An app that is turned off.
+  String get offForHousehold;
+
+  /// Turns an app on.
+  String get turnOn;
+
+  /// [turnOn] for a screen reader.
+  String turnOnApp(String app);
+
+  /// The person may not turn [app] on.
+  String turnOnDenied(String app);
+
+  /// The server still deletes the data of [app].
+  String turnOnWaits(String app);
+
+  /// [app] stayed off for another reason.
+  String turnOnFailed(String app);
+
+  /// Shows a running app.
+  String get openInHub;
+
+  /// [openInHub] for a screen reader.
+  String openAppInHub(String app);
+
+  /// Opens an app in the browser.
+  String get openInBrowser;
+
+  /// [openInBrowser] for a screen reader.
+  String openAppInBrowser(String app);
+
+  /// The browser did not open.
+  String notOpenedInBrowser(String app);
+
+  /// [tryAgain] for a screen reader.
+  String tryAgainWith(String app);
+
+  /// What an app does that Hub cannot show.
+  String get opensInBrowser;
+
+  /// Follows the reason why Hub does not show the app.
+  String get itOpensInBrowser;
+
+  /// Before the person works in the browser.
+  String get browserIsSeparate;
+
+  /// Copies a link that opens an app in Hub.
+  String get copyShortcut;
+
+  /// [copyShortcut] for a screen reader.
+  String copyShortcutFor(String app);
+
+  /// After [copyShortcut].
+  String get shortcutCopied;
+
+  /// [copyShortcut] did not work.
+  String get shortcutNotCopied;
+
+  /// While an app starts.
+  String openingApp(String app);
+
+  /// Hub kept [app] closed on purpose.
+  String appNotOpened(String app);
+
+  /// [app] did not start.
+  String appCannotOpen(String app);
+
+  /// The web sign-in belongs to somebody else.
+  String get webSignInDiffers;
+
+  /// The server answered for somebody else.
+  String get answerDiffers;
+
+  /// What to do when an app did not start.
+  String get checkConnection;
+
+  /// The sign-in for [app] is over.
+  String appSignInEnded(String app);
+
+  /// The sign-in is older than [app].
+  String appAddedLater(String app);
+
+  /// The person may not use [app].
+  String noAccess(String app);
+
+  /// What to do about [noAccess].
+  String noAccessMeaning(String app);
+
+  /// This server has no page of [app] for Hub.
+  String appNotInHub(String app);
+
+  /// The household has no [app].
+  String appNotOffered(String app);
+
+  /// [app] is newer than Hub.
+  String appNeedsUpdate(String app);
+
+  /// The page of [app] ended.
+  String appClosed(String app);
+
+  /// Why it ended.
+  String get webSessionEnded;
+
+  /// Old sign-in data is still on the device.
+  String get oldWebDataLeft;
+
+  /// Hub could not show a web page.
+  String get noWebView;
 }

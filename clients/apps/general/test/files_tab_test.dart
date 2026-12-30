@@ -597,6 +597,37 @@ void main() {
     expect(server.handoffs, [homeId]);
   });
 
+  testWidgets('a_page_that_cannot_open_says_so_in_german', (tester) async {
+    server.modules[homeId] = [
+      navModule('files', 'Files', icon: 'folder', german: 'Dateien'),
+    ];
+    server.handoffStatus = 503;
+    await open(tester, chosen: StubeLanguage.german);
+    await settle(
+      tester,
+      done: () => find
+          .text('Die App Dateien konnte nicht geöffnet werden')
+          .evaluate()
+          .isNotEmpty,
+    );
+
+    expect(
+      [
+        for (final text in tester.widgetList<Text>(find.byType(Text)))
+          text.data,
+      ],
+      unorderedEquals([
+        'Die App Dateien konnte nicht geöffnet werden',
+        'Prüfe deine Verbindung und versuche es noch einmal.',
+        'Erneut versuchen',
+        'Im Browser öffnen',
+        'Start',
+        'Dateien',
+        'Einstellungen',
+      ]),
+    );
+  });
+
   testWidgets('files_tab_denied_loads_nothing_and_offers_no_browser', (
     tester,
   ) async {

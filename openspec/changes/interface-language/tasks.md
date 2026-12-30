@@ -68,7 +68,8 @@ Several pull requests, one for each area. Start each with a widget test that ope
 screen in German.
 
 - [ ] 5.1 Photos: library, albums, search and backup status, with `stube_photos`.
-- [ ] 5.2 Hub: household, tasks, notifications, the list of apps, search, and the pages that show an app loading or failing.
+- [x] 5.2a Start with `the_list_of_apps_is_in_german` and `a_page_that_cannot_open_says_so_in_german`. Translate the list of apps in Hub and the pages that show an app loading, failing or opening in the browser.
+- [ ] 5.2b Hub: household, tasks, notifications, search, and the page when the apps cannot be read.
 - [ ] 5.3 Hub on the Mac: folder sync, menus and windows of its own.
 
 ## 6. Files in German
