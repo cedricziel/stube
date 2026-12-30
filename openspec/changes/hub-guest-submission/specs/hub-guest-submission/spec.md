@@ -13,7 +13,7 @@ Hub SHALL use only guest credentials in memory, never log or persist the link or
 - **AND** malformed links and responses without a local Files submission path cannot start an upload
 
 #### Scenario: Review and retry
-- **WHEN** a guest selects one file up to 1 MiB and confirms sending to the displayed server and folder ID
+- **WHEN** a guest selects one file up to 100 MiB and confirms sending to the displayed server and folder ID
 - **THEN** Hub shows a receipt only on HTTP 204 as on the web
 - **AND** after a lost reply a retry sends identical bytes and Idempotency-Key
 
