@@ -17,6 +17,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
 use serde::Deserialize;
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::conditional::{ETag, IfMatch, IfNoneMatch, IfNoneMatchFailed};
+use stube_sdk::content::Presence;
 use stube_sdk::db::sqlx;
 use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder};
 use stube_sdk::openapi::openapi::{Response as ApiResponse, Schema};
@@ -389,6 +390,41 @@ impl stube_sdk::ContentSource for FileContent {
             )
             .with_hash(hash);
             Ok(stube_sdk::ContentRead::new(meta, read.range, read.body))
+        })
+    }
+
+    /// From the rows alone, so a mount that is offline changes no answer.
+    fn presence<'a>(
+        &'a self,
+        ctx: &'a ModuleCtx,
+        scope: &'a TxScope,
+        ids: &'a [GlobalId],
+    ) -> stube_sdk::BoxFuture<'a, Result<Vec<Presence>, Problem>> {
+        Box::pin(async move {
+            let mut tx = ctx.begin(scope).await?;
+            // Every household has a space from the start. Without one, its files are not here to
+            // be asked about, and nothing may be called gone.
+            let known: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM m_files.spaces \
+                  WHERE household_id = core.current_household())",
+            )
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+            if !known {
+                return Ok(vec![Presence::Unknown; ids.len()]);
+            }
+            let nodes: Vec<Uuid> = ids.iter().map(GlobalId::uuid).collect();
+            let chains = Chain::load_many(&mut tx, &nodes).await?;
+            tx.rollback().await?;
+            Ok(nodes
+                .iter()
+                .map(|id| match chains.get(id) {
+                    None => Presence::Gone,
+                    Some(chain) if chain.is_live() => Presence::Present,
+                    Some(_) => Presence::Trashed,
+                })
+                .collect())
         })
     }
 }

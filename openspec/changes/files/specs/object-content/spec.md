@@ -131,3 +131,22 @@ A module SHALL be able to read another module's content only for object types li
 - **WHEN** a file's content is replaced
 - **THEN** `meta.etag` of a later read differs from the previous one
 - **AND** replacing managed file bytes advances `meta.modified_at`
+
+### Requirement: Modules learn whether an object still exists
+
+`Content::presence(scope, objects)` SHALL answer for each object whether it is present, in the trash, gone or unknown. It SHALL answer `gone` only when the owning module says for certain that the object does not exist. It SHALL refuse a principal scope, and a module that does not subscribe to the type's events or does not declare the type, with `urn:stube:problem:forbidden`.
+
+#### Scenario: One file in each state
+
+- **WHEN** a job of Photos asks about a live file, a file below a trashed folder, a file on an offline mount and an ID that Files has no row for
+- **THEN** the answers are `present`, `trashed`, `present` and `gone`
+
+#### Scenario: Owner turned off
+
+- **WHEN** a job of Photos asks about a file while the household has Files off
+- **THEN** the answer is `unknown`
+
+#### Scenario: Not allowed to ask
+
+- **WHEN** a request of a member, or a job of a module without a subscription to `files/file` events, asks about a file
+- **THEN** the call fails with problem type `urn:stube:problem:forbidden`
