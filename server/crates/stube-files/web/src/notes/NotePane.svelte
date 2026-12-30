@@ -466,7 +466,7 @@
     if (!entry) return;
     try {
       const found = await readNote(ctx.api, entry.id, ctx.signal);
-      if (gone || changed) return;
+      if (gone || changed || ticks?.waiting) return;
       problem = undefined;
       if (!found) {
         phase = "large";
@@ -1020,7 +1020,7 @@
         }}
         {...ontag && { ontag }}
         ontick={(at: number, done: boolean) => {
-          if (changed || !ticks) return false;
+          if (changed || saving || !ticks) return false;
           own = false;
           ticks.set(at, done);
           return true;

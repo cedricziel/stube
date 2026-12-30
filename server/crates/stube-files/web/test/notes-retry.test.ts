@@ -1,11 +1,12 @@
 import { fireEvent } from "@testing-library/dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { pathId } from "../src/api.ts";
 import { type Request, save } from "../src/note-save.ts";
 import { Desk, type Draft, join } from "../src/notes/desk.ts";
 import { PAUSE_MS } from "../src/notes/pace.ts";
 import { fileId, problem } from "./fixtures.ts";
 import { BOOK, filled, notePath, type NotesServer, openNotes } from "./notes-server.ts";
+import { parseInPage } from "./parse-in-page.ts";
 import { textOf, write } from "./writing.ts";
 
 const GARDEN = fileId(11);
@@ -636,6 +637,7 @@ describe("Continuing after a lost reply", () => {
 
 describe("Lost notes in the page", () => {
   const cleanup: (() => unknown)[] = [];
+  beforeAll(parseInPage);
   beforeEach(() => {
     vi.useFakeTimers({
       toFake: ["setTimeout", "clearTimeout", "Date"],
@@ -1203,5 +1205,187 @@ describe("Lost notes in the page", () => {
       ["Garden.md", "Beans in June\n\nWater daily\n\nPeas THEIRS"],
     ]);
     expect(server.files.size).toBe(4);
+  });
+
+  const tickBase = "- [ ] Milk\n\nOne\n\nTwo\n\nMiddle\n\nTail";
+  const tickFirst = tickBase.replace("One", "One MINE");
+  const tickOrig = tickBase.replace("One", "One THEIRS");
+  const ticked = (text: string): string => text.replace("[ ]", "[x]");
+  const milk = (ui: ReturnType<typeof openNotes>["ui"]): HTMLElement =>
+    ui.getByRole("checkbox", { name: /Milk/ });
+  const tickFiles = (server: NotesServer) =>
+    [...server.files.values()]
+      .filter(({ name }) => name.startsWith("Garden"))
+      .map(({ name, text }) => [name, text])
+      .sort();
+  async function tickClash(edited: boolean) {
+    const server = fresh(tickBase);
+    let free = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      free = resolve;
+    });
+    let reached = (): void => undefined;
+    const copied = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    let creates = 0;
+    intercept(server, async (method, path, _init, go) => {
+      const response = await go();
+      if (isNew(method, path) && creates++ === 0) {
+        if (edited) {
+          const copy = [...server.files.values()].find(
+            ({ name }) => name === "Garden (1).md",
+          );
+          if (copy) {
+            copy.text = tickFirst.replace("Tail", "Tail THEIRS");
+            copy.version = 2;
+          }
+        }
+        reached();
+        await gate;
+      }
+      return response;
+    });
+    const app = await page(server);
+    garden(server, tickOrig, 2);
+    write(app.area, tickFirst);
+    await pass(PAUSE_MS + 200);
+    await copied;
+    return { ...app, server, free };
+  }
+  const versions = [
+    ["unknown", true],
+    ["known", false],
+  ] as const;
+  const until = async (done: () => boolean): Promise<boolean> => {
+    for (let i = 0; i < 60 && !done(); i++) {
+      await pass(1000);
+      await Promise.resolve();
+    }
+    return done();
+  };
+  const expectCopy = (
+    server: NotesServer,
+    expected: string,
+    more: { readonly page?: string | undefined; readonly shut?: boolean | undefined } = {},
+  ): void => {
+    expect({
+      ...("page" in more && { page: more.page }),
+      ...("shut" in more && { shut: more.shut }),
+      orig: at(server)?.text,
+      files: tickFiles(server),
+    }).toEqual({
+      ...("page" in more && { page: expected }),
+      ...("shut" in more && { shut: true }),
+      orig: tickOrig,
+      files: [
+        ["Garden (1).md", expected],
+        ["Garden.md", tickOrig],
+      ],
+    });
+  };
+  const theirTick = (edited: boolean): string =>
+    ticked(edited ? tickBase.replace("Tail", "Tail THEIRS") : tickBase);
+
+  const tickKinds = [
+    ["keeps_a_pending_tick_when_a_conflict_copy_arrives", "arrives"],
+    ["keeps_typing_after_a_pending_tick_moves_to_a_copy", "typing"],
+    ["keeps_a_pending_tick_when_closing_into_a_copy", "closing"],
+  ] as const;
+  it.each(
+    tickKinds.flatMap(([name, kind]) =>
+      versions.map(([version, edited]) => [name, version, kind, edited] as const),
+    ),
+  )("%s_%s", async (_name, _version, kind, edited) => {
+    const { area, ui, server, free, close } = await tickClash(edited);
+    write(area, tickBase);
+    fireEvent.click(milk(ui));
+    let shut: boolean | undefined;
+    let closing: Promise<void> | undefined;
+    if (kind === "closing") {
+      closing = close().then((yes) => {
+        shut = yes;
+      });
+      free();
+      await until(() => shut !== undefined);
+      await closing;
+      await settle();
+    } else {
+      free();
+      if (kind === "typing") {
+        await pass(1500);
+        await settle();
+        write(area, textOf(area).replace("Middle", "Middle LATER"));
+      }
+      await settle();
+    }
+    const expected =
+      kind === "typing"
+        ? theirTick(edited).replace("Middle", "Middle LATER")
+        : theirTick(edited);
+    expectCopy(server, expected, kind === "closing" ? { shut } : { page: textOf(area) });
+  });
+
+  it("keeps_a_tick_made_during_an_ordinary_save_when_text_returns", async () => {
+    const server = fresh(tickBase);
+    let free = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      free = resolve;
+    });
+    let puts = 0;
+    intercept(server, async (method, path, _init, go) => {
+      const response = await go();
+      if (isPut(method, path) && puts++ === 0) await gate;
+      return response;
+    });
+    const { area, ui } = await page(server);
+    write(area, tickFirst);
+    await pass(PAUSE_MS + 200);
+    write(area, tickBase);
+    fireEvent.click(milk(ui));
+    free();
+    await settle();
+    expect({ page: textOf(area), files: tickFiles(server) }).toEqual({
+      page: ticked(tickBase),
+      files: [["Garden.md", ticked(tickBase)]],
+    });
+  });
+
+  it("keeps_a_tick_made_while_a_newer_version_loads_close", async () => {
+    const server = fresh(tickBase);
+    let gate: Promise<void> | undefined;
+    let free = (): void => undefined;
+    let reading = 0;
+    intercept(server, async (method, path, _init, go) => {
+      const response = await go();
+      if (gate && method === "GET" && path.endsWith("/content")) {
+        reading += 1;
+        await gate;
+      }
+      return response;
+    });
+    const { ui, close } = await page(server);
+    await pass(1000);
+    gate = new Promise<void>((resolve) => {
+      free = resolve;
+    });
+    garden(server, tickBase.replace("Tail", "Tail THEIRS"), 2);
+    expect(await until(() => reading > 0)).toBe(true);
+    fireEvent.click(milk(ui));
+    free();
+    gate = undefined;
+    await pass(100);
+    let shut: boolean | undefined;
+    const closing = close().then((yes) => {
+      shut = yes;
+    });
+    expect(await until(() => shut !== undefined)).toBe(true);
+    await closing;
+    const text = ticked(tickBase.replace("Tail", "Tail THEIRS"));
+    expect({ shut, text: at(server)?.text, files: tickFiles(server) }).toEqual({
+      shut: true,
+      text,
+      files: [["Garden.md", text]],
+    });
   });
 });
