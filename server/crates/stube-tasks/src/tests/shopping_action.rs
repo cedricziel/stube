@@ -101,7 +101,7 @@ async fn purchase(
     crate::shopping_action::execute(ctx, actor, key, &input).await
 }
 
-fn assert_problem(error: Problem, status: u16, type_uri: &str) {
+fn assert_problem(error: &Problem, status: u16, type_uri: &str) {
     assert_eq!(error.status().as_u16(), status);
     assert_eq!(error.type_uri(), type_uri);
 }
@@ -132,7 +132,7 @@ async fn shopping_action_rechecks_member_and_list() {
     let private = store.private.unwrap();
     store.into_transaction().commit().await.unwrap();
     assert_problem(
-        purchase(&ctx, &actor, "private-1", private, "Milk")
+        &purchase(&ctx, &actor, "private-1", private, "Milk")
             .await
             .unwrap_err(),
         403,
@@ -140,7 +140,7 @@ async fn shopping_action_rechecks_member_and_list() {
     );
     let added = create_added_list(&ctx, &actor, "Personal").await;
     assert_problem(
-        purchase(&ctx, &actor, "added-1", added, "Milk")
+        &purchase(&ctx, &actor, "added-1", added, "Milk")
             .await
             .unwrap_err(),
         403,
@@ -161,6 +161,26 @@ async fn shopping_action_rechecks_member_and_list() {
     assert_eq!(row, ("Milk".to_owned(), false, Some(trip)));
     assert_eq!(counts(&ctx, &a).await, (1, 1));
 
+    // Reusing the key for another authorized list or current household member conflicts.
+    let other = create_list(&ctx, &actor, "Other").await;
+    assert_problem(
+        &purchase(&ctx, &actor, "run-1", other, "Milk")
+            .await
+            .unwrap_err(),
+        409,
+        "urn:stube:problem:conflict",
+    );
+    let sam = member(&db, &a, "member").await;
+    let neighbor = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(sam).unwrap());
+    assert_problem(
+        &purchase(&ctx, &neighbor, "run-1", trip, "Milk")
+            .await
+            .unwrap_err(),
+        409,
+        "urn:stube:problem:conflict",
+    );
+    assert_eq!(counts(&ctx, &a).await, (1, 1));
+
     let old = create_list(&ctx, &actor, "Old").await;
     let doomed = purchase(&ctx, &actor, "run-3", old, "Eggs").await.unwrap();
     delete_item(&ctx, &actor, doomed, 0).await;
@@ -169,7 +189,7 @@ async fn shopping_action_rechecks_member_and_list() {
     // A deleted list refuses both a fresh execution and a stored key's replay.
     for key in ["run-3", "run-4"] {
         assert_problem(
-            purchase(&ctx, &actor, key, old, "Eggs").await.unwrap_err(),
+            &purchase(&ctx, &actor, key, old, "Eggs").await.unwrap_err(),
             404,
             "urn:stube:problem:not-found",
         );
@@ -187,7 +207,7 @@ async fn shopping_action_rechecks_member_and_list() {
     tx.commit().await.unwrap();
     for key in ["run-1", "run-2"] {
         assert_problem(
-            purchase(&ctx, &actor, key, trip, "Milk").await.unwrap_err(),
+            &purchase(&ctx, &actor, key, trip, "Milk").await.unwrap_err(),
             403,
             "urn:stube:problem:forbidden",
         );
@@ -205,7 +225,7 @@ async fn shopping_action_rechecks_member_and_list() {
     tx.commit().await.unwrap();
     for key in ["run-1", "run-5"] {
         assert_problem(
-            purchase(&ctx, &actor, key, trip, "Milk").await.unwrap_err(),
+            &purchase(&ctx, &actor, key, trip, "Milk").await.unwrap_err(),
             403,
             "urn:stube:problem:forbidden",
         );
@@ -227,7 +247,7 @@ async fn foreign_action_denied() {
     // Another household's list is hidden exactly like an unknown one.
     for (actor, list) in [(&actor_a, list_b), (&actor_b, list_a)] {
         assert_problem(
-            purchase(&ctx, actor, "cross-1", list, "Milk")
+            &purchase(&ctx, actor, "cross-1", list, "Milk")
                 .await
                 .unwrap_err(),
             404,
@@ -240,7 +260,7 @@ async fn foreign_action_denied() {
     let guest = shopper(&a, Role::Guest)
         .with_account_id(AccountId::from_uuid(member(&db, &a, "guest").await).unwrap());
     assert_problem(
-        purchase(&ctx, &guest, "guest-1", list_a, "Milk")
+        &purchase(&ctx, &guest, "guest-1", list_a, "Milk")
             .await
             .unwrap_err(),
         403,
