@@ -10,6 +10,12 @@ export const deFormal: PhotosTexts = {
     uploadsFailed:
       "Dieser Teil konnte nicht geladen werden, und Ihre Dateien sind noch nicht hochgeladen. Laden Sie die Seite neu und fügen Sie sie dann noch einmal hinzu.",
   },
+  timeline: {
+    ...de.timeline,
+    importFailed: "Der Import konnte nicht geöffnet werden. Versuchen Sie es noch einmal.",
+  },
+  selection: { ...de.selection, addCap: (cap) => `Wählen Sie höchstens ${String(cap)} Fotos auf einmal aus` },
+  download: { ...de.download, notStarted: "Nicht gestartet? Versuchen Sie es noch einmal" },
   empty: {
     ...de.empty,
     favourites: (kind) => ({

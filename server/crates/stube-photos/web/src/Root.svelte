@@ -85,6 +85,7 @@
   mountedPhotos.catch(() => undefined);
 
   let { ctx }: { ctx: ModuleContext } = $props();
+  const texts = photosTexts();
   /**
    * The route of the timeline: the last one that was not the Albums screen or a single asset. The
    * timeline keeps working from it while either is on top, so it is neither reset nor reloaded.
@@ -131,7 +132,7 @@
     importLibrary ??= import("./ImportLibrary.svelte");
     importLibrary.catch(() => {
       importLibrary = undefined;
-      void announce("The import could not be opened. Try again.");
+      void announce(texts.timeline.importFailed);
     });
     importing = true;
   }
@@ -198,7 +199,7 @@
   let albumNews = $state(0);
   function selectSection(section: "timeline" | "albums"): void {
     // The tabs of the other title line take over, and the chosen one keeps the focus.
-    if (focusedElement()?.closest("nav[aria-label='Photos sections']")) {
+    if (focusedElement()?.closest("nav[data-photos-sections]")) {
       void tick().then(() => {
         focusSection(section);
       });
@@ -246,7 +247,7 @@
     const size = selection.ids.size;
     if (size === announcedCount) return;
     announcedCount = size;
-    void announce(`${String(size)} selected`);
+    void announce(texts.selection.count(size));
   });
   // What the grid no longer holds leaves the selection. A month whose read failed in a way that may
   // pass keeps its items (see `keepsItems`), so its tiles stay selected; one that is gone or not
@@ -259,7 +260,7 @@
     selection = pruneSelection(selection, held);
   });
   function choose(change: Change): void {
-    if (change.refused) void announce(`You can select up to ${String(SELECTION_CAP)} photos`);
+    if (change.refused) void announce(texts.selection.cap(SELECTION_CAP));
     else selection = change.selection;
   }
   // A range or a month waits for the months it covers; the grid is busy meanwhile. Every action that
@@ -292,7 +293,7 @@
       const active = document.activeElement;
       if (!active || active === document.body) viewport?.focus();
     });
-    if (wasSelecting && announceExit) void announce("0 selected");
+    if (wasSelecting && announceExit) void announce(texts.selection.count(0));
   }
 
   let selectToggle: HTMLElement | undefined = $state();
@@ -304,7 +305,7 @@
     const hint = one === undefined ? {} : { hint: "F" };
     return [
       ...(albumsAllowed
-        ? [{ id: "add", label: "Add to album", keep: true, disabled: bulkBusy, onselect: () => {
+        ? [{ id: "add", label: texts.selection.addToAlbum, keep: true, disabled: bulkBusy, onselect: () => {
             openAdd(one);
           } }]
         : []),
@@ -312,7 +313,7 @@
         ? [
             {
               id: "favourite",
-              label: labels.favourite,
+              label: texts.selection.actions[labels.favourite],
               loading: bulkBusy,
               ...hint,
               onselect: () => void bulk("favourite", labels.favourite === "Favourite", one),
@@ -323,7 +324,7 @@
         ? [
             {
               id: "archive",
-              label: labels.archived,
+              label: texts.selection.actions[labels.archived],
               loading: bulkBusy,
               onselect: () => void bulk("archived", labels.archived === "Archive", one),
             },
@@ -340,7 +341,7 @@
         ? [
             {
               id: "month",
-              label: `Select ${monthLabel(current.key)}`,
+              label: texts.selection.month(monthLabel(current.key, texts.locale)),
               pressed:
                 covered === "all" ? ("true" as const) : covered === "some" ? ("mixed" as const) : ("false" as const),
               onselect: () => void selectMonth(current),
@@ -358,7 +359,7 @@
   function openAdd(one?: string): void {
     const ids = one === undefined ? [...selection.ids] : [one];
     if (bulkBusy || ids.length === 0) return;
-    const block = addBlock(ids.length);
+    const block = addBlock(ids.length, texts);
     if (block !== null) {
       void announce(block);
       return;
@@ -535,7 +536,7 @@
     const baseline = intent;
     let own = 0;
     bulkBusy = true;
-    const counts = await writeState(ctx.api, ids, flag, value, ctx.signal);
+    const counts = await writeState(ctx.api, ids, flag, value, ctx.signal, texts);
     if ("failed" in counts) {
       if (!current()) return;
       bulkBusy = false;
@@ -561,7 +562,7 @@
       }
       own = intent - before;
     }
-    const summary = bulkSummary(flag, value, counts.updated, counts.missing);
+    const summary = bulkSummary(flag, value, counts.updated, counts.missing, texts);
     if (one === undefined || flag === "archived") ctx.toast(summary);
     else void announce(summary);
     await revalidate();
@@ -603,7 +604,6 @@
     if (started !== generation || intent !== mine) return "stale";
     return covered.every(usable) ? "ok" : "failed";
   }
-  const UNLOADED = "Some months couldn't be loaded; nothing was selected";
   /**
    * Selects from the anchor to the asset, reading the months in between that are not loaded yet.
    * The anchor is the one at the start (or `from`, where there was none), so a range that was slow
@@ -622,7 +622,7 @@
     const outcome = await ensureMonths(span(), mine);
     if (outcome === "stale") return;
     if (outcome === "failed") {
-      void announce(UNLOADED);
+      void announce(texts.timeline.monthsUnread);
       return;
     }
     const ordered = span().flatMap(monthIdsOf);
@@ -634,7 +634,7 @@
       const outcome = await ensureMonths([bucket], mine);
       if (outcome === "stale") return;
       if (outcome === "failed") {
-        void announce(UNLOADED);
+        void announce(texts.timeline.monthsUnread);
         return;
       }
     }
@@ -654,7 +654,6 @@
   let spaceUnit = $state(64);
   let viewport: HTMLDivElement | undefined = $state();
 
-  const texts = photosTexts();
   const view = $derived(route.query.get("view") ?? "timeline");
   /** The selected assets as the grid shows them. */
   const chosen = $derived(loadedItems.filter((item) => selection.ids.has(item.id)));
@@ -662,11 +661,9 @@
   const archive = $derived(view === "archive");
   /** The view filter lists the caller's own favourites, which a share link has none of. */
   const members = $derived(ctx.session.kind !== "link");
-  const KINDS: readonly { value: string; label: string }[] = [
-    { value: "all", label: "All" },
-    { value: "photo", label: "Photos" },
-    { value: "video", label: "Videos" },
-  ];
+  const KINDS: readonly { value: string; label: string }[] = (["all", "photo", "video"] as const).map(
+    (value) => ({ value, label: texts.timeline.kinds[value] }),
+  );
   let views: HTMLElement | undefined = $state();
   /** The media type the route filters by; anything but a video or photo means every kind. */
   const mediaKind = $derived.by(() => {
@@ -679,7 +676,7 @@
 
   /** "Sun 12 July": the month's title above says the year. */
   const dayLabel = (date: string): string =>
-    new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "long" }).format(
+    new Intl.DateTimeFormat(texts.locale, { weekday: "short", day: "numeric", month: "long" }).format(
       new Date(`${date}T12:00:00`),
     );
 
@@ -710,7 +707,9 @@
     ctx.navigate(text ? `${route.path}?${text}` : route.path);
   }
 
-  const placeTitle = $derived(favourites ? "Favourites" : archive ? "Archive" : "Timeline");
+  const placeTitle = $derived(
+    favourites ? texts.sidebar.favourites : archive ? texts.sidebar.archive : texts.nav.timeline,
+  );
 
   /** Where the focus goes when the grid has gone: the sidebar's current view, or the chosen pill. */
   const viewControl = (): HTMLElement | null =>
@@ -938,6 +937,7 @@
         kind,
         job.previous?.etag ?? null,
         job.signal,
+        texts.timeline.loadFailed,
       )
         .then((response) => {
           if (job.generation !== generation) return;
@@ -971,7 +971,7 @@
             error instanceof ProblemError
               ? error
               : new ProblemError(
-                  { title: "The month could not be loaded", status: 500 },
+                  { title: texts.timeline.monthFailed, status: 500 },
                   new Response(null, { status: 500 }),
                 );
           const keep = keepsItems(error);
@@ -1065,7 +1065,14 @@
   async function refreshList(): Promise<boolean> {
     const started = generation;
     try {
-      const response = await fetchBuckets(ctx.api, view, kind, listEtag, loadSignal);
+      const response = await fetchBuckets(
+        ctx.api,
+        view,
+        kind,
+        listEtag,
+        loadSignal,
+        texts.timeline.loadFailed,
+      );
       if (started !== generation) return false;
       if (response.unchanged) return true;
       buckets = response.value ?? [];
@@ -1082,7 +1089,7 @@
         error instanceof ProblemError
           ? error
           : new ProblemError(
-              { title: "The timeline could not be loaded", status: 500 },
+              { title: texts.timeline.loadFailed, status: 500 },
               new Response(null, { status: 500 }),
             );
       return true;
@@ -1207,7 +1214,7 @@
     refocusSection = untrack(() => {
       if (now === navCompact) return null;
       const focused = focusedElement();
-      return focused instanceof HTMLElement && focused.closest("nav[aria-label='Photos sections']")
+      return focused instanceof HTMLElement && focused.closest("nav[data-photos-sections]")
         ? (focused.dataset["section"] ?? null)
         : null;
     });
@@ -1348,14 +1355,14 @@
       return [
         ...menuOf(actionsOn(chosen)),
         ...(offersDownload(ctx) && downloadButton?.ready()
-          ? [{ id: "download", label: "Download", onselect: downloadButton.start }]
+          ? [{ id: "download", label: texts.download.label, onselect: downloadButton.start }]
           : []),
       ];
     }
     return [
       {
         id: "open",
-        label: "Open",
+        label: texts.selection.open,
         hint: "Enter",
         onselect: () => {
           viewerOpen = true;
@@ -1365,7 +1372,7 @@
         ? [
             {
               id: "select",
-              label: "Select",
+              label: texts.selection.select,
               onselect: () => {
                 selecting = true;
                 toggleTile(asset.id);
@@ -1596,28 +1603,28 @@
 
 {#snippet barJump()}
   <label class="scrubber">
-    <span class="spoken">Jump to month</span>
+    <span class="spoken">{texts.timeline.jumpToMonth}</span>
     {@render scrubber()}
   </label>
 {/snippet}
 
 {#snippet monthJump(holding = false)}
   <label class="scrubber">
-    <span class="spoken">Jump to month</span>
+    <span class="spoken">{texts.timeline.jumpToMonth}</span>
     {#if holding}
       <input type="range" disabled />
     {:else}
       {@render scrubber()}
     {/if}
-    <span class="scrubbed">{monthLabel(activeBucket?.key ?? "2000-01")}</span>
+    <span class="scrubbed">{monthLabel(activeBucket?.key ?? "2000-01", texts.locale)}</span>
   </label>
 {/snippet}
 
 {#snippet scrubber()}
   <input
     bind:this={scrubberInput}
-    aria-label="Jump to month"
-    aria-valuetext={monthLabel(activeBucket?.key ?? "2000-01")}
+    aria-label={texts.timeline.jumpToMonth}
+    aria-valuetext={monthLabel(activeBucket?.key ?? "2000-01", texts.locale)}
     type="range"
     min="0"
     max={buckets.length - 1}
@@ -1675,7 +1682,8 @@
   {@render mountedLine()}
   <!-- An export is a download on a computer, so Hub leaves the way in out. -->
   {#if canUpload && offersDownload(ctx)}
-    <FootLine onclick={openImport}>Import an exported library</FootLine>
+    <FootLine onclick={openImport}>{texts.timeline.importExported}</FootLine
+    >
   {/if}
   {@render phoneLine()}
 {/snippet}
@@ -1683,7 +1691,7 @@
 <!-- The button does by keyboard what a drop does. -->
 <main
   class="photos"
-  aria-label="Photos"
+  aria-label={texts.timeline.photos}
   data-route={current.path}
   bind:this={page}
   ondragover={dragOver}
@@ -1697,7 +1705,7 @@
       onclick={() => {
         viewport?.focus();
         if (!gridActive) moveActive(0);
-      }}>Skip to photos</button
+      }}>{texts.timeline.skip}</button
     >
   {/if}
   {#if members && !compact}
@@ -1708,7 +1716,11 @@
         ? albumRoute.kind === "detail"
           ? albumRoute.id
           : "albums"
-        : placeTitle.toLowerCase()}
+        : favourites
+          ? "favourites"
+          : archive
+            ? "archive"
+            : "timeline"}
       albums={albumsAllowed}
       {changes}
       onview={showView}
@@ -1788,7 +1800,7 @@
       <div class="pills" bind:this={views}>
         <RadioGroup
           variant="chips"
-          legend="Media type"
+          legend={texts.timeline.mediaType}
           options={KINDS}
           value={mediaKind}
           name="photos-kind"
@@ -1810,13 +1822,13 @@
             selecting = true;
             viewport?.focus();
           }}
-        >Select</Button>
+        >{texts.timeline.select}</Button>
       </span>
     {/if}
     {#if canUpload}
-      <Button variant="primary" class={slim ? "slim-upload" : ""} title="Upload" onclick={() => picker?.click()}>
+      <Button variant="primary" class={slim ? "slim-upload" : ""} title={texts.timeline.upload} onclick={() => picker?.click()}>
         {#if slim}<Icon name="upload" />{/if}
-        <span class:unseen={slim}>Upload</span>
+        <span class:unseen={slim}>{texts.timeline.upload}</span>
       </Button>
       <input
         bind:this={picker}
@@ -1835,11 +1847,11 @@
       <div class="pills filters" bind:this={views}>
         <RadioGroup
           variant="chips"
-          legend="Show"
+          legend={texts.timeline.show}
           options={[
             ...KINDS,
-            { value: "favourites", label: "Favourites" },
-            { value: "archive", label: "Archive" },
+            { value: "favourites", label: texts.sidebar.favourites },
+            { value: "archive", label: texts.sidebar.archive },
           ]}
           value={favourites || archive ? view : mediaKind}
           name="photos-view"
@@ -1866,7 +1878,7 @@
 
 
   {#if loading}
-    <div class="state"><Spinner label="Loading Photos timeline" /></div>
+    <div class="state"><Spinner label={texts.timeline.loading} /></div>
   {:else if problem}
     <div class="state"><ProblemView {problem} onretry={() => {
       void initialize();
@@ -1882,7 +1894,7 @@
       class="timeline"
       class:phone={compact}
       role="listbox"
-      aria-label="Photo timeline"
+      aria-label={texts.timeline.grid}
       aria-multiselectable={selecting ? "true" : undefined}
       aria-busy={ranging ? "true" : undefined}
       aria-activedescendant={activeTileId ?? (activeBucket ? `month-${activeBucket.key}` : undefined)}
@@ -1900,7 +1912,7 @@
           id="month-{layout.bucket.key}"
           class="month"
           role="group"
-          aria-label="{monthLabel(layout.bucket.key)} ({layout.bucket.count} items)"
+          aria-label={texts.timeline.month(monthLabel(layout.bucket.key, texts.locale), layout.bucket.count)}
           data-month-key={layout.bucket.key}
           data-count={layout.bucket.count}
           data-loaded={state?.status === "ready"}
@@ -1908,7 +1920,7 @@
           style:height="{layout.height}px"
         >
           <div class="month-head" style:block-size="{monthHead}px">
-            <h2>{monthLabel(layout.bucket.key)}</h2>
+            <h2>{monthLabel(layout.bucket.key, texts.locale)}</h2>
             {#if selecting}
               <!-- For the pointer only: the header's "Select <month>" button is the keyboard's way. -->
               <button
@@ -1935,9 +1947,9 @@
               void loadMonth(layout.bucket);
             }} />
           {:else if state?.status === "loading" && !state.refreshing}
-            <div class="month-state"><Spinner label="Loading {monthLabel(layout.bucket.key)}" /></div>
+            <div class="month-state"><Spinner label={texts.timeline.loadingMonth(monthLabel(layout.bucket.key, texts.locale))} /></div>
           {:else if showsTiles(state) && state?.items.length === 0}
-            <p class="month-state">No photos in this month.</p>
+            <p class="month-state">{texts.timeline.emptyMonth}</p>
           {:else if state?.items.length}
             {@const rows = layout.rows}
             <div class="tile-canvas" role="presentation" style:height="{rows?.height ?? 0}px">
@@ -1983,13 +1995,13 @@
           class:shown={stripShown}
           aria-hidden="true"
           style:top="calc(var(--touch-target) / 2 + (100% - var(--touch-target)) * {activeIndex / Math.max(1, buckets.length - 1)})"
-        >{monthLabel(activeBucket?.key ?? "2000-01")}</span>
+        >{monthLabel(activeBucket?.key ?? "2000-01", texts.locale)}</span>
       </div>
     {/if}
     </div>
     <Menu
       id="{menuId}-item"
-      label={menuLabel(onSelection ? selection.ids.size : 0)}
+      label={menuLabel(onSelection ? selection.ids.size : 0, texts)}
       items={menuItems}
       at={menu?.at ?? null}
       ontoggle={(open: boolean) => {

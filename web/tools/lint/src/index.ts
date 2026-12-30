@@ -22,6 +22,17 @@ const TRANSLATED = [
 /** The files of a module UI that is being translated; it moves to the list above once all are. */
 const TRANSLATED_FILES = [
   "Lazy.svelte",
+  "download.ts",
+  "selection.ts",
+  "timeline.ts",
+  "bulk.ts",
+  "download.ts",
+  "item-actions.ts",
+  "timeline.ts",
+  "PhotoTile.svelte",
+  "DownloadButton.svelte",
+  "SelectionBar.svelte",
+  "Root.svelte",
   "MorePhotos.svelte",
   "NewCount.svelte",
   "PhotosNav.svelte",
