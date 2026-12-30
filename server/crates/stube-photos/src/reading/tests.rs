@@ -563,7 +563,7 @@ async fn worker_down_retries_without_failing_assets() {
     world.kick().await;
     assert_eq!(
         world.reading.worker().unwrap().unwrap().state().await,
-        crate::ml::WorkerState::Ready
+        WorkerState::Ready
     );
 
     for (problem, code, after) in [
@@ -590,8 +590,8 @@ async fn worker_down_retries_without_failing_assets() {
 async fn a_worker_without_the_model_is_asked_again_later() {
     let world = World::new().await;
     world.photo("Hund").await;
-    world.kick().await;
     world.worker.change_info(|info| info.models.clear());
+    world.kick().await;
 
     let outcome = world.process().await;
 
@@ -1273,4 +1273,39 @@ async fn results_from_before_the_deletion_are_discarded_though_it_is_on_again() 
     assert_eq!(outcome, JobOutcome::Done);
     assert_eq!(world.worker.batches(), [1, 1], "it was read again");
     assert_eq!(world.vector(photo).await, Some(dog()));
+}
+
+async fn worker_state(world: &World) -> PhotosWorkerState {
+    let status = world.reading.status(&world.scope(), true).await.unwrap();
+    status.worker.unwrap().state
+}
+
+#[tokio::test]
+async fn a_worker_that_answers_again_is_not_silent_any_more() {
+    let mut world = World::new().await;
+    world.kick().await;
+    let silent = "SELECT count(worker_silent_since) FROM m_photos.ml_household_state";
+    assert_eq!(world.count(silent).await, 0);
+
+    let there = world.reading.clone();
+    let gone = json!({"ml_url": "http://127.0.0.1:1", "ml_token": TOKEN});
+    world.reading = Reading::new(there.store.clone());
+    let gone = PhotosConfig::parse(&gone).unwrap();
+    world.reading.configure(&gone).unwrap();
+    world.kick().await;
+    assert_eq!(world.count(silent).await, 1);
+    let since = "SELECT count(*) FROM m_photos.ml_household_state \
+                 WHERE worker_silent_since < now() - interval '9 minutes'";
+    let earlier = "UPDATE m_photos.ml_household_state \
+                   SET worker_silent_since = now() - interval '9 minutes 30 seconds' \
+                   WHERE $1 IS NOT NULL";
+    world.run(earlier, Uuid::nil()).await;
+    world.kick().await;
+    assert_eq!(world.count(since).await, 1, "the first time counts");
+    assert_eq!(worker_state(&world).await, PhotosWorkerState::Degraded);
+
+    world.reading = there;
+    world.kick().await;
+    assert_eq!(world.count(silent).await, 0);
+    assert_eq!(worker_state(&world).await, PhotosWorkerState::Ready);
 }

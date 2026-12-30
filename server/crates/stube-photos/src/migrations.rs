@@ -115,6 +115,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "faces",
         sql: include_str!("../migrations/0022_faces.sql"),
     },
+    Migration {
+        version: 23,
+        name: "photo-worker-silence",
+        sql: include_str!("../migrations/0023_photo_worker_silence.sql"),
+    },
 ];
 
 #[cfg(test)]

@@ -12,6 +12,7 @@ use stube_sdk::{BoxFuture, Contributions, CoreProblem, GlobalId, ModuleCtx, Modu
 use uuid::Uuid;
 
 use crate::PhotosConfig;
+use crate::status::PhotosIntelligence;
 use crate::timeline::AssetKind;
 
 /// The largest preview handed out; the worker takes no larger picture.
@@ -73,6 +74,14 @@ pub trait PhotoIntelligence: std::fmt::Debug + Send + Sync {
         tx: &'a mut HouseholdTx,
         asset: Uuid,
     ) -> BoxFuture<'a, Result<(), Problem>>;
+
+    /// How the reading of the household in `scope` goes, for a person who `manages` it or not.
+    /// Only the first may learn how the worker is.
+    fn status<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        manages: bool,
+    ) -> BoxFuture<'a, Result<PhotosIntelligence, Problem>>;
 }
 
 /// The hook as Photos hands it to its own jobs and event handlers.
@@ -245,6 +254,14 @@ mod tests {
             asset: Uuid,
         ) -> BoxFuture<'a, Result<(), Problem>> {
             self.note(Call::Deleted(asset))
+        }
+
+        fn status<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: bool,
+        ) -> BoxFuture<'a, Result<PhotosIntelligence, Problem>> {
+            Box::pin(async { Err(Problem::core(CoreProblem::Internal)) })
         }
     }
 

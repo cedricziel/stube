@@ -8492,6 +8492,23 @@
         },
         "type": "object"
       },
+      "PhotosIntelligence": {
+        "description": "What reads the photos, so that they are found by what they show.",
+        "properties": {
+          "semantic": {
+            "$ref": "#/components/schemas/PhotosSemantic",
+            "description": "Finding photos by what they show."
+          },
+          "worker": {
+            "$ref": "#/components/schemas/PhotosWorker",
+            "description": "Only for people who manage the household."
+          }
+        },
+        "required": [
+          "semantic"
+        ],
+        "type": "object"
+      },
       "PhotosLeftBehindAlbum": {
         "description": "A shared album whose owner left, as a household owner sees it.",
         "properties": {
@@ -8766,6 +8783,24 @@
         ],
         "type": "object"
       },
+      "PhotosSemantic": {
+        "description": "Finding photos by what they show.",
+        "properties": {
+          "enabled": {
+            "description": "Whether the household has it switched on.",
+            "type": "boolean"
+          },
+          "reading": {
+            "description": "Whether the photos that were there before are still being read for the first time, so\nthat a search can miss some.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "reading"
+        ],
+        "type": "object"
+      },
       "PhotosSetStateRequest": {
         "description": "The flags to set on a list of assets, for the caller's account.",
         "properties": {
@@ -8860,6 +8895,23 @@
           "not-found"
         ],
         "type": "string"
+      },
+      "PhotosStatus": {
+        "description": "How the household's photos are being looked after.",
+        "properties": {
+          "intelligence": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PhotosIntelligence",
+                "description": "Null on a server that cannot read photos."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
       },
       "PhotosSuggestAlbum": {
         "additionalProperties": false,
@@ -9024,6 +9076,29 @@
           }
         },
         "type": "object"
+      },
+      "PhotosWorker": {
+        "description": "The photo worker.",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/PhotosWorkerState",
+            "description": "How it is."
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
+      "PhotosWorkerState": {
+        "description": "How the photo worker is.",
+        "enum": [
+          "not-configured",
+          "ready",
+          "degraded",
+          "unreachable"
+        ],
+        "type": "string"
       },
       "PreferenceChannels": {
         "description": "The channels this server delivers on.",
@@ -23870,6 +23945,64 @@
           {
             "oidc": [
               "photos:write"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
+        ]
+      }
+    },
+    "/api/photos/v1/status": {
+      "get": {
+        "description": "Whether photos are found by what they show, and whether some are still being read. People who manage the household also learn how the photo worker is.",
+        "operationId": "getPhotosStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotosStatus"
+                }
+              }
+            },
+            "description": "The status"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Requires a member or a guest of the household"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:read"
             ]
           }
         ],

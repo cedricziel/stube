@@ -20,7 +20,7 @@ use stube_sdk::db::sqlx;
 use stube_sdk::jobs::{
     EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload, RecurringJob,
 };
-use stube_sdk::scope::HouseholdTx;
+use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::search::QueryEmbedder;
 use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx, ModuleError, Problem};
 use time::OffsetDateTime;
@@ -29,7 +29,8 @@ use uuid::Uuid;
 use crate::PhotosConfig;
 use crate::extract::{permanent, retry};
 use crate::intelligence::{AssetRef, PhotoIntelligence, PhotosStore, Wants};
-use crate::ml::Worker;
+use crate::ml::{Worker, WorkerState};
+use crate::status::{PhotosIntelligence, PhotosSemantic, PhotosWorker, PhotosWorkerState};
 use crate::timeline::AssetKind;
 
 const KICK: &str = "photos.ml-kick";
@@ -88,9 +89,15 @@ impl Reading {
         let scope = job.scope().ok_or_else(|| permanent("wrong-scope"))?;
         let wants = crate::settings::wants(ctx, &scope).await;
         let on = wants.map_err(|_| retry("settings"))?.embedding;
-        let has_worker = self.worker()?.is_some();
+        let worker = self.worker()?;
+        let has_worker = worker.is_some();
+        let is_silent = match worker {
+            Some(worker) if on => worker.state().await == WorkerState::Unreachable,
+            _ => false,
+        };
         let mut tx = ctx.begin(&scope).await.map_err(|_| database())?;
         let reads = follow(ctx, &mut tx, on).await?;
+        note_silence(&mut tx, is_silent).await?;
         if reads && has_worker {
             library::add_next(&mut tx).await.map_err(|_| database())?;
             library::wake_restored(&mut tx)
@@ -150,6 +157,21 @@ async fn follow(ctx: &ModuleCtx, tx: &mut HouseholdTx, on: bool) -> Result<bool,
         enqueue(ctx, tx, request).await?;
     }
     Ok(false)
+}
+
+/// Keeps since when the worker has not answered.
+async fn note_silence(tx: &mut HouseholdTx, is_silent: bool) -> Result<(), JobOutcome> {
+    sqlx::query(
+        "UPDATE m_photos.ml_household_state \
+         SET worker_silent_since = CASE WHEN $2 THEN now() END, updated_at = now() \
+         WHERE household_id = $1 AND (worker_silent_since IS NOT NULL) <> $2",
+    )
+    .bind(tx.household())
+    .bind(is_silent)
+    .execute(tx.conn())
+    .await
+    .map_err(|_| database())?;
+    Ok(())
 }
 
 /// Queues `photos.ml-process`, to start after `rest`, when a photo can be read now. One that
@@ -284,6 +306,45 @@ impl PhotoIntelligence for Reading {
                 .remove(tx, &id, i64::MAX)
                 .await
                 .map_err(|error| Problem::internal(&error))
+        })
+    }
+
+    fn status<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        manages: bool,
+    ) -> BoxFuture<'a, Result<PhotosIntelligence, Problem>> {
+        Box::pin(async move {
+            let ctx = self.store.ctx()?;
+            let enabled = crate::settings::wants(ctx, scope).await?.embedding;
+            let worker = self.worker.get().and_then(Option::as_deref);
+            let mut tx = ctx.begin(scope).await?;
+            let (is_read, is_long_silent): (bool, bool) = sqlx::query_as(
+                "SELECT coalesce(bool_and(semantic_on AND library_read_at IS NOT NULL), false), \
+                   coalesce(bool_and(worker_silent_since <= now() - interval '10 minutes'), false) \
+                 FROM m_photos.ml_household_state WHERE household_id = $1",
+            )
+            .bind(tx.household())
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+            tx.commit().await?;
+            let state = match worker {
+                _ if !manages => None,
+                None => Some(PhotosWorkerState::NotConfigured),
+                Some(worker) => Some(match worker.state().await {
+                    WorkerState::Ready => PhotosWorkerState::Ready,
+                    WorkerState::Unreachable if is_long_silent => PhotosWorkerState::Unreachable,
+                    WorkerState::Unreachable | WorkerState::Degraded => PhotosWorkerState::Degraded,
+                }),
+            };
+            Ok(PhotosIntelligence {
+                semantic: PhotosSemantic {
+                    enabled,
+                    reading: enabled && worker.is_some() && !is_read,
+                },
+                worker: state.map(|state| PhotosWorker { state }),
+            })
         })
     }
 }
