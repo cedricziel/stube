@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../texts/import_words.dart';
 import 'foreground_import.dart';
 import 'import_item_words.dart';
 
@@ -145,24 +146,22 @@ class _ImportItemListState extends State<ImportItemList> {
 
   Future<void> _discard(ImportItemLine line) async {
     final shown = _shown;
+    final says = ImportWords.of(context);
     final sure = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: const Text('Discard this file?'),
-        content: Text(
-          'The copy Stube Photos kept is deleted. The original stays where it is.'
-          '${line.mayBeInFiles ? ' It may already be in your library.' : ''}',
-        ),
+        title: Text(says.discardTitle),
+        content: Text(says.discardNote(maybeAdded: line.mayBeInFiles)),
         actions: <Widget>[
           TextButton(
             style: touchTarget(),
             onPressed: () => Navigator.of(dialog).pop(false),
-            child: const Text('Cancel'),
+            child: Text(says.cancel),
           ),
           TextButton(
             style: touchTarget(),
             onPressed: () => Navigator.of(dialog).pop(true),
-            child: const Text('Discard'),
+            child: Text(says.discard),
           ),
         ],
       ),
@@ -185,6 +184,7 @@ class _ImportItemListState extends State<ImportItemList> {
     final tokens = Theme.of(context).extension<StubeTokens>();
     final lines = _lines;
     final theme = Theme.of(context);
+    final says = ImportWords.of(context);
     return Semantics(
       container: true,
       child: Padding(
@@ -194,7 +194,7 @@ class _ImportItemListState extends State<ImportItemList> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             if (lines == null && !_failed)
-              Text('Reading the files', style: theme.textTheme.bodyMedium),
+              Text(says.readingFiles, style: theme.textTheme.bodyMedium),
             if (_failed)
               Semantics(
                 liveRegion: true,
@@ -202,14 +202,12 @@ class _ImportItemListState extends State<ImportItemList> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    const StubeMessageBlock.error(
-                      message: "Couldn't read the files.",
-                    ),
+                    StubeMessageBlock.error(message: says.filesUnread),
                     TextButton(
                       key: const ValueKey('import-items-retry'),
                       style: touchTarget(),
                       onPressed: _ask,
-                      child: const Text('Try again'),
+                      child: Text(says.tryAgain),
                     ),
                   ],
                 ),
@@ -218,7 +216,7 @@ class _ImportItemListState extends State<ImportItemList> {
               Padding(
                 padding: EdgeInsets.symmetric(vertical: tokens?.space2 ?? 0),
                 child: Text(
-                  'Continues by itself while Stube Photos is open.',
+                  says.filesGoOn,
                   key: const ValueKey('import-items-note'),
                   style: theme.textTheme.bodyMedium,
                 ),
@@ -229,8 +227,8 @@ class _ImportItemListState extends State<ImportItemList> {
                 container: true,
                 child: StubeMessageBlock.error(
                   message: _actionFailed
-                      ? "Couldn't do that. Try again."
-                      : 'Nothing changed. The share has moved on.',
+                      ? says.tryThatAgain
+                      : says.nothingChanged,
                 ),
               ),
             if (lines != null && lines.where((l) => l.canRetry).length > 1)
@@ -242,7 +240,7 @@ class _ImportItemListState extends State<ImportItemList> {
                   onPressed: _busy
                       ? null
                       : () => _act(() => widget.items.retryAll(widget.batchId)),
-                  child: const Text('Retry all'),
+                  child: Text(says.retryAll),
                 ),
               ),
             for (final line in lines ?? const <ImportItemLine>[])
@@ -277,7 +275,9 @@ class _Line extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final r = line.reading;
+    final says = ImportWords.of(context);
+    final r = line.readingIn(says);
+    final label = line.labelIn(says);
     final detail = r.detail;
     return Semantics(
       container: true,
@@ -286,7 +286,7 @@ class _Line extends StatelessWidget {
         children: <Widget>[
           ListTile(
             contentPadding: EdgeInsets.zero,
-            title: Text(line.label),
+            title: Text(label),
             subtitle: Text(detail == null ? r.status : '${r.status} · $detail'),
           ),
           if (line.canRetry || line.canDiscard)
@@ -299,9 +299,9 @@ class _Line extends StatelessWidget {
                     style: touchTarget(),
                     onPressed: busy ? null : onRetry,
                     child: Semantics(
-                      label: 'Retry ${line.label}',
+                      label: says.retryNamed(label),
                       excludeSemantics: true,
-                      child: const Text('Retry'),
+                      child: Text(says.retry),
                     ),
                   ),
                 if (line.canDiscard)
@@ -310,9 +310,9 @@ class _Line extends StatelessWidget {
                     style: touchTarget(),
                     onPressed: busy ? null : onDiscard,
                     child: Semantics(
-                      label: 'Discard ${line.label}',
+                      label: says.discardNamed(label),
                       excludeSemantics: true,
-                      child: const Text('Discard'),
+                      child: Text(says.discard),
                     ),
                   ),
               ],

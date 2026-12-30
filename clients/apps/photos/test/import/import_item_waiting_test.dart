@@ -58,10 +58,7 @@ void main() {
       final waiting = (await readImportItemLines(
         queue,
         'b1',
-        const {},
-        null,
-        false,
-        words,
+        share: share(),
       )).single.reading;
 
       expect(plain.status, 'Uploading');

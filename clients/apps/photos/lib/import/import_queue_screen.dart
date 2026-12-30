@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../texts/import_words.dart';
 import 'import_composition.dart' show ImportSessionStamp;
 import 'import_progress_row.dart';
 import 'import_queue.dart' show ImportAccountClosing;
@@ -178,52 +179,55 @@ class _ImportQueueScreenState extends State<ImportQueueScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Semantics(header: true, child: const Text('Shared photos')),
+  Widget build(BuildContext context) => StubeTranslated(
+    child: Builder(
+      builder: (context) => Scaffold(
+        appBar: AppBar(
+          title: Semantics(
+            header: true,
+            child: Text(ImportWords.of(context).title),
+          ),
+        ),
+        body: SafeArea(child: _body(context)),
+      ),
     ),
-    body: SafeArea(child: _body(context)),
   );
 
-  Widget _retryButton() => TextButton(
+  Widget _retryButton(ImportWords says) => TextButton(
     key: const ValueKey('import-queue-retry'),
     style: touchTarget(),
     onPressed: _reloading ? null : _retry,
-    child: Text(_reloading ? 'Trying again' : 'Try again'),
+    child: Text(_reloading ? says.tryingAgain : says.tryAgain),
   );
 
   Widget _body(BuildContext context) {
     final source = widget.source;
+    final says = ImportWords.of(context);
     if (source == null) {
-      return const StubeEmptyState(
-        title: 'No account is open',
-        description: 'Sign in to see what is importing.',
+      return StubeEmptyState(
+        title: says.noAccount,
+        description: says.noAccountNote,
       );
     }
     final tokens = Theme.of(context).extension<StubeTokens>();
     final batches = _batches;
     if (batches == null && !_failed) {
-      return const StubeLoading(label: 'Reading your shared photos');
+      return StubeLoading(label: says.reading);
     }
     if (batches == null || (_failed && batches.isEmpty)) {
       return Semantics(
         liveRegion: true,
         container: true,
         child: StubeEmptyState(
-          title: "Couldn't read your shared photos",
+          title: says.unread,
           icon: 'warning',
-          description: 'What is importing is not known right now.',
-          action: _retryButton(),
+          description: says.unreadNote,
+          action: _retryButton(says),
         ),
       );
     }
     if (batches.isEmpty) {
-      return const StubeEmptyState(
-        title: 'No imports',
-        description:
-            'Photos and videos you share to Stube are listed here while '
-            'they import.',
-      );
+      return StubeEmptyState(title: says.empty, description: says.emptyNote);
     }
     return Center(
       child: ConstrainedBox(
@@ -242,12 +246,8 @@ class _ImportQueueScreenState extends State<ImportQueueScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      const StubeMessageBlock.error(
-                        message:
-                            "Couldn't update your shared photos. What you see may "
-                            'be out of date.',
-                      ),
-                      _retryButton(),
+                      StubeMessageBlock.error(message: says.outOfDate),
+                      _retryButton(says),
                     ],
                   ),
                 ),

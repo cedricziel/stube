@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../texts/import_words.dart';
+import '../texts/photos_texts.dart';
 import '../when_words.dart';
 import 'album_guard.dart' show AlbumListing;
 import 'destination_rules.dart' show DestinationOffer;
@@ -86,11 +88,10 @@ final class _EngineSource
   Future<List<ImportItemLine>> items(String batchId) => readImportItemLines(
     _engine.queue,
     batchId,
-    _engine.itemBytes(batchId),
-    ImportItemWords.whyNotRunning(_engine.current(batchId)),
-    _engine.current(batchId)?.phase == ImportPhase.paused,
-    ImportItemWords.whyWaiting(_engine.current(batchId)),
-    _engine.libraryNotFound(batchId),
+    sent: _engine.itemBytes(batchId),
+    share: _engine.current(batchId),
+    canAct: _engine.current(batchId)?.phase == ImportPhase.paused,
+    notInLibrary: _engine.libraryNotFound(batchId),
   );
   @override
   Future<bool> retryItem(String batchId, String itemId) =>
@@ -147,18 +148,15 @@ final class _EngineSource
 abstract final class ImportRowWords {
   /// Why a batch is paused, from the engine's own reason ([ImportReasons]); [byItself] is the
   /// engine's own word that it goes on without the person.
-  static String pause(String? reason, {bool byItself = false}) =>
-      ImportReasons.words(reason, byItself: byItself);
+  static String pause(
+    String? reason, {
+    bool byItself = false,
+    ImportWords says = const EnglishImportWords(),
+  }) => ImportReasons.words(reason, byItself: byItself, says: says);
 
   /// What was really added, left out and what is still open.
-  static String counts(ImportProgress p) {
-    final added = p.settled - p.leftOut;
-    final parts = <String>[
-      '$added of ${p.total} added',
-      if (p.leftOut > 0) '${p.leftOut} left out',
-    ];
-    return parts.join(' · ');
-  }
+  static String counts(ImportProgress p, ImportWords says) =>
+      says.counts(p.settled - p.leftOut, p.total, p.leftOut);
 }
 
 /// The progress of ONE batch of the foreground import, with its cancel.
@@ -189,17 +187,6 @@ class ImportProgressRow extends StatefulWidget {
   @override
   State<ImportProgressRow> createState() => _ImportProgressRowState();
 }
-
-const _albumChanged =
-    'The album changed. Choose another album or skip the album.';
-const _folderChanged =
-    'Who can see the folder changed. Look at it again before you import.';
-const _folderUnreadable =
-    "Couldn't check the folder just now. Nothing was imported.";
-const _noPrivateFolder =
-    'A folder above it is shared, so a new folder here would be shared too. '
-    'Nothing was made.';
-const _notWaiting = 'This share is not waiting for a decision any more.';
 
 class _ImportProgressRowState extends State<ImportProgressRow> {
   StreamSubscription<ImportProgress>? _sub;
@@ -234,6 +221,15 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
   /// Counts the batches this state has shown: an answer to a call made for an
   /// earlier one is dropped, so nothing of it (an error, a busy flag) is kept.
   int _shown = 0;
+
+  /// The words of the screen around the row, also after a wait.
+  late ImportWords _says;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _says = ImportWords.of(context);
+  }
 
   @override
   void initState() {
@@ -389,7 +385,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
     if (!mounted || shown != _shown) return;
     setState(
       () => _note = !ok
-          ? "Couldn't do that. Try again."
+          ? _says.tryThatAgain
           : applied
           ? null
           : refused,
@@ -430,13 +426,13 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
     if (!mounted || shown != _shown) return;
     setState(
       () => _note = !ok
-          ? "Couldn't do that. Try again."
+          ? _says.tryThatAgain
           : switch (answer) {
               null || FolderAnswer.done => null,
-              FolderAnswer.changed => _folderChanged,
-              FolderAnswer.couldNotCheck => _folderUnreadable,
-              FolderAnswer.parentShared => _noPrivateFolder,
-              FolderAnswer.notNow => _notWaiting,
+              FolderAnswer.changed => _says.folderChanged,
+              FolderAnswer.couldNotCheck => _says.folderUnreadable,
+              FolderAnswer.parentShared => _says.noPrivateFolder,
+              FolderAnswer.notNow => _says.notWaiting,
             },
     );
     _readHold();
@@ -456,8 +452,8 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
     setState(() {
       _checks++;
       _libraryNote = ok && result != null
-          ? LibraryCheckWords.of(result!)
-          : LibraryCheckWords.of(
+          ? _says.library(result!)
+          : _says.library(
               const LibraryCheck(LibraryCheckOutcome.couldNotCheck),
             );
       _libraryProblem =
@@ -480,21 +476,20 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
     final sure = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: const Text('Discard what did not finish?'),
+        title: Text(_says.discardAllTitle),
         content: Text(
-          'The copies Stube Photos kept are deleted. The originals stay where they are.'
-          '${held.any((l) => l.mayBeInFiles) ? ' Some may already be in your library.' : ''}',
+          _says.discardAllNote(maybeAdded: held.any((l) => l.mayBeInFiles)),
         ),
         actions: <Widget>[
           TextButton(
             style: touchTarget(),
             onPressed: () => Navigator.of(dialog).pop(false),
-            child: const Text('Cancel'),
+            child: Text(_says.cancel),
           ),
           TextButton(
             style: touchTarget(),
             onPressed: () => Navigator.of(dialog).pop(true),
-            child: const Text('Discard'),
+            child: Text(_says.discard),
           ),
         ],
       ),
@@ -574,7 +569,14 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
             Padding(
               padding: EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
               child: Text(
-                'Shared ${whenWords(context, p.createdAt!, widget.now())}',
+                _says.shared(
+                  whenWords(
+                    context,
+                    p.createdAt!,
+                    widget.now(),
+                    PhotosTexts.ofScreen(context),
+                  ),
+                ),
                 key: const ValueKey('import-time'),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
@@ -586,8 +588,8 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
               child: Text(
                 // Android goes on by itself, a wait too (7.1, 7.4).
                 defaultTargetPlatform == TargetPlatform.android
-                    ? 'This goes on when you leave Stube Photos.'
-                    : 'If you leave Stube Photos, this continues when you open it again.',
+                    ? _says.goesOn
+                    : _says.goesOnLater,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
@@ -597,20 +599,16 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
               container: true,
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
-                child: const StubeMessageBlock.error(
-                  message: "Couldn't cancel. Try again.",
-                ),
+                child: StubeMessageBlock.error(message: _says.cancelFailed),
               ),
             ),
           if (owed)
             Padding(
               padding: EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
-              child: const StubeMessageBlock.error(
-                message: "Couldn't remove temporary copies.",
-              ),
+              child: StubeMessageBlock.error(message: _says.copiesLeft),
             ),
           // A decision asks the server before it answers: say so, or a tap looks ignored.
-          if (_working && !_cancelling) const StubeLoading(label: 'Working…'),
+          if (_working && !_cancelling) StubeLoading(label: _says.working),
           if (_note != null)
             Semantics(
               liveRegion: true,
@@ -639,14 +637,14 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                   key: const ValueKey('import-library-check'),
                   style: touchTarget(),
                   onPressed: _busy ? null : () => _checkLibrary(library),
-                  child: const Text('Check in the library'),
+                  child: Text(_says.checkLibrary),
                 ),
               if (items != null && p.total > 0)
                 TextButton(
                   key: const ValueKey('import-files'),
                   style: touchTarget(),
                   onPressed: () => setState(() => _showFiles = !_showFiles),
-                  child: Text(_showFiles ? 'Hide files' : 'Show files'),
+                  child: Text(_showFiles ? _says.hideFiles : _says.showFiles),
                 ),
               if (owed)
                 TextButton(
@@ -657,7 +655,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                       : () => _act(
                           () => widget.source.retryCleanup(widget.batchId),
                         ),
-                  child: const Text('Remove temporary copies'),
+                  child: Text(_says.removeCopies),
                 ),
               if (_hold case final hold?) ...[
                 if (hold.audience)
@@ -677,8 +675,8 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                                 await _workWhile(
                                   () => source.addAnyway(widget.batchId, shown),
                                 );
-                          }, _albumChanged),
-                    child: const Text('Add anyway'),
+                          }, _says.albumChanged),
+                    child: Text(_says.addAnyway),
                   ),
                 TextButton(
                   key: const ValueKey('import-album-choose'),
@@ -695,8 +693,8 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                               await _workWhile(
                                 () => source.chooseAlbum(widget.batchId, album),
                               );
-                        }, _notWaiting),
-                  child: const Text('Choose another album'),
+                        }, _says.notWaiting),
+                  child: Text(_says.anotherAlbum),
                 ),
                 TextButton(
                   key: const ValueKey('import-album-skip'),
@@ -708,8 +706,8 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                               await _workWhile(
                                 () => source.skipAlbum(widget.batchId),
                               );
-                        }, _notWaiting),
-                  child: const Text('Skip the album'),
+                        }, _says.notWaiting),
+                  child: Text(_says.skipAlbum),
                 ),
               ],
               if (_folder case final folder?) ...[
@@ -730,7 +728,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                               ),
                             );
                           }),
-                    child: const Text('Import anyway'),
+                    child: Text(_says.importAnyway),
                   ),
                 TextButton(
                   key: const ValueKey('import-folder-new'),
@@ -745,7 +743,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                             () => source.chooseNewFolder(widget.batchId),
                           );
                         }),
-                  child: const Text('Choose a new private folder'),
+                  child: Text(_says.newFolder),
                 ),
               ],
               if (mobileData != null)
@@ -757,7 +755,7 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                       : () => _act(
                           () => mobileData.useMobileData(widget.batchId),
                         ),
-                  child: Text(MobileDataWords.button(p)),
+                  child: Text(_says.mobileData(_left(p))),
                 ),
               // Held after its week: decided here, without opening the file list.
               if (items != null &&
@@ -770,17 +768,20 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                       ? null
                       : () => _decide(
                           () async => await items.retryAll(widget.batchId) > 0,
-                          _notWaiting,
+                          _says.notWaiting,
                         ),
-                  child: const Text('Retry'),
+                  child: Text(_says.retry),
                 ),
                 TextButton(
                   key: const ValueKey('import-row-discard'),
                   style: touchTarget(),
                   onPressed: _busy
                       ? null
-                      : () => _decide(() => _discardHeld(items), _notWaiting),
-                  child: const Text('Discard'),
+                      : () => _decide(
+                          () => _discardHeld(items),
+                          _says.notWaiting,
+                        ),
+                  child: Text(_says.discard),
                 ),
               ],
               if (p.phase == ImportPhase.paused &&
@@ -791,14 +792,14 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
                   onPressed: _busy
                       ? null
                       : () => _act(() => widget.source.resume(widget.batchId)),
-                  child: const Text('Resume'),
+                  child: Text(_says.resume),
                 ),
               if (!over && widget.source.canCancel(widget.batchId))
                 TextButton(
                   key: const ValueKey('import-cancel'),
                   style: touchTarget(),
                   onPressed: _cancelling || _busy ? null : _cancel,
-                  child: Text(_cancelFailed ? 'Cancel again' : 'Cancel'),
+                  child: Text(_cancelFailed ? _says.cancelAgain : _says.cancel),
                 ),
             ],
           ),
@@ -814,29 +815,37 @@ class _ImportProgressRowState extends State<ImportProgressRow> {
     );
   }
 
+  // The bytes that are still to go up, or null when they are not known.
+  static int? _left(ImportProgress p) {
+    final left = p.bytesTotal - p.bytesDone;
+    return p.bytesTotal <= 0 || left <= 0 ? null : left;
+  }
+
   (String, String?) _words(ImportProgress p) {
     if (_cancelling &&
         !(p.phase == ImportPhase.done || p.phase == ImportPhase.cancelled)) {
-      return ('Cancelling', null);
+      return (_says.cancelling, null);
     }
+    final counts = ImportRowWords.counts(p, _says);
     return switch (p.phase) {
-      ImportPhase.queued => ('Waiting for the earlier share', null),
-      ImportPhase.preparing => ('Preparing', null),
-      ImportPhase.planning => (
-        'Checking what is already in your library',
-        null,
-      ),
-      ImportPhase.sending => ('Uploading', ImportRowWords.counts(p)),
+      ImportPhase.queued => (_says.queued, null),
+      ImportPhase.preparing => (_says.preparing, null),
+      ImportPhase.planning => (_says.planning, null),
+      ImportPhase.sending => (_says.uploading, counts),
       ImportPhase.paused => (
-        'Paused. ${ImportRowWords.pause(p.pausedFor, byItself: p.goesOnByItself)}',
-        ImportRowWords.counts(p),
+        _says.paused(
+          ImportRowWords.pause(
+            p.pausedFor,
+            byItself: p.goesOnByItself,
+            says: _says,
+          ),
+        ),
+        counts,
       ),
-      ImportPhase.done => ('Done', ImportRowWords.counts(p)),
+      ImportPhase.done => (_says.done, counts),
       ImportPhase.cancelled => (
-        'Cancelled',
-        p.settled > 0
-            ? '${ImportRowWords.counts(p)} before you stopped'
-            : 'Nothing had been added',
+        _says.cancelled,
+        p.settled > 0 ? _says.stoppedAfter(counts) : _says.stoppedBefore,
       ),
     };
   }
