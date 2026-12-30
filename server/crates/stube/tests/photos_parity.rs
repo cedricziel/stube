@@ -232,14 +232,23 @@ async fn photos_get_asset_matches_rest() {
     let body = assert_same_object(&both(&f, f.account, &global_id));
     assert_eq!(body["seen_by_others"], false);
 
-    // A sharee of the asset alone sees the same object on both surfaces, without Files data.
+    // An album viewer sees the same object on both surfaces, without Files data.
     let sharee = f.new_member().await;
     f.approve_account(sharee).await;
+    let album = Uuid::now_v7();
+    grant(
+        &f,
+        f.account,
+        "in_album",
+        ObjectRef::new("photos/asset", id),
+        SubjectRef::new("photos/album", album),
+    )
+    .await;
     grant(
         &f,
         f.account,
         "viewer",
-        ObjectRef::new("photos/asset", id),
+        ObjectRef::new("photos/album", album),
         SubjectRef::new("core/account", sharee.uuid()),
     )
     .await;
@@ -338,10 +347,10 @@ async fn link_principal_is_refused_over_mcp_and_stripped_over_rest() {
     let mcp = f.mcp_call(&token, "photos_get_asset", &json!({"id": global(id)}));
 
     assert_eq!(rest.status, 200, "{}", rest.text);
-    for field in ["location", "place", "source", "file_path", "folder_path"] {
-        assert!(rest.body.get(field).is_none(), "{field} must be absent");
-    }
-    assert_eq!(rest.body["file_name"], "a.jpg");
+    // Exactly these, so a field added to the asset answer never reaches a link unnoticed.
+    let mut keys: Vec<&String> = rest.body.as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, ["height", "id", "kind", "state", "width"]);
     assert_eq!(
         mcp.status, 401,
         "/mcp takes no link principal: {}",
