@@ -428,8 +428,9 @@ pub trait Blobs: Send + Sync {
         std::time::Duration::from_secs(24 * 60 * 60)
     }
 
-    /// The storage used and left in `scope`'s household for its principal; `None`
-    /// where the store cannot tell or nobody is acting.
+    /// The storage used and left in `scope`'s household for its principal; `None` where the
+    /// store cannot tell. A job is told what the household holds and what work in the
+    /// background may still take, which leaves room to uploads.
     ///
     /// # Errors
     ///

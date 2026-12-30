@@ -41,6 +41,7 @@ pub mod meta;
 pub mod migrations;
 pub mod ml;
 mod motion;
+mod mounted;
 mod pairing;
 mod pairing_apply;
 mod pairing_job;
@@ -115,6 +116,7 @@ impl Module for Photos {
         thumbnails::contribute(contributions, self.0.clone());
         extract::contribute(contributions, self.0.clone());
         derive::contribute(contributions, self.0.clone(), &self.2);
+        mounted::contribute(contributions, self.0.clone(), &self.2);
         identify::contribute(contributions, self.0.clone());
         for tool in albums_mcp::tools().map_err(|error| ModuleError(error.to_string()))? {
             contributions.add(tool);
