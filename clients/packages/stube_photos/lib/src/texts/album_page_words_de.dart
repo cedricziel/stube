@@ -36,7 +36,15 @@ class GermanAlbumPageWords extends AlbumPageWords {
   @override
   String get refresh => 'Inhalt des Albums neu laden';
   @override
-  String get notLoaded => 'Der Inhalt des Albums konnte nicht geladen werden';
+  String get notLoaded => 'Die Fotos konnten nicht geladen werden';
+  @override
+  String get noAnswerWhy => formal
+      ? 'Prüfen Sie Ihre Verbindung und versuchen Sie es noch einmal.'
+      : 'Prüfe deine Verbindung und versuche es noch einmal.';
+  @override
+  String get notLoadedWhy => formal
+      ? 'Versuchen Sie es gleich noch einmal.'
+      : 'Versuche es gleich noch einmal.';
   @override
   String get checkingAccess => 'Der Zugriff auf das Album wird geprüft';
 

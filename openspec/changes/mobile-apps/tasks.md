@@ -683,3 +683,7 @@ Requires: photos-album-leave-household group 1
 ## 64. Photos app: a locked account at app start (scope `app-photos`)
 
 - [x] 64.1 Keep the loading screen and ask again for up to 30 seconds when another task holds the account's lock as the app starts. Failing tests in the group `a locked account at app start` in `clients/apps/photos/test/app_root_restore_test.dart`.
+
+## 65. Photos app: an album that cannot be read (scope `app-photos`)
+
+- [x] 65.1 Say that the photos couldn't be loaded, and why, with Try again. Failing tests `an_album_that_cannot_be_read` and `an_album_with_no_answer_says_why` in `clients/apps/photos/test/album_page_german_test.dart`.
