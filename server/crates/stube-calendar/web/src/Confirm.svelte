@@ -3,6 +3,7 @@
   import { Button, Dialog } from "@stube/ui";
   import type { Outcome } from "./api.ts";
   import { newKey, type Key } from "./client.ts";
+  import { texts } from "./texts/index.ts";
 
   let {
     title,
@@ -84,7 +85,7 @@
         void done("cancelled");
       }}
     >
-      Cancel
+      {texts().cancel}
     </Button>
     <Button
       variant={danger ? "danger" : "primary"}

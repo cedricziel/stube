@@ -62,7 +62,7 @@ German.
 - [x] 4.3a Start with `info_plist_reasons_are_all_in_german_too`. Give the reasons that Hub and Photos bring for the permissions on iPhone in German. Android words its questions itself.
 - [x] 4.3b Start with `phone_reports_are_in_german`. Translate "Phone backups", and word the notice of an overdue backup in the language of the page it is on: German on the Backup screen, English on the library until 5.1.
 - [x] 4.3c Start with `the_first_setup_opens_in_german` and `the_form_is_in_german`. Translate the first setup of the backup, from the question for access to the start, with a saved setup and an earlier backup that is continued.
-- [ ] 4.3d Translate Android's notifications and the running backup that iPhone shows.
+- [x] 4.3d Start with `the_card_follows_the_language` and `NoticeWordsTest`. Translate Android's notifications, with the names of their channels, and the running backup that iPhone shows on the lock screen. The app tells the phone the language chosen for the account, and Android keeps it for the runs without the app. In Hub, confirm a change of household in German with `the_switch_is_confirmed_in_german`.
 
 ## 5. The rest of the apps in German
 
@@ -106,7 +106,11 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 
 ## 8. Calendar, Contacts and Tasks in German
 
-- [ ] 8.1 Start with "opens the month in German" and "opens a person in German". Translate the web screens after the open changes there have merged.
+- [x] 8.1a Keep the texts of the Calendar page, its day, week and month views, its list of calendars and its menus in one catalogue. The existing tests show that no word changed. German comes with 8.1c, because a window never mixes two languages.
+- [x] 8.1b The same for the questions and dialogs about an event or a calendar: deleting, moving, sharing, naming, leaving, taking over and restoring.
+- [x] 8.1e The same for the event form, the details of an event and importing a file, with `no-literal-text` turned on for Calendar. It comes before 8.1c.
+- [ ] 8.1c Start with "opens the month in German". Show Calendar in German, on the web and in Hub.
+- [ ] 8.1d Start with "opens a person in German". Translate Contacts after the open changes there have merged.
 - [ ] 8.2 Start with "names birthdays in German": the entry is called "Geburtstage", and a birthday says "Geburtstag" and the age in German, on web and in Hub. The calendar page keeps these phrases in one file and chooses them by the field `birthdays` (`calendar-birthdays`, design decision 8).
 
 ## 9. Guides in German

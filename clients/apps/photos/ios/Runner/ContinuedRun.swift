@@ -72,8 +72,22 @@ final class ContinuedRun {
   /// What the Info.plist permits.
   static let wildcard = identifierPrefix + "*"
 
-  static let title = "Backing up photos"
-  static let startingSubtitle = "Starting"
+  /// The language the person chose for the account, told by Dart; nil for the phone's.
+  static var chosenLanguage: String?
+
+  /// Whether to speak German: what was [chosen], else the first of [preferred] that Stube has.
+  static func speaksGerman(chosen: String?, preferred: [String]) -> Bool {
+    if let chosen { return chosen.hasPrefix("de") }
+    let known = preferred.first { $0.hasPrefix("de") || $0.hasPrefix("en") }
+    return known?.hasPrefix("de") ?? false
+  }
+
+  private static var german: Bool {
+    speaksGerman(chosen: chosenLanguage, preferred: Locale.preferredLanguages)
+  }
+
+  static var title: String { german ? "Fotos werden gesichert" : "Backing up photos" }
+  static var startingSubtitle: String { german ? "Startet" : "Starting" }
   /// How long the system has to start a task it accepted before the request is taken back.
   static let startTimeout: TimeInterval = 10
 
@@ -230,6 +244,8 @@ final class ContinuedRun {
 /// `dev.stube.photos/run`, the channel Dart's run keeper speaks on both platforms.
 enum ContinuedRunChannel {
   static let name = "dev.stube.photos/run"
+  /// Where Dart tells the language chosen for the account.
+  static let languageName = "dev.stube.photos/notice_language"
 
   @discardableResult
   static func register(
@@ -254,6 +270,12 @@ enum ContinuedRunChannel {
         result(FlutterMethodNotImplemented)
       }
     }
+    FlutterMethodChannel(name: languageName, binaryMessenger: messenger)
+      .setMethodCallHandler { call, result in
+        guard call.method == "choose" else { return result(FlutterMethodNotImplemented) }
+        ContinuedRun.chosenLanguage = call.arguments as? String
+        result(nil)
+      }
     return channel
   }
 }

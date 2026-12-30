@@ -122,8 +122,8 @@ Every board and every screen built from one SHALL keep the invariants below, and
 
 #### Scenario: Sharing before its backend
 
-- **WHEN** a board lists album members or invitations while albums are owner-only (photos D11)
-- **THEN** no member UI is built; a single-asset link is the only sharing offered, through authorization group 11
+- **WHEN** a board lists invitations by address
+- **THEN** no invitation UI is built; albums are shared with household members, and a single photo can be shared by link
 
 #### Scenario: Persisted data in a board
 

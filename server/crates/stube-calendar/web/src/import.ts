@@ -1,6 +1,7 @@
 import type { ModuleContext } from "@stube/sdk";
 import { request } from "./api.ts";
 import { local, type Schemas } from "./client.ts";
+import { texts } from "./texts/index.ts";
 
 /** The largest file that the server reads. */
 export const MAX_BYTES = 32 << 20;
@@ -43,34 +44,8 @@ export async function send(
   return (await answer.json()) as Report;
 }
 
-const words: Record<LeftOut["reason"], [one: string, many: string, why: string]> = {
-  private: [
-    "event marked private",
-    "events marked private",
-    "They stay out of a calendar that others can see unless you include them.",
-  ],
-  task: ["task", "tasks", "A calendar holds only events."],
-  journal: ["journal entry", "journal entries", "A calendar holds only events."],
-  repeated: [
-    "repeated event",
-    "repeated events",
-    "The file has the same event before.",
-  ],
-  too_large: [
-    "event that is too large",
-    "events that are too large",
-    "They have more text or changed days than Stube can store.",
-  ],
-  unreadable: [
-    "damaged entry",
-    "damaged entries",
-    "Stube cannot read them. Look at them in the other calendar.",
-  ],
-  other: ["other entry", "other entries", "They are not events."],
-};
-
 /** What is left out, and why. */
 export const leftOut = ({ reason, count }: LeftOut, number: string) => {
-  const [one, many, why] = words[reason];
+  const { one, many, why } = texts().import.reasons[reason];
   return { what: `${number} ${count === 1 ? one : many}`, why };
 };
