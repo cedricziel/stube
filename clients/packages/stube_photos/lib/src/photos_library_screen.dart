@@ -12,7 +12,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-import 'album_add.dart' show albumItemWords;
 import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'owner_albums_section.dart';
 import 'photos_archive_save.dart';
@@ -33,6 +32,7 @@ import 'photos_send_copy.dart';
 import 'photos_share_several_panel.dart';
 import 'photos_sheet_over.dart';
 import 'photos_video_page.dart';
+import 'texts/library_words.dart';
 import 'texts/viewer_words.dart';
 
 /// Builds one memory-only loader for a signed-in session.
@@ -306,9 +306,6 @@ class _Selection {
 
   /// As many as one request to add photos to an album takes.
   static const limit = 500;
-
-  String get limitReached =>
-      'You can select up to $limit ${hasVideo ? 'items' : 'photos'} at once.';
 
   bool get hasVideo => photos.values.any((p) => p.item.kind == 'video');
 
@@ -938,11 +935,13 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     unawaited(
       SemanticsService.sendAnnouncement(
         View.of(context),
-        'Preview closed',
+        _says.previewClosed,
         Directionality.of(context),
       ),
     );
   }
+
+  LibraryWords get _says => LibraryWords.of(context);
 
   bool _isCurrentSession() => mounted && widget.isSessionActive(widget.session);
 
@@ -1331,27 +1330,31 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   /// What a month that could not be read says in its place.
   String? _noteFor(Object error) => switch (_faultOf(error)) {
-    (MonthFault.gone, _) => 'Month no longer available',
-    (MonthFault.offline, _) => 'Its photos need the server',
-    (_, final title) => title,
+    (MonthFault.gone, _) => _says.monthGone,
+    (MonthFault.offline, _) => _says.monthOffline,
+    (_, LibraryProblem(:final fault)) => _says.problem(fault).title,
+    (_, final problem) => problem?.title,
     null => null,
   };
 
-  /// Why a month could not be read, with the title of the server's answer.
-  (MonthFault, String?)? _faultOf(Object error) => switch (photosLibraryFailure(
-    error,
-    request: PhotosLibraryRequest.month,
-  )) {
-    PhotosLibraryRefreshIndex() => (MonthFault.gone, null),
-    PhotosLibraryShowStatus(status: PhotosLibraryRetryable(:final problem)) =>
-      error is http.ClientException ||
-              error is TimeoutException ||
-              (widget.offline?.value == true &&
-                  problem.type == 'urn:stube:problem:unavailable')
-          ? (MonthFault.offline, null)
-          : (MonthFault.server, problem.title),
-    _ => null,
-  };
+  /// Why a month could not be read, with the server's answer.
+  (MonthFault, StubeProblem?)? _faultOf(Object error) =>
+      switch (photosLibraryFailure(
+        error,
+        request: PhotosLibraryRequest.month,
+      )) {
+        PhotosLibraryRefreshIndex() => (MonthFault.gone, null),
+        PhotosLibraryShowStatus(
+          status: PhotosLibraryRetryable(:final problem),
+        ) =>
+          error is http.ClientException ||
+                  error is TimeoutException ||
+                  (widget.offline?.value == true &&
+                      problem.type == 'urn:stube:problem:unavailable')
+              ? (MonthFault.offline, null)
+              : (MonthFault.server, problem),
+        _ => null,
+      };
 
   void _retryMonth(PhotosLibraryMonthLoader owner, String month) {
     if (!mounted || !identical(owner, _loader)) return;
@@ -1607,7 +1610,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     unawaited(
       SemanticsService.sendAnnouncement(
         View.of(context),
-        selection.limitReached,
+        _says.tooMany(_Selection.limit, video: selection.hasVideo),
         Directionality.of(context),
       ),
     );
@@ -1643,7 +1646,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   /// What can be done with the selected photos: the bar shows all of it, and a menu what is
   /// possible now.
-  List<({String label, VoidCallback? run})> _selectionActions(
+  List<({PhotosSelectionKind kind, VoidCallback? run})> _selectionActions(
     _Selection selection,
   ) {
     final count = selection.photos.length;
@@ -1661,12 +1664,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           };
     return [
       (
-        label: 'Add to album',
+        kind: PhotosSelectionKind.addToAlbum,
         run: when(canAdd, () => selection.choosing = true),
       ),
       if (sendCopy != null)
         (
-          label: 'Share',
+          kind: PhotosSelectionKind.share,
           run: when(
             canAdd && count <= photosShareMaxItems,
             () => selection.sharing = [
@@ -1677,7 +1680,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         ),
       if (sendCopy?.archiveDialog case final dialog? when count >= 2)
         (
-          label: archiveAction(dialog),
+          kind: archiveKind(dialog),
           run: when(
             canAdd,
             () => selection.saving = List.unmodifiable(selection.photos.keys),
@@ -1694,16 +1697,19 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   }) {
     final selection = _selection;
     final selected = selection?.photos.containsKey(item.id) ?? false;
-    final words = selected
-        ? albumItemWords(selection!.photos.length, video: selection.hasVideo)
-        : albumItemWords(1, video: item.kind == 'video');
     return (
-      label: 'Actions for $words',
+      label: selected
+          ? _says.actionsFor(
+              selection!.photos.length,
+              video: selection.hasVideo,
+            )
+          : _says.actionsFor(1, video: item.kind == 'video'),
       actions: () {
         if (selected) {
           return [
-            for (final (:label, :run) in _selectionActions(selection!))
-              if (run != null) StubeMenuAction(label: label, onSelected: run),
+            for (final (:kind, :run) in _selectionActions(selection!))
+              if (run != null)
+                StubeMenuAction(label: _says.action(kind), onSelected: run),
           ];
         }
         final month = _monthOf[item];
@@ -1712,17 +1718,17 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           ..photos[item.id] = (item: item, month: month);
         return [
           if (selection == null)
-            StubeMenuAction(label: 'Open', onSelected: open),
+            StubeMenuAction(label: _says.open, onSelected: open),
           if (selection != null || selectable)
             StubeMenuAction(
-              label: 'Select',
+              label: _says.select,
               onSelected: () =>
                   selection == null ? _selectFrom(item) : _toggleSelected(item),
             ),
-          for (final (:label, :run) in _selectionActions(single))
+          for (final (:kind, :run) in _selectionActions(single))
             if (run != null)
               StubeMenuAction(
-                label: label,
+                label: _says.action(kind),
                 onSelected: () {
                   if (!identical(_selection, selection)) return;
                   _selection = single;
@@ -1770,14 +1776,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       children: [
         Semantics(
           liveRegion: true,
-          child: StubeMessageBlock.info(
-            message: 'Sign in again to view your library.',
-          ),
+          child: StubeMessageBlock.info(message: _says.signInToView),
         ),
         if (widget.onReauthenticate != null)
           FilledButton(
             onPressed: _isDestinationVisible ? widget.onReauthenticate : null,
-            child: const Text('Sign in again'),
+            child: Text(_says.signInAgain),
           ),
       ],
     ),
@@ -1804,7 +1808,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       var note = error == null ? null : _noteFor(error);
       final retry = note != null;
       if (items != null && items.isEmpty && !loader.isServerEmptyMonth(key)) {
-        note = 'No accessible photos in this month';
+        note = _says.monthNotAccessible;
       }
       inputs.add((
         key: key,
@@ -2008,9 +2012,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   String _selectedWords(_Selection selection) {
     final count = selection.photos.length;
-    return count == _Selection.limit
-        ? '$count selected (limit)'
-        : '$count selected';
+    return _says.selected(count, limit: count == _Selection.limit);
   }
 
   /// What a chooser says above its photos.
@@ -2031,7 +2033,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                     );
                   }
                 },
-          child: const Text('Next'),
+          child: Text(_says.next),
         ),
         ..._unreadSelection(selection),
         ..._overLimit(selection),
@@ -2046,21 +2048,21 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         padding: EdgeInsets.symmetric(
           horizontal: Theme.of(context).extension<StubeTokens>()!.space4,
         ),
-        child: Text(selection.limitReached),
+        child: Text(_says.tooMany(_Selection.limit, video: selection.hasVideo)),
       ),
   ];
 
   /// What can be done with the selection, and above it why something cannot.
   Widget _selectionActionRow(_Selection selection) {
     final actions = selection.choosing
-        ? const <({String label, VoidCallback? run})>[]
+        ? const <({PhotosSelectionKind kind, VoidCallback? run})>[]
         : _selectionActions(selection);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (actions.any((action) => action.label == 'Share') &&
+        if (actions.any((action) => action.kind == PhotosSelectionKind.share) &&
             selection.photos.length > photosShareMaxItems)
-          const Text(photosShareTooMany),
+          Text(_says.tooManyToShare),
         if (!selection.choosing) ..._unreadSelection(selection),
         ..._overLimit(selection),
         if (actions.isNotEmpty)
@@ -2068,11 +2070,15 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
             child: StubeSelectionActions(
               actions: [
                 // Share first, as in an album.
-                for (final (:label, :run) in [
-                  ...actions.where((action) => action.label == 'Share'),
-                  ...actions.where((action) => action.label != 'Share'),
+                for (final (:kind, :run) in [
+                  ...actions.where(
+                    (action) => action.kind == PhotosSelectionKind.share,
+                  ),
+                  ...actions.where(
+                    (action) => action.kind != PhotosSelectionKind.share,
+                  ),
                 ])
-                  photosSelectionAction(label, run),
+                  photosSelectionAction(kind, run, _says),
               ],
             ),
           ),
@@ -2099,7 +2105,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       Semantics(
         liveRegion: true,
         child: Text(
-          'Couldn\u2019t load ${_monthLabel(context, failed.first)}. $note.',
+          _says.monthNotLoaded(_monthLabel(context, failed.first), note),
         ),
       ),
       TextButton(
@@ -2110,7 +2116,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
                   _retryMonth(owner, key);
                 }
               },
-        child: const Text('Retry'),
+        child: Text(_says.retry),
       ),
     ];
   }
@@ -2139,22 +2145,24 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         current() &&
         _canAdd(selection) &&
         listEquals(ids, selection.photos.keys.toList());
-    return PhotosArchiveSave(
-      title: '${ids.length} selected',
-      assets: ids,
-      dialog: dialog,
-      isCurrent: accepted,
-      close: _closeSelection,
-      fills: true,
-      client: OwnerAlbumContentsClient(
-        session: session,
-        httpClient: widget
-            .createPreviewClient!(session: session, isCurrent: current)
-            .httpClient,
-        isCurrent: current,
-        onAuthenticationFailure: (_) async {
-          if (current()) _clearForSessionLoss();
-        },
+    return StubeUntranslated(
+      child: PhotosArchiveSave(
+        title: const EnglishLibraryWords().selected(ids.length),
+        assets: ids,
+        dialog: dialog,
+        isCurrent: accepted,
+        close: _closeSelection,
+        fills: true,
+        client: OwnerAlbumContentsClient(
+          session: session,
+          httpClient: widget
+              .createPreviewClient!(session: session, isCurrent: current)
+              .httpClient,
+          isCurrent: current,
+          onAuthenticationFailure: (_) async {
+            if (current()) _clearForSessionLoss();
+          },
+        ),
       ),
     );
   }
@@ -2216,19 +2224,21 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         generation == _loadGeneration &&
         identical(owner, _loader) &&
         photos.every((p) => owner.containsAcceptedItem(p.month, p.item));
-    return OwnerAlbumsSection(
-      session: session,
-      addAssetIds: [for (final p in photos) p.item.id],
-      addsVideo: selection.hasVideo,
-      pickerBack: _pickerBack,
-      httpClient: factory(session: session, isCurrent: current).httpClient,
-      isSessionActive: (_) => current(),
-      onAuthenticationFailure: (_) async {
-        if (current()) _clearForSessionLoss();
-      },
-      retryDeadline: (_) => _albumDeadline,
-      onRetryAfter: (_, deadline) => _albumDeadline = deadline,
-      now: widget.now,
+    return StubeUntranslated(
+      child: OwnerAlbumsSection(
+        session: session,
+        addAssetIds: [for (final p in photos) p.item.id],
+        addsVideo: selection.hasVideo,
+        pickerBack: _pickerBack,
+        httpClient: factory(session: session, isCurrent: current).httpClient,
+        isSessionActive: (_) => current(),
+        onAuthenticationFailure: (_) async {
+          if (current()) _clearForSessionLoss();
+        },
+        retryDeadline: (_) => _albumDeadline,
+        onRetryAfter: (_, deadline) => _albumDeadline = deadline,
+        now: widget.now,
+      ),
     );
   }
 
@@ -2264,7 +2274,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       );
       if (_filter != PhotosLibraryFilter.all) {
         content = _scrollableStatus(
-          StubeEmptyState(title: _filter.emptyTitle, icon: 'photos'),
+          StubeEmptyState(title: _says.nothingIn(_filter), icon: 'photos'),
         );
       }
     } else {
@@ -2824,7 +2834,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         if (items == null) {
           final error = owner.monthErrors[key];
           final fault = error == null ? null : _faultOf(error);
-          return fault == null ? stop(null) : failed(fault.$1, fault.$2);
+          return fault == null ? stop(null) : failed(fault.$1, fault.$2?.title);
         }
       }
       final stills = photosLibraryRenderedStills(items);

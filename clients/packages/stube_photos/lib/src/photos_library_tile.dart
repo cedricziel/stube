@@ -23,7 +23,7 @@ class _PhotosLibraryMonthBlock extends StatelessWidget {
     required this.compact,
     required this.headingFocus,
     required this.onAction,
-    this.actionLabel = 'Select',
+    required this.actionLabel,
     this.actionWaiting = false,
     this.stacked = false,
   });
@@ -100,9 +100,6 @@ class _PhotosLibraryMonthBlock extends StatelessWidget {
 TextStyle? _monthStyle(TextTheme text, {required bool compact}) => compact
     ? text.titleMedium
     : text.headlineSmall?.copyWith(fontWeight: text.titleLarge?.fontWeight);
-
-String _countLabel(MaterialLocalizations localizations, int tiles) =>
-    '${localizations.formatDecimal(tiles)} ${tiles == 1 ? 'item' : 'items'}';
 
 class _PhotosLibraryDayGroup {
   _PhotosLibraryDayGroup(this.day);
@@ -327,7 +324,8 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
           ? Duration(milliseconds: durationMs)
           : null,
     );
-    final caption = mediaItem.label;
+    final says = LibraryWords.of(context);
+    final caption = says.caption(mediaItem);
     // While selecting, a tap chooses a video like any photo.
     final onOpen = video && widget.selected == null
         ? widget.onOpenVideo
@@ -345,18 +343,14 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
           key: ValueKey('photos-library-item-${item.id}'),
           label: open == null
               ? caption
-              : switch (widget.selected) {
-                  null => video ? 'Open $caption' : 'Open photo, $caption',
-                  false => 'Select ${video ? 'video' : 'photo'}, $caption',
-                  true => 'Deselect ${video ? 'video' : 'photo'}, $caption',
-                },
+              : says.tile(caption, video: video, selected: widget.selected),
           selected: open == null ? null : widget.selected,
           image: item.kind == 'photo',
           button: open != null,
           onTap: open,
           customSemanticsActions: select == null
               ? null
-              : {const CustomSemanticsAction(label: 'Select'): select},
+              : {CustomSemanticsAction(label: says.select): select},
           child: InkWell(
             focusNode: _focus,
             onTap: open,
@@ -392,14 +386,14 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
             container: true,
             button: true,
             enabled: retry.onRetry != null,
-            label: 'Retry thumbnail, $caption',
+            label: says.retryTile(caption),
             excludeSemantics: true,
             onTap: retry.onRetry,
             child: LayoutBuilder(
               builder: (context, constraints) {
                 if (constraints.maxWidth < tokens.targetMin * 4) {
                   return IconButton.filledTonal(
-                    tooltip: 'Retry',
+                    tooltip: says.retry,
                     onPressed: retry.onRetry,
                     icon: const Icon(Icons.refresh),
                   );
@@ -409,7 +403,7 @@ class _PhotosLibraryTileState extends State<_PhotosLibraryTile> {
                     minimumSize: Size.square(tokens.targetMin),
                   ),
                   onPressed: retry.onRetry,
-                  child: const Text('Retry'),
+                  child: Text(says.retry),
                 );
               },
             ),
