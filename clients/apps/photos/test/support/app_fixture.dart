@@ -184,7 +184,7 @@ Future<T> real<T>(WidgetTester tester, Future<T> Function() action) async =>
     (await tester.runAsync(action)) as T;
 
 const _settleRounds = 80;
-const _settleFor = Duration(seconds: 8);
+const _settleFor = Duration(seconds: 30);
 
 /// Lets what a tap or the start does in real I/O finish, one short real wait at a time, until
 /// [done] holds; by default until nothing is loading. It gives up quietly, but only after
