@@ -146,8 +146,8 @@ class GermanLibraryWords extends LibraryWords {
     PhotosSelectionKind.share => 'Teilen',
     PhotosSelectionKind.addToAlbum => 'Zu Album hinzufügen',
     PhotosSelectionKind.removeFromAlbum => 'Aus Album entfernen',
-    PhotosSelectionKind.saveZip => 'ZIP sichern …',
-    PhotosSelectionKind.saveZipToFiles => 'ZIP in „Dateien“ sichern',
+    PhotosSelectionKind.saveZip => 'ZIP speichern …',
+    PhotosSelectionKind.saveZipToFiles => 'ZIP in „Dateien“ speichern',
   };
   @override
   String actionShown(PhotosSelectionKind kind) => switch (kind) {
@@ -155,7 +155,7 @@ class GermanLibraryWords extends LibraryWords {
     PhotosSelectionKind.addToAlbum => 'Zu Album',
     PhotosSelectionKind.removeFromAlbum => 'Entfernen',
     PhotosSelectionKind.saveZip ||
-    PhotosSelectionKind.saveZipToFiles => 'ZIP sichern',
+    PhotosSelectionKind.saveZipToFiles => 'ZIP speichern',
   };
   @override
   String actionShort(PhotosSelectionKind kind) => switch (kind) {

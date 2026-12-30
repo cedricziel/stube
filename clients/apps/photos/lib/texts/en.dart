@@ -239,6 +239,78 @@ class EnglishPhotosTexts extends PhotosTexts {
   String backedUp(String when) => 'Backed up $when';
 
   @override
+  String get library => 'Library';
+
+  @override
+  String get albums => 'Albums';
+
+  @override
+  String get search => 'Search';
+
+  @override
+  String get newAlbum => 'New album';
+
+  @override
+  String accountOf(String name) => 'Account, $name';
+
+  @override
+  String get nextChoiceNotSaved =>
+      "Signed in. This phone couldn't save which account to open next time.";
+
+  @override
+  String get choiceNotRead =>
+      "Couldn't read the saved account choice. This account wasn't switched.";
+
+  @override
+  String get switchNeedsSignIn =>
+      'This account needs a new sign-in before it can be opened.';
+
+  @override
+  String get switchNotChecked =>
+      "Couldn't recheck this account. It wasn't switched.";
+
+  @override
+  String get switchNotPossible =>
+      "This account isn't available to switch to right now.";
+
+  @override
+  String get switchChanged =>
+      'This account changed while the picker was open. Choose again.';
+
+  @override
+  String get otherAccountSignedIn =>
+      'That sign-in did not restore this account. No account was switched.';
+
+  @override
+  String get notSignedOut =>
+      "Couldn't save the next account choice. This account wasn't signed out.";
+
+  @override
+  String get signOutBusy =>
+      'This account is busy. It is still signed in; try signing out again.';
+
+  @override
+  String get signOutNotVerified =>
+      "Stube Photos couldn't verify this account's sign-out state. It is still signed in; try again.";
+
+  @override
+  String get signInNotRemoved =>
+      'This account is still signed in. Stube Photos couldn’t safely remove the saved sign-in; try again.';
+
+  @override
+  String get needsYouShort => 'Needs you';
+
+  @override
+  String get problemShort => 'Problem';
+
+  @override
+  String get backedUpShort => 'Backed up';
+
+  @override
+  String backedUpDaysAgo(int days) =>
+      days == 1 ? '1 day ago' : '$days days ago';
+
+  @override
   String get justNow => 'just now';
 
   @override

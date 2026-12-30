@@ -229,8 +229,8 @@ class _SignedIn extends _Page {
   /// arrive after this page.
   final List<SignedInAccountChoice> Function(PhotosTexts texts) accountChoices;
 
-  /// Said quietly under the greeting, for example that the choice could not be saved.
-  final String? notice;
+  /// Said quietly under the greeting, for example that the choice could not be saved, and worded when it is shown too.
+  final String Function(PhotosTexts texts)? notice;
 }
 
 /// The notice that tells a held share to wait for an account. A snack bar can be closed only
@@ -2595,7 +2595,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     return null;
   }
 
-  _SignedIn _signedIn(AccountSession session, {String? notice}) {
+  _SignedIn _signedIn(
+    AccountSession session, {
+    String Function(PhotosTexts texts)? notice,
+  }) {
     final sessions = _restoredSessions;
     final unavailable = _unavailableAccounts;
     final signedOut = _signedOutAccounts;
@@ -2790,10 +2793,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         turn,
         _signedIn(
           session,
-          notice: saved
-              ? null
-              : "Signed in. This phone couldn't save which account to open next "
-                    'time.',
+          notice: saved ? null : (texts) => texts.nextChoiceNotSaved,
         ),
       );
     }
@@ -2822,10 +2822,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       if (!await selectionStore.ensureReadable()) {
         _show(
           turn,
-          _signedIn(
-            current.session,
-            notice: "Couldn't read the saved account choice. This account wasn't switched.",
-          ),
+          _signedIn(current.session, notice: (texts) => texts.choiceNotRead),
         );
         return;
       }
@@ -2835,7 +2832,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           turn,
           _signedIn(
             current.session,
-            notice: 'This account needs a new sign-in before it can be opened.',
+            notice: (texts) => texts.switchNeedsSignIn,
           ),
         );
         return;
@@ -2848,10 +2845,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       if (result.storage != RestoreStorage.ok) {
         _show(
           turn,
-          _signedIn(
-            current.session,
-            notice: "Couldn't recheck this account. It wasn't switched.",
-          ),
+          _signedIn(current.session, notice: (texts) => texts.switchNotChecked),
         );
         return;
       }
@@ -2860,7 +2854,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           turn,
           _signedIn(
             current.session,
-            notice: 'This account needs a new sign-in before it can be opened.',
+            notice: (texts) => texts.switchNeedsSignIn,
           ),
         );
         return;
@@ -2873,10 +2867,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       if (latest.storage != RestoreStorage.ok) {
         _show(
           turn,
-          _signedIn(
-            current.session,
-            notice: "Couldn't recheck this account. It wasn't switched.",
-          ),
+          _signedIn(current.session, notice: (texts) => texts.switchNotChecked),
         );
         return;
       }
@@ -2885,10 +2876,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       if (!selectionStore.hasLoaded) {
         _show(
           turn,
-          _signedIn(
-            current.session,
-            notice: "Couldn't recheck this account. It wasn't switched.",
-          ),
+          _signedIn(current.session, notice: (texts) => texts.switchNotChecked),
         );
         return;
       }
@@ -2902,7 +2890,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           turn,
           _signedIn(
             current.session,
-            notice: 'This account needs a new sign-in before it can be opened.',
+            notice: (texts) => texts.switchNeedsSignIn,
           ),
         );
         return;
@@ -2947,7 +2935,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           turn,
           _signedIn(
             current.session,
-            notice: "This account isn't available to switch to right now.",
+            notice: (texts) => texts.switchNotPossible,
           ),
         );
         return;
@@ -2955,11 +2943,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       if (accountLabelKey(freshChoice.label) != selectedLabelKey) {
         _show(
           turn,
-          _signedIn(
-            current.session,
-            notice:
-                'This account changed while the picker was open. Choose again.',
-          ),
+          _signedIn(current.session, notice: (texts) => texts.switchChanged),
         );
         return;
       }
@@ -2967,10 +2951,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     } on Object {
       _show(
         turn,
-        _signedIn(
-          current.session,
-          notice: "Couldn't recheck this account. It wasn't switched.",
-        ),
+        _signedIn(current.session, notice: (texts) => texts.switchNotChecked),
       );
     } finally {
       _setSaving(false);
@@ -3192,10 +3173,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       } else if (wrongAccount && _isActiveSession(expected)) {
         _show(
           capturedChoice,
-          _signedIn(
-            expected,
-            notice: 'That sign-in did not restore this account. No account was switched.',
-          ),
+          _signedIn(expected, notice: (texts) => texts.otherAccountSignedIn),
         );
       }
       return false;
@@ -3971,13 +3949,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         },
       );
     } on Object {
-      _show(
-        turn,
-        _signedIn(
-          session,
-          notice: "Couldn't save the next account choice. This account wasn't signed out.",
-        ),
-      );
+      _show(turn, _signedIn(session, notice: (texts) => texts.notSignedOut));
       _setSaving(false);
       return;
     }
@@ -4025,8 +3997,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             _signedIn(
               session,
               notice: switch (outcome.reason) {
-                SignOutBlock.accountLocked => 'This account is busy. It is still signed in; try signing out again.',
-                SignOutBlock.lockUnavailable => "Stube Photos couldn't verify this account's sign-out state. It is still signed in; try again.",
+                SignOutBlock.accountLocked => (
+                  PhotosTexts texts,
+                ) => texts.signOutBusy,
+                SignOutBlock.lockUnavailable => (
+                  PhotosTexts texts,
+                ) => texts.signOutNotVerified,
               },
             ),
           );
@@ -4044,10 +4020,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             }
             _show(
               turn,
-              _signedIn(
-                session,
-                notice: 'This account is still signed in. Stube Photos couldn’t safely remove the saved sign-in; try again.',
-              ),
+              _signedIn(session, notice: (texts) => texts.signInNotRemoved),
             );
           }
         } else {
@@ -4412,7 +4385,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           filledByBackup: _filledByBackup,
           now: widget.now ?? DateTime.now,
           onSignOut: _signOut,
-          notice: notice,
+          notice: notice?.call(PhotosTexts.of(context)),
           accountChoices: accountChoices(PhotosTexts.of(context)),
           busy: _saving,
           libraryContentBuilder:
