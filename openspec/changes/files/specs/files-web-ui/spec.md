@@ -107,6 +107,11 @@ Restore toasts SHALL stay within 500 UTF-16 code units. They SHALL keep every it
 - **WHEN** a single renamed item's sentence exceeds 500 UTF-16 units, including Unicode names
 - **THEN** the toast stays within 500 units, ellipsizes whole Unicode characters, and keeps its known destination
 
+#### Scenario: Small remaining slot
+
+- **WHEN** a full item sentence will not fit and fewer than 120 UTF-16 units remain
+- **THEN** that item and remaining items are counted as omitted instead of squeezing in an ellipsis-only name, while short full sentences that fit still show
+
 #### Scenario: Combined errors
 
 - **WHEN** gone, failed and skipped messages together exceed 500 UTF-16 units
