@@ -1,5 +1,6 @@
 import type { ProblemError } from "@stube/sdk";
 import type { Address, Entry, Fields, Schemas } from "./api.ts";
+import { texts } from "./texts/index.ts";
 import { addressLines, dayInWords, labelWord } from "./words.ts";
 
 /** How the form ends. */
@@ -59,17 +60,17 @@ export interface Draft {
 type List = "phones" | "emails" | "addresses";
 type Text = Exclude<keyof Draft, List | "day" | "month" | "year" | "photo">;
 
-const texts: Record<Text, string> = {
-  first_name: "First name",
-  last_name: "Last name",
-  prefix: "Title before the name",
-  middle_name: "Middle name",
-  suffix: "Suffix",
-  name: "Shown as",
-  company: "Company",
-  job_title: "Job title",
-  notes: "Notes",
-};
+const fields: readonly Text[] = [
+  "first_name",
+  "last_name",
+  "prefix",
+  "middle_name",
+  "suffix",
+  "name",
+  "company",
+  "job_title",
+  "notes",
+];
 
 let keys = 0;
 /** A label that the list has, or own words. */
@@ -212,13 +213,13 @@ export function birthdayOf({ day, month, year }: Draft) {
   return y ? `${y}-${text}` : `--${text}`;
 }
 
-const isText = (key: string): key is Text => key in texts;
-const keysOf = <T extends object>(of: T) => Object.keys(of) as (keyof T)[];
+const isText = (key: string): key is Text =>
+  (fields as readonly string[]).includes(key);
 
 /** Only what differs from what the form showed first. The rest keeps every byte. */
 export function changesOf(before: Draft, draft: Draft) {
   const body: Schemas["ContactChange"] = {};
-  for (const key of keysOf(texts))
+  for (const key of fields)
     if (draft[key].trim() !== before[key].trim()) body[key] = draft[key].trim();
   if (birthdayOf(draft) !== birthdayOf(before))
     body.birthday = birthdayOf(draft) ?? "";
@@ -274,12 +275,11 @@ export function check(draft: Draft): Problems {
     ...(named
       ? {}
       : {
-          first_name: "Enter a name, a company, a number or an email address.",
+          first_name: texts().form.noName,
         }),
     ...(birthdayOf(draft) === undefined
       ? {
-          birthday:
-            "Choose a day and a month that exist. The year can stay empty, or has four digits.",
+          birthday: texts().form.noDay,
         }
       : {}),
   };
@@ -313,10 +313,11 @@ export function inWords(
   locale: string,
 ): [string, string][] {
   const changes = changesOf(before, draft);
-  const none = "(removed)";
-  const words: [string, string][] = keysOf(texts)
+  const t = texts();
+  const none = t.form.removed;
+  const words: [string, string][] = fields
     .filter((key) => key in changes)
-    .map((key) => [texts[key], draft[key].trim() || none]);
+    .map((key) => [t.fields[key], draft[key].trim() || none]);
   const listed = <T extends EntryDraft | PlaceDraft>(
     list: List,
     title: string,
@@ -332,17 +333,17 @@ export function inWords(
       });
     words.push([title, lines.join("\n") || none]);
   };
-  listed("phones", "Phone numbers", filled.phones(draft), (row) => row.value);
-  listed("emails", "Email addresses", filled.emails(draft), (row) => row.value);
-  listed("addresses", "Addresses", filled.addresses(draft), (row) =>
+  listed("phones", t.contact.phones, filled.phones(draft), (row) => row.value);
+  listed("emails", t.contact.emails, filled.emails(draft), (row) => row.value);
+  listed("addresses", t.contact.addresses, filled.addresses(draft), (row) =>
     addressLines(row as unknown as Address, locale).join(", "),
   );
   if ("birthday" in changes)
     words.push([
-      "Birthday",
+      t.form.birthday,
       dayInWords(birthdayOf(draft) ?? "", locale) || none,
     ]);
   if (draft.photo !== undefined)
-    words.push(["Photo", draft.photo ? "A new picture" : none]);
+    words.push([t.form.photo, draft.photo ? t.form.newPicture : none]);
   return words;
 }

@@ -1401,10 +1401,8 @@ pub(crate) mod tests {
         );
     }
 
-    async fn pending_video_asset(
-        db: &stube_db::Db,
-        home: stube_sdk::HouseholdId,
-    ) -> (Uuid, Vec<u8>) {
+    /// A film of one second, 65 by 49 pixels.
+    pub(crate) async fn test_film_bytes() -> Vec<u8> {
         use tokio::process::Command;
 
         let media_dir = tempfile::tempdir().unwrap();
@@ -1432,7 +1430,14 @@ pub(crate) mod tests {
             .await
             .expect("ffmpeg is available in the media validation environment");
         assert!(status.success(), "ffmpeg must create the video fixture");
-        let original = tokio::fs::read(&video_path).await.unwrap();
+        tokio::fs::read(&video_path).await.unwrap()
+    }
+
+    async fn pending_video_asset(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+    ) -> (Uuid, Vec<u8>) {
+        let original = test_film_bytes().await;
         let (asset, _) = insert_asset(
             db,
             home,
@@ -1669,12 +1674,13 @@ pub(crate) mod tests {
         pub(crate) Mutex<bool>,
     );
 
+    /// A directory, and how much of its gigabyte is said to be in use.
     #[derive(Debug)]
-    struct TestScratch(tempfile::TempDir);
+    pub(crate) struct TestScratch(tempfile::TempDir, pub(crate) Mutex<u64>);
 
     impl TestScratch {
-        fn new() -> Self {
-            Self(tempfile::tempdir().unwrap())
+        pub(crate) fn new() -> Self {
+            Self(tempfile::tempdir().unwrap(), Mutex::new(0))
         }
     }
 
@@ -1711,7 +1717,7 @@ pub(crate) mod tests {
         }
 
         fn usage(&self) -> ScratchUsage {
-            ScratchUsage::new(0, 1 << 30)
+            ScratchUsage::new(*self.1.lock().unwrap(), 1 << 30)
         }
     }
 

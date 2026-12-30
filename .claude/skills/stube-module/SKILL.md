@@ -230,6 +230,10 @@ The core takes a leaver's `owner` tuple away and gives it back on return. `contr
 notes `left_at` from the membership events, and its daily job deletes the collection with
 `remove_object_scoped` after 30 days, which also drops the tuple that the core kept. An export
 asks `private_of` for the collection of its account.
+An `open` that will write calls `collections::hold_access` (module contract 1.53) after
+`Collections::open` and before any other right is read, so that a change that waits is checked
+against the access that applies when it is saved. A request that changes access itself first
+calls `ctx.authz()?.write(tx, principal, &[], &[])`, and every other lock comes later.
 Test with an owner, an admin, a guest, a former member and another household, as in
 `stube/tests/calendar_private.rs`.
 For collections that people add themselves, each with a name, use `collections::added::Added`

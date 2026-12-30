@@ -233,6 +233,10 @@ async fn open(
     calendar: &str,
 ) -> Result<(Store, Place), Problem> {
     let store = Store::open(ctx, principal, true).await?;
+    named(store, calendar)
+}
+
+fn named(store: Store, calendar: &str) -> Result<(Store, Place), Problem> {
     store.readable()?;
     let place = store.named(calendar)?.editable()?;
     Ok((store, place))
@@ -251,15 +255,14 @@ async fn import(
     let file = work(slot, move || CalendarFile::read(file, &mut budget)).await?;
     let file = Arc::new(file.map_err(refused)?);
     // The calendar may have changed or closed while the file arrived.
-    let (mut store, place) = open(ctx, principal, calendar).await?;
+    let (mut store, place) = if choices.dry_run {
+        open(ctx, principal, calendar).await?
+    } else {
+        // A share that somebody writes now is seen below, or waits until the events are there.
+        named(Store::alone(ctx, principal).await?, calendar)?
+    };
     let private = file.events().iter().filter(|event| event.is_private());
     let private = private.count();
-    if !choices.dry_run {
-        // A share that somebody writes now is seen below, or waits until the events are there.
-        ctx.authz()?
-            .write(&mut store.tx, principal, &[], &[])
-            .await?;
-    }
     let (seen_by, _) = store.seen_by(ctx, place).await?;
     let public_only = seen_by != CalendarSeenBy::You && !choices.include_private;
     if !choices.dry_run {

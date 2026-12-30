@@ -8,7 +8,7 @@ export const de: Texts = {
     create: "Erstellen",
     done: "Fertig",
     save: "Speichern",
-    tryAgain: "Erneut versuchen",
+    tryAgain: "Noch einmal versuchen",
   },
   problems: {
     answered: (status) => `Der Server hat mit ${String(status)} geantwortet`,
@@ -58,6 +58,9 @@ export const de: Texts = {
     revokeToo: "Auch App-Passwörter und Zugriffstoken widerrufen",
     revokeTooAdvice: "Sonst funktionieren sie weiter.",
     othersSignedOut: "Deine anderen Geräte wurden abgemeldet.",
+    unsaved: (count) =>
+      `Text in ${count === 1 ? "1 Notiz" : `${String(count)} Notizen`} ist nur auf diesem Gerät. Beim Abmelden wird er gelöscht. Um ihn zu behalten, brich ab und öffne zuerst Notizen.`,
+    signOutAndDelete: "Abmelden und löschen",
   },
   security: {
     intro: "Damit zeigst du beim Anmelden, dass du es bist.",

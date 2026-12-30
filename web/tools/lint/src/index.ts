@@ -18,6 +18,8 @@ const TRANSLATED = [
   "web/system/src/settings/security",
   "web/system/src/admin",
   "server/crates/stube-calendar/web/src",
+  "server/crates/stube-contacts/web/src",
+  "server/crates/stube-music/web/src",
 ].flatMap((dir) => [`${dir}/*.svelte`, `${dir}/*.ts`]);
 /** The files of a module UI that is being translated; it moves to the list above once all are. */
 const TRANSLATED_FILES = [
@@ -73,8 +75,6 @@ const UNTRANSLATED = [
   "web/shell/src/texts/**",
   "web/packages/ui/src/texts/**",
   "web/packages/ui/src/Collection.svelte",
-  "web/packages/ui/src/SharePanel*.svelte",
-  "web/packages/ui/src/sharing*.ts",
   "web/shell/src/share/**",
   "web/shell/src/BootFailed.svelte",
   "web/shell/src/GuestPage.svelte",
