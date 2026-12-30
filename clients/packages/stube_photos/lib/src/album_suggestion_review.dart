@@ -6,6 +6,8 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'album_page.dart';
+import 'texts/album_page_words.dart';
+import 'texts/album_words.dart';
 
 /// A single, member-initiated review in Hub's existing Albums route.
 class AlbumSuggestionReview extends StatefulWidget {
@@ -126,11 +128,13 @@ class _AlbumSuggestionReviewState extends State<AlbumSuggestionReview> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
+    final says = AlbumPageWords.of(context);
+    final list = AlbumWords.of(context);
     return AlbumPage(
       fills: true,
       bar: StubePageBar(
-        title: 'Review album',
-        backLabel: 'Back to Albums',
+        title: says.review,
+        backLabel: list.backToAlbums,
         onBack: _finish,
         autofocusBack: true,
       ),
@@ -142,28 +146,25 @@ class _AlbumSuggestionReviewState extends State<AlbumSuggestionReview> {
             spacing: tokens.space3,
             children: [
               if (_ended || !_current)
-                Semantics(
-                  liveRegion: true,
-                  child: const Text('Suggestion unavailable'),
-                )
+                Semantics(liveRegion: true, child: Text(says.noSuggestion))
               else if (_choice case final choice?) ...[
                 Text(_title!, style: theme.textTheme.titleLarge),
-                Text('Album ID\n${choice.album}'),
-                Text('Server\n${_session.server.origin.origin}'),
+                Text('${says.albumId}\n${choice.album}'),
+                Text('${says.server}\n${_session.server.origin.origin}'),
                 Text(
-                  'Account\n${_session.record.name ?? _session.record.email ?? _session.record.accountId}',
+                  '${says.account}\n${_session.record.name ?? _session.record.email ?? _session.record.accountId}',
                 ),
                 if (_session.record.name != null ||
                     _session.record.email != null)
                   Text(_session.record.accountId),
-                Text('Household\n$_household'),
+                Text('${says.household}\n$_household'),
                 FilledButton(
                   onPressed: _busy ? null : _read,
-                  child: const Text('Open album'),
+                  child: Text(says.openAlbum),
                 ),
               ] else
-                const StubeLoading(label: 'Checking suggestion'),
-              TextButton(onPressed: _finish, child: const Text('Cancel')),
+                StubeLoading(label: says.checkingSuggestion),
+              TextButton(onPressed: _finish, child: Text(list.cancel)),
             ],
           ),
         ),

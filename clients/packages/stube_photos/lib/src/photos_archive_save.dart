@@ -25,10 +25,6 @@ PhotosSelectionKind archiveKind(SaveDialog dialog) =>
     ? PhotosSelectionKind.saveZip
     : PhotosSelectionKind.saveZipToFiles;
 
-/// What saving is called on the English screens.
-String archiveAction(SaveDialog dialog) =>
-    const EnglishLibraryWords().action(archiveKind(dialog));
-
 /// What the page says, worded when it is shown.
 typedef _Said = String Function(ArchiveWords says);
 
