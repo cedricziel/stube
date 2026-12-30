@@ -3,11 +3,13 @@
   import { ProblemError } from "@stube/sdk";
   import { Button, Dialog, Spinner } from "@stube/ui";
   import { photosTexts } from "./texts/index.ts";
-  import { countAdded, leave, question, reach, type Reach } from "./leave.ts";
+  import { countAdded, leave, reach, type Reach } from "./leave.ts";
+  import { albumPageTexts } from "./texts/album-en.ts";
   import { callerId } from "./members.ts";
 
   /** "Leave album" for an album someone shared with the member, and the question it asks first. */
   const labels = photosTexts().albumActions;
+  const texts = albumPageTexts().leave;
   let {
     api,
     signal,
@@ -45,7 +47,7 @@
   const left = (): boolean => signal.aborted;
 
   const failed = (error: unknown): string =>
-    error instanceof ProblemError ? error.title : "Could not leave the album. Try again.";
+    error instanceof ProblemError ? error.title : texts.failed;
 
   export async function ask(): Promise<void> {
     // With no button to spin, the dialog is what says that an answer is on its way.
@@ -82,7 +84,7 @@
     leaving = true;
     notice = null;
     try {
-      await leave(api, asked, signal);
+      await leave(api, asked, signal, texts.failed);
       if (left()) return;
       open = false;
       onleft();
@@ -98,17 +100,17 @@
 {#if button}<Button loading={checking} onclick={ask}>{labels.leave}</Button>{/if}
 {#if notice && !open}<p class="notice" role="alert">{notice}</p>{/if}
 
-<Dialog bind:open title="Leave album" description={asked ? question(title, lost, behind) : undefined}>
-  {#if checking}<Spinner label="Loading" />{/if}
+<Dialog bind:open title={texts.title} description={asked ? texts.question(title, lost, behind) : undefined}>
+  {#if checking}<Spinner label={texts.checking} />{/if}
   <div role="alert">{#if notice}<p class="notice">{notice}</p>{/if}</div>
   {#snippet actions()}
     <Button
       disabled={leaving}
       onclick={() => {
         open = false;
-      }}>Cancel</Button
+      }}>{texts.cancel}</Button
     >
-    <Button variant="danger" disabled={asked === null} loading={leaving} onclick={confirm}>Leave</Button>
+    <Button variant="danger" disabled={asked === null} loading={leaving} onclick={confirm}>{texts.confirm}</Button>
   {/snippet}
 </Dialog>
 

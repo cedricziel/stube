@@ -1,3 +1,4 @@
+import { albumPageDe } from "./album-de.ts";
 import { albumsDe } from "./albums-de.ts";
 import type { PhotosTexts } from "./index.ts";
 
@@ -27,6 +28,7 @@ export const de: PhotosTexts = {
   },
   albumMenu: { open: "Öffnen", actionsFor: (title) => `Aktionen für „${title}“` },
   albums: albumsDe,
+  albumPage: albumPageDe,
   news: { spoken: "neu", album: "Neu", count: (count) => `${count} neu` },
   lazy: {
     loading: "Wird geladen",

@@ -263,11 +263,12 @@ export async function getAlbum(
   api: ApiAccess,
   id: string,
   signal: AbortSignal,
+  failure = "The album could not be loaded",
 ): Promise<AlbumDetail> {
   const { data } = await clientOf(api).GET("/api/photos/v1/albums/{id}", {
     params: { path: { id: localId(id) } },
     signal,
-    failure: "The album could not be loaded",
+    failure,
   });
   return data;
 }
@@ -310,17 +311,6 @@ export interface AlbumEdit {
   /** A photo's global id chooses the cover; `null` clears the choice. Left out, the cover stays. */
   cover?: string | null;
 }
-
-/** The orders an album's photos can be in, by the names the server knows them under. */
-export const SORTS = [
-  { value: "taken_desc", label: "Newest taken first" },
-  { value: "taken_asc", label: "Oldest taken first" },
-  { value: "added_desc", label: "Recently added first" },
-] as const;
-
-/** What a sort is called to a member; a sort this client does not know is shown as the server names it. */
-export const sortLabel = (sort: string): string =>
-  SORTS.find((known) => known.value === sort)?.label ?? sort;
 
 /**
  * What saving `draft` over `album` sends. The same draft over the same album is the same bytes, so a
@@ -442,9 +432,9 @@ export type EditFailure =
   /** Anything else; `retry` when the same request may pass. */
   | { readonly kind: "failed"; readonly message: string; readonly retry: boolean };
 
-export function editFailure(error: unknown): EditFailure {
+export function editFailure(error: unknown, failed = "The album couldn't be saved. Try again."): EditFailure {
   if (!(error instanceof ProblemError) || retriesWithSameKey(error))
-    return { kind: "failed", message: "The album couldn't be saved. Try again.", retry: true };
+    return { kind: "failed", message: failed, retry: true };
   if (error.status === 412) return { kind: "stale" };
   if (error.status === 404 || error.status === 403) return { kind: "gone" };
   if (error.status === 400) {
@@ -786,81 +776,5 @@ export function readProblem(error: unknown, title: string): ProblemError {
   );
 }
 
-/** Why others may not see every photo of an album. */
-const NOT_SHOWN_WHY = "They only see photos you can edit and have not hidden.";
-
-/**
- * What the share screen says of the photos others do not see, in the words of the Photos app.
- * Nothing while the server sends no count: that is so before the first share, and the album read
- * cannot tell it from a library too large to count.
- */
-export function notShownLabel(count: number | null | undefined): string | null {
-  if (count === null || count === undefined) return null;
-  if (count < 1) return "Others see every photo in this album.";
-  if (count === 1) return `1 photo is not shown to others. ${NOT_SHOWN_WHY}`;
-  const n = new Intl.NumberFormat("en").format(count);
-  return `${n} photos are not shown to others. ${NOT_SHOWN_WHY}`;
-}
-
-/** The roles an album is shared as where the server offers no other: looking only. */
-export const LOOKING: Readonly<Record<string, string>> = { viewer: "Can view" };
-/** The roles of an album people may be let add to; each gives more than the one before it. */
-export const LOOKING_AND_ADDING: Readonly<Record<string, string>> = {
-  ...LOOKING,
-  contributor: "Can view and add",
-};
-
 /** What all pages of an album hold together, as the server says it on the first one. */
 export type AlbumTotals = Schemas["PhotosAlbumTotals"];
-
-/** Keeps a number with its word and the date range together: a line breaks after "·" or ",". */
-const NBSP = "\u00a0";
-
-/** "Jul 12 – 14, 2026 · 2 photos, 1 video"; nothing for an empty album or one not known. */
-export function totalsLine(totals: AlbumTotals | null, locale: string): string {
-  if (!totals) return "";
-  const { photos, videos } = totals;
-  const [first, last] = [totals.first_taken, totals.last_taken].map((taken) =>
-    Date.parse(`${taken?.slice(0, 10) ?? ""}T00:00:00Z`),
-  );
-  const dates =
-    first === undefined || last === undefined || !Number.isFinite(first) || !Number.isFinite(last)
-      ? ""
-      : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" })
-          .formatRange(first, last)
-          // The dash keeps its thin spaces, and a line may not break after it either.
-          .replace(/–/g, "–\u2060")
-          .replace(/\u2009/g, "\u202f")
-          .replace(/ /g, NBSP);
-  const counted = (count: number, one: string): string =>
-    `${count.toLocaleString(locale)}${NBSP}${one}${count === 1 ? "" : "s"}`;
-  const counts = [
-    ...(photos > 0 ? [counted(photos, "photo")] : []),
-    ...(videos > 0 ? [counted(videos, "video")] : []),
-  ].join(", ");
-  return dates && counts ? `${dates}${NBSP}· ${counts}` : counts;
-}
-
-/** `contents` followed by what of the album is new to the member. */
-export function withNews(contents: string, totals: AlbumTotals | null): string {
-  const news = totals && newLabel({ never_opened: totals.never_opened, new_count: totals.new });
-  return [contents, news?.replace(" ", NBSP)].filter(Boolean).join(`${NBSP}· `);
-}
-
-/** [`totalsLine`] of a whole album's items. */
-export function contentsLine(items: readonly Pick<TimelineAsset, "kind" | "taken_local">[], locale: string): string {
-  // The day leads `taken_local` at a fixed width, so the text orders by day.
-  const days = items.map((item) => item.taken_local.slice(0, 10)).filter((day) => !Number.isNaN(Date.parse(day)));
-  const videos = items.filter((item) => item.kind === "video").length;
-  const totals: AlbumTotals = {
-    photos: items.length - videos,
-    videos,
-    new: 0,
-    never_opened: false,
-    ...(days.length > 0 && {
-      first_taken: days.reduce((first, day) => (day < first ? day : first)),
-      last_taken: days.reduce((last, day) => (day > last ? day : last)),
-    }),
-  };
-  return totalsLine(totals, locale);
-}

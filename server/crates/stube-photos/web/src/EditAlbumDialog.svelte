@@ -6,14 +6,14 @@
     createEditKeyHolder,
     editBody,
     editFailure,
-    sortLabel,
-    SORTS,
     stamp,
     updateAlbum,
     type AlbumDetail,
     type DraftErrors,
   } from "./albums.ts";
   import { validateDraft } from "./album-text.ts";
+  import { sortLabel, sortOptions } from "./album-page-text.ts";
+  import { albumPageTexts } from "./texts/album-en.ts";
   import { albumsTexts } from "./texts/albums-en.ts";
 
   /** What the album now says in a field the member also changed; the sort by its readable name. */
@@ -22,6 +22,8 @@
   }
 
   const catalogue = albumsTexts();
+  const page = albumPageTexts();
+  const texts = page.edit;
   let {
     open = $bindable(false),
     api,
@@ -114,11 +116,7 @@
   });
 
   /** The sorts to choose from; one this client does not know still shows, as the server names it. */
-  const sortOptions = $derived(
-    SORTS.some((known) => known.value === album.sort)
-      ? SORTS
-      : [...SORTS, { value: album.sort, label: sortLabel(album.sort) }],
-  );
+  const sorts = $derived(sortOptions(album.sort, page));
 
   const shown = (text: string): string => (text.length > 60 ? `${text.slice(0, 60)}…` : text);
 
@@ -130,7 +128,7 @@
   function rebase(fresh: AlbumDetail): void {
     const next: Elsewhere = {};
     if (sort === base.sort) sort = fresh.sort;
-    else if (fresh.sort !== base.sort && fresh.sort !== sort) next.sort = sortLabel(fresh.sort);
+    else if (fresh.sort !== base.sort && fresh.sort !== sort) next.sort = sortLabel(fresh.sort, page);
     if (title.trim() === base.title) title = fresh.title;
     else if (fresh.title !== base.title && fresh.title !== title.trim()) next.title = fresh.title;
     if (description === base.description) description = fresh.description;
@@ -188,19 +186,19 @@
       // thrown away. What is saved is the base now, so the next save carries only what differs.
       base = { title: saved.title, description: saved.description, sort: saved.sort };
       elsewhere = {};
-      notice = "Saved. Your newer changes aren't saved yet.";
+      notice = texts.savedPartly;
     } catch (error) {
       if (signal.aborted || left()) return;
-      const failure = editFailure(error);
+      const failure = editFailure(error, texts.failed);
       if (failure.kind !== "failed" || !failure.retry) keys.release(key);
       if (failure.kind === "stale") {
-        message = "This album changed. Review and save again.";
+        message = texts.stale;
         const fresh = await onrefresh();
         if (left()) return;
-        if (fresh === null) message = "This album changed and couldn't be reloaded. Try again.";
+        if (fresh === null) message = texts.notReloaded;
         else rebase(fresh);
       } else if (failure.kind === "gone") {
-        message = "That album isn't available any more";
+        message = texts.gone;
       } else if (failure.kind === "fields") {
         errors = {
           title: failure.errors.title,
@@ -217,15 +215,15 @@
   }
 </script>
 
-<Dialog bind:open title="Edit album">
+<Dialog bind:open title={texts.title}>
   <form id={formId} bind:this={form} class="form" novalidate onsubmit={submit}>
     <TextField
-      label="Title"
+      label={texts.name}
       bind:value={title}
       error={errors.title}
       description={elsewhere.title === undefined
         ? undefined
-        : `Changed elsewhere to “${shown(elsewhere.title)}”`}
+        : texts.elsewhere(shown(elsewhere.title))}
       required
       autocomplete="off"
       oninput={() => {
@@ -234,12 +232,12 @@
       }}
     />
     <TextField
-      label="Description"
+      label={texts.description}
       bind:value={description}
       error={errors.description}
       description={elsewhere.description === undefined
         ? undefined
-        : `Changed elsewhere to “${shown(elsewhere.description)}”`}
+        : texts.elsewhere(shown(elsewhere.description))}
       autocomplete="off"
       oninput={() => {
         errors = { ...errors, description: undefined };
@@ -247,8 +245,8 @@
       }}
     />
     <Select
-      label="Sort photos"
-      options={sortOptions}
+      label={texts.sort}
+      options={sorts}
       bind:value={sort}
       onchange={() => {
         elsewhere = { ...elsewhere, sort: undefined };
@@ -258,7 +256,7 @@
       {#if notice}<p class="notice">{notice}</p>{/if}{#if elsewhere.sort !== undefined}<p
           class="notice"
         >
-          Sort was changed elsewhere to “{elsewhere.sort}”
+          {texts.sortElsewhere(elsewhere.sort)}
         </p>{/if}
     </div>
     <div role="alert">
@@ -274,9 +272,9 @@
         open = false;
       }}
     >
-      Cancel
+      {texts.cancel}
     </Button>
-    <Button type="submit" form={formId} variant="primary" loading={submitting}>Save</Button>
+    <Button type="submit" form={formId} variant="primary" loading={submitting}>{texts.save}</Button>
   {/snippet}
 </Dialog>
 

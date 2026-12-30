@@ -13,6 +13,7 @@
     changes,
     current,
     onselect,
+    onshown,
     news = $bindable(0),
   }: {
     api: ApiAccess;
@@ -22,6 +23,8 @@
     /** The section on screen. */
     current: "timeline" | "albums";
     onselect: (section: "timeline" | "albums") => void;
+    /** The tabs are on the screen. */
+    onshown?: () => void;
     /** The new photos in all albums, kept by the owner while the tabs move from one title line to the other. */
     news?: number;
   } = $props();
@@ -49,7 +52,10 @@
     }
   }
 
-  onMount(() => keepFresh(read, LIST_MS));
+  onMount(() => {
+    onshown?.();
+    return keepFresh(read, LIST_MS);
+  });
   $effect(() => {
     if (changes >= 0) void untrack(read);
   });
