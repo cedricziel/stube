@@ -200,12 +200,19 @@ pub fn principal_with(account: &Principal, scopes: &[&str]) -> Principal {
 /// The authorization engine over the core built-ins and the Files types.
 #[must_use]
 pub fn engine() -> Engine {
+    engine_with("files", &[])
+}
+
+/// [`engine`] with the types of one more `module`.
+#[must_use]
+pub fn engine_with(module: &'static str, types: &[stube_sdk::authz::AuthzTypeDef]) -> Engine {
     let core = stube_authz::builtins::builtins();
     let files = stube_files::authz::types();
     let schema = stube_authz::schema::compile(
         core.iter()
             .map(|d| (stube_sdk::CORE_ID, d))
-            .chain(files.iter().map(|d| ("files", d))),
+            .chain(files.iter().map(|d| ("files", d)))
+            .chain(types.iter().map(|d| (module, d))),
     )
     .unwrap();
     Engine::new(Arc::new(schema))
