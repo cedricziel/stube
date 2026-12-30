@@ -141,5 +141,18 @@ About 450 lines. A phone with an imported calendar refreshes without loading the
 
 About 150 lines of guide and results.
 
-- [ ] 18.1 With synthetic data on two phones, web and Hub: import, add, change one day, keep one event private, remove a member, export and open the file in another program. Record versions and results in #1829. Turn Calendar on by default only when this passes.
+- [ ] 18.1 Follow the [checklist](https://github.com/cedricziel/stube/issues/1829#issuecomment-8200630367) of the device trial. With synthetic data on two phones, web and Hub: import, add, change one day, keep one event private, remove a member, export and open the file in another program. Record versions and results in #1829. Turn Calendar on by default only when this passes.
 - [ ] 18.2 Run `make check`, the `verify` skill and applicable CI.
+
+## 19. This and all following days
+
+About 1,700 lines in four layers. A weekly class moves to another time from March on, and the weeks before stay ([#2653](https://github.com/cedricziel/stube/issues/2653), decision 9a).
+
+- [ ] 19.1 Start with `the_two_parts_have_every_day_once`, `the_number_of_times_is_shared_out`, `the_first_day_means_all_days` and `a_series_changed_from_a_day_on_elsewhere_stays`. Split a series without changed days in `stube-ical`.
+- [ ] 19.2 Start with `days_changed_later_go_along`, `days_changed_before_stay` and `another_time_says_how_many_days_it_loses`. Give each changed, left-out and added day to its part.
+- [ ] 19.3 Start with the denied cases: `nobody_else_splits_a_private_series`, `a_caller_who_may_not_read_learns_nothing` and `a_replay_after_the_access_ended_shows_nothing`. Then `two_people_split_one_series_once`, `a_full_calendar_keeps_the_series_whole`, `a_retry_makes_one_new_event`, `the_phone_gets_both_parts`, `the_question_names_the_day` and `a_new_series_that_rings_for_others_always_asks`. Run `make api-client`.
+- [ ] 19.4 Start with "offers the following days, but not on the first day", "shows the time of the series" and "goes back from the question with what was typed". Add the choice to the menus and the form, and to the guide.
+
+## Spec amendments
+
+- "This and all following days" was a non-goal. People who come from another calendar expect it, so it is group 19 and a requirement of its own.

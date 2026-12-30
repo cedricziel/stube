@@ -343,6 +343,41 @@ it does not. The browser then needs neither the zone table nor `ical.js`. Only e
 IANA names are accepted. Other names, and `UTC` in a definition, would leave programs
 guessing; `UTC` is written as `Z`.
 
+### 9a. This and all following days
+
+`PATCH`, `DELETE` and `GET /events/{id}` and the three tools take `and_following: true` beside
+`recurrence_id`. The series then ends before that day, and an event of its own, with its own ID
+and UID, goes on from there. Both are ordinary events, so every program and every phone reads
+them. The one-event form of RFC 5545, `RANGE=THISANDFUTURE`, is not written: few programs show
+it, and Stube shows it on its first day only.
+
+- **The end of the old series** is the date before the chosen day. A repeat that ends after a
+  number of times is shared out: the days before it, left-out ones included, and the rest.
+- **The new event** is a copy with a new UID. It starts on the chosen day at the time of the
+  series, also when that day was changed alone, and the change then acts on it as on any
+  series. Lines that Stube does not know, reminders and an organizer are copied. The name of an
+  alarm is not, because no second alarm may have it. An alarm at one fixed moment goes to only
+  one of the two.
+- **Changed, left-out and added days** go to the part that has their original date. The new
+  event keeps its own as long as its start and repeat stay as they were. Otherwise the answer
+  is the 409 `changed-days` of decision 9 with the number of those days alone.
+- **One event** remains when no day is left before the chosen one, as on the first day of the
+  series, and when the change changes nothing.
+- **Refused with 400:** a series that another program changed from some day on, one with several
+  rules, an exception rule or no rule, and a day that is not one of its rule. The answer says
+  that this day or all days can still be changed. After each split `stube-ical` compares the days
+  of both parts, two years around the day, with those of the series, and refuses when one is
+  missing or there twice. So a rule that nobody thought of cannot lose a day.
+
+A change answers with the event that has the chosen day, and names the old series in `ended`.
+Both are written in one transaction that locks the calendar first, as an import does, so of two
+people who change one series at once the second gets 412 and leaves no event behind.
+
+The two parts are not linked. There is no undo, as for every other change: a person deletes the
+new event and lets the old one go on, and changed days after the split are then lost. An
+assistant always asks first when the new event has a reminder and others have the calendar,
+because it is a new event that rings for them.
+
 ### 10. Import in two requests, without a staging area
 
 `POST /calendars/{id}/import?dry_run=true` with the file returns the report and
