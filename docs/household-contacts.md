@@ -160,6 +160,10 @@ Stube cannot take back what someone copied or exported before.
 | --- | --- | --- |
 | Find contacts | `GET /api/contacts/v1/cards` | `contacts_list_cards` |
 | List your address books | `GET /api/contacts/v1/books` | `contacts_list_books` |
+| Add an address book that only you see | `POST /api/contacts/v1/books` | `contacts_create_book` |
+| Rename one that you added | `PATCH /api/contacts/v1/books/{id}` | `contacts_rename_book` |
+| Delete one that you added, with its contacts | `DELETE /api/contacts/v1/books/{id}` | `contacts_delete_book` |
+| Restore one within 30 days | `POST /api/contacts/v1/books/{id}/restore` | `contacts_restore_book` |
 | Read a whole contact | `GET /api/contacts/v1/cards/{name}` | `contacts_get_card` |
 | Create a contact | `POST /api/contacts/v1/cards` | `contacts_create_card` |
 | Change any field | `PATCH /api/contacts/v1/cards/{name}` | `contacts_update_card` |
@@ -173,7 +177,12 @@ Name the address book with its `id` from the list of your address books: in the 
 **Household**. A new contact needs `book` in the body, so nothing is shared by accident.
 To find contacts in every address book of yours, use `book=all`. A move takes the new
 address book as `to`, and its answer holds the contact's new name and revision.
-An assistant always asks you before it moves a contact or imports a file.
+An assistant always asks you before it moves a contact, imports a file or deletes an address
+book.
+
+You can add 20 address books. A deleted one counts until it is gone for good, 30 days later.
+`?deleted=true` lists those that you can still restore. Connected phones show an added address
+book with its name after their next refresh. A phone cannot add or rename one.
 
 To import, send the `.vcf` file as the body with `Content-Type: text/vcard`. Add
 `?dry_run=true` to get the report without storing anything, and `?replace=true` to replace
@@ -351,7 +360,7 @@ beyond that so it can be asked for again. Clients requiring addressbook-query, i
 may fail. Keep the source contacts until you have checked the export.
 
 The synthetic gateway test runs with
-`cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change --test contacts_private --test contacts_import --test contacts_export`. It exercises
+`cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change --test contacts_private --test contacts_import --test contacts_export --test contacts_added`. It exercises
 two accounts, private address books and membership removal. The phone steps above remain a separate check.
 
 The pictures are the real page with synthetic contacts. To render them again, run

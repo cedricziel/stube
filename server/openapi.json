@@ -2738,17 +2738,34 @@
       "ContactBook": {
         "description": "An address book that the caller can read.",
         "properties": {
+          "contacts": {
+            "description": "How many contacts are in it.",
+            "format": "int64",
+            "type": "integer"
+          },
           "id": {
             "description": "The book's global ID, to name it in other requests.",
             "type": "string"
           },
           "kind": {
             "$ref": "#/components/schemas/ContactBookKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "restorable_until": {
+            "description": "Only for a deleted book: until when it can be restored (RFC 3339).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "id",
-          "kind"
+          "kind",
+          "name",
+          "contacts"
         ],
         "type": "object"
       },
@@ -2760,6 +2777,20 @@
           "added"
         ],
         "type": "string"
+      },
+      "ContactBookName": {
+        "additionalProperties": false,
+        "description": "What an added address book is called.",
+        "properties": {
+          "name": {
+            "description": "1 to 60 characters. Not Private or Household, which say who sees those books.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
       },
       "ContactBooks": {
         "description": "The address books that the caller can read.",
@@ -12905,6 +12936,17 @@
     "/api/contacts/v1/books": {
       "get": {
         "operationId": "listContactBooks",
+        "parameters": [
+          {
+            "description": "True for only the address books that the caller deleted in the last 30 days",
+            "in": "query",
+            "name": "deleted",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -12950,6 +12992,275 @@
         "security": [
           {
             "oidc": [
+              "contacts:read"
+            ]
+          }
+        ],
+        "tags": [
+          "contacts"
+        ]
+      },
+      "post": {
+        "description": "Adds an address book that only the caller sees. Each person can add 20",
+        "operationId": "createContactBook",
+        "parameters": [
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactBookName"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactBook"
+                }
+              }
+            },
+            "description": "The address book"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "contacts:write",
+              "contacts:read"
+            ]
+          }
+        ],
+        "tags": [
+          "contacts"
+        ]
+      }
+    },
+    "/api/contacts/v1/books/{id}": {
+      "delete": {
+        "description": "Deletes an address book that the caller added, with its contacts. The caller can restore it for 30 days",
+        "operationId": "deleteContactBook",
+        "parameters": [
+          {
+            "description": "The address book's module-local UUID, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "contacts:write",
+              "contacts:read"
+            ]
+          }
+        ],
+        "tags": [
+          "contacts"
+        ]
+      },
+      "patch": {
+        "description": "Gives an address book that the caller added another name",
+        "operationId": "renameContactBook",
+        "parameters": [
+          {
+            "description": "The address book's module-local UUID, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactBookName"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactBook"
+                }
+              }
+            },
+            "description": "The address book"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "contacts:write",
               "contacts:read"
             ]
           }
@@ -13133,6 +13444,96 @@
           {
             "oidc": [
               "contacts:write"
+            ]
+          }
+        ],
+        "tags": [
+          "contacts"
+        ]
+      }
+    },
+    "/api/contacts/v1/books/{id}/restore": {
+      "post": {
+        "description": "Brings back an address book that the caller deleted in the last 30 days, with its contacts, their names and revisions",
+        "operationId": "restoreContactBook",
+        "parameters": [
+          {
+            "description": "The address book's module-local UUID, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactBook"
+                }
+              }
+            },
+            "description": "The address book"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "contacts:write",
+              "contacts:read"
             ]
           }
         ],

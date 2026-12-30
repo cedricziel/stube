@@ -2696,16 +2696,36 @@ class ContactAddressChange {
 
 /// An address book that the caller can read.
 class ContactBook {
-  const ContactBook({required this.id, required this.kind});
+  const ContactBook({
+    required this.contacts,
+    required this.id,
+    required this.kind,
+    required this.name,
+    this.restorableUntil,
+  });
 
   factory ContactBook.fromJson(Map<String, dynamic> json) => ContactBook(
+    contacts: json['contacts'] as int,
     id: json['id'] as String,
     kind: ContactBookKind.fromJson(json['kind'] as String),
+    name: json['name'] as String,
+    restorableUntil: json['restorable_until'] == null
+        ? null
+        : json['restorable_until'] as String,
   );
 
+  final int contacts;
   final String id;
   final ContactBookKind kind;
-  Map<String, dynamic> toJson() => {'id': id, 'kind': kind.toJson()};
+  final String name;
+  final String? restorableUntil;
+  Map<String, dynamic> toJson() => {
+    'contacts': contacts,
+    'id': id,
+    'kind': kind.toJson(),
+    'name': name,
+    if (restorableUntil != null) 'restorable_until': restorableUntil!,
+  };
 }
 
 /// Who an address book is for.
@@ -2727,6 +2747,17 @@ enum ContactBookKind {
 
   /// Encodes the wire value.
   String toJson() => wire;
+}
+
+/// What an added address book is called.
+class ContactBookName {
+  const ContactBookName({required this.name});
+
+  factory ContactBookName.fromJson(Map<String, dynamic> json) =>
+      ContactBookName(name: json['name'] as String);
+
+  final String name;
+  Map<String, dynamic> toJson() => {'name': name};
 }
 
 /// The address books that the caller can read.
