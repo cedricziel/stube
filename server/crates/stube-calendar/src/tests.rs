@@ -469,16 +469,21 @@ async fn calendar_retry_after_revocation() {
             .await
             .unwrap()
     );
+    // Meanwhile, so that the request still has the old role.
     membership(&db, &caller.0, GUEST).await;
-    caller.0 = caller.0.with_membership_role(Role::Guest);
     assert_eq!(
         module
-            .call_tool(&caller, "put_event", args)
+            .call_tool(&caller, "put_event", args.clone())
             .await
             .unwrap_err()
             .status(),
         403
     );
+    // A new request of a guest finds the shared calendar no more than an unknown one.
+    caller.0 = caller.0.with_membership_role(Role::Guest);
+    caller.2 = None;
+    let refused = module.call_tool(&caller, "put_event", args).await;
+    assert_eq!(refused.unwrap_err().status(), 404);
 }
 
 #[tokio::test]
