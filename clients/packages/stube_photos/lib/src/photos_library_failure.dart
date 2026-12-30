@@ -1,6 +1,7 @@
 import 'package:stube_core/stube_core.dart';
 
 import 'photos_library_status.dart';
+import 'texts/library_words.dart';
 
 /// The Library request that failed; a not-found answer means something
 /// different for the index and for a month.
@@ -13,6 +14,47 @@ enum PhotosLibraryRequest {
 
   /// One month's contents.
   month,
+}
+
+/// Why the Library, or one of its months, was not read.
+enum LibraryFault {
+  /// No server answered.
+  offline,
+
+  /// This person may not see it.
+  denied,
+
+  /// It has more photos than the app shows.
+  tooLarge,
+
+  /// The server asked to wait.
+  busy,
+
+  /// Photos cannot answer now.
+  unavailable,
+
+  /// It changed while it was read.
+  changed,
+
+  /// Anything else.
+  other,
+}
+
+/// A failure of the Library with a known [fault], which its screen words in its own language.
+class LibraryProblem extends StubeProblem {
+  /// Creates the problem; [title] and [detail] are its English words.
+  const LibraryProblem(
+    this.fault, {
+    required super.type,
+    required super.title,
+    required super.status,
+    super.detail,
+    super.retryAfter,
+    super.extensions,
+  });
+
+  /// What went wrong.
+  final LibraryFault fault;
 }
 
 /// What the Library does about a failed request.
@@ -72,11 +114,13 @@ PhotosLibraryFailure photosLibraryFailure(
   if (error is! StubeProblem) {
     return PhotosLibraryShowStatus(
       PhotosLibraryRetryable(
-        const StubeProblem(
-          type: 'urn:stube:problem:unavailable',
-          title: "Can't reach your server",
-          status: 503,
-          detail: 'Check your connection and try again.',
+        _safe(
+          const StubeProblem(
+            type: 'urn:stube:problem:unavailable',
+            title: '',
+            status: 503,
+          ),
+          LibraryFault.offline,
         ),
       ),
     );
@@ -86,24 +130,12 @@ PhotosLibraryFailure photosLibraryFailure(
       return const PhotosLibraryReauthenticate();
     case 'urn:stube:problem:forbidden':
       return PhotosLibraryShowStatus(
-        PhotosLibraryDenied(
-          _safe(
-            error,
-            'No access to Photos',
-            'Ask a household admin for access.',
-          ),
-        ),
+        PhotosLibraryDenied(_safe(error, LibraryFault.denied)),
         clearsLibrary: true,
       );
     case 'urn:stube:problem:photos:library-too-large':
       return PhotosLibraryShowStatus(
-        PhotosLibraryTooLarge(
-          _safe(
-            error,
-            'Library too large',
-            'This library has more photos than the app can show.',
-          ),
-        ),
+        PhotosLibraryTooLarge(_safe(error, LibraryFault.tooLarge)),
       );
     case 'urn:stube:problem:not-found':
       return request == PhotosLibraryRequest.bucketIndex
@@ -113,47 +145,30 @@ PhotosLibraryFailure photosLibraryFailure(
             )
           : const PhotosLibraryRefreshIndex();
     case 'urn:stube:problem:rate-limited':
-      return _retryable(error, 'Too many requests', 'Try again in a moment.');
+      return _retryable(error, LibraryFault.busy);
     case 'urn:stube:problem:unavailable':
-      return _retryable(
-        error,
-        'Photos is unavailable',
-        'Try again in a moment.',
-      );
+      return _retryable(error, LibraryFault.unavailable);
     case 'urn:stube:problem:conflict':
       // The problem view never shows Retry for this type, so the status
       // carries an RFC 9457 `about:blank` problem that it will.
       return PhotosLibraryShowStatus(
         PhotosLibraryRetryable(
-          _safe(
-            error,
-            'Your library changed',
-            'Try again to load the latest version.',
-            type: 'about:blank',
-          ),
+          _safe(error, LibraryFault.changed, type: 'about:blank'),
         ),
       );
     default:
-      return _retryable(error, 'Something went wrong', 'Try again.');
+      return _retryable(error, LibraryFault.other);
   }
 }
 
-PhotosLibraryShowStatus _retryable(
-  StubeProblem error,
-  String title,
-  String detail,
-) => PhotosLibraryShowStatus(
-  PhotosLibraryRetryable(_safe(error, title, detail)),
-);
+PhotosLibraryShowStatus _retryable(StubeProblem error, LibraryFault fault) =>
+    PhotosLibraryShowStatus(PhotosLibraryRetryable(_safe(error, fault)));
 
-StubeProblem _safe(
-  StubeProblem error,
-  String title,
-  String detail, {
-  String? type,
-}) {
+LibraryProblem _safe(StubeProblem error, LibraryFault fault, {String? type}) {
+  final (:title, :detail) = const EnglishLibraryWords().problem(fault);
   final trace = error.extensions['trace_id'];
-  return StubeProblem(
+  return LibraryProblem(
+    fault,
     type: type ?? error.type,
     title: title,
     status: error.status,

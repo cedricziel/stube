@@ -7,9 +7,6 @@ import 'package:stube_ui/stube_ui.dart';
 import 'photos_send_copy.dart';
 import 'texts/share_several_words.dart';
 
-/// The reason shown beside a disabled Share when too many are chosen.
-const photosShareTooMany = 'Choose $photosShareMaxItems or fewer to share.';
-
 /// Asks how to share the chosen photos, fetches them with progress and opens the share sheet.
 class PhotosShareSeveralPanel extends StatefulWidget {
   /// Creates the panel for [items].

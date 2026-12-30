@@ -173,6 +173,10 @@ class EnglishTexts extends StubeTexts {
   @override
   String get retry => 'Retry';
   @override
+  String get photosPerRow => 'Photos per row';
+  @override
+  String get offlineSaved => 'Offline, showing saved items';
+  @override
   String retryIn(int seconds) => 'Retry in $seconds s';
   @override
   String traceId(String id) => 'Trace ID: $id';

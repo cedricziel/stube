@@ -9,6 +9,8 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'album_page.dart';
 import 'archive_name.dart';
+import 'photos_selection_action.dart';
+import 'texts/library_words.dart';
 
 /// A panel that checks the active export again before publishing the file.
 abstract interface class PhotosArchivePanel implements SaveDialog {
@@ -17,8 +19,14 @@ abstract interface class PhotosArchivePanel implements SaveDialog {
 }
 
 /// The iOS document picker opens Files. A desktop panel chooses a file directly.
+PhotosSelectionKind archiveKind(SaveDialog dialog) =>
+    dialog is PhotosArchivePanel
+    ? PhotosSelectionKind.saveZip
+    : PhotosSelectionKind.saveZipToFiles;
+
+/// What saving is called on the English screens.
 String archiveAction(SaveDialog dialog) =>
-    dialog is PhotosArchivePanel ? 'Save ZIP…' : 'Save ZIP to Files';
+    const EnglishLibraryWords().action(archiveKind(dialog));
 
 /// Confirms an album or selection export before requesting any originals.
 class PhotosArchiveSave extends StatefulWidget {
