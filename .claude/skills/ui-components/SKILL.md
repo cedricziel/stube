@@ -88,7 +88,7 @@ Use `PhotosLibraryStillPreview` for every photo opened full screen, from the Lib
 
 Use `PhotosChoicePills` from `stube_photos` for the choice of what a Photos tab shows (the Library's filters, My albums or Shared with me). It scrolls sideways and brings the chosen pill fully into view without moving the page.
 
-The public link of one photo is `PhotosLinkSheet` in `stube_photos`, opened by `PhotosLibraryStillPreview` for a member who may share the photo. `PhotosSheetOver` takes `held` for a sheet that a tap beside must not close, such as one showing an address for the only time.
+The public link of one photo is `PhotosLinkSheet` in `stube_photos`, opened by `PhotosLibraryStillPreview` for a member who may share the photo. `PhotosSheetOver` takes `held` for a sheet that a tap beside must not close, such as one showing an address for the only time or holding a typed password.
 
 Use `ZoomableStill` inside `stube_photos` for loaded search previews. Key it to the image and keep loading and access checks with the caller.
 

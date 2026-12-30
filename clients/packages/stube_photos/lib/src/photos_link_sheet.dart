@@ -42,6 +42,9 @@ class SharePlusLinkSharer implements PhotosLinkSharer {
 /// How long a request to make a link may take before its answer counts as lost.
 const _createTimeout = Duration(seconds: 30);
 
+/// The shortest link password the server takes, in characters.
+const _minPasswordChars = 12;
+
 /// Makes a public link to one photo, and lists and ends those made before. The address and the
 /// password live in this state alone.
 class PhotosLinkSheet extends StatefulWidget {
@@ -95,6 +98,7 @@ class _PhotosLinkSheetState extends State<PhotosLinkSheet> {
   var _formAsked = false;
   var _days = 7;
   var _busy = false;
+  var _tooShort = false;
   String? _notice;
 
   ViewerWords get _says => widget.says;
@@ -111,10 +115,23 @@ class _PhotosLinkSheetState extends State<PhotosLinkSheet> {
     super.dispose();
   }
 
+  /// Whether the fields for a new link are on screen.
+  bool get _form {
+    final links = _links;
+    return _loadFailure == null &&
+        _made == null &&
+        links != null &&
+        (links.isEmpty || _formAsked);
+  }
+
   void _change(VoidCallback change) {
     if (!mounted) return;
     setState(change);
-    widget.onHeld(_busy || (_made != null && !_handedOn));
+    widget.onHeld(
+      _busy ||
+          (_made != null && !_handedOn) ||
+          (_form && _password.text.isNotEmpty),
+    );
   }
 
   Future<void> _load() async {
@@ -129,11 +146,18 @@ class _PhotosLinkSheetState extends State<PhotosLinkSheet> {
 
   Future<void> _create() async {
     if (_busy) return;
+    final password = _password.text;
+    if (password.isNotEmpty && password.runes.length < _minPasswordChars) {
+      _change(() {
+        _tooShort = true;
+        _notice = null;
+      });
+      return;
+    }
     _change(() {
       _busy = true;
       _notice = null;
     });
-    final password = _password.text;
     try {
       final made = await widget.sharing
           .createLink(
@@ -160,7 +184,8 @@ class _PhotosLinkSheetState extends State<PhotosLinkSheet> {
       _change(() {
         _busy = false;
         _notice = refused ? _says.linkNotMade : _says.linkMayExist;
-        _formAsked = false;
+        // After a refusal the form stays, to try again from.
+        _formAsked = refused;
       });
       if (!refused) await _load();
     }
@@ -277,7 +302,7 @@ class _PhotosLinkSheetState extends State<PhotosLinkSheet> {
     final links = _links;
     if (links == null) return [StubeLoading(label: _says.shareLink)];
     final made = _made;
-    final form = made == null && (links.isEmpty || _formAsked);
+    final form = _form;
     final words = [
       Text(_says.linkGives),
       if (widget.motion) Text(_says.linkNoMotion),
@@ -355,7 +380,12 @@ class _PhotosLinkSheetState extends State<PhotosLinkSheet> {
           enableSuggestions: false,
           autocorrect: false,
           autofillHints: const [AutofillHints.newPassword],
-          decoration: InputDecoration(labelText: _says.linkPassword),
+          onChanged: (_) => _change(() => _tooShort = false),
+          decoration: InputDecoration(
+            labelText: _says.linkPassword,
+            helperText: _says.linkPasswordRule,
+            errorText: _tooShort ? _says.linkPasswordRule : null,
+          ),
         ),
         if (_busy)
           StubeLoading(label: _says.createLink)

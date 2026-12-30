@@ -252,6 +252,9 @@ abstract class ViewerWords {
   /// The optional field.
   String get linkPassword;
 
+  /// What a link's password needs, under its field.
+  String get linkPasswordRule;
+
   /// The button that makes a link.
   String get createLink;
 
@@ -329,6 +332,8 @@ class EnglishViewerWords extends ViewerWords {
   @override
   String get linkPassword => 'Password (optional)';
   @override
+  String get linkPasswordRule => 'At least 12 characters';
+  @override
   String get createLink => 'Create link';
   @override
   String get sendLink => 'Send link';
@@ -362,8 +367,7 @@ class EnglishViewerWords extends ViewerWords {
   String get linkNotMade => 'The link could not be made.';
   @override
   String get linkMayExist =>
-      'The link may have been made. Nobody can see its address; end it under '
-      '"Shared links".';
+      'The link may have been made. Nobody can see its address; end it here.';
   @override
   String get tryAgain => 'Try again';
 

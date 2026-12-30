@@ -17,7 +17,7 @@ import 'support/server_preview.dart';
 
 const _asset = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-000000000001';
 const _url = 'https://home.example.org/s/#secret-token';
-const _password = 'sesame-pw';
+const _password = 'sesame-password';
 
 class _Sharer implements PhotosLinkSharer {
   final sent = <String>[];
@@ -38,6 +38,7 @@ class _Links {
   bool may = true;
   bool offline = false;
   bool loseCreateAnswer = false;
+  bool refuse = false;
   final live = <String, bool>{};
   final bodies = <Map<String, Object?>>[];
   final keys = <String, String>{};
@@ -51,6 +52,21 @@ class _Links {
       return _json(null, 204);
     }
     if (request.method == 'POST') {
+      if (refuse) {
+        return http.StreamedResponse(
+          Stream.value(
+            utf8.encode(
+              jsonEncode({
+                'type': 'urn:stube:problem:validation-failed',
+                'title': 'Refused',
+                'status': 422,
+              }),
+            ),
+          ),
+          422,
+          headers: {'content-type': 'application/problem+json'},
+        );
+      }
       final body =
           jsonDecode((request as http.Request).body) as Map<String, Object?>;
       // As the server does, a repeat under the same key makes no second link.
@@ -120,6 +136,7 @@ void main() {
     WidgetTester tester, {
     bool motion = false,
     bool copies = false,
+    StubeLanguage language = StubeLanguage.english,
   }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
@@ -144,44 +161,51 @@ void main() {
       return http.StreamedResponse(Stream.value(serverPreview()), 200);
     });
     await tester.pumpWidget(
-      MaterialApp(
-        theme: StubeTheme.light(),
-        restorationScopeId: 'app',
-        home: PhotosLibraryStillPreview(
-          session: session,
-          item: PhotosTimelineBucketItem.fromJson({
-            'archived': false,
-            'favourite': false,
-            'has_motion': motion,
-            'id': _asset,
-            'kind': 'photo',
-            'taken_local': '2026-04-05T23:30:00',
-            'thumb_v': 'v1',
-          }),
-          isSessionActive: (_) => true,
-          isCurrent: () => true,
-          ownershipChanges: ValueNotifier(0),
-          createClient: ({required session, required isCurrent}) =>
-              OwnerAlbumContentsClient(
-                session: session,
-                httpClient: transport,
-                isCurrent: isCurrent,
-                onAuthenticationFailure: (_) async {},
-                endSessionOnAuthenticationFailure: false,
-              ),
-          onAssetDenied: () {},
-          onReauthenticationRequired: () {},
-          retryDeadline: () => null,
-          onRetryAfter: (_) {},
-          linkSharer: sharer,
-          sendCopy: copies
-              ? PhotosSendCopyService(
-                  sharer: FakeSharer(),
-                  saver: FakeSaver(),
-                  tempRoot: () async => directory,
-                  sweepsShareCache: false,
-                )
-              : null,
+      StubeLanguageScope(
+        language: language,
+        chosen: language,
+        child: MaterialApp(
+          locale: language.locale,
+          supportedLocales: const [Locale('en'), Locale('de')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: StubeTheme.light(),
+          restorationScopeId: 'app',
+          home: PhotosLibraryStillPreview(
+            session: session,
+            item: PhotosTimelineBucketItem.fromJson({
+              'archived': false,
+              'favourite': false,
+              'has_motion': motion,
+              'id': _asset,
+              'kind': 'photo',
+              'taken_local': '2026-04-05T23:30:00',
+              'thumb_v': 'v1',
+            }),
+            isSessionActive: (_) => true,
+            isCurrent: () => true,
+            ownershipChanges: ValueNotifier(0),
+            createClient: ({required session, required isCurrent}) =>
+                OwnerAlbumContentsClient(
+                  session: session,
+                  httpClient: transport,
+                  isCurrent: isCurrent,
+                  onAuthenticationFailure: (_) async {},
+                  endSessionOnAuthenticationFailure: false,
+                ),
+            onAssetDenied: () {},
+            onReauthenticationRequired: () {},
+            retryDeadline: () => null,
+            onRetryAfter: (_) {},
+            linkSharer: sharer,
+            sendCopy: copies
+                ? PhotosSendCopyService(
+                    sharer: FakeSharer(),
+                    saver: FakeSaver(),
+                    tempRoot: () async => directory,
+                    sweepsShareCache: false,
+                  )
+                : null,
+          ),
         ),
       ),
     );
@@ -330,8 +354,81 @@ void main() {
     links.loseCreateAnswer = true;
     await tap(tester, 'Create link');
     expect(find.textContaining('may have been made'), findsOneWidget);
-    expect(find.textContaining('Shared links'), findsOneWidget);
+    expect(find.textContaining('end it here'), findsOneWidget);
     // The list, read again, has it.
     expect(find.text('End link'), findsOneWidget);
+  });
+
+  for (final (language, open_, create, rule) in const [
+    (
+      StubeLanguage.english,
+      'Share link',
+      'Create link',
+      'At least 12 characters',
+    ),
+    (
+      StubeLanguage.german,
+      'Link teilen',
+      'Link erstellen',
+      'Mindestens 12 Zeichen',
+    ),
+  ]) {
+    testWidgets('a_short_password_is_the_fields_error_in_${language.name}', (
+      tester,
+    ) async {
+      await open(tester, language: language);
+      await tester.tap(find.byTooltip(open_));
+      await tester.pumpAndSettle();
+      InputDecoration field() =>
+          tester.widget<TextField>(find.byType(TextField)).decoration!;
+      expect(field().helperText, rule);
+      expect(field().errorText, isNull);
+
+      await tester.enterText(find.byType(TextField), 'elevenchars');
+      await tap(tester, create);
+      expect(field().errorText, rule);
+      expect(links.bodies, isEmpty);
+      expect(find.text('elevenchars'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'twelve-chars');
+      await tester.pumpAndSettle();
+      expect(field().errorText, isNull);
+      await tap(tester, create);
+      expect(links.bodies.single['password'], 'twelve-chars');
+    });
+  }
+
+  testWidgets('a_typed_password_is_not_lost_to_a_tap_beside_the_sheet', (
+    tester,
+  ) async {
+    await open(tester);
+    await openSheet(tester);
+    await tester.enterText(find.byType(TextField), 'abc');
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(find.text('Create link'), findsOneWidget);
+
+    // Nothing typed, nothing to lose.
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(find.text('Create link'), findsNothing);
+  });
+
+  testWidgets('a_refusal_keeps_the_form_and_the_password', (tester) async {
+    links.live['old'] = false;
+    links.refuse = true;
+    await open(tester);
+    await openSheet(tester);
+    await tap(tester, 'New link');
+    await tester.enterText(find.byType(TextField), _password);
+    await tap(tester, 'Create link');
+    expect(find.text('The link could not be made.'), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      _password,
+    );
   });
 }

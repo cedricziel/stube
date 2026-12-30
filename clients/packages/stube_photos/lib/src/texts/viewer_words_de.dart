@@ -82,6 +82,8 @@ class GermanViewerWords extends ViewerWords {
   @override
   String get linkPassword => 'Passwort (optional)';
   @override
+  String get linkPasswordRule => 'Mindestens 12 Zeichen';
+  @override
   String get createLink => 'Link erstellen';
   @override
   String get sendLink => 'Link senden';
@@ -120,9 +122,9 @@ class GermanViewerWords extends ViewerWords {
   @override
   String get linkMayExist => _say(
     'Der Link wurde vielleicht erstellt. Seine Adresse kann niemand mehr '
-        'sehen; beende ihn unter „Geteilte Links“.',
+        'sehen; beende ihn hier.',
     'Der Link wurde vielleicht erstellt. Seine Adresse kann niemand mehr '
-        'sehen; beenden Sie ihn unter „Geteilte Links“.',
+        'sehen; beenden Sie ihn hier.',
   );
   @override
   String get tryAgain => 'Erneut versuchen';

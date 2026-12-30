@@ -1181,6 +1181,15 @@ Its sheet SHALL say before a link is made that people with the link see and can 
 - **WHEN** a member opens "Share link" for a Live Photo
 - **THEN** the sheet says that the motion is not included
 
+### Requirement: The link sheet keeps a typed password
+
+The sheet SHALL say from the start that a password needs at least 12 characters and, asked to make a link with a shorter one, SHALL show that as the field's error without asking the server. A tap beside the sheet SHALL NOT close it while a password is typed, and a refusal SHALL leave the form open with it.
+
+#### Scenario: A short password
+
+- **WHEN** a member types fewer than 12 characters and chooses "Create link"
+- **THEN** the field says that it needs at least 12 characters, keeps the text, and no link is asked for
+
 ### Requirement: A new link's address is shown once
 
 After making a link the sheet SHALL offer "Send link", which opens the system share sheet with the address alone, and "Copy link"; without a share sheet "Copy link" is primary. Until the link was sent or copied, a tap beside the sheet SHALL NOT close it; "Close" and Back do. The address and the password SHALL stay in memory only.
@@ -1192,7 +1201,7 @@ After making a link the sheet SHALL offer "Send link", which opens the system sh
 
 ### Requirement: Linking needs an answer from the server
 
-Without a connection the sheet SHALL say so and offer "Try again". When a request to make a link gets no answer, it SHALL say that the link may have been made and point to "Shared links".
+Without a connection the sheet SHALL say so and offer "Try again". When a request to make a link gets no answer, it SHALL say that the link may have been made and that it can be ended there, in the sheet's list.
 
 #### Scenario: The answer is lost
 
