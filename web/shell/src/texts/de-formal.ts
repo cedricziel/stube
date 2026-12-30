@@ -5,6 +5,10 @@ import type { Texts } from "./index.ts";
 export const deFormal: Texts = {
   ...de,
   home: { ...de.home, recent: "Machen Sie weiter, wo Sie waren" },
+  launcher: {
+    ...de.launcher,
+    photosReading: "Ihre Fotos werden noch gelesen. Einige können hier fehlen.",
+  },
   desktop: {
     ...de.desktop,
     noAppsAdmin:
