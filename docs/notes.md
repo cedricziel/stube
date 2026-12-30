@@ -108,6 +108,16 @@ To take the move back, select **Undo** at the bottom of Notes. The note goes bac
 
 The limits are the same as for a rename. When links in more than 200 notes would have to change, Notes offers **Move only the note**. To move a note to another notebook, use Files. That changes no links.
 
+## Go back to an earlier version
+
+Notes keeps every save of a note. To see them, open the note and select **More** and **Versions**. Saves that one person made shortly after each other are one line. Select that line to see each of them.
+
+![The versions of the note Garden, each with Restore beside it](images/notes/versions.png)
+
+Select **Restore** beside the version you want, and confirm. Everybody who can open the note then sees that text. The text you replace stays in the list, with everything you typed last.
+
+Who can see the versions of a note is the same as in Files. In your own Home, only you see them, even if you share the note.
+
 ## Delete a note
 
 Open the note and select **More** and **Delete**. The note goes to the trash with everything you typed. To take that back, select **Undo** at the bottom of Notes.
@@ -168,6 +178,8 @@ VITE_CAPTURE=../../.shots pnpm exec vitest run --project files-browser notes.tes
 The picture `picture.png` is `add-desktop-light-coming.png` of the same command with `note-add-pictures` in place of `notes.test`.
 
 The picture `delete.png` is `delete-desktop-light.png` of that command with `notes-delete` in place of `notes.test`.
+
+The picture `versions.png` is `versions-desktop-light.png` of that command with `notes-versions` in place of `notes.test`.
 
 The picture `move.png` is `move-desktop-light.png` of that command with `notes-move` in place of `notes.test`.
 

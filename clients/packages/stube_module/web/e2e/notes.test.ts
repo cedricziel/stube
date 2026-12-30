@@ -253,4 +253,40 @@ describe("Notes in Hub", () => {
     expect(bodies).toEqual([{ parent: trips }, { parent: BOOK, undo: [{ id: NOTE, version: 7 }] }]);
     expect(errors).toEqual([]);
   });
+
+  it("an_earlier_version_comes_back_in_hub", async () => {
+    await go(steps().findLast((path) => !path.includes(uuid(2)))!);
+    const row = page.getByRole("treeitem", { name: "Garden" });
+    await row.waitFor();
+    const stored = await noteStore(page, uuid(2), TEXT);
+    let etag = '"v1"';
+    const asked: (string | undefined)[] = [];
+    await page.route(`**/api/files/v1/files/${uuid(2)}/versions**`, (route) => {
+      if (route.request().method() === "POST") {
+        asked.push(route.request().headers()["if-match"]);
+        stored.text = "Sow in March.\n";
+        etag = '"v2"';
+      }
+      return route.fulfill({
+        json: {
+          content_etag: etag,
+          keeps_all: true,
+          previous: null,
+          current: { size: 90, saved_at: "2026-12-02T10:00:00Z" },
+          items: [{ version: 1, size: 15, saved_at: "2026-12-01T10:00:00Z", replaced_at: "2026-12-02T10:00:00Z" }],
+          next_cursor: null,
+        },
+      });
+    });
+    await row.tap();
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByRole("menuitem", { name: "Versions" }).tap();
+    await page.getByRole("button", { name: /^Restore: Saved Dec 1/ }).tap();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.getByRole("dialog", { name: "Restore this version?" }).getByRole("button", { name: "Restore" }).tap();
+    await page.getByText("Version restored.").waitFor();
+    await page.getByRole("button", { name: "Close" }).tap();
+    expect(asked).toEqual(['"v1"']);
+    expect(errors).toEqual([]);
+  });
 });

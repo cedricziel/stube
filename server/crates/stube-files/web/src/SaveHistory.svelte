@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Dialog, Icon, listMembers } from "@stube/ui";
+  import { Button, Dialog, Icon, listMembers, Spinner } from "@stube/ui";
   import type { ModuleContext } from "@stube/sdk";
   import { onMount, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
@@ -29,12 +29,15 @@
     name,
     formats,
     refresh,
+    alone = false,
   }: {
     ctx: ModuleContext;
     id: string;
     name: string;
     formats: Formats;
     refresh: () => void;
+    /** It has a dialog of its own, which names it, waits and says when there is nothing to see. */
+    alone?: boolean;
   } = $props();
   let history = $state<FileVersions>();
   let chosen = $state<Save>();
@@ -46,6 +49,7 @@
   let undo = $state(false);
   let message = $state("");
   let retry = $state(false);
+  let loading = $state(true);
   let attempt: { version: number; key: string } | undefined;
   const controller = new AbortController();
   const signal = AbortSignal.any([
@@ -139,6 +143,7 @@
     retry = false;
     undo = false;
     attempt = undefined;
+    loading = true;
     try {
       history = await onward(await versions(ctx.api, id, signal), 0);
       if (history.keeps_all && !names) void loadNames();
@@ -150,6 +155,8 @@
         message = "Could not load earlier saves.";
         retry = true;
       }
+    } finally {
+      loading = false;
     }
   }
 
@@ -268,7 +275,7 @@
 
 {#if history ?? message}
   <section aria-label={heading}>
-    <h3>{heading}</h3>
+    {#if !alone}<h3>{heading}</h3>{/if}
     {#if message}<p role="status">{message}</p>{/if}
     {#if history && all}
       <p>All versions are kept and use storage.</p>
@@ -351,6 +358,10 @@
       <Button onclick={() => void load()}>Refresh history</Button>
     {/if}
   </section>
+{:else if alone && loading}
+  <Spinner label="Loading versions" />
+{:else if alone}
+  <p>There are no versions of this note that you can see.</p>
 {/if}
 
 <Dialog bind:open {title}>
