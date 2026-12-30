@@ -270,6 +270,37 @@ void main() {
     expect(text, isNot(contains('Alex')));
   });
 
+  testWidgets('the_language_chosen_for_an_account_reaches_the_file', (
+    tester,
+  ) async {
+    await arrange(tester);
+    void choose(AccountSession s, String language) {
+      final cache = AccountDirectories(phone.accounts).sessionCacheFor(
+        s.record.server,
+        s.record.accountId,
+      )..createSync(recursive: true);
+      File('${cache.path}/language').writeAsStringSync(language);
+    }
+
+    await start(tester);
+    expect(of(alex).language, isNull);
+
+    // The language above the app changes, as with a choice made in it.
+    choose(alex, 'de-x-formal');
+    tester.platformDispatcher.localesTestValue = const [Locale('de')];
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+    // No time passes on the test's clock, so no retry of a token writes it.
+    for (var i = 0; i < 5; i++) {
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+    }
+
+    expect(of(alex).language, 'de-x-formal');
+    expect(of(bea).language, isNull);
+  });
+
   testWidgets('an_app_that_is_not_armed_writes_nothing', (tester) async {
     await arrange(tester);
     tester.view.physicalSize = const Size(390, 844);

@@ -6,6 +6,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'backup/account_scope.dart';
 import 'backup/existing_device_folders.dart';
 import 'device_word.dart';
+import 'texts/photos_texts.dart';
 
 /// What the person chose on [PhotosExistingFolderChoice].
 sealed class ExistingFolderChoice {
@@ -60,8 +61,12 @@ class PhotosExistingFolderChoice extends StatefulWidget {
     required this.onChosen,
     required this.onSkip,
     this.notice,
+    this.accessNotice,
     super.key,
   });
+
+  /// What the app may read, said above everything else when that is not all of it.
+  final String? accessNotice;
 
   /// Said above the choice: why the person is choosing again.
   final String? notice;
@@ -153,10 +158,13 @@ class _PhotosExistingFolderChoiceState
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
     final look = _epoch;
+    final words = PhotosTexts.ofScreen(context).backupWords.setup;
+    final tryAgain = PhotosTexts.ofScreen(context).backupWords.rules.tryAgain;
+    final device = deviceWord();
     final skip = TextButton(
       key: const ValueKey('photos-existing-folder-skip'),
       onPressed: () => _skip(look),
-      child: const Text('Skip for now'),
+      child: Text(words.skip),
     );
     Widget asNew({bool primary = true}) {
       const key = ValueKey('photos-existing-folder-new');
@@ -169,7 +177,7 @@ class _PhotosExistingFolderChoiceState
         }),
         look,
       );
-      final label = Text('Set up this ${deviceWord()} as new');
+      final label = Text(words.asNew(device));
       return primary
           ? FilledButton(key: key, onPressed: press, child: label)
           : TextButton(key: key, onPressed: press, child: label);
@@ -177,16 +185,18 @@ class _PhotosExistingFolderChoiceState
 
     final page = switch (_result) {
       null => StubeActionPage(
-        body: const StubeLoading(label: 'Looking for earlier backups'),
+        body: StubeLoading(label: words.lookingForEarlier),
         actions: <Widget>[skip],
       ),
       DeviceFoldersUnknown(:final problem) => StubeActionPage(
-        body: StubeMessageBlock.error(message: _unknownWords(problem)),
+        body: StubeMessageBlock.error(
+          message: words.earlierUnknown(problem, device),
+        ),
         actions: <Widget>[
           FilledButton(
             key: const ValueKey('photos-existing-folder-retry'),
             onPressed: _retry,
-            child: const Text('Try again'),
+            child: Text(tryAgain),
           ),
           asNew(primary: false),
           skip,
@@ -197,10 +207,8 @@ class _PhotosExistingFolderChoiceState
         StubeActionPage(
           body: StubeMessageBlock.info(
             message: withheld == 0
-                ? 'No earlier backup folder was found in your Photos folder.'
-                : '${_others(withheld)} in your Photos folder cannot be '
-                      'continued: ${withheld == 1 ? 'it is' : 'they are'} shared, '
-                      'or could not be checked.',
+                ? words.noEarlier
+                : words.withheld(withheld, alone: true),
           ),
           actions: <Widget>[asNew(), skip],
         ),
@@ -208,29 +216,21 @@ class _PhotosExistingFolderChoiceState
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Text('Continue an earlier backup?', style: text.headlineSmall),
+            Text(words.continueEarlier, style: text.headlineSmall),
             SizedBox(height: tokens.space4),
-            Text(
-              'These folders in your Photos folder could be earlier backups, '
-              'of this ${deviceWord()} or another one. If one is a backup of this '
-              '${deviceWord()}, '
-              'you can continue it. Nothing is chosen for you.',
-            ),
+            Text(words.earlierFolders(device)),
             for (final folder in folders) ...<Widget>[
               SizedBox(height: tokens.space4),
               OutlinedButton(
                 key: ValueKey('photos-existing-folder-continue-${folder.id}'),
                 onPressed: () => _choose(ContinueExistingFolder(folder), look),
-                child: Text('Continue backup of ${folder.name}'),
+                child: Text(words.continueBackupOf(folder.name)),
               ),
             ],
             if (withheld > 0) ...<Widget>[
               SizedBox(height: tokens.space4),
               StubeMessageBlock.info(
-                message:
-                    '${_others(withheld)} cannot be continued: '
-                    '${withheld == 1 ? 'it is' : 'they are'} shared, or could '
-                    'not be checked.',
+                message: words.withheld(withheld, alone: false),
               ),
             ],
           ],
@@ -238,14 +238,16 @@ class _PhotosExistingFolderChoiceState
         actions: <Widget>[asNew(), skip],
       ),
     };
-    final notice = widget.notice;
-    if (notice == null) return page;
+    final notices = [?widget.accessNotice, ?widget.notice];
+    if (notices.isEmpty) return page;
     return StubeActionPage(
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          StubeMessageBlock.info(message: notice),
-          SizedBox(height: tokens.space4),
+          for (final notice in notices) ...<Widget>[
+            StubeMessageBlock.info(message: notice),
+            SizedBox(height: tokens.space4),
+          ],
           page.body,
         ],
       ),
@@ -253,24 +255,3 @@ class _PhotosExistingFolderChoiceState
     );
   }
 }
-
-String _others(int count) =>
-    count == 1 ? '1 other folder' : '$count other folders';
-
-String _unknownWords(DeviceFoldersProblem problem) => switch (problem) {
-  DeviceFoldersProblem.unavailable =>
-    'Earlier backups could not be looked for: Stube couldn’t be '
-        'reached. Try again, or set this ${deviceWord()} up as new.',
-  DeviceFoldersProblem.shared =>
-    'Your Photos folder is shared, so earlier backups in it cannot be '
-        'continued. Try again after changing its sharing, or set this ${deviceWord()} up '
-        'as new.',
-  DeviceFoldersProblem.sessionChanged =>
-    'Your account changed while looking for earlier backups. Try again.',
-  DeviceFoldersProblem.changed =>
-    'A folder changed while it was being checked. Try again, or set this '
-        '${deviceWord()} up as new.',
-  DeviceFoldersProblem.unverified =>
-    'Earlier backups could not be checked. Try again, or set this ${deviceWord()} up '
-        'as new.',
-};

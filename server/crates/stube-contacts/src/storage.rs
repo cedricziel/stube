@@ -2,13 +2,13 @@
 
 use crate::{
     Card,
-    books::{COLLECTIONS, Place},
+    books::{ADDED, COLLECTIONS, ContactBookKind, Place},
     search::Words,
     summaries,
 };
 use stube_sdk::{
     AccountId, CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem,
-    authz::ObjectRef,
+    collections::added::Row,
     db::sqlx,
     scope::{HouseholdTx, TxScope},
 };
@@ -25,6 +25,8 @@ pub struct Books {
     /// Missing for a guest.
     pub(crate) shared: Option<Place>,
     pub(crate) private: Option<Place>,
+    /// Those that the caller added and has not deleted.
+    pub(crate) added: Vec<Row>,
     /// For the search index, which every change follows.
     pub(crate) ctx: ModuleCtx,
     read: bool,
@@ -69,12 +71,18 @@ impl Books {
         if opened.shared.is_none() && opened.private.is_none() {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
+        let read = principal.scopes().has("contacts:read");
+        let edits = principal.scopes().has("contacts:write");
+        let mut added = ADDED.open(ctx, &mut tx, principal, (read, edits)).await?;
+        added.retain(|row| !write || row.edits);
+        let place = |kind| move |id| Place::new(id, kind);
         Ok(Self {
             tx,
-            shared: opened.shared.map(Place::shared),
-            private: opened.private.map(Place::private),
+            shared: opened.shared.map(place(ContactBookKind::Shared)),
+            private: opened.private.map(place(ContactBookKind::Private)),
+            added,
             ctx: ctx.clone(),
-            read: principal.scopes().has("contacts:read"),
+            read,
         })
     }
 
@@ -104,10 +112,9 @@ impl Books {
         let account = principal
             .account_id()
             .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
-        let book = ObjectRef::new("contacts/book", place.id());
         let held = ctx
             .authz()?
-            .check_batch_as(&mut self.tx, account, permission, &[book])
+            .check_batch_as(&mut self.tx, account, permission, &[place.object()])
             .await?;
         if held == [true] {
             return Ok(());

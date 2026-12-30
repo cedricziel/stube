@@ -36,6 +36,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart' show platform, settleOrFail;
 import 'support/backup_world.dart';
+import 'support/german_screen.dart';
 
 final _setUp = find.byKey(const ValueKey('photos-backup-set-up'));
 final _backUpNow = find.byKey(const ValueKey('photos-backup-back-up-now'));
@@ -1381,6 +1382,23 @@ void main() {
       expect(w.source.enumerations, 0);
       expect(w.requester.requests, 0);
       expect(setupFileExists(), isFalse);
+    });
+
+    pageTest('the_first_setup_opens_in_german', (tester) async {
+      await tester.pumpWidget(
+        StubeLanguageScope(
+          language: StubeLanguage.german,
+          child: pageFor(w.makeBackup()),
+        ),
+      );
+      await untilShown(tester, _setUp, 'the opt-in');
+
+      await tester.tap(_setUp);
+      await untilShown(tester, _skip, 'the explanation');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sicherung einrichten'), findsOneWidget);
+      expectGerman(tester);
     });
 
     pageTest('skipping the setup leaves everything as it was', (tester) async {

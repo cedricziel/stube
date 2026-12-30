@@ -1305,6 +1305,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _says = PhotosTexts.signedOutOf(context);
+    // A language chosen for an account is part of what the share sheet is told.
+    StubeLanguageScope.of(context);
+    _publishShareSnapshot();
   }
 
   @override
@@ -3890,6 +3893,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       signInId: record.signInId,
       name: record.name,
       email: record.email,
+      language: AccountLanguage(
+        session,
+        directories: _services!.directories,
+        httpClient: widget.httpClient,
+      ).saved(),
     );
   }
 

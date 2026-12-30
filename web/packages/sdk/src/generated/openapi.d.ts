@@ -4416,7 +4416,7 @@ export interface components {
          * @description Who an address book is for.
          * @enum {string}
          */
-        ContactBookKind: "shared" | "private";
+        ContactBookKind: "shared" | "private" | "added";
         /** @description The address books that the caller can read. */
         ContactBooks: {
             items: components["schemas"]["ContactBook"][];

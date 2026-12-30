@@ -31,6 +31,7 @@ final class SnapshotEntry {
     required this.label,
     this.signIn,
     this.albums,
+    this.language,
   });
 
   /// The server and account.
@@ -47,6 +48,9 @@ final class SnapshotEntry {
 
   /// The albums as listed now, or null for none known now.
   final List<SnapshotAlbum>? albums;
+
+  /// The tag of the language chosen for the account, or null for the phone's.
+  final String? language;
 }
 
 /// The albums the snapshot may carry from an account's [listings], seen at
@@ -85,6 +89,7 @@ abstract final class ShareSnapshotCodec {
           'household': a.household,
           'label': a.label,
           'signIn': a.signIn,
+          'language': ?a.language,
           'albums': [
             for (final album in a.albums)
               {
@@ -163,6 +168,10 @@ abstract final class ShareSnapshotCodec {
       household: household as String?,
       label: label,
       signIn: signIn as String?,
+      language: switch (map['language']) {
+        final String tag => tag,
+        _ => null,
+      },
       albums: [
         for (final album in albums)
           switch (album) {
@@ -376,6 +385,7 @@ final class SnapshotPublisher {
               label: a.label,
               signIn: a.signIn,
               albums: a.albums,
+              language: a.language,
             ),
         ];
         active = snapshot.active == scope ? null : snapshot.active;
@@ -434,6 +444,7 @@ final class SnapshotPublisher {
           label: entry.label,
           signIn: entry.signIn,
           albums: entry.albums ?? _lastSeen(before, entry),
+          language: entry.language,
         ),
     ];
     final generation = switch (previous) {
