@@ -321,7 +321,7 @@ Prompt messages are always marked untrusted.
 
 ### D12. Per-household enablement
 
-The catalog gate reads core-foundation's per-household enablement, cached for 30 s and invalidated by `dev.stube.core.module.enabled` and `dev.stube.core.module.disabled` events (R64). A disabled module's tools, prompts, resource templates and resources are hidden and treated as unknown (R51).
+The catalog gate reads core-foundation's per-household enablement (`stube-sdk`'s `HouseholdModules` service, core-foundation D14), whose per-household cache lasts 5 s and is invalidated in-process when the writing transaction commits. The MCP host adds no second cache: an enable or disable reaches `tools/list` and `tools/call` on the next request in the writing process, and every other process within 5 s. A disabled module's tools, prompts, resource templates and resources are hidden and treated as unknown (R51).
 
 ### D13. Configuration (`[mcp]`, registered by `stube-mcp`)
 

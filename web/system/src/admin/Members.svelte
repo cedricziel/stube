@@ -143,7 +143,7 @@
         <Initial name={member.display_name} />
         <div class="body">
           <div class="text">
-            <span class="name">{member.display_name}</span>
+            <span class="type-body-strong">{member.display_name}</span>
             <span class="type-meta muted">
               {[member.username, !readOnly && member.email]
                 .filter(Boolean)
@@ -299,14 +299,6 @@
     flex: 1 1 14rem;
     gap: var(--space-1);
     overflow-wrap: anywhere;
-  }
-
-  .name {
-    font: var(--type-body-strong);
-  }
-
-  .text .type-meta {
-    font: var(--type-meta);
   }
 
   .role {

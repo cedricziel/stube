@@ -68,10 +68,6 @@
     border-block-end: 1px solid var(--line);
   }
 
-  .row .type-meta {
-    font: var(--type-meta);
-  }
-
   p {
     margin: 0;
   }

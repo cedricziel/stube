@@ -1,8 +1,11 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { axeViolations } from "../../test/axe.ts";
+import { RangeValue } from "@codemirror/state";
+import { MarkdownParser } from "@lezer/markdown";
 import { page, userEvent } from "vitest/browser";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/fonts.css";
+import { markdown } from "../../src/write/grammar.ts";
 import { fileId, folderId, problem } from "../../test/fixtures.ts";
 import { BOOK, notePath, notesServer, openNotes } from "../../test/notes-server.ts";
 
@@ -66,9 +69,13 @@ function drawn(): Promise<Blob> {
 }
 
 const cleanup: (() => unknown)[] = [];
+// The page fetches these when first opened. On a busy machine that took most of the first test's time.
+beforeAll(async () => {
+  await Promise.all([import("../../src/notes/Notes.svelte"), import("../../src/write/Writer.svelte")]);
+}, 60_000);
 afterEach(async () => {
-  for (const off of cleanup.splice(0)) await off();
   vi.restoreAllMocks();
+  for (const off of cleanup.splice(0)) await off();
   delete document.documentElement.dataset["theme"];
   document.body.replaceChildren();
 });
@@ -626,25 +633,53 @@ describe("Writing in a note", () => {
     ).toEqual([]);
   });
 
-  it("typing_in_a_long_note_stays_quick", async () => {
+  // Counts what the editor does for a letter, not its time: a busy machine is slow without a fault.
+  it("typing_in_a_long_note_stays_quick", async ({ signal }) => {
     const part =
       "Some **bold** text with `code`, [a link](https://example.org) and [[Lake house]].\n\n- [ ] One\n  - Two\n\n## Part\n\n";
+    const { parser } = markdown;
+    if (!(parser instanceof MarkdownParser)) throw new TypeError("not the Markdown parser");
+    const read = vi.spyOn(parser, "parseInline");
+    const styled = vi.spyOn(RangeValue.prototype, "range");
     const { el } = await open(980, 760, `Start\n\n${part.repeat(Math.ceil((200 * 1024) / part.length))}`);
     await press(el, "Start");
     await userEvent.keyboard("{End}");
-    const took: number[] = [];
-    for (let at = 0; at < 60; at++) {
-      const from = performance.now();
+    // Out of time, it must not hold the clock of the next test, or type there.
+    signal.throwIfAborted();
+    // The editor stops reading in the middle when that takes long. With its clock held it always ends.
+    vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    // The editor reads the rest of a note it just opened while nobody types.
+    for (let before = -1; before !== read.mock.calls.length;) {
+      before = read.mock.calls.length;
+      await new Promise((done) => setTimeout(done, 700));
+    }
+    let drawn = 0;
+    const watch = new MutationObserver((changes) => (drawn += changes.length));
+    watch.observe(el, { subtree: true, childList: true, characterData: true, attributes: true });
+    const most = { read: 0, styled: 0, drawn: 0 };
+    for (let at = 0; at < 10; at++) {
+      signal.throwIfAborted();
+      read.mockClear();
+      styled.mockClear();
+      drawn = 0;
       // eslint-disable-next-line @typescript-eslint/no-deprecated -- types without a round trip to the test runner
       document.execCommand("insertText", false, "a");
-      // Reading the layout counts what the browser has to do for the next frame.
+      // What the editor does after a letter, and in the next frame.
       await new Promise(requestAnimationFrame);
-      el.getBoundingClientRect();
-      took.push(performance.now() - from);
+      await new Promise(requestAnimationFrame);
+      const letters = read.mock.calls.reduce((sum, [text]) => sum + text.length, 0);
+      most.read = Math.max(most.read, letters);
+      most.styled = Math.max(most.styled, styled.mock.calls.length);
+      most.drawn = Math.max(most.drawn, drawn);
     }
-    took.sort((a, b) => a - b);
-    console.info(`typing: middle ${String(took[30]?.toFixed(1))} ms, slowest ${String(took[59]?.toFixed(1))} ms`);
-    expect(took[54]).toBeLessThan(50);
+    watch.disconnect();
+    // The paragraph is read again, what is in the window is styled again, and the line is drawn again.
+    // For the whole note it would be 170,000 letters and 17,000 styles.
+    expect(most.read).toBeLessThan(500);
+    expect(most.styled).toBeLessThan(500);
+    expect(most.styled).toBeGreaterThan(0);
+    expect(most.drawn).toBeLessThan(10);
+    expect(most.drawn).toBeGreaterThan(0);
   });
 
   const TABLE =

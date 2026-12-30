@@ -205,7 +205,7 @@
               {#each providers as provider (provider.id)}
                 <li class="row">
                   <div class="text">
-                    <span class="name">
+                    <span class="type-body-strong">
                       {provider.display_name}
                     </span>
                     <span class="type-meta muted">{provider.issuer}</span>
@@ -415,14 +415,6 @@
     gap: var(--space-1);
     min-inline-size: 12rem;
     overflow-wrap: anywhere;
-  }
-
-  .name {
-    font: var(--type-body-strong);
-  }
-
-  .text .type-meta {
-    font: var(--type-meta);
   }
 
   .form {

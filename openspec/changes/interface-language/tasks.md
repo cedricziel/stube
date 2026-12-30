@@ -74,7 +74,7 @@ screen in German.
 - [x] 5.2b Start with `the_list_is_in_german` and `the_search_is_in_german`. Translate Hub's notifications, search and the page when the apps cannot be read, and the shared view of a problem. What a notification says comes from the server and stays in English.
 - [x] 5.2c Start with `the_page_for_a_link_is_in_german`. Translate opening a link in Hub, also when it comes from a notification or another app.
 - [x] 5.2d Start with `the_members_page_is_in_german`. Translate the members of a household and the invitations in Hub.
-- [ ] 5.2e Hub: tasks.
+- [x] 5.2e Start with `the_tasks_are_in_german`. Translate the tasks in Hub.
 - [ ] 5.3 Hub on the Mac: folder sync, menus and windows of its own.
 
 ## 6. Files in German
