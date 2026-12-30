@@ -118,6 +118,15 @@ test.each(["month", "week", "work", "day"])(
   },
 );
 
+test("asks before a shared calendar goes, with du and Sie", () => {
+  const end = " wiederherstellen. Nach dem Wiederherstellen";
+  const said = (texts: Texts) =>
+    texts.deleteCalendar.description("3 Termine", true);
+  expect(said(de)).toContain(`${end} siehst nur du ihn.`);
+  expect(said(deFormal)).toContain(`${end} sehen nur Sie ihn.`);
+  expect(sayingDu([said(deFormal)])).toBeNull();
+});
+
 /** Everything it says to a person; the texts that take a unit or an audience get a real one. */
 const spoken = ({ reminders, deleteEvent, ...rest }: Texts) => [
   rest,

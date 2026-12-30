@@ -78,7 +78,7 @@ export const deFormal: Texts = {
       de.deleteCalendar
         .description(count, shared)
         .replace("Du kannst ihn", "Sie können ihn")
-        .replace("Dann siehst nur du ihn.", "Dann sehen nur Sie ihn."),
+        .replace("siehst nur du ihn", "sehen nur Sie ihn"),
   },
   leave: {
     ...de.leave,
@@ -95,7 +95,7 @@ export const deFormal: Texts = {
   takeOver: {
     ...de.takeOver,
     description: (canChange) =>
-      `Wem der Kalender gehörte, ist nicht mehr da. Er gehört dann Ihnen. Sie können ${
+      `Die Person, der dieser Kalender gehörte, ist nicht mehr da. Er gehört dann Ihnen. Sie können ${
         canChange ? "ihn" : "seine Termine ändern und ihn"
       } teilen, umbenennen und löschen. Sonst ändert sich für niemanden der Zugriff.`,
     full: "Sie haben 20 Kalender. Mehr kann eine Person nicht haben. Ein gelöschter zählt mit, bis er endgültig weg ist.",
@@ -103,7 +103,7 @@ export const deFormal: Texts = {
   deleted: {
     ...de.deleted,
     description:
-      "Einen Kalender können Sie 30 Tage lang mit allen seinen Terminen wiederherstellen. Danach sehen nur Sie ihn.",
+      "Einen Kalender können Sie 30 Tage lang mit allen seinen Terminen wiederherstellen. Nach dem Wiederherstellen sehen nur Sie ihn.",
     none: "Sie haben keine gelöschten Kalender.",
     signedOut:
       "Sie sind abgemeldet. Laden Sie die Seite neu und melden Sie sich wieder an.",
@@ -181,9 +181,9 @@ export const deFormal: Texts = {
   import: {
     ...de.import,
     intro:
-      "Exportieren Sie den Kalender in Ihrem anderen Kalender als .ics-Datei. Wählen Sie diese Datei hier aus. Bevor etwas gespeichert wird, sehen Sie, was dazukäme.",
+      "Exportieren Sie den Kalender aus Ihrer anderen Kalender-App als .ics-Datei. Wählen Sie diese Datei hier aus. Bevor etwas gespeichert wird, sehen Sie, was dazukäme.",
     tooLarge:
-      "Diese Datei ist größer als 32 MiB. Speichern Sie im anderen Kalender einen kürzeren Zeitraum.",
+      "Diese Datei ist größer als 32 MiB. Speichern Sie in der anderen Kalender-App einen kürzeren Zeitraum.",
     unreadable:
       "Diese Datei konnte nicht gelesen werden. Wählen Sie sie noch einmal aus.",
     signedOut:
@@ -200,7 +200,7 @@ export const deFormal: Texts = {
       },
       unreadable: {
         ...de.import.reasons.unreadable,
-        why: "Stube kann sie nicht lesen. Sehen Sie sie sich im anderen Kalender an.",
+        why: "Stube kann sie nicht lesen. Sehen Sie sie sich in der anderen Kalender-App an.",
       },
     },
   },

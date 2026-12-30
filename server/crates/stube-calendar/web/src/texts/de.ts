@@ -295,7 +295,7 @@ export const de: Texts = {
           : "Der Kalender wird gelöscht. Darin sind keine Termine.",
         ...(shared ? ["Die anderen sehen ihn dann nicht mehr."] : []),
         "Du kannst ihn 30 Tage lang unter „Weitere Aktionen“, „Gelöschte Kalender“ wiederherstellen.",
-        ...(shared ? ["Dann siehst nur du ihn."] : []),
+        ...(shared ? ["Nach dem Wiederherstellen siehst nur du ihn."] : []),
       ].join(" "),
   },
   leave: {
@@ -313,7 +313,7 @@ export const de: Texts = {
   takeOver: {
     title: (name) => `„${name}“ übernehmen?`,
     description: (canChange) =>
-      `Wem der Kalender gehörte, ist nicht mehr da. Er gehört dann dir. Du kannst ${
+      `Die Person, der dieser Kalender gehörte, ist nicht mehr da. Er gehört dann dir. Du kannst ${
         canChange ? "ihn" : "seine Termine ändern und ihn"
       } teilen, umbenennen und löschen. Sonst ändert sich für niemanden der Zugriff.`,
     conflict: "Dieser Kalender gehört jetzt schon jemandem.",
@@ -322,7 +322,7 @@ export const de: Texts = {
   deleted: {
     title: "Gelöschte Kalender",
     description:
-      "Einen Kalender kannst du 30 Tage lang mit allen seinen Terminen wiederherstellen. Danach siehst nur du ihn.",
+      "Einen Kalender kannst du 30 Tage lang mit allen seinen Terminen wiederherstellen. Nach dem Wiederherstellen siehst nur du ihn.",
     until: (day) => `, bis ${day}`,
     restore: "Wiederherstellen",
     restoreOne: (name) => `${name} wiederherstellen`,
@@ -443,10 +443,10 @@ export const de: Texts = {
     customBefore: "Nach einer eigenen Regel, wie bisher",
     before: "Wie bisher",
     interval: {
-      daily: "Alle wie viel Tage",
-      weekly: "Alle wie viel Wochen",
-      monthly: "Alle wie viel Monate",
-      yearly: "Alle wie viel Jahre",
+      daily: "Abstand in Tagen",
+      weekly: "Abstand in Wochen",
+      monthly: "Abstand in Monaten",
+      yearly: "Abstand in Jahren",
     },
     every: (interval, unit) => `Alle ${interval} ${units[unit]}`,
     on: (days) => `am ${days}`,
@@ -455,7 +455,7 @@ export const de: Texts = {
     weekdays: "An diesen Tagen",
     stops: "Endet",
     stopsNever: "Nie",
-    stopsUntil: "Nach einem Datum",
+    stopsUntil: "An einem bestimmten Tag",
     stopsCount: "Nach einer Anzahl",
     lastDay: "Letzter möglicher Tag",
     count: "Wie oft",
@@ -539,7 +539,7 @@ export const de: Texts = {
   import: {
     title: "Kalender importieren",
     intro:
-      "Exportiere den Kalender in deinem anderen Kalender als .ics-Datei. Wähle diese Datei hier aus. Bevor etwas gespeichert wird, siehst du, was dazukäme.",
+      "Exportiere den Kalender aus deiner anderen Kalender-App als .ics-Datei. Wähle diese Datei hier aus. Bevor etwas gespeichert wird, siehst du, was dazukäme.",
     into: "Importieren in",
     file: "Kalenderdatei",
     choose: "Datei auswählen",
@@ -574,7 +574,7 @@ export const de: Texts = {
       `${shown} wie in Stube gelassen, obwohl die Datei davon abweicht`,
     show: "Kalender anzeigen",
     tooLarge:
-      "Diese Datei ist größer als 32 MiB. Speichere im anderen Kalender einen kürzeren Zeitraum.",
+      "Diese Datei ist größer als 32 MiB. Speichere in der anderen Kalender-App einen kürzeren Zeitraum.",
     unreadable:
       "Diese Datei konnte nicht gelesen werden. Wähle sie noch einmal aus.",
     signedOut:
@@ -616,7 +616,7 @@ export const de: Texts = {
       unreadable: {
         one: "beschädigter Eintrag",
         many: "beschädigte Einträge",
-        why: "Stube kann sie nicht lesen. Sieh sie dir im anderen Kalender an.",
+        why: "Stube kann sie nicht lesen. Sieh sie dir in der anderen Kalender-App an.",
       },
       other: {
         one: "anderer Eintrag",
