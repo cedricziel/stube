@@ -5025,6 +5025,7 @@ class FilesTrashItem {
     required this.size,
     required this.space,
     required this.version,
+    this.originalAncestorIds,
     required this.originalPath,
     required this.purgeAt,
     required this.trashedAt,
@@ -5058,6 +5059,11 @@ class FilesTrashItem {
     size: json['size'] == null ? null : json['size'] as int,
     space: json['space'] as String,
     version: json['version'] as int,
+    originalAncestorIds: json['original_ancestor_ids'] == null
+        ? null
+        : (json['original_ancestor_ids'] as List<dynamic>)
+              .map((item) => item as String)
+              .toList(),
     originalPath: json['original_path'] as String,
     purgeAt: DateTime.parse(json['purge_at'] as String),
     trashedAt: DateTime.parse(json['trashed_at'] as String),
@@ -5082,6 +5088,7 @@ class FilesTrashItem {
   final int? size;
   final String space;
   final int version;
+  final List<String>? originalAncestorIds;
   final String originalPath;
   final DateTime purgeAt;
   final DateTime trashedAt;
@@ -5105,6 +5112,10 @@ class FilesTrashItem {
     'size': size,
     'space': space,
     'version': version,
+    if (originalAncestorIds != null)
+      'original_ancestor_ids': originalAncestorIds!
+          .map((item) => item)
+          .toList(),
     'original_path': originalPath,
     'purge_at': purgeAt.toUtc().toIso8601String(),
     'trashed_at': trashedAt.toUtc().toIso8601String(),

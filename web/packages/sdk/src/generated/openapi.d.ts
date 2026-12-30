@@ -5179,6 +5179,12 @@ export interface components {
         };
         /** @description One trashed node as `GET /spaces/{id}/trash` returns it. */
         FilesTrashItem: components["schemas"]["FilesNode"] & {
+            /**
+             * @description Visible folder ancestors of the original parent, root first, as global folder IDs,
+             *     including the immediate parent when visible; empty when the immediate parent is
+             *     missing or not visible, even when a higher folder is visible.
+             */
+            original_ancestor_ids?: string[];
             /** @description The visible path it was trashed from; `…/` where ancestors are invisible. */
             original_path: string;
             /**
