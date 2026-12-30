@@ -537,8 +537,20 @@ class NativeServer extends http.BaseClient {
         if (gate != null) await gate.future;
         final status = revoked ? 401 : sessionStatus;
         if (status != null) return _problem(status, request);
+        final parts = bearer.split('.');
+        String? account;
+        if (parts.length == 3) {
+          try {
+            final payload = jsonDecode(
+              utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+            ) as Map<String, dynamic>;
+            account = payload['sub'] as String?;
+          } on Object {
+            account = null;
+          }
+        }
         return _json({
-          'account_id': sessionAccount ?? subject,
+          'account_id': sessionAccount ?? account ?? subject,
           'household_id': sessionHousehold ?? household,
           'role': sessionRole,
           'client_id': 'stube-app',
