@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ModuleContext } from "@stube/sdk";
+  import { type ModuleContext, ProblemError } from "@stube/sdk";
   import {
     Button,
     EmptyState,
@@ -217,7 +217,11 @@
       let offer: string | undefined;
       if (preview === "picture") {
         shown = { kind: "file", node, preview, body: null };
-        const picture = await pictureOf(ctx.api, node, signal);
+        const picture = await pictureOf(ctx.api, node, signal).catch((error: unknown) => {
+          // A guest gets this for a file that is only called a photo, and may still save it.
+          if (signed && error instanceof ProblemError && error.type === "urn:stube:problem:not-found") return null;
+          throw error;
+        });
         if (signal.aborted) return null;
         if (!picture) return { kind: "file", node, preview: null, body: null } as const;
         url = URL.createObjectURL(picture);

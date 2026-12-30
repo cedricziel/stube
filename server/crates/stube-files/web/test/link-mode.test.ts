@@ -263,6 +263,22 @@ describe("Link mode", () => {
     });
   });
 
+  it("a_guest_can_still_save_a_file_that_is_only_called_a_photo", async () => {
+    const film = node(fileId(28), "film.heic", { media_type: "image/heic", version: 1 });
+    const { el } = open(film, {
+      ...folder(film, []),
+      [`GET /api/files/v1/files/${pathId(film.id)}/thumbnail?v=1&size=large`]: () =>
+        new Response(JSON.stringify({ type: "urn:stube:problem:not-found", title: "Not found", status: 404 }), {
+          status: 404,
+          headers: { "content-type": "application/problem+json" },
+        }),
+    });
+    await waitFor(() => {
+      expect(el.textContent).toContain("This file can't be shown here. Download it to open it.");
+    });
+    expect(button(el, "Download")).toBeDefined();
+  });
+
   it("asks for no picture of an iPhone photo on a mounted folder", async () => {
     const photo = node(fileId(27), "IMG_4013.HEIC", { media_type: "image/heic", origin: "external" });
     const { el, ctx } = open(photo, folder(photo, []));
