@@ -208,6 +208,16 @@ class TablesServer extends NativeServer {
     final role = _role(id, account);
     if (role == null) return _problem(404, 'not-found');
     if (tail.length == 1) {
+      if (request.method == 'PATCH') {
+        if (role != 'owner') return _problem(403, 'forbidden');
+        if (_revision(request) != revisionOf(id)) {
+          return _problem(412, 'precondition-failed');
+        }
+        final body = await _body(request);
+        _tables[id]!['title'] = body['title'];
+        _tables[id]!['revision'] = revisionOf(id) + 1;
+        return _ok(_table(id, account), etag: revisionOf(id));
+      }
       if (request.method != 'GET') return _problem(404, 'not-found');
       tableReads.add((id: id, account: account));
       return _ok(_table(id, account), etag: revisionOf(id));
@@ -219,11 +229,21 @@ class TablesServer extends NativeServer {
         return _problem(412, 'precondition-failed');
       }
       final body = await _body(request);
-      (_tables[id]!['fields'] as List).add(<String, dynamic>{
-        'id': _id(),
-        'name': body['name'],
-        'kind': body['kind'],
-      });
+      final fields = (_tables[id]!['fields'] as List)
+          .cast<Map<String, dynamic>>();
+      if (tail.length == 3 && request.method == 'PATCH') {
+        final field = fields.where((f) => f['id'] == tail[2]).firstOrNull;
+        if (field == null) return _problem(404, 'not-found');
+        field['name'] = body['name'];
+      } else if (tail.length == 2 && request.method == 'POST') {
+        fields.add(<String, dynamic>{
+          'id': _id(),
+          'name': body['name'],
+          'kind': body['kind'],
+        });
+      } else {
+        return _problem(404, 'not-found');
+      }
       _tables[id]!['revision'] = revisionOf(id) + 1;
       return _ok(_table(id, account), etag: revisionOf(id));
     }

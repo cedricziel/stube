@@ -3,6 +3,7 @@
 // module routes `/` and `/table/<local UUID>`).
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show Tristate;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_test/flutter_test.dart';
@@ -346,6 +347,19 @@ void main() {
     await tester.pump();
     await settle(tester);
     expect(find.byType(NavigationRail), findsOneWidget);
+    final gridScroll = find.byKey(const ValueKey('tables-wide-scroll'));
+    expect(gridScroll, findsOneWidget);
+    expect(
+      tester.widget<SingleChildScrollView>(gridScroll).scrollDirection,
+      Axis.horizontal,
+    );
+    final scrollWidth = tester.getSize(gridScroll).width;
+    expect(scrollWidth, greaterThan(700));
+    expect(
+      tester.getSize(find.byType(DataTable)).width,
+      greaterThanOrEqualTo(scrollWidth - 0.5),
+      reason: 'wide grid should use the available width',
+    );
     const columns = ['Drill', 'Saw', 'Name', 'Price', 'Purchased', 'Location'];
     for (final title in columns) {
       expect(find.text(title), findsWidgets, reason: title);
@@ -373,6 +387,107 @@ void main() {
     expect(query, containsPair('sort_field', seed.priceField));
     expect(query, containsPair('descending', 'true'));
     expect(find.text('Drill'), findsOneWidget);
+  });
+
+  testWidgets('hub_columns_disclosure_keeps_schema_out_of_the_grid', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+
+    // Compact rows lead with the first value and do not repeat it as a field.
+    expect(find.textContaining('Name: Drill'), findsNothing);
+    expect(
+      find.text('Price: 12.30 · Purchased: 2026-12-20 · Location: Garage'),
+      findsOneWidget,
+    );
+
+    // Populated schema settings stay out of the way until Columns is opened.
+    expect(find.text('Columns'), findsOneWidget);
+    expect(find.text('Add column'), findsNothing);
+    expect(find.text('Rename table'), findsNothing);
+    expect(find.bySemanticsLabel('Rename Name'), findsNothing);
+    await tapText(tester, 'Columns');
+
+    expect(find.text('Add column'), findsOneWidget);
+    expect(find.text('Rename table'), findsOneWidget);
+    final renameName = find.bySemanticsLabel('Rename Name');
+    expect(renameName, findsOneWidget);
+    await tester.ensureVisible(renameName);
+    await tester.tap(renameName);
+    await settle(tester);
+    expect(find.text('Rename column'), findsOneWidget);
+
+    await tester.enterText(field('Column name'), 'Item');
+    await tapText(tester, 'Save', last: true);
+    await settleOrFail(
+      tester,
+      done: () => server.calls.any(
+        (c) =>
+            c.method == 'PATCH' && c.path.endsWith('/fields/${seed.nameField}'),
+      ),
+      what: 'renamed populated column',
+    );
+    final patch = server.calls.lastWhere(
+      (c) =>
+          c.method == 'PATCH' && c.path.endsWith('/fields/${seed.nameField}'),
+    );
+    expect(patch.key, isNotNull);
+    expect(patch.match, isNotNull);
+    final updated = await _api(server).getTable(id: seed.tableId);
+    expect(
+      updated.fields.firstWhere((f) => f.id == seed.nameField).name,
+      'Item',
+    );
+    expect(find.text('Item'), findsWidgets);
+    expect(find.bySemanticsLabel('Rename Item'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView).last, const Offset(0, 1000));
+    await settle(tester);
+    await tapText(tester, 'Columns');
+    expect(find.text('Add column'), findsNothing);
+    expect(find.text('Rename table'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_empty_schema_offers_add_column_directly', (tester) async {
+    await _api(server).createTable(body: const TableTitle(title: 'Empty'));
+    server.clearLog();
+    await openHub(tester);
+    final nav = find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text('Tables'),
+    );
+    await tester.tap(nav);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Empty').evaluate().isNotEmpty,
+      what: 'Empty discovery',
+    );
+    await tapText(tester, 'Empty');
+    await settleOrFail(
+      tester,
+      done: () => find.text('No rows yet').evaluate().isNotEmpty,
+      what: 'empty schema grid',
+    );
+    expect(find.text('Columns'), findsNothing);
+    expect(find.text('Add column'), findsOneWidget);
+    expect(find.text('Rename table'), findsOneWidget);
+    expect(find.text('Add columns before entering rows.'), findsOneWidget);
+
+    await tapText(tester, 'Add column');
+    expect(find.text('Column name'), findsOneWidget);
+    await tester.enterText(field('Column name'), 'Thing');
+    await tapText(tester, 'Add', last: true);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Columns').evaluate().isNotEmpty,
+      what: 'populated table after first column',
+    );
+    expect(find.text('Add column'), findsNothing);
+    expect(find.text('Rename table'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('hub_conflict_keeps_input', (tester) async {
@@ -843,6 +958,24 @@ void main() {
     expect(find.text('Aktualisieren'), findsOneWidget);
     expect(find.text('Neue Zeile'), findsOneWidget);
     expect(find.text('Spalten'), findsOneWidget);
+    expect(find.bySemanticsLabel('Name umbenennen'), findsNothing);
+    expect(
+      tester
+          .getSemantics(find.text('Spalten'))
+          .getSemanticsData()
+          .flagsCollection
+          .isExpanded,
+      Tristate.isFalse,
+    );
+    await tapText(tester, 'Spalten');
+    expect(
+      tester
+          .getSemantics(find.text('Spalten'))
+          .getSemanticsData()
+          .flagsCollection
+          .isExpanded,
+      Tristate.isTrue,
+    );
     expect(find.bySemanticsLabel('Name umbenennen'), findsOneWidget);
     expect(find.bySemanticsLabel('Rename Name'), findsNothing);
     expect(
@@ -871,6 +1004,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Refresh'), findsOneWidget);
     expect(find.text('Aktualisieren'), findsNothing);
+    expect(find.text('Columns'), findsOneWidget);
     expect(find.bySemanticsLabel('Rename Name'), findsOneWidget);
     expect(find.bySemanticsLabel('Name umbenennen'), findsNothing);
     expect(
