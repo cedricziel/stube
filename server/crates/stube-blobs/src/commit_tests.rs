@@ -21,6 +21,7 @@ use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::append::{Held, Quota};
+use crate::backend::Backend;
 use crate::marker::MARKER;
 use crate::testing::{Fixture, append_headers};
 
@@ -303,7 +304,7 @@ async fn an_upload_is_not_stored_when_the_disk_goes_away_while_it_is_written() {
         inner: InMemory::new(),
         writes,
     });
-    let fx = Fixture::with_backend(objects, |backend| backend.with_marker()).await;
+    let fx = Fixture::with_backend(objects, Backend::with_marker).await;
     let (ready, ()) = tokio::join!(fx.store.check_storage(), async {
         asked.recv().await.unwrap().send(true).unwrap();
     });
@@ -329,7 +330,7 @@ async fn an_upload_is_not_stored_when_the_disk_goes_away_while_it_is_written() {
 #[tokio::test]
 async fn an_upload_waits_open_for_the_disk_and_is_then_completed() {
     let objects = Arc::new(InMemory::new());
-    let fx = Fixture::with_backend(objects.clone(), |backend| backend.with_marker()).await;
+    let fx = Fixture::with_backend(objects.clone(), Backend::with_marker).await;
     fx.store.check_storage().await.unwrap();
     let id = fx.open(fx.household, 6, b"").await;
     let marker = ObjectPath::from(MARKER);
@@ -358,7 +359,7 @@ async fn an_upload_waits_open_for_the_disk_and_is_then_completed() {
 #[tokio::test]
 async fn an_interrupted_upload_is_not_given_up_while_the_disk_is_away() {
     let objects = Arc::new(InMemory::new());
-    let fx = Fixture::with_backend(objects.clone(), |backend| backend.with_marker()).await;
+    let fx = Fixture::with_backend(objects.clone(), Backend::with_marker).await;
     let id = fx.interrupted().await;
     fx.age(id).await;
     objects.delete(&ObjectPath::from(MARKER)).await.unwrap();
