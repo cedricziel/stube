@@ -4,7 +4,6 @@
     chosenDays,
     missingDates,
     onDay,
-    units,
     weekday,
     weekdays,
     type Draft,
@@ -12,6 +11,7 @@
     type Weekday,
   } from "./form.ts";
   import { dateFormat, weekStart } from "./month.ts";
+  import { texts } from "./texts/index.ts";
 
   let {
     draft = $bindable(),
@@ -28,6 +28,7 @@
     custom: boolean;
   } = $props();
 
+  const { repeat: t, fields } = texts();
   const named = $derived(dateFormat(locale, { weekday: "long" }));
   /** The days of the week, first the one that weeks start with here. */
   const week = $derived.by(() => {
@@ -44,17 +45,17 @@
 </script>
 
 <Select
-  label="Repeats"
+  label={fields.repeats}
   disabled={locked}
   options={[
     ...(custom
-      ? [{ value: "custom" as const, label: "By its own rule, as before" }]
+      ? [{ value: "custom" as const, label: t.customBefore }]
       : []),
-    { value: "never", label: "Does not repeat" },
-    { value: "daily", label: "Every day" },
-    { value: "weekly", label: "Every week" },
-    { value: "monthly", label: "Every month" },
-    { value: "yearly", label: "Every year" },
+    { value: "never", label: t.never },
+    { value: "daily", label: t.daily },
+    { value: "weekly", label: t.weekly },
+    { value: "monthly", label: t.monthly },
+    { value: "yearly", label: t.yearly },
   ]}
   bind:value={draft.repeat}
   error={problems.repeat}
@@ -62,7 +63,7 @@
 {#if draft.repeat !== "never" && draft.repeat !== "custom"}
   <div class="repeat">
     <TextField
-      label={`Every how many ${units[draft.repeat]}`}
+      label={t.interval[draft.repeat]}
       inputmode="numeric"
       bind:value={draft.interval}
       error={problems.interval}
@@ -70,7 +71,7 @@
     />
     {#if draft.repeat === "weekly"}
       <fieldset>
-        <legend>On these days</legend>
+        <legend>{t.weekdays}</legend>
         {#each week as { value, label } (value)}
           {@const starts = value === weekday(draft.startDay)}
           <Checkbox
@@ -85,18 +86,18 @@
       </fieldset>
     {/if}
     <Select
-      label="Stops"
+      label={t.stops}
       disabled={locked}
       options={[
-        { value: "never", label: "Never" },
-        { value: "until", label: "After a date" },
-        { value: "count", label: "After a number of times" },
+        { value: "never", label: t.stopsNever },
+        { value: "until", label: t.stopsUntil },
+        { value: "count", label: t.stopsCount },
       ]}
       bind:value={draft.ends}
     />
     {#if draft.ends === "until"}
       <TextField
-        label="Last possible day"
+        label={t.lastDay}
         type="date"
         min={draft.startDay}
         max="2200-12-31"
@@ -106,7 +107,7 @@
       />
     {:else if draft.ends === "count"}
       <TextField
-        label="How many times"
+        label={t.count}
         inputmode="numeric"
         required
         bind:value={draft.count}

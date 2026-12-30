@@ -7,6 +7,7 @@ import {
   type DraftReminder,
 } from "./reminders.ts";
 import { addDays, clockMinutes, dateFormat, today } from "./month.ts";
+import { texts } from "./texts/index.ts";
 
 /** How the form ends. */
 export type Result =
@@ -199,27 +200,28 @@ const incomplete = (day: string, time: string | undefined, enter: string) =>
     ? enter
     : known(day)
       ? undefined
-      : "Choose a date from 1800 to 2200.";
+      : texts().wrong.years;
 
 /**
  * What a person has to correct before the server is asked. Other programs may have stored
  * what this form would not, so only what the person changed `before` is checked.
  */
 export function check(draft: Draft, before?: Draft): Problems {
+  const t = texts().wrong;
   const found: Problems = {};
   const changes = before ? changesOf(before, draft) : fieldsOf(draft);
-  if ("title" in changes && !draft.title.trim()) found.title = "Enter a title.";
+  if ("title" in changes && !draft.title.trim()) found.title = t.title;
   if (changes.start ?? changes.end) {
     const time = (text: string) => (draft.allDay ? undefined : text);
     const start = incomplete(
       draft.startDay,
       time(draft.startTime),
-      "Enter when it starts.",
+      t.start,
     );
     const end = incomplete(
       draft.endDay,
       time(draft.endTime),
-      "Enter when it ends.",
+      t.end,
     );
     if (start) found.start = start;
     if (end) found.end = end;
@@ -227,18 +229,18 @@ export function check(draft: Draft, before?: Draft): Problems {
       const at = (day: string, time: string) =>
         day + (draft.allDay ? "" : time);
       if (at(draft.endDay, draft.endTime) < at(draft.startDay, draft.startTime))
-        found.end = "End after the start.";
+        found.end = t.endFirst;
     }
   }
   if (changes.repeat && draft.repeat !== "custom") {
-    if (!whole(draft.interval, 999)) found.interval = "Enter 1 to 999.";
+    if (!whole(draft.interval, 999)) found.interval = t.interval;
     if (
       draft.ends === "until" &&
       !(known(draft.until) && draft.until >= draft.startDay)
     )
-      found.until = "Choose a date on or after the start.";
+      found.until = t.until;
     if (draft.ends === "count" && !whole(draft.count, 9999))
-      found.count = "Enter 1 to 9,999.";
+      found.count = t.count;
   }
   const lines = wrongLines(
     draft.reminders,
@@ -290,9 +292,9 @@ function repeatOf(draft: Draft): Repeat | null {
 export function missingDates(draft: Draft): string | undefined {
   const day = Number(draft.startDay.slice(8));
   if (draft.repeat === "monthly" && day > 28)
-    return `Months without a day ${String(day)} are left out.`;
+    return texts().repeat.shortMonths(day);
   if (draft.repeat === "yearly" && draft.startDay.endsWith("-02-29"))
-    return "Only leap years have February 29. Other years are left out.";
+    return texts().repeat.leapYears;
   return undefined;
 }
 
@@ -316,69 +318,63 @@ export function inWords(
   after: Draft,
   locale: string,
   /** For a rule that the form cannot show. */
-  custom = "As before",
+  custom = texts().repeat.before,
 ): [string, string][] {
+  const { fields: t, repeat: r } = texts();
   const changes = changesOf(before, after);
   const date = (day: string) =>
-    known(day) ? dateFormat(locale, { dateStyle: "long" })(day) : day || "None";
+    known(day) ? dateFormat(locale, { dateStyle: "long" })(day) : day || t.none;
   const moment = (day: string, time: string) =>
     after.allDay ? date(day) : `${date(day)}, ${time}`;
   const named = dateFormat(locale, { weekday: "long" });
   const repeat = (repeat: Repeat | null | undefined) => {
-    if (!repeat) return "Does not repeat";
+    if (!repeat) return r.never;
     const { frequency, interval, weekdays: days, until, count } = repeat;
     if (frequency === "custom") return custom;
     return [
       interval === 1
-        ? `Every ${units[frequency].slice(0, -1)}`
-        : `Every ${after.interval} ${units[frequency]}`,
+        ? r[frequency]
+        : r.every(after.interval, frequency),
       ...(days?.length
-        ? ["on " + days.map((day) => named(onDay(day))).join(", ")]
+        ? [r.on(days.map((day) => named(onDay(day))).join(", "))]
         : []),
-      ...(until ? ["until " + date(until)] : []),
-      ...(count ? [`${String(count)} times`] : []),
+      ...(until ? [r.until(date(until))] : []),
+      ...(count ? [r.times(count)] : []),
     ].join(", ");
   };
   const { title, start, end, reminders, location, notes } = changes;
   const words: [string, string][] = [];
-  if (title !== undefined) words.push(["Title", title]);
-  if (start) words.push(["Starts", moment(after.startDay, after.startTime)]);
-  if (end) words.push(["Ends", moment(after.endDay, after.endTime)]);
+  if (title !== undefined) words.push([t.title, title]);
+  if (start) words.push([t.starts, moment(after.startDay, after.startTime)]);
+  if (end) words.push([t.ends, moment(after.endDay, after.endTime)]);
   if (
     !after.allDay &&
     (after.zone !== before.zone || after.endZone !== before.endZone)
   )
     words.push([
-      "Time zone",
+      t.timeZone,
       [...new Set([after.zone, after.endZone])].map(zoneName).join(", "),
     ]);
-  if ("repeat" in changes) words.push(["Repeats", repeat(changes.repeat)]);
+  if ("repeat" in changes) words.push([t.repeats, repeat(changes.repeat)]);
   if (reminders) {
     const lines = after.reminders.flatMap(({ minutes }) =>
       minutes === undefined
         ? []
         : [reminderWords(minutes, after.allDay, locale)],
     );
-    words.push(["Reminders", lines.join(", ") || "None"]);
+    words.push([t.reminders, lines.join(", ") || t.none]);
   }
-  if (location !== undefined) words.push(["Place", location ?? "None"]);
-  if (notes !== undefined) words.push(["Notes", notes ?? "None"]);
+  if (location !== undefined) words.push([t.place, location ?? t.none]);
+  if (notes !== undefined) words.push([t.notes, notes ?? t.none]);
   return words;
 }
-
-export const units = {
-  daily: "days",
-  weekly: "weeks",
-  monthly: "months",
-  yearly: "years",
-};
 
 /** Some date on a day of the week: 2027-03-01 is a Monday. */
 export const onDay = (day: Weekday) =>
   `2027-03-0${String(weekdays.indexOf(day) + 1)}`;
 
 export const zoneName = (zone: string | undefined) =>
-  zone?.replaceAll("_", " ") ?? "Local time everywhere";
+  zone?.replaceAll("_", " ") ?? texts().fields.everywhere;
 
 /** What the clocks of a zone show, in milliseconds as if they were in UTC. */
 function clocks(at: number, timeZone: string) {

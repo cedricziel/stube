@@ -17,6 +17,7 @@ const TRANSLATED = [
   "web/system/src/settings",
   "web/system/src/settings/security",
   "web/system/src/admin",
+  "server/crates/stube-calendar/web/src",
 ].flatMap((dir) => [`${dir}/*.svelte`, `${dir}/*.ts`]);
 /**
  * The catalogues, the pages that open before the desktop or without an account, and what only
