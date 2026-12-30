@@ -1289,6 +1289,8 @@ void main() {
         }
         await untilShown(tester, find.text('Turn off backup'), 'the settings');
         await tester.tap(find.text('Turn off backup'));
+        await untilShown(tester, find.text('Turn off'), 'the question');
+        await tester.tap(find.text('Turn off'));
         if (!readsFirst) read.complete();
         await untilShown(tester, find.text('Turn backup on'), 'off');
         await until(tester, () => !backup.busy, 'the run to end');

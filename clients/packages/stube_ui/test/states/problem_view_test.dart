@@ -152,4 +152,91 @@ void main() {
     expect(find.text('Retry'), findsNothing);
     expect(find.text('Something went wrong'), findsOneWidget);
   });
+
+  for (final (type, detail, du, sie) in [
+    (
+      'unauthenticated',
+      null,
+      [
+        'Du bist nicht mehr angemeldet',
+        'Melde dich an und versuche es noch einmal.',
+      ],
+      [
+        'Sie sind nicht mehr angemeldet',
+        'Melden Sie sich an und versuchen Sie es noch einmal.',
+      ],
+    ),
+    (
+      'forbidden',
+      'This space is private.',
+      ['Das ist nicht erlaubt', 'Der Server meldet: „This space is private.“'],
+      null,
+    ),
+    // One the app has no words for: the server's own stay readable.
+    ('odd', null, ['Das ging nicht', 'Der Server meldet: „Odd thing“'], null),
+    ('unavailable', null, ['Die Alben fehlen'], null),
+  ]) {
+    testWidgets('problem_view_${type}_in_german', (tester) async {
+      for (final (language, words) in [
+        (StubeLanguage.german, du),
+        (StubeLanguage.germanFormal, sie ?? du),
+      ]) {
+        await tester.pumpWidget(
+          host(
+            StubeLanguageScope(
+              language: language,
+              child: StubeTranslated(
+                child: StubeProblemView(
+                  problem: StubeProblem(
+                    type: 'urn:stube:problem:$type',
+                    title: 'Odd thing',
+                    status: 500,
+                    detail: detail,
+                    extensions: const {'trace_id': 'abc'},
+                  ),
+                  unanswered: 'Die Alben fehlen',
+                  onRetry: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          [
+            for (final text in tester.widgetList<Text>(find.byType(Text)))
+              text.data,
+          ],
+          [...words, if (type != 'forbidden') 'Erneut versuchen'],
+        );
+        expect(find.text('Fehler-ID: abc'), findsOneWidget);
+      }
+    });
+  }
+
+  testWidgets('problem_view_counts_down_in_german', (tester) async {
+    await tester.pumpWidget(
+      host(
+        StubeLanguageScope(
+          language: StubeLanguage.german,
+          child: StubeTranslated(
+            child: StubeProblemView(
+              problem: const StubeProblem(
+                type: 'urn:stube:problem:rate-limited',
+                title: 'Too many requests',
+                status: 429,
+                retryAfter: Duration(seconds: 30),
+              ),
+              onRetry: () {},
+              now: () => DateTime.utc(2026),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Zu oft versucht'), findsOneWidget);
+    expect(find.text('Erneut versuchen in 30 s'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

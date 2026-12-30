@@ -2,7 +2,7 @@
 
 use stube_sdk::Role;
 
-use super::{Common, Device, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
+use super::{Common, Device, HouseholdRefusal, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
 
 pub(super) fn role(role: Role) -> &'static str {
     match role {
@@ -41,6 +41,11 @@ pub(super) const DE: Texts = Texts {
         foreign_form: "Dieses Formular kam nicht von diesem Stube.",
         unreadable_form: "Dieses Formular war nicht lesbar. Lade die Seite neu und versuche es noch einmal.",
         expired_form: "Dieses Formular ist abgelaufen. Lade die Seite neu und versuche es noch einmal.",
+    },
+    household_refusal: HouseholdRefusal {
+        title: "Dieses Konto kann hier nicht verwendet werden",
+        detail: "Die App braucht ein Konto in einem aktiven Haushalt, den sie nutzen kann. Bitte jemanden aus deinem Haushalt um eine Einladung.",
+        return_to_app: "Zurück zur App",
     },
     sign_in: SignIn {
         with_provider: |provider| format!("Mit {provider} anmelden"),

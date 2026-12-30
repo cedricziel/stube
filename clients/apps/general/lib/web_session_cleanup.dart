@@ -15,6 +15,9 @@ import 'texts/hub_texts.dart';
 /// first and load nothing when it returns false, so a session of the account or household that
 /// was left cannot be used.
 ///
+/// It also keeps the pages that are being closed: [settle] waits for them, so a new web session
+/// begins only after the last page is gone. [clear] does not, so a sign-out never waits for one.
+///
 /// The store is shared by every webview of the app. General keeps one account at a time and a
 /// webview session is derived from the account by a new handoff, so clearing it removes no
 /// credential: the refresh token and the account's files are never touched here.
@@ -29,6 +32,23 @@ final class WebSessionCleanup {
   Future<void> _queue = Future<void>.value();
   bool _pending = false;
 
+  final _closing = <Future<bool> Function()>{};
+
+  /// Whether a page that was closed is still there.
+  bool get pageOpen => _closing.isNotEmpty;
+
+  /// Closes a page with [end], which answers whether it is gone and may be called again.
+  void closing(Future<bool> Function() end) {
+    _closing.add(end);
+    unawaited(_close(end));
+  }
+
+  Future<bool> _close(Future<bool> Function() end) async {
+    final gone = await end();
+    if (gone) _closing.remove(end);
+    return gone;
+  }
+
   /// Whether the last clear failed, so a webview session may still exist.
   bool get pending => _pending;
 
@@ -39,8 +59,13 @@ final class WebSessionCleanup {
     return done;
   }
 
-  /// Clears only when an earlier clear failed. Returns whether no session can be left.
-  Future<bool> settle() {
+  /// Closes the pages that are still there, then clears only when an earlier clear failed.
+  /// Returns whether no page and no session can be left.
+  Future<bool> settle() async {
+    while (_closing.isNotEmpty) {
+      final gone = await Future.wait([..._closing].map(_close));
+      if (gone.contains(false)) return false;
+    }
     final done = _queue.then((_) async => !_pending || await _clearNow());
     _queue = done;
     return done;

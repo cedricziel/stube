@@ -1,7 +1,7 @@
 //! German with "Sie": only the texts that differ from the ones with "du".
 
 use super::de::{DE, role};
-use super::{Common, Device, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
+use super::{Common, Device, HouseholdRefusal, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
 
 pub(super) const DE_FORMAL: Texts = Texts {
     common: Common {
@@ -20,6 +20,10 @@ pub(super) const DE_FORMAL: Texts = Texts {
         unreadable_form: "Dieses Formular war nicht lesbar. Laden Sie die Seite neu und versuchen Sie es noch einmal.",
         expired_form: "Dieses Formular ist abgelaufen. Laden Sie die Seite neu und versuchen Sie es noch einmal.",
         ..DE.common
+    },
+    household_refusal: HouseholdRefusal {
+        detail: "Die App braucht ein Konto in einem aktiven Haushalt, den sie nutzen kann. Bitten Sie jemanden aus Ihrem Haushalt um eine Einladung.",
+        ..DE.household_refusal
     },
     sign_in: SignIn {
         intro: "Geben Sie Ihren Benutzernamen ein, um weiterzumachen.",

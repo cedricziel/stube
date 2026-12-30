@@ -348,7 +348,85 @@ class EnglishHubTexts extends HubTexts {
   String get oldWebDataLeft =>
       "Web sign-in data from before couldn't be removed from this phone yet, so nothing was loaded.";
   @override
+  String get lastPageOpen =>
+      "The page from before hasn't closed yet, so nothing was loaded.";
+  @override
   String get noWebView => "Hub couldn't start the web view.";
+
+  @override
+  String get notificationSettings => 'Notification settings';
+  @override
+  String get loadingNotifications => 'Loading notifications';
+  @override
+  String get notificationsNotLoaded => "Couldn't load notifications";
+  @override
+  String get moreNotificationsNotLoaded => "Couldn't load more notifications.";
+  @override
+  String get notificationsNotRefreshed =>
+      "Couldn't refresh. This list may be out of date.";
+  @override
+  String get markAllRead => 'Mark all read';
+  @override
+  String get notMarkedRead => "Couldn't mark them read.";
+  @override
+  String get noNotifications => 'No notifications';
+  @override
+  String get showMore => 'Show more';
+  @override
+  String fromPerson(String name) => 'From $name';
+  @override
+  String get fromFormerMember => 'From someone who left';
+  @override
+  String get unread => 'Unread';
+  @override
+  String dismiss(String notice) => 'Dismiss $notice';
+  @override
+  String get notDismissed => "Couldn't dismiss the notification.";
+  @override
+  String get noLongerAvailable => 'This is no longer available';
+  @override
+  String get notOpened => "Couldn't open that. Try again.";
+  @override
+  String get loadingNotificationSettings => 'Loading notification settings';
+  @override
+  String get notificationSettingsNotLoaded =>
+      "Couldn't load notification settings";
+  @override
+  String get settingNotChanged => "Couldn't change that setting.";
+  @override
+  String get nothingToSwitch => 'Nothing to switch yet';
+  @override
+  String get notifyAbout => 'Notify me about';
+  @override
+  String get searchWords => 'Search words';
+  @override
+  String get startSearch => 'Search';
+  @override
+  String get notSearched => "Couldn't search this household";
+  @override
+  String get resultNotOpened => "Couldn't open this item.";
+  @override
+  String get someResultsElsewhere => "Some results can't be opened in Hub.";
+  @override
+  String get nextResults => 'Next results';
+  @override
+  String get noMatches => 'No matches';
+  @override
+  String get note => 'Note';
+  @override
+  String get taskList => 'List';
+  @override
+  String get album => 'Album';
+  @override
+  String get track => 'Track';
+  @override
+  String get artist => 'Artist';
+  @override
+  String get appsNotLoaded => "Couldn't load your apps";
+  @override
+  String get appsNotRefreshed => "Couldn't refresh your apps.";
+  @override
+  String get openOfflineFolder => 'Open offline folder';
 }
 
 String _named(String greeting, String name) =>

@@ -167,6 +167,10 @@ assert doc["paths"]["/.well-known/stube"]["get"], doc
 assert "/api/openapi.json" not in doc["paths"], doc
 assert doc["paths"]["/api/tables/v1/tables"]["post"]["operationId"] == "createTable"
 assert doc["paths"]["/api/tables/v1/tables/{id}/fields"]["post"]["operationId"] == "addTableField"
+assert doc["paths"]["/api/tables/v1/apps"]["get"]["operationId"] == "listTableApps", doc
+assert doc["paths"]["/api/tables/v1/apps"]["post"]["operationId"] == "publishTableApp", doc
+assert doc["paths"]["/api/tables/v1/apps/{id}"]["get"]["operationId"] == "getTableApp", doc
+assert doc["paths"]["/api/tables/v1/apps/{id}"]["delete"]["operationId"] == "unpublishTableApp", doc
 assert doc["paths"]["/api/tables/v1/tables/{id}/rows"]["get"]["operationId"] == "listTableRows"
 assert doc["paths"]["/api/tables/v1/tables/{id}/rows/{row}"]["patch"]["operationId"] == "editTableRow"
 assert doc["paths"]["/api/tables/v1/tables/{id}/members"]["get"]["operationId"] == "listTableMembers"

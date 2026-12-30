@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../texts/hub_texts.dart';
 import 'notifications_controller.dart';
 
 /// Which new notices the person gets, one switch per category. A switch applies at once.
@@ -53,6 +54,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
 
   Future<void> _set(String id, {required bool inApp}) async {
     final messenger = ScaffoldMessenger.of(context);
+    final failure = HubTexts.of(context).settingNotChanged;
     setState(() {
       _saving.add(id);
       _show(id, inApp);
@@ -70,11 +72,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
       if (mounted) setState(() => _show(id, !inApp));
       // Said also after going back, but not to whoever is signed in once these are dropped.
       if (widget.controller.disposed || !messenger.mounted) return;
-      showStubeToast(
-        messenger,
-        "Couldn't change that setting.",
-        kind: StubeToastKind.error,
-      );
+      showStubeToast(messenger, failure, kind: StubeToastKind.error);
     } finally {
       if (mounted) setState(() => _saving.remove(id));
     }
@@ -86,32 +84,33 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
   ];
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Notification settings')),
-    body: _body(context),
+  Widget build(BuildContext context) => StubeTranslated(
+    child: Scaffold(
+      appBar: AppBar(title: Text(HubTexts.of(context).notificationSettings)),
+      body: Builder(builder: _body),
+    ),
   );
 
   Widget _body(BuildContext context) {
+    final says = HubTexts.of(context);
     final categories = _categories;
     if (categories == null) {
       final problem = _problem;
       return problem == null
-          ? const StubeLoading(label: 'Loading notification settings')
+          ? StubeLoading(label: says.loadingNotificationSettings)
           : StubeProblemView(
               problem: problem,
+              unanswered: says.notificationSettingsNotLoaded,
               onRetry: () => unawaited(_load()),
             );
     }
     if (categories.isEmpty) {
-      return const StubeEmptyState(
-        icon: 'bell',
-        title: 'Nothing to switch yet',
-      );
+      return StubeEmptyState(icon: 'bell', title: says.nothingToSwitch);
     }
     return ListView(
       children: [
         StubeSettingsGroup(
-          title: 'Notify me about',
+          title: says.notifyAbout,
           children: [
             for (final category in categories)
               StubeSwitchTile(

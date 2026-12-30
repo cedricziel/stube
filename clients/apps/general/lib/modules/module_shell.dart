@@ -492,6 +492,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     NotificationsController notices,
     Notice notice,
   ) async {
+    final says = HubTexts.of(context);
     bool current() => mounted && identical(_notices, notices);
     void say(String message) {
       if (!current()) return;
@@ -512,11 +513,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         onAuthenticationFailure: _endSession,
       )([subject.id]);
     } on StubeProblem catch (problem) {
-      if (problem.status != 404) return say(_notOpened);
-      say(_gone);
+      if (problem.status != 404) return say(says.notOpened);
+      say(says.noLongerAvailable);
       return notices.drop(notice);
     } on Object {
-      return say(_notOpened);
+      return say(says.notOpened);
     }
     if (!current()) return;
     final path = found
@@ -524,7 +525,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         .firstOrNull
         ?.deepLink;
     if (path == null) {
-      say(_gone);
+      say(says.noLongerAvailable);
       return notices.drop(notice);
     }
     unawaited(notices.markRead(notice));
@@ -554,11 +555,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       if (error != null) say(error);
       return;
     }
-    if (!await _openModuleInBrowser(url)) say(_notOpened);
+    if (!await _openModuleInBrowser(url)) say(says.notOpened);
   }
-
-  static const _gone = 'This is no longer available';
-  static const _notOpened = "Couldn't open that. Try again.";
 
   @override
   void dispose() {
@@ -1184,50 +1182,56 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
     String address(SearchItem item) =>
         '$origin/app/${item.type_}/${Uri.encodeComponent(item.id)}';
-    String? source(SearchItem item) {
+    ({String label, String icon})? source(SearchItem item, HubTexts says) {
+      ({String label, String icon}) row(
+        String icon,
+        String app, [
+        String? detail,
+      ]) => (label: [app, ?detail].join(' · '), icon: icon);
       final url = address(item);
       if ((item.type_ == 'files/file' || item.type_ == 'files/folder') &&
           _hostsFiles &&
           FilesLink.parse(url, origin).$1?.id == item.id) {
         // The endings that Files opens as a note.
         final note = RegExp(r'\.(md|markdown)$', caseSensitive: false);
-        return item.type_ == 'files/file' && note.hasMatch(item.title)
-            ? 'Files · Note'
-            : 'Files';
+        final isNote = item.type_ == 'files/file' && note.hasMatch(item.title);
+        return row(item.icon, says.files, isNote ? says.note : null);
       }
       if (_hostsTasks && _tasksPath(item) != null) {
-        return item.type_ == 'tasks/list' ? 'Tasks · List' : 'Tasks';
+        final isList = item.type_ == 'tasks/list';
+        return row('list', says.tasks, isList ? says.taskList : null);
       }
       if (item.type_ == 'photos/asset' &&
           _photosPath(url) == '/asset/${item.id}') {
-        return 'Photos';
+        return row('photos', says.photos);
       }
       if (item.type_ == 'photos/album' &&
           _photosPath(url) == '/album/${item.id}') {
-        return 'Photos · Album';
+        return row('photos', says.photos, says.album);
       }
-      final kind = switch (item.type_) {
-        'music/track' => 'Track',
-        'music/album' => 'Album',
-        'music/artist' => 'Artist',
+      final music = switch (item.type_) {
+        'music/track' => says.track,
+        'music/album' => says.album,
+        'music/artist' => says.artist,
         _ => null,
       };
-      if (kind != null &&
+      final kind = item.type_.split('/').last;
+      if (music != null &&
           _hostsMusic &&
-          musicObjectPath(item.id) == '/${kind.toLowerCase()}/${item.id}') {
-        return 'Music · $kind';
+          musicObjectPath(item.id) == '/$kind/${item.id}') {
+        return row('music', says.music, music);
       }
       if (item.type_ == 'contacts/card' &&
           _hostsContacts &&
           contactPath(item.id) != null) {
         // The server's words end with the address book, Private or Household.
-        return ['Contacts', ?item.subtitle].join(' · ');
+        return row('user', says.contacts, item.subtitle);
       }
       if (item.type_ == 'calendar/event' &&
           _hostsCalendar &&
           eventPath(item.id, item.deepLink) != null) {
         // The next day of the event, and its calendar.
-        return ['Calendar', ?item.subtitle].join(' · ');
+        return row('calendar', says.calendar, item.subtitle);
       }
       return null;
     }
@@ -1249,7 +1253,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         source: source,
         open: (item, fresh) async {
           bool active() => current() && fresh();
-          if (!active() || source(item) == null) return false;
+          if (!active()) return false;
+          if (source(item, HubTexts.of(context)) == null) return false;
           switch (item.type_.split('/').first) {
             case 'tasks':
               navigator.pop();
@@ -2017,7 +2022,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final keep = _modules.value != null && !_mustSignInAgain(problem);
     if (keep) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Couldn't refresh your apps.")),
+        SnackBar(content: Text(HubTexts.of(context).appsNotRefreshed)),
       );
       return;
     }
@@ -2089,40 +2094,44 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final problem = _problem;
     if (problem != null) {
-      return Scaffold(
-        body: SafeArea(
-          child: Column(
-            children: <Widget>[
-              Expanded(
-                child: StubeProblemView(
-                  problem: problem,
-                  onRetry: _mustSignInAgain(problem)
-                      ? null
-                      : () => unawaited(_refresh()),
-                ),
-              ),
-              if (_mustSignInAgain(problem))
-                Padding(
-                  padding: EdgeInsets.all(
-                    Theme.of(context).extension<StubeTokens>()!.space4,
-                  ),
-                  child: FilledButton(
-                    onPressed: widget.onSignInAgain,
-                    child: const Text('Sign in again'),
+      final says = HubTexts.of(context);
+      return StubeTranslated(
+        child: Scaffold(
+          body: SafeArea(
+            child: Column(
+              children: <Widget>[
+                Expanded(
+                  child: StubeProblemView(
+                    problem: problem,
+                    unanswered: says.appsNotLoaded,
+                    onRetry: _mustSignInAgain(problem)
+                        ? null
+                        : () => unawaited(_refresh()),
                   ),
                 ),
-              if (_paired case final paired?)
-                Padding(
-                  padding: EdgeInsets.all(
-                    Theme.of(context).extension<StubeTokens>()!.space4,
+                if (_mustSignInAgain(problem))
+                  Padding(
+                    padding: EdgeInsets.all(
+                      Theme.of(context).extension<StubeTokens>()!.space4,
+                    ),
+                    child: FilledButton(
+                      onPressed: widget.onSignInAgain,
+                      child: Text(says.signInOnceMore),
+                    ),
                   ),
-                  child: TextButton(
-                    onPressed: () =>
-                        _openAccountPage(offline: true, paired: paired),
-                    child: const Text('Open offline folder'),
+                if (_paired case final paired?)
+                  Padding(
+                    padding: EdgeInsets.all(
+                      Theme.of(context).extension<StubeTokens>()!.space4,
+                    ),
+                    child: TextButton(
+                      onPressed: () =>
+                          _openAccountPage(offline: true, paired: paired),
+                      child: Text(says.openOfflineFolder),
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       );

@@ -267,6 +267,56 @@ class GermanPhotosTexts extends PhotosTexts {
   String signOutWaiting(int count) => count == 1
       ? '1 Objekt ist noch nicht gesichert. Beim Abmelden wird es nicht gelöscht, und solange du abgemeldet bist, wird nichts gesichert.'
       : '$count Objekte sind noch nicht gesichert. Beim Abmelden werden sie nicht gelöscht, und solange du abgemeldet bist, wird nichts gesichert.';
+
+  @override
+  String get shareNewPhotosQuestion => 'Auch neue Fotos teilen?';
+
+  @override
+  String get sharingUnknown =>
+      'Stube konnte nicht prüfen, ob dabei ein geteiltes Album gefüllt wird. Neue Fotos in einem geteilten Album werden automatisch geteilt, mit dem darin gespeicherten Standort.';
+
+  @override
+  String get newPhoneAlbumPhotosShared =>
+      'Neue Fotos aus den Alben dieses Geräts werden automatisch geteilt, mit dem darin gespeicherten Standort.';
+
+  @override
+  String get turnOff => 'Ausschalten';
+
+  @override
+  String get turnOffBackupQuestion => 'Sicherung ausschalten?';
+
+  @override
+  String get turnOffBackupMeaning =>
+      'Von diesem Gerät wird nichts Neues mehr gesichert. Was in Stube und auf diesem Gerät ist, bleibt.';
+
+  @override
+  String get readingSettings => 'Sicherungseinstellungen werden gelesen';
+
+  @override
+  String get saved => 'Gespeichert.';
+
+  @override
+  String get backupOff =>
+      'Die Sicherung ist aus. Was in Stube und auf diesem Gerät ist, bleibt.';
+
+  @override
+  String get turnBackupOn => 'Sicherung einschalten';
+
+  @override
+  String get albumsInStube => 'Alben in Stube';
+
+  @override
+  String get createPhoneAlbums => 'Meine Telefonalben in Stube anlegen';
+
+  @override
+  String get onlyAdded =>
+      'Fotos und Videos werden nur hinzugefügt. In Stube wird nichts gelöscht.';
+
+  @override
+  String get turnOffBackup => 'Sicherung ausschalten';
+
+  @override
+  String get backedUpStays => 'Was schon gesichert ist, bleibt';
 }
 
 /// Photos in German with "Sie": only the texts that differ.

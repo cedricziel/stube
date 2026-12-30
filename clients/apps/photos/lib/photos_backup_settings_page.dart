@@ -8,9 +8,9 @@ import 'backup/automatic_backup.dart';
 import 'backup/backup_policy.dart';
 import 'device_word.dart';
 import 'photos_backup_album_choice.dart';
-import 'photos_backup_automatic_tile.dart';
 import 'texts/backup_rules_words.dart';
 import 'texts/backup_rules_words_en.dart';
+import 'texts/photos_texts.dart';
 
 /// What a set-up phone backs up, and when.
 @immutable
@@ -97,13 +97,6 @@ final class PhotosBackupChoices {
 /// An album backup fills that others see: with the household, or with [people] people.
 typedef SharedPhoneAlbum = ({String title, int people, bool household});
 
-/// Who sees [album], as words after "with".
-String sharedAlbumAudience(SharedPhoneAlbum album) => album.household
-    ? 'your household'
-    : album.people == 1
-    ? '1 person'
-    : '${album.people} people';
-
 /// What the settings of a set-up backup read and change.
 final class PhotosBackupSettings {
   /// Settings over the phone's [albums].
@@ -118,6 +111,7 @@ final class PhotosBackupSettings {
     this.scheduleFailure,
     this.sharedWith,
     this.newlyShared,
+    this.sharedWithPhoneAlbums,
   });
 
   /// The phone's albums to pick from.
@@ -151,6 +145,10 @@ final class PhotosBackupSettings {
   )?
   newlyShared;
 
+  /// The shared albums that turning phone albums on would fill. It throws when that cannot be
+  /// found out. Null where there is no way to ask.
+  final Future<List<SharedPhoneAlbum>> Function()? sharedWithPhoneAlbums;
+
   /// Turns backup off. False and a throw as for [save].
   final Future<bool> Function() turnOff;
 
@@ -167,9 +165,8 @@ final class PhotosBackupSettings {
 enum _Outcome { none, busy, saved, late, failed }
 
 /// The settings of this phone's backup (mobile-apps A36): phone albums in Stube, and turning
-/// backup off. The choices are saved when the person presses
-/// "Save"; turning off and on applies at once. Nothing is deleted by any of it. When it runs is
-/// on the Backup screen itself.
+/// backup off. Everything applies at once; what would share photos or end the backup asks first.
+/// Nothing is deleted by any of it. When it runs is on the Backup screen itself.
 ///
 /// It is a page body: put it under a `Scaffold`.
 class PhotosBackupSettingsPage extends StatefulWidget {
@@ -187,7 +184,6 @@ class PhotosBackupSettingsPage extends StatefulWidget {
 class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
   Future<List<SharedPhoneAlbum>>? _shared;
   PhotosBackupChoices? _saved;
-  var _choices = const PhotosBackupChoices();
   var _unreadable = false;
   var _outcome = _Outcome.none;
 
@@ -196,6 +192,10 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
     super.initState();
     unawaited(_read());
   }
+
+  PhotosTexts get _says => PhotosTexts.of(context);
+
+  BackupRulesWords get _rules => _says.backupWords.rules;
 
   Future<void> _read() async {
     _askShared();
@@ -213,7 +213,6 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
     setState(() {
       _saved = saved;
       _unreadable = saved == null;
-      if (saved != null) _choices = saved;
     });
   }
 
@@ -232,7 +231,7 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
     if (!mounted) return;
     setState(() {
       _outcome = outcome;
-      if (outcome != _Outcome.failed) _saved = _choices = then;
+      if (outcome != _Outcome.failed) _saved = then;
       // Who sees the albums depends on which ones backup fills now.
       _askShared();
     });
@@ -243,27 +242,93 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
     _shared = sharedWith == null ? null : (Future.sync(sharedWith)..ignore());
   }
 
-  void _change(PhotosBackupChoices choices) => setState(() {
-    _choices = choices;
-    _outcome = _Outcome.none;
-  });
+  /// Saves the switch at once. Turning it on asks first where it would fill a shared album; a
+  /// Cancel leaves the switch where it was.
+  Future<void> _phoneAlbums(PhotosBackupChoices saved, bool on) async {
+    final next = saved.copyWith(phoneAlbums: on);
+    if (on && !await _mayShare()) return;
+    if (!mounted) return;
+    await _apply(() => widget.settings.save(next), next);
+  }
+
+  Future<bool> _mayShare() async {
+    final ask = widget.settings.sharedWithPhoneAlbums;
+    if (ask == null) return true;
+    setState(() => _outcome = _Outcome.busy);
+    List<SharedPhoneAlbum>? shared;
+    try {
+      shared = await ask();
+    } on Object {
+      // Asked about below.
+    }
+    if (!mounted) return false;
+    setState(() => _outcome = _Outcome.none);
+    if (shared != null && shared.isEmpty) return true;
+    final says = _says;
+    return _ask(
+      title: says.shareNewPhotosQuestion,
+      words: shared == null
+          ? says.sharingUnknown
+          : [
+              for (final album in shared)
+                _rules.isShared(
+                  album.title,
+                  household: album.household,
+                  people: album.people,
+                ),
+              says.newPhoneAlbumPhotosShared,
+            ].join(' '),
+      confirm: _rules.turnOn,
+    );
+  }
+
+  Future<void> _turnOff(PhotosBackupChoices saved) async {
+    final sure = await _ask(
+      title: _says.turnOffBackupQuestion,
+      words: _says.turnOffBackupMeaning,
+      confirm: _says.turnOff,
+    );
+    if (!sure || !mounted) return;
+    await _apply(widget.settings.turnOff, saved.copyWith(off: true));
+  }
+
+  Future<bool> _ask({
+    required String title,
+    required String words,
+    required String confirm,
+  }) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => StubeTranslated(
+          child: Builder(
+            builder: (context) => StubeConfirmDialog(
+              title: title,
+              body: Text(words),
+              cancelLabel: StubeTexts.of(context).cancel,
+              confirmLabel: confirm,
+              onCancel: () => Navigator.pop(context, false),
+              onConfirm: () => Navigator.pop(context, true),
+            ),
+          ),
+        ),
+      ) ??
+      false;
 
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final says = _says;
     if (_unreadable) {
       return Padding(
         padding: EdgeInsets.all(tokens.space4),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            const StubeMessageBlock.error(
-              message: 'Your backup settings could not be read.',
-            ),
+            StubeMessageBlock.error(message: _rules.unreadable),
             TextButton(
               key: const ValueKey('photos-backup-settings-read-again'),
               onPressed: _read,
-              child: const Text('Try again'),
+              child: Text(says.tryAgain),
             ),
           ],
         ),
@@ -271,7 +336,7 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
     }
     final saved = _saved;
     if (saved == null) {
-      return const StubeLoading(label: 'Reading your backup settings');
+      return StubeLoading(label: says.readingSettings);
     }
     final busy = _outcome == _Outcome.busy;
     final failure = widget.settings.scheduleFailure?.call();
@@ -279,19 +344,18 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
       liveRegion: true,
       child: switch (_outcome) {
         _Outcome.none || _Outcome.busy => const SizedBox.shrink(),
+        _Outcome.saved when failure == null => const SizedBox.shrink(),
         _Outcome.saved || _Outcome.late => StubeMessageBlock.info(
           message: [
-            'Saved.',
-            if (_outcome == _Outcome.late)
-              'Something already being sent may still finish.'
-            else if (failure == null)
-              'Nothing was deleted.',
-            ?failure?.message,
+            says.saved,
+            if (_outcome == _Outcome.late) _rules.mayStillFinish,
+            ?switch (failure) {
+              null => null,
+              final failure => _rules.scheduleFailed(failure, deviceWord()),
+            },
           ].join(' '),
         ),
-        _Outcome.failed => const StubeMessageBlock.error(
-          message: 'That could not be saved. Try again.',
-        ),
+        _Outcome.failed => StubeMessageBlock.error(message: _rules.notSaved),
       },
     );
     if (saved.off) {
@@ -301,14 +365,9 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
           children: <Widget>[
             Semantics(
               liveRegion: true,
-              child: StubeMessageBlock.info(
-                message:
-                    'Backup is off. What is on Stube and on this ${deviceWord()} '
-                    'stays.',
-              ),
+              child: StubeMessageBlock.info(message: says.backupOff),
             ),
-            // That it was saved and nothing deleted is what the sentence above says.
-            if (_outcome != _Outcome.saved || failure != null) said,
+            said,
           ],
         ),
         actions: <Widget>[
@@ -320,59 +379,61 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
                     await widget.settings.turnOn();
                     return true;
                   }, saved.copyWith(off: false)),
-            child: const Text('Turn backup on'),
+            child: Text(says.turnBackupOn),
           ),
         ],
       );
     }
-    return StubeActionPage(
-      body: Column(
+    final on = saved.phoneAlbumsOn;
+    return SingleChildScrollView(
+      padding: EdgeInsets.all(tokens.space2),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           StubeSettingsGroup(
-            title: 'Albums in Stube',
+            title: says.albumsInStube,
+            card: true,
             children: <Widget>[
-              StubeSwitchTile(
-                title: 'Create my phone albums in Stube',
-                subtitle: 'Photos and videos are only added. Nothing in Stube is deleted.',
-                value: _choices.phoneAlbumsOn,
-                onChanged: busy
-                    ? null
-                    : (on) => _change(_choices.copyWith(phoneAlbums: on)),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  StubeSwitchTile(
+                    title: says.createPhoneAlbums,
+                    subtitle: says.onlyAdded,
+                    value: on,
+                    onChanged: busy
+                        ? null
+                        : (next) => unawaited(_phoneAlbums(saved, next)),
+                  ),
+                  if (on)
+                    if (_shared case final shared?)
+                      SharedPhoneAlbumsNotice(
+                        shared,
+                        divided: true,
+                        words: _rules,
+                      ),
+                ],
               ),
-              if (_choices.phoneAlbumsOn)
-                if (_shared case final shared?) SharedPhoneAlbumsNotice(shared),
             ],
           ),
-          SizedBox(height: tokens.space4),
-          TextButton(
-            key: const ValueKey('photos-backup-settings-turn-off'),
-            onPressed: busy
-                ? null
-                : () => _apply(
-                    widget.settings.turnOff,
-                    saved.copyWith(off: true),
-                  ),
-            child: const Text('Turn off backup'),
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+            child: said,
+          ),
+          StubeSettingsGroup(
+            card: true,
+            children: <Widget>[
+              StubeValueTile(
+                key: const ValueKey('photos-backup-settings-turn-off'),
+                title: says.turnOffBackup,
+                value: says.backedUpStays,
+                destructive: true,
+                onTap: busy ? null : () => unawaited(_turnOff(saved)),
+              ),
+            ],
           ),
         ],
       ),
-      // What a press said stays beside the button, however long the albums are.
-      actions: <Widget>[
-        said,
-        FilledButton(
-          key: const ValueKey('photos-backup-settings-save'),
-          onPressed: busy || _choices == saved
-              ? null
-              : () {
-                  final choices = _choices;
-                  unawaited(
-                    _apply(() => widget.settings.save(choices), choices),
-                  );
-                },
-          child: Text(busy ? 'Saving…' : 'Save'),
-        ),
-      ],
     );
   }
 }
@@ -382,12 +443,16 @@ class SharedPhoneAlbumsNotice extends StatelessWidget {
   /// The notice over what is being read.
   const SharedPhoneAlbumsNotice(
     this.shared, {
+    this.divided = false,
     this.words = const EnglishBackupRulesWords(),
     super.key,
   });
 
   /// The words, in the screen's language.
   final BackupRulesWords words;
+
+  /// Whether a line sets it off from a row above it.
+  final bool divided;
 
   /// The albums that are shared.
   final Future<List<SharedPhoneAlbum>> shared;
@@ -400,11 +465,19 @@ class SharedPhoneAlbumsNotice extends StatelessWidget {
       builder: (context, read) {
         final albums = read.data ?? const [];
         if (!read.hasError && albums.isEmpty) return const SizedBox.shrink();
-        return Padding(
-          padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+        final notice = Padding(
+          padding:
+              EdgeInsets.symmetric(horizontal: tokens.space4) +
+              (divided
+                  ? EdgeInsets.symmetric(vertical: tokens.space3)
+                  : EdgeInsets.zero),
           child: read.hasError
-              ? StubeMessageBlock.error(message: words.couldNotCheckShared)
+              ? StubeMessageBlock.error(
+                  plain: true,
+                  message: words.couldNotCheckShared,
+                )
               : StubeMessageBlock.info(
+                  plain: true,
                   message: [
                     for (final album in albums)
                       words.isShared(
@@ -415,6 +488,11 @@ class SharedPhoneAlbumsNotice extends StatelessWidget {
                     words.newFromTheseAreShared,
                   ].join('\n'),
                 ),
+        );
+        if (!divided) return notice;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[const Divider(height: 1), notice],
         );
       },
     );

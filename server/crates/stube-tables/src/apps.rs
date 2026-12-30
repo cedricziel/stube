@@ -1,7 +1,7 @@
 //! Household launcher publications. Records remains the authority for access.
 use std::collections::BTreeSet;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use stube_sdk::{
     CoreProblem, GlobalId, HouseholdTx, IdempotencyCompletion, ModuleCtx, Principal, Problem,
     StoredResponse, TxScope,
@@ -20,7 +20,7 @@ pub(super) fn app_type() -> AuthzTypeDef {
 }
 
 /// A launcher identity and the original table it opens.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct App {
     /// Stable until removal.
     pub id: GlobalId,
@@ -96,11 +96,25 @@ pub async fn get(ctx: &ModuleCtx, actor: &Principal, id: Uuid) -> Result<App, Pr
     Ok(entry)
 }
 
-async fn owner_tx(ctx: &ModuleCtx, actor: &Principal, table: Uuid) -> Result<HouseholdTx, Problem> {
-    let records = ctx.records().map_err(|e| Problem::internal(&e))?;
-    if records.open(actor, table).await?.role != Role::Owner {
+/// Recheck that the caller may still manage the table named by a stored answer.
+///
+/// # Errors
+/// Returns not-found when the table is hidden and forbidden for a visible non-owner.
+pub async fn reauthorize(ctx: &ModuleCtx, actor: &Principal, table: Uuid) -> Result<(), Problem> {
+    let role = ctx
+        .records()
+        .map_err(|e| Problem::internal(&e))?
+        .open(actor, table)
+        .await?
+        .role;
+    if role != Role::Owner {
         return Err(Problem::core(CoreProblem::Forbidden));
     }
+    Ok(())
+}
+
+async fn owner_tx(ctx: &ModuleCtx, actor: &Principal, table: Uuid) -> Result<HouseholdTx, Problem> {
+    reauthorize(ctx, actor, table).await?;
     // Ownership is immutable. Serialize membership changes with publication and
     // check the account again after acquiring the household authorization lock.
     let mut tx = ctx.begin(&TxScope::from_principal(actor)?).await?;

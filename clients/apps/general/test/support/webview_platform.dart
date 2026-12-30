@@ -162,6 +162,9 @@ class HostController extends FakeController {
   /// running, as on iPhone and Mac.
   String? shown;
 
+  /// Whether the page stays although a blank one was asked for.
+  bool staysOpen = false;
+
   /// The page posts [message] to the channel `name`, as `postMessage` does.
   void post(String name, String message) =>
       channels[name]!.onMessageReceived(JavaScriptMessage(message: message));
@@ -189,6 +192,7 @@ class HostController extends FakeController {
   Future<void> loadHtmlString(String html, {String? baseUrl}) async {
     await super.loadHtmlString(html, baseUrl: baseUrl);
     pages.add((html: html, baseUrl: baseUrl));
+    if (baseUrl == null && staysOpen) return;
     final url = baseUrl ?? 'about:blank';
     if (await delegate.navigate(url) == NavigationDecision.prevent) return;
     shown = html;

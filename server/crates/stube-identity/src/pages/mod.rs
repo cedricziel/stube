@@ -517,13 +517,32 @@ fn message(status: StatusCode, title: &str, detail: &str) -> Response {
 }
 
 /// A page that says one thing in the language of `t`.
-fn message_in(t: &Texts, status: StatusCode, (title, detail): (&str, &str)) -> Response {
+fn message_in(t: &Texts, status: StatusCode, message: (&str, &str)) -> Response {
+    message_page(t, status, message, None)
+}
+
+/// A page that says one thing in the language of `t`, with one link to `href`.
+fn message_with_link_in(
+    t: &Texts,
+    status: StatusCode,
+    (title, detail): (&str, &str),
+    (label, href): (&'static str, String),
+) -> Response {
+    message_page(t, status, (title, detail), Some(PageLink { label, href }))
+}
+
+fn message_page(
+    t: &Texts,
+    status: StatusCode,
+    (title, detail): (&str, &str),
+    link: Option<PageLink>,
+) -> Response {
     render(
         &MessagePage {
             lang: t.lang,
             title: title.into(),
             detail: detail.into(),
-            home: None,
+            link,
         },
         status,
     )
@@ -746,14 +765,20 @@ struct RecoveryCodesPage {
     replaced: bool,
 }
 
+/// A link at the end of a page that says one thing.
+struct PageLink {
+    label: &'static str,
+    href: String,
+}
+
 #[derive(Template)]
 #[template(path = "message.html")]
 struct MessagePage {
     lang: &'static str,
     title: String,
     detail: String,
-    /// The words of a button to the start page, where the page offers one.
-    home: Option<&'static str>,
+    /// The link below the text, where the page offers one.
+    link: Option<PageLink>,
 }
 
 #[derive(Deserialize)]
@@ -2115,14 +2140,11 @@ async fn setup_submit(State(pages): State<Pages>, request: Request) -> Response 
 async fn page_not_found() -> Response {
     let t = texts::current();
     let (title, detail) = t.common.not_found;
-    render(
-        &MessagePage {
-            lang: t.lang,
-            title: title.into(),
-            detail: detail.into(),
-            home: Some(t.common.open_stube),
-        },
+    message_with_link_in(
+        t,
         StatusCode::NOT_FOUND,
+        (title, detail),
+        (t.common.open_stube, "/".to_owned()),
     )
 }
 

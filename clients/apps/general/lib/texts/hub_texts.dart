@@ -462,6 +462,117 @@ abstract class HubTexts {
   /// Old sign-in data is still on the device.
   String get oldWebDataLeft;
 
+  /// The page a person left is still being closed, so no new one was opened.
+  String get lastPageOpen;
+
   /// Hub could not show a web page.
   String get noWebView;
+
+  /// Opens which notices the person gets, and the title there.
+  String get notificationSettings;
+
+  /// While the notices are read.
+  String get loadingNotifications;
+
+  /// The notices could not be read.
+  String get notificationsNotLoaded;
+
+  /// The next notices could not be read.
+  String get moreNotificationsNotLoaded;
+
+  /// The notices on screen are from before.
+  String get notificationsNotRefreshed;
+
+  /// Marks every notice read.
+  String get markAllRead;
+
+  /// [markAllRead] did not work.
+  String get notMarkedRead;
+
+  /// There is no notice.
+  String get noNotifications;
+
+  /// Reads the next notices.
+  String get showMore;
+
+  /// Who caused a notice.
+  String fromPerson(String name);
+
+  /// Whoever caused a notice is no longer a member.
+  String get fromFormerMember;
+
+  /// A notice nobody has opened, for a screen reader.
+  String get unread;
+
+  /// Removes a notice, for a screen reader.
+  String dismiss(String notice);
+
+  /// [dismiss] did not work.
+  String get notDismissed;
+
+  /// What a notice is about no longer exists.
+  String get noLongerAvailable;
+
+  /// What a notice is about could not be opened.
+  String get notOpened;
+
+  /// While the switches are read.
+  String get loadingNotificationSettings;
+
+  /// The switches could not be read.
+  String get notificationSettingsNotLoaded;
+
+  /// A switch went back.
+  String get settingNotChanged;
+
+  /// No app sends notices.
+  String get nothingToSwitch;
+
+  /// Above the switches.
+  String get notifyAbout;
+
+  /// The field for the search.
+  String get searchWords;
+
+  /// Starts the search.
+  String get startSearch;
+
+  /// The search got no answer.
+  String get notSearched;
+
+  /// A result did not open.
+  String get resultNotOpened;
+
+  /// Hub has no page for some of the results.
+  String get someResultsElsewhere;
+
+  /// Reads the next results.
+  String get nextResults;
+
+  /// Nothing matches the search.
+  String get noMatches;
+
+  /// A file that opens as a note.
+  String get note;
+
+  /// A list of tasks.
+  String get taskList;
+
+  /// An album of photos or music.
+  String get album;
+
+  /// A piece of music.
+  String get track;
+
+  /// Who plays the music.
+  String get artist;
+
+  /// The apps could not be read.
+  String get appsNotLoaded;
+
+  /// The apps on screen are from before.
+  String get appsNotRefreshed;
+
+  /// Opens the folder kept on this Mac.
+  String get openOfflineFolder;
 }

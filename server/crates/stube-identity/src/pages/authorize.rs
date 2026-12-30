@@ -18,7 +18,7 @@ use stube_sdk::{AccountId, ClientId, HouseholdId};
 use url::Url;
 
 use super::texts::{self, Texts};
-use super::{Pages, csrf, message, message_in, rate_limited, unavailable};
+use super::{Pages, csrf, message, message_in, message_with_link_in, rate_limited, unavailable};
 use crate::accounts::Account;
 use crate::authn::session::{Pending, Session};
 use crate::oauth::authorize::{
@@ -140,6 +140,7 @@ async fn subject(
     authorizer: &Authorizer,
     req: &AuthorizeRequest,
     session: &Session,
+    interactive_return: bool,
 ) -> Result<(Account, Vec<Membership>), Response> {
     let denied = |description| {
         Err(oauth_error(&req.error(
@@ -173,6 +174,23 @@ async fn subject(
         memberships.retain(|m| m.household == household);
     }
     if memberships.is_empty() {
+        if interactive_return {
+            let t = texts::current();
+            let refusal = &t.household_refusal;
+            let location = req
+                .error(
+                    authorizer.issuer(),
+                    "access_denied",
+                    "the account is not a member of an active household",
+                )
+                .location();
+            return Err(message_with_link_in(
+                t,
+                StatusCode::FORBIDDEN,
+                (refusal.title, refusal.detail),
+                (refusal.return_to_app, location),
+            ));
+        }
         return denied("the account is not a member of an active household");
     }
     Ok((account, memberships))
@@ -185,7 +203,16 @@ async fn proceed(
     session: &Session,
     (query, resumed): (&str, bool),
 ) -> Response {
-    let (account, memberships) = match subject(pages, authorizer, req, session).await {
+    let returned_from_sign_in = Authorizer::has_sign_in_marker(query);
+    let (account, memberships) = match subject(
+        pages,
+        authorizer,
+        req,
+        session,
+        returned_from_sign_in && !req.prompt.none,
+    )
+    .await
+    {
         Ok(subject) => subject,
         Err(refused) => return refused,
     };
@@ -202,7 +229,6 @@ async fn proceed(
     // and trust, and `prompt=none` still answers silently. Grants say nothing
     // about `/mcp`, whose approval the MCP consent extension records
     // (design.md §6), so an `/mcp` request always asks.
-    let returned_from_sign_in = Authorizer::has_sign_in_marker(query);
     if (!returned_from_sign_in || req.prompt.none)
         && !first_party
         && !req.prompt.consent
@@ -765,7 +791,7 @@ async fn approve(
     {
         return restart();
     }
-    let memberships = match subject(pages, authorizer, req, session).await {
+    let memberships = match subject(pages, authorizer, req, session, false).await {
         Ok((_, memberships)) => memberships,
         Err(refused) => {
             let retry = refused.status() == StatusCode::SERVICE_UNAVAILABLE;

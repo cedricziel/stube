@@ -27,9 +27,6 @@ class EnglishBackupRulesWords extends BackupRulesWords {
   String get savesTo => 'Saves to';
 
   @override
-  String setUpToSave(String folder) => 'Set up to save to Photos/$folder';
-
-  @override
   String get unreadable => 'Your backup settings could not be read.';
 
   @override

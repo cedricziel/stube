@@ -91,4 +91,33 @@ class FormalGermanTexts extends GermanTexts {
   @override
   String get languageNotSaved =>
       'Die Sprache konnte nicht gespeichert werden. Prüfen Sie Ihre Verbindung und versuchen Sie es noch einmal.';
+
+  @override
+  ({String title, String? detail}) problem(
+    String type, {
+    required String title,
+    String? detail,
+  }) => switch (type) {
+    'urn:stube:problem:unauthenticated' => (
+      title: 'Sie sind nicht mehr angemeldet',
+      detail: 'Melden Sie sich an und versuchen Sie es noch einmal.',
+    ),
+    'urn:stube:problem:rate-limited' => (
+      title: 'Zu oft versucht',
+      detail: 'Warten Sie einen Moment und versuchen Sie es dann noch einmal.',
+    ),
+    'urn:stube:problem:not-ready' => (
+      title: 'Stube startet noch',
+      detail: 'Versuchen Sie es in einer Minute noch einmal.',
+    ),
+    'urn:stube:problem:internal' => (
+      title: 'Auf dem Server ist etwas schiefgegangen',
+      detail: 'Versuchen Sie es später noch einmal.',
+    ),
+    'urn:stube:problem:session-refresh-unavailable' => (
+      title: 'Die Anmeldung konnte nicht erneuert werden',
+      detail: 'Prüfen Sie Ihre Verbindung und versuchen Sie es noch einmal.',
+    ),
+    _ => super.problem(type, title: title, detail: detail),
+  };
 }
