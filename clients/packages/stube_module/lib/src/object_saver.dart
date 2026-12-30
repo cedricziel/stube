@@ -92,6 +92,10 @@ final class ObjectSaver {
         openContacts,
         '.vcf',
       ),
+      'contacts/added' when id.startsWith('stube:contacts:added:') => (
+        openContacts,
+        '.vcf',
+      ),
       'calendar/calendar' when id.startsWith('stube:calendar:calendar:') => (
         openCalendar,
         '.ics',
@@ -103,9 +107,9 @@ final class ObjectSaver {
       _ => (null, ''),
     };
     if (open == null) throw ObjectNotSavable(id);
-    // A person may put a slash in the name of a calendar.
+    // A person may put a slash in the name of a calendar or an address book.
     final stem = _safeName(
-      object.type == 'calendar/added'
+      const {'calendar/added', 'contacts/added'}.contains(object.type)
           ? object.title?.replaceAll(RegExp(r'[/\\]'), '_')
           : object.title,
     );

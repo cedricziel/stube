@@ -75,14 +75,14 @@
     {/if}
     <section class="card">
       <h3 class="type-heading">{t.data.export}</h3>
-      <p class="type-meta muted">
+      <p class="type-body muted">
         {t.data.exportAdvice}
       </p>
       <Export {ctx} scope="household" label={t.data.exportAll} />
     </section>
     <section class="card danger">
       <h3 class="type-heading">{t.data.delete}</h3>
-      <p class="type-meta muted">
+      <p class="type-body muted">
         {t.data.deleteEffect}
       </p>
       <div>

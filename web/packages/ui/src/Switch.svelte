@@ -2,12 +2,15 @@
   import FieldError from "./FieldError.svelte";
   let {
     label,
+    description,
     checked = $bindable(false),
     disabled = false,
     error,
     onchange,
   }: {
     label: string;
+    /** A line under the label, tied to the switch by `aria-describedby`. */
+    description?: string | undefined;
     /** An error tied to the switch by `aria-describedby`. */
     error?: string | undefined;
     checked?: boolean;
@@ -16,6 +19,14 @@
     onchange?: (checked: boolean) => void;
   } = $props();
   const id = $props.id();
+  const describedBy = $derived(
+    [
+      description === undefined ? "" : `${id}-description`,
+      error === undefined ? "" : `${id}-error`,
+    ]
+      .join(" ")
+      .trim() || undefined,
+  );
 </script>
 
 <span class="row">
@@ -26,7 +37,7 @@
     class="switch"
     aria-checked={checked}
     aria-labelledby="{id}-label"
-    aria-describedby={error === undefined ? undefined : `${id}-error`}
+    aria-describedby={describedBy}
     aria-invalid={error === undefined ? undefined : true}
     {disabled}
     onclick={() => {
@@ -37,17 +48,27 @@
     <span class="thumb"></span>
   </button>
   <label id="{id}-label" for={id}>{label}</label>
+  {#if description !== undefined}
+    <span id="{id}-description" class="description">{description}</span>
+  {/if}
 </span>
 {#if error !== undefined}<FieldError id="{id}-error" message={error} />{/if}
 
 <style>
   .row {
-    display: inline-flex;
+    display: inline-grid;
+    grid-template-columns: auto 1fr;
     align-items: center;
-    gap: var(--space-3);
+    column-gap: var(--space-3);
     font: var(--type-body);
     letter-spacing: var(--type-body-tracking);
     color: var(--ink);
+  }
+  .description {
+    grid-column: 2;
+    font: var(--type-meta);
+    letter-spacing: var(--type-meta-tracking);
+    color: var(--ink-muted);
   }
   .switch {
     position: relative;

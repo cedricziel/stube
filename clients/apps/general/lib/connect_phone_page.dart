@@ -8,7 +8,9 @@ import 'package:stube_ui/stube_ui.dart';
 import 'copy_address_button.dart';
 import 'device_setup_page.dart';
 import 'modules_index.dart' show ModuleBrowserLauncher, openInPlatformBrowser;
-import 'step_up_message.dart';
+import 'texts/devices_texts.dart';
+import 'texts/hub_texts.dart';
+import 'texts/problem_words.dart';
 
 /// Connects a phone's own apps to one household app, and disconnects them.
 class ConnectPhonePage extends StatefulWidget {
@@ -37,22 +39,12 @@ class ConnectPhonePage extends StatefulWidget {
   State<ConnectPhonePage> createState() => _ConnectPhonePageState();
 }
 
-enum _Device {
-  iphone('iPhone'),
-  android('Android'),
-  mac('Mac');
-
-  const _Device(this.label);
-
-  final String label;
-
-  /// The device Hub runs on, or the likeliest phone when it is none of them.
-  static _Device get current => switch (defaultTargetPlatform) {
-    TargetPlatform.android => android,
-    TargetPlatform.macOS => mac,
-    _ => iphone,
-  };
-}
+/// The device Hub runs on, or the likeliest phone when it is none of them.
+PhoneSystem get _thisSystem => switch (defaultTargetPlatform) {
+  TargetPlatform.android => PhoneSystem.android,
+  TargetPlatform.macOS => PhoneSystem.mac,
+  _ => PhoneSystem.iphone,
+};
 
 class _ConnectPhonePageState extends State<ConnectPhonePage> {
   /// How long a creation without an answer keeps the page open.
@@ -91,7 +83,9 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
 
   /// The setup of this device went on in the browser.
   bool _continued = false;
-  _Device _device = _Device.current;
+  PhoneSystem _device = _thisSystem;
+
+  DevicesTexts get _says => HubTexts.of(context).devices;
 
   @override
   void initState() {
@@ -117,9 +111,11 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
     try {
       setup = await widget.client.read();
     } on StubeProblem catch (problem) {
-      error = problem.detail ?? problem.title;
+      if (!mounted) return;
+      error = problemWords(context, problem);
     } on Object {
-      error = 'Could not load what your phone needs.';
+      if (!mounted) return;
+      error = _says.phoneNotLoaded;
     }
     if (!mounted) return;
     setState(() {
@@ -213,13 +209,16 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
       }
       if (creation == _creation) _attempt = null;
     } on StepUpStopped catch (stop) {
-      failure = stepUpMessage(stop.problem, household: 'this household');
+      if (!mounted) return;
+      failure = _says.stepUp(stop.problem);
     } on StubeProblem catch (problem) {
-      failure = problem.detail ?? problem.title;
+      if (!mounted) return;
+      failure = problemWords(context, problem);
       unsure = problem.status >= 500 || problem.status == 409;
       if (!unsure && creation == _creation) _attempt = null;
     } on Object {
-      failure = 'There was no answer. Try again.';
+      if (!mounted) return;
+      failure = _says.noAnswer;
       unsure = true;
     }
     if (!mounted) return;
@@ -266,9 +265,11 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
     try {
       await widget.client.revoke(phone);
     } on StubeProblem catch (problem) {
-      failure = problem.detail ?? problem.title;
+      if (!mounted) return;
+      failure = problemWords(context, problem);
     } on Object {
-      failure = 'The server did not confirm this. Try again.';
+      if (!mounted) return;
+      failure = _says.notConfirmed;
     }
     if (!mounted) return;
     setState(() {
@@ -277,7 +278,7 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
       if (failure == null) {
         _chosen = null;
         _setup!.phones.removeWhere((other) => other.id == phone.id);
-        _notice = '${phone.name} can no longer sign in.';
+        _notice = _says.disconnected(phone.name);
         // A repeated creation would show the value of the password that is gone.
         _attempt = null;
         if (_unseen == phone.name) _unseen = null;
@@ -288,10 +289,12 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
   Future<void> _setUp() async {
     final opened = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => DeviceSetupPage(
-          client: widget.client,
-          stepUp: widget.stepUp,
-          openInBrowser: widget.openInBrowser,
+        builder: (_) => StubeTranslated(
+          child: DeviceSetupPage(
+            client: widget.client,
+            stepUp: widget.stepUp,
+            openInBrowser: widget.openInBrowser,
+          ),
         ),
       ),
     );
@@ -304,26 +307,20 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
 
   String _use(ConnectedPhone phone) {
     final used = phone.lastUsedAt?.toLocal();
-    if (used == null) return 'Never used';
+    if (used == null) return _says.neverUsed;
     final dates = MaterialLocalizations.of(context);
-    return 'Last used ${dates.formatShortDate(used)} '
-        '${dates.formatTimeOfDay(TimeOfDay.fromDateTime(used))}';
+    return _says.lastUsed(
+      '${dates.formatShortDate(used)} '
+      '${dates.formatTimeOfDay(TimeOfDay.fromDateTime(used))}',
+    );
   }
 
   String _others(ConnectedPhone phone) =>
-      [for (final id in phone.otherApps) moduleLabel(id)].join(', ');
+      [for (final id in phone.otherApps) _says.app(id)].join(', ');
 
-  String _reach(PhoneSetup setup) {
-    final reason = setup.isLoopback
-        ? 'it only works on the server itself'
-        : setup.isSecure
-        ? null
-        : 'it does not start with https';
-    return reason == null
-        ? 'The phone must be able to reach this address, also away from home.'
-        : 'A phone cannot use this address, because $reason. The person who '
-              'runs this server can change it.';
-  }
+  String _reach(PhoneSetup setup) => setup.isLoopback || !setup.isSecure
+      ? _says.unreachable(secure: setup.isLoopback)
+      : _says.reachable;
 
   Widget _heading(String text) => Semantics(
     header: true,
@@ -349,67 +346,23 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
     final app = widget.appName;
     final account = setup.account;
     final stacked = MediaQuery.textScalerOf(context).scale(1) > 1.3;
-    // Apple names these steps differently in its two apps.
-    final (accounts, other) = account == 'CardDAV'
-        ? ('Contact Accounts', 'Other')
-        : ('Calendar Accounts', 'Add Other Account');
-    final use =
-        'In $app, use Private for your own '
-        '${account == 'CardDAV' ? 'contacts' : 'events'} and Household for '
-        'shared ones. Decline any offer to merge or upload.';
-    // A phone saves a new contact where it likes. Only a look in Stube shows where.
-    const check =
-        'Save a test contact on the device, then look in Stube whether it is '
-        'in Private or in Household.';
-    final apple = [
-      use,
-      if (account == 'CardDAV')
-        '$check To change it, choose another Default Account in the settings '
-            'of $app.',
-    ];
-    final steps = switch (_device) {
-      _Device.android => [
-        'Install an app that syncs $account from your app store.',
-        'In that app, add an account with the server address, username and '
-            'app password.',
-        'Select Private and Household and let the app sync. They then appear '
-            'in your phone’s ${app.toLowerCase()} app.',
-        if (account == 'CardDAV') check,
-      ],
-      _Device.mac => [
-        'Open System Settings on the Mac, then Internet Accounts.',
-        'Click Add Account, then Add Other Account, then $account account.',
-        'Enter the username, app password and server address. If the Mac '
-            'asks for an account type, choose Manual.',
-        ...apple,
-      ],
-      _Device.iphone => [
-        'Open the iPhone’s Settings, then Apps, $app and $accounts.',
-        'Tap Add Account, then $other, then Add $account Account.',
-        'Enter the server address, username and app password, then save.',
-        ...apple,
-      ],
-    };
-    final first = _Device.current;
+    final steps = _says.steps(_device, app, account);
+    final first = _thisSystem;
     return [
-      SegmentedButton<_Device>(
+      SegmentedButton<PhoneSystem>(
         direction: stacked ? Axis.vertical : Axis.horizontal,
         showSelectedIcon: false,
         segments: [
           for (final device in [
             first,
-            ..._Device.values.where((device) => device != first),
+            ...PhoneSystem.values.where((device) => device != first),
           ])
             ButtonSegment(value: device, label: Text(device.label)),
         ],
         selected: {_device},
         onSelectionChanged: (choice) => setState(() => _device = choice.single),
       ),
-      if (_device == _Device.android)
-        Text(
-          'Android has no $account account of its own, so it needs an extra '
-          'app.',
-        ),
+      if (_device == PhoneSystem.android) Text(_says.androidNeeds(account)),
       for (final (at, step) in steps.indexed) Text('${at + 1}. $step'),
     ];
   }
@@ -418,7 +371,7 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
     StubeValueTile(
       title: phone.name,
       value: [
-        if (phone.otherApps.isNotEmpty) 'Also opens ${_others(phone)}',
+        if (phone.otherApps.isNotEmpty) _says.alsoOpens(_others(phone)),
         _use(phone),
       ].join(' · '),
     ),
@@ -426,28 +379,27 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
       TextButton(
         onPressed: _disconnecting ? null : () => _choose(phone),
         style: touchTarget(),
-        child: Text('Disconnect', semanticsLabel: 'Disconnect ${phone.name}'),
+        child: Text(
+          _says.disconnect(),
+          semanticsLabel: _says.disconnect(phone.name),
+        ),
       )
     else ...[
-      Text(
-        'Disconnect ${phone.name}? It stops syncing. What it already '
-        'downloaded can stay on it.'
-        '${phone.otherApps.isEmpty ? '' : ' It also stops opening ${_others(phone)}.'}',
-      ),
+      Text(_says.disconnectQuestion(phone.name, _others(phone))),
       if (_disconnectFailure case final message?)
         StubeMessageBlock.error(message: message),
       if (_disconnecting)
-        const StubeLoading(label: 'Disconnecting')
+        StubeLoading(label: _says.disconnecting)
       else ...[
         TextButton(
           onPressed: () => _choose(null),
           style: touchTarget(),
-          child: const Text('Cancel'),
+          child: Text(_says.cancel),
         ),
         FilledButton(
           onPressed: () => unawaited(_disconnect(phone)),
           style: touchTarget(),
-          child: const Text('Disconnect phone'),
+          child: Text(_says.disconnectPhone),
         ),
       ],
     ],
@@ -455,49 +407,27 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
 
   List<Widget> _body(PhoneSetup setup) => [
     if (_password == null && _easy(setup)) ...[
-      const Text(
-        'Set up this device adds your calendars and contacts to '
-        'the apps that are already on it. You type no address and no password. '
-        'Photos and Files have their own Stube apps.',
-      ),
+      Text(_says.setUpAdvice),
       if (_continued)
-        Semantics(
-          liveRegion: true,
-          child: const Text(
-            'The setup continues in your browser. Follow the steps there.',
-          ),
-        ),
-      _heading('Connect by hand'),
+        Semantics(liveRegion: true, child: Text(_says.setUpContinues)),
+      _heading(_says.byHand),
     ],
     if (_password == null)
-      const Text(
-        'Create an app password for the phone. Then enter it there with these '
-        'values.',
-      )
+      Text(_says.byHandAdvice)
     else
-      const Text(
-        'The app password is shown only now. Enter it on the phone with the '
-        'other values.',
-      ),
-    _value('Server address', setup.address),
+      Text(_says.passwordOnce),
+    _value(_says.server, setup.address),
     Text(_reach(setup)),
-    _value('Username', setup.username),
-    if (_password case final password?) _value('App password', password),
+    _value(_says.username, setup.username),
+    if (_password case final password?) _value(_says.password, password),
     ..._steps(setup),
     if (_password == null) ...[
-      _heading('Connected phones'),
+      _heading(_says.phones),
       if (_notice case final notice?)
         Semantics(liveRegion: true, child: Text(notice)),
       if (_unseen case final name?)
-        Semantics(
-          liveRegion: true,
-          child: Text(
-            'The server did not confirm the app password for $name. An unused '
-            'one may exist. If it is in this list, choose Disconnect and '
-            'create a new one.',
-          ),
-        ),
-      if (setup.phones.isEmpty) const Text('No phone connected yet.'),
+        Semantics(liveRegion: true, child: Text(_says.unconfirmed(name))),
+      if (setup.phones.isEmpty) Text(_says.noPhones),
       for (final phone in setup.phones) ..._phone(phone),
     ],
   ];
@@ -508,43 +438,32 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
         if (_error != null)
           TextButton(
             onPressed: () => unawaited(_load()),
-            child: const Text('Try again'),
+            child: Text(_says.tryAgain),
           ),
       ];
     }
     if (_password != null) {
-      return [FilledButton(onPressed: _done, child: const Text('Done'))];
+      return [FilledButton(onPressed: _done, child: Text(_says.done))];
     }
     if (_creating) {
       return [
         StubeLoading(
-          label: _signingIn
-              ? 'Waiting for your sign-in'
-              : 'Creating app password',
+          label: _signingIn ? _says.waitingForSignIn : _says.creatingPassword,
         ),
         if (_slow) ...[
-          Semantics(
-            liveRegion: true,
-            child: const Text(
-              'There is no answer yet. You can wait or stop. If you stop, an '
-              'unused app password may exist. You can disconnect it here.',
-            ),
-          ),
-          TextButton(
-            onPressed: _stopWaiting,
-            child: const Text('Stop waiting'),
-          ),
+          Semantics(liveRegion: true, child: Text(_says.slow)),
+          TextButton(onPressed: _stopWaiting, child: Text(_says.stopWaiting)),
         ],
       ];
     }
     if (!_naming) {
       final name = _disconnecting ? null : () => setState(() => _naming = true);
-      const label = Text('Create app password');
+      final label = Text(_says.createPassword);
       return [
         if (_easy(_setup!)) ...[
           FilledButton(
             onPressed: _disconnecting ? null : () => unawaited(_setUp()),
-            child: const Text('Set up this device'),
+            child: Text(_says.setUpTitle),
           ),
           TextButton(onPressed: name, child: label),
         ] else
@@ -555,7 +474,7 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
       TextField(
         controller: _name,
         autofocus: true,
-        decoration: const InputDecoration(labelText: 'Phone name'),
+        decoration: InputDecoration(labelText: _says.phoneName),
         onSubmitted: (_) => unawaited(_create()),
       ),
       if (_failure case final message?)
@@ -569,7 +488,7 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
           onPressed: _name.text.trim().isEmpty
               ? null
               : () => unawaited(_create()),
-          child: const Text('Create'),
+          child: Text(_says.create),
         ),
       ),
       TextButton(
@@ -577,7 +496,7 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
           _naming = false;
           _failure = null;
         }),
-        child: const Text('Cancel'),
+        child: Text(_says.cancel),
       ),
     ];
   }
@@ -589,9 +508,9 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
     return PopScope(
       canPop: !_creating || _signingIn || _slow,
       child: Scaffold(
-        appBar: AppBar(title: Text('Connect a phone to ${widget.appName}')),
+        appBar: AppBar(title: Text(_says.connectTitle(widget.appName))),
         body: _setup == null && _error == null
-            ? const StubeLoading(label: 'Loading')
+            ? StubeLoading(label: _says.loading)
             : StubeActionPage(
                 body: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,

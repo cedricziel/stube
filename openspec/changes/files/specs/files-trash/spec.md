@@ -37,7 +37,7 @@ Makes deletion recoverable: deleting moves a node to its space's trash, from whi
 
 ### Requirement: Trash listing
 
-`GET /api/files/v1/spaces/{space_id}/trash` SHALL list the space's explicitly trashed nodes that the caller can view, newest first, with sealed cursors, each with `original_path`, `trashed_at`, `trashed_by` and `purge_at`, and SHALL omit nodes whose permanent deletion was accepted. `files_list_trash` SHALL return the same items.
+`GET /api/files/v1/spaces/{space_id}/trash` SHALL list the space's explicitly trashed nodes that the caller can view, newest first, with sealed cursors, each with `original_path`, `original_ancestor_ids`, `trashed_at`, `trashed_by` and `purge_at`, and SHALL omit nodes whose permanent deletion was accepted. `files_list_trash` SHALL return the same items.
 
 #### Scenario: Member sees only visible trash
 
@@ -53,6 +53,29 @@ Makes deletion recoverable: deleting moves a node to its space's trash, from whi
 
 - **WHEN** the same member calls the REST listing and `files_list_trash` for one space
 - **THEN** both return the same items in the same order
+
+### Requirement: Trash listing Home default
+
+`files_list_trash` SHALL list the caller's own Home trash when `space` is omitted, including when Home holds only a trashed file, and SHALL never widen to another space. With `space` it SHALL list that space's trash.
+
+#### Scenario: List own Home without a space
+
+- **WHEN** a member's Home holds only a trashed file and the member calls `files_list_trash` without `space`
+- **THEN** the tool lists that file, without needing another file to name the space, and does not list another member's Home
+
+### Requirement: Trash original ancestry
+
+Each trash item SHALL carry `original_ancestor_ids`: visible folder ancestors of its original parent, root first, as global folder IDs including the immediate parent, from the same filtered chain as `original_path`. It SHALL contain no hidden IDs, be `[]` when the immediate parent is missing or not visible even if a higher folder is visible, and cut at a hidden intervening folder. The OpenAPI field SHALL be optional for older servers; this server always emits it.
+
+#### Scenario: Same-name ancestors stay distinct
+
+- **WHEN** two trashed folders share a name and visible path, and a trashed item lies below one of them through an intermediate subfolder and a trashed ancestor
+- **THEN** the item's `original_ancestor_ids` lists its own visible chain of global folder IDs, root first, including the intermediate subfolder and the trashed ancestor, distinct from its same-name twin
+
+#### Scenario: Hidden ancestors are omitted from IDs
+
+- **WHEN** some or all of a trashed item's original ancestors are invisible to the caller
+- **THEN** `original_ancestor_ids` follows the same filtered chain as `original_path`, holding only its consecutive visible suffix including the visible immediate parent and no hidden IDs, and is `[]` when the immediate parent is missing or not visible even when a higher folder is visible
 
 ### Requirement: Restore
 

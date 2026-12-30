@@ -8,6 +8,7 @@ import 'photos_library_still_preview.dart';
 import 'photos_link_problem.dart';
 import 'photos_send_copy.dart';
 import 'photos_video_page.dart';
+import 'texts/viewer_words.dart';
 
 /// The one photo a link names, in the Library's viewer without its neighbours.
 ///
@@ -79,13 +80,7 @@ class _PhotosLinkedPhotoState extends State<PhotosLinkedPhoto> {
       if (_current) setState(() => _item = item);
     } on Object catch (error) {
       if (!_current) return;
-      final problem = error is StubeProblem
-          ? error
-          : const StubeProblem(
-              type: 'urn:stube:problem:internal',
-              title: 'Could not open this photo',
-              status: 500,
-            );
+      final problem = error is StubeProblem ? error : ViewerProblem.open;
       if (problem.status == 401) widget.onReauthenticationRequired();
       setState(() => _problem = problem);
     }
@@ -128,16 +123,23 @@ class _PhotosLinkedPhotoState extends State<PhotosLinkedPhoto> {
       );
     }
     final problem = _problem;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Photo')),
-      body: Center(
-        child: problem == null
-            ? const StubeLoading(label: 'Opening photo')
-            : PhotosLinkProblem(
-                thing: 'photo',
-                problem: problem,
-                onRetry: _load,
-              ),
+    return StubeTranslated(
+      child: Builder(
+        builder: (context) {
+          final says = ViewerWords.of(context);
+          return Scaffold(
+            appBar: AppBar(title: Text(says.photo)),
+            body: Center(
+              child: problem == null
+                  ? StubeLoading(label: says.openingPhoto)
+                  : PhotosLinkProblem(
+                      thing: 'photo',
+                      problem: problem,
+                      onRetry: _load,
+                    ),
+            ),
+          );
+        },
       ),
     );
   }

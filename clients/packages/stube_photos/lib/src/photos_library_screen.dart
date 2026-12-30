@@ -33,6 +33,7 @@ import 'photos_send_copy.dart';
 import 'photos_share_several_panel.dart';
 import 'photos_sheet_over.dart';
 import 'photos_video_page.dart';
+import 'texts/viewer_words.dart';
 
 /// Builds one memory-only loader for a signed-in session.
 typedef PhotosLibraryLoaderFactory = PhotosLibraryMonthLoader Function(
@@ -67,7 +68,7 @@ class _OpenStill {
   ({String key, PhotosLibraryStillDirection direction})? reading;
 
   /// What the viewer says about [reading], or why it failed.
-  String? notice;
+  String Function(BuildContext context)? notice;
 
   /// Months read for a move that held no still.
   final barren = <String>{};
@@ -1329,18 +1330,26 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   }
 
   /// What a month that could not be read says in its place.
-  String? _noteFor(Object error) => switch (photosLibraryFailure(
+  String? _noteFor(Object error) => switch (_faultOf(error)) {
+    (MonthFault.gone, _) => 'Month no longer available',
+    (MonthFault.offline, _) => 'Its photos need the server',
+    (_, final title) => title,
+    null => null,
+  };
+
+  /// Why a month could not be read, with the title of the server's answer.
+  (MonthFault, String?)? _faultOf(Object error) => switch (photosLibraryFailure(
     error,
     request: PhotosLibraryRequest.month,
   )) {
-    PhotosLibraryRefreshIndex() => 'Month no longer available',
+    PhotosLibraryRefreshIndex() => (MonthFault.gone, null),
     PhotosLibraryShowStatus(status: PhotosLibraryRetryable(:final problem)) =>
       error is http.ClientException ||
               error is TimeoutException ||
               (widget.offline?.value == true &&
                   problem.type == 'urn:stube:problem:unavailable')
-          ? 'Its photos need the server'
-          : problem.title,
+          ? (MonthFault.offline, null)
+          : (MonthFault.server, problem.title),
     _ => null,
   };
 
@@ -2589,7 +2598,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           generation: generation,
           createClient: createClient,
           order: readOrder(),
-          monthLabel: _monthLabel(context, still.accepted.key),
+          month: _monthDate(still.accepted.key),
           onMove: move,
           onClose: close,
           onRetire: () {
@@ -2780,7 +2789,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         identical(session, widget.session) &&
         generation == _loadGeneration &&
         _isCurrentSession();
-    void stop(String? notice) {
+    void stop(String Function(BuildContext context)? notice) {
       still
         ..reading = null
         ..notice = notice;
@@ -2790,15 +2799,22 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
     while (open()) {
       final key = _monthBeside(still, direction);
-      if (key == null) return stop('No more photos');
-      final month = _monthLabel(context, key);
+      if (key == null) {
+        return stop((context) => ViewerWords.of(context).noMorePhotos);
+      }
+      void failed(MonthFault fault, [String? title]) => stop(
+        (context) =>
+            ViewerWords.of(context)
+                .monthFailed(_monthLabel(context, key), fault, title),
+      );
       var items = owner.loadedMonths[key];
       if (items == null) {
         if (_retryIsBlocked) {
-          return stop('Couldn\u2019t load $month. Too many requests.');
+          return failed(MonthFault.busy);
         }
         final read = still.reading = (key: key, direction: direction);
-        still.notice = 'Loading $month\u2026';
+        still.notice = (context) =>
+            ViewerWords.of(context).loadingMonth(_monthLabel(context, key));
         _notifyStillOrderChanged();
         _keepMonths();
         owner.resumeMonthReads();
@@ -2807,10 +2823,8 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         items = owner.loadedMonths[key];
         if (items == null) {
           final error = owner.monthErrors[key];
-          final note = error == null ? null : _noteFor(error);
-          return stop(
-            note == null ? null : 'Couldn\u2019t load $month. $note.',
-          );
+          final fault = error == null ? null : _faultOf(error);
+          return fault == null ? stop(null) : failed(fault.$1, fault.$2);
         }
       }
       final stills = photosLibraryRenderedStills(items);
@@ -2838,12 +2852,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   /// The month heading the grid shows for the month [key].
   String _monthLabel(BuildContext context, String key) =>
-      MaterialLocalizations.of(context).formatMonthYear(
-        DateTime(
-          int.parse(key.substring(0, 4)),
-          int.parse(key.substring(5, 7)),
-        ),
-      );
+      MaterialLocalizations.of(context).formatMonthYear(_monthDate(key));
+
+  static DateTime _monthDate(String key) =>
+      DateTime(int.parse(key.substring(0, 4)), int.parse(key.substring(5, 7)));
 
   /// A viewer for [item], with every callback bound to that item alone.
   Widget _stillPreview({
@@ -2853,7 +2865,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     required int generation,
     required PhotosLibraryPreviewClientFactory createClient,
     required PhotosLibraryStillOrder? order,
-    required String monthLabel,
+    required DateTime month,
     required bool Function(PhotosLibraryStillDirection direction) onMove,
     required VoidCallback onClose,
     required VoidCallback onRetire,
@@ -2871,7 +2883,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       item: item,
       onAutomaticRetire: onRetire,
       order: order,
-      monthLabel: monthLabel,
+      month: month,
       notice: still.notice,
       onMove: onMove,
       isSessionActive: widget.isSessionActive,

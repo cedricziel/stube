@@ -28,6 +28,8 @@ struct TransferOptions<'a> {
     if_match: Option<&'a stube_sdk::IfMatch>,
     overwrite: stube_dav::Overwrite,
     dav_if: &'a DavIf,
+    /// The bytes of the mounted file that is copied.
+    staged: Option<&'a copy::Staged>,
 }
 
 /// Writes one file through `Blobs::put` and applies entity-tag conditions before staging
@@ -291,6 +293,30 @@ async fn transfer(
         Ok(scope) => scope,
         Err(problem) => return raw_problem(&problem),
     };
+    let mut options = TransferOptions {
+        if_match,
+        overwrite,
+        dav_if,
+        staged: None,
+    };
+    let staged = if if_match.is_none() {
+        match stage_source(
+            ctx,
+            &scope,
+            principal,
+            source_segments,
+            &destination_segments,
+            options,
+        )
+        .await
+        {
+            Ok(staged) => staged,
+            Err(response) => return response,
+        }
+    } else {
+        None
+    };
+    options.staged = staged.as_ref();
     let tx = match ctx.begin(&scope).await {
         Ok(tx) => tx,
         Err(problem) => return raw_problem(&problem),
@@ -302,13 +328,44 @@ async fn transfer(
         source_segments,
         &destination_segments,
         destination.path(),
-        TransferOptions {
-            if_match,
-            overwrite,
-            dav_if,
-        },
+        options,
     )
     .await
+}
+
+/// Reads the mounted file a copy starts from, before the transaction that writes the copy
+/// and only when that would be allowed; `None` for any other source.
+async fn stage_source(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    source_segments: &[String],
+    destination_segments: &[String],
+    options: TransferOptions<'_>,
+) -> Result<Option<copy::Staged>, Response> {
+    let mut tx = ctx.begin(scope).await.map_err(|p| raw_problem(&p))?;
+    let target = resolve_transfer(
+        ctx,
+        &mut tx,
+        principal,
+        source_segments,
+        destination_segments,
+        false,
+    )
+    .await?;
+    let taken = target
+        .destination_resource
+        .is_some_and(|r| r.node.is_some());
+    if taken && options.overwrite == stube_dav::Overwrite::No {
+        return Err(raw(StatusCode::PRECONDITION_FAILED));
+    }
+    let (source, parent) = (target.source_id, target.parent);
+    check_transfer_locks(ctx, &mut tx, principal, parent, source, options)
+        .await
+        .map_err(|p| raw_problem(&p))?;
+    copy::stage_dav(ctx, tx, scope, principal, source, parent)
+        .await
+        .map_err(|p| raw_problem(&p))
 }
 
 async fn transfer_in(
@@ -379,18 +436,9 @@ async fn transfer_in(
         return response;
     }
     let copy_payload = if let Some(if_match) = options.if_match {
-        if let Err(problem) = nodes::patch_in(
-            ctx,
-            &mut tx,
-            principal,
-            source_id,
-            Some(if_match),
-            nodes::PatchNode {
-                name: Some(name.clone()),
-                parent: Some(global_id(Kind::Folder, parent)),
-                on_conflict: OnConflict::Fail,
-            },
-            move_rows,
+        let place = (parent, name.as_str());
+        if let Err(problem) = move_into(
+            ctx, &mut tx, principal, source_id, if_match, place, move_rows,
         )
         .await
         {
@@ -398,7 +446,18 @@ async fn transfer_in(
         }
         None
     } else {
-        match copy_into(ctx, &mut tx, principal, source_id, parent, name, replaced).await {
+        match copy_into(
+            ctx,
+            &mut tx,
+            principal,
+            source_id,
+            parent,
+            name,
+            replaced,
+            options.staged,
+        )
+        .await
+        {
             Ok(payload) => payload,
             Err(response) => return response,
         }
@@ -418,6 +477,29 @@ async fn transfer_in(
     })
 }
 
+async fn move_into(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    source: Uuid,
+    if_match: &stube_sdk::IfMatch,
+    (parent, name): (Uuid, &str),
+    rows: Option<nodes::MoveRows>,
+) -> Result<(), Problem> {
+    let change = nodes::PatchNode {
+        name: Some(name.to_owned()),
+        parent: Some(global_id(Kind::Folder, parent)),
+        on_conflict: OnConflict::Fail,
+    };
+    nodes::patch_in(ctx, tx, principal, source, Some(if_match), change, rows)
+        .await
+        .map(drop)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the caller's transaction and rights, both places, and the bytes"
+)]
 async fn copy_into(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -426,6 +508,7 @@ async fn copy_into(
     parent: Uuid,
     name: &str,
     replaced: Option<Uuid>,
+    staged: Option<&copy::Staged>,
 ) -> Result<Option<copy::CopyPayload>, Response> {
     let plan = copy::prepare_dav_in(ctx, tx, principal, source, parent, name)
         .await
@@ -436,15 +519,16 @@ async fn copy_into(
                 raw_problem(&problem)
             }
         })?;
+    let bytes = staged.map(copy::Staged::hash);
     // Before the copy takes the content of `source`, or the two are locked one by one.
     if let Some(replaced) = replaced
         && plan.is_file()
     {
-        crate::history::lock_for_handover(ctx, tx, principal, replaced, source)
+        crate::history::lock_for_handover(ctx, tx, principal, replaced, source, bytes)
             .await
             .map_err(|problem| raw_problem(&problem))?;
     }
-    let (copy, payload) = copy::copy_dav_in(ctx, tx, principal, plan)
+    let (copy, payload) = copy::copy_dav_in(ctx, tx, principal, plan, staged)
         .await
         .map_err(|problem| raw_problem(&problem))?;
     // A copy over a note takes its saves, as a move does.

@@ -168,6 +168,73 @@ describe("Home", () => {
     expect(new Set(gaps).size).toBe(1);
   });
 
+  it("a_household_app_opens_and_reuses_the_tables_window", async () => {
+    const tables = {
+      ...files,
+      id: "tables",
+      surface: {
+        ...files.surface,
+        nav: { name: "Tables", icon: "grid" },
+        dynamic_apps: true,
+      },
+    };
+    const first = `stube:tables:app:${uuid(1)}`;
+    const second = `stube:tables:app:${uuid(2)}`;
+    const shell = await show(
+      390,
+      "en",
+      (url) =>
+        url.pathname === "/api/tables/v1/apps"
+          ? Promise.resolve(
+              Response.json({
+                items: [
+                  { id: first, name: "Home Inventory", icon: "grid" },
+                  { id: second, name: "Garden Plan", icon: "grid" },
+                ],
+              }),
+            )
+          : undefined,
+      [files, tables],
+    );
+    const tile = (name: string): HTMLButtonElement => {
+      const found = [
+        ...(home()?.querySelectorAll<HTMLButtonElement>("li button") ?? []),
+      ].find((button) => button.textContent.trim() === name);
+      if (!found) throw new Error(`no tile ${name}`);
+      return found;
+    };
+    const routePath = (id: string) =>
+      shell.context(id, new AbortController().signal).route.path;
+    await vi.waitFor(() => {
+      expect(() => tile("Home Inventory")).not.toThrow();
+    });
+    expect(() => tile("Tables")).not.toThrow();
+
+    await userEvent.click(tile("Home Inventory"));
+    await vi.waitFor(() => {
+      expect(shell.windows.entries()).toHaveLength(1);
+    });
+    const [entry] = shell.windows.entries();
+    expect(entry?.module.id).toBe("tables");
+    expect(entry ? routePath(entry.id) : null).toBe(`/app/${first}`);
+
+    await userEvent.click(
+      page.getByRole("button", { name: "Home", exact: true }),
+    );
+    await vi.waitFor(() => {
+      expect(home()).not.toBeNull();
+      expect(() => tile("Garden Plan")).not.toThrow();
+    });
+
+    await userEvent.click(tile("Garden Plan"));
+    await vi.waitFor(() => {
+      const focused = shell.windows.focusedEntry();
+      expect(focused ? routePath(focused.id) : null).toBe(`/app/${second}`);
+    });
+    expect(shell.windows.entries()).toHaveLength(1);
+    expect(shell.windows.focusedEntry()?.id).toBe(entry?.id);
+  });
+
   it("all_windows_minimised_is_home_and_the_last_close_focuses_its_heading", async () => {
     const shell = await show(1280);
     await click("Files");

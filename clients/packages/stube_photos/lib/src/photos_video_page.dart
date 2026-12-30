@@ -12,6 +12,7 @@ import 'photos_library_still_preview.dart';
 import 'photos_link_problem.dart';
 import 'photos_send_copy.dart';
 import 'photos_send_copy_panel.dart';
+import 'texts/viewer_words.dart';
 
 /// One video, streamed from the server in ranges as it plays.
 ///
@@ -44,7 +45,7 @@ class PhotosVideoPage extends StatefulWidget {
   final bool motion;
 
   /// Who added the video to the shared album it was opened from.
-  final String? attribution;
+  final ViewerText? attribution;
 
   /// Offers "Remove from album" when set; its owner closes the page after a removal.
   final AlbumPhotoRemoval? removal;
@@ -89,7 +90,7 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
   var _run = 0;
   bool _askingRemoval = false;
   bool _removing = false;
-  String? _removalError;
+  ViewerText? _removalError;
   PhotosSendCopyController? _copy;
 
   void _askCopy(PhotosCopyAction action) {
@@ -257,12 +258,7 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
   Future<void> _fail(int run) async {
     setState(() {
       _release();
-      _problem = const StubeProblem(
-        type: 'urn:stube:problem:internal',
-        title: "Can't play this video",
-        detail: 'Check your connection, or open the video in your browser.',
-        status: 500,
-      );
+      _problem = ViewerProblem.play;
     });
     try {
       await _client(run).checkVideo(widget.assetId, motion: widget.motion);
@@ -303,104 +299,110 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
   }
 
   @override
-  Widget build(BuildContext context) => CallbackShortcuts(
-    bindings: {
-      const SingleActivator(
-        LogicalKeyboardKey.escape,
-        includeRepeats: false,
-      ): () =>
-          unawaited(Navigator.of(context).maybePop()),
-    },
-    child: Focus(
-      autofocus: true,
-      child: PopScope<void>(
-        canPop: !_askingRemoval,
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) _keepInAlbum();
-        },
-        child: Scaffold(
-          appBar: AppBar(
-            title: Text(widget.motion ? 'Motion photo' : 'Video'),
-            actions: [
-              if (_copy case final copy? when !_askingRemoval && !_denied)
-                ListenableBuilder(
-                  listenable: copy,
-                  builder: (context, _) => Row(
-                    children: copy.refused
-                        ? const []
-                        : [
-                            IconButton(
-                              tooltip: 'Send copy',
-                              icon: const Icon(Icons.share),
-                              onPressed: copy.busy
-                                  ? null
-                                  : () => _askCopy(PhotosCopyAction.send),
-                            ),
-                            if (widget.copies?.saver != null)
+  Widget build(BuildContext context) =>
+      StubeTranslated(child: Builder(builder: _page));
+
+  Widget _page(BuildContext context) {
+    final says = ViewerWords.of(context);
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(
+          LogicalKeyboardKey.escape,
+          includeRepeats: false,
+        ): () =>
+            unawaited(Navigator.of(context).maybePop()),
+      },
+      child: Focus(
+        autofocus: true,
+        child: PopScope<void>(
+          canPop: !_askingRemoval,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _keepInAlbum();
+          },
+          child: Scaffold(
+            appBar: AppBar(
+              title: Text(widget.motion ? says.motionPhoto : says.video),
+              actions: [
+                if (_copy case final copy? when !_askingRemoval && !_denied)
+                  ListenableBuilder(
+                    listenable: copy,
+                    builder: (context, _) => Row(
+                      children: copy.refused
+                          ? const []
+                          : [
                               IconButton(
-                                tooltip: 'Save to ${deviceWord()}',
-                                icon: const Icon(Icons.download),
+                                tooltip: says.sendCopy,
+                                icon: const Icon(Icons.share),
                                 onPressed: copy.busy
                                     ? null
-                                    : () => _askCopy(PhotosCopyAction.save),
+                                    : () => _askCopy(PhotosCopyAction.send),
                               ),
-                          ],
+                              if (widget.copies?.saver != null)
+                                IconButton(
+                                  tooltip: says.saveTo(deviceWord()),
+                                  icon: const Icon(Icons.download),
+                                  onPressed: copy.busy
+                                      ? null
+                                      : () => _askCopy(PhotosCopyAction.save),
+                                ),
+                            ],
+                    ),
                   ),
-                ),
-              if (widget.removal != null && !_askingRemoval)
-                PopupMenuButton<void>(
-                  tooltip: 'More actions',
-                  itemBuilder: (_) => [
-                    if (widget.onSetCover case final setCover?)
+                if (widget.removal != null && !_askingRemoval)
+                  PopupMenuButton<void>(
+                    tooltip: says.more,
+                    itemBuilder: (_) => [
+                      if (widget.onSetCover case final setCover?)
+                        PopupMenuItem<void>(
+                          onTap: setCover,
+                          child: Text(says.setCover),
+                        ),
                       PopupMenuItem<void>(
-                        onTap: setCover,
-                        child: const Text('Set as album cover'),
+                        onTap: _askRemoval,
+                        child: Text(says.removeFromAlbum),
                       ),
-                    PopupMenuItem<void>(
-                      onTap: _askRemoval,
-                      child: const Text('Remove from album'),
-                    ),
-                  ],
-                ),
-            ],
-          ),
-          body: SafeArea(
-            child: Column(
-              children: [
-                Expanded(child: _body(context)),
-                if (widget.attribution case final line?)
-                  Padding(
-                    padding: EdgeInsets.symmetric(
-                      vertical: Theme.of(context)
-                          .extension<StubeTokens>()!
-                          .space2,
-                    ),
-                    child: Text(line),
-                  ),
-                if (_copy case final copy?)
-                  Flexible(
-                    child: PhotosSendCopyPanel(
-                      controller: copy,
-                      onConfirm: _sendCopy,
-                    ),
-                  ),
-                if (widget.removal case final removal? when _askingRemoval)
-                  AlbumRemovalQuestion(
-                    question: removal.question,
-                    error: _removalError,
-                    removing: _removing,
-                    onCancel: _keepInAlbum,
-                    onRemove: () => _remove(removal),
+                    ],
                   ),
               ],
+            ),
+            body: SafeArea(
+              child: Column(
+                children: [
+                  Expanded(child: _body(context, says)),
+                  if (widget.attribution case final line?)
+                    Padding(
+                      padding: EdgeInsets.symmetric(
+                        vertical: Theme.of(context)
+                            .extension<StubeTokens>()!
+                            .space2,
+                      ),
+                      child: Text(line(says)),
+                    ),
+                  if (_copy case final copy?)
+                    Flexible(
+                      child: PhotosSendCopyPanel(
+                        controller: copy,
+                        onConfirm: _sendCopy,
+                      ),
+                    ),
+                  if (widget.removal case final removal? when _askingRemoval)
+                    AlbumRemovalQuestion(
+                      question: removal.question(says),
+                      error: _removalError?.call(says),
+                      removing: _removing,
+                      onCancel: _keepInAlbum,
+                      onRemove: () => _remove(removal),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
-  Widget _body(BuildContext context) {
+  Widget _body(BuildContext context, ViewerWords says) {
     final problem = _problem;
     if (problem != null) {
       return Center(
@@ -413,7 +415,7 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
     }
     final player = _player;
     if (player == null) {
-      return const Center(child: StubeLoading(label: 'Loading video'));
+      return Center(child: StubeLoading(label: says.loadingVideo));
     }
     final value = player.value;
     final total = value.duration;
@@ -429,7 +431,7 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
         Expanded(
           child: Center(
             child: Semantics(
-              label: 'Video',
+              label: says.video,
               child: AspectRatio(
                 aspectRatio: value.aspectRatio,
                 child: VideoPlayer(player),
@@ -440,7 +442,7 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
         Row(
           children: [
             IconButton(
-              tooltip: value.isPlaying ? 'Pause' : 'Play',
+              tooltip: value.isPlaying ? says.pause : says.play,
               icon: Icon(value.isPlaying ? Icons.pause : Icons.play_arrow),
               onPressed: _toggle,
             ),
@@ -449,7 +451,7 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
                 value: at,
                 max: end,
                 semanticFormatterCallback: (ms) =>
-                    '${time(ms)} of ${time(end)}',
+                    says.playedOf(time(ms), time(end)),
                 // One seek when the person lets go, not a request per pixel.
                 onChanged: (ms) => setState(() => _dragging = ms),
                 onChangeEnd: (ms) {

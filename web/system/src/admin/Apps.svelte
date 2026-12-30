@@ -107,19 +107,17 @@
         <div class="text">
           <Switch
             label={app.name}
+            description={app.reads.length > 0
+              ? t.apps.reads(app.reads.map(nameOf).join(", "))
+              : undefined}
             bind:checked={app.enabled}
             disabled={saving.has(app.id)}
             onchange={(on: boolean) => void toggle(app, on)}
           />
-          {#if app.reads.length > 0}
-            <span class="type-meta muted">
-              {t.apps.reads(app.reads.map(nameOf).join(", "))}
-            </span>
-          {/if}
         </div>
         {#if ctx.session.role === "owner" && !app.enabled}
           <Button
-            variant="danger"
+            variant="danger-outline"
             aria-label={t.apps.deleteDataOf(app.name)}
             disabled={saving.has(app.id)}
             onclick={() => {
@@ -189,15 +187,7 @@
   .text {
     display: grid;
     flex: 1;
-    gap: var(--space-1);
-  }
-
-  .text .type-meta {
-    font: var(--type-meta);
-  }
-
-  .muted {
-    color: var(--ink-muted);
+    justify-items: start;
   }
 
   .error {

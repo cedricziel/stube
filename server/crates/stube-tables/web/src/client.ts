@@ -11,6 +11,11 @@ export type Cell = Schemas["TableCell"];
 export type Member = Schemas["HouseholdMember"];
 export type TableMember = Schemas["TableMember"];
 export type TableGrantRole = Schemas["TableGrantRole"];
+export type HouseholdApp = Schemas["HouseholdApp"];
+export type PublicationState =
+  | { kind: "unknown" }
+  | { kind: "failed" }
+  | { kind: "ready"; app: HouseholdApp | null };
 export type RowDone =
   { kind: "saved"; row: Row } | { kind: "deleted"; id: string };
 

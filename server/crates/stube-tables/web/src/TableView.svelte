@@ -3,11 +3,15 @@
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import {
     Button,
+    Dialog,
     EmptyState,
     ProblemView,
     Select,
+    Spinner,
     Table,
     TextField,
+    tooOldToRepeat,
+    unanswered,
     type TableColumn,
     type TableSort,
   } from "@stube/ui";
@@ -15,8 +19,11 @@
     clientOf,
     isDenied,
     local,
+    newKey,
     problemFrom,
     type Field,
+    type HouseholdApp,
+    type PublicationState,
     type Row,
     type RowDone,
     type Table as TableRecord,
@@ -29,6 +36,7 @@
     type AppliedFilter,
   } from "./query.ts";
   import ExportDialog from "./ExportDialog.svelte";
+  import PublishDialog from "./PublishDialog.svelte";
   import RowDialog from "./RowDialog.svelte";
   import SchemaDialog from "./SchemaDialog.svelte";
   import ShareDialog from "./ShareDialog.svelte";
@@ -41,7 +49,11 @@
   let {
     ctx,
     table,
+    publication,
     onupdate,
+    onpublished,
+    onunpublished,
+    onpublicationretry,
     onlost,
     refreshing,
     refreshKey,
@@ -49,7 +61,11 @@
   }: {
     ctx: ModuleContext;
     table: TableRecord;
+    publication: PublicationState;
     onupdate: (table: TableRecord) => void;
+    onpublished: (app: HouseholdApp) => void;
+    onunpublished: (app: HouseholdApp) => void;
+    onpublicationretry: () => void;
     onlost: (problem: ProblemError) => void;
     refreshing: boolean;
     refreshKey: number;
@@ -68,6 +84,11 @@
   let editor = $state.raw<{ row: Row | undefined }>();
   let schema = $state.raw<SchemaMode>();
   let sharing = $state(false);
+  let publishing = $state(false);
+  let confirmRemove = $state(false);
+  let removing = $state(false);
+  let removeFailed = $state("");
+  let pendingRemove = $state.raw<ReturnType<typeof prepareRemove>>();
   let exporting = $state(false);
   let columnsOpen = $state(false);
   let filterFieldId = $state("");
@@ -92,6 +113,17 @@
     if (columnsOpen) columnsOpen = false;
     if (schema !== undefined) schema = undefined;
     if (sharing) sharing = false;
+    if (publishing) publishing = false;
+    confirmRemove = false;
+    pendingRemove = undefined;
+    removeFailed = "";
+  });
+
+  $effect(() => {
+    if (publication.kind === "ready" && publication.app === null) {
+      confirmRemove = false;
+      pendingRemove = undefined;
+    }
   });
 
   const owner = $derived(table.role === "owner");
@@ -285,6 +317,64 @@
     onupdate(next);
   }
 
+  function prepareRemove(app: HouseholdApp) {
+    const id = local(app.id);
+    const header = newKey();
+    return {
+      appId: app.id,
+      started: Date.now(),
+      send: () =>
+        client.DELETE("/api/tables/v1/apps/{id}", {
+          params: { path: { id }, header },
+          signal: ctx.signal,
+        }),
+    };
+  }
+
+  async function removeApp() {
+    const app = publication.kind === "ready" ? publication.app : null;
+    if (!owner || app === null || removing) return;
+    if (pendingRemove && pendingRemove.appId !== app.id)
+      pendingRemove = undefined;
+    if (pendingRemove && tooOldToRepeat(pendingRemove.started)) {
+      pendingRemove = undefined;
+      removeFailed =
+        "This removal is too old to repeat. Check the published apps before trying again.";
+      return;
+    }
+    const request = pendingRemove ?? (pendingRemove = prepareRemove(app));
+    removing = true;
+    removeFailed = "";
+    try {
+      const { data } = await request.send();
+      if (!alive || ctx.signal.aborted) return;
+      pendingRemove = undefined;
+      removeFailed = "";
+      confirmRemove = false;
+      onunpublished(data);
+    } catch (error) {
+      if (!alive || ctx.signal.aborted) return;
+      const problem = error instanceof ProblemError ? error : undefined;
+      if (problem === undefined) {
+        removeFailed =
+          "Could not confirm the removal. Try again. It is removed only once.";
+      } else if (isDenied(problem)) {
+        pendingRemove = undefined;
+        onlost(problem);
+      } else if (!unanswered(problem)) {
+        pendingRemove = undefined;
+        const details = problem.errors.map(({ detail }) => detail).join(" ");
+        removeFailed =
+          details !== "" ? details : (problem.detail ?? problem.title);
+      } else {
+        removeFailed =
+          "Could not confirm the removal. Try again. It is removed only once.";
+      }
+    } finally {
+      if (alive) removing = false;
+    }
+  }
+
   onMount(() => {
     alive = true;
     void loadRows();
@@ -295,7 +385,9 @@
       editor = undefined;
       schema = undefined;
       sharing = false;
+      publishing = false;
       exporting = false;
+      pendingRemove = undefined;
     };
   });
 </script>
@@ -359,6 +451,33 @@
         >
           Share
         </Button>
+        {#if publication.kind === "unknown"}
+          <Spinner size="sm" label="Checking published apps" />
+        {:else if publication.kind === "failed"}
+          <Button variant="quiet" onclick={onpublicationretry}>
+            Check published apps again
+          </Button>
+        {:else if publication.app}
+          <Button
+            variant="quiet"
+            aria-label={`Remove app “${publication.app.name}”`}
+            onclick={() => {
+              removeFailed = "";
+              confirmRemove = true;
+            }}
+          >
+            Remove app
+          </Button>
+        {:else}
+          <Button
+            variant="quiet"
+            onclick={() => {
+              publishing = true;
+            }}
+          >
+            Publish as app
+          </Button>
+        {/if}
       {/if}
       {#if writer}
         <Button
@@ -556,6 +675,48 @@
       }}
     />
   {/if}
+  {#if owner && confirmRemove && publication.kind === "ready" && publication.app}
+    <Dialog
+      bind:open={confirmRemove}
+      locked={removing}
+      title={`Remove app “${publication.app.name}”?`}
+      description="The app disappears from launchers and its link stops working. The table and its sharing stay unchanged."
+      onclose={() => {
+        confirmRemove = false;
+      }}
+    >
+      {#if removeFailed}<p role="alert" class="alert">{removeFailed}</p>{/if}
+      {#snippet actions()}
+        <Button
+          disabled={removing}
+          onclick={() => {
+            confirmRemove = false;
+          }}
+        >
+          Cancel
+        </Button>
+        <Button
+          variant="danger"
+          loading={removing}
+          disabled={removing}
+          onclick={() => void removeApp()}
+        >
+          {pendingRemove && !removing ? "Try again" : "Remove app"}
+        </Button>
+      {/snippet}
+    </Dialog>
+  {/if}
+  {#if publishing && owner}
+    <PublishDialog
+      {ctx}
+      {table}
+      {onpublished}
+      ondenied={onlost}
+      onclose={() => {
+        publishing = false;
+      }}
+    />
+  {/if}
   {#if exporting}
     <ExportDialog
       {ctx}
@@ -578,6 +739,11 @@
     color: var(--ink);
     font: var(--type-body);
     letter-spacing: var(--type-body-tracking);
+  }
+  @media (max-width: 480px) {
+    .view {
+      padding-inline: var(--space-3);
+    }
   }
   .head {
     display: flex;

@@ -6,15 +6,18 @@ use crate::{
     storage::database_error,
     summaries::{self, Summary},
 };
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     sync::{Arc, OnceLock},
+    time::Duration,
 };
 use stube_sdk::{
     BoxFuture, Contributions, CoreProblem, FieldError, GlobalId, HouseholdTx, ModuleCtx,
     ObjectSummary, Problem, TxScope,
     authz::ObjectRef,
     db::sqlx::{self, types::Json},
+    jobs::{EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload},
     scope::Actor,
     search::{
         DocumentPage, DocumentSource, IndexDocument, MAX_BODY_BYTES, SearchSource, SearchSummaries,
@@ -176,6 +179,9 @@ pub(crate) fn is_id(name: &str) -> bool {
 }
 
 pub(crate) fn contribute(out: &mut Contributions, ctx: Arc<OnceLock<ModuleCtx>>) {
+    let later = ctx.clone();
+    let job = JobKind::typed(move |job, restored| run(later.clone(), job, restored));
+    out.add(job.lease(Duration::from_secs(300)));
     out.add(
         SearchSource::new(CARD, Arc::new(Contacts(ctx)))
             .version(DOCUMENT_VERSION)
@@ -221,8 +227,13 @@ async fn name(ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Problem> {
 
 type Text = (Uuid, i64, Uuid, Uuid, bool, String);
 
-/// The cards after this one, at most [`PART`] bytes of them, or one that is larger.
-async fn cards(tx: &mut HouseholdTx, after: Uuid) -> Result<Vec<Text>, Problem> {
+/// The cards after this one, of one book or of all, at most [`PART`] bytes of them, or one that
+/// is larger. A deleted book has none.
+async fn cards(
+    tx: &mut HouseholdTx,
+    book: Option<Uuid>,
+    after: Uuid,
+) -> Result<Vec<Text>, Problem> {
     sqlx::query_as(
         "SELECT id,revision,etag,book,added,payload FROM (
              SELECT *,sum(octet_length(payload)) OVER (ORDER BY id)-octet_length(payload) AS before
@@ -231,7 +242,8 @@ async fn cards(tx: &mut HouseholdTx, after: Uuid) -> Result<Vec<Text>, Problem> 
                      AND (books.id=cards.book_id
                           OR (cards.book_id IS NULL AND books.account_id IS NULL
                               AND NOT books.added))
-                   WHERE cards.household_id=$1 AND cards.id>$2
+                   WHERE cards.household_id=$1 AND cards.id>$2 AND books.deleted_at IS NULL
+                     AND ($5::uuid IS NULL OR books.id=$5)
                    ORDER BY cards.id LIMIT $3) AS next
          ) AS sized WHERE before<$4 ORDER BY id",
     )
@@ -239,9 +251,76 @@ async fn cards(tx: &mut HouseholdTx, after: Uuid) -> Result<Vec<Text>, Problem> 
     .bind(after)
     .bind(PAGE)
     .bind(PART)
+    .bind(book)
     .fetch_all(tx.conn())
     .await
     .map_err(database_error)
+}
+
+fn documents(cards: Vec<Text>) -> Result<Vec<IndexDocument>, Problem> {
+    let mut documents = Vec::new();
+    for (id, revision, etag, book, added, source) in cards {
+        // Only an added one has another type.
+        let book = (book, ContactBookKind::of(added, false));
+        if let Some(words) = Card::parse(&source).and_then(|card| Words::of(&card)) {
+            documents.push(document(book, (id, revision, etag), words)?);
+        }
+    }
+    Ok(documents)
+}
+
+/// The restored book whose contacts search has to take in again.
+#[derive(Serialize, Deserialize)]
+struct Restored {
+    book: Uuid,
+}
+
+impl JobPayload for Restored {
+    const KIND: &'static str = "contacts.search";
+}
+
+impl Books {
+    /// Has a job tell search about every contact of a restored book, once this transaction is
+    /// done. They can be 10,000, which takes longer than a person waits for an answer.
+    pub(crate) async fn search_later(&mut self, place: Place) -> Result<(), Problem> {
+        let jobs = self.ctx.jobs().map_err(|e| Problem::internal(&e))?;
+        let request = EnqueueRequest::typed(&Restored { book: place.id() });
+        let request = request.map_err(|e| Problem::internal(&e))?;
+        let done = jobs.enqueue(&mut self.tx, request).await;
+        done.map(|_| ()).map_err(|e| Problem::internal(&e))
+    }
+}
+
+/// Search keeps the newest revision of a contact and what was deleted, so a change that comes
+/// between reading a contact and telling search about it wins.
+async fn catch_up(ctx: &ModuleCtx, scope: &TxScope, book: Uuid) -> Result<(), Problem> {
+    let mut after = Uuid::nil();
+    loop {
+        let mut tx = ctx.begin(scope).await?;
+        let cards = cards(&mut tx, Some(book), after).await?;
+        let Some((last, ..)) = cards.last() else {
+            return tx.commit().await;
+        };
+        after = *last;
+        let search = ctx.search().map_err(|e| Problem::internal(&e))?;
+        for document in documents(cards)? {
+            let done = search.index(&mut tx, document).await;
+            done.map_err(|e| Problem::internal(&e))?;
+        }
+        tx.commit().await?;
+    }
+}
+
+async fn run(ctx: Arc<OnceLock<ModuleCtx>>, job: JobCtx, restored: Restored) -> JobOutcome {
+    if let (Some(ctx), Some(scope)) = (ctx.get(), job.scope())
+        && catch_up(ctx, &scope, restored.book).await.is_ok()
+    {
+        return JobOutcome::Done;
+    }
+    JobOutcome::Retry {
+        after: None,
+        code: ErrorCode::new("contacts-search").unwrap_or(ErrorCode::PANICKED),
+    }
 }
 
 impl DocumentSource for Contacts {
@@ -264,18 +343,10 @@ impl DocumentSource for Contacts {
                 Uuid::nil()
             };
             let mut tx = ctx.begin(scope).await?;
-            let cards = cards(&mut tx, after).await?;
+            let cards = cards(&mut tx, None, after).await?;
             tx.commit().await?;
             let next = cards.last().map(|(id, ..)| id.to_string());
-            let mut documents = Vec::new();
-            for (id, revision, etag, book, added, source) in cards {
-                // Only an added one has another type.
-                let book = (book, ContactBookKind::of(added, false));
-                if let Some(words) = Card::parse(&source).and_then(|card| Words::of(&card)) {
-                    documents.push(document(book, (id, revision, etag), words)?);
-                }
-            }
-            Ok(DocumentPage::new(documents, next))
+            Ok(DocumentPage::new(documents(cards)?, next))
         })
     }
 }
@@ -319,7 +390,8 @@ impl SearchSummaries for Found {
                    AND (books.id=cards.book_id
                         OR (cards.book_id IS NULL AND books.account_id IS NULL
                             AND NOT books.added))
-                 WHERE cards.household_id=$1 AND cards.id=ANY($2)",
+                 WHERE cards.household_id=$1 AND cards.id=ANY($2)
+                   AND books.deleted_at IS NULL",
             )
             .bind(tx.household().uuid())
             .bind(ids.iter().map(GlobalId::uuid).collect::<Vec<_>>())

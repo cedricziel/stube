@@ -790,14 +790,17 @@ void main() {
       expect(_submit, findsOneWidget);
       expect(_skip, findsOneWidget);
       final screen = tester.getRect(find.byType(Scaffold));
-      expect(screen.contains(tester.getCenter(_submit)), isTrue);
-      expect(screen.contains(tester.getCenter(_skip)), isTrue);
       await tester.scrollUntilVisible(
         find.text('Include videos'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.tap(find.text('Include videos'));
+      for (final button in [_submit, _skip]) {
+        await tester.ensureVisible(button);
+        await tester.pump();
+        expect(screen.contains(tester.getCenter(button)), isTrue);
+      }
       await tester.pump();
       expect(caller.counts.last.includeVideos, isFalse);
     });

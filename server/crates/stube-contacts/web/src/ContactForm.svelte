@@ -3,7 +3,6 @@
   import {
     Button,
     Dialog,
-    RadioGroup,
     Select,
     TextField,
     tooOldToRepeat,
@@ -14,7 +13,7 @@
     audience,
     at as target,
     clientOf,
-    names,
+    nameOf,
     photoOf,
     read,
     signedOut,
@@ -24,6 +23,7 @@
     type Ref,
   } from "./api.ts";
   import Avatar from "./Avatar.svelte";
+  import Choose from "./Choose.svelte";
   import {
     at,
     birthdayOf,
@@ -69,9 +69,9 @@
   const uid = $props.id();
   let card = $state.raw(untrack(() => first));
   let chosen = $state(untrack(() => first?.book ?? places[0]?.id ?? ""));
-  const kind = $derived(
-    places.find(({ id }) => id === chosen)?.kind ?? "shared",
-  );
+  const book = $derived(places.find(({ id }) => id === chosen));
+  const kind = $derived(book?.kind ?? "shared");
+  const bookName = $derived(book ? nameOf(book) : "Household");
   const draftNow = () =>
     card
       ? draftOf(card.contact, phoneLabels, placeLabels)
@@ -370,7 +370,7 @@
       const found = refusalOf(problem, draft);
       problems = found.problems;
       if (status === 507)
-        refused = `${names[kind]} is full. Delete a contact there before you add another one.`;
+        refused = `${bookName} is full. Delete a contact there before you add another one.`;
       else if (status === 413)
         refused =
           "This contact is too large. Shorten the notes or remove the photo.";
@@ -488,17 +488,10 @@
     {/if}
     <fieldset disabled={locked}>
       {#if !card && places.length > 1}
-        <RadioGroup
-          legend="Address book"
-          options={places.map(({ id, kind }) => ({
-            value: id,
-            label: names[kind],
-          }))}
-          bind:value={chosen}
-        />
+        <Choose {places} disabled={locked} bind:value={chosen} />
       {/if}
       <p class="hint">
-        <b>{names[kind]}.</b>
+        <b>{bookName}.</b>
         {audience[kind]}
       </p>
       {#if card}{@render picture()}{/if}

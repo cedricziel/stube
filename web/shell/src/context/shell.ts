@@ -78,6 +78,8 @@ export interface Shell {
   /** The tasks modules report through `ctx.progress`. */
   readonly progress: Progress;
   readonly account: Account;
+  /** Notifies session-scoped state when the account or household changes or ends. */
+  onSessionChange(cb: () => void): Unsubscribe;
   readonly appearance: ShellAppearance;
   /** The re-authentication question waiting for an answer, if any. */
   reauthRequest(): ReauthRequest | null;
@@ -229,12 +231,16 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     },
   };
 
+  const sessionListeners = new Set<() => void>();
   const account = createAccount({
     api,
     reload: env.reload,
     assign: env.assign,
     mayLeave: () => windows.mayLeave(),
     windowStorage: env.windowStorage,
+    onSessionChange: () => {
+      for (const cb of sessionListeners) cb();
+    },
   });
 
   return {
@@ -246,6 +252,10 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     progress,
     appearance,
     account,
+    onSessionChange: (cb) => {
+      sessionListeners.add(cb);
+      return () => sessionListeners.delete(cb);
+    },
     reauthRequest: () => questions[0] ?? null,
     onReauthRequest: (cb) => {
       listeners.add(cb);
