@@ -90,6 +90,38 @@ describe("a shared photo", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("says a photo that failed can't be shown, with nothing to try", async () => {
+    const ctx = open({ [ASSET]: { ...ready, state: "failed" } });
+
+    await screen.findByText("This photo can't be shown.");
+
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(ctx.calls.api).toEqual([ASSET]);
+  });
+
+  it.each([401, 403, 410])(
+    "says no longer shared when the photo or its preview answers %i",
+    async (status) => {
+      const refused = () => new Response(null, { status });
+      for (const api of [
+        { [ASSET]: refused },
+        { [ASSET]: ready, [PREVIEW]: refused },
+      ]) {
+        open(api);
+        await screen.findByText("This photo is no longer shared.");
+        expect(screen.queryByRole("button")).toBeNull();
+        stop?.();
+      }
+      stop = undefined;
+    },
+  );
+
+  it("says these things in German", async () => {
+    open({ [ASSET]: { ...ready, state: "failed" } }, "de-DE");
+
+    await screen.findByText("Dieses Foto kann nicht angezeigt werden.");
+  });
+
   it("speaks German to a German browser", async () => {
     open({ [ASSET]: ready, [PREVIEW]: picture }, "de-DE");
 

@@ -6,16 +6,18 @@ const en = {
   notReady: "This photo is not ready yet.",
   gone: "This photo is no longer shared.",
   failed: "The photo did not load.",
+  unshowable: "This photo can't be shown.",
   again: "Try again",
 };
 
 const de: typeof en = {
   photo: "Geteiltes Foto",
   download: "Herunterladen",
-  opening: "Foto wird geöffnet…",
+  opening: "Foto wird geöffnet …",
   notReady: "Dieses Foto ist noch nicht fertig.",
   gone: "Dieses Foto wird nicht mehr geteilt.",
-  failed: "Das Foto wurde nicht geladen.",
+  failed: "Das Foto konnte nicht geladen werden.",
+  unshowable: "Dieses Foto kann nicht angezeigt werden.",
   again: "Erneut versuchen",
 };
 

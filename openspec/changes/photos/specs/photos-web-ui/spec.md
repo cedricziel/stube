@@ -747,3 +747,9 @@ The single shared photo SHALL be the server-made preview, on screen and as the d
 
 - **WHEN** an outsider opens a single-asset link before the photo's preview exists
 - **THEN** the page says the photo is not ready yet, offers to try again and requests no file of the photo
+
+#### Scenario: Preview failed or link over
+
+- **WHEN** the preview could not be made, or the link has ended or expired
+- **THEN** the page says the photo can't be shown, or is no longer shared, and offers no retry
+

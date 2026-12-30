@@ -21,9 +21,11 @@
     "image/avif": "avif",
   };
 
-  let phase = $state<"opening" | "shown" | "waiting" | "gone" | "failed">(
-    "opening",
-  );
+  let phase = $state<
+    "opening" | "shown" | "waiting" | "unshowable" | "gone" | "failed"
+  >("opening");
+  // How a link that ended or ran out is refused.
+  const OVER = [401, 403, 410];
   let picture = $state<{ url: string; name: string }>();
 
   async function load() {
@@ -34,7 +36,7 @@
       const asset = await ctx.api.fetch(`/api/photos/v1/assets/${uuid}`, {
         signal,
       });
-      if (asset.status === 404) {
+      if (asset.status === 404 || OVER.includes(asset.status)) {
         phase = "gone";
         return;
       }
@@ -42,7 +44,7 @@
       const { state } = (await asset.json()) as Schemas["PhotosLinkAsset"];
       // Never the original, whatever the preview's state.
       if (state !== "ready") {
-        phase = "waiting";
+        phase = state === "failed" ? "unshowable" : "waiting";
         return;
       }
       const preview = await ctx.api.fetch(
@@ -50,6 +52,10 @@
         `/api/photos/v1/assets/${uuid}/thumbnail/preview`,
         { signal },
       );
+      if (OVER.includes(preview.status)) {
+        phase = "gone";
+        return;
+      }
       if (!preview.ok) {
         phase = preview.status === 429 ? "failed" : "waiting";
         return;
@@ -87,8 +93,8 @@
     <Button variant="primary" onclick={download}>{texts.download}</Button>
   {:else if phase === "opening"}
     <Spinner label={texts.opening} />
-  {:else if phase === "gone"}
-    <p role="status">{texts.gone}</p>
+  {:else if phase === "gone" || phase === "unshowable"}
+    <p role="status">{phase === "gone" ? texts.gone : texts.unshowable}</p>
   {:else}
     <p role="status">{phase === "waiting" ? texts.notReady : texts.failed}</p>
     <Button onclick={() => void load()}>{texts.again}</Button>
