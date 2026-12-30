@@ -1,4 +1,5 @@
 import '../photos_backup_status.dart';
+import 'backup_headline_words.dart';
 
 /// What kind of item a row of the Backup screen is about.
 enum BackupItemKind {
@@ -41,6 +42,9 @@ abstract class BackupWords {
   /// For the languages.
   const BackupWords();
 
+  /// The words of the top card.
+  BackupHeadlineWords get headline;
+
   /// What [hold] says, or null for [hold]'s own English words. [device] is what the person
   /// calls their device, [android] whether it is one without iCloud, [automatic] whether the
   /// phone also backs up by itself, and [short] asks for a row's short label.
@@ -77,6 +81,9 @@ abstract class BackupWords {
 class EnglishBackupWords extends BackupWords {
   /// Creates the words.
   const EnglishBackupWords();
+
+  @override
+  BackupHeadlineWords get headline => const EnglishBackupHeadlineWords();
 
   @override
   String? hold(

@@ -165,6 +165,31 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 
+  testWidgets('the_top_card_speaks_the_apps_language', (tester) async {
+    status.value = PhotosBackupStatus(
+      phase: PhotosBackupPhase.paused,
+      hold: PhotosBackupHold.storageFullAccount,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: StubeLanguageScope(
+          language: StubeLanguage.germanFormal,
+          child: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () {},
+            now: () => _now,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Sicherung'), findsOneWidget);
+    expect(find.text('Ihr Speicher in Stube ist voll'), findsOneWidget);
+    expect(find.textContaining('Geben Sie Speicher frei'), findsOneWidget);
+  });
+
   LinearProgressIndicator ring(WidgetTester tester) => tester
       .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
 
