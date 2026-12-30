@@ -76,7 +76,7 @@
   async function endAll(): Promise<void> {
     busy = true;
     refusal = null;
-    try {
+    const end = async (): Promise<void> => {
       await apiClient(ctx.api).POST("/api/v1/me/sign-out", {
         body: {
           keep_current: keepCurrent,
@@ -85,11 +85,14 @@
         signal: ctx.signal,
       });
       asking = false;
-      if (!keepCurrent) {
+    };
+    try {
+      if (!keepCurrent && ctx.account) {
         // Only text that the dialog spoke of.
-        await ctx.account?.signOut({ forget: unsaved > 0 });
+        await ctx.account.signOut({ forget: unsaved > 0, first: end });
         return;
       }
+      await end();
       ctx.toast(t.sessions.othersSignedOut);
       sessions = sessions.filter((s) => s.current);
     } catch (error) {

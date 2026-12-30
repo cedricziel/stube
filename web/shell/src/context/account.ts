@@ -34,8 +34,14 @@ export interface Account {
    * Text that only this device has stays, unless the person agreed to `forget` it. It goes after
    * the server ended the session, so that a sign-out that fails, as without a network, costs
    * nothing.
+   *
+   * `first` ends all sessions, this one too. It runs once every window agreed to close, as a
+   * window cannot save after it. When it succeeded, nothing keeps the text any more.
    */
-  signOut(options?: { readonly forget?: boolean }): Promise<void>;
+  signOut(options?: {
+    readonly forget?: boolean;
+    readonly first?: () => Promise<void>;
+  }): Promise<void>;
   /** Loads the page again; false when an open window refuses to close. */
   restart(): Promise<boolean>;
 }
@@ -91,12 +97,18 @@ export function createAccount({
       reload();
     },
     unsaved,
-    async signOut({ forget = false } = {}) {
+    async signOut({ forget = false, first } = {}) {
       if (!(await mayLeave())) return;
-      await expectOk(
-        await api.fetch("/bff/logout", { method: "POST" }),
-        "signing out",
-      );
+      await first?.();
+      try {
+        await expectOk(
+          await api.fetch("/bff/logout", { method: "POST" }),
+          "signing out",
+        );
+      } catch (error) {
+        // `first` ended this session already, so the rest must happen.
+        if (!first) throw error;
+      }
       sessionChanged();
       onSessionChange?.();
       clearWindowLayouts(windowStorage);

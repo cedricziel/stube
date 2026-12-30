@@ -16,6 +16,7 @@ function account(
   answer: (path: string, init: RequestInit) => Response,
   mayLeave = () => Promise.resolve(true),
   windowStorage: Storage = sessionStorage,
+  forget = () => Promise.resolve(true),
 ) {
   const fetch = vi.fn((path: string, init: RequestInit = {}) =>
     Promise.resolve(answer(path, init)),
@@ -36,7 +37,7 @@ function account(
       reload,
       assign,
       unsaved: () => Promise.resolve({ here: 0, elsewhere: 0 }),
-      forget: () => Promise.resolve(true),
+      forget,
       mayLeave,
       windowStorage,
     }),
@@ -85,6 +86,68 @@ describe("account menu", () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
     expect(assign).not.toHaveBeenCalled();
+  });
+
+  describe("signing out everywhere", () => {
+    /** What happened, in order, when the windows give these answers and requests this status. */
+    async function everywhere(
+      windows: boolean[],
+      { logout = 204, first = () => Promise.resolve() } = {},
+    ) {
+      const order: string[] = [];
+      const { account: acc, assign } = account(
+        (path) => {
+          order.push(path);
+          return logout === 204
+            ? new Response(null, { status: 204 })
+            : json({ title: "Try again later", status: logout }, logout);
+        },
+        () => {
+          order.push("windows");
+          return Promise.resolve(windows.shift() ?? false);
+        },
+        sessionStorage,
+        () => {
+          order.push("forget");
+          return Promise.resolve(true);
+        },
+      );
+      const done = acc.signOut({
+        forget: true,
+        first: async () => {
+          order.push("sessions");
+          await first();
+        },
+      });
+      await done.catch(() => order.push("failed"));
+      return { order, left: assign.mock.calls.length > 0 };
+    }
+
+    it("a_window_that_refuses_keeps_sessions_and_text", async () => {
+      expect(await everywhere([false])).toEqual({
+        order: ["windows"],
+        left: false,
+      });
+    });
+
+    it.each([204, 503])(
+      "nothing_stops_the_deletion_once_the_sessions_ended (logout answers %i)",
+      async (logout) => {
+        // A second question would be refused.
+        expect(await everywhere([true, false], { logout })).toEqual({
+          order: ["windows", "sessions", "/bff/logout", "forget"],
+          left: true,
+        });
+      },
+    );
+
+    it("sessions_that_did_not_end_keep_the_text", async () => {
+      const first = () => Promise.reject(new Error("offline"));
+      expect(await everywhere([true], { first })).toEqual({
+        order: ["windows", "sessions", "failed"],
+        left: false,
+      });
+    });
   });
 
   it("switch_posts_household_then_reloads", async () => {
