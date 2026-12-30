@@ -22,6 +22,7 @@ export { default as SchemaForm } from "./SchemaForm.svelte";
 export { default as Select } from "./Select.svelte";
 export { default as ShareDialog } from "./ShareDialog.svelte";
 export { default as SharePanel } from "./SharePanel.svelte";
+export { youAnd } from "./share-questions.ts";
 export { default as Spinner } from "./Spinner.svelte";
 export { default as Switch } from "./Switch.svelte";
 export { default as Stat } from "./Stat.svelte";
