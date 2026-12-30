@@ -1,3 +1,6 @@
+import { albumPhotosDe } from "./album-photos-de.ts";
+import { albumPageDe } from "./album-de.ts";
+import { albumsDe } from "./albums-de.ts";
 import type { PhotosTexts } from "./index.ts";
 
 /** German with "du", in the words of the phone app. */
@@ -17,6 +20,17 @@ export const de: PhotosTexts = {
     sharedWithMe: "Mit mir geteilt",
     albumsFailed: "Die Alben konnten nicht geladen werden.",
   },
+  albumActions: {
+    add: "Fotos hinzufügen",
+    edit: "Album bearbeiten",
+    share: "Album teilen",
+    download: "Album herunterladen",
+    leave: "Album verlassen",
+  },
+  albumMenu: { open: "Öffnen", actionsFor: (title) => `Aktionen für „${title}“` },
+  albums: albumsDe,
+  albumPhotos: albumPhotosDe,
+  albumPage: albumPageDe,
   news: { spoken: "neu", album: "Neu", count: (count) => `${count} neu` },
   lazy: {
     loading: "Wird geladen",
