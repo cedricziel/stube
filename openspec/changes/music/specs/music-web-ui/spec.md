@@ -63,6 +63,11 @@ The Music window SHALL offer albums (artwork grid), artists (grouped by initial)
 - **WHEN** a member returns to a Music window
 - **THEN** the list and the scroll position stay until the server answers, and the content goes when the server refuses it
 
+#### Scenario: Back to a list
+
+- **WHEN** a member scrolls far down the albums, artists or tracks, opens one and returns to that list
+- **THEN** the list stands where they left it, what they opened has the focus again unless something else took it, the server is asked again, and the content goes when the server refuses it
+
 #### Scenario: Album detail
 
 - **WHEN** a member opens an album

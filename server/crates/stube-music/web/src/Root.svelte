@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import {
     isGlobalId,
     matchRoute,
@@ -191,6 +191,47 @@
     return (await client.GET("/api/music/v1/albums", { params, signal })).data;
   }
 
+  /** A list as they left it, and what they opened from it. */
+  interface Place {
+    query: string;
+    rows: Entry[];
+    cursor: string | undefined;
+    top: number;
+    opened: string;
+  }
+  let view: HTMLElement;
+  /** The last place in each list, so that going back does not start at the top. */
+  let places: Record<string, Place> = {};
+
+  function leave(opened: string) {
+    if (id || file || !rows.length) return;
+    places[collection] = { query, rows, cursor, top: view.scrollTop, opened };
+  }
+
+  /** Shows the list where they left it, and asks the server whether it still holds. */
+  async function comeBack(place: Place) {
+    const current = ++generation;
+    problem = undefined;
+    stalled = false;
+    loading = false;
+    detail = undefined;
+    rows = place.rows;
+    cursor = place.cursor;
+    await tick();
+    if (current !== generation) return;
+    view.scrollTop = place.top;
+    if (place.opened) {
+      const item = view.querySelector<HTMLElement>(
+        `button[data-item="${CSS.escape(place.opened)}"]`,
+      );
+      // The window may have another size by now.
+      item?.scrollIntoView({ block: "nearest" });
+      if (document.activeElement === document.body)
+        item?.focus({ preventScroll: true });
+    }
+    await refresh();
+  }
+
   const refusal = (error: unknown) =>
     error instanceof ProblemError && [401, 403, 404].includes(error.status);
 
@@ -225,6 +266,9 @@
   }
 
   function fail(error: unknown) {
+    // Without access to one list, theirs to the others may have ended too.
+    const status = error instanceof ProblemError ? error.status : 0;
+    if (!id || status === 401 || status === 403) places = {};
     rows = [];
     cursor = undefined;
     detail = undefined;
@@ -308,6 +352,7 @@
       route.path,
     );
     const candidate = match?.params["id"];
+    leave(candidate ?? "");
     const kind = match?.pattern.split("/")[1] ?? "";
     file =
       candidate &&
@@ -337,7 +382,12 @@
         ? (route.query.get("q") ?? "")
         : "";
     draft = query;
-    void load();
+    const place = id || file ? undefined : places[collection];
+    if (place?.query === query) void comeBack(place);
+    else {
+      view.scrollTop = 0;
+      void load();
+    }
   }
   onMount(() => {
     const off = ctx.onRouteChange(show);
@@ -419,6 +469,7 @@
 <section class="music" aria-label="Music library">
   <div
     class="view"
+    bind:this={view}
     use:itemMenu={{
       items: "[data-item]",
       ask: (element, at) => {
