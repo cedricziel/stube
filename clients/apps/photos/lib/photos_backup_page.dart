@@ -28,6 +28,7 @@ import 'photos_backup_settings_page.dart';
 import 'photos_backup_status.dart';
 import 'photos_backup_status_controller.dart';
 import 'photos_backup_status_screen.dart';
+import 'texts/backup_page_words.dart';
 import 'texts/backup_words.dart';
 import 'texts/photos_texts.dart';
 
@@ -252,10 +253,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       if (state.result is RunNotStarted &&
           _notice == null &&
           !_runAfterSignIn) {
-        _notice = _Notice(
-          'Another backup is already running on this ${deviceWord()}. '
-          'Press “Back up now” once it has finished.',
-        );
+        _notice = _Notice((words) => words.anotherRunning(deviceWord()));
       }
       // A run that goes again answers the notice about the one that ended.
       if (state.phase == FirstRunPhase.running &&
@@ -266,9 +264,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       if (state.phase == FirstRunPhase.failed &&
           !_isUnreachable(state.error) &&
           _notice == null) {
-        _notice = const _Notice(
-          'Backup stopped because of an error. Press “Back up now” to try again.',
-        );
+        _notice = const _Notice(_byError);
       }
     });
     // A run can complete a setup, a continued one only at its end, so read it again.
@@ -326,17 +322,17 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     final backup = widget.backup;
     if (backup == null) return null;
     final conditions = _conditions;
+    final says = _words.page;
     final over = [
       switch (conditions?.network.link) {
-        // The joiner keeps "Wi-Fi" on one line.
-        NetworkLink.wifi => 'on Wi-\u2060Fi',
-        NetworkLink.cellular => 'on mobile data',
+        NetworkLink.wifi => says.onWifi,
+        NetworkLink.cellular => says.onMobileData,
         _ => null,
       },
-      if (conditions?.charging ?? false) 'charging',
+      if (conditions?.charging ?? false) says.charging,
     ].nonNulls.join(', ');
     final words = [
-      if (backup.serverName.isNotEmpty) 'to ${backup.serverName}',
+      if (backup.serverName.isNotEmpty) says.to(backup.serverName),
       if (over.isNotEmpty) over,
     ].join(' · ');
     return words.isEmpty ? null : words;
@@ -683,11 +679,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     try {
       await backup.ports.showSettings();
     } on Object {
-      notice = const _Notice(
-        'Settings could not be opened. Open Settings and allow Stube Photos to '
-        'access your photos, then tap “Back up now”.',
-        settings: true,
-      );
+      notice = const _Notice(_notOpened, settings: true);
     }
     if (!mounted || notice == null) return;
     setState(() => _notice = notice);
@@ -700,7 +692,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     if (backup == null) return;
     await _openOver(
       name: 'photos.backup.setup',
-      title: 'Set up backup',
+      title: _words.page.setUpTitle,
       body: (leave) => PhotosBackupOnboarding(
         scope: backup.scope,
         ports: backup.ports,
@@ -745,7 +737,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     if (settings == null) return;
     await _openOver(
       name: 'photos.backup.settings',
-      title: 'Backup settings',
+      title: _words.page.settingsTitle,
       body: (_) => PhotosBackupSettingsPage(settings: settings),
     );
     if (mounted) setState(() => _settingsVisits++);
@@ -800,11 +792,11 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         TextButton(
           onPressed: () => _openOver(
             name: 'photos.backup.reports',
-            title: 'Phone backups',
+            title: _words.page.phoneBackups,
             body: (_) =>
                 PhoneReports(read: read, now: widget.now, localId: _deviceId),
           ),
-          child: const Text('Phone backups'),
+          child: Text(_words.page.phoneBackups),
         ),
     ];
     if (found is BackupEnrolled && controller != null) {
@@ -878,19 +870,18 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       );
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('Backup'), actions: actions),
+      appBar: AppBar(title: Text(_words.headline.title), actions: actions),
       body: SafeArea(
         child: switch (found) {
           null || BackupEnrolled() => StubeLoading(
-            label: 'Looking for this ${deviceWord()}’s backup',
+            label: _words.page.lookingFor(deviceWord()),
           ),
           BackupNotEnrolled() when backup != null => StubeEmptyState(
-            title: 'Backup is not set up on this ${deviceWord()}',
+            title: _words.page.notSetUp(deviceWord()),
             icon: 'photos',
             description:
-                'Nothing is backed up from this ${deviceWord()} to this account '
-                'yet. '
-                '${_leavingNote(defaultTargetPlatform, endsWhenLeft: backup.endsWhenLeft.value, automaticOn: _automaticOn)}',
+                '${_words.page.nothingYet(deviceWord())} '
+                '${_leavingNote(_words.page, defaultTargetPlatform, endsWhenLeft: backup.endsWhenLeft.value, automaticOn: _automaticOn)}',
             action: Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
@@ -902,7 +893,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                   ),
                   onPressed: _openSetup,
                   child: Text(
-                    _pending != null ? 'Finish setup' : 'Set up backup',
+                    _pending != null
+                        ? _words.page.finishSetup
+                        : _words.page.setUp,
                   ),
                 ),
                 _lookAgainButton(),
@@ -910,15 +903,16 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
             ),
           ),
           BackupNotEnrolled() => StubeEmptyState(
-            title: 'Backup is not set up on this ${deviceWord()}',
+            title: _words.page.notSetUp(deviceWord()),
             icon: 'photos',
-            description:
-                'Nothing is being backed up from this ${deviceWord()} to this '
-                'account.',
+            description: _words.page.nothingFrom(deviceWord()),
             action: _lookAgainButton(),
           ),
           BackupEnrollmentUnresolved(:final reason) => _Unresolved(
-            message: _unresolvedMessage(reason),
+            message: _words.page.unresolved(
+              _unresolvedAs(reason),
+              deviceWord(),
+            ),
             action: _lookAgainButton(),
           ),
         },
@@ -929,21 +923,17 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   Widget _lookAgainButton() => TextButton(
     key: const ValueKey('photos-backup-look-again'),
     onPressed: _lookAgain,
-    child: const Text('Check again'),
+    child: Text(_words.page.checkAgain),
   );
 }
 
-String _unresolvedMessage(BackupEnrollmentProblem reason) => switch (reason) {
-  BackupEnrollmentProblem.severalDevices =>
-    'Stube Photos couldn’t identify this ${deviceWord()}, so it shows nothing.',
-  BackupEnrollmentProblem.otherAccount =>
-    'The backup history on this ${deviceWord()} belongs to another account.',
-  BackupEnrollmentProblem.unreadable =>
-    'The backup history on this ${deviceWord()} could not be read.',
-  BackupEnrollmentProblem.unavailable =>
-    'This version of Stube Photos can’t open the backup history on this '
-        '${deviceWord()}.',
-};
+BackupUnresolved _unresolvedAs(BackupEnrollmentProblem reason) =>
+    switch (reason) {
+      BackupEnrollmentProblem.severalDevices => BackupUnresolved.severalDevices,
+      BackupEnrollmentProblem.otherAccount => BackupUnresolved.otherAccount,
+      BackupEnrollmentProblem.unreadable => BackupUnresolved.unreadable,
+      BackupEnrollmentProblem.unavailable => BackupUnresolved.unavailable,
+    };
 
 class _Unresolved extends StatelessWidget {
   const _Unresolved({required this.message, required this.action});
@@ -973,56 +963,28 @@ class _Unresolved extends StatelessWidget {
 /// agreed to keep one going: an Android phone that refused, or an iPhone until the system said yes;
 /// with [automaticOn] the phone also backs up by itself.
 String _leavingNote(
+  BackupPageWords words,
   TargetPlatform platform, {
   required bool endsWhenLeft,
   required bool automaticOn,
-}) {
-  final device = deviceWord(platform);
-  return switch (platform) {
-    TargetPlatform.android when automaticOn && endsWhenLeft =>
-      'New photos are backed up by themselves. “Back up now” sends them '
-          'right away, but your $device stops it when you leave Stube Photos.',
-    TargetPlatform.android when automaticOn =>
-      'New photos are backed up by themselves. “Back up now” sends them '
-          'right away and goes on when you leave Stube Photos. Closing it '
-          'from Recents ends it.',
-    TargetPlatform.android when endsWhenLeft =>
-      'Your $device does not let a backup go on without Stube Photos. Keep '
-          'the app open until it is done. If it stops, “Back up now” carries '
-          'on, and nothing already sent is sent again.',
-    TargetPlatform.android =>
-      'A backup you start goes on when you leave Stube Photos, and shows a '
-          'notification if you allow it. Closing the app from Recents ends it; '
-          '“Back up now” carries on, and nothing already sent is sent again.',
-    TargetPlatform.iOS when automaticOn && endsWhenLeft =>
-      'New photos are backed up by themselves. “Back up now” sends them '
-          'right away, until you leave Stube Photos or the screen locks.',
-    TargetPlatform.iOS when automaticOn =>
-      'New photos are backed up by themselves. “Back up now” sends them '
-          'right away and goes on when you leave Stube Photos, and your '
-          '$device shows how far it is. Closing the app from the app switcher '
-          'ends it.',
-    TargetPlatform.iOS =>
-      endsWhenLeft
-          ? _stopsWhenLeft
-          : 'A backup you start goes on when you leave Stube Photos, and your '
-                '$device shows how far it is. Closing the app from the app '
-                'switcher ends it; “Back up now” carries on, and nothing '
-                'already sent is sent again.',
-    _ => _stopsWhenLeft,
-  };
-}
-
-const _stopsWhenLeft =
-    'A backup you start stops when you leave Stube Photos or the screen locks. '
-    'Open Backup and press “Back up now” to carry on. Nothing already '
-    'sent is sent again.';
+}) => words.leaving(
+  deviceWord(platform),
+  android: platform == TargetPlatform.android,
+  // Only a phone that keeps a backup going can say otherwise.
+  endsWhenLeft:
+      endsWhenLeft ||
+      platform != TargetPlatform.android && platform != TargetPlatform.iOS,
+  automaticOn:
+      automaticOn &&
+      (platform == TargetPlatform.android || platform == TargetPlatform.iOS),
+);
 
 /// Something the person should read about their last press, in words.
 final class _Notice {
   const _Notice(this.message, {this.settings = false});
 
-  final String message;
+  /// Worded when it is shown, so that it follows the language.
+  final String Function(BackupPageWords words) message;
 
   /// The phone's settings are the way out.
   final bool settings;
@@ -1034,74 +996,65 @@ bool _endedByLeaving(FirstRunState? state) => switch (state?.result) {
   _ => false,
 };
 
-const _leftNotice = _Notice(
-  'The backup stopped when you left Stube Photos. Press “Back up now” to '
-  'carry on.',
-);
+String _byError(BackupPageWords words) => words.stoppedByError;
+
+String _notOpened(BackupPageWords words) => words.settingsNotOpened;
+
+String _left(BackupPageWords words) => words.stoppedByLeaving(automatic: false);
+
+String _leftAutomatic(BackupPageWords words) =>
+    words.stoppedByLeaving(automatic: true);
+
+String _chose(BackupPageWords words) => words.stoppedByChoice(automatic: false);
+
+String _choseAutomatic(BackupPageWords words) =>
+    words.stoppedByChoice(automatic: true);
+
+const _leftNotice = _Notice(_left);
 
 /// [_leftNotice] while the phone also backs up by itself.
-const _leftNoticeAutomatic = _Notice(
-  'The backup stopped when you left Stube Photos. The rest is backed up by '
-  'itself; '
-  '“Back up now” carries on right away.',
-);
+const _leftNoticeAutomatic = _Notice(_leftAutomatic);
 
 bool _endedByNewChoice(FirstRunState? state) => switch (state?.result) {
   RunEnded(stopReason: 'choice-changed') => true,
   _ => false,
 };
 
-const _choiceNotice = _Notice(
-  'The backup stopped because what to back up changed. Press “Back up now” '
-  'to carry on.',
-);
+const _choiceNotice = _Notice(_chose);
 
 /// [_choiceNotice] while the phone also backs up by itself.
-const _choiceNoticeAutomatic = _Notice(
-  'The backup stopped because what to back up changed. The rest is backed up '
-  'by itself; “Back up now” carries on right away.',
-);
+const _choiceNoticeAutomatic = _Notice(_choseAutomatic);
 
 bool _isUnreachable(Object? error) =>
     error is BackupRunRefused &&
     error.refusal == BackupRunRefusal.serverUnreachable;
 
-_Notice _launchNotice(Object error) => switch (error) {
-  PhotosBackupAccessOff() => const _Notice(
-    'Stube Photos can’t read your photos right now, so nothing was backed up. '
-    'Allow access in Settings, then press “Back up now” again.',
-    settings: true,
-  ),
-  BackupRunRefused(:final refusal) => _Notice(switch (refusal) {
-    BackupRunRefusal.setupMissing ||
-    BackupRunRefusal.enrollmentMissing ||
-    BackupRunRefusal.setupUnfinished =>
-      'Backup was not set up completely on '
-          'this ${deviceWord()}, so nothing was backed up. Set it up again from here.',
-    BackupRunRefusal.householdUnknown || BackupRunRefusal.householdChanged =>
-      'Your household changed or couldn’t be checked, so nothing was '
-          'backed up. Try again later.',
-    BackupRunRefusal.turnedOff =>
-      'Backup is off, so nothing was backed up. Turn it on in Backup '
-          'settings.',
-    BackupRunRefusal.sessionEnded =>
-      'Your sign-in changed, so nothing was backed up. Close this screen '
-          'and open Backup again to carry on.',
-    _ =>
-      'Backup could not start for this ${deviceWord()}, so nothing was backed up. '
-          'Try again later.',
-  }),
-  FirstRunRefused(:final reason) => _Notice(switch (reason) {
-    FirstRunRefusal.sessionEnded || FirstRunRefusal.closed =>
-      'Your sign-in changed, so nothing was backed up. Close this screen '
-          'and open Backup again to carry on.',
-    FirstRunRefusal.cancelled =>
-      'Backup stopped when you left Stube Photos, so nothing was backed up. '
-          'Press “Back up now” to carry on.',
-    _ => 'Backup could not start, so nothing was backed up. Try again.',
-  }),
-  _ => const _Notice('Backup could not start. Try again.'),
-};
+_Notice _launchNotice(Object error) {
+  final why = switch (error) {
+    PhotosBackupAccessOff() => BackupNotStarted.accessOff,
+    BackupRunRefused(:final refusal) => switch (refusal) {
+      BackupRunRefusal.setupMissing ||
+      BackupRunRefusal.enrollmentMissing ||
+      BackupRunRefusal.setupUnfinished => BackupNotStarted.setupIncomplete,
+      BackupRunRefusal.householdUnknown ||
+      BackupRunRefusal.householdChanged => BackupNotStarted.household,
+      BackupRunRefusal.turnedOff => BackupNotStarted.off,
+      BackupRunRefusal.sessionEnded => BackupNotStarted.signInChanged,
+      _ => BackupNotStarted.device,
+    },
+    FirstRunRefused(:final reason) => switch (reason) {
+      FirstRunRefusal.sessionEnded ||
+      FirstRunRefusal.closed => BackupNotStarted.signInChanged,
+      FirstRunRefusal.cancelled => BackupNotStarted.leftApp,
+      _ => BackupNotStarted.other,
+    },
+    _ => BackupNotStarted.unknown,
+  };
+  return _Notice(
+    (words) => words.notStarted(why, deviceWord()),
+    settings: why == BackupNotStarted.accessOff,
+  );
+}
 
 /// What sits under the Backup status once set up: the words about leaving the app, what the last
 /// press said, and "Back up now" (or "Finish setup" while a saved setup waits).
@@ -1147,9 +1100,10 @@ class _BackupBar extends StatelessWidget {
   final bool automaticOn;
 
   Widget _backUp(BuildContext context, PhotosBackupMainAction main) {
+    final words = PhotosTexts.of(context).backupWords.page;
     const key = ValueKey('photos-backup-back-up-now');
     final onPressed = busy ? null : onBackUpNow;
-    final label = Text(busy ? 'Backing up…' : 'Back up now');
+    final label = Text(busy ? words.backingUp : words.backUpNow);
     // A run that is going keeps its disabled button.
     if (busy || main == PhotosBackupMainAction.backUp) {
       return FilledButton(key: key, onPressed: onPressed, child: label);
@@ -1167,13 +1121,13 @@ class _BackupBar extends StatelessWidget {
           FilledButton(
             key: const ValueKey('photos-backup-sign-in'),
             onPressed: signingIn ? null : signIn,
-            child: const Text('Sign in'),
+            child: Text(words.signIn),
           )
         else
           FilledButton(
             key: const ValueKey('photos-backup-allow'),
             onPressed: onOpenSettings,
-            child: const Text('Open Settings'),
+            child: Text(words.openSettings),
           ),
         quiet,
       ],
@@ -1185,6 +1139,7 @@ class _BackupBar extends StatelessWidget {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final scheme = Theme.of(context).colorScheme;
     final note = notice;
+    final words = PhotosTexts.of(context).backupWords.page;
     return Material(
       color: scheme.surface,
       child: SafeArea(
@@ -1207,6 +1162,7 @@ class _BackupBar extends StatelessWidget {
                   if (!off)
                     Text(
                       _leavingNote(
+                        words,
                         defaultTargetPlatform,
                         endsWhenLeft: endsWhenLeft,
                         automaticOn: automaticOn,
@@ -1218,8 +1174,7 @@ class _BackupBar extends StatelessWidget {
                   if (screenStaysOn) ...<Widget>[
                     SizedBox(height: tokens.space2),
                     Text(
-                      'The screen stays on while this page is open and the '
-                      'backup runs.',
+                      words.screenStaysOn,
                       key: const ValueKey('photos-backup-screen-stays-on'),
                       style: Theme.of(context).textTheme.bodyMedium
                           ?.copyWith(color: scheme.onSurfaceVariant),
@@ -1227,26 +1182,22 @@ class _BackupBar extends StatelessWidget {
                   ],
                   if (note != null) ...<Widget>[
                     SizedBox(height: tokens.space3),
-                    StubeMessageBlock.error(message: note.message),
+                    StubeMessageBlock.error(message: note.message(words)),
                     if (note.settings)
                       FilledButton(
                         key: const ValueKey('photos-backup-open-settings'),
                         onPressed: onOpenSettings,
-                        child: const Text('Open Settings'),
+                        child: Text(words.openSettings),
                       ),
                   ],
                   SizedBox(height: tokens.space3),
                   if (off)
-                    StubeMessageBlock.info(
-                      message:
-                          'Backup is off. Nothing new is backed up from this '
-                          '${deviceWord()}.',
-                    )
+                    StubeMessageBlock.info(message: words.off(deviceWord()))
                   else if (pending)
                     FilledButton(
                       key: const ValueKey('photos-backup-finish-setup'),
                       onPressed: onFinishSetup,
-                      child: const Text('Finish setup'),
+                      child: Text(words.finishSetup),
                     )
                   else
                     ValueListenableBuilder<PhotosBackupStatus?>(
@@ -1264,7 +1215,7 @@ class _BackupBar extends StatelessWidget {
                     TextButton(
                       key: const ValueKey('photos-backup-settings'),
                       onPressed: open,
-                      child: const Text('Backup settings'),
+                      child: Text(words.settingsTitle),
                     ),
                 ],
               ),

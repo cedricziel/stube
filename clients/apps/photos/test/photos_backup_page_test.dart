@@ -85,6 +85,25 @@ void main() {
     expect(find.textContaining('Failed'), findsNothing);
   });
 
+  testWidgets('a_page_without_backup_speaks_the_apps_language', (tester) async {
+    await tester.pumpWidget(
+      host(
+        StubeLanguageScope(
+          language: StubeLanguage.german,
+          child: page(() async => const BackupNotEnrolled()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sicherung'), findsOneWidget);
+    expect(
+      find.text('Auf diesem Gerät ist keine Sicherung eingerichtet'),
+      findsOneWidget,
+    );
+    expect(find.text('Erneut prüfen'), findsOneWidget);
+  });
+
   testWidgets('not set up offers to look again, and looks again', (
     tester,
   ) async {
