@@ -377,8 +377,8 @@ async fn ended_share_answers_like_an_unknown_one() {
         for method in ["GET", "PUT", "DELETE"] {
             answers.push(ben.phone.send(method, &file, &[], PHONE_A));
         }
-        let shapes = answers.iter().map(|answer| shape(answer, last(book)));
-        shapes.collect::<Vec<_>>()
+        let told = answers.iter().map(|answer| shape(answer, last(book)));
+        told.collect::<Vec<_>>()
     };
     for (n, (ended, never)) in ask(&club).iter().zip(ask(&nowhere)).enumerate() {
         assert_eq!(ended, &never, "{n}");
