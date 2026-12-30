@@ -6771,6 +6771,33 @@
         ],
         "type": "object"
       },
+      "MountedPhotos": {
+        "description": "How far Photos is with the photos in mounted folders.",
+        "properties": {
+          "total": {
+            "description": "All photos in mounted folders.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "waiting": {
+            "description": "Those that are not read yet.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "waits_for_room": {
+            "description": "Whether they wait because their previews would take the room that is kept for uploads.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "total",
+          "waiting",
+          "waits_for_room"
+        ],
+        "type": "object"
+      },
       "MountedSongs": {
         "description": "How far Music is with the songs in mounted folders.",
         "properties": {
@@ -9052,6 +9079,17 @@
               {
                 "$ref": "#/components/schemas/PhotosIntelligence",
                 "description": "Null on a server that cannot read photos."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mounted": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MountedPhotos",
+                "description": "Photos in mounted folders; null unless the caller manages the household and it has some."
               },
               {
                 "type": "null"
@@ -24242,7 +24280,7 @@
     },
     "/api/photos/v1/status": {
       "get": {
-        "description": "Whether photos are found by what they show, and whether some are still being read. People who manage the household also learn how the photo worker is.",
+        "description": "Whether photos are found by what they show, and whether some are still being read. People who manage the household also learn how the photo worker is, and how many photos in mounted folders are read.",
         "operationId": "getPhotosStatus",
         "responses": {
           "200": {

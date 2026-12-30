@@ -6896,6 +6896,30 @@ class MountScan {
   };
 }
 
+/// How far Photos is with the photos in mounted folders.
+class MountedPhotos {
+  const MountedPhotos({
+    required this.total,
+    required this.waiting,
+    required this.waitsForRoom,
+  });
+
+  factory MountedPhotos.fromJson(Map<String, dynamic> json) => MountedPhotos(
+    total: json['total'] as int,
+    waiting: json['waiting'] as int,
+    waitsForRoom: json['waits_for_room'] as bool,
+  );
+
+  final int total;
+  final int waiting;
+  final bool waitsForRoom;
+  Map<String, dynamic> toJson() => {
+    'total': total,
+    'waiting': waiting,
+    'waits_for_room': waitsForRoom,
+  };
+}
+
 /// How far Music is with the songs in mounted folders.
 class MountedSongs {
   const MountedSongs({required this.total, required this.waiting});
@@ -9114,7 +9138,7 @@ enum PhotosStateStatus {
 
 /// How the household's photos are being looked after.
 class PhotosStatus {
-  const PhotosStatus({this.intelligence});
+  const PhotosStatus({this.intelligence, this.mounted});
 
   factory PhotosStatus.fromJson(Map<String, dynamic> json) => PhotosStatus(
     intelligence: json['intelligence'] == null
@@ -9122,11 +9146,16 @@ class PhotosStatus {
         : PhotosIntelligence.fromJson(
             json['intelligence'] as Map<String, dynamic>,
           ),
+    mounted: json['mounted'] == null
+        ? null
+        : MountedPhotos.fromJson(json['mounted'] as Map<String, dynamic>),
   );
 
   final PhotosIntelligence? intelligence;
+  final MountedPhotos? mounted;
   Map<String, dynamic> toJson() => {
     if (intelligence != null) 'intelligence': intelligence!.toJson(),
+    if (mounted != null) 'mounted': mounted!.toJson(),
   };
 }
 

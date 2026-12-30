@@ -1,5 +1,6 @@
-//! How photos are being looked after: `GET /status` and `photos_status`. For now that is what
-//! photo intelligence says of itself (photo-intelligence design D0 and D12).
+//! How photos are being looked after: `GET /status` and `photos_status`. That is what photo
+//! intelligence says of itself (photo-intelligence design D0 and D12), and how far the photos
+//! in mounted folders are (files design D29).
 
 use axum::Json;
 use axum::extract::State;
@@ -30,6 +31,21 @@ const PATH: &str = "/status";
 struct PhotosStatus {
     /// Null on a server that cannot read photos.
     intelligence: Option<PhotosIntelligence>,
+    /// Photos in mounted folders; null unless the caller manages the household and it has some.
+    mounted: Option<MountedPhotos>,
+}
+
+/// How far Photos is with the photos in mounted folders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub(crate) struct MountedPhotos {
+    /// All photos in mounted folders.
+    #[schema(minimum = 0)]
+    pub(crate) total: i64,
+    /// Those that are not read yet.
+    #[schema(minimum = 0)]
+    pub(crate) waiting: i64,
+    /// Whether they wait because their previews would take the room that is kept for uploads.
+    pub(crate) waits_for_room: bool,
 }
 
 /// What reads the photos, so that they are found by what they show.
@@ -85,25 +101,42 @@ async fn status(
         _ => None,
     };
     let household = household.ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
-    let Some(hook) = hook else {
-        return Ok(PhotosStatus { intelligence: None });
-    };
     let mut tx = ctx.begin(scope).await?;
-    let household = ObjectRef::new("core/household", household.uuid());
+    let object = ObjectRef::new("core/household", household.uuid());
     let authz = ctx.authz()?;
-    let manages = authz
-        .check(&mut tx, principal, "manage", &household)
-        .await?;
+    let manages = authz.check(&mut tx, principal, "manage", &object).await?;
+    let (total, waiting) = if manages {
+        crate::mounted::progress(&mut tx).await?
+    } else {
+        (0, 0)
+    };
     // Asking the worker takes up to two seconds, so no transaction stays open for it.
     tx.commit().await?;
-    let intelligence = Some(hook.status(scope, manages).await?);
-    Ok(PhotosStatus { intelligence })
+    let mounted = if total == 0 {
+        None
+    } else {
+        let waits_for_room = waiting > 0 && crate::mounted::waits_for_room(household);
+        Some(MountedPhotos {
+            total,
+            waiting,
+            waits_for_room,
+        })
+    };
+    let intelligence = match hook {
+        Some(hook) => Some(hook.status(scope, manages).await?),
+        None => None,
+    };
+    Ok(PhotosStatus {
+        intelligence,
+        mounted,
+    })
 }
 
 pub(crate) fn route(hook: &Hook) -> RouteSpec {
     let mut components = Components::new();
     for (name, schema) in [
         ("PhotosStatus", PhotosStatus::schema()),
+        ("MountedPhotos", MountedPhotos::schema()),
         ("PhotosIntelligence", PhotosIntelligence::schema()),
         ("PhotosSemantic", PhotosSemantic::schema()),
         ("PhotosWorker", PhotosWorker::schema()),
@@ -116,7 +149,8 @@ pub(crate) fn route(hook: &Hook) -> RouteSpec {
         .operation_id(Some("getPhotosStatus"))
         .description(Some(
             "Whether photos are found by what they show, and whether some are still being read. \
-             People who manage the household also learn how the photo worker is.",
+             People who manage the household also learn how the photo worker is, and how many \
+             photos in mounted folders are read.",
         ))
         .response("200", json_response("The status", "PhotosStatus"))
         .response(
@@ -145,7 +179,9 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "Says whether photos are found by what they show (`semantic.enabled`), and whether the \
          library is still being read for the first time (`semantic.reading`), so that a search \
          can miss photos. For people who manage the household `worker.state` says how the photo \
-         worker is.",
+         worker is, and `mounted` how many photos in mounted folders there are (`total`), how \
+         many are not read yet (`waiting`), and whether they wait until the server has more room \
+         (`waits_for_room`).",
     )
     .input_schema(json!({"type": "object", "properties": {}, "additionalProperties": false}))
     .output_schema(json!({
@@ -168,8 +204,16 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
                 },
             },
             "required": ["semantic"],
+        }, "mounted": {
+            "type": ["object", "null"],
+            "properties": {
+                "total": {"type": "integer", "minimum": 0},
+                "waiting": {"type": "integer", "minimum": 0},
+                "waits_for_room": {"type": "boolean"},
+            },
+            "required": ["total", "waiting", "waits_for_room"],
         }},
-        "required": ["intelligence"],
+        "required": ["intelligence", "mounted"],
     }))
     .annotations(ToolAnnotations::new(true, false, true, false))
     .output_trust(OutputTrust::Trusted)

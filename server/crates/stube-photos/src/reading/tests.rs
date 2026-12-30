@@ -147,6 +147,10 @@ impl World {
 
     /// Tells the implementation that `asset` has a preview at its current revision.
     async fn ready(&self, asset: Uuid, kind: AssetKind) {
+        self.ready_from(asset, kind, false).await;
+    }
+
+    async fn ready_from(&self, asset: Uuid, kind: AssetKind, mounted: bool) {
         let ctx = self.reading.store.ctx().unwrap();
         let wants = crate::settings::wants(ctx, &self.scope()).await.unwrap();
         let mut tx = begin(self.test_db.db(), self.home).await;
@@ -159,6 +163,7 @@ impl World {
             id: asset,
             revision,
             kind,
+            mounted,
         };
         self.reading
             .preview_ready(&mut tx, asset, wants)
@@ -1057,6 +1062,21 @@ async fn mounted_photos_do_not_stop_the_reading() {
     world.process().await;
 
     assert_eq!(world.vector(photo).await, Some(dog()));
+}
+
+/// Thousands of photos of a mounted folder get their previews at once.
+#[tokio::test]
+async fn a_mounted_photo_waits_behind_fresh_uploads() {
+    let world = World::new().await;
+    let mounted = world.library_photo("Hund").await;
+    world.ready_from(mounted, AssetKind::Photo, true).await;
+    world.photo("Hund").await;
+
+    // The order of the work begins with `from_library`.
+    let behind = "SELECT count(*) FROM m_photos.ml_asset_state WHERE from_library";
+    assert_eq!((world.rows().await, world.count(behind).await), (2, 1));
+    let mounted = world.row(mounted).await;
+    assert!(mounted.is_some(), "it is read too");
 }
 
 #[tokio::test]

@@ -7,7 +7,7 @@ slug: mounted-folders
 
 A mounted folder is a folder that already exists on the server, such as a media disk. Files shows it beside your own files and never changes anything on the disk. Household owners and admins manage mounted folders on the web and in Stube Hub.
 
-You can open, download and copy the files in a mounted folder, in Files and from a network drive. A copy is a file of its own: it uses space in Stube and stays when the disk is gone. A shared link shows mounted files but cannot open them. Music finds the songs in it, unless you [turn that off](#choose-whether-music-reads-a-folder). Photos does not read these files yet, so it shows no previews of them.
+You can open, download and copy the files in a mounted folder, in Files and from a network drive. A copy is a file of its own: it uses space in Stube and stays when the disk is gone. A shared link shows mounted files but cannot open them. Photos and Music find the photos and songs in it, unless you [turn that off](#choose-whether-photos-and-music-read-a-folder).
 
 To download a whole mounted folder, open it with no file selected and choose **Details → Download ZIP**, on the web or in Stube Hub. The button is missing while the disk is not connected.
 
@@ -59,9 +59,18 @@ If the file is back in the same place within 30 days, everything you did with it
 
 During these 30 days Stube keeps the previews and tags of the deleted file on the server, although nobody can see them. To remove them at once, [detach the folder](#detach-a-folder).
 
-## Choose whether Music reads a folder
+## Choose whether Photos and Music read a folder
 
-Music reads the songs in a mounted folder in the background, one at a time, to find their titles, artists and albums. It never changes them. To stop this, turn off **Read for Music** next to the folder. Songs that Music has already found stay in Music, and you can still play them.
+Photos and Music read a mounted folder in the background, one file at a time. Photos finds out when and where a photo was taken and makes small previews of it, and Music finds the titles, artists and albums of songs. They never change your files.
+
+To stop this, turn off **Read for Photos and Music** next to the folder. Photos and songs that were already read stay, and you can still open them.
+
+- **How far it is.** While photos wait, people who manage the household see a line in Photos, such as "Photos has read 120 of 1,204 photos from mounted folders." Music shows the same for songs. A large folder can take days. Photos that you upload are read first.
+- **Room on the server.** The previews of photos are kept on the server's own disk. When it is almost full, Photos stops making them and goes on when there is more room. Uploads keep their room.
+- **Not yet.** Films in a mounted folder have no preview yet, and Photos does not look for faces in mounted photos.
+- **Photos you also uploaded.** Photos shows the uploaded one.
+
+![Photos says that it has read 120 of 1,204 photos from mounted folders](images/files/mount-photos-progress.png)
 
 ## Detach a folder
 

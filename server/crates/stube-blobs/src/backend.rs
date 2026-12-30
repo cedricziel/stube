@@ -195,6 +195,11 @@ impl Backend {
         self.space.available()
     }
 
+    /// The bytes work in the background may still write now; it leaves room to uploads.
+    pub(crate) fn background_available(&self) -> u64 {
+        self.space.available_in_background()
+    }
+
     /// A backend keeping objects in memory, for tests of code that uses the store.
     #[cfg(feature = "testing")]
     #[must_use]

@@ -6,9 +6,43 @@ Builds each household's photo and video library from the files Files holds, extr
 
 ## ADDED Requirements
 
+### Requirement: Photos in mounted folders are read behind uploads
+
+One job per household SHALL read the photos on external mounts one at a time, newest first, in a queue of its own and in bounded runs. It SHALL find photos scanned before this existed. A disk that is away, hangs or is switched off SHALL use up no attempt. A photo that cannot be read SHALL be `failed` after 5 attempts, until it changes. The job SHALL stop when previews would take room kept for uploads, or cannot be stored. It SHALL never write to the mount.
+
+#### Scenario: Folder attached long ago
+
+- **WHEN** a mounted folder was scanned before Photos could read it, and its switch is on
+- **THEN** its photos become `ready` with date, place, camera and previews, and appear in the timeline without any user action
+
+#### Scenario: Upload while a mounted folder is read
+
+- **WHEN** a member uploads a photo while 10 000 photos of a mounted folder wait
+- **THEN** the upload gets its previews without waiting for them
+
+#### Scenario: Disk away
+
+- **WHEN** the disk of one mounted folder gives no answer for days
+- **THEN** none of its photos is `failed`, photos of other mounted folders are read, and its own are read when it is back
+
+#### Scenario: Server disk nearly full
+
+- **WHEN** less is free than the reserve and the room kept for uploads, 10 GiB or a tenth of the disk or quota, whichever is less
+- **THEN** no further mounted photo is read, none is `failed`, uploads go on, and the reading goes on by itself when there is room
+
+#### Scenario: Server storage refuses previews
+
+- **WHEN** Stube's own storage is away or refuses writes while mounted photos wait
+- **THEN** the run ends after one photo, which loses no attempt, no further run is queued, and the schedule tries again
+
+#### Scenario: Access ended or folder detached
+
+- **WHEN** a member loses access to a mounted folder, or an admin detaches it
+- **THEN** the member no longer sees its photos, and after detaching no asset and no preview of it is left
+
 ### Requirement: Assets are created from Files events with backfill
 
-The `photos` module SHALL maintain exactly one `photos/asset` per image or video file of a household, created from `dev.stube.files.file.*` events and their `.snapshot` records through a subscriber declared with `backfill: true`. A file on an external mount SHALL get an asset too, but no job reads its content yet (`files` design D14, #2824), so the asset does not become `ready`. Files of other media types SHALL be ignored. Photos SHALL never store a copy of an original.
+The `photos` module SHALL maintain exactly one `photos/asset` per image or video file of a household, created from `dev.stube.files.file.*` events and their `.snapshot` records through a subscriber declared with `backfill: true`. A photo on an external mount SHALL get an asset too, which one job per household reads; a film there is not read yet (#2824). Files of other media types SHALL be ignored. Photos SHALL never store a copy of an original.
 
 #### Scenario: New upload becomes an asset
 
@@ -24,11 +58,6 @@ The `photos` module SHALL maintain exactly one `photos/asset` per image or video
 
 - **WHEN** the same `file.created` event, or a snapshot record of a file whose version is unchanged, is delivered twice
 - **THEN** the household still has one asset for that file and no second `asset.created` event is published
-
-#### Scenario: External mount file is not indexed yet
-
-- **WHEN** Files publishes `file.created` for a file with `storage` `external` on a read-only mount
-- **THEN** an asset is created, no job reads the file, the asset is not `ready` and is missing from the timeline, and no write is attempted on the mount
 
 #### Scenario: Non-media file ignored
 
