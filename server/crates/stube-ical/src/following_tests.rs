@@ -120,10 +120,7 @@ fn the_two_parts_have_every_day_once() {
     let mut splits = 0;
     for (name, source) in &series {
         let all = days(source);
-        // Days that were changed, left out or added.
-        let changed = source.matches("BEGIN:VEVENT").count() > 1
-            || ["EXDATE", "RDATE"].iter().any(|list| source.contains(list));
-        let whole = changed || WHOLE.contains(&name.as_str());
+        let whole = WHOLE.contains(&name.as_str());
         for (day, ..) in all.iter().filter(|(day, ..)| !day.is_empty()) {
             let found = match change_following(source, day, "two", now(), &title()) {
                 Ok(found) => found,
@@ -306,4 +303,111 @@ fn a_series_changed_from_a_day_on_elsewhere_stays() {
     }
     // Only one of its later days can still be changed.
     assert!(change(&source, Some("2027-03-09T16:00:00Z"), now(), &title()).is_ok());
+}
+
+/// Every Tuesday at 17:00. The days of 12 January and 6 April were left out, those of 19
+/// January and 13 April changed, and 14 January and 15 April added.
+fn with_changed_days() -> String {
+    let zone = "TZID=Europe/Berlin";
+    event(
+        &format!(
+            "DTSTART;{zone}:20270105T170000\nDTEND;{zone}:20270105T180000\nRRULE:FREQ=WEEKLY\n\
+             EXDATE;{zone}:20270112T170000,20270406T170000\n\
+             RDATE:20270114T160000Z\nRDATE;VALUE=PERIOD:20270415T150000Z/PT1H"
+        ),
+        &[
+            &format!(
+                "RECURRENCE-ID:20270119T160000Z\nLOCATION:Early\nDTSTART;{zone}:20270120T170000"
+            ),
+            &format!(
+                "RECURRENCE-ID;{zone}:20270413T170000\nLOCATION:Late\nDTSTART;{zone}:20270412T170000"
+            ),
+        ],
+    )
+}
+
+#[test]
+fn days_changed_later_go_along() {
+    let source = with_changed_days();
+    let found = split(&source, "2027-03-02T16:00:00Z");
+    let (ended, event) = (found.ended.unwrap(), found.event);
+    for (line, first) in [
+        ("EXDATE;TZID=Europe/Berlin:20270112T170000\r\n", true),
+        ("EXDATE;TZID=Europe/Berlin:20270406T170000\r\n", false),
+        ("RDATE:20270114T160000Z\r\n", true),
+        ("RDATE;VALUE=PERIOD:20270415T150000Z/PT1H\r\n", false),
+        ("LOCATION:Early\r\n", true),
+        ("LOCATION:Late\r\n", false),
+    ] {
+        assert_eq!(ended.contains(line), first, "{line}");
+        assert_eq!(event.contains(line), !first, "{line}");
+    }
+    let both: Vec<_> = days(&ended).into_iter().chain(days(&event)).collect();
+    assert_eq!(both, days(&source));
+}
+
+#[test]
+fn a_day_that_was_changed_goes_on_as_the_series() {
+    let source = with_changed_days();
+    let day = "2027-04-13T15:00:00Z";
+    let shown = details_following(&source, day).unwrap().fields;
+    assert_eq!(shown.start.text(), "2027-04-13T17:00:00");
+    assert_eq!(shown.location, None);
+    // That day itself stays changed.
+    let days = days(&split(&source, day).event);
+    assert_eq!(days[0].1, "2027-04-12T17:00:00+02:00");
+    // One that was left out is no day, and an added one is not of the rule.
+    assert_eq!(refused(&source, "2027-04-06T15:00:00Z"), Refusal::NoSuchDay);
+    assert!(at_the_day(&refused(&source, "2027-04-15T15:00:00Z")));
+}
+
+#[test]
+fn another_time_says_how_many_days_it_loses() {
+    let source = with_changed_days();
+    let day = "2027-03-02T16:00:00Z";
+    let mut later = Change {
+        start: Point::time("2027-03-02T18:00:00", Some("Europe/Berlin")),
+        end: Point::time("2027-03-02T19:00:00", Some("Europe/Berlin")),
+        ..Change::default()
+    };
+    let refused = change_following(&source, day, "two", now(), &later).unwrap_err();
+    assert_eq!(refused, Refusal::ChangedDays(3));
+    later.discard_changed_days = true;
+    let found = change_following(&source, day, "two", now(), &later).unwrap();
+    assert!(!found.event.contains("Late") && !found.event.contains("20270406"));
+
+    // Without any after the day, there is nothing to lose.
+    later.discard_changed_days = false;
+    let day = "2027-04-20T15:00:00Z";
+    later.start = Point::time("2027-04-20T18:00:00", Some("Europe/Berlin"));
+    later.end = Point::time("2027-04-20T19:00:00", Some("Europe/Berlin"));
+    let found = change_following(&source, day, "two", now(), &later).unwrap();
+    // The days before keep what was changed, also on the last of them.
+    let before = days(&found.ended.unwrap());
+    let all = days(&source);
+    assert_eq!(before, all[..before.len()]);
+}
+
+#[test]
+fn days_changed_before_stay() {
+    let source = with_changed_days();
+    let day = "2027-04-20T15:00:00Z";
+    let left = delete_following(&source, day, now()).unwrap().unwrap();
+    let all = days(&source);
+    let left = days(&left);
+    assert_eq!(left, all[..left.len()]);
+    assert_eq!(all[left.len()].0, day);
+}
+
+#[test]
+fn a_series_whose_first_days_were_left_out_stays_one_event() {
+    let source = event(
+        "DTSTART;VALUE=DATE:20270104\nRRULE:FREQ=WEEKLY;COUNT=5\nEXDATE;VALUE=DATE:20270104,20270111",
+        &[],
+    );
+    let found = split(&source, "2027-01-18");
+    assert_eq!((found.ended, uid(&found.event)), (None, "one".to_owned()));
+    assert_eq!(days(&found.event), days(&source));
+    assert_eq!(repeat_of(&found.event).end, End::After(3));
+    assert_eq!(delete_following(&source, "2027-01-18", now()), Ok(None));
 }
