@@ -2162,16 +2162,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       }
     }
     _resumePendingCheck();
-    // A switch that failed left this household active, but its freshness and launcher entries
-    // were dropped for the attempt. Re-read the list for the session that is still valid so its
-    // dynamic apps return; a pending foreground refresh is the same one read.
+    // Any refused or failed switch left this household active, but its freshness and launcher
+    // entries were dropped for the attempt. Re-read the list once for the session that is still
+    // valid so its dynamic apps return; a pending foreground refresh is the same one read.
     final household = widget.session.tokens.household;
-    final refresh =
-        outcome == HouseholdSwitch.switched ||
-        outcome == HouseholdSwitch.failed ||
-        _refreshPending.value;
-    if (refresh &&
-        mounted &&
+    if (mounted &&
         !_ended &&
         !_signingOut &&
         _switching == null &&
