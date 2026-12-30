@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'texts/hub_texts.dart';
+
 /// One query across the viewers hosted by this household.
 class HouseholdSearchPage extends StatefulWidget {
   /// Creates the search view for one signed-in household.
@@ -23,9 +25,9 @@ class HouseholdSearchPage extends StatefulWidget {
   final Future<SearchResponse> Function(String, String?, bool Function())
   search;
 
-  /// The row's label, starting with the local viewer's name, or null for
-  /// objects Hub cannot open.
-  final String? Function(SearchItem) source;
+  /// The row's label, starting with the local viewer's name, and its icon, or
+  /// null for objects Hub cannot open.
+  final ({String label, String icon})? Function(SearchItem, HubTexts) source;
 
   /// Opens a verified object and closes this page on success.
   final Future<bool> Function(SearchItem, bool Function()) open;
@@ -113,7 +115,7 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
           () => _problem = error is StubeProblem
               ? error
               : const StubeProblem(
-                  type: 'about:blank',
+                  type: 'urn:stube:problem:unavailable',
                   status: 503,
                   title: "Couldn't search this household",
                 ),
@@ -131,35 +133,32 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
         mounted && run == _run && ModalRoute.of(context)!.isCurrent;
     setState(() => _opening = true);
     if (!await widget.open(item, current) && current()) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text("Couldn't open this item.")));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(HubTexts.of(context).resultNotOpened)),
+      );
       await _search();
     }
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      StubeTranslated(child: Builder(builder: _results));
+
+  Widget _results(BuildContext context) {
+    final says = HubTexts.of(context);
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final rows = [
       for (final item in _page?.items ?? const <SearchItem>[])
-        if (widget.source(item) case final source?)
+        if (widget.source(item, says) case final source?)
           StubeValueTile(
             title: item.title,
-            value: source,
-            icon: switch (source.split(' ').first) {
-              'Files' => item.icon,
-              'Music' => 'music',
-              'Tasks' => 'list',
-              'Contacts' => 'user',
-              'Calendar' => 'calendar',
-              _ => 'photos',
-            },
+            value: source.label,
+            icon: source.icon,
             onTap: _opening ? null : () => unawaited(_open(item)),
           ),
     ];
     return Scaffold(
-      appBar: AppBar(title: const Text('Search household')),
+      appBar: AppBar(title: Text(says.searchHousehold)),
       body: SafeArea(
         child: ListView(
           padding: EdgeInsets.all(tokens.space4),
@@ -176,9 +175,9 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
               },
               onSubmitted: (_) => unawaited(_search()),
               decoration: InputDecoration(
-                labelText: 'Search words',
+                labelText: says.searchWords,
                 suffixIcon: IconButton(
-                  tooltip: 'Search',
+                  tooltip: says.startSearch,
                   icon: const StubeIcon('search'),
                   onPressed: _opening || _busy
                       ? null
@@ -187,21 +186,23 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
               ),
             ),
             SizedBox(height: tokens.space3),
-            if (_busy || _opening) const StubeLoading(),
+            if (_busy || _opening) StubeLoading(label: says.loading),
             if (_problem case final problem?)
-              StubeProblemView(problem: problem, onRetry: _search),
+              StubeProblemView(
+                problem: problem,
+                unanswered: says.notSearched,
+                onRetry: _search,
+              ),
             ...rows,
             if (rows.length < (_page?.items.length ?? 0))
-              const StubeMessageBlock.info(
-                message: "Some results can't be opened in Hub.",
-              ),
+              StubeMessageBlock.info(message: says.someResultsElsewhere),
             if (_page?.nextCursor case final cursor?)
               TextButton(
                 onPressed: _opening ? null : () => unawaited(_search(cursor)),
-                child: const Text('Next results'),
+                child: Text(says.nextResults),
               )
             else if (_page?.items.isEmpty ?? false)
-              const StubeEmptyState(icon: 'search', title: 'No matches'),
+              StubeEmptyState(icon: 'search', title: says.noMatches),
           ],
         ),
       ),

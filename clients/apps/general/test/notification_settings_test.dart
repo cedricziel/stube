@@ -26,7 +26,11 @@ void main() {
 
   tearDown(() => controller.dispose());
 
-  Future<void> show(WidgetTester tester, {double textScale = 1}) async {
+  Future<void> show(
+    WidgetTester tester, {
+    double textScale = 1,
+    StubeLanguage language = StubeLanguage.english,
+  }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     tester.platformDispatcher.textScaleFactorTestValue = textScale;
@@ -35,6 +39,8 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
+        builder: (_, child) =>
+            StubeLanguageScope(language: language, child: child!),
         home: NotificationsPage(controller: controller, onOpen: (_) async {}),
       ),
     );
@@ -158,4 +164,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text("Couldn't change that setting."), findsNothing);
   });
+
+  for (final (language, asked) in [
+    (StubeLanguage.german, 'Worüber möchtest du informiert werden?'),
+    (StubeLanguage.germanFormal, 'Worüber möchten Sie informiert werden?'),
+  ]) {
+    testWidgets('the_switches_are_in_${language.name}', (tester) async {
+      notices.changeFailure = _down;
+      await show(tester, textScale: 2, language: language);
+      await tester.tap(find.byTooltip('Einstellungen für Mitteilungen'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Einstellungen für Mitteilungen'), findsOneWidget);
+      expect(find.text(asked), findsOneWidget);
+      await tester.tap(find.text('Photo albums'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Die Einstellung konnte nicht geändert werden.'),
+        findsOneWidget,
+      );
+    });
+  }
 }

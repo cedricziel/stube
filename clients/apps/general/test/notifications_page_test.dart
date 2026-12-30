@@ -28,7 +28,11 @@ void main() {
 
   tearDown(() => controller.dispose());
 
-  Future<void> open(WidgetTester tester, {double textScale = 1}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    double textScale = 1,
+    StubeLanguage language = StubeLanguage.english,
+  }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     tester.platformDispatcher.textScaleFactorTestValue = textScale;
@@ -37,6 +41,8 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
+        builder: (_, child) =>
+            StubeLanguageScope(language: language, child: child!),
         home: NotificationsPage(
           key: UniqueKey(),
           controller: controller,
@@ -238,5 +244,72 @@ void main() {
     expect(controller.unread.value, 1);
     expect(find.text("Couldn't mark them read."), findsOneWidget);
     expect(find.text('Mark all read'), findsOneWidget);
+  });
+
+  List<String?> said(WidgetTester tester) => [
+    for (final text in tester.widgetList<Text>(find.byType(Text))) text.data,
+  ];
+
+  testWidgets('the_list_is_in_german', (tester) async {
+    notices
+      ..items = [notice(2), notice(1, read: true)]
+      ..next = [notice(3)]
+      ..nextFailure = _down
+      ..unread = 1;
+    await open(tester, textScale: 2, language: StubeLanguage.german);
+    expect(tester.takeException(), isNull);
+    expect(said(tester), [
+      'Alle als gelesen markieren',
+      // What happened is worded by the server, in English.
+      '2 new photos',
+      'Hillside',
+      startsWith('Von Bea · 2. März'),
+      '1 new photos',
+      'Hillside',
+      startsWith('Von Bea · 1. März'),
+      'Mehr anzeigen',
+      'Mitteilungen',
+    ]);
+    expect(find.byTooltip('Einstellungen für Mitteilungen'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp(r'^Ungelesen\. 2 new photos\. ')),
+      findsOneWidget,
+    );
+
+    await tester.ensureVisible(find.text('Mehr anzeigen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mehr anzeigen'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Weitere Mitteilungen konnten nicht geladen werden.'),
+      findsOneWidget,
+    );
+    expect(find.text('Erneut versuchen'), findsOneWidget);
+    notices.changeFailure = _down;
+    final dismissed = find.byTooltip('Entfernen: 2 new photos, Hillside');
+    await tester.scrollUntilVisible(
+      dismissed,
+      -100,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.tap(dismissed);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Die Mitteilung konnte nicht entfernt werden.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('an_empty_or_failed_list_is_in_german', (tester) async {
+    await open(tester, language: StubeLanguage.germanFormal);
+    expect(said(tester), ['Keine Mitteilungen', 'Mitteilungen']);
+
+    controller = NotificationsController(notices..failure = _down);
+    await open(tester, language: StubeLanguage.germanFormal);
+    expect(said(tester), [
+      'Die Mitteilungen konnten nicht geladen werden',
+      'Erneut versuchen',
+      'Mitteilungen',
+    ]);
   });
 }
