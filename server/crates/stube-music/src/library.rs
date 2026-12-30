@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use stube_sdk::authz::ObjectRef;
 use stube_sdk::db::sqlx;
 use stube_sdk::jobs::JobError;
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobId, JobKind, JobOutcome, JobPayload};
@@ -66,6 +67,17 @@ pub struct LibraryStatus {
     #[schema(value_type = Option<String>, format = "date-time")]
     #[serde(with = "stube_sdk::time::serde::rfc3339::option")]
     pub last_indexed_at: Option<OffsetDateTime>,
+    /// Songs in mounted folders; null unless the caller manages the household and it has some.
+    pub mounted: Option<MountedSongs>,
+}
+
+/// How far Music is with the songs in mounted folders.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, stube_sdk::openapi::ToSchema)]
+pub struct MountedSongs {
+    /// All songs in mounted folders.
+    pub total: i64,
+    /// Those Music has yet to read.
+    pub waiting: i64,
 }
 
 /// One failed-index reason and how many tracks carry it.
@@ -137,6 +149,7 @@ pub async fn status(
         Problem::core(CoreProblem::Internal)
     })?;
     let (pending, failed) = index_progress(tx).await?;
+    let mounted = mounted_songs(ctx, tx, principal).await?;
     let last_indexed_at = sqlx::query_scalar::<_, Option<OffsetDateTime>>(
         "SELECT max(indexed_at) FROM m_music.tracks \
          WHERE household_id=core.current_household() AND id = ANY($1) \
@@ -156,7 +169,28 @@ pub async fn status(
         pending,
         failed,
         last_indexed_at,
+        mounted,
     })
+}
+
+async fn mounted_songs(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+) -> Result<Option<MountedSongs>, Problem> {
+    let household = ObjectRef::new("core/household", tx.household().uuid());
+    let authz = ctx.authz().map_err(|error| {
+        tracing::warn!(?error, "Music authorization service unavailable");
+        Problem::core(CoreProblem::Internal)
+    })?;
+    if !authz.check(tx, principal, "manage", &household).await? {
+        return Ok(None);
+    }
+    let (total, waiting) = crate::mounted::progress(tx).await.map_err(|error| {
+        tracing::warn!(%error, "Music mounted song count failed");
+        Problem::core(CoreProblem::Internal)
+    })?;
+    Ok((total > 0).then_some(MountedSongs { total, waiting }))
 }
 
 async fn index_progress(tx: &mut HouseholdTx) -> Result<(i64, Vec<FailedIndex>), Problem> {
@@ -229,13 +263,34 @@ async fn rescan_job(job: JobCtx, payload: RescanPayload) -> JobOutcome {
     run(ctx, &scope, payload).await
 }
 
+/// Puts `tracks` on the list of the mounted run: songs in mounted folders, and those from
+/// before Music knew the difference that were never read, which may be such songs.
+async fn read_again(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    tracks: &[Uuid],
+) -> Result<(), ErrorCode> {
+    sqlx::query(
+        "UPDATE m_music.tracks SET reread = true, tried_at = NULL, read_attempts = 0 \
+         WHERE household_id=core.current_household() AND id = ANY($1)",
+    )
+    .bind(tracks)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| {
+        tracing::warn!(%error, "Music rescan of mounted songs failed");
+        error_code("database-unavailable")
+    })?;
+    crate::mounted::enqueue(ctx, tx).await
+}
+
 /// Re-reads one page of live tracks and queues the next page in the same commit.
 pub async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: RescanPayload) -> JobOutcome {
     let Ok(mut tx) = ctx.begin(scope).await else {
         return retry("database-unavailable");
     };
-    let rows = match sqlx::query_as::<_, (Uuid, Uuid)>(
-        "SELECT id, file_id FROM m_music.tracks \
+    let rows = match sqlx::query_as::<_, (Uuid, Uuid, bool)>(
+        "SELECT id, file_id, origin='managed' OR (origin IS NULL AND content_etag IS NOT NULL) FROM m_music.tracks \
          WHERE household_id=core.current_household() AND trashed_at IS NULL \
            AND ($1::uuid IS NULL OR id > $1) \
          ORDER BY id LIMIT $2",
@@ -257,7 +312,11 @@ pub async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: RescanPayload) -> Jo
     let Ok(jobs) = ctx.jobs() else {
         return retry("jobs-unavailable");
     };
-    for (_, file_id) in &rows {
+    let unmanaged: Vec<Uuid> = rows.iter().filter(|row| !row.2).map(|row| row.0).collect();
+    if !unmanaged.is_empty() && read_again(ctx, &mut tx, &unmanaged).await.is_err() {
+        return retry("mounted-enqueue-failed");
+    }
+    for (_, file_id, _) in rows.iter().filter(|row| row.2) {
         let Ok(request) = EnqueueRequest::typed::<IndexPayload>(&IndexPayload::new(*file_id, true))
         else {
             return JobOutcome::Permanent {
@@ -276,7 +335,7 @@ pub async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: RescanPayload) -> Jo
         }
     }
     if i64::try_from(rows.len()).unwrap_or(PAGE) == PAGE {
-        let Some(cursor) = rows.last().map(|(id, _)| *id) else {
+        let Some(cursor) = rows.last().map(|row| row.0) else {
             return JobOutcome::Done;
         };
         let Ok(request) = EnqueueRequest::typed::<RescanPayload>(&RescanPayload {
@@ -354,9 +413,9 @@ mod tests {
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
         sqlx::query(
             "INSERT INTO m_music.tracks (household_id, id, file_id, file_version, space_id, \
-             folder_id, size, mime, folder_path, file_name, state, title, sort_title, title_key) \
-             SELECT core.current_household(), t.id, t.file_id, 1, gen_random_uuid(), gen_random_uuid(), \
-                    1024, 'audio/flac', 'Music', 'bulk.flac', 'indexed', 'Bulk', 'Bulk', 'bulk' \
+             folder_id, size, mime, folder_path, file_name, state, title, sort_title, title_key, \
+             origin) SELECT core.current_household(), t.id, t.file_id, 1, gen_random_uuid(), gen_random_uuid(), \
+                    1024, 'audio/flac', 'Music', 'bulk.flac', 'indexed', 'Bulk', 'Bulk', 'bulk', 'managed' \
              FROM unnest($1::uuid[], $2::uuid[]) AS t(id, file_id)",
         )
         .bind(tracks)
@@ -472,9 +531,9 @@ mod tests {
         sqlx::query(
             "INSERT INTO m_music.tracks (household_id, id, file_id, file_version, space_id, \
              folder_id, size, mime, folder_path, file_name, state, error_code, title, \
-             sort_title, title_key, album_id) VALUES (core.current_household(), $1, $2, 1, \
+             sort_title, title_key, album_id, origin) VALUES (core.current_household(), $1, $2, 1, \
              $3, $4, 1024, 'audio/flac', 'Music', 'track.flac', $5, $6, $7, lower($7), \
-             lower($7), $8)",
+             lower($7), $8, 'managed')",
         )
         .bind(track)
         .bind(file)

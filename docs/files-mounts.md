@@ -7,7 +7,7 @@ slug: mounted-folders
 
 A mounted folder is a folder that already exists on the server, such as a media disk. Files shows it beside your own files and never changes anything on the disk. Household owners and admins manage mounted folders on the web and in Stube Hub.
 
-You can open, download and copy the files in a mounted folder, in Files and from a network drive. A copy is a file of its own: it uses space in Stube and stays when the disk is gone. A shared link shows mounted files but cannot open them. Photos and Music do not read these files yet, so they show no previews or songs from them.
+You can open, download and copy the files in a mounted folder, in Files and from a network drive. A copy is a file of its own: it uses space in Stube and stays when the disk is gone. A shared link shows mounted files but cannot open them. Music finds the songs in it, unless you [turn that off](#choose-whether-music-reads-a-folder). Photos does not read these files yet, so it shows no previews of them.
 
 When you copy a folder or download it as a ZIP, `_stube-skipped.txt` in it lists the files that Files could not include. If Stube has no space left even for this list, the copy has none.
 
@@ -48,6 +48,10 @@ The page says what is wrong and what you can do. Nothing you see in Files is del
 ## Look for new files now
 
 Files notices most changes by itself. To look at once, select **Scan again**.
+
+## Choose whether Music reads a folder
+
+Music reads the songs in a mounted folder in the background, one at a time, to find their titles, artists and albums. It never changes them. To stop this, turn off **Read for Music** next to the folder. Songs that Music has already found stay in Music, and you can still play them.
 
 ## Detach a folder
 

@@ -27,6 +27,7 @@ pub mod ingest;
 pub mod library;
 pub mod manifest;
 pub mod migrations;
+mod mounted;
 /// Normalisation for metadata extracted from audio containers.
 pub mod normalise;
 mod origin;
@@ -71,6 +72,7 @@ impl Module for Music {
         index::contribute(contributions);
         ingest::contribute(contributions);
         library::contribute(contributions);
+        mounted::contribute(contributions);
         search::contribute(contributions);
         for def in authz::types() {
             contributions.add(def);

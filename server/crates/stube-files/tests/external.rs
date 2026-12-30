@@ -150,9 +150,11 @@ impl World {
         Ok(text)
     }
 
-    /// Reads `file` as the core does for a job of another module.
-    async fn read_for_a_job(&self, file: &GlobalId) -> Result<String, Problem> {
-        use futures_util::TryStreamExt as _;
+    /// Opens `file` as the core does for a job of another module.
+    async fn open_for_a_job(
+        &self,
+        file: &GlobalId,
+    ) -> Result<stube_sdk::content::ContentRead, Problem> {
         use stube_sdk::content::ContentReader;
 
         let source = common::contributions();
@@ -161,8 +163,15 @@ impl World {
             .find(|(_, source)| source.object_type() == "files/file")
             .unwrap();
         let (scope, reader) = (self.scope(), ContentReader::Background);
-        let read = source.open_for(&self.ctx, &scope, file, ByteRange::Full, reader);
-        let mut body = read.await?.body;
+        source
+            .open_for(&self.ctx, &scope, file, ByteRange::Full, reader)
+            .await
+    }
+
+    async fn read_for_a_job(&self, file: &GlobalId) -> Result<String, Problem> {
+        use futures_util::TryStreamExt as _;
+
+        let mut body = self.open_for_a_job(file).await?.body;
         let mut bytes = Vec::new();
         while let Some(piece) = body.try_next().await.unwrap() {
             bytes.extend_from_slice(&piece);
@@ -1106,6 +1115,24 @@ async fn copy_external_into_home_creates_blob() {
     std::fs::remove_file(world.path.join("album/song.txt")).unwrap();
     let expected = listed(&[("/song.txt", "longer song")]);
     assert_eq!(copied(&world, target).await, expected);
+}
+
+/// Music tells by the hash whether a song from before its migration 0007 lies on a mount.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_file_that_files_stores_names_a_hash() {
+    let world = World::new().await;
+    let song = world.node("album/song.txt").await;
+    let target = plain_folder(&world, "Mine").await;
+    let (status, copy) = copy(&world, &world.owner, song, target).await;
+    assert_eq!(status, StatusCode::CREATED, "{copy}");
+    let stored: GlobalId = copy["id"].as_str().unwrap().parse().unwrap();
+    let mounted = GlobalId::from_parts("files", "file", song).unwrap();
+
+    let stored = world.open_for_a_job(&stored).await.unwrap();
+    let mounted = world.open_for_a_job(&mounted).await.unwrap();
+
+    assert!(stored.meta.hash.is_some());
+    assert!(mounted.meta.hash.is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]

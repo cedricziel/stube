@@ -37,8 +37,9 @@ impl JobsConfig {
             .get(queue)
             .copied()
             .unwrap_or_else(|| match queue {
-                // Previews are made one at a time (change shared-thumbnails, design D3).
-                "thumbnails" => QueueConfig::served(1),
+                // One at a time: previews (change shared-thumbnails, design D3) and songs in
+                // mounted folders (files design D29).
+                "thumbnails" | "music-mounted" => QueueConfig::served(1),
                 _ => QueueConfig::default(),
             })
     }
@@ -307,6 +308,7 @@ mod tests {
         assert_eq!(config.queue("ml").concurrency, 4);
         assert_eq!(config.queue("ml").run_in, RunIn::Serve);
         assert_eq!(config.queue("thumbnails").concurrency, 1);
+        assert_eq!(config.queue("music-mounted").concurrency, 1);
         assert_eq!(config.events.retention, Duration::from_secs(604_800));
         assert_eq!(config.events.max_retention, Duration::from_secs(2_592_000));
         assert_eq!(config.events.lane_concurrency, 4);

@@ -154,6 +154,10 @@ async fn run_until_cancelled(
     let mut failed_artist_ids = BTreeSet::new();
     let mut retry_pending = false;
     for album in albums {
+        if album.leading_tracks().any(|track| track.mounted) {
+            // Its pictures would be read again at every refresh, from a disk others use.
+            continue;
+        }
         if album.leading_tracks().any(|track| track.waiting) {
             // The pictures stay as they are. The index job asks for this one again.
             failed_artist_ids.extend(album.artist_ids.iter().copied());
@@ -243,6 +247,7 @@ struct TrackSnapshot {
     link_id: Option<Uuid>,
     /// Has new content that the index job has not read yet.
     waiting: bool,
+    mounted: bool,
 }
 
 impl AlbumSnapshot {
@@ -419,9 +424,9 @@ async fn load_albums(ctx: &ModuleCtx, scope: &TxScope) -> Result<Vec<AlbumSnapsh
     .map_err(|_| retry("database-unavailable"))?;
     let mut albums = Vec::with_capacity(rows.len());
     for (id, folder_path, year, release_date, revision) in rows {
-        let tracks = sqlx::query_as::<_, (Uuid, i64, i64, Uuid, String, Option<i16>, Option<i16>, Option<String>, Option<Uuid>, bool)>(
+        let tracks = sqlx::query_as::<_, (Uuid, i64, i64, Uuid, String, Option<i16>, Option<i16>, Option<String>, Option<Uuid>, bool, bool)>(
             "SELECT file_id,file_version,revision,space_id,folder_path,disc_no,track_no,content_etag,link_id, \
-                    state='pending' FROM m_music.tracks \
+                    state='pending', origin IS NOT DISTINCT FROM 'external' FROM m_music.tracks \
              WHERE household_id=core.current_household() AND album_id=$1 AND trashed_at IS NULL \
              ORDER BY disc_no NULLS LAST,track_no NULLS LAST,file_id",
         )
@@ -430,7 +435,7 @@ async fn load_albums(ctx: &ModuleCtx, scope: &TxScope) -> Result<Vec<AlbumSnapsh
         .await
         .map_err(|_| retry("database-unavailable"))?
         .into_iter()
-        .map(|(file_id, version, revision, space_id, folder_path, disc, track, content_etag, link_id, waiting)| TrackSnapshot {
+        .map(|(file_id, version, revision, space_id, folder_path, disc, track, content_etag, link_id, waiting, mounted)| TrackSnapshot {
             file_id,
             version,
             revision,
@@ -441,6 +446,7 @@ async fn load_albums(ctx: &ModuleCtx, scope: &TxScope) -> Result<Vec<AlbumSnapsh
             content_etag,
             link_id,
             waiting,
+            mounted,
         })
         .collect::<Vec<_>>();
         let artist_ids = sqlx::query_scalar::<_, Uuid>(
@@ -2271,6 +2277,7 @@ mod tests {
                 content_etag: None,
                 link_id: None,
                 waiting: false,
+                mounted: false,
             }],
             artist_ids: vec![Uuid::from_u128(4), Uuid::from_u128(5)],
         };
@@ -2730,6 +2737,37 @@ mod tests {
         );
     }
 
+    /// The disk of a mounted album is not asked, and nobody waits for it.
+    #[tokio::test]
+    async fn a_mounted_album_is_left_as_it_is() {
+        let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;
+        let db = common::migrated().await;
+        let household = common::household(db.db(), "Artwork mounted source").await;
+        let files = common::Files::default();
+        let world = common::world(db.db(), &files);
+        let album = Uuid::now_v7();
+        let mut tx = common::begin(db.db(), household).await;
+        for sql in [
+            "INSERT INTO m_music.albums (household_id,id,album_key,title,sort_title,title_key,folder_path) \
+             VALUES (core.current_household(),$1,'a','A','A','a','Media') RETURNING $2::uuid",
+            "INSERT INTO m_music.tracks (household_id,id,file_id,file_version,space_id,folder_id,size,mime,folder_path,file_name,state,title,sort_title,title_key,album_id,origin) \
+             VALUES (core.current_household(),$1,$2,1,$1,$1,48,'audio/wav','Media','a.wav','indexed','a','a','a',$1,'external')",
+        ] {
+            sqlx::query(sql)
+                .bind(album)
+                .bind(files.offline(household).uuid())
+                .execute(tx.conn())
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        let scope = TxScope::for_job(household, ARTWORK_JOB);
+        let outcome = run(&world.music, &scope, ArtworkPayload::default()).await;
+
+        assert_eq!(outcome, JobOutcome::Done);
+    }
+
     #[tokio::test]
     async fn new_artist_folder_candidate_invalidates_staged_album_fallback() {
         let db = common::migrated().await;
@@ -2861,6 +2899,7 @@ mod tests {
             content_etag: None,
             link_id: None,
             waiting: false,
+            mounted: false,
         }];
         let artist = ArtistAlbum {
             album_id: Uuid::from_u128(3),

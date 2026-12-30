@@ -5946,6 +5946,17 @@
               "null"
             ]
           },
+          "mounted": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MountedSongs",
+                "description": "Songs in mounted folders; null unless the caller manages the household and it has some."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pending": {
             "description": "The household's tracks waiting for their first index.",
             "format": "int64",
@@ -6598,6 +6609,26 @@
           "skipped_other_filesystems",
           "skipped_invalid_names",
           "skipped_too_deep"
+        ],
+        "type": "object"
+      },
+      "MountedSongs": {
+        "description": "How far Music is with the songs in mounted folders.",
+        "properties": {
+          "total": {
+            "description": "All songs in mounted folders.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "waiting": {
+            "description": "Those Music has yet to read.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "waiting"
         ],
         "type": "object"
       },

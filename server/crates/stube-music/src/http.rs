@@ -694,6 +694,10 @@ fn library_components() -> Components {
         "FailedIndex".to_owned(),
         crate::library::FailedIndex::schema(),
     );
+    components.schemas.insert(
+        "MountedSongs".to_owned(),
+        crate::library::MountedSongs::schema(),
+    );
     components
 }
 
