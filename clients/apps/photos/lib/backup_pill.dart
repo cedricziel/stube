@@ -296,6 +296,18 @@ class _BackupWatchState extends State<BackupWatch> with WidgetsBindingObserver {
   Widget build(BuildContext context) => widget.builder(context, _summary);
 }
 
+/// A line of its own for a [BackupPill], which says all its words there.
+class BackupPillLine extends InheritedWidget {
+  /// Creates the line.
+  const BackupPillLine({required super.child, super.key});
+
+  static bool _holds(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<BackupPillLine>() != null;
+
+  @override
+  bool updateShouldNotify(BackupPillLine oldWidget) => false;
+}
+
 /// The small pill of the Library's header.
 class BackupPill extends StatelessWidget {
   /// Creates the pill; a null answer of [read] shows nothing.
@@ -322,6 +334,11 @@ class BackupPill extends StatelessWidget {
 
   /// The clock "ago" is measured against.
   final DateTime Function() now;
+
+  /// Whether a header has no room for the words, so its host gives the pill a
+  /// [BackupPillLine] of its own.
+  static bool takesALine(BuildContext context) =>
+      stubeLargeText(context) && MediaQuery.sizeOf(context).width < 400;
 
   @override
   Widget build(BuildContext context) => BackupWatch(
@@ -359,10 +376,12 @@ class BackupPill extends StatelessWidget {
       ),
     };
     final style = theme.textTheme.bodySmall!.copyWith(color: ink);
-    final words = [
-      label,
-      ?_shortWords(summary, says),
-    ].where((text) => _fits(context, says.library, text, style)).firstOrNull;
+    final line = BackupPillLine._holds(context);
+    final words = line
+        ? label
+        : [label, ?_shortWords(summary, says)]
+              .where((text) => _fits(context, says.library, text, style))
+              .firstOrNull;
     // One height for words and icon alike, at any text size.
     final height = math.max(
       tokens.space8,
@@ -370,7 +389,10 @@ class BackupPill extends StatelessWidget {
               (style.height ?? 1) +
           2 * tokens.space1,
     );
-    return Semantics(
+    final text = words == null
+        ? null
+        : ExcludeSemantics(child: Text(words, style: style));
+    final pill = Semantics(
       button: true,
       label: label,
       child: Tooltip(
@@ -392,15 +414,19 @@ class BackupPill extends StatelessWidget {
                   shape: const StadiumBorder(),
                 ),
                 child: Container(
-                  height: height,
-                  padding: EdgeInsets.symmetric(horizontal: tokens.space3),
+                  height: line ? null : height,
+                  constraints: line ? BoxConstraints(minHeight: height) : null,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: tokens.space3,
+                    vertical: line ? tokens.space1 : 0,
+                  ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
                       StubeIcon(icon, size: tokens.space5, color: ink),
-                      if (words != null) ...<Widget>[
+                      if (text != null) ...<Widget>[
                         SizedBox(width: tokens.space2),
-                        ExcludeSemantics(child: Text(words, style: style)),
+                        if (line) Flexible(child: text) else text,
                       ],
                     ],
                   ),
@@ -411,6 +437,15 @@ class BackupPill extends StatelessWidget {
         ),
       ),
     );
+    return line
+        ? Padding(
+            padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: pill,
+            ),
+          )
+        : pill;
   }
 
   /// What is said where the full words do not fit, or null for only the icon. An old backup

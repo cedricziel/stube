@@ -6,7 +6,10 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/library_source.dart' show LibraryAccess;
+import 'package:photos/backup_pill.dart';
 import 'package:photos/photos_backup_onboarding.dart';
+import 'package:photos/photos_library_navigation.dart';
+import 'package:photos/texts/photos_texts.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -55,6 +58,41 @@ void main() {
       greaterThan(tester.getRect(explanation).bottom),
     );
   });
+
+  for (final language in StubeLanguage.values) {
+    testWidgets('the Library header, ${language.name}', (tester) async {
+      useLargeTextPhone(tester);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          builder: (_, child) =>
+              StubeLanguageScope(language: language, child: child!),
+          home: PhotosLibraryNavigation(
+            library: const SizedBox.expand(),
+            albums: const SizedBox.expand(),
+            accountName: 'Alex',
+            onAccount: () {},
+            backupPill: BackupPill(
+              read: () async => const BackupSummary(BackupPillKind.needsYou),
+              running: () => false,
+              onOpen: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expectReadable(tester);
+      // The backup says its words, on a line of its own.
+      final says = PhotosTexts.inLanguage(language);
+      final words = find.text(says.backupNeedsYou);
+      expect(
+        tester.getRect(words).top,
+        greaterThanOrEqualTo(tester.getRect(find.byType(AppBar)).bottom),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   for (final language in StubeLanguage.values) {
     testWidgets('a video that cannot be played, ${language.name}', (

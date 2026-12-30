@@ -4,17 +4,17 @@ import 'package:stube_photos/src/photos_choice_pills.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 void main() {
-  // Short words: the test font is about twice as wide as the app's.
-  const names = ['Mine', 'Shared', 'Hidden'];
+  const names = ['All of my own', 'Shared', 'Hidden'];
 
   Future<void> show(
     WidgetTester tester, {
     String selected = 'Mine',
     ScrollController? page,
+    double textScale = 1,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(320, 568);
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     var chosen = selected;
@@ -48,6 +48,14 @@ void main() {
     expect(pill.left, greaterThanOrEqualTo(0), reason: name);
     expect(pill.right, lessThanOrEqualTo(320), reason: name);
   }
+
+  testWidgets('large_text_wraps_every_pill_into_view', (tester) async {
+    await show(tester, textScale: 2);
+
+    for (final name in names) {
+      expectInView(tester, name);
+    }
+  });
 
   testWidgets('a_chosen_pill_is_scrolled_fully_into_view', (tester) async {
     await show(tester);
