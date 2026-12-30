@@ -1,9 +1,9 @@
 import type { ApiAccess } from "@stube/sdk";
-import { fireEvent, waitFor } from "@testing-library/dom";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { fireEvent, waitFor as poll } from "@testing-library/dom";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { mount } from "../src/index.ts";
 import { uploads } from "../src/upload.ts";
-import { axeViolations } from "./axe.ts";
+import { axeViolations as violations } from "./axe.ts";
 import {
   FAMILY,
   HOME,
@@ -25,21 +25,57 @@ const TODAY = "2026-12-28";
 const LETTER = fileId(9);
 const PAPERWORK = node(folderId(7), "Paperwork");
 
+/** Counts the tests that ended. */
+let ended = 0;
+/**
+ * Vitest does not stop a test that ran out of time. What such a test still waits for fails, so that it
+ * never goes on in the page of the next one.
+ */
+async function own<T>(wait: (still: () => void) => Promise<T>): Promise<T> {
+  const before = ended;
+  const still = (): void => {
+    if (ended !== before) throw new Error("this test has ended");
+  };
+  const found = await wait(still);
+  still();
+  return found;
+}
+const waitFor = <T>(look: () => T): Promise<T> =>
+  own((still) =>
+    poll(() => {
+      still();
+      return look();
+    }),
+  );
+const axeViolations = (el: Element): Promise<string[]> => own(() => violations(el));
+
 const cleanup: (() => unknown)[] = [];
+// The first dialog and the first look of axe cost a multiple of the next ones. On a busy machine that
+// took the first test past its time, so it is done before the tests, as `warm-parts.ts` does.
+beforeAll(async () => {
+  URL.createObjectURL = () => "blob:0";
+  files();
+  await openDialog();
+  await addPages(1);
+  await axeViolations(dialog());
+  await clear();
+}, 60_000);
 beforeEach(() => {
   let made = 0;
   URL.createObjectURL = () => `blob:${String(++made)}`;
   URL.revokeObjectURL = () => undefined;
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${TODAY}T12:00:00Z`) });
 });
-afterEach(async () => {
+afterEach(clear);
+async function clear(): Promise<void> {
+  ended += 1;
   for (const off of cleanup.splice(0)) await off();
   await uploads.idle();
   uploads.clear();
   vi.useRealTimers();
   localStorage.clear();
   document.body.replaceChildren();
-});
+}
 
 /** Whether the caller may do `permission` on `object`. */
 type May = (permission: string, object: string) => boolean;
