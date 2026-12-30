@@ -312,7 +312,7 @@ async fn other_repeats_are_kept() {
     );
     let named = json!({"label": "Clean the filter", "revision": task["revision"]});
     let item = format!("/shopping/{}", text(&task["id"]));
-    let task = anna.send(&f, "PUT", &item, named);
+    anna.send(&f, "PUT", &item, named);
     let now = read(&phone, &path);
     assert!(now.text.contains("RRULE:FREQ=MONTHLY\r\n") && now.text.contains("Clean the filter"));
     // The phone itself ends the series, or goes to the next month.
