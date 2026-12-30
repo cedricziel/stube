@@ -139,6 +139,35 @@ void main() {
 
   Future<void> loadAlbums(WidgetTester tester) => settle(tester);
 
+  testWidgets('the_new_album_page_has_boxed_fields_and_full_width_buttons', (
+    tester,
+  ) async {
+    final client = MockClient((_) async => page([album('a1', 'Family')]));
+    addTearDown(client.close);
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+    await tapAndSettle(tester, find.text('New album'));
+
+    for (final label in ['Album name', 'Description']) {
+      expect(
+        tester
+            .widget<TextField>(find.widgetWithText(TextField, label))
+            .decoration!
+            .border,
+        isA<OutlineInputBorder>(),
+        reason: label,
+      );
+    }
+    final create = tester.getRect(find.widgetWithText(FilledButton, 'Create'));
+    final cancel = tester.getRect(find.widgetWithText(TextButton, 'Cancel'));
+    final name = tester.getRect(find.widgetWithText(TextField, 'Album name'));
+    for (final button in [create, cancel]) {
+      expect(button.left, name.left);
+      expect(button.right, name.right);
+    }
+    expect(create.bottom, lessThanOrEqualTo(cancel.top));
+  });
+
   testWidgets('rename_refuses_a_mismatched_album_before_editing', (
     tester,
   ) async {
