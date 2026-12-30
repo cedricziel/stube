@@ -168,6 +168,54 @@ void main() {
     expect(create.bottom, lessThanOrEqualTo(cancel.top));
   });
 
+  testWidgets('delete_album_stands_apart_in_the_danger_colour', (tester) async {
+    const uuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+    final client = MockClient((request) async {
+      final item = album('stube:photos:album:$uuid', 'Family');
+      if (request.url.path.endsWith('/albums')) return page([item]);
+      if (request.url.path.endsWith('/assets')) return page([]);
+      return http.Response(
+        jsonEncode({
+          ...item,
+          'created_at': '2026-01-01T00:00:00Z',
+          'sort': 'taken_desc',
+          'revision': 2,
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+    addTearDown(client.close);
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+    await openAlbumEditor(tester, 'Family', () => settle(tester));
+    final theme = Theme.of(tester.element(find.text('Delete album')));
+    final tokens = theme.extension<StubeTokens>()!;
+    final error = theme.colorScheme.error;
+
+    final delete = find.widgetWithText(TextButton, 'Delete album');
+    expect(
+      tester.widget<TextButton>(delete).style!.foregroundColor!.resolve({}),
+      error,
+    );
+    final cancel = find.widgetWithText(TextButton, 'Cancel');
+    expect(
+      tester.getRect(delete).top - tester.getRect(cancel).bottom,
+      greaterThanOrEqualTo(tokens.space6),
+    );
+
+    await tapAndSettle(tester, delete);
+    final yes = find.widgetWithText(FilledButton, 'Delete');
+    expect(
+      tester.widget<FilledButton>(yes).style!.backgroundColor!.resolve({}),
+      error,
+    );
+    expect(
+      tester.getRect(yes).width,
+      tester.getRect(find.widgetWithText(TextButton, 'Cancel')).width,
+    );
+  });
+
   testWidgets('rename_refuses_a_mismatched_album_before_editing', (
     tester,
   ) async {

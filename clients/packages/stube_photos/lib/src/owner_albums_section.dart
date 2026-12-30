@@ -1353,19 +1353,22 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
           if (_confirmDelete) ...[
             Text(says.deleteQuestion(_original!.title)),
             if (!_busy)
-              Wrap(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: tokens.space2,
                 children: [
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: theme.colorScheme.error,
+                      foregroundColor: theme.colorScheme.onError,
+                    ),
+                    onPressed: _remaining == null ? _delete : null,
+                    child: Text(says.delete),
+                  ),
                   TextButton(
                     focusNode: _keepButton,
                     onPressed: _keepAlbum,
                     child: Text(says.cancel),
-                  ),
-                  TextButton(
-                    style: TextButton.styleFrom(
-                      foregroundColor: theme.colorScheme.error,
-                    ),
-                    onPressed: _remaining == null ? _delete : null,
-                    child: Text(says.delete),
                   ),
                 ],
               ),
@@ -1399,10 +1402,19 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                   child: Text(_createdId == null ? says.cancel : says.done),
                 ),
                 if (!_creating && _original != null)
-                  TextButton(
-                    focusNode: _deleteButton,
-                    onPressed: enabled ? _askToDelete : null,
-                    child: Text(says.deleteAlbum),
+                  Padding(
+                    // Apart from the buttons that keep the album.
+                    padding: EdgeInsets.only(
+                      top: tokens.space6 - tokens.space2,
+                    ),
+                    child: TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: theme.colorScheme.error,
+                      ),
+                      focusNode: _deleteButton,
+                      onPressed: enabled ? _askToDelete : null,
+                      child: Text(says.deleteAlbum),
+                    ),
                   ),
               ],
             ),
