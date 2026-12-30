@@ -1,0 +1,820 @@
+// Household apps in Hub: publish, open through /app/<global id>, remove and lose access.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:general/app_root.dart' show generalOAuthApp;
+import 'package:general/modules/module_shell.dart';
+import 'package:general/modules/native_modules.dart';
+import 'package:general/web_session_cleanup.dart';
+import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_api/stube_api.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'support/cookie_store.dart';
+import 'support/fixture.dart';
+import 'support/household_server.dart';
+import 'tables_fixture.dart';
+
+typedef _AppCall = ({
+  String method,
+  String path,
+  String account,
+  String? key,
+  Map<String, dynamic>? body,
+});
+
+/// [TablesServer] plus the real Tables app endpoints, scoped to current grants.
+class _AppServer extends TablesServer {
+  _AppServer(super.households);
+
+  final apps = <String, Map<String, Object?>>{};
+  final appCalls = <_AppCall>[];
+  final requestLog = <({String method, String path, String account})>[];
+  var _seq = 0;
+
+  String appIdForTable(String tableId) =>
+      apps.values.singleWhere((app) => app['table_id'] == tableId)['id']!
+          as String;
+
+  @override
+  void clearLog() {
+    super.clearLog();
+    appCalls.clear();
+    requestLog.clear();
+  }
+
+  String _newUuid() =>
+      '0190bb00-0000-7000-8000-${(++_seq).toString().padLeft(12, '0')}';
+
+  String? _account(http.BaseRequest request) {
+    final header = request.headers['authorization'];
+    for (final account in [subject, TablesServer.memberAccount]) {
+      if (header == 'Bearer ${accessFor(homeId, account: account)}') {
+        return account;
+      }
+    }
+    return null;
+  }
+
+  String? _role(String tableId, String account) =>
+      account == subject ? 'owner' : grantOf(tableId, account);
+
+  http.StreamedResponse _json(int status, Object body, {String? type}) =>
+      http.StreamedResponse(
+        Stream.value(utf8.encode(jsonEncode(body))),
+        status,
+        headers: {'content-type': type ?? 'application/json'},
+      );
+
+  http.StreamedResponse _problem(int status, String type) => _json(status, {
+    'type': 'urn:stube:problem:$type',
+    'title': type,
+    'status': status,
+  }, type: 'application/problem+json');
+
+  Map<String, Object?> _app(String local) {
+    final app = apps[local]!;
+    return {
+      'id': app['id'] as String,
+      'table_id': app['table_id'] as String,
+      'name': app['name'] as String,
+      'icon': app['icon'] as String,
+    };
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final path = request.url.path;
+    final account = _account(request);
+    requestLog.add((
+      method: request.method,
+      path: path,
+      account: account ?? '',
+    ));
+    if (!path.startsWith('/api/tables/v1/apps')) {
+      return super.send(request);
+    }
+    if (account == null) {
+      unauthorized.add('${request.method} $path');
+      return _problem(401, 'unauthenticated');
+    }
+    final key = request.headers['idempotency-key'];
+    final bodyText = request.method == 'GET' || request.method == 'DELETE'
+        ? ''
+        : await request.finalize().bytesToString();
+    final body = bodyText.isEmpty
+        ? null
+        : jsonDecode(bodyText) as Map<String, dynamic>;
+    appCalls.add((
+      method: request.method,
+      path: path,
+      account: account,
+      key: key,
+      body: body,
+    ));
+    if (request.method != 'GET' && key == null) {
+      return _problem(400, 'validation');
+    }
+    final tail = request.url.pathSegments.skip(4).toList();
+
+    if (tail.isEmpty) {
+      if (request.method == 'GET') {
+        return _json(200, {
+          'items': [
+            for (final local in apps.keys)
+              if (_role(apps[local]!['table_id']! as String, account) != null)
+                {
+                  'id': apps[local]!['id'],
+                  'name': apps[local]!['name'],
+                  'icon': apps[local]!['icon'],
+                },
+          ],
+        });
+      }
+      if (request.method != 'POST') return _problem(404, 'not-found');
+      final tableId = body?['table_id'] as String?;
+      final name = (body?['name'] as String?)?.trim();
+      final icon = body?['icon'] as String?;
+      if (tableId == null ||
+          name == null ||
+          name.isEmpty ||
+          name.runes.length > 80 ||
+          icon == null ||
+          icon.isEmpty) {
+        return _problem(400, 'validation');
+      }
+      final role = _role(tableId, account);
+      if (role == null) return _problem(404, 'not-found');
+      if (role != 'owner') return _problem(403, 'forbidden');
+      if (apps.values.any((app) => app['table_id'] == tableId)) {
+        return _problem(409, 'conflict');
+      }
+      final local = _newUuid();
+      apps[local] = {
+        'id': 'stube:tables:app:$local',
+        'table_id': tableId,
+        'name': name,
+        'icon': icon,
+      };
+      return _json(200, _app(local));
+    }
+
+    final local = tail.single;
+    final found = apps[local];
+    if (found == null) return _problem(404, 'not-found');
+    final role = _role(found['table_id']! as String, account);
+    if (role == null) return _problem(404, 'not-found');
+    if (request.method == 'GET') return _json(200, _app(local));
+    if (request.method == 'DELETE') {
+      if (role != 'owner') return _problem(403, 'forbidden');
+      final removed = _app(local);
+      apps.remove(local);
+      return _json(200, removed);
+    }
+    return _problem(404, 'not-found');
+  }
+}
+
+TablesApi _api(_AppServer server, {String account = subject}) => TablesApi(
+  StubeClient(
+    baseUrl: Uri.parse(home),
+    httpClient: server,
+    bearerToken: () => accessFor(homeId, account: account),
+  ),
+);
+
+typedef _Seed = ({
+  String tableId,
+  String rowId,
+  String nameField,
+  String priceField,
+  String locationField,
+});
+
+Future<_Seed> _seedInventory(_AppServer server) async {
+  final api = _api(server);
+  var table = await api.createTable(body: const TableTitle(title: 'Inventory'));
+  final tableId = table.id;
+
+  Future<TableField> add(String name, TableFieldKind kind) async {
+    table = await api.addTableField(
+      id: tableId,
+      ifMatch: '"${table.revision}"',
+      body: NewTableField(kind: kind, name: name),
+    );
+    return table.fields.last;
+  }
+
+  final name = await add('Name', TableFieldKind.text);
+  final price = await add('Price', TableFieldKind.decimal);
+  final purchased = await add('Purchased', TableFieldKind.date);
+  final location = await add('Location', TableFieldKind.text);
+
+  final drill = await api.addTableRow(
+    id: tableId,
+    body: NewTableRow(
+      cells: {
+        name.id: TableCellText(value: 'Drill'),
+        price.id: TableCellDecimal(value: '12.30'),
+        purchased.id: TableCellDate(value: '2026-12-20'),
+        location.id: TableCellText(value: 'Garage'),
+      },
+    ),
+  );
+  await api.addTableRow(
+    id: tableId,
+    body: NewTableRow(
+      cells: {
+        name.id: TableCellText(value: 'Saw'),
+        price.id: TableCellDecimal(value: '45.00'),
+        purchased.id: TableCellDate(value: '2026-01-15'),
+        location.id: TableCellText(value: 'Loft'),
+      },
+    ),
+  );
+  server.clearLog();
+  return (
+    tableId: tableId,
+    rowId: drill.id,
+    nameField: name.id,
+    priceField: price.id,
+    locationField: location.id,
+  );
+}
+
+Future<void> _share(
+  _AppServer server,
+  String tableId,
+  TableGrantRole role,
+) async {
+  await _api(server).shareTable(
+    id: tableId,
+    account: TablesServer.memberAccount,
+    ifMatch: '"${server.revisionOf(tableId)}"',
+    body: TableGrant(role: role),
+  );
+}
+
+Future<HouseholdApp> _publishApi(_AppServer server, _Seed seed) =>
+    _api(server).publishTableApp(
+      body: NewHouseholdApp(
+        tableId: seed.tableId,
+        name: 'Home Inventory',
+        icon: 'grid',
+      ),
+    );
+
+String _local(String globalId) => globalId.split(':').last;
+
+int _appDetailReads(_AppServer server, String local, {String? account}) =>
+    server.appCalls
+        .where(
+          (call) =>
+              call.method == 'GET' &&
+              call.path == '/api/tables/v1/apps/$local' &&
+              (account == null || call.account == account),
+        )
+        .length;
+
+void main() {
+  late Phone phone;
+  late ServerRegistry registry;
+  late HouseholdServer households;
+  late _AppServer server;
+  late AccountSessions sessions;
+  late AccountSession session;
+
+  setUp(() async {
+    phone = await Phone.create();
+    households = HouseholdServer();
+    households.roster.add(
+      rosterMember(TablesServer.memberAccount, 'sam', 'Sam Reed', 'member'),
+    );
+    final tablesModule = navModule(
+      'tables',
+      'Tables',
+      icon: 'grid',
+      german: 'Tabellen',
+    );
+    final surface = tablesModule['surface']! as Map<String, Object?>;
+    surface['routes'] = ['/tables', '/tables/table/{id}'];
+    surface['dynamic_apps'] = true;
+    households.modules[homeId] = [tablesModule];
+    households.extraManifestModules.add({
+      'id': 'tables',
+      'version': '0.1.0',
+      'authorized': true,
+      'surface': {
+        'nav': {
+          'name': 'Tables',
+          'icon': 'grid',
+          'names': {'de': 'Tabellen'},
+        },
+        'routes': ['/tables', '/tables/table/{id}'],
+        'open_with': <Object>[],
+        'share_targets': <Object>[],
+        'dynamic_apps': true,
+      },
+      'bundle': null,
+      'content_reads': <String>[],
+    });
+    server = _AppServer(households);
+    final signed = await signInTo(
+      phone,
+      server,
+      moreScopes: const ['tables:read', 'tables:write'],
+    );
+    sessions = signed.sessions;
+    session = signed.session;
+    registry = ServerRegistry.release(
+      httpClient: server,
+      storage: FileServerStorage(File('${phone.root.path}/servers.json')),
+    );
+    await registry.load();
+  });
+
+  tearDown(() => phone.dispose());
+
+  Future<void> openHub(
+    WidgetTester tester, {
+    AccountSessions? usingSessions,
+    AccountSession? asSession,
+    Size size = const Size(390, 844),
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: ModuleShell(
+          session: asSession ?? session,
+          sessions: usingSessions ?? sessions,
+          httpClient: server,
+          webSession: WebSessionCleanup(FakeCookieStore()),
+          nativeModules: hubModulesFor(registry),
+          openInBrowser: (url) => fail('unexpected external browser fallback'),
+          onSignInAgain: () {},
+          onSignedOut: (_, _) {},
+        ),
+      ),
+    );
+    await settleOrFail(
+      tester,
+      done: () => find.byType(StubeScaffold).evaluate().isNotEmpty,
+      what: 'signed-in Hub shell',
+    );
+    expect(generalOAuthApp.modules, contains('tables'));
+    expect(households.modulesRequests(), greaterThan(0));
+  }
+
+  Future<void> tapText(
+    WidgetTester tester,
+    String text, {
+    bool last = false,
+  }) async {
+    final finder = find.text(text);
+    expect(finder, findsWidgets, reason: 'missing text: $text');
+    final target = last ? finder.last : finder.first;
+    await tester.ensureVisible(target);
+    await tester.tap(target);
+    await settle(tester);
+  }
+
+  Finder destination(String label) {
+    final bar = find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text(label),
+    );
+    if (bar.evaluate().isNotEmpty) return bar.first;
+    final rail = find.descendant(
+      of: find.byType(NavigationRail),
+      matching: find.text(label),
+    );
+    expect(rail, findsOneWidget, reason: 'missing destination $label');
+    return rail.first;
+  }
+
+  Future<void> tapHome(WidgetTester tester) async {
+    await tester.tap(destination('Home'));
+    await settle(tester);
+  }
+
+  Finder homeTile(String appId) => find.byKey(ValueKey('home-tile-$appId'));
+
+  Future<void> openAppFromHome(
+    WidgetTester tester,
+    String appId, {
+    required String what,
+  }) async {
+    await settleOrFail(
+      tester,
+      done: () => homeTile(appId).evaluate().isNotEmpty,
+      what: 'launcher entry $what',
+    );
+    await tester.ensureVisible(homeTile(appId));
+    await tester.tap(homeTile(appId));
+    await settleOrFail(
+      tester,
+      done: () => find.text('Drill').evaluate().isNotEmpty,
+      what: '$what published grid',
+    );
+  }
+
+  Finder field(String label) => find.widgetWithText(TextField, label);
+
+  Future<void> openRowEditor(WidgetTester tester, String row) async {
+    await tapText(tester, row);
+    if (find.text('Edit').evaluate().isNotEmpty) await tapText(tester, 'Edit');
+    await settleOrFail(
+      tester,
+      done: () => find.byType(TextField).evaluate().isNotEmpty,
+      what: 'row editor',
+    );
+  }
+
+  String dialogText(WidgetTester tester) {
+    final dialog = find.byType(Dialog);
+    final texts = tester.widgetList<Text>(
+      find.descendant(of: dialog, matching: find.byType(Text)),
+    );
+    return texts.map((text) => text.data ?? '').join('\n');
+  }
+
+  Future<void> tapDialogButton(WidgetTester tester, String label) async {
+    final dialog = find.byType(Dialog);
+    final button = find.descendant(
+      of: dialog,
+      matching: find.widgetWithText(FilledButton, label),
+    );
+    expect(button, findsOneWidget, reason: 'dialog button $label');
+    await tester.tap(button);
+    await settle(tester);
+  }
+
+  Future<void> backgroundAndBack(WidgetTester tester) async {
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await settle(tester);
+  }
+
+  testWidgets('hub_publish_open_remove_compact_and_wide', (tester) async {
+    final seed = await _seedInventory(server);
+    await _share(server, seed.tableId, TableGrantRole.editor);
+    server.clearLog();
+    final semantics = tester.ensureSemantics();
+
+    // Owner publishes from the table grid on a compact window.
+    await openHub(tester);
+    await tester.tap(destination('Tables'));
+    await settleOrFail(
+      tester,
+      done: () => find.text('Inventory').evaluate().isNotEmpty,
+      what: 'Tables list',
+    );
+    await tapText(tester, 'Inventory');
+    await settleOrFail(
+      tester,
+      done: () => find.text('Drill').evaluate().isNotEmpty,
+      what: 'owner grid',
+    );
+    expect(find.text('Publish as app'), findsOneWidget);
+    expect(find.text('Remove app'), findsNothing);
+    expect(find.bySemanticsLabel('Publish as app'), findsWidgets);
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+
+    await tapText(tester, 'Publish as app');
+    expect(find.byType(Dialog), findsOneWidget);
+    final publishCopy = dialogText(tester);
+    expect(
+      publishCopy,
+      matches(
+        RegExp(
+          r'shar|access|permission|who can (see|open|edit)|visible',
+          caseSensitive: false,
+        ),
+      ),
+      reason: 'publish confirmation says sharing stays as it is',
+    );
+    expect(
+      publishCopy,
+      matches(
+        RegExp(r'keep|same|unchanged|preserv|stay', caseSensitive: false),
+      ),
+    );
+    final nameField = find
+        .descendant(of: find.byType(Dialog), matching: find.byType(TextField))
+        .first;
+    expect(
+      tester.widget<TextField>(nameField).decoration?.labelText,
+      isNotNull,
+    );
+    await tester.enterText(nameField, 'Home Inventory');
+    expect(server.appCalls.where((call) => call.method == 'POST'), isEmpty);
+    await tapDialogButton(tester, 'Publish');
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.appCalls.any(
+            (call) =>
+                call.method == 'POST' && call.path == '/api/tables/v1/apps',
+          ) &&
+          find.byType(Dialog).evaluate().isEmpty &&
+          find.text('Remove app').evaluate().isNotEmpty,
+      what: 'published app',
+    );
+    final post = server.appCalls.singleWhere(
+      (call) => call.method == 'POST' && call.path == '/api/tables/v1/apps',
+    );
+    expect(post.account, subject);
+    expect(post.key, isNotNull);
+    expect(post.body?['table_id'], seed.tableId);
+    expect(post.body?['name'], 'Home Inventory');
+    expect(post.body?['icon'], isA<String>());
+    expect((post.body!['icon'] as String), isNotEmpty);
+    expect(tester.takeException(), isNull);
+    expect(find.text('Publish as app'), findsNothing);
+    expect(server.grantOf(seed.tableId, TablesServer.memberAccount), 'editor');
+    final appId = server.appIdForTable(seed.tableId);
+    final localApp = _local(appId);
+
+    // Editor opens the published app from the launcher through the global app route.
+    await tester.pumpWidget(const SizedBox.shrink());
+    final sam = await real(
+      tester,
+      () => signInTo(
+        phone,
+        server,
+        account: TablesServer.memberAccount,
+        moreScopes: const ['tables:read', 'tables:write'],
+      ),
+    );
+    server.clearLog();
+    await openHub(tester, usingSessions: sam.sessions, asSession: sam.session);
+    final start = server.requestLog.length;
+    await openAppFromHome(tester, appId, what: 'editor');
+    expect(
+      _appDetailReads(server, localApp, account: TablesServer.memberAccount),
+      greaterThanOrEqualTo(1),
+    );
+    expect(server.tableReads.last.account, TablesServer.memberAccount);
+    expect(server.unauthorized, isEmpty);
+    final timeline = server.requestLog.skip(start).toList();
+    final appAt = timeline.indexWhere(
+      (r) => r.method == 'GET' && r.path == '/api/tables/v1/apps/$localApp',
+    );
+    final tableAt = timeline.indexWhere(
+      (r) =>
+          r.method == 'GET' &&
+          r.path == '/api/tables/v1/tables/${seed.tableId}',
+    );
+    expect(appAt, greaterThanOrEqualTo(0));
+    expect(tableAt, greaterThan(appAt));
+    expect(timeline.every((r) => !r.path.contains('stube:tables:')), isTrue);
+    expect(find.text('Publish as app'), findsNothing);
+    expect(find.text('Remove app'), findsNothing);
+    expect(find.text('Rename table'), findsNothing);
+    expect(find.text('Columns'), findsNothing);
+    expect(find.text('New row'), findsOneWidget);
+    await openRowEditor(tester, 'Drill');
+    await tester.enterText(field('Location'), 'Shed');
+    await tapText(tester, 'Save', last: true);
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.calls.any((call) => call.method == 'PATCH') &&
+          find.textContaining('Location: Shed').evaluate().isNotEmpty,
+      what: 'editor row change',
+    );
+    final saved = await _api(
+      server,
+      account: TablesServer.memberAccount,
+    ).getTableRow(id: seed.tableId, row: seed.rowId);
+    expect((saved.cells[seed.locationField]! as TableCellText).value, 'Shed');
+    final patch = server.calls.singleWhere((call) => call.method == 'PATCH');
+    expect(
+      patch.path,
+      '/api/tables/v1/tables/${seed.tableId}/rows/${seed.rowId}',
+    );
+    expect(patch.account, TablesServer.memberAccount);
+    expect(patch.key, isNotNull);
+
+    // Reader sees the same original grid read-only, without owner controls.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _share(server, seed.tableId, TableGrantRole.reader);
+    server.clearLog();
+    await openHub(tester, usingSessions: sam.sessions, asSession: sam.session);
+    await openAppFromHome(tester, appId, what: 'reader');
+    expect(server.tableReads.last.account, TablesServer.memberAccount);
+    expect(find.text('Publish as app'), findsNothing);
+    expect(find.text('Remove app'), findsNothing);
+    expect(find.text('Rename table'), findsNothing);
+    expect(find.text('Columns'), findsNothing);
+    expect(find.text('New row'), findsNothing);
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await openRowEditor(tester, 'Drill');
+    expect(tester.widget<TextField>(field('Name')).enabled, isFalse);
+    expect(find.text('Save'), findsNothing);
+    expect(find.text('Delete row'), findsNothing);
+    expect(find.text('Close'), findsOneWidget);
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+
+    // Owner reopens from Home, checks the wide grid and removes the app.
+    await tester.pumpWidget(const SizedBox.shrink());
+    final owner = await real(
+      tester,
+      () => signInTo(
+        phone,
+        server,
+        moreScopes: const ['tables:read', 'tables:write'],
+      ),
+    );
+    server.clearLog();
+    await openHub(
+      tester,
+      usingSessions: owner.sessions,
+      asSession: owner.session,
+    );
+    await openAppFromHome(tester, appId, what: 'owner');
+    expect(find.text('Remove app'), findsOneWidget);
+    expect(find.text('Publish as app'), findsNothing);
+    tester.view.physicalSize = const Size(1024, 768);
+    await tester.pump();
+    await settle(tester);
+    expect(find.byType(NavigationRail), findsOneWidget);
+    for (final text in [
+      'Inventory',
+      'Drill',
+      'Saw',
+      'Name',
+      'Price',
+      'Purchased',
+      'Location',
+      'Remove app',
+    ]) {
+      expect(find.text(text), findsWidgets, reason: text);
+    }
+    expect(tester.takeException(), isNull);
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+
+    await tapText(tester, 'Remove app');
+    expect(find.byType(Dialog), findsOneWidget);
+    final removeCopy = dialogText(tester);
+    expect(
+      removeCopy,
+      matches(RegExp(r'table|rows|records', caseSensitive: false)),
+    );
+    expect(
+      removeCopy,
+      matches(
+        RegExp(
+          r'keep|kept|remain|stays?|preserv|not delete',
+          caseSensitive: false,
+        ),
+      ),
+    );
+    expect(
+      removeCopy,
+      matches(RegExp(r'shar|access|permission', caseSensitive: false)),
+    );
+    expect(server.appCalls.where((call) => call.method == 'DELETE'), isEmpty);
+    await tapDialogButton(tester, 'Remove app');
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.appCalls.any(
+            (call) =>
+                call.method == 'DELETE' &&
+                call.path == '/api/tables/v1/apps/$localApp',
+          ) &&
+          find.byType(Dialog).evaluate().isEmpty &&
+          find.text('Publish as app').evaluate().isNotEmpty,
+      what: 'removed app',
+    );
+    final delete = server.appCalls.singleWhere(
+      (call) => call.method == 'DELETE',
+    );
+    expect(delete.account, subject);
+    expect(delete.key, isNotNull);
+    expect(server.apps, isEmpty);
+    expect(server.grantOf(seed.tableId, TablesServer.memberAccount), 'reader');
+    final kept = await _api(server).getTable(id: seed.tableId);
+    expect(kept.title, 'Inventory');
+    final keptRow = await _api(server)
+        .getTableRow(id: seed.tableId, row: seed.rowId);
+    expect((keptRow.cells[seed.nameField]! as TableCellText).value, 'Drill');
+    expect(server.calls.where((call) => call.method == 'DELETE'), isEmpty);
+
+    await tapHome(tester);
+    await settleOrFail(
+      tester,
+      done: () => homeTile(appId).evaluate().isEmpty,
+      what: 'removed launcher entry',
+    );
+    expect(find.text('Tables'), findsWidgets);
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+  });
+
+  testWidgets('hub_revocation_clears_published_grid', (tester) async {
+    final seed = await _seedInventory(server);
+    await _share(server, seed.tableId, TableGrantRole.editor);
+    final app = await _publishApi(server, seed);
+    final localApp = _local(app.id);
+    server.clearLog();
+
+    final sam = await real(
+      tester,
+      () => signInTo(
+        phone,
+        server,
+        account: TablesServer.memberAccount,
+        moreScopes: const ['tables:read', 'tables:write'],
+      ),
+    );
+    await openHub(tester, usingSessions: sam.sessions, asSession: sam.session);
+    await openAppFromHome(tester, app.id, what: 'editor');
+    await openRowEditor(tester, 'Drill');
+    await tester.enterText(field('Location'), 'Attic');
+    expect(find.text('Attic'), findsOneWidget);
+
+    // The owner revokes the member's grant while the grid and draft are open.
+    final readsBefore = _appDetailReads(server, localApp);
+    server.revokeOnServer(seed.tableId, TablesServer.memberAccount);
+    await backgroundAndBack(tester);
+    await settleOrFail(
+      tester,
+      done: () =>
+          _appDetailReads(server, localApp) > readsBefore &&
+          find.text('Drill').evaluate().isEmpty &&
+          find.text('Saw').evaluate().isEmpty,
+      what: 'cleared revoked published grid',
+    );
+    expect(find.byType(StubeProblemView), findsOneWidget);
+    expect(
+      find.textContaining(RegExp('not.?found', caseSensitive: false)),
+      findsWidgets,
+    );
+    expect(find.text('Inventory'), findsNothing);
+    expect(find.text('Drill'), findsNothing);
+    expect(find.text('Attic'), findsNothing);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(Dialog), findsNothing);
+    expect(server.tableReads.last.account, TablesServer.memberAccount);
+    expect(server.unauthorized, isEmpty);
+
+    // The launcher drops the revoked entry on refresh without losing Tables.
+    await tapHome(tester);
+    await settleOrFail(
+      tester,
+      done: () => homeTile(app.id).evaluate().isEmpty,
+      what: 'drop revoked launcher entry',
+    );
+    expect(find.text('Tables'), findsWidgets);
+
+    // Restore access, reopen, then remove the publication and resync again.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _share(server, seed.tableId, TableGrantRole.editor);
+    server.clearLog();
+    await openHub(tester, usingSessions: sam.sessions, asSession: sam.session);
+    await openAppFromHome(tester, app.id, what: 'restored editor');
+    await openRowEditor(tester, 'Drill');
+    await tester.enterText(field('Location'), 'Cellar');
+    final detailReads = _appDetailReads(server, localApp);
+    await _api(server).unpublishTableApp(id: localApp);
+    await backgroundAndBack(tester);
+    await settleOrFail(
+      tester,
+      done: () =>
+          _appDetailReads(server, localApp) > detailReads &&
+          find.text('Drill').evaluate().isEmpty &&
+          find.text('Saw').evaluate().isEmpty,
+      what: 'cleared removed published grid',
+    );
+    expect(find.byType(StubeProblemView), findsOneWidget);
+    expect(find.text('Inventory'), findsNothing);
+    expect(find.text('Drill'), findsNothing);
+    expect(find.text('Cellar'), findsNothing);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(Dialog), findsNothing);
+    expect(
+      server.appCalls.where((call) => call.method == 'DELETE').single.account,
+      subject,
+    );
+    expect(server.unauthorized, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+}
