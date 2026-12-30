@@ -2,6 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'photos_library_failure.dart';
+import 'photos_library_filter.dart';
+import 'texts/library_words.dart';
+
 /// What the Library has to say instead of photos.
 ///
 /// The caller maps server problems to a variant; this file only decides how
@@ -81,33 +85,36 @@ class PhotosLibraryStatusView extends StatelessWidget {
   final DateTime Function()? now;
 
   @override
-  Widget build(BuildContext context) => switch (status) {
-    PhotosLibraryLoading() => const StubeLoading(label: 'Loading your library'),
+  Widget build(BuildContext context) => _status(LibraryWords.of(context));
+
+  Widget _status(LibraryWords says) => switch (status) {
+    PhotosLibraryLoading() => StubeLoading(label: says.loading),
     PhotosLibraryEmpty() => StubeEmptyState(
-      title: 'No photos yet',
+      title: says.nothingIn(PhotosLibraryFilter.all),
       icon: 'photos',
-      description: 'Photos in your household library will show up here.',
+      description: says.emptyMeaning,
       action: onOpenBackup == null
           ? null
-          : FilledButton(
-              onPressed: onOpenBackup,
-              child: const Text('Back up your photos'),
-            ),
+          : FilledButton(onPressed: onOpenBackup, child: Text(says.backUp)),
     ),
-    PhotosLibraryDisabled() => const StubeEmptyState(
-      title: 'Photos is turned off',
+    PhotosLibraryDisabled() => StubeEmptyState(
+      title: says.turnedOff,
       icon: 'lock',
-      description: 'Photos is turned off for this household.',
+      description: says.turnedOffMeaning,
     ),
     PhotosLibraryDenied(:final problem) ||
-    PhotosLibraryTooLarge(:final problem) => _problem(problem),
-    PhotosLibraryRetryable(:final problem) => _problem(problem, onRetry),
+    PhotosLibraryTooLarge(:final problem) => _problem(says, problem),
+    PhotosLibraryRetryable(:final problem) => _problem(says, problem, onRetry),
   };
 
-  Widget _problem(StubeProblem problem, [VoidCallback? retry]) =>
-      StubeProblemView(
-        problem: problem,
-        onRetry: retry,
-        now: now ?? DateTime.now,
-      );
+  Widget _problem(
+    LibraryWords says,
+    StubeProblem problem, [
+    VoidCallback? retry,
+  ]) => StubeProblemView(
+    problem: problem,
+    words: problem is LibraryProblem ? says.problem(problem.fault) : null,
+    onRetry: retry,
+    now: now ?? DateTime.now,
+  );
 }

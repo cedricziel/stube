@@ -256,22 +256,26 @@ class LibraryCaptureFixture {
     }
   });
 
-  /// The production app, restored signed in to the synthetic account in [phone].
-  Widget app(Phone phone) => MaterialApp(
-    debugShowCheckedModeBanner: false,
-    theme:
-        (const bool.fromEnvironment('PHOTOS_LIBRARY_EVENING')
-                ? StubeTheme.dark()
-                : StubeTheme.light())
-            .copyWith(splashFactory: NoSplash.splashFactory),
-    home: AppRoot(
-      httpClient: NoNewCounts(client),
-      openStorage: phone.open,
-      secrets: phone.secrets,
-      browser: _NoBrowser(),
-      lockTimeout: const Duration(milliseconds: 200),
-    ),
-  );
+  /// The production app, restored signed in to the synthetic account in [phone], for a person who
+  /// reads [language].
+  Widget app(Phone phone, {StubeLanguage language = StubeLanguage.english}) =>
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        builder: (_, child) =>
+            StubeLanguageScope(language: language, child: child!),
+        theme:
+            (const bool.fromEnvironment('PHOTOS_LIBRARY_EVENING')
+                    ? StubeTheme.dark()
+                    : StubeTheme.light())
+                .copyWith(splashFactory: NoSplash.splashFactory),
+        home: AppRoot(
+          httpClient: NoNewCounts(client),
+          openStorage: phone.open,
+          secrets: phone.secrets,
+          browser: _NoBrowser(),
+          lockTimeout: const Duration(milliseconds: 200),
+        ),
+      );
 
   /// Waits until the screen shows what [capture] is about, and fails if it does not.
   ///

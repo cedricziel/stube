@@ -5,12 +5,13 @@ import 'album_page.dart';
 import 'album_removal_question.dart';
 import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'photos_selection_action.dart';
+import 'texts/library_words.dart';
 
 /// The bar under an album's photos while some are being chosen: what can be done with them,
 /// and the question before they leave the album. An action without a callback
 /// is shown disabled.
 class AlbumSelectionBar extends StatelessWidget {
-  /// Creates the bar. The ZIP action is offered only with a [saveLabel].
+  /// Creates the bar. The ZIP action is offered only with a [saveKind].
   const AlbumSelectionBar({
     required this.removing,
     required this.onKeep,
@@ -19,7 +20,7 @@ class AlbumSelectionBar extends StatelessWidget {
     this.onSave,
     this.shares = false,
     this.onShare,
-    this.saveLabel,
+    this.saveKind,
     this.question,
     this.onConfirm,
     this.problem,
@@ -40,11 +41,11 @@ class AlbumSelectionBar extends StatelessWidget {
   /// Shares them; without it a shown action is disabled.
   final VoidCallback? onShare;
 
-  /// Saves them as a ZIP, under [saveLabel].
+  /// Saves them as a ZIP, under [saveKind].
   final VoidCallback? onSave;
 
   /// What the ZIP action is called on this device.
-  final String? saveLabel;
+  final PhotosSelectionKind? saveKind;
 
   /// Asked before the removal; it replaces the actions.
   final String? question;
@@ -69,6 +70,7 @@ class AlbumSelectionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final says = LibraryWords.of(context);
     final inset = AlbumPage.inset(context);
     final Widget content;
     if (question case final question? when onConfirm != null) {
@@ -88,11 +90,20 @@ class AlbumSelectionBar extends StatelessWidget {
           if (hint case final hint?) Padding(padding: inset, child: Text(hint)),
           StubeSelectionActions(
             actions: [
-              if (shares) photosSelectionAction('Share', onShare),
-              photosSelectionAction('Add to album', onAdd),
-              photosSelectionAction('Remove from album', onRemove),
-              if (saveLabel case final label?)
-                photosSelectionAction(label, onSave),
+              if (shares)
+                photosSelectionAction(PhotosSelectionKind.share, onShare, says),
+              photosSelectionAction(
+                PhotosSelectionKind.addToAlbum,
+                onAdd,
+                says,
+              ),
+              photosSelectionAction(
+                PhotosSelectionKind.removeFromAlbum,
+                onRemove,
+                says,
+              ),
+              if (saveKind case final kind?)
+                photosSelectionAction(kind, onSave, says),
             ],
           ),
         ],
