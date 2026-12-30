@@ -1780,6 +1780,7 @@ pub async fn send_raw(
 pub struct FakeThumbnails {
     answer: std::sync::Mutex<Option<Thumbnail>>,
     full: std::sync::atomic::AtomicBool,
+    refused: std::sync::atomic::AtomicBool,
     asked: std::sync::Mutex<Vec<(GlobalId, BlobHash, String, ThumbnailSize)>>,
 }
 
@@ -1792,6 +1793,12 @@ impl FakeThumbnails {
     /// Makes every later request find the disk full.
     pub fn fill_the_disk(&self) {
         self.full.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Makes every later request find that the content is not for the one who asks.
+    pub fn refuse(&self) {
+        self.refused
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The requests so far.
@@ -1828,6 +1835,9 @@ impl Thumbnails for FakeThumbnails {
                 return Err(BlobError::InsufficientStorage {
                     scope: stube_sdk::QuotaScope::Instance,
                 });
+            }
+            if self.refused.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(BlobError::NotFound);
             }
             Ok(self
                 .answer

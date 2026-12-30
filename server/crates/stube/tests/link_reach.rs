@@ -48,7 +48,9 @@ const FORM_DOWNLOADS: &[&str] = &[
     "POST /api/files/v1/folders/{id}/link-download",
 ];
 
-/// Routes that let the token through to a handler that then knows nothing for a link.
+/// Routes that let the token through to a handler that then knows nothing for a link. The
+/// preview route knows one thing, the large picture of an iPhone photo inside the shared
+/// folder; `stube-files` tests that in `tests/sharing/link_view.rs`.
 const REFUSED_BY_HANDLER: &[&str] = &[
     "GET /api/files/v1/files/{id}/text",
     "GET /api/files/v1/files/{id}/thumbnail",
