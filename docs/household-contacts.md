@@ -150,8 +150,10 @@ Connected phones show the address book after their next refresh.
 
 ![The window with all address books: Private, Sailing club and Household, each with a tick to show it, who sees it, and a menu](contacts/books.png)
 
-To rename it, choose the button with the number of address books above the list, then the
-menu beside its name. **Private** and **Household** keep their names.
+To rename or delete it, choose the button with the number of address books above the list,
+then the menu beside its name. Deleting it also deletes its contacts. **More actions →
+Deleted address books** restores it with its contacts for 30 days. **Private** and
+**Household** always stay.
 
 ## Save an address book as a file
 

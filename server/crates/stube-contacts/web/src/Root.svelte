@@ -40,6 +40,8 @@
   import Contact from "./Contact.svelte";
   import ContactForm from "./ContactForm.svelte";
   import Delete from "./Delete.svelte";
+  import DeleteBook from "./DeleteBook.svelte";
+  import Deleted from "./Deleted.svelte";
   import type { Result } from "./form.ts";
   import { keepHidden, lastHidden } from "./hiding.ts";
   import Import from "./Import.svelte";
@@ -70,6 +72,8 @@
   let choosing = $state(false);
   /** The address book that gets a name: a new one, or this. */
   let naming = $state.raw<{ book?: Book }>();
+  let deleting = $state.raw<Book>();
+  let restoring = $state(false);
   let query = $state("");
   /** The search that `rows` answers. */
   let shown = $state("");
@@ -132,6 +136,8 @@
     asked = undefined;
     choosing = false;
     naming = undefined;
+    deleting = undefined;
+    restoring = false;
     if (form) void leaveForm();
     selected = undefined;
   }
@@ -450,11 +456,22 @@
         ]
       : []),
     saveOf(book),
+    ...(book.kind === "added"
+      ? [
+          {
+            id: "delete",
+            label: "Delete",
+            danger: true,
+            onselect: () => void closeBooks().then(() => (deleting = book)),
+          },
+        ]
+      : []),
   ];
 
   /** After a change of an address book. `book` is the one that is there now. */
   function changedBook(words: string, book?: Book, refusal?: ProblemError) {
     naming = undefined;
+    restoring = false;
     if (refusal) {
       clear();
       problem = refusal;
@@ -465,6 +482,19 @@
     }
   }
 
+  async function deletedBook(outcome: Outcome) {
+    const book = deleting;
+    deleting = undefined;
+    if (!book || outcome.result === "cancelled") return;
+    if (outcome.result === "denied") {
+      changedBook("", undefined, outcome.problem);
+      return;
+    }
+    const within = marked?.book === book.id;
+    void refresh();
+    if (within) await back();
+    ctx.toast(`${nameOf(book)} deleted`);
+  }
   const menuName = $derived(
     asked && ("href" in asked.of ? asked.of.name : nameOf(asked.of)),
   );
@@ -668,6 +698,11 @@
                       label: "New address book",
                       onselect: () => (naming = {}),
                     },
+                    {
+                      id: "deleted",
+                      label: "Deleted address books",
+                      onselect: () => (restoring = true),
+                    },
                   ]
                 : []),
               // With more, each has a menu of its own beside its name.
@@ -862,6 +897,21 @@
           outcome.result === "denied" ? outcome.problem : undefined,
         );
         if (outcome.result === "gone") void refresh();
+      }}
+    />
+  {/if}
+  {#if deleting}
+    <DeleteBook
+      {ctx}
+      book={deleting}
+      done={(outcome: Outcome) => void deletedBook(outcome)}
+    />
+  {/if}
+  {#if restoring}
+    <Deleted
+      {ctx}
+      done={(back?: Book, refusal?: ProblemError) => {
+        changedBook("restored", back, refusal);
       }}
     />
   {/if}
