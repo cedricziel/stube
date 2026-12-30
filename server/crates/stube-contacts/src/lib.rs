@@ -85,7 +85,7 @@ impl Module for Contacts {
     fn contribute(&self, contributions: &mut stube_sdk::Contributions) -> Result<(), ModuleError> {
         contributions.add(COLLECTIONS.authz_type());
         COLLECTIONS.contribute(contributions, self.0.clone());
-        contributions.add(books::added_type());
+        contributions.add(ADDED.authz_type());
         ADDED.contribute(contributions, self.0.clone());
         api::contribute(contributions)?;
         search::contribute(contributions, self.0.clone());
