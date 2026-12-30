@@ -9,7 +9,13 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
-use crate::{Store, deletions::Kind, shopping::valid_text, store::failed};
+use crate::{
+    Store,
+    deletions::Kind,
+    search::{self, Indexed},
+    shopping::valid_text,
+    store::failed,
+};
 
 const ACTION: &str = "tasks.add-shopping-item";
 const SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["list_id","label"],"properties":{"list_id":{"type":"string","pattern":"^stube:tasks:list:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},"label":{"type":"string","minLength":1,"maxLength":200}}}"#;
@@ -87,6 +93,7 @@ pub(crate) async fn execute(
     }
 
     let item = store.add_item_to(label, Some(list_id)).await?;
+    search::sync(ctx, &mut store.tx, Indexed::Item, item.id).await?;
     sqlx::query(
         "INSERT INTO action_receipts
              (household_id, execution_key, account_id, list_id, item_id)
