@@ -9,7 +9,8 @@
   import Lazy from "./Lazy.svelte";
   import AlbumCover from "./AlbumCover.svelte";
   import AlbumPhotos from "./AlbumPhotos.svelte";
-  import { albumActions, albumLabels, type AlbumStep } from "./album-actions.ts";
+  import { albumActions, type AlbumStep } from "./album-actions.ts";
+  import { photosTexts } from "./texts/index.ts";
   import { features } from "./features.ts";
   import LeaveAlbum from "./LeaveAlbum.svelte";
   import { uploading } from "./upload-context.ts";
@@ -37,6 +38,7 @@
    * album, which is as unavailable as an album that is gone or that the member may not see; the two
    * are worded alike, so the screen never tells more than an answer does.
    */
+  const labels = photosTexts().albumActions;
   let {
     ctx,
     api,
@@ -276,7 +278,7 @@
       .map(
         (action): MenuItem => ({
           id: action,
-          label: albumLabels[action],
+          label: labels[action],
           danger: action === "leave",
           onselect: () => {
             if (action === "download") download?.start();
@@ -431,7 +433,7 @@
       <Button
         onclick={() => {
           adding = true;
-        }}>{albumLabels.add}</Button
+        }}>{labels.add}</Button
       >
     {/if}
     {#if album && offered.includes("edit")}
@@ -441,7 +443,7 @@
             editing = true;
           }}
         >
-          {albumLabels.edit}
+          {labels.edit}
         </Button>
       {/if}
       {#if offered.includes("share")}
@@ -488,7 +490,7 @@
         {api}
         {signal}
         target={{ album: album.id }}
-        label={albumLabels.download}
+        label={labels.download}
         locale={ctx.session.locale}
         opener={narrow ? menuButton : undefined}
       />

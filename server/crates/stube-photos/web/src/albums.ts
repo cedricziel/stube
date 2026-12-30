@@ -37,11 +37,12 @@ export async function listAlbums(
   signal: AbortSignal,
   filter: "owned" | "shared" = "owned",
   limit?: number,
+  failure = "The albums could not be loaded",
 ): Promise<AlbumPage> {
   const { data } = await clientOf(api).GET("/api/photos/v1/albums", {
     params: { query: { filter, ...(limit ? { limit } : {}), ...(cursor ? { cursor } : {}) } },
     signal,
-    failure: "The albums could not be loaded",
+    failure,
   });
   return { items: data.items, nextCursor: data.next_cursor ?? null };
 }
@@ -61,7 +62,8 @@ export const LIST_PAGE = 200;
 export const listShared = (
   api: ApiAccess,
   signal: AbortSignal,
-): Promise<readonly AlbumSummary[]> => listEvery(api, signal, "shared");
+  failure?: string,
+): Promise<readonly AlbumSummary[]> => listEvery(api, signal, "shared", undefined, failure);
 
 /** Every album of a list, over every page; `limit` is the page size. */
 export async function listEvery(
@@ -69,12 +71,13 @@ export async function listEvery(
   signal: AbortSignal,
   filter: "owned" | "shared",
   limit?: number,
+  failure?: string,
 ): Promise<readonly AlbumSummary[]> {
   // A page can repeat an album that moved across the cursor; it is listed once.
   const found = new Map<string, AlbumSummary>();
   let cursor: string | null = null;
   do {
-    const page: AlbumPage = await listAlbums(api, cursor, signal, filter, limit);
+    const page: AlbumPage = await listAlbums(api, cursor, signal, filter, limit, failure);
     for (const album of page.items) found.set(album.id, album);
     cursor = page.nextCursor;
   } while (cursor);
@@ -107,12 +110,13 @@ export async function createAlbum(
   draft: AlbumDraft,
   key: string,
   signal?: AbortSignal,
+  failure = "The album could not be created",
 ): Promise<AlbumSummary> {
   const { data: album } = await clientOf(api).POST("/api/photos/v1/albums", {
     params: { header: idempotent(key) },
     body: bodyFor(draft),
     ...(signal ? { signal } : {}),
-    failure: "The album could not be created",
+    failure,
   });
   return {
     id: album.id,
@@ -170,22 +174,6 @@ export type Validated =
   | { readonly ok: true; readonly value: AlbumDraft }
   | { readonly ok: false; readonly errors: DraftErrors };
 
-/** The length in characters (code points), as the server counts it. */
-const characters = (text: string): number => Array.from(text).length;
-
-/** The draft as it would be sent, or what is wrong with it. */
-export function validateDraft(draft: AlbumDraft): Validated {
-  const title = draft.title.trim();
-  const errors: DraftErrors = {};
-  if (title === "") errors.title = "Enter a title";
-  else if (characters(title) > MAX_TITLE)
-    errors.title = `A title is at most ${String(MAX_TITLE)} characters`;
-  if (characters(draft.description) > MAX_DESCRIPTION)
-    errors.description = `A description is at most ${String(MAX_DESCRIPTION)} characters`;
-  if (errors.title !== undefined || errors.description !== undefined) return { ok: false, errors };
-  return { ok: true, value: { title, description: draft.description } };
-}
-
 /**
  * Whether a photo listing refused its cursor: the album's sort changed since the cursor was made, so
  * no cursor of the old listing can be used again. A 400 for any other field is not this.
@@ -212,10 +200,6 @@ export function serverFieldErrors(problem: ProblemError): DraftErrors & { other?
   }
   return found;
 }
-
-/** "1 item" or "N items". */
-export const countLabel = (count: number): string =>
-  `${new Intl.NumberFormat("en").format(count)} ${count === 1 ? "item" : "items"}`;
 
 /** Whether the member may add to an album someone else shares with them. */
 export const mayContribute = (album: { readonly role: string }): boolean =>
@@ -258,10 +242,6 @@ export function audienceNote(
   const later = isOwner ? "" : `${sharer} can share the album with more people later. `;
   return `${who} can see what you add. ${later}Originals include where a photo was taken.`;
 }
-
-/** The line under one of the member's own albums. */
-export const ownCaption = (album: AlbumSummary): string =>
-  album.shared ? `${countLabel(album.count)} · Shared` : countLabel(album.count);
 
 /** Who can view an album, as it tells a person who may add photos to it. */
 export type AlbumAudience = Schemas["PhotosAlbumAudience"];
@@ -805,16 +785,6 @@ export function readProblem(error: unknown, title: string): ProblemError {
     new Response(null, { status: failure?.status ?? 500 }),
   );
 }
-
-/** What the screens call the lists the switch chooses between. */
-export const MY_ALBUMS = "My albums";
-export const SHARED_WITH_ME = "Shared with me";
-
-/** The line under a shared album's title, or its count alone while the owner's name is not known. */
-export const sharedCaption = (album: AlbumSummary, names: ReadonlyMap<string, string>): string => {
-  const name = album.owner ? names.get(album.owner) : undefined;
-  return name ? `Shared by ${name} · ${countLabel(album.count)}` : countLabel(album.count);
-};
 
 /** Why others may not see every photo of an album. */
 const NOT_SHOWN_WHY = "They only see photos you can edit and have not hidden.";

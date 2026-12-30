@@ -2,11 +2,12 @@
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, Dialog, Spinner } from "@stube/ui";
-  import { albumLabels } from "./album-actions.ts";
+  import { photosTexts } from "./texts/index.ts";
   import { countAdded, leave, question, reach, type Reach } from "./leave.ts";
   import { callerId } from "./members.ts";
 
   /** "Leave album" for an album someone shared with the member, and the question it asks first. */
+  const labels = photosTexts().albumActions;
   let {
     api,
     signal,
@@ -94,7 +95,7 @@
   }
 </script>
 
-{#if button}<Button loading={checking} onclick={ask}>{albumLabels.leave}</Button>{/if}
+{#if button}<Button loading={checking} onclick={ask}>{labels.leave}</Button>{/if}
 {#if notice && !open}<p class="notice" role="alert">{notice}</p>{/if}
 
 <Dialog bind:open title="Leave album" description={asked ? question(title, lost, behind) : undefined}>

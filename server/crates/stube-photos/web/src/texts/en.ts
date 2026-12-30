@@ -21,6 +21,15 @@ export const en = {
     sharedWithMe: "Shared with me",
     albumsFailed: "The albums could not be loaded.",
   },
+  /** What can be done with an album. */
+  albumActions: {
+    add: "Add photos",
+    edit: "Edit album",
+    share: "Share",
+    download: "Download album",
+    leave: "Leave album",
+  },
+  albumMenu: { open: "Open", actionsFor: (title: string): string => `Actions for ${title}` },
   news: {
     /** After a number that only a screen reader needs told what it counts. */
     spoken: "new",

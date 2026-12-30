@@ -10,16 +10,18 @@
     SORTS,
     stamp,
     updateAlbum,
-    validateDraft,
     type AlbumDetail,
     type DraftErrors,
   } from "./albums.ts";
+  import { validateDraft } from "./album-text.ts";
+  import { albumsTexts } from "./texts/albums-en.ts";
 
   /** What the album now says in a field the member also changed; the sort by its readable name. */
   interface Elsewhere extends DraftErrors {
     sort?: string | undefined;
   }
 
+  const catalogue = albumsTexts();
   let {
     open = $bindable(false),
     api,
@@ -148,7 +150,7 @@
     if (submitting) return;
     message = null;
     notice = null;
-    const checked = validateDraft({ title, description });
+    const checked = validateDraft({ title, description }, catalogue);
     if (!checked.ok) {
       errors = checked.errors;
       await focusFault();
