@@ -11,6 +11,8 @@ export const deFormal: AdminTexts = {
     ...de.admin,
     intros: {
       ...de.admin.intros,
+      storage:
+        "Sehen Sie, wie viel Platz jede Person belegt, und legen Sie Grenzen fest.",
       invitations: "Laden Sie jemanden mit einem Link in diesen Haushalt ein.",
     },
   },

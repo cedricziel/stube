@@ -5,7 +5,7 @@ import "../../../packages/tokens/dist/tokens.css";
 import "../../../packages/tokens/dist/typography.css";
 import { loadAdminTexts } from "../../src/texts/admin/index.ts";
 import { loadTexts } from "../../src/texts/index.ts";
-import { members, openAdmin } from "../admin/fixtures.ts";
+import { members, openAdmin, quotas, usage } from "../admin/fixtures.ts";
 import { axeViolations } from "../axe.ts";
 
 describe("Admin navigation in a narrow app window", () => {
@@ -85,18 +85,30 @@ describe("Admin navigation in a narrow app window", () => {
   const lists = {
     "GET /api/v1/household/members": members,
     "GET /api/v1/household/invitations": { items: [] },
+    "GET /api/v1/system/backup": {
+      backup: null,
+      alert: null,
+      last_update: null,
+    },
+    "GET /api/v1/storage/quotas": quotas,
+    "GET /api/v1/storage/usage": usage,
   };
 
   it.each([
     ["/members", 2],
     ["/invitations", 2],
+    ["/overview", 1],
+    ["/storage", 3],
+    ["/data", 2],
   ])(
     "the_section_%s_says_what_it_is_for_and_holds_cards",
     async (route, cards) => {
       const { el } = onPhone(route, lists);
 
       await waitFor(() => {
-        expect(el.querySelectorAll(".content .card")).toHaveLength(cards);
+        expect(
+          el.querySelectorAll(".content .card:not(.card .card)"),
+        ).toHaveLength(cards);
       });
       expect(el.querySelectorAll(".content > .intro")).toHaveLength(1);
       expect(await axeViolations(el)).toEqual([]);
@@ -132,6 +144,12 @@ describe("Admin navigation in a narrow app window", () => {
       for (const row of rows) {
         const box = row.getBoundingClientRect();
         const text = rect(row, ".text");
+        // The name stands out from the lines below it.
+        const [name, meta] = [...row.querySelectorAll(".text > span")].map(
+          (line) => getComputedStyle(line),
+        );
+        expect(name?.fontWeight).toBe("600");
+        expect(meta?.fontSize).toBe("13px");
         // The initial and the name share the first line.
         expect(rect(row, "[aria-hidden]").right).toBeLessThanOrEqual(text.left);
         const controls = row.querySelector(".controls");

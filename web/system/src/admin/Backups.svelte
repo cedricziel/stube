@@ -53,7 +53,7 @@
 
 {#await isInstanceAdmin(ctx) then admin}
   {#if admin}
-    <section>
+    <section class="card">
       {#if heading}<h3 class="type-heading">{t.backups.title}</h3>{/if}
       {#key attempt}
         <Loaded {load}>

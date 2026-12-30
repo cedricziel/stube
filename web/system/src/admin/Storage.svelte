@@ -229,13 +229,16 @@
 </script>
 
 <h2 class="type-title">{t.admin.sections.storage}</h2>
+<p class="intro">{t.admin.intros.storage}</p>
 <Loaded {load}>
   {#if failure}
     <p class="error" role="alert">{failure}</p>
   {/if}
   <div class="content">
     {#if stats.length}
-      <StatGrid columns={3} {stats} />
+      <div class="card">
+        <StatGrid columns={3} {stats} />
+      </div>
     {/if}
     {#snippet cellContent(column: TableColumn<Account>, account: Account)}
       {#if column.id === "used"}
@@ -264,18 +267,20 @@
         {t.storage.change}
       </Button>
     {/snippet}
-    <Table
-      label={t.storage.quotas}
-      {columns}
-      rows={sorted}
-      {sort}
-      onSortChange={(value: TableSort) => (sort = value)}
-      {summary}
-      rowKey={(account: Account) => account.account_id}
-      cell={cellContent}
-      actions={quotaAction}
-      actionHeader={t.storage.manage}
-    />
+    <div class="card">
+      <Table
+        label={t.storage.quotas}
+        {columns}
+        rows={sorted}
+        {sort}
+        onSortChange={(value: TableSort) => (sort = value)}
+        {summary}
+        rowKey={(account: Account) => account.account_id}
+        cell={cellContent}
+        actions={quotaAction}
+        actionHeader={t.storage.manage}
+      />
+    </div>
   </div>
 </Loaded>
 {#await isInstanceAdmin(ctx) then admin}
@@ -333,7 +338,7 @@
   }
 
   .folders {
-    margin-block: var(--space-8);
+    margin-block: var(--space-4) 0;
   }
 
   .used {
