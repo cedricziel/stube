@@ -109,7 +109,7 @@ async fn waiting_request_gets_the_access_of_now() {
                     None
                 }
             };
-            let (answer, ()) = in_time(async {
+            let (answer, ()) = in_time(Box::pin(async {
                 tokio::join!(save(&ctx, &bert, club, phone), async {
                     waiting(&db, 1).await;
                     if let Some(sharing) = sharing {
@@ -117,7 +117,7 @@ async fn waiting_request_gets_the_access_of_now() {
                     }
                     members.commit().await.unwrap();
                 })
-            })
+            }))
             .await;
             assert_eq!(answer, status, "{change} phone:{phone}");
         }
@@ -154,7 +154,10 @@ async fn nothing_is_saved_after_a_share_ended() {
         });
         ended
     };
-    let (_, then) = in_time(async { tokio::join!(save(&ctx, &bert, club, true), owner) }).await;
+    let (_, then) = in_time(Box::pin(async {
+        tokio::join!(save(&ctx, &bert, club, true), owner)
+    }))
+    .await;
     assert_eq!(contacts().await, then);
 }
 
@@ -168,8 +171,10 @@ async fn two_that_change_access_at_once_both_succeed() {
     for round in 0..5 {
         let name = serde_json::json!({"name": format!("New {round}")});
         let create = |who| module.call_tool(who, "create_book", name.clone());
-        let done =
-            in_time(async { tokio::join!(create(&anna), create(&anna), create(&bert)) }).await;
+        let done = in_time(Box::pin(async {
+            tokio::join!(create(&anna), create(&anna), create(&bert))
+        }))
+        .await;
         for done in [done.0, done.1, done.2] {
             done.unwrap();
         }
