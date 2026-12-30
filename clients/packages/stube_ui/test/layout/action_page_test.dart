@@ -101,6 +101,56 @@ void main() {
     expect(tester.getRect(find.text('Quiet')).bottom, greaterThan(1100));
   });
 
+  testWidgets('a_field_keeps_its_state_while_the_keyboard_comes_and_goes', (
+    tester,
+  ) async {
+    phone(tester, textScale: 2);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(
+          body: StubeActionPage(
+            body: const Column(children: <Widget>[Text(_lead), TextField()]),
+            actions: <Widget>[
+              FilledButton(onPressed: () {}, child: const Text('Main')),
+              TextButton(onPressed: () {}, child: const Text('Quiet')),
+            ],
+          ),
+        ),
+      ),
+    );
+    final field = find.byType(EditableText);
+    await tester.ensureVisible(field);
+    await tester.pumpAndSettle();
+    await tester.tap(field);
+    await tester.enterText(field, 'home');
+    final state = tester.state<EditableTextState>(field);
+
+    for (final keyboard in [300.0, 0.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+      await tester.pumpAndSettle();
+
+      expect(tester.state<EditableTextState>(field), same(state));
+      expect(state.textEditingValue.text, 'home');
+      expect(state.widget.focusNode.hasFocus, isTrue);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      if (keyboard > 0) {
+        // Pinned over the keyboard, although the page was built without one.
+        expect(
+          tester.getRect(find.widgetWithText(TextButton, 'Quiet')).bottom,
+          lessThanOrEqualTo(640 - keyboard),
+        );
+      }
+      expect(tester.getRect(field).top, greaterThanOrEqualTo(0));
+      expect(
+        tester.getRect(field).bottom,
+        lessThanOrEqualTo(640 - keyboard),
+        reason: 'what is typed stays above the keyboard',
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('only_the_body_is_attached_to_the_primary_scroll_controller', (
     tester,
   ) async {
