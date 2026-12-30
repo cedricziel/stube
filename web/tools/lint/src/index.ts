@@ -38,6 +38,8 @@ const TRANSLATED_FILES = [
   "ShareAlbum.svelte",
   "leave.ts",
   "album-page-text.ts",
+  "AlbumPhotos.svelte",
+  "album-photo-text.ts",
   "Viewer.svelte",
   "asset.ts",
   "download.ts",

@@ -1,3 +1,4 @@
+import { albumPhotosDeFormal } from "./album-photos-de.ts";
 import { albumPageDeFormal } from "./album-de.ts";
 import { albumsDeFormal } from "./albums-de.ts";
 import { de } from "./de.ts";
@@ -7,6 +8,7 @@ import type { PhotosTexts } from "./index.ts";
 export const deFormal: PhotosTexts = {
   ...de,
   albums: albumsDeFormal,
+  albumPhotos: albumPhotosDeFormal,
   albumPage: albumPageDeFormal,
   lazy: {
     ...de.lazy,

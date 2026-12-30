@@ -337,35 +337,12 @@ export function editBody(
  */
 export const coverEdit = (photo: string | null): AlbumEdit => ({ cover: photo });
 
-/** What the viewer says once the cover is chosen. */
-export const COVER_SET_MESSAGE = "Album cover set.";
-
-/**
- * What the viewer says when the album changed elsewhere before the choice arrived. The choice is
- * not sent again: the member decides once more, with the album as it is now.
- */
-export const COVER_CONFLICT_MESSAGE = "The album was changed elsewhere. Choose the cover again.";
-
 /** What a failed cover change means for the screen that asked. */
 export type CoverFailure =
   /** The album moved on since it was read: read it again and decide. */
   | { readonly kind: "stale" }
   /** The album is gone or no longer the member's, or the server refused the photo: say so. */
   | { readonly kind: "failed"; readonly message: string };
-
-export function coverFailure(error: unknown): CoverFailure {
-  const failure = editFailure(error);
-  switch (failure.kind) {
-    case "stale":
-      return { kind: "stale" };
-    case "gone":
-      return { kind: "failed", message: "This album isn't available any more" };
-    case "fields":
-      return { kind: "failed", message: "That photo can't be the album cover" };
-    case "failed":
-      return { kind: "failed", message: "The cover couldn't be set. Try again." };
-  }
-}
 
 /**
  * Edits an album's title and description. `revision` is the one the member last read: it goes out as
@@ -603,79 +580,11 @@ export async function removeFromAlbum(
 /** One key per album and photo set, as for an add: the same set keeps its key, a changed one gets a new. */
 export const createRemoveKeyHolder = createAddKeyHolder;
 
-/** What the viewer says once a photo is out of the album; the photo itself is not deleted. */
-export const REMOVED_MESSAGE = "Removed from this album. It's still in your library.";
-
-/** What the owner is told of a photo that is in someone else's library. */
-export const REMOVED_OF_OTHERS_MESSAGE =
-  "Removed from this album. It's still in the library of the person who added it.";
-
-/** What the viewer says when the server did not find the photo in the album. */
-export const NOT_IN_ALBUM_MESSAGE = "That photo isn't in this album any more.";
-
 /** What removing one photo came to, for the screen that asked. */
 export type RemoveAnswer =
   | { readonly kind: "removed" | "gone"; readonly message: string }
   | { readonly kind: "failed"; readonly message: string };
 
-/**
- * What the answer to a removal of the single photo `id` is. The photo is `removed` or it was
- * `skipped`, which is `gone`: it was not in the album for the caller. Any other answer is not one
- * this client can tell more about, and is a failure that may be tried again.
- */
-export function removeAnswer(result: RemoveResult, id: string, own = true): RemoveAnswer {
-  if (result.removed.includes(id))
-    return { kind: "removed", message: own ? REMOVED_MESSAGE : REMOVED_OF_OTHERS_MESSAGE };
-  if (result.skipped.some((skipped) => skipped.id === id))
-    return { kind: "gone", message: NOT_IN_ALBUM_MESSAGE };
-  return { kind: "failed", message: "The photo couldn't be removed from the album" };
-}
-
-/**
- * What removing a selection did, in a sentence, built only from the server's own answer: the photos
- * it removed and the ones it did not find in the album (its only reason to skip). `notSent` counts
- * the selected photos that were left out of the request because a removal of them was already
- * pending; they are said as such and not counted as either. `own` is whether all of them are in
- * the member's library.
- */
-export function removeSummary(result: RemoveResult, notSent = 0, own = true): string {
-  const removed = result.removed.length;
-  const missing = result.skipped.length;
-  const photos = (count: number): string => `${String(count)} ${count === 1 ? "photo" : "photos"}`;
-  const parts: string[] = [];
-  if (removed > 0) parts.push(`Removed ${photos(removed)} from this album.`);
-  if (missing > 0)
-    parts.push(`${photos(missing)} ${missing === 1 ? "was" : "were"} no longer in it.`);
-  if (notSent > 0)
-    parts.push(
-      `${photos(notSent)} already being removed ${notSent === 1 ? "was" : "were"} left out.`,
-    );
-  if (removed > 0)
-    parts.push(
-      own
-        ? removed === 1
-          ? "It's still in your library."
-          : "They're still in your library."
-        : "Whoever added a photo still has it.",
-    );
-  return parts.length > 0 ? parts.join(" ") : "No photos were removed from this album.";
-}
-
-/** What a failed removal of a selection says: the server's own title when it gave one. */
-export function bulkRemoveFailure(error: unknown): string {
-  if (error instanceof ProblemError && error.status !== 404 && error.status !== 403) {
-    const title = error.title.trim();
-    if (error.type !== "about:blank" && title !== "") return title;
-  }
-  return removeFailure(error).message;
-}
-
-/** What a failed removal says; a missing or forbidden album is gone for the member alike. */
-export function removeFailure(error: unknown): Extract<RemoveAnswer, { kind: "failed" }> {
-  if (error instanceof ProblemError && (error.status === 404 || error.status === 403))
-    return { kind: "failed", message: "This album isn't available any more" };
-  return { kind: "failed", message: "The photo couldn't be removed from the album" };
-}
 
 const photos = (count: number): string => `${String(count)} ${count === 1 ? "photo" : "photos"}`;
 
