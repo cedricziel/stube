@@ -440,7 +440,7 @@ class BackupPill extends StatelessWidget {
     );
     return line
         ? Padding(
-            padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+            padding: EdgeInsets.symmetric(horizontal: tokens.space5),
             child: Align(
               alignment: AlignmentDirectional.centerStart,
               child: pill,

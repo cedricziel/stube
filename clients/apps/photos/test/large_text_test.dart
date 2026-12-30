@@ -90,6 +90,13 @@ void main() {
         tester.getRect(words).top,
         greaterThanOrEqualTo(tester.getRect(find.byType(AppBar)).bottom),
       );
+      // It starts where the title starts.
+      final pill = find.ancestor(of: words, matching: find.byType(DecoratedBox));
+      final title = find.descendant(
+        of: find.byType(AppBar),
+        matching: find.text(says.library),
+      );
+      expect(tester.getRect(pill.first).left, tester.getRect(title).left);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
