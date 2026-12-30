@@ -44,12 +44,14 @@ it("the_switches_stay_on_one_line_each_with_their_numbers_on_a_phone", async () 
 
   const buttons = () => [...document.querySelectorAll<HTMLElement>('[aria-label="Albums to show"] button')];
   await waitFor(() => {
-    expect(buttons().map((button) => /12\s*new/.test(button.textContent))).toEqual([true, true]);
+    expect(buttons().map((button) => /12\s*new/.test(button.textContent))).toEqual([true, true, false]);
   });
 
-  const [mine, shared] = buttons().map((button) => button.getBoundingClientRect());
-  if (!mine || !shared) throw new Error("expected two switches");
-  expect(mine.top).toBe(shared.top);
-  expect(shared.right).toBeLessThanOrEqual(390);
+  const [mine, shared, links] = buttons().map((button) => button.getBoundingClientRect());
+  if (!mine || !shared || !links) throw new Error("expected three switches");
+  expect(shared.top).toBe(mine.top);
+  // The links are not albums: with both numbers shown they take a line of their own.
+  expect(links.top).toBeGreaterThan(mine.top);
+  expect(links.right).toBeLessThanOrEqual(390);
   for (const button of buttons()) expect(button.scrollHeight).toBeLessThanOrEqual(button.clientHeight);
 });

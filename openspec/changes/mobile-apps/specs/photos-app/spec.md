@@ -535,6 +535,18 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the name field takes focus and the keyboard's Done action submits only when the corresponding button is enabled
 - **AND** Escape performs the editor's Cancel or Done action without leaving the underlying list or picker, and cannot cancel a pending write
 
+#### Scenario: The album editor's fields and buttons
+
+- **WHEN** a member opens New album or Edit album
+- **THEN** the name and description are boxed fields, and the buttons are as wide as the fields, with the one that creates or saves first
+- **AND** Delete album stands apart below them as text in the error colour, and the question that follows deletes with a filled button in that colour
+
+#### Scenario: Share album at large text
+
+- **WHEN** an owner opens Share album on a narrow phone with text at twice the size
+- **THEN** what the people can do and what they do not see follow the people, so that Who can see it is on the first screen
+- **AND** what a phone's backup may add and share is still said before the Share buttons
+
 #### Scenario: Distinguish albums with the same name
 
 - **WHEN** a member browses Albums or chooses a destination in Add to album

@@ -1305,6 +1305,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
               }),
               decoration: InputDecoration(
                 labelText: says.albumName,
+                border: const OutlineInputBorder(),
                 errorText: _invalidName && (!_creating || _name.text.isNotEmpty)
                     ? says.nameLimit
                     : null,
@@ -1320,6 +1321,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
               }),
               decoration: InputDecoration(
                 labelText: says.description,
+                border: const OutlineInputBorder(),
                 errorText: _invalidDescription ? says.descriptionLimit : null,
               ),
             ),
@@ -1351,32 +1353,33 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
           if (_confirmDelete) ...[
             Text(says.deleteQuestion(_original!.title)),
             if (!_busy)
-              Wrap(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: tokens.space2,
                 children: [
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: theme.colorScheme.error,
+                      foregroundColor: theme.colorScheme.onError,
+                    ),
+                    onPressed: _remaining == null ? _delete : null,
+                    child: Text(says.delete),
+                  ),
                   TextButton(
                     focusNode: _keepButton,
                     onPressed: _keepAlbum,
                     child: Text(says.cancel),
                   ),
-                  TextButton(
-                    style: TextButton.styleFrom(
-                      foregroundColor: theme.colorScheme.error,
-                    ),
-                    onPressed: _remaining == null ? _delete : null,
-                    child: Text(says.delete),
-                  ),
                 ],
               ),
           ] else
-            Wrap(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: tokens.space2,
               children: [
-                TextButton(
-                  onPressed: _canCloseEditor ? _closeEditor : null,
-                  child: Text(_createdId == null ? says.cancel : says.done),
-                ),
                 if (_creating) ...[
                   if (!_added)
-                    TextButton(
+                    FilledButton(
                       onPressed: _submitName,
                       child: Text(
                         _notice != null
@@ -1384,19 +1387,34 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
                             : creatingEmpty
                             ? says.create
                             : says.createAndAdd,
+                        textAlign: TextAlign.center,
                       ),
                     ),
-                ] else if (_original != null) ...[
-                  TextButton(onPressed: _submitName, child: Text(says.save)),
-                  TextButton(
-                    focusNode: _deleteButton,
-                    onPressed: enabled ? _askToDelete : null,
-                    child: Text(says.deleteAlbum),
-                  ),
-                ] else if (!_busy)
-                  TextButton(
+                ] else if (_original != null)
+                  FilledButton(onPressed: _submitName, child: Text(says.save))
+                else if (!_busy)
+                  FilledButton(
                     onPressed: enabled ? () => _edit(id!) : null,
                     child: Text(says.reload),
+                  ),
+                TextButton(
+                  onPressed: _canCloseEditor ? _closeEditor : null,
+                  child: Text(_createdId == null ? says.cancel : says.done),
+                ),
+                if (!_creating && _original != null)
+                  Padding(
+                    // Apart from the buttons that keep the album.
+                    padding: EdgeInsets.only(
+                      top: tokens.space6 - tokens.space2,
+                    ),
+                    child: TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: theme.colorScheme.error,
+                      ),
+                      focusNode: _deleteButton,
+                      onPressed: enabled ? _askToDelete : null,
+                      child: Text(says.deleteAlbum),
+                    ),
                   ),
               ],
             ),

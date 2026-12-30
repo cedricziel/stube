@@ -8607,6 +8607,44 @@
         ],
         "type": "object"
       },
+      "PhotosLinkAsset": {
+        "description": "What `GET /assets/{id}` answers a share link instead of `PhotosAsset`: enough to show the\npicture and nothing else, so a new field there never reaches a link.",
+        "properties": {
+          "height": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The global asset id, `stube:photos:asset:<uuid>`.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`photo` or `video`.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`pending`, `ready` or `failed`.",
+            "type": "string"
+          },
+          "width": {
+            "description": "Pixel size as displayed, after orientation.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "state"
+        ],
+        "type": "object"
+      },
       "PhotosLookupRequest": {
         "description": "The hashes a device asks about.",
         "properties": {

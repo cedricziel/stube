@@ -280,6 +280,37 @@ async fn create_book_parity() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_goes_into_an_added_book() {
+    let f = enabled().await;
+    let [anna, ben] = two(&f).await;
+    let club = anna.add(&f, "Club");
+    let import = format!("{BOOKS}/{}/import", last(&club));
+    let file = [("Content-Type", "text/vcard".to_owned())];
+    let send = |who: &Person, query: &str| {
+        let path = format!("{import}{query}");
+        f.rest_with_headers(&who.rest, "POST", &path, &file, Some(PHONE_A))
+    };
+    let preview = send(&anna, "?dry_run=true");
+    assert_eq!(preview.status, 200, "{}", preview.text);
+    let args = json!({"book": club, "file": PHONE_A, "dry_run": true});
+    let tool = anna.tool(&f, "import_cards", &args);
+    assert_eq!(tool.structured()["counts"], preview.body["counts"]);
+    let done = send(&anna, "");
+    assert_eq!(done.status, 200, "{}", done.text);
+    assert_eq!(
+        done.body["counts"]["added"],
+        preview.body["counts"]["added"]
+    );
+    let there = anna.names(&f, &club);
+    assert_eq!(json!(there.len()), done.body["counts"]["added"]);
+    let shared = anna.names(&f, &anna.book(&f, "shared"));
+    assert_eq!(shared, Vec::<String>::new());
+    let refused = send(&ben, "");
+    assert_eq!((refused.status, refused.problem()), (404, NOT_FOUND));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn retried_creation_makes_one_book() {
     let f = enabled().await;
     let anna = Person::new(&f, f.new_member().await).await;
