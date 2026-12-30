@@ -440,6 +440,18 @@ describe("the screens the guides show", () => {
     }
   });
 
+  it("files-mounts.md: the question before detaching on a phone", async () => {
+    const { page, close } = await mounts({ width: 390, height: 640 });
+    try {
+      await page.getByRole("button", { name: "Detach: Media" }).click();
+      const dialog = page.getByRole("dialog", { name: "Detach Media?" });
+      await dialog.getByText("The files on the disk stay as they are.").waitFor();
+      await save(page, "files/mount-detach-phone.png");
+    } finally {
+      await close();
+    }
+  });
+
   it("files-mounts.md: attaching on a phone", async () => {
     const { page, close } = await mounts({ width: 390, height: 700 });
     try {

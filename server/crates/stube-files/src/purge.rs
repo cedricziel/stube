@@ -185,6 +185,7 @@ pub async fn purge_step(
 /// jobs service and the database.
 pub async fn expire(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> {
     crate::history::expire(ctx, scope).await?;
+    crate::missing::expire(ctx, scope, crate::missing::cutoff()).await?;
     let days = crate::settings::retention_days(ctx, scope).await?;
     let cutoff = OffsetDateTime::now_utc() - Duration::days(days);
     let mut tx = ctx.begin(scope).await?;
