@@ -1,8 +1,7 @@
 //! Host-only comparison checks under the collection lock and live grants.
 use super::RecordStore;
-use stube_sdk::records::{Collection, ComparisonSource};
+use stube_sdk::records::{Collection, ComparisonSource, FieldKind};
 use stube_sdk::{CoreProblem, HouseholdTx, Principal, Problem};
-use uuid::Uuid;
 
 fn hidden() -> Problem {
     Problem::core(CoreProblem::NotFound)
@@ -26,11 +25,6 @@ impl RecordStore {
         if !self.comparisons {
             return Err(hidden());
         }
-        if source.collection.module() != self.module
-            || source.collection.type_name() != "collection"
-        {
-            return Err(hidden());
-        }
         let (mut tx, account) = self.begin(actor).await?;
         let table = self
             .authorized(&mut tx, account, source.collection.uuid(), true)
@@ -47,6 +41,9 @@ impl RecordStore {
         table: &Collection,
         source: &ComparisonSource,
     ) -> Result<(), Problem> {
+        if !self.comparisons {
+            return Err(hidden());
+        }
         if source.collection.module() != self.module
             || source.collection.type_name() != "collection"
             || source.collection.uuid() != table.id
@@ -62,9 +59,6 @@ impl RecordStore {
             }
         }
         let (stock, minimum) = (source.stock.uuid(), source.minimum.uuid());
-        if stock == minimum {
-            return Err(invalid());
-        }
         let managed: Option<bool> = sqlx::query_scalar(
             "SELECT managed FROM core.record_collections WHERE module = $1 AND id = $2",
         )
@@ -91,21 +85,20 @@ impl RecordStore {
         if !live {
             return Err(hidden());
         }
-        let fields: Vec<(Uuid, String)> = sqlx::query_as(
-            "SELECT id, kind FROM core.record_fields
-             WHERE module = $1 AND collection_id = $2 AND id IN ($3, $4)",
-        )
-        .bind(self.module)
-        .bind(table.id)
-        .bind(stock)
-        .bind(minimum)
-        .fetch_all(tx.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?;
-        if fields.len() != 2 {
+        let kinds = [stock, minimum].map(|id| {
+            table
+                .fields
+                .iter()
+                .find(|field| field.id == id)
+                .map(|field| field.kind)
+        });
+        let [Some(stock_kind), Some(minimum_kind)] = kinds else {
             return Err(hidden());
-        }
-        if fields.iter().any(|(_, kind)| kind != "decimal") {
+        };
+        if stock == minimum
+            || stock_kind != FieldKind::Decimal
+            || minimum_kind != FieldKind::Decimal
+        {
             return Err(invalid());
         }
         Ok(())
