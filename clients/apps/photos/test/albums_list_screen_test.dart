@@ -1701,6 +1701,45 @@ void main() {
     expect(cover('Garden').top, cover('Family').top);
   });
 
+  testWidgets('albums_are_one_column_on_a_phone_with_large_text', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 2000);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final client = MockClient(
+      (_) async => page([album('a1', 'Family'), album('a2', 'Trips')]),
+    );
+    addTearDown(client.close);
+    final active = await session(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: OwnerAlbumsSection(
+              session: active,
+              httpClient: NoHouseholdOwner(client),
+              isSessionActive: (_) => true,
+              onAuthenticationFailure: (_) async {},
+              retryDeadline: (_) => null,
+              onRetryAfter: (_, _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await loadAlbums(tester);
+
+    Rect card(String title) =>
+        tester.getRect(find.widgetWithText(PhotosAlbumCard, title));
+    expect(card('Trips').top, greaterThan(card('Family').bottom));
+    expect(card('Trips').left, card('Family').left);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('each_card_shows_its_own_albums_cover', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(400, 2000);
