@@ -9,12 +9,14 @@
 use super::chores::member;
 use super::*;
 use crate::{Store, deletions::Kind, lists};
+use std::sync::Mutex;
 use stube_sdk::{
-    AllContributions, ContributionError, ContributionValidator, ModulesConfig, Registry,
-    Validators,
+    AllContributions, ContributionError, ContributionValidator, HouseholdTx, ModulesConfig,
+    Registry, Validators,
     actions::{ActionCall, ActionError, ActionHandler},
     contributions::collect,
     mcp::ToolSpec,
+    search::{IndexDocument, Search, SearchError, SearchPage, SearchQuery},
     web::WebBundle,
 };
 
@@ -331,6 +333,79 @@ async fn lost_ack_after_purchase_never_readds() {
     let (one, two) = (one.unwrap(), two.unwrap());
     assert_eq!(one, two);
     assert_eq!(counts(&ctx, &a).await, (2, 3));
+}
+
+#[derive(Default)]
+struct RecordingSearch {
+    indexed: Mutex<Vec<GlobalId>>,
+}
+
+impl RecordingSearch {
+    fn indexed(&self) -> Vec<GlobalId> {
+        self.indexed.lock().unwrap().clone()
+    }
+}
+
+impl Search for RecordingSearch {
+    fn index<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        doc: IndexDocument,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        self.indexed.lock().unwrap().push(doc.id);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn remove<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a GlobalId,
+        _: i64,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn query<'a>(
+        &'a self,
+        _: &'a Principal,
+        _: SearchQuery,
+    ) -> BoxFuture<'a, Result<SearchPage, Problem>> {
+        Box::pin(async { Ok(SearchPage::new(Vec::new(), None, Vec::new(), true)) })
+    }
+}
+
+#[tokio::test]
+async fn shopping_action_indexes_once() {
+    let (db, a, _) = fixture().await;
+    let search = Arc::new(RecordingSearch::default());
+    let ctx = context_with_search(&db, search.clone());
+    let actor = shopper(&a, Role::Member)
+        .with_account_id(AccountId::from_uuid(member(&db, &a, "member").await).unwrap());
+    let list = create_list(&ctx, &actor, "Pantry").await;
+
+    let guest = shopper(&a, Role::Guest)
+        .with_account_id(AccountId::from_uuid(member(&db, &a, "guest").await).unwrap());
+    assert_problem(
+        &purchase(&ctx, &guest, "denied", list, "Rice")
+            .await
+            .unwrap_err(),
+        403,
+        "urn:stube:problem:forbidden",
+    );
+    assert!(search.indexed().is_empty());
+
+    let first = purchase(&ctx, &actor, "run-once", list, "Rice")
+        .await
+        .unwrap();
+    let expected = GlobalId::from_parts("tasks", "item", first).unwrap();
+    assert_eq!(search.indexed(), [expected.clone()]);
+
+    let replay = purchase(&ctx, &actor, "run-once", list, "Rice")
+        .await
+        .unwrap();
+    assert_eq!(replay, first);
+    assert_eq!(search.indexed(), [expected]);
+    assert_eq!(counts(&ctx, &a).await, (1, 1));
 }
 
 #[tokio::test]
