@@ -12,7 +12,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 6. 25.5
 7. 9.2, 12.1b, 12.4
 8. 20.1a, 20.5
-9. 20.6, 22.3a, 23.1a
+9. 20.6, 22.3a, 22.3b, 23.1a
 
 Nothing is visible to a person before step 7, and steps 3 to 6 do nothing on a server without a worker. The other open tasks belong to faces (#2666) or to changing the model.
 
@@ -198,7 +198,8 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 
 - [ ] 22.1 Regenerate the Dart client for the new photos endpoints and update affected apps; prove with failing test `clients/packages/stube_api/test/photos_persons_test.dart::decodes_person_list_fixture`
 - [ ] 22.2 Update `.claude/skills/stube-module/SKILL.md` with "ML work goes through the `stube-ml` worker via `stube-ml-proto`, on the `ml` queue; never load models in a module"; verify by reading the rendered skill
-- [ ] 22.3a Finish the guide `docs/operations/photo-worker.md` for the first release, without its note that nothing uses the worker yet, and add it to `website/guides.mjs`: starting the worker, what it needs (memory, disk, measured time), origin, licence and check of the model, installing it without internet, what is stored, what switching the search off does (Stube deletes what it read in the photos within a few minutes, the photos themselves and their words stay findable, and switching it on again reads everything anew), switching it off; verify by following it on a fresh Compose installation
+- [x] 22.3a Finish the guide `docs/operations/photo-worker.md` for the first release, without its note that nothing uses the worker yet, and add it to `website/guides.mjs`: starting the worker, what it needs (memory, disk, measured time), origin, licence and check of the model, installing it without internet, what is stored, what switching the search off does (Stube deletes what it read in the photos within a few minutes, the photos themselves and their words stay findable, and switching it on again reads everything anew), switching it off; verify with the website build and its tests
+- [ ] 22.3b Before the worker goes on a real server, follow the guide `docs/operations/photo-worker.md` on a fresh Compose installation, and start a worker without internet from a copy of the volume `models` as the guide describes; correct the guide where it differs
 - [ ] 22.3 Extend it as `docs/photo-intelligence.md` (operator: profiles, hardware, `fetch-models`, offline install, CPU-only limits, privacy, opt-in and `DELETE /faces` for household admins, model licences and sources); verify by following it on a fresh install in task 25.4
 
 ## 23. Integration and verification
