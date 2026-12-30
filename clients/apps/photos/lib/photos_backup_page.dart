@@ -14,6 +14,7 @@ import 'backup/backup_run_start.dart';
 import 'backup/backup_start.dart';
 import 'backup/first_run_launcher.dart';
 import 'backup/foreground_run.dart';
+import 'backup/item_picture.dart';
 import 'backup/pending_continue.dart';
 import 'backup/restore_check.dart';
 import 'backup/screen_awake.dart';
@@ -798,6 +799,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         onReload: controller.refresh,
         destination: _destination,
         // Not before the setup is finished, and not while backup is off.
+        pictures: const BackupItemPictures(),
         rules: _settings == null || _pending != null || _off
             ? null
             : PhotosBackupRules(

@@ -1,8 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_start.dart';
+import 'package:photos/backup/item_picture.dart';
 import 'package:photos/backup/restore_check.dart';
+import 'package:photos/byte_size.dart';
 import 'package:photos/device_word.dart';
 import 'package:photos/photos_backup_status.dart';
 import 'package:photos/photos_backup_status_screen.dart';
@@ -62,6 +66,46 @@ void main() {
     expect(find.textContaining('not backed up'), findsNothing);
     expect(find.textContaining('All photos'), findsNothing);
     expect(find.text('Backed up'), findsOneWidget);
+  });
+
+  testWidgets('a_row_shows_its_picture_and_opens_it_large', (tester) async {
+    final pictures = _Pictures();
+    status.value = PhotosBackupStatus(
+      phase: PhotosBackupPhase.idle,
+      waitingCount: 1,
+      waiting: const [
+        PhotosBackupWaitingItem(
+          id: 'A/L0/001|video',
+          name: 'Video · 3 June 2026',
+          hold: PhotosBackupHold.originalCloud,
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: PhotosBackupStatusScreen(
+          status: status,
+          onRetryFailed: () {},
+          now: () => _now,
+          pictures: pictures,
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(Image), findsOneWidget);
+
+    await tester.tap(find.text('Video · 3 June 2026'));
+    await tester.pumpAndSettle();
+
+    expect(pictures.asked, ['A/L0/001', 'A/L0/001']);
+    expect(find.text('3 Jun 2026'), findsOneWidget);
+    expect(find.text('1:05'), findsOneWidget);
+    expect(find.text(byteSize(2500000)), findsOneWidget);
+
+    await tester.tap(find.byType(CloseButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(CloseButton), findsNothing);
   });
 
   LinearProgressIndicator ring(WidgetTester tester) => tester
@@ -2375,4 +2419,31 @@ void main() {
       );
     });
   });
+}
+
+// A one-pixel PNG.
+final _pixel = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA'
+  '60e6kgAAAABJRU5ErkJggg==',
+);
+
+final class _Pictures implements BackupItemPictures {
+  final asked = <String>[];
+
+  @override
+  Future<Uint8List?> thumbnail(String localId) async {
+    asked.add(localId);
+    return _pixel;
+  }
+
+  @override
+  Future<BackupItemDetails?> details(String localId) async {
+    asked.add(localId);
+    return (
+      picture: _pixel,
+      taken: DateTime(2026, 6, 3, 12),
+      length: const Duration(seconds: 65),
+      bytes: 2500000,
+    );
+  }
 }

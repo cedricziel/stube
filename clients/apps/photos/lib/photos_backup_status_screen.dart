@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:math' show max;
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, ValueListenable, defaultTargetPlatform;
@@ -6,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/backup_start.dart';
+import 'backup/item_picture.dart';
 import 'backup/restore_check.dart';
 import 'byte_size.dart';
 import 'device_word.dart';
@@ -40,9 +43,13 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     this.restore,
     this.destination,
     this.rules,
+    this.pictures,
     this.range = const PhotosBackupRange(),
     super.key,
   });
+
+  /// Pictures of the listed items; without it the rows carry their mark alone.
+  final BackupItemPictures? pictures;
 
   /// Where the backup saves to and when it runs, below the lists; none by default.
   final Widget? rules;
@@ -116,6 +123,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
                 counting: counting,
                 restore: restore,
                 rules: rules,
+                pictures: pictures,
                 destination: destination,
                 range: range,
                 // What only the person can end, the next automatic backup does not either.
@@ -140,9 +148,11 @@ class _Body extends StatelessWidget {
     required this.restore,
     required this.destination,
     required this.range,
+    required this.pictures,
     required this.rules,
   });
 
+  final BackupItemPictures? pictures;
   final Widget? rules;
 
   final RestoreNotice? restore;
@@ -203,7 +213,7 @@ class _Body extends StatelessWidget {
     required IconData icon,
     required Color color,
     required int count,
-    required List<(String, String, String?, String?)> rows,
+    required List<(String, String, String?, String?, String)> rows,
     required String moreKey,
     String? note,
   }) {
@@ -220,10 +230,19 @@ class _Body extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            for (final (key, name, about, small) in shown)
+            for (final (key, name, about, small, id) in shown)
               ListTile(
                 key: ValueKey('photos-backup-$key'),
-                leading: ExcludeSemantics(child: Icon(icon, color: color)),
+                leading: ExcludeSemantics(
+                  child: _Leading(
+                    pictures: pictures,
+                    localId: _localId(id),
+                    mark: Icon(icon, color: color),
+                  ),
+                ),
+                onTap: pictures == null
+                    ? null
+                    : () => _openItem(context, pictures!, _localId(id), name),
                 title: Text(name, style: style.titleMedium),
                 subtitle: about == null && small == null
                     ? null
@@ -315,7 +334,13 @@ class _Body extends StatelessWidget {
                       count: status.failedCount,
                       rows: [
                         for (final item in status.failed)
-                          ('failed-${item.id}', item.name, item.reason, null),
+                          (
+                            'failed-${item.id}',
+                            item.name,
+                            item.reason,
+                            null,
+                            item.id,
+                          ),
                       ],
                       moreKey: 'failed',
                     ),
@@ -335,7 +360,13 @@ class _Body extends StatelessWidget {
                       count: status.withoutEditCount,
                       rows: [
                         for (final item in status.withoutEdit)
-                          ('original-${item.id}', item.name, null, null),
+                          (
+                            'original-${item.id}',
+                            item.name,
+                            null,
+                            null,
+                            item.id,
+                          ),
                       ],
                       moreKey: 'without-edit',
                     ),
@@ -352,7 +383,13 @@ class _Body extends StatelessWidget {
                       count: status.tooLargeCount,
                       rows: [
                         for (final item in status.tooLarge)
-                          ('waiting-${item.id}', item.name, item.detail, null),
+                          (
+                            'waiting-${item.id}',
+                            item.name,
+                            item.detail,
+                            null,
+                            item.id,
+                          ),
                       ],
                       moreKey: 'too-large',
                     ),
@@ -375,6 +412,7 @@ class _Body extends StatelessWidget {
                                 ? null
                                 : _about(context, item),
                             item.detail,
+                            item.id,
                           ),
                       ],
                       moreKey: 'waiting',
@@ -823,6 +861,127 @@ bool _onlyUnconfirmed(PhotosBackupStatus status) =>
 bool _isHeadline(PhotosBackupHold hold) =>
     !hold.needsPerson &&
     hold.reasonOn(defaultTargetPlatform).startsWith('Waiting for');
+
+// A row's id is the item's local id and the resource, apart at the last bar.
+String _localId(String id) {
+  final bar = id.lastIndexOf('|');
+  return bar < 0 ? id : id.substring(0, bar);
+}
+
+/// The item's picture, and its list's mark while there is none.
+class _Leading extends StatefulWidget {
+  const _Leading({
+    required this.pictures,
+    required this.localId,
+    required this.mark,
+  });
+
+  final BackupItemPictures? pictures;
+  final String localId;
+  final Widget mark;
+
+  @override
+  State<_Leading> createState() => _LeadingState();
+}
+
+class _LeadingState extends State<_Leading> {
+  late Future<Uint8List?>? _picture = widget.pictures?.thumbnail(
+    widget.localId,
+  );
+
+  @override
+  void didUpdateWidget(_Leading old) {
+    super.didUpdateWidget(old);
+    if (old.localId != widget.localId) {
+      _picture = widget.pictures?.thumbnail(widget.localId);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    return FutureBuilder<Uint8List?>(
+      future: _picture,
+      builder: (_, read) => switch (read.data) {
+        final bytes? => ClipRRect(
+          borderRadius: BorderRadius.circular(tokens.space2),
+          child: Image.memory(
+            bytes,
+            width: tokens.space6 * 2,
+            height: tokens.space6 * 2,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+          ),
+        ),
+        null => widget.mark,
+      },
+    );
+  }
+}
+
+void _openItem(
+  BuildContext context,
+  BackupItemPictures pictures,
+  String localId,
+  String name,
+) {
+  final details = pictures.details(localId);
+  unawaited(
+    showDialog<void>(
+      context: context,
+      builder: (_) => Dialog.fullscreen(
+        child: _ItemView(name: name, details: details),
+      ),
+    ),
+  );
+}
+
+/// One item large, with what the phone tells of it.
+class _ItemView extends StatelessWidget {
+  const _ItemView({required this.name, required this.details});
+
+  final String name;
+  final Future<BackupItemDetails?> details;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final style = Theme.of(context).textTheme;
+    return Scaffold(
+      appBar: AppBar(leading: const CloseButton(), title: Text(name)),
+      body: SafeArea(
+        child: FutureBuilder<BackupItemDetails?>(
+          future: details,
+          builder: (_, read) {
+            if (read.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final item = read.data;
+            return ListView(
+              padding: EdgeInsets.all(tokens.space4),
+              children: <Widget>[
+                if (item?.picture case final picture?)
+                  Image.memory(picture, fit: BoxFit.contain)
+                else
+                  Text('No picture of this item here.', style: style.bodyLarge),
+                SizedBox(height: tokens.space3),
+                for (final fact in [
+                  if (item?.taken case final taken?) photosBackupDay(taken),
+                  if (item?.length case final length?) _length(length),
+                  if (item?.bytes case final bytes?) byteSize(bytes),
+                ])
+                  Text(fact, style: style.bodyLarge),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+String _length(Duration length) =>
+    '${length.inMinutes}:${(length.inSeconds % 60).toString().padLeft(2, '0')}';
 
 /// The state as a picture. The words beside it say the same.
 class _Mark extends StatelessWidget {

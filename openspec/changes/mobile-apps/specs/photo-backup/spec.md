@@ -786,6 +786,15 @@ When an edited photo or video of the library has no edited version to copy, and 
 - **WHEN** the folder already holds the original
 - **THEN** it is recognised and not uploaded again
 
+### Requirement: A listed item can be recognised
+
+Each item the Backup screen lists SHALL show its picture when the phone has one. Tapping it SHALL show it large with its date, a video's length, and its size where the phone knows it without fetching the content.
+
+#### Scenario: Finding the item
+
+- **WHEN** the person taps a listed video
+- **THEN** its picture opens large with date, length and size, and closes again
+
 ### Requirement: Backup settings can be changed and backup turned off
 
 The Backup screen SHALL let the person change the album choice, the network rule, the charger rule and whether videos are included on a set-up phone, and the backup settings SHALL let them turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again, which SHALL bring automatic backup back if it was on before. Neither SHALL delete anything on the server or on the phone.
