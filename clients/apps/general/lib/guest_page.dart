@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'guest_request.dart';
+import 'texts/hub_texts.dart';
+import 'texts/transfers_texts.dart';
 
 /// A single document snapshot for review.
 typedef GuestSelection = ({String name, List<int> bytes});
@@ -77,7 +79,7 @@ class _GuestPageState extends State<GuestPage> {
   String? _origin;
   String? _name;
   Future<void> Function()? _send;
-  String? _error;
+  String Function(TransfersTexts says)? _error;
   bool _received = false;
   bool _busy = false;
   double _progress = 0;
@@ -122,7 +124,7 @@ class _GuestPageState extends State<GuestPage> {
       } else {
         _request = GuestRequest.parse((await widget.paste() ?? '').trim());
         _origin = _request?.origin;
-        if (_request == null) _error = 'Copy an HTTPS file request link first.';
+        if (_request == null) _error = (says) => says.guestNoLink;
       }
     } on GuestFailure catch (failure) {
       switch (failure) {
@@ -132,16 +134,16 @@ class _GuestPageState extends State<GuestPage> {
           _send = null;
           _name = null;
           _origin = null;
-          _error = 'Request unavailable. Check the link with the sender.';
+          _error = (says) => says.guestClosed;
         case GuestFailure.uncertain:
-          _error = 'No receipt yet. Retry here to avoid sending a duplicate.';
+          _error = (says) => says.guestUncertain;
         case GuestFailure.refused:
           _send = null;
           _name = null;
-          _error = 'File not accepted. Choose a file up to 100 MB.';
+          _error = (says) => says.guestRefused;
       }
     } catch (_) {
-      _error = 'Could not read the link or file. Try again.';
+      _error = (says) => says.guestUnreadable;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -149,14 +151,15 @@ class _GuestPageState extends State<GuestPage> {
 
   @override
   Widget build(BuildContext context) {
+    final says = HubTexts.of(context).transfers;
     final theme = Theme.of(context);
     final gap = SizedBox(height: theme.extension<StubeTokens>()!.space4);
     final displayedId = _actionId;
     final action = switch ((_send, _grant, _request)) {
-      (Object(), _, _) => _error == null ? 'Send file' : 'Retry send',
-      (_, _, Object()) => 'Confirm server',
-      (_, Object(), _) => 'Choose file',
-      _ => 'Paste request link',
+      (Object(), _, _) => says.guestSend(again: _error != null),
+      (_, _, Object()) => says.guestConfirm,
+      (_, Object(), _) => says.guestChoose,
+      _ => says.guestPaste,
     };
     return PopScope(
       canPop: !_busy || _send == null,
@@ -169,30 +172,19 @@ class _GuestPageState extends State<GuestPage> {
                 header: true,
                 liveRegion: true,
                 child: Text(
-                  _received ? 'File received' : 'Send a file as a guest',
+                  _received ? says.guestReceived : says.guestTitle,
                   style: theme.textTheme.titleLarge,
                 ),
               ),
               gap,
-              if (_origin == null)
-                const Text(
-                  'Copy the private link from the person requesting a file.',
-                ),
-              if (_request != null) ...[
-                const Text(
-                  'Check this server with the sender before sharing your link with it.',
-                ),
-                gap,
-              ],
+              if (_origin == null) Text(says.guestHow),
+              if (_request != null) ...[Text(says.guestCheckServer), gap],
               if (_origin case final origin?)
                 Text(origin, style: theme.textTheme.titleMedium),
               if (_grant case final grant?) ...[
                 gap,
-                Text('Folder ID\n${grant.folder}'),
-                if (_name == null) ...[
-                  gap,
-                  const Text('Choose one file up to 100 MB.'),
-                ],
+                Text(says.guestFolder(grant.folder)),
+                if (_name == null) ...[gap, Text(says.guestLimit)],
               ],
               if (_name case final name?) ...[
                 gap,
@@ -202,14 +194,14 @@ class _GuestPageState extends State<GuestPage> {
                 gap,
                 LinearProgressIndicator(
                   value: _progress,
-                  semanticsLabel: 'Sending file',
+                  semanticsLabel: says.guestSending,
                 ),
               ],
               if (_error case final error?) ...[
                 gap,
                 Semantics(
                   liveRegion: true,
-                  child: StubeMessageBlock.error(message: error),
+                  child: StubeMessageBlock.error(message: error(says)),
                 ),
               ],
             ],
@@ -219,13 +211,13 @@ class _GuestPageState extends State<GuestPage> {
               FilledButton(
                 key: ValueKey(displayedId),
                 onPressed: _busy ? null : () => _advance(displayedId),
-                child: Text(_busy ? 'Working…' : action),
+                child: Text(_busy ? says.working : action),
               ),
             TextButton(
               onPressed: _busy && _send != null
                   ? null
                   : () => Navigator.pop(context),
-              child: Text(_received ? 'Done' : 'Cancel'),
+              child: Text(_received ? says.done : says.cancel),
             ),
           ],
         ),
