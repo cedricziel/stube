@@ -8,6 +8,9 @@ import 'package:stube_core/hashing.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'texts/hub_texts.dart';
+import 'texts/transfers_texts.dart';
+
 const _disk = MethodChannel('dev.stube.general/checked');
 
 /// One account route, with at most one network operation in flight.
@@ -48,13 +51,15 @@ final class CheckedCopyLifetime {
       _listing((abort) => source.folders(abortTrigger: abort));
 }
 
-/// Copy only while the account route that opened the picker remains current.
+/// Copy only while the account route that opened the picker remains current. The report is worded
+/// by [says].
 Future<String> checkedCopy(
   DesktopFolder source,
   FilesNode folder,
   bool Function() active,
-  CheckedCopyLifetime lifetime,
-) async {
+  CheckedCopyLifetime lifetime, {
+  TransfersTexts says = const EnglishTransfersTexts(),
+}) async {
   void check() {
     if (lifetime.stopped || !active()) throw StateError('Stopped');
   }
@@ -97,7 +102,7 @@ Future<String> checkedCopy(
       if (hash.finalizeHex() == item.blake3) {
         verified++;
       } else {
-        warnings.add('$path — checksum mismatch');
+        warnings.add(says.copyMismatch(path));
       }
     } finally {
       await _disk.invokeMethod<void>('close');
@@ -113,13 +118,13 @@ Future<String> checkedCopy(
       check();
       final path = '$prefix${item.name}';
       if (!safeName(item.name, allowHidden: true)) {
-        warnings.add('$prefix — unsafe name skipped');
+        warnings.add(says.copyUnsafeName(prefix));
         continue;
       }
       if (!item.managed ||
           !visited.add(item.id) ||
           (item.kind == 'file' && item.blake3 == null)) {
-        warnings.add('$path — skipped');
+        warnings.add(says.copySkipped(path));
         continue;
       }
       try {
@@ -135,7 +140,7 @@ Future<String> checkedCopy(
         }
       } on Exception {
         check();
-        warnings.add('$path — could not copy or check');
+        warnings.add(says.copyFailed(path));
       }
     }
     check();
@@ -146,12 +151,12 @@ Future<String> checkedCopy(
       items.map(signature).toList(),
       after.map(signature).toList(),
     )) {
-      warnings.add('$prefix — listing changed');
+      warnings.add(says.copyChanged(prefix));
     }
   }
 
   final name = await disk<String>('choose');
-  if (name == null) return 'No copy made.';
+  if (name == null) return says.copyNone;
   try {
     check();
     if (!(await lifetime._folders(source))
@@ -160,14 +165,14 @@ Future<String> checkedCopy(
     }
     await visit(folder, '${folder.name}/');
   } on Exception {
-    warnings.add('${folder.name} — could not check the folder');
+    warnings.add(says.copyUnchecked(folder.name));
   } finally {
     await _disk.invokeMethod<void>('finish');
   }
   check();
   return [
-    '$name · $verified verified',
-    if (warnings.isNotEmpty) 'Incomplete',
+    says.copyVerified(name, verified),
+    if (warnings.isNotEmpty) says.copyIncomplete,
     ...warnings,
   ].join('\n');
 }
@@ -206,10 +211,12 @@ class _CheckedCopyPageState extends State<CheckedCopyPage> {
 
   String? _report;
   bool _busy = false;
+  TransfersTexts get _says => HubTexts.of(context).transfers;
   bool _active() => mounted && !widget.lifetime.stopped && widget.active();
 
   Future<void> _copy(FilesNode folder) async {
     if (_busy || !_active()) return;
+    final says = _says;
     setState(() => _busy = true);
     try {
       _report = await checkedCopy(
@@ -217,33 +224,30 @@ class _CheckedCopyPageState extends State<CheckedCopyPage> {
         folder,
         _active,
         widget.lifetime,
+        says: says,
       );
     } on Object {
-      _report = 'Copy interrupted. Check the destination for partial files.';
+      _report = says.copyInterrupted;
     }
     if (_active()) setState(() => _busy = false);
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Checked folder copy')),
+    appBar: AppBar(title: Text(HubTexts.of(context).checkedCopy)),
     body: FutureBuilder(
       future: _folders,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return const Center(
-            child: Text('Could not read Home. Reopen to retry.'),
-          );
+          return Center(child: Text(_says.copyNotLoaded));
         }
         final folders = snapshot.data;
-        if (folders == null) return const StubeLoading(label: 'Reading Home…');
+        if (folders == null) return StubeLoading(label: _says.copyLoading);
         if (folders.isEmpty) {
-          return const Center(child: Text('No managed folders in Home.'));
+          return Center(child: Text(_says.copyNoFolders));
         }
         if (_busy) {
-          return const StubeLoading(
-            label: 'Copying and checking files… Go back to stop. Partial files may remain.',
-          );
+          return StubeLoading(label: _says.copying);
         }
         return ListView(
           padding: EdgeInsets.all(
@@ -252,13 +256,11 @@ class _CheckedCopyPageState extends State<CheckedCopyPage> {
           children: [
             if (_report case final report?)
               Semantics(liveRegion: true, child: SelectableText(report)),
-            const Text(
-              'Choose a folder in Home, then a private destination outside synced folders. Each copy includes hidden files and stays on this Mac even if access ends. Edits won’t sync.',
-            ),
+            Text(_says.copyHow),
             for (final folder in folders)
               StubeValueTile(
                 title: folder.name,
-                value: 'Choose destination…',
+                value: _says.copyChoose,
                 onTap: () => _copy(folder),
               ),
           ],

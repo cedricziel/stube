@@ -89,7 +89,6 @@ Later steps, each needing its own decision:
 - Invitations to people outside the household and replies to them.
 - Free/busy lookup and finding a time.
 - Subscribing to calendar feeds.
-- "This and all following days" as a third choice when changing a series.
 - Events in household search and birthdays from Contacts.
 
 More calendars for each member, colours, sharing with chosen people and day and week

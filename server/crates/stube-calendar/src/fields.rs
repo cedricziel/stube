@@ -165,6 +165,10 @@ pub(crate) struct CalendarEventChange {
     #[serde(deserialize_with = "present")]
     #[schema(value_type = String, required = false)]
     pub(crate) recurrence_id: Option<String>,
+    /// This day and all following ones, beside `recurrence_id`. The event then ends before that
+    /// day, and a new event with its own ID goes on from there. Its reminders and its days that
+    /// were changed one by one go along. On the first day it is the whole event.
+    pub(crate) and_following: bool,
     /// Allows a new start or repeat although days that were changed, left out or added
     /// one by one are lost.
     pub(crate) discard_changed_days: bool,

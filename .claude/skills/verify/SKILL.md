@@ -676,6 +676,13 @@ STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 python3 scripts/live-server.py ta
   pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/notes-live.test.ts
 ```
 
+Moving notes in and out follows `docs/notes-in-and-out.md` in Chromium: upload a synthetic export, use it as a notebook, and take it out as a ZIP with the same files and dates. Run `make web` and `cargo build -p stube` first. `GUIDE_SHOTS=<folder>` draws the guide's pictures.
+
+```sh
+STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
+  pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/notes-in-and-out-live.test.ts
+```
+
 ## Keep this current
 
 When a change adds an endpoint, a module, a storage backend or the MCP endpoint, add a check for it here. Every backing service gets a throwaway instance (or a database and role created for this run) on a free port, with a temporary data directory; never point at an existing database. To investigate a failure, run the script with `set -x` and keep `$work/server.log` by removing `rm -rf "$work"` from `cleanup`.

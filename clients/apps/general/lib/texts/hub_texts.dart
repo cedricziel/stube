@@ -7,6 +7,7 @@ import 'devices_texts.dart';
 import 'en.dart';
 import 'members_texts.dart';
 import 'tasks_texts.dart';
+import 'transfers_texts.dart';
 
 /// What Hub says itself; the shared screens have their own in `StubeTexts` (interface-language
 /// design D5). So far the pages before signing in and the account page are translated.
@@ -39,6 +40,9 @@ abstract class HubTexts {
 
   /// The words of the pages about phones, this device and sign-ins.
   DevicesTexts get devices;
+
+  /// The words for files that go in or out by hand.
+  TransfersTexts get transfers;
 
   /// The button that copies the value called [label].
   String copyValue(String label);

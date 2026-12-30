@@ -839,6 +839,20 @@ void main() {
           reason: 'its own 429 holds the retry',
         );
         expect(find.text('Retry in 60 s'), findsOneWidget);
+        final semantics = tester.ensureSemantics();
+        // The problem's words are read out when they appear.
+        final title = find
+            .descendant(of: shown(), matching: find.byType(Text))
+            .first;
+        expect(
+          tester.getSemantics(title).getSemanticsData().flagsCollection,
+          isA<SemanticsFlags>().having(
+            (flags) => flags.isLiveRegion,
+            'isLiveRegion',
+            isTrue,
+          ),
+        );
+        semantics.dispose();
         await tester.tap(retry(), warnIfMissed: false);
         await tester.pump(const Duration(milliseconds: 200));
         expect(previewsOf(1), hasLength(1), reason: 'nothing during the wait');

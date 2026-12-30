@@ -6,6 +6,8 @@ import 'members_texts.dart';
 import 'members_texts_de.dart';
 import 'tasks_texts.dart';
 import 'tasks_texts_de.dart';
+import 'transfers_texts.dart';
+import 'transfers_texts_de.dart';
 
 /// Hub in German with "du".
 class GermanHubTexts extends HubTexts {
@@ -16,6 +18,8 @@ class GermanHubTexts extends HubTexts {
   MembersTexts get members => const GermanMembersTexts();
   @override
   DevicesTexts get devices => const GermanDevicesTexts();
+  @override
+  TransfersTexts get transfers => const GermanTransfersTexts();
   @override
   String copyValue(String label) => '$label kopieren';
   @override
@@ -571,6 +575,8 @@ class FormalGermanHubTexts extends GermanHubTexts {
   MembersTexts get members => const GermanMembersTexts(formal: true);
   @override
   DevicesTexts get devices => const GermanDevicesTexts(formal: true);
+  @override
+  TransfersTexts get transfers => const GermanTransfersTexts(formal: true);
   @override
   TasksTexts get tasksTexts => const FormalGermanTasksTexts();
   @override

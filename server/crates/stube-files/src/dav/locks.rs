@@ -176,6 +176,7 @@ async fn lock_null(
             name,
             media_type: None,
             on_conflict: crate::tree::OnConflict::Fail,
+            skip_same: false,
             if_match: Some(&conditions.if_match),
             private_home_only: false,
             if_none_match: Some(&conditions.if_none_match),

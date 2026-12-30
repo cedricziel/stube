@@ -166,10 +166,12 @@ class _NotificationsPageState extends State<NotificationsPage> {
       if (problem == null) {
         return StubeLoading(label: says.loadingNotifications);
       }
-      return StubeProblemView(
-        problem: problem,
-        unanswered: says.notificationsNotLoaded,
-        onRetry: () => unawaited(controller.retry()),
+      return StubeScrollWhenTall(
+        child: StubeProblemView(
+          problem: problem,
+          unanswered: says.notificationsNotLoaded,
+          onRetry: () => unawaited(controller.retry()),
+        ),
       );
     }
     return Column(

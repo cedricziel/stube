@@ -78,20 +78,22 @@ class PhotosSearchStillPreview extends StatelessWidget {
           );
         }
         return switch (loader.failureFor(item)) {
-          final PhotosThumbnailRetryable failure => Semantics(
-            liveRegion: true,
-            container: true,
-            child: StubeProblemView(
-              problem: _problemOf(failure, (now ?? DateTime.now)()),
-              // English keeps the stand-in's own words.
-              words:
-                  failure.problem == null &&
-                      StubeTranslated.languageOf(context) !=
-                          StubeLanguage.english
-                  ? ViewerWords.of(context).problem(ViewerProblem.preview)
-                  : null,
-              onRetry: onRetry,
-              now: now ?? DateTime.now,
+          final PhotosThumbnailRetryable failure => StubeScrollWhenTall(
+            child: Semantics(
+              liveRegion: true,
+              container: true,
+              child: StubeProblemView(
+                problem: _problemOf(failure, (now ?? DateTime.now)()),
+                // English keeps the stand-in's own words.
+                words:
+                    failure.problem == null &&
+                        StubeTranslated.languageOf(context) !=
+                            StubeLanguage.english
+                    ? ViewerWords.of(context).problem(ViewerProblem.preview)
+                    : null,
+                onRetry: onRetry,
+                now: now ?? DateTime.now,
+              ),
             ),
           ),
           _ => StubeLoading(label: ViewerWords.of(context).loadingPhoto),

@@ -15,6 +15,7 @@
   import {
     alsoFor,
     audience,
+    daysOf,
     FORM,
     lost as lostOne,
     read,
@@ -135,7 +136,9 @@
   const locale = $derived(ctx.session.locale);
   const locked = $derived(sending || unconfirmed !== undefined);
   /** One day of a repeating event is open. */
-  const one = $derived(opened?.repeats === true && opened.recurrence !== null);
+  const one = $derived(
+    opened?.repeats === true && opened.recurrence !== null && !opened.following,
+  );
   const inFull = $derived(dateFormat(locale, { dateStyle: "full" }));
   const zones = $derived(
     [
@@ -288,9 +291,7 @@
     }
     const body = {
       ...changesOf(before, draft),
-      ...(opened.recurrence === null
-        ? {}
-        : { recurrence_id: opened.recurrence }),
+      ...daysOf(opened),
       ...(discard ? { discard_changed_days: true } : {}),
     };
     const params = {
@@ -494,6 +495,11 @@
     </h2>
     {#if opened && one}
       <p class="scope">Only {inFull(opened.day)}</p>
+    {:else if opened?.following}
+      <p class="scope">
+        This and all following days, from {inFull(opened.day)}. The days before
+        it stay as they are.
+      </p>
     {:else if opened?.repeats}
       <p class="scope">
         All days of this event. The dates are of the first one.
@@ -514,7 +520,7 @@
   {#if gone}
     <div role="alert" class="newer" tabindex="-1">
       <p>
-        {one
+        {opened?.repeats && opened.recurrence !== null
           ? "This event is not on that day any more"
           : "This event is not in the calendar any more"}, so nothing was saved.
       </p>
@@ -673,7 +679,7 @@
         {/if}
       {/if}
       {@render calendar()}
-      {#if !one && !opened?.recurrence}
+      {#if !one && (!opened?.recurrence || opened.following)}
         <RepeatFields
           bind:draft
           {problems}
@@ -752,7 +758,11 @@
           disabled={locked}
           onclick={() => (deleting = true)}
         >
-          {one ? "Delete this day" : "Delete event"}
+          {one
+            ? "Delete this day"
+            : opened.following
+              ? "Delete this and all following days"
+              : "Delete event"}
         </Button>
       </span>
     {/if}

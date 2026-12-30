@@ -8,6 +8,8 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/german_screen.dart';
+
 const _secret = 'abcdefghijklmnopqrstuvwxyz0123456789_abcdef';
 const _folder = '0190aa00-0000-7000-8000-000000000002';
 
@@ -185,4 +187,76 @@ void main() {
     expect(find.text('Send file'), findsOneWidget);
     expect(calls, hasLength(1));
   });
+  for (final (language, scale) in [
+    (StubeLanguage.german, 1.0),
+    (StubeLanguage.germanFormal, 2.0),
+  ]) {
+    testWidgets('sending_as_a_guest_is_in_${language.name}', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      var link = '';
+      var answer = 400;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
+            child: StubeLanguageScope(
+              language: language,
+              chosen: language,
+              child: child!,
+            ),
+          ),
+          home: StubeTranslated(
+            child: GuestPage(
+              client: MockClient((request) async {
+                return request.url.path.endsWith('/$_folder')
+                    ? http.Response('', answer)
+                    : http.Response(
+                        jsonEncode({
+                          'submission_url':
+                              '/api/files/v1/submissions/$_folder',
+                          'access_token': 'guest',
+                        }),
+                        200,
+                      );
+              }),
+              paste: () async => link,
+              pick: () async => (name: 'form.pdf', bytes: [1, 2]),
+            ),
+          ),
+        ),
+      );
+      final formal = language == StubeLanguage.germanFormal;
+      Future<void> tap(String label) async {
+        await tester.ensureVisible(find.text(label));
+        await tester.pump();
+        await tester.tap(find.text(label));
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pumpAndSettle();
+        expectGerman(tester, formal: formal);
+      }
+
+      expectGerman(tester, formal: formal);
+      await tap('Link einfügen');
+      expect(find.textContaining('beginnt mit https'), findsOneWidget);
+      link = 'https://home.test/s/#$_secret';
+      await tap('Link einfügen');
+      await tap('Server bestätigen');
+      await tap('Datei wählen');
+      await tap('Datei senden');
+      expect(find.textContaining('nimmt diese Datei nicht an'), findsOneWidget);
+      await tap('Datei wählen');
+      answer = 503;
+      await tap('Datei senden');
+      expect(find.textContaining('noch nicht bestätigt'), findsOneWidget);
+      answer = 204;
+      await tap('Noch einmal senden');
+      expect(find.text('Datei angekommen'), findsOneWidget);
+      expect(find.text('Fertig'), findsOneWidget);
+    });
+  }
 }
