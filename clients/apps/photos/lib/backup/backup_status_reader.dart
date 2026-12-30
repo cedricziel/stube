@@ -28,6 +28,8 @@ final class LedgerStatusSnapshot {
     this.unreadShared = 0,
     this.tooLarge = 0,
     this.tooLargeRows = const [],
+    this.withoutEdit = 0,
+    this.withoutEditRows = const [],
     this.parts = const {},
   });
 
@@ -78,6 +80,12 @@ final class LedgerStatusSnapshot {
   /// The newest of them, at most the requested limit; [openRows] leaves them out.
   final List<AssetRow> tooLargeRows;
 
+  /// Items backed up as their original while the edit is not (they count as [done]).
+  final int withoutEdit;
+
+  /// A part of each of the newest of them, at most the requested limit.
+  final List<AssetRow> withoutEditRows;
+
   /// Items that are not backed up.
   int get notBackedUp => queued + leftOut;
 }
@@ -118,6 +126,18 @@ extension BackupLedgerStatus on BackupLedger {
           includeVideos: includeVideos,
         );
       }
+      final originals =
+          await (db.select(db.assets)
+                ..where(
+                  (a) =>
+                      a.deviceId.equals(deviceId) &
+                      a.status.equals('done') &
+                      a.originalOnly.equals(true) &
+                      // Set while the item is deleted or no longer chosen.
+                      a.lastProblem.isNull(),
+                )
+                ..orderBy([(a) => OrderingTerm.desc(a.takenAt)]))
+              .get();
       final unread = await unreadSharedIds(deviceId);
       final parts = await db.itemParts(deviceId, {
         for (final ids in listed.values) ...ids,
@@ -178,6 +198,8 @@ extension BackupLedgerStatus on BackupLedger {
         storagePause: await storagePause(deviceId),
         unreadShared: unreadWaiting.length,
         tooLarge: of(PartState.tooLarge),
+        withoutEdit: originals.length,
+        withoutEditRows: originals.take(limit).toList(),
         tooLargeRows: tooLargeRows,
       );
     }),

@@ -21,7 +21,11 @@ void main() {
 
   tearDown(() => status.dispose());
 
-  Future<void> show(WidgetTester tester, PhotosBackupStatus? first) async {
+  Future<void> show(
+    WidgetTester tester,
+    PhotosBackupStatus? first, {
+    int? notRecorded = 0,
+  }) async {
     status.value = first;
     await tester.pumpWidget(
       MaterialApp(
@@ -30,10 +34,35 @@ void main() {
           status: status,
           onRetryFailed: () => retries++,
           now: () => _now,
+          notRecorded: notRecorded,
         ),
       ),
     );
   }
+
+  testWidgets('an_item_without_its_edit_is_named_beside_backed_up', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      PhotosBackupStatus(
+        phase: PhotosBackupPhase.idle,
+        withoutEditCount: 1,
+        withoutEdit: const [(id: 'a|video', name: 'Video · 3 June 2026')],
+      ),
+      notRecorded: 0,
+    );
+
+    expect(find.text('1 item is backed up without your edit'), findsOneWidget);
+    expect(
+      find.textContaining('Edits or slow motion made on this'),
+      findsOneWidget,
+    );
+    expect(find.text('Video · 3 June 2026'), findsOneWidget);
+    expect(find.textContaining('not backed up'), findsNothing);
+    expect(find.textContaining('All photos'), findsNothing);
+    expect(find.text('Backed up'), findsOneWidget);
+  });
 
   LinearProgressIndicator ring(WidgetTester tester) => tester
       .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
