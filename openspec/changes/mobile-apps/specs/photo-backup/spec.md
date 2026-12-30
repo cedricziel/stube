@@ -839,10 +839,15 @@ While no run is going, a row that waits on its own item SHALL offer "Try again",
 - **WHEN** the person presses "Try again" on a row
 - **THEN** a backup run starts
 
+#### Scenario: The reason names what can be pressed
+
+- **WHEN** a row offers "Try again"
+- **THEN** its reason names "Try again"; while a run goes, and in the large view, it names no button
+
 #### Scenario: A download is under way
 
 - **WHEN** iCloud reports that a listed item is 40% fetched
-- **THEN** its row shows 40% and a progress bar, and no buttons
+- **THEN** its row shows 40% and a progress bar, without its reason and buttons
 
 ### Requirement: The fixed part of the Backup screen holds its buttons
 

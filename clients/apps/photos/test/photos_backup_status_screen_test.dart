@@ -134,7 +134,11 @@ void main() {
     expect(
       inView(
         find.text(
-          PhotosBackupHold.originalCloud.messageOn(defaultTargetPlatform),
+          // Nothing in the large view can be pressed to try, so it names no button.
+          PhotosBackupHold.originalCloud.messageOn(
+            defaultTargetPlatform,
+            button: PhotosBackupButton.none,
+          ),
         ),
       ),
       findsOneWidget,
@@ -351,6 +355,9 @@ void main() {
     await tester.pump();
 
     expect(find.textContaining('Loading from iCloud'), findsNothing);
+    // The reason names the button under it.
+    expect(find.textContaining('press “Try again”'), findsOneWidget);
+    expect(find.textContaining('Back up now'), findsNothing);
     await tester.tap(find.text('Try again'));
     expect(pressed, ['a|photo']);
 
@@ -358,6 +365,19 @@ void main() {
     await tester.pump();
     expect(find.text('Loading from iCloud: 40%'), findsOneWidget);
     expect(find.text('Try again'), findsNothing);
+    expect(find.textContaining('iCloud did not deliver it'), findsNothing);
+
+    // While a run goes there is no button to name.
+    download.value = null;
+    status.value = PhotosBackupStatus(
+      phase: PhotosBackupPhase.backingUp,
+      progress: const PhotosBackupProgress(doneItems: 0, totalItems: 1),
+      waitingCount: 1,
+      waiting: status.value!.waiting,
+    );
+    await tester.pump();
+    expect(find.textContaining('iCloud did not deliver it'), findsOneWidget);
+    expect(find.textContaining('press'), findsNothing);
   });
 
   LinearProgressIndicator ring(WidgetTester tester) => tester

@@ -6,6 +6,37 @@ import 'package:flutter/foundation.dart'
 import 'device_word.dart';
 import 'texts/backup_words.dart';
 
+/// The button a reason can tell the person to press.
+enum PhotosBackupButton {
+  /// "Back up now", at the bottom of the screen.
+  backUpNow,
+
+  /// "Try again", on the item's own row.
+  tryAgain,
+
+  /// Nothing to press where the reason is shown: it names no button.
+  none,
+}
+
+// The closing instruction of a reason, in the words this file and the German ones use.
+final _press = RegExp(
+  r'(, then press| Then press| und tippe dann auf| und tippen Sie dann auf'
+  r'| Tippe dann auf| Tippen Sie dann auf) [“„](Back up now|Jetzt sichern)[”“]\.',
+);
+
+String _naming(String reason, PhotosBackupButton button) => switch (button) {
+  PhotosBackupButton.backUpNow => reason,
+  PhotosBackupButton.tryAgain =>
+    reason
+        .replaceAll('Back up now', 'Try again')
+        .replaceAll('Jetzt sichern', 'Erneut versuchen'),
+  // What followed a comma or "und" still needs its full stop.
+  PhotosBackupButton.none => reason.replaceAllMapped(
+    _press,
+    (m) => m[1]!.startsWith(',') || m[1]!.startsWith(' und') ? '.' : '',
+  ),
+};
+
 /// Why the backup is not sending, or why one item is not backed up yet.
 ///
 /// The words are the ones the person reads; the engine decides which hold applies, this file
@@ -296,35 +327,50 @@ enum PhotosBackupHold {
 
   /// [message] as [platform] reads it, with the device's name: only Apple's have an iCloud.
   /// With [automatic] the phone also backs up by itself, so a hold that a later run can end
-  /// says so.
+  /// says so. [button] is what a reason tells the person to press.
   String messageOn(
     TargetPlatform platform, {
     bool automatic = false,
     BackupWords words = const EnglishBackupWords(),
-  }) =>
-      words.hold(
-        this,
-        device: deviceWord(platform),
-        android: platform == TargetPlatform.android,
-        automatic: automatic,
-        short: false,
-      ) ??
-      _on(platform, (automatic ? _automatic : null) ?? _message);
+    PhotosBackupButton button = PhotosBackupButton.backUpNow,
+  }) => _naming(
+    words.hold(
+          this,
+          device: deviceWord(platform),
+          android: platform == TargetPlatform.android,
+          automatic: automatic,
+          short: false,
+        ) ??
+        _on(platform, (automatic ? _automatic : null) ?? _message),
+    button,
+  );
 
   /// [itemLabel] as [platform] reads it; for [automatic] see [messageOn].
   String itemLabelOn(
     TargetPlatform platform, {
     bool automatic = false,
     BackupWords words = const EnglishBackupWords(),
-  }) =>
-      words.hold(
-        this,
-        device: deviceWord(platform),
-        android: platform == TargetPlatform.android,
-        automatic: automatic,
-        short: true,
-      ) ??
-      _on(platform, _short ?? (automatic ? _automatic : null) ?? _message);
+    PhotosBackupButton button = PhotosBackupButton.backUpNow,
+  }) => _naming(
+    words.hold(
+          this,
+          device: deviceWord(platform),
+          android: platform == TargetPlatform.android,
+          automatic: automatic,
+          short: true,
+        ) ??
+        _on(platform, _short ?? (automatic ? _automatic : null) ?? _message),
+    button,
+  );
+
+  /// Whether it is a wait on one item itself, which "Try again" can be pressed for.
+  bool get triesOneItem => const {
+    originalCloud,
+    originalEdit,
+    originalOffline,
+    unreadableOriginal,
+    unreadableShared,
+  }.contains(this);
 
   /// The words while the phone also backs up by itself; null where they are the same.
   String? get _automatic => switch (this) {

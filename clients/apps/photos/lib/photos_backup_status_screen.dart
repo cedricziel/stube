@@ -251,6 +251,12 @@ class _Body extends StatelessWidget {
       defaultTargetPlatform,
       automatic: automatic,
       words: words,
+      // A run under way has no button to press, and a row with "Try again" means that one.
+      button: status.phase != PhotosBackupPhase.idle
+          ? PhotosBackupButton.none
+          : item.hold.triesOneItem && onTryAgain != null
+          ? PhotosBackupButton.tryAgain
+          : PhotosBackupButton.backUpNow,
     );
     return item.retryAt == null
         ? label
@@ -261,15 +267,8 @@ class _Body extends StatelessWidget {
   List<(String, VoidCallback)> _offered(BackupListWords words, String id) {
     final item = status.waiting.firstWhere((item) => item.id == id);
     // Trying again is for a wait on the item itself, and not while a run is at it anyway.
-    final fetchable = const {
-      PhotosBackupHold.originalCloud,
-      PhotosBackupHold.originalEdit,
-      PhotosBackupHold.originalOffline,
-      PhotosBackupHold.unreadableOriginal,
-      PhotosBackupHold.unreadableShared,
-    }.contains(item.hold);
     return [
-      if (fetchable && status.phase == PhotosBackupPhase.idle)
+      if (item.hold.triesOneItem && status.phase == PhotosBackupPhase.idle)
         if (onTryAgain case final again?) (words.tryAgain, () => again(id)),
       if (item.canUseOriginal)
         if (onUseOriginal case final use?)
@@ -331,28 +330,13 @@ class _Body extends StatelessWidget {
                         small == null &&
                         (actions?.call(id) ?? const []).isEmpty
                     ? null
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          if (about != null)
-                            Text(
-                              about,
-                              style: style.bodyLarge?.copyWith(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                              ),
-                            ),
-                          if (small != null)
-                            Text(small, style: style.bodySmall),
-                          if (actions != null)
-                            _RowActions(
-                              downloading: downloading,
-                              localId: _localId(id),
-                              words: words,
-                              offered: actions(id),
-                            ),
-                        ],
+                    : _RowBody(
+                        downloading: downloading,
+                        localId: _localId(id),
+                        words: words,
+                        about: about,
+                        code: small,
+                        offered: actions?.call(id) ?? const [],
                       ),
               ),
             if (count > shown.length)
@@ -517,6 +501,8 @@ class _Body extends StatelessWidget {
                                   defaultTargetPlatform,
                                   words: PhotosTexts.of(context).backupWords,
                                   automatic: automatic,
+                                  // The large view has no button under it.
+                                  button: PhotosBackupButton.none,
                                 ),
                             ],
                           ),
@@ -1524,45 +1510,68 @@ String _at(
 String photosBackupDay(DateTime day) =>
     const EnglishBackupHeadlineWords().day(day);
 
-/// The buttons under a row, or how far its download is while there is one.
-class _RowActions extends StatelessWidget {
-  const _RowActions({
+/// Why a row waits and what it offers, or how far its download is while there is one.
+class _RowBody extends StatelessWidget {
+  const _RowBody({
     required this.downloading,
     required this.localId,
     required this.words,
+    required this.about,
+    required this.code,
     required this.offered,
   });
 
   final ValueListenable<ICloudDownload?>? downloading;
   final String localId;
   final BackupListWords words;
+  final String? about;
+  final String? code;
   final List<(String, VoidCallback)> offered;
 
-  Widget _buttons(StubeTokens tokens) => Wrap(
-    spacing: tokens.space5,
-    children: [
-      for (final (label, act) in offered)
-        TextButton(
-          // In line with the text above.
-          style: TextButton.styleFrom(
-            padding: EdgeInsets.zero,
-            alignment: AlignmentDirectional.centerStart,
+  Widget _waits(BuildContext context, StubeTokens tokens) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (about case final about?)
+          Text(
+            about,
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
-          onPressed: act,
-          child: Text(label),
-        ),
-    ],
-  );
+        if (code case final code?) Text(code, style: theme.textTheme.bodySmall),
+        if (offered.isNotEmpty)
+          Wrap(
+            spacing: tokens.space5,
+            children: [
+              for (final (label, act) in offered)
+                TextButton(
+                  // In line with the text above.
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    alignment: AlignmentDirectional.centerStart,
+                  ),
+                  onPressed: act,
+                  child: Text(label),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final downloading = this.downloading;
-    if (downloading == null) return _buttons(tokens);
+    if (downloading == null) return _waits(context, tokens);
     return ValueListenableBuilder(
       valueListenable: downloading,
       builder: (context, now, _) {
-        if (now == null || now.localId != localId) return _buttons(tokens);
+        if (now == null || now.localId != localId) {
+          return _waits(context, tokens);
+        }
         return Padding(
           padding: EdgeInsets.only(top: tokens.space2),
           child: Column(
