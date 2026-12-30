@@ -116,6 +116,39 @@ Each trash item SHALL carry `original_ancestor_ids`: visible folder ancestors of
 - **WHEN** a member restores a trashed folder into a folder of another space
 - **THEN** the response is 409 with problem type `urn:stube:problem:files:cross-space-move` and the folder stays in the trash
 
+### Requirement: Restore approval
+
+`files_restore` SHALL require confirmation for every call, also with unattended-write approval. A client that cannot elicit SHALL fail with `urn:stube:problem:mcp:confirmation-required` without restoring. A declined confirmation SHALL leave the node in the trash, and an accepted call SHALL run the restore with current authorization.
+
+#### Scenario: Declined restore stays trashed
+
+- **WHEN** a person declines the `files_restore` confirmation question
+- **THEN** the result is `urn:stube:problem:mcp:confirmation-declined` and the node remains in the trash
+
+#### Scenario: Non-eliciting client cannot restore
+
+- **WHEN** a client that cannot elicit calls `files_restore`
+- **THEN** the result is `urn:stube:problem:mcp:confirmation-required` and nothing changes
+
+### Requirement: Restore approval names
+
+`files_restore` SHALL name the item and actual destination folder, using explicit `parent`, else a live original parent, else the space root, only when the caller can view each. It SHALL bound both names independently, return one fixed generic label for a hidden or missing item before resolving the destination, disclose the main-folder fallback and destination visibility when `parent` is omitted, and never reveal an invisible name.
+
+#### Scenario: Approval names item and destination
+
+- **WHEN** an approval question names a `files_restore` call for a trashed file and a destination the caller can view
+- **THEN** it shows that item's name and the destination folder's name for an explicit parent, a live original parent or the space root fallback, saying when the main folder is the fallback and that anyone who can view the destination folder can see the item
+
+#### Scenario: Approval hides invisible names
+
+- **WHEN** the caller cannot view the trashed item or its destination folder
+- **THEN** a hidden or missing item gets the same fixed generic label with or without an explicit parent, no hidden folder name appears, and current authorization is still checked before the restore runs
+
+#### Scenario: Long names keep destination visible
+
+- **WHEN** the item and destination names are long Unicode strings above the host target limit
+- **THEN** both names are bounded independently and the question still shows the destination and that the restore is visible there
+
 ### Requirement: Permanent deletion and emptying
 
 `DELETE /api/files/v1/trash/{id}` and `DELETE /api/files/v1/spaces/{space_id}/trash` SHALL delete trashed nodes and their subtrees permanently for callers holding `delete` on each node: release blob references, remove authorization tuples and share links, remove search documents, publish `deleted` events and delete the rows. Subtrees of at most 500 nodes SHALL be deleted in the request (204); larger ones and emptying SHALL answer 202 with a job.

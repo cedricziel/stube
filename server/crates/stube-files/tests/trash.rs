@@ -9,9 +9,13 @@ use common::{
     grant, home, household, linked_file, linked_folder, member, migrated, space as new_space,
 };
 use http::{Method, StatusCode};
+use serde_json::json;
+use stube_files::Files;
 use stube_files::purge::PurgeRequest;
 use stube_sdk::authz::ObjectRef;
+use stube_sdk::mcp::ToolCallCtx;
 use stube_sdk::scope::TxScope;
+use stube_sdk::{Module, ModuleCtx, Principal};
 use uuid::Uuid;
 
 fn file_gid(id: Uuid) -> String {
@@ -1607,4 +1611,293 @@ async fn item_older_than_retention_is_purged() {
     };
     assert_eq!(gone, 0, "the item past the seven-day retention is purged");
     assert_eq!(kept, 1, "the item inside it stays in the trash");
+}
+
+struct RestoreTargetCall<'a> {
+    principal: &'a Principal,
+    scope: TxScope,
+}
+
+impl ToolCallCtx for RestoreTargetCall<'_> {
+    fn principal(&self) -> &Principal {
+        self.principal
+    }
+
+    fn scope(&self) -> &TxScope {
+        &self.scope
+    }
+
+    fn progress(&self, _done: f64, _total: Option<f64>, _message: Option<&str>) {}
+
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+}
+
+#[expect(clippy::unwrap_used, reason = "test helper setup fails the test")]
+async fn restore_target(files: &Files, principal: &Principal, args: serde_json::Value) -> String {
+    let call = RestoreTargetCall {
+        principal,
+        scope: TxScope::from_principal(principal).unwrap(),
+    };
+    files
+        .call_target(&call, "restore", &args)
+        .await
+        .unwrap_or_default()
+}
+
+#[expect(clippy::unwrap_used, reason = "test helper setup fails the test")]
+fn restore_files(ctx: &ModuleCtx) -> Files {
+    let files = Files::default();
+    files.worker_context_ready(ctx.clone()).unwrap();
+    files
+}
+
+#[expect(clippy::unwrap_used, reason = "test helper setup fails the test")]
+async fn share_object(
+    db: &stube_db::Db,
+    household: stube_sdk::HouseholdId,
+    owner: &Principal,
+    account: &Principal,
+    object: ObjectRef,
+) {
+    let mut tx = begin(db, household).await;
+    grant(
+        &mut tx,
+        owner,
+        vec![(object, "editor", account_of(account))],
+    )
+    .await;
+    tx.commit().await.unwrap();
+}
+
+async fn trash_node(app: &axum::Router, id: Uuid) {
+    let (status, _) = call(
+        app.clone(),
+        Method::DELETE,
+        &format!("/api/files/v1/nodes/{id}"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restore_approval_names_visible_item_and_destination() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let (_, target, report, gone, orphan) = {
+        let mut tx = begin(db.db(), h).await;
+        let docs = linked_folder(&mut tx, &alice, space, root, "Docs").await;
+        let target = linked_folder(&mut tx, &alice, space, root, "Target").await;
+        let report = linked_file(&mut tx, &alice, space, docs, "report.txt").await;
+        let gone = linked_folder(&mut tx, &alice, space, root, "Gone").await;
+        let orphan = linked_file(&mut tx, &alice, space, gone, "orphan.txt").await;
+        tx.commit().await.unwrap();
+        (docs, target, report, gone, orphan)
+    };
+    let app = app(&db, ctx.clone(), alice.clone(), "test");
+    for id in [report, orphan, gone] {
+        trash_node(&app, id).await;
+    }
+    let files = restore_files(&ctx);
+
+    let fallback = restore_target(
+        &files,
+        &alice,
+        json!({"id": format!("stube:files:file:{report}")}),
+    )
+    .await;
+    assert!(
+        fallback.contains("report.txt")
+            && fallback.contains("into Docs")
+            && fallback.contains("Home main folder")
+            && fallback.contains("gone before you confirm")
+            && fallback.contains("Anyone who can view the destination folder can see this item.")
+            && !fallback.contains(';'),
+        "{fallback}"
+    );
+
+    let explicit = restore_target(
+        &files,
+        &alice,
+        json!({
+            "id": format!("stube:files:file:{report}"),
+            "parent": format!("stube:files:folder:{target}")
+        }),
+    )
+    .await;
+    assert_eq!(
+        explicit,
+        "report.txt into Target. Anyone who can view the destination folder can see this item."
+    );
+
+    let root_fallback = restore_target(
+        &files,
+        &alice,
+        json!({"id": format!("stube:files:file:{orphan}")}),
+    )
+    .await;
+    assert!(
+        root_fallback.contains("orphan.txt")
+            && root_fallback.contains("into Home (main folder).")
+            && root_fallback
+                .contains("Anyone who can view the destination folder can see this item.")
+            && !root_fallback.contains(';'),
+        "{root_fallback}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restore_approval_hides_invisible_names() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let bob = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let (_, target, report, secret) = {
+        let mut tx = begin(db.db(), h).await;
+        let docs = linked_folder(&mut tx, &alice, space, root, "Docs").await;
+        let target = linked_folder(&mut tx, &alice, space, root, "Drop").await;
+        let report = linked_file(&mut tx, &alice, space, docs, "report.txt").await;
+        let secret = linked_file(&mut tx, &alice, space, docs, "secret.txt").await;
+        tx.commit().await.unwrap();
+        (docs, target, report, secret)
+    };
+    let app = app(&db, ctx.clone(), alice.clone(), "test");
+    trash_node(&app, report).await;
+    trash_node(&app, secret).await;
+    let files = restore_files(&ctx);
+    let hidden_without = restore_target(
+        &files,
+        &bob,
+        json!({"id": format!("stube:files:file:{report}")}),
+    )
+    .await;
+    let hidden_with = restore_target(
+        &files,
+        &bob,
+        json!({
+            "id": format!("stube:files:file:{report}"),
+            "parent": format!("stube:files:folder:{target}")
+        }),
+    )
+    .await;
+    assert_eq!(hidden_without, "A trashed item");
+    assert_eq!(hidden_with, hidden_without);
+
+    // A directly shared item shows its own name, but never a hidden destination name.
+    share_object(
+        db.db(),
+        h,
+        &alice,
+        &bob,
+        ObjectRef::new("files/file", report),
+    )
+    .await;
+    let item_visible = restore_target(
+        &files,
+        &bob,
+        json!({
+            "id": format!("stube:files:file:{report}"),
+            "parent": format!("stube:files:folder:{target}")
+        }),
+    )
+    .await;
+    assert!(item_visible.contains("report.txt"), "{item_visible}");
+    assert!(!item_visible.contains("Drop"), "{item_visible}");
+    assert!(item_visible.contains("into a folder."), "{item_visible}");
+    assert!(!item_visible.contains(';'), "{item_visible}");
+
+    // Even a shared destination is not resolved when the item itself is hidden.
+    share_object(
+        db.db(),
+        h,
+        &alice,
+        &bob,
+        ObjectRef::new("files/folder", target),
+    )
+    .await;
+    let still_hidden = restore_target(
+        &files,
+        &bob,
+        json!({
+            "id": format!("stube:files:file:{secret}"),
+            "parent": format!("stube:files:folder:{target}")
+        }),
+    )
+    .await;
+    assert_eq!(still_hidden, "A trashed item");
+
+    let unknown_without = restore_target(
+        &files,
+        &bob,
+        json!({"id": format!("stube:files:file:{}", Uuid::now_v7())}),
+    )
+    .await;
+    let unknown_with = restore_target(
+        &files,
+        &bob,
+        json!({
+            "id": format!("stube:files:file:{}", Uuid::now_v7()),
+            "parent": format!("stube:files:folder:{target}")
+        }),
+    )
+    .await;
+    assert_eq!(unknown_without, "A trashed item");
+    assert_eq!(unknown_with, unknown_without);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restore_approval_bounds_long_unicode_names() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let long_dest = "é".repeat(115);
+    let long_item = format!("{}.txt", "é".repeat(115));
+    let (dest, item) = {
+        let mut tx = begin(db.db(), h).await;
+        let dest = linked_folder(&mut tx, &alice, space, root, &long_dest).await;
+        let item = linked_file(&mut tx, &alice, space, dest, &long_item).await;
+        tx.commit().await.unwrap();
+        (dest, item)
+    };
+    let app = app(&db, ctx.clone(), alice.clone(), "test");
+    trash_node(&app, item).await;
+    let files = restore_files(&ctx);
+    let target = restore_target(
+        &files,
+        &alice,
+        json!({
+            "id": format!("stube:files:file:{item}"),
+            "parent": format!("stube:files:folder:{dest}")
+        }),
+    )
+    .await;
+    let item_prefix = format!("{}…", "é".repeat(27));
+    let dest_prefix = format!("{}…", "é".repeat(60));
+    assert!(target.chars().count() <= 240, "{target}");
+    assert!(!target.contains(';'), "{target}");
+    assert!(target.starts_with(&item_prefix), "{target}");
+    assert!(target.contains(&dest_prefix), "{target}");
+
+    let implicit = restore_target(
+        &files,
+        &alice,
+        json!({"id": format!("stube:files:file:{item}")}),
+    )
+    .await;
+    assert!(implicit.chars().count() <= 240, "{implicit}");
+    assert!(!implicit.contains(';'), "{implicit}");
+    assert!(implicit.starts_with(&item_prefix), "{implicit}");
+    assert!(implicit.contains(&dest_prefix), "{implicit}");
+    assert!(implicit.contains("Home main folder"), "{implicit}");
 }
