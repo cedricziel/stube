@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { expect, test } from "vitest";
-import { SHELL_DIST, startBackend, type Backend } from "./backend.ts";
+import { SESSION, SHELL_DIST, startBackend, type Backend } from "./backend.ts";
 import { openFilesHost } from "./files-host.ts";
 import { hostScript, renderHostPage } from "./render-host-page.ts";
 
@@ -40,6 +40,14 @@ const rows = [
 ];
 const COMPACT = { width: 390, height: 844, hasTouch: true };
 const WIDE = { width: 1024, height: 768 };
+const grace = `stube:core:account:${uuid(101)}`;
+const heidi = `stube:core:account:${uuid(102)}`;
+const members = [
+  { id: SESSION.account_id, username: "sam", display_name: SESSION.display_name, email: null, role: "owner" },
+  { id: grace, username: "grace", display_name: "Grace", email: null, role: "member" },
+  { id: heidi, username: "heidi", display_name: "Heidi", email: null, role: "member" },
+];
+const grants = [{ account_id: grace, role: "editor" }];
 
 /** No horizontal scrolling in the module, its dialogs or the page. */
 async function expectFits(page: Page, width: number): Promise<void> {
@@ -120,6 +128,8 @@ test.skipIf(!built)("web_inventory_schema_and_rows", async () => {
         const { pathname } = new URL(path, "http://stube.test");
         if (method !== "GET") return undefined;
         if (pathname === "/api/tables/v1/tables") return { body: { items: [table] } };
+        if (pathname === "/api/v1/household/members") return { body: { items: members, next_cursor: null } };
+        if (pathname === `/api/tables/v1/tables/${table.id}/members`) return { body: { items: grants } };
         if (pathname === `/api/tables/v1/tables/${table.id}`)
           return { headers: { etag: `"${String(table.revision)}"` }, body: table };
         if (pathname === `/api/tables/v1/tables/${table.id}/rows`)
@@ -138,10 +148,23 @@ test.skipIf(!built)("web_inventory_schema_and_rows", async () => {
         await expectFits(page, viewport.width);
         if (shots && size === "wide")
           await page.screenshot({ path: join(shots, `tables-grid-${time}.png`), animations: "disabled" });
-        await openDetail(page, grid);
+        const detail = await openDetail(page, grid);
         await expectFits(page, viewport.width);
         if (shots && size === "compact")
           await page.screenshot({ path: join(shots, `tables-editor-${time}.png`), animations: "disabled" });
+        await detail.getByRole("button", { name: "Cancel", exact: true }).click();
+        await detail.waitFor({ state: "hidden" });
+        await page.getByRole("button", { name: "Share", exact: true }).click();
+        const share = page.getByRole("dialog", { name: "Share “Household inventory”" });
+        await share.waitFor();
+        await share.getByRole("combobox", { name: "Access for Grace" }).waitFor();
+        await share.getByRole("combobox", { name: "Person" }).waitFor();
+        expect(await share.getByRole("button", { name: "Share", exact: true }).isDisabled()).toBe(true);
+        await expectFits(page, viewport.width);
+        if (shots)
+          await page.screenshot({ path: join(shots, `tables-share-${size}-${time}.png`), animations: "disabled" });
+        await share.getByRole("button", { name: "Done", exact: true }).click();
+        await share.waitFor({ state: "hidden" });
         expect(errors).toEqual([]);
       }
     } finally {

@@ -8,6 +8,9 @@ export type Field = Schemas["TableField"];
 export type FieldKind = Schemas["TableFieldKind"];
 export type Row = Schemas["TableRow"];
 export type Cell = Schemas["TableCell"];
+export type Member = Schemas["HouseholdMember"];
+export type TableMember = Schemas["TableMember"];
+export type TableGrantRole = Schemas["TableGrantRole"];
 export type RowDone =
   { kind: "saved"; row: Row } | { kind: "deleted"; id: string };
 

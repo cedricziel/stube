@@ -8,6 +8,9 @@ export type Field = Schema["TableField"];
 export type FieldKind = Schema["TableFieldKind"];
 export type Row = Schema["TableRow"];
 export type Cell = Schema["TableCell"];
+export type Member = Schema["HouseholdMember"];
+export type TableMember = Schema["TableMember"];
+export type TableGrantRole = Schema["TableGrantRole"];
 
 export const tableId = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10";
 export const nameField = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b11";
@@ -15,6 +18,21 @@ export const priceField = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b12";
 export const dateField = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b13";
 export const insuredField = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b14";
 export const rowId = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b20";
+export const selfAccount =
+  "stube:core:account:00000000-0000-7000-8000-000000000001";
+export const graceAccount =
+  "stube:core:account:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b30";
+export const heidiAccount =
+  "stube:core:account:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b31";
+
+export function memberOf(
+  id: string,
+  display_name: string,
+  username: string,
+  role = "member",
+): Member {
+  return { id, display_name, username, email: null, role };
+}
 
 export const inventoryFields: Field[] = [
   { id: nameField, name: "Name", kind: "text" },
@@ -76,6 +94,8 @@ export interface Sent {
 export class Fake {
   tables: Table[] = [];
   rows = new Map<string, Row[]>();
+  members: Member[] = [];
+  grants = new Map<string, TableMember[]>();
   denied: number | undefined;
   fail: Response | undefined;
   pageLimit: number | undefined;
@@ -139,6 +159,11 @@ export class Fake {
         this.denied,
         this.denied === 404 ? "Not found" : "Access revoked",
       );
+    if (url.pathname === "/api/v1/household/members" && method === "GET")
+      return Fake.json({
+        items: this.immutable(this.members),
+        next_cursor: null,
+      });
     const base = "/api/tables/v1/tables";
     if (url.pathname === base && method === "GET")
       return Fake.json({ items: this.immutable(this.tables) });
@@ -161,6 +186,64 @@ export class Fake {
       this.rows.set(made.id, []);
       return Fake.json(this.immutable(made), 200, {
         ETag: JSON.stringify(String(made.revision)),
+      });
+    }
+    const memberAt =
+      /^\/api\/tables\/v1\/tables\/([^/]+)\/members(?:\/([^/]+))?$/.exec(
+        url.pathname,
+      );
+    if (memberAt) {
+      const memberTable = this.find(memberAt[1] ?? "");
+      if (!memberTable) return refused(404, "Not found");
+      if (memberTable.role !== "owner") return refused(403);
+      if (memberAt[2] === undefined) {
+        if (method !== "GET") return refused(404, "Not found");
+        const list = [...(this.grants.get(memberTable.id) ?? [])].sort((a, b) =>
+          a.account_id.localeCompare(b.account_id),
+        );
+        return Fake.json({ items: this.immutable(list) });
+      }
+      if (method !== "PUT" && method !== "DELETE")
+        return refused(404, "Not found");
+      if (!this.revision(headers, memberTable.revision))
+        return problem(
+          412,
+          "urn:stube:problem:precondition-failed",
+          "Precondition failed",
+        );
+      const account = decodeURIComponent(memberAt[2]);
+      if (
+        account === selfAccount ||
+        !this.members.some((m) => m.id === account)
+      )
+        return problem(
+          400,
+          "urn:stube:problem:validation",
+          "Validation failed",
+        );
+      let nextGrants = (this.grants.get(memberTable.id) ?? []).filter(
+        (grant) => grant.account_id !== account,
+      );
+      if (method === "PUT") {
+        const { role } = body as { role: unknown };
+        if (role !== "reader" && role !== "editor")
+          return problem(
+            400,
+            "urn:stube:problem:validation",
+            "Validation failed",
+          );
+        const grant: TableMember = { account_id: account, role };
+        nextGrants = [...nextGrants, grant].sort((a, b) =>
+          a.account_id.localeCompare(b.account_id),
+        );
+      }
+      this.grants.set(memberTable.id, nextGrants);
+      const nextTable = this.write(memberTable, {
+        ...memberTable,
+        revision: memberTable.revision + 1,
+      });
+      return Fake.json(nextTable, 200, {
+        ETag: JSON.stringify(String(nextTable.revision)),
       });
     }
     const at =

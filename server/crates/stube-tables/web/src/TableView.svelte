@@ -30,6 +30,7 @@
   } from "./query.ts";
   import RowDialog from "./RowDialog.svelte";
   import SchemaDialog from "./SchemaDialog.svelte";
+  import ShareDialog from "./ShareDialog.svelte";
 
   type SchemaMode =
     | { kind: "rename-table" }
@@ -65,6 +66,7 @@
   let opening = $state<string>();
   let editor = $state.raw<{ row: Row | undefined }>();
   let schema = $state.raw<SchemaMode>();
+  let sharing = $state(false);
   let columnsOpen = $state(false);
   let filterFieldId = $state("");
   let filterText = $state("");
@@ -87,6 +89,7 @@
     if (table.role === "owner") return;
     if (columnsOpen) columnsOpen = false;
     if (schema !== undefined) schema = undefined;
+    if (sharing) sharing = false;
   });
 
   const owner = $derived(table.role === "owner");
@@ -289,6 +292,7 @@
       clearFilterTimer();
       editor = undefined;
       schema = undefined;
+      sharing = false;
     };
   });
 </script>
@@ -336,6 +340,13 @@
           }}
         >
           Rename table
+        </Button>
+        <Button
+          onclick={() => {
+            sharing = true;
+          }}
+        >
+          Share
         </Button>
       {/if}
       {#if writer}
@@ -520,6 +531,17 @@
       ondenied={onlost}
       onclose={() => {
         schema = undefined;
+      }}
+    />
+  {/if}
+  {#if sharing && owner}
+    <ShareDialog
+      {ctx}
+      {table}
+      {onupdate}
+      ondenied={onlost}
+      onclose={() => {
+        sharing = false;
       }}
     />
   {/if}
