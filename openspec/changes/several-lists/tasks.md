@@ -91,7 +91,7 @@ in each list what was deleted lately and brings it back.
 
 - [x] 9a.1 Start with `deleted_on_the_phone_comes_back_with_its_notes`, `cleared_tasks_are_one_row`, `deleted_tasks_of_a_private_list_stay_unknown`, `a_task_that_a_phone_moves_is_not_deleted` and `a_deletion_ends_after_30_days`. Read the deletions of a list on REST and MCP.
 - [x] 9a.2 Start with "restores what a phone deleted" and "says when it is too late" on the web. Add **Recently deleted** to each list, with `RestoreDialog`.
-- [ ] 9a.3 Start with the same two tests in Hub. Add **Recently deleted** to each list, with the choice sheet.
+- [x] 9a.3 Start with the same two tests in Hub. Add **Recently deleted** to each list, with the choice sheet.
 
 ## 10. Connect the reminders
 

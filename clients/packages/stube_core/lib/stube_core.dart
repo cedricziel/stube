@@ -11,6 +11,7 @@ export 'package:stube_api/stube_api.dart'
         UpdateOutcome,
         HouseholdMember,
         HouseholdMembers,
+        RecentDeletion,
         ShoppingItem,
         TasksApi,
         WeeklyChore,
