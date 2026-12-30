@@ -293,8 +293,8 @@ async fn a_mounted_photo_wakes_the_run_and_gets_no_job_of_its_own() {
 #[tokio::test]
 async fn a_film_waits() {
     let home = Home::new().await;
-    let (film, file) = home.add("video/mp4", "a.mp4", "2025", 2025).await;
-    home.comes_back(file);
+    let (film, on_disk) = home.add("video/mp4", "a.mp4", "2025", 2025).await;
+    home.comes_back(on_disk);
 
     home.run(SHARE).await;
 

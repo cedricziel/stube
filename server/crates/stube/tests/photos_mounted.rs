@@ -173,7 +173,7 @@ async fn mounted_photos_through_a_whole_server() {
     let w = World::new().await;
     photos_in_a_folder_attached_long_ago_are_read(&w).await;
     a_member_whose_access_ended_sees_no_mounted_photo(&w).await;
-    a_link_to_the_folder_opens_no_photo_and_no_preview(&w).await;
+    a_link_to_the_folder_opens_no_photo_and_no_preview(&w);
     the_reading_leaves_the_files_as_they_are(&w).await;
     a_detached_folder_leaves_no_photo_and_no_preview(&w).await;
     w.f.stop().await;
@@ -250,7 +250,7 @@ async fn a_member_whose_access_ended_sees_no_mounted_photo(w: &World) {
     assert_eq!(w.asks(&w.owner), [200; 4]);
 }
 
-async fn a_link_to_the_folder_opens_no_photo_and_no_preview(w: &World) {
+fn a_link_to_the_folder_opens_no_photo_and_no_preview(w: &World) {
     let link = json!({"object": w.mount["folder"], "role": "viewer"});
     let link = w.call("POST", "/api/v1/share-links", Some(link), 201);
     let secret = json!({"token": link["token"]});

@@ -20,7 +20,7 @@ pub(crate) fn decoders() -> [(&'static str, String); 4] {
         ),
         (
             "STUBE_MODULES__PHOTOS__SANDBOX_RUNNER_PATH",
-            runner.to_str().expect("a path in UTF-8").to_owned(),
+            runner.to_str().unwrap().to_owned(),
         ),
     ]
 }
