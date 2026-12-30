@@ -12,6 +12,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use tokio::sync::{OwnedRwLockWriteGuard, RwLock};
 
 use crate::catalog::CatalogEntry;
 use crate::wire::{
@@ -50,6 +51,8 @@ struct Shared {
     info: Mutex<Info>,
     failure: Mutex<Option<WorkerProblem>>,
     requests: Mutex<BTreeMap<String, usize>>,
+    batches: Mutex<Vec<usize>>,
+    gate: Arc<RwLock<()>>,
 }
 
 impl FakeWorker {
@@ -75,6 +78,8 @@ impl FakeWorker {
             model: model.clone(),
             failure: Mutex::default(),
             requests: Mutex::default(),
+            batches: Mutex::default(),
+            gate: Arc::default(),
         });
         let router = Router::new()
             .route("/v1/info", get(info))
@@ -120,6 +125,18 @@ impl FakeWorker {
     #[must_use]
     pub fn requests(&self, path: &str) -> usize {
         lock(&self.shared.requests).get(path).copied().unwrap_or(0)
+    }
+
+    /// How many pictures each call for image embeddings brought, in order.
+    #[must_use]
+    pub fn batches(&self) -> Vec<usize> {
+        lock(&self.shared.batches).clone()
+    }
+
+    /// Keeps calls for image embeddings waiting, after they were counted, until the returned
+    /// guard is dropped.
+    pub async fn hold(&self) -> OwnedRwLockWriteGuard<()> {
+        Arc::clone(&self.shared.gate).write_owned().await
     }
 }
 
@@ -202,6 +219,8 @@ async fn image_embeddings(State(shared): State<Arc<Shared>>, mut form: Multipart
             results.push(read(&bytes, shared.model.dimension));
         }
     }
+    lock(&shared.batches).push(results.len());
+    let _open = shared.gate.read().await;
     if asked != Some(shared.model.key.to_string()) {
         return refuse(WorkerProblem::ModelUnavailable);
     }

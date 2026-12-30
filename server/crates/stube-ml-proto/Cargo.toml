@@ -22,7 +22,7 @@ rustls = { workspace = true, default-features = false, features = ["ring", "std"
 serde.workspace = true
 serde_json.workspace = true
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["net", "rt"], optional = true }
+tokio = { workspace = true, features = ["net", "rt", "sync"], optional = true }
 toml = { workspace = true }
 url = { workspace = true }
 

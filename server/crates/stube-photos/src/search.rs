@@ -223,11 +223,26 @@ pub(crate) async fn sync(
     tx: &mut HouseholdTx,
     asset: Uuid,
 ) -> Result<(), SyncFailed> {
-    submit(ctx, tx, &[asset]).await
+    submit(ctx, tx, &[asset], false).await
+}
+
+/// Queues the documents of `assets` again at their unchanged revision, because what was read in
+/// them is new. Raising the revision instead would make every phone load the photo again.
+pub(crate) async fn refresh(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    assets: &[Uuid],
+) -> Result<(), SyncFailed> {
+    submit(ctx, tx, assets, true).await
 }
 
 /// Queues the documents of the eligible ones of `assets`.
-async fn submit(ctx: &ModuleCtx, tx: &mut HouseholdTx, assets: &[Uuid]) -> Result<(), SyncFailed> {
+async fn submit(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    assets: &[Uuid],
+    refresh: bool,
+) -> Result<(), SyncFailed> {
     let rows = sqlx::query_as::<_, AssetRow>(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM m_photos.assets \
           WHERE household_id = core.current_household() AND id = ANY($1) AND {ELIGIBLE} \
@@ -246,10 +261,12 @@ async fn submit(ctx: &ModuleCtx, tx: &mut HouseholdTx, assets: &[Uuid]) -> Resul
         .await
         .map_err(|error| failed(&error))?;
     for document in documents {
-        search
-            .index(tx, document)
-            .await
-            .map_err(|error| failed(&error))?;
+        let queued = if refresh {
+            search.refresh(tx, document).await
+        } else {
+            search.index(tx, document).await
+        };
+        queued.map_err(|error| failed(&error))?;
     }
     Ok(())
 }
@@ -262,7 +279,7 @@ pub(crate) async fn settle(
     tx: &mut HouseholdTx,
     assets: &[Uuid],
 ) -> Result<(), SyncFailed> {
-    submit(ctx, tx, assets).await?;
+    submit(ctx, tx, assets, false).await?;
     let gone: Vec<(Uuid, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT id, revision FROM m_photos.assets \
           WHERE household_id = core.current_household() AND id = ANY($1) AND NOT ({ELIGIBLE}) \
@@ -1019,6 +1036,14 @@ pub(crate) mod tests {
                 Ok(())
             };
             Box::pin(async move { result })
+        }
+
+        fn refresh<'a>(
+            &'a self,
+            tx: &'a mut HouseholdTx,
+            doc: IndexDocument,
+        ) -> BoxFuture<'a, Result<(), SearchError>> {
+            self.index(tx, doc)
         }
 
         fn remove<'a>(

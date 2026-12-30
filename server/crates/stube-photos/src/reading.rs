@@ -2,8 +2,10 @@
 //!
 //! `photos.derive` leaves a row for each photo with a new preview, in its own transaction.
 //! `photos.ml-kick` looks for such rows every minute and starts `photos.ml-process`
-//! , which asks the photo worker about them. Without a worker nothing is read, and
+//! (`batch`), which asks the photo worker about them. Without a worker nothing is read, and
 //! the rows wait.
+
+mod batch;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,6 +28,9 @@ use crate::timeline::AssetKind;
 
 const KICK: &str = "photos.ml-kick";
 const PROCESS: &str = "photos.ml-process";
+
+/// The queue of everything that asks the photo worker.
+const QUEUE: &str = "ml";
 
 /// The rows of `ml_asset_state` that can be read now; no claim of a running batch holds them.
 const DUE: &str = "s.clip_needed AND s.next_attempt_at <= now() \
@@ -136,6 +141,13 @@ impl PhotoIntelligence for Reading {
                 .max_attempts(1),
         );
         contributions.add(RecurringJob::new(KICK, KICK, "* * * * *").per_household());
+        contributions.add(
+            JobKind::new(PROCESS, Arc::new(batch::Handler::new(self.clone())))
+                .queue(QUEUE)
+                .priority(-1)
+                .lease(Duration::from_secs(300))
+                .max_attempts(20),
+        );
         Ok(())
     }
 

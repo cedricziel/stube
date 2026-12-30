@@ -1,10 +1,10 @@
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use bytes::Bytes;
 use serde_json::json;
 use stube_db::testing::TestDb;
 use stube_ml_proto::catalog::Catalog;
-use stube_ml_proto::testing::{FakeWorker, TOKEN, tagged};
+use stube_ml_proto::testing::{FakeWorker, TOKEN, concept_vector, tagged};
 use stube_sdk::HouseholdId;
 use stube_sdk::blobs::{Blobs, ByteStream};
 use stube_sdk::jobs::JobId;
@@ -31,7 +31,7 @@ struct World {
     blobs: Arc<MemoryBlobs>,
     jobs: Arc<JobsRecorder>,
     search: Arc<Queue>,
-    _worker: FakeWorker,
+    worker: FakeWorker,
     reading: Reading,
 }
 
@@ -41,11 +41,22 @@ impl World {
     }
 
     async fn with(settings: serde_json::Value, has_worker: bool) -> Self {
+        Self::build(settings, has_worker, 512).await
+    }
+
+    /// A worker whose vectors have `dimension` components.
+    async fn of_dimension(dimension: usize) -> Self {
+        Self::build(json!({}), true, dimension).await
+    }
+
+    async fn build(settings: serde_json::Value, has_worker: bool, dimension: usize) -> Self {
         let test_db = migrated().await;
         let home = household(test_db.db(), "Photos").await;
         let key = PhotosConfig::default().clip_key().unwrap().unwrap();
         let catalog = Catalog::embedded().unwrap();
-        let worker = FakeWorker::start(catalog.get(&key).unwrap()).await.unwrap();
+        let mut model = catalog.get(&key).unwrap().clone();
+        model.dimension = dimension;
+        let worker = FakeWorker::start(&model).await.unwrap();
         let mut config = crate::test_support::pairing_off();
         if has_worker {
             config["ml_url"] = json!(worker.url());
@@ -71,7 +82,7 @@ impl World {
             blobs,
             jobs,
             search,
-            _worker: worker,
+            worker,
             reading: Reading::new(store),
         }
     }
@@ -169,6 +180,16 @@ impl World {
         jobs.iter().any(|job| job.kind == PROCESS)
     }
 
+    async fn process(&self) -> JobOutcome {
+        self.process_for(Duration::from_secs(60)).await
+    }
+
+    async fn process_for(&self, budget: Duration) -> JobOutcome {
+        let mut handler = batch::Handler::new(self.reading.clone());
+        handler.budget = budget;
+        handler.run(self.job(PROCESS), "{}".to_owned()).await
+    }
+
     /// Each photo that has a row: whether it waits, its failures and its last error.
     async fn row(&self, asset: Uuid) -> Option<(bool, i16, Option<String>)> {
         let mut tx = begin(self.test_db.db(), self.home).await;
@@ -182,6 +203,33 @@ impl World {
         .unwrap()
     }
 
+    async fn vector(&self, asset: Uuid) -> Option<Vec<f32>> {
+        let mut tx = begin(self.test_db.db(), self.home).await;
+        sqlx::query_scalar(
+            "SELECT embedding FROM m_photos.ml_asset_embeddings \
+             WHERE asset_id = $1 AND model_key = 'clip-xlmr-b32@1'",
+        )
+        .bind(asset)
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap()
+    }
+
+    /// Each search document queued since the last call: its photo, revision and vector.
+    fn documents(&self) -> Vec<(Uuid, i64, Option<Vec<f32>>)> {
+        let documents = std::mem::take(&mut *self.search.documents.lock().unwrap());
+        documents
+            .into_iter()
+            .map(|document| {
+                let vector = document.embeddings.into_iter().next().map(|embedding| {
+                    assert_eq!(embedding.space, "photos-clip-xlmr-b32-v1");
+                    embedding.vector
+                });
+                (document.id.uuid(), document.revision, vector)
+            })
+            .collect()
+    }
+
     async fn vectors(&self) -> i64 {
         self.count("SELECT count(*) FROM m_photos.ml_asset_embeddings")
             .await
@@ -193,6 +241,30 @@ impl World {
             .fetch_one(tx.conn())
             .await
             .unwrap()
+    }
+
+    /// Runs the reading and `meanwhile` while the worker computes the first batch.
+    async fn during<F: Future<Output = ()>>(&self, meanwhile: F) -> JobOutcome {
+        let gate = self.worker.hold().await;
+        let meanwhile = async {
+            while self.worker.batches().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            meanwhile.await;
+            drop(gate);
+        };
+        tokio::join!(self.process(), meanwhile).0
+    }
+}
+
+fn dog() -> Vec<f32> {
+    concept_vector("Hund", 512)
+}
+
+fn retried(outcome: &JobOutcome) -> (&str, Option<Duration>) {
+    match outcome {
+        JobOutcome::Retry { after, code } => (code.as_str(), *after),
+        other => panic!("{other:?}"),
     }
 }
 
@@ -217,6 +289,21 @@ async fn a_video_is_not_read() {
 }
 
 #[tokio::test]
+async fn same_revision_does_not_requeue() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    world.kick().await;
+    assert_eq!(world.process().await, JobOutcome::Done);
+
+    world.ready(photo, AssetKind::Photo).await;
+    assert_eq!(world.row(photo).await, Some((false, 0, None)));
+    let changed = "UPDATE m_photos.assets SET revision = revision + 1 WHERE id = $1";
+    world.run(changed, photo).await;
+    world.ready(photo, AssetKind::Photo).await;
+    assert_eq!(world.row(photo).await, Some((true, 0, None)));
+}
+
+#[tokio::test]
 async fn semantic_search_off_queues_no_embedding() {
     let world = World::with(json!({"semantic_search": false}), true).await;
 
@@ -238,6 +325,219 @@ async fn kick_enqueues_process_for_due_rows() {
                  WHERE asset_id = $1";
     world.run(later, photo).await;
     assert!(!world.kick().await, "it waits for later");
+}
+
+#[tokio::test]
+async fn without_a_worker_photos_wait_and_nothing_is_queued() {
+    let world = World::with(json!({}), false).await;
+    let photo = world.photo("Hund").await;
+
+    assert!(!world.kick().await);
+    assert_eq!(world.process().await, JobOutcome::Done);
+
+    assert_eq!(world.row(photo).await, Some((true, 0, None)));
+    assert_eq!(world.worker.batches(), Vec::<usize>::new());
+}
+
+#[tokio::test]
+async fn uploaded_photo_gets_embedding() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    let other = world.photo("Strand").await;
+    assert!(world.kick().await);
+
+    assert_eq!(world.process().await, JobOutcome::Done);
+
+    assert_eq!(world.vector(photo).await, Some(dog()));
+    assert_eq!(
+        world.vector(other).await,
+        Some(concept_vector("Strand", 512))
+    );
+    assert_eq!(world.row(photo).await, Some((false, 0, None)));
+    assert!(!world.kick().await);
+}
+
+#[tokio::test]
+async fn a_new_picture_replaces_the_vector_of_any_model() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    world.run(VECTOR, photo).await;
+    world.kick().await;
+
+    assert_eq!(world.process().await, JobOutcome::Done);
+
+    assert_eq!(world.vector(photo).await, Some(dog()));
+    assert_eq!(world.vectors().await, 1);
+}
+
+#[tokio::test]
+async fn revision_change_during_inference_is_not_overwritten() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    world.kick().await;
+
+    let changed = "UPDATE m_photos.assets SET revision = revision + 1, state = 'pending' \
+                   WHERE id = $1";
+    let outcome = world.during(world.run(changed, photo)).await;
+
+    assert_eq!(outcome, JobOutcome::Done);
+    assert_eq!(world.vector(photo).await, None);
+    let waits = Some((true, 0, Some("preview-missing".to_owned())));
+    assert_eq!(world.row(photo).await, waits);
+}
+
+#[tokio::test]
+async fn a_photo_deleted_during_inference_does_not_stop_the_others() {
+    let world = World::new().await;
+    let gone = world.photo("Hund").await;
+    let kept = world.photo("Hund").await;
+    world.kick().await;
+
+    let delete = "DELETE FROM m_photos.assets WHERE id = $1";
+    let outcome = world.during(world.run(delete, gone)).await;
+
+    assert_eq!(outcome, JobOutcome::Done);
+    assert_eq!(world.vector(kept).await, Some(dog()));
+    assert_eq!(world.vectors().await, 1);
+    assert_eq!(world.worker.batches(), [2]);
+}
+
+#[tokio::test]
+async fn a_photo_somebody_is_changing_does_not_stop_the_others() {
+    let world = World::new().await;
+    let busy = world.photo("Hund").await;
+    let kept = world.photo("Hund").await;
+    world.kick().await;
+    let mut change = begin(world.test_db.db(), world.home).await;
+    sqlx::query("UPDATE m_photos.assets SET revision = revision + 1 WHERE id = $1")
+        .bind(busy)
+        .execute(change.conn())
+        .await
+        .unwrap();
+
+    let outcome = world.process_for(Duration::ZERO).await;
+
+    assert_eq!(outcome, JobOutcome::Done);
+    assert_eq!(world.vector(kept).await, Some(dog()));
+    assert_eq!(world.vector(busy).await, None);
+    change.commit().await.unwrap();
+    assert_eq!(world.process().await, JobOutcome::Done);
+    assert_eq!(world.vector(busy).await, Some(dog()));
+}
+
+#[tokio::test]
+async fn results_are_dropped_when_the_search_was_switched_off_meanwhile() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    world.kick().await;
+
+    let off = "UPDATE m_photos.ml_household_state SET semantic_on = $1 IS NULL";
+    let outcome = world.during(world.run(off, photo)).await;
+
+    assert_eq!(outcome, JobOutcome::Done);
+    assert_eq!(world.vectors().await, 0);
+}
+
+#[tokio::test]
+async fn no_transaction_is_open_while_the_worker_computes() {
+    let world = World::new().await;
+    world.photo("Hund").await;
+    world.kick().await;
+
+    let open = Mutex::new(None);
+    let outcome = world
+        .during(async {
+            let others = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
+                          AND pid <> pg_backend_pid() AND xact_start IS NOT NULL \
+                          AND backend_type = 'client backend'";
+            *open.lock().unwrap() = Some(world.count(others).await);
+        })
+        .await;
+
+    assert_eq!(outcome, JobOutcome::Done);
+    assert_eq!(*open.lock().unwrap(), Some(0));
+}
+
+#[tokio::test]
+async fn a_batch_reads_at_most_64_mib() {
+    let world = World::new().await;
+    for _ in 0..3 {
+        let photo = world.photo("Hund").await;
+        let large = "UPDATE m_photos.derivatives SET bytes = 30 * 1024 * 1024 WHERE asset_id = $1";
+        world.run(large, photo).await;
+    }
+    world.kick().await;
+
+    assert_eq!(world.process().await, JobOutcome::Done);
+
+    assert_eq!(world.worker.batches(), [2, 1]);
+    assert_eq!(world.vectors().await, 3);
+}
+
+#[tokio::test]
+async fn job_yields_after_time_budget() {
+    let world = World::new().await;
+    for _ in 0..17 {
+        world.photo("Hund").await;
+    }
+    world.kick().await;
+    world.jobs.0.lock().unwrap().clear();
+
+    assert_eq!(world.process_for(Duration::ZERO).await, JobOutcome::Done);
+
+    assert_eq!(world.worker.batches(), [16]);
+    assert!(world.queued(), "the next job reads the last photo");
+    world.jobs.0.lock().unwrap().clear();
+    assert_eq!(world.process_for(Duration::ZERO).await, JobOutcome::Done);
+    assert!(!world.queued());
+    assert_eq!(world.vectors().await, 17);
+}
+
+#[tokio::test]
+async fn a_vector_of_another_dimension_is_not_stored() {
+    let world = World::of_dimension(768).await;
+    let photo = world.photo("Hund").await;
+    world.kick().await;
+
+    let outcome = world.process().await;
+
+    assert_eq!(retried(&outcome), ("ml-unavailable", None));
+    assert_eq!(world.vectors().await, 0);
+    assert_eq!(world.documents(), []);
+    assert_eq!(world.row(photo).await, Some((true, 0, None)));
+}
+
+#[tokio::test]
+async fn a_read_photo_is_queued_for_search_with_its_vector_at_its_revision() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    let broken = world.photo_of(b"no picture".to_vec()).await;
+    world.kick().await;
+
+    world.process().await;
+
+    let revision = "SELECT max(revision) FROM m_photos.assets";
+    let revision = world.count(revision).await;
+    assert_eq!(world.documents(), [(photo, revision, Some(dog()))]);
+    assert_eq!(world.vector(broken).await, None);
+}
+
+#[tokio::test]
+async fn a_photo_the_index_cannot_take_is_read_again() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    world.kick().await;
+    world
+        .search
+        .fail
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    let outcome = world.process().await;
+
+    assert_eq!(retried(&outcome), (crate::search::INDEX_FAILED, None));
+    assert_eq!(world.vector(photo).await, None);
+    assert_eq!(world.row(photo).await, Some((true, 0, None)));
+    assert!(world.kick().await);
 }
 
 #[tokio::test]

@@ -1,0 +1,405 @@
+//! `photos.ml-process`: reads the photos that wait, up to 16 at a time, new ones before the
+//! library. A batch takes two short transactions, one that claims the photos and one that
+//! stores the answer; none is open while the worker computes.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use stube_ml_proto::catalog::CatalogEntry;
+use stube_ml_proto::client::ImagePart;
+use stube_ml_proto::wire::{ImageEmbeddings, ImageError, ImageResult};
+use stube_sdk::db::sqlx;
+use stube_sdk::jobs::{JobCtx, JobHandler, JobOutcome};
+use stube_sdk::scope::{HouseholdTx, TxScope};
+use stube_sdk::{BoxFuture, ModuleCtx};
+use tokio::time::Instant;
+use uuid::Uuid;
+
+use super::{DUE, Reading, database, start_if_due};
+use crate::derive::cancellation_requested;
+use crate::extract::{permanent, retry};
+use crate::ml::{Worker, WorkerState};
+
+/// The most photos in one call of the worker, and the most bytes of their previews.
+const PHOTOS: i64 = 16;
+const BYTES: i64 = 64 * 1024 * 1024;
+
+/// How long one job reads before it lets other households go first.
+const BUDGET: Duration = Duration::from_secs(240);
+
+pub(super) struct Handler {
+    reading: Reading,
+    pub(super) budget: Duration,
+}
+
+impl Handler {
+    pub(super) const fn new(reading: Reading) -> Self {
+        Self {
+            reading,
+            budget: BUDGET,
+        }
+    }
+}
+
+impl JobHandler for Handler {
+    fn run(&self, job: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
+        let (reading, budget) = (self.reading.clone(), self.budget);
+        Box::pin(async move {
+            match read(&reading, &job, budget).await {
+                Ok(()) => JobOutcome::Done,
+                Err(outcome) => outcome,
+            }
+        })
+    }
+}
+
+/// Reads batch after batch until no photo waits, `budget` has passed or the job is cancelled.
+async fn read(reading: &Reading, job: &JobCtx, budget: Duration) -> Result<(), JobOutcome> {
+    let Some(worker) = reading.worker().await? else {
+        return Ok(());
+    };
+    let ctx = reading.ctx()?;
+    let scope = job.scope().ok_or_else(|| permanent("wrong-scope"))?;
+    if worker.state().await != WorkerState::Ready {
+        return Err(retry("ml-unavailable"));
+    }
+    let started = Instant::now();
+    loop {
+        let Some(batch) = Batch::claim(ctx, &scope).await? else {
+            return Ok(());
+        };
+        let read = batch.read(reading, worker, job, &scope).await;
+        let outcomes = match read {
+            Ok(outcomes) => outcomes,
+            Err(outcome) => {
+                batch.release(ctx, &scope).await?;
+                return Err(outcome);
+            }
+        };
+        match batch.write(ctx, &scope, worker.model(), outcomes).await {
+            Ok(true) => {}
+            Ok(false) => return Ok(()),
+            Err(outcome) => {
+                batch.release(ctx, &scope).await?;
+                return Err(outcome);
+            }
+        }
+        if started.elapsed() >= budget || cancellation_requested(job) {
+            return go_on_later(ctx, job, &scope).await;
+        }
+    }
+}
+
+/// Ends this job and queues the next one when photos still wait.
+async fn go_on_later(ctx: &ModuleCtx, job: &JobCtx, scope: &TxScope) -> Result<(), JobOutcome> {
+    let mut tx = ctx.begin(scope).await.map_err(|_| database())?;
+    start_if_due(ctx, &mut tx).await?;
+    job.complete_in(&mut tx)
+        .await
+        .map_err(|_| retry("lease-lost"))?;
+    tx.commit().await.map_err(|_| database())
+}
+
+/// What became of one photo of a batch.
+enum Outcome {
+    Read(Vec<f32>),
+    /// It is not ready or in the trash. It waits for its next preview.
+    NoPreview,
+    Failed(&'static str),
+}
+
+/// Photos that only this job reads, for five minutes.
+struct Batch {
+    token: Uuid,
+    /// Each photo with the revision that was claimed.
+    photos: BTreeMap<Uuid, i64>,
+}
+
+impl Batch {
+    /// Claims the next photos: at most [`PHOTOS`], and only as many as fit in [`BYTES`].
+    async fn claim(ctx: &ModuleCtx, scope: &TxScope) -> Result<Option<Self>, JobOutcome> {
+        let mut tx = ctx.begin(scope).await.map_err(|_| database())?;
+        let waiting: Vec<(Uuid, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT s.asset_id, a.revision, coalesce(d.bytes, 0) \
+             FROM m_photos.ml_asset_state s \
+             JOIN m_photos.assets a ON a.household_id = s.household_id AND a.id = s.asset_id \
+             LEFT JOIN m_photos.derivatives d ON d.household_id = s.household_id \
+               AND d.asset_id = s.asset_id AND d.variant = 'preview' AND d.format = 'jpeg' \
+             WHERE s.household_id = $1 AND {DUE} \
+             ORDER BY s.from_library, s.next_attempt_at, s.asset_id LIMIT $2 \
+             FOR UPDATE OF s SKIP LOCKED"
+        )))
+        .bind(tx.household())
+        .bind(PHOTOS)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|_| database())?;
+        let mut bytes = 0;
+        let mut photos = BTreeMap::new();
+        for (asset, revision, preview) in waiting {
+            bytes += preview;
+            if bytes > BYTES && !photos.is_empty() {
+                break;
+            }
+            photos.insert(asset, revision);
+        }
+        if photos.is_empty() {
+            return Ok(None);
+        }
+        let batch = Self {
+            token: Uuid::now_v7(),
+            photos,
+        };
+        sqlx::query(
+            "UPDATE m_photos.ml_asset_state \
+             SET claimed_until = now() + interval '5 minutes', claim_token = $3 \
+             WHERE household_id = $1 AND asset_id = ANY($2)",
+        )
+        .bind(tx.household())
+        .bind(batch.assets())
+        .bind(batch.token)
+        .execute(tx.conn())
+        .await
+        .map_err(|_| database())?;
+        tx.commit().await.map_err(|_| database())?;
+        Ok(Some(batch))
+    }
+
+    fn assets(&self) -> Vec<Uuid> {
+        self.photos.keys().copied().collect()
+    }
+
+    /// Asks the worker about every photo that has a preview.
+    async fn read(
+        &self,
+        reading: &Reading,
+        worker: &Worker,
+        job: &JobCtx,
+        scope: &TxScope,
+    ) -> Result<BTreeMap<Uuid, Outcome>, JobOutcome> {
+        let mut outcomes = BTreeMap::new();
+        let mut asked = Vec::new();
+        let mut images = Vec::new();
+        for asset in self.assets() {
+            match reading.store.preview(scope, asset).await {
+                Ok(preview) => {
+                    asked.push(asset);
+                    images.push(ImagePart::new("preview.jpg", "image/jpeg", preview.into()));
+                }
+                Err(problem) if problem.status() == http::StatusCode::NOT_FOUND => {
+                    outcomes.insert(asset, Outcome::NoPreview);
+                }
+                Err(_) => {
+                    outcomes.insert(asset, Outcome::Failed("preview-unreadable"));
+                }
+            }
+        }
+        if asked.is_empty() {
+            return Ok(outcomes);
+        }
+        let model = worker.model();
+        let answer = tokio::select! {
+            biased;
+            () = job.cancelled() => return Err(retry("cancelled")),
+            answer = worker.client().image_embeddings(&model.key, images) => answer,
+        };
+        let answer = answer.map_err(|error| {
+            tracing::warn!(%error, "the photo worker could not read a batch");
+            retry("ml-unavailable")
+        })?;
+        if !fits(&answer, model, asked.len()) {
+            tracing::warn!(model = %model.key, "the photo worker's answer does not fit the question");
+            return Err(retry("ml-unavailable"));
+        }
+        let results = answer.results.into_iter().map(|result| match result {
+            ImageResult::Embedding { embedding } => Outcome::Read(embedding),
+            ImageResult::Failed { error } => Outcome::Failed(match error {
+                ImageError::Invalid => "image-invalid",
+                ImageError::TooLarge => "image-too-large",
+                ImageError::Unsupported => "image-unsupported",
+            }),
+        });
+        outcomes.extend(asked.into_iter().zip(results));
+        Ok(outcomes)
+    }
+
+    /// Stores `outcomes`. A photo that changed or was deleted meanwhile is left out; if it is
+    /// still there, it is read again. Returns `false`, with nothing stored, when the household
+    /// has switched the search off.
+    async fn write(
+        &self,
+        ctx: &ModuleCtx,
+        scope: &TxScope,
+        model: &CatalogEntry,
+        outcomes: BTreeMap<Uuid, Outcome>,
+    ) -> Result<bool, JobOutcome> {
+        let mut tx = ctx.begin(scope).await.map_err(|_| database())?;
+        let on: Option<bool> = sqlx::query_scalar(
+            "SELECT semantic_on FROM m_photos.ml_household_state WHERE household_id = $1 FOR SHARE",
+        )
+        .bind(tx.household())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|_| database())?;
+        let on = on == Some(true);
+        if on {
+            let stored = self.store(&mut tx, model, outcomes).await;
+            let read = stored.map_err(|error| {
+                tracing::warn!(%error, "what the photo worker read could not be stored");
+                database()
+            })?;
+            crate::search::refresh(ctx, &mut tx, &read)
+                .await
+                .map_err(|_| retry(crate::search::INDEX_FAILED))?;
+        }
+        self.release_in(&mut tx).await.map_err(|_| database())?;
+        tx.commit().await.map_err(|_| database())?;
+        Ok(on)
+    }
+
+    /// Returns the photos that have a new vector.
+    async fn store(
+        &self,
+        tx: &mut HouseholdTx,
+        model: &CatalogEntry,
+        outcomes: BTreeMap<Uuid, Outcome>,
+    ) -> Result<Vec<Uuid>, sqlx::Error> {
+        // The photo before its row, as `photos.derive` and a deletion lock them. The lock keeps
+        // a photo until this is stored. One that somebody else holds is changing: waiting for
+        // it while holding others could end in a deadlock.
+        let mut unchanged: BTreeMap<Uuid, i64> = sqlx::query_as(
+            "SELECT id, revision FROM m_photos.assets \
+             WHERE household_id = $1 AND id = ANY($2) FOR SHARE SKIP LOCKED",
+        )
+        .bind(tx.household())
+        .bind(self.assets())
+        .fetch_all(tx.conn())
+        .await?
+        .into_iter()
+        .collect();
+        unchanged.retain(|asset, revision| self.photos.get(asset) == Some(revision));
+        let mut read = Vec::new();
+        for (asset, outcome) in outcomes {
+            let Some(&revision) = unchanged.get(&asset) else {
+                continue;
+            };
+            match outcome {
+                Outcome::Read(vector) => {
+                    if self
+                        .store_vector(tx, model, asset, revision, &vector)
+                        .await?
+                    {
+                        read.push(asset);
+                    }
+                }
+                Outcome::NoPreview => {
+                    self.settle(
+                        tx,
+                        asset,
+                        "last_error = 'preview-missing', next_attempt_at = 'infinity'",
+                    )
+                    .await?;
+                }
+                Outcome::Failed(code) => {
+                    sqlx::query(
+                        "UPDATE m_photos.ml_asset_state SET last_error = $4, \
+                           next_attempt_at = now() + interval '10 minutes' \
+                         WHERE household_id = $1 AND asset_id = $2 AND claim_token = $3",
+                    )
+                    .bind(tx.household())
+                    .bind(asset)
+                    .bind(self.token)
+                    .bind(code)
+                    .execute(tx.conn())
+                    .await?;
+                }
+            }
+        }
+        Ok(read)
+    }
+
+    /// `false` when this batch no longer holds the photo.
+    async fn store_vector(
+        &self,
+        tx: &mut HouseholdTx,
+        model: &CatalogEntry,
+        asset: Uuid,
+        revision: i64,
+        vector: &[f32],
+    ) -> Result<bool, sqlx::Error> {
+        let done = "clip_needed = false, clip_failures = 0, last_error = NULL";
+        if !self.settle(tx, asset, done).await? {
+            return Ok(false);
+        }
+        sqlx::query(
+            "DELETE FROM m_photos.ml_asset_embeddings WHERE household_id = $1 AND asset_id = $2",
+        )
+        .bind(tx.household())
+        .bind(asset)
+        .execute(tx.conn())
+        .await?;
+        sqlx::query(
+            "INSERT INTO m_photos.ml_asset_embeddings \
+               (household_id, asset_id, model_key, asset_revision, embedding) \
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(tx.household())
+        .bind(asset)
+        .bind(model.key.to_string())
+        .bind(revision)
+        .bind(vector)
+        .execute(tx.conn())
+        .await?;
+        Ok(true)
+    }
+
+    /// Sets `change` on the row of `asset`; `false` when this batch no longer holds it.
+    async fn settle(
+        &self,
+        tx: &mut HouseholdTx,
+        asset: Uuid,
+        change: &'static str,
+    ) -> Result<bool, sqlx::Error> {
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE m_photos.ml_asset_state SET {change} \
+             WHERE household_id = $1 AND asset_id = $2 AND claim_token = $3"
+        )))
+        .bind(tx.household())
+        .bind(asset)
+        .bind(self.token)
+        .execute(tx.conn())
+        .await?;
+        Ok(row.rows_affected() == 1)
+    }
+
+    /// Gives the photos back unread.
+    async fn release(&self, ctx: &ModuleCtx, scope: &TxScope) -> Result<(), JobOutcome> {
+        let mut tx = ctx.begin(scope).await.map_err(|_| database())?;
+        self.release_in(&mut tx).await.map_err(|_| database())?;
+        tx.commit().await.map_err(|_| database())
+    }
+
+    async fn release_in(&self, tx: &mut HouseholdTx) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE m_photos.ml_asset_state SET claimed_until = NULL, claim_token = NULL \
+             WHERE household_id = $1 AND asset_id = ANY($2) AND claim_token = $3",
+        )
+        .bind(tx.household())
+        .bind(self.assets())
+        .bind(self.token)
+        .execute(tx.conn())
+        .await?;
+        Ok(())
+    }
+}
+
+/// Whether `answer` has one usable result of `model` for each of `asked` pictures.
+fn fits(answer: &ImageEmbeddings, model: &CatalogEntry, asked: usize) -> bool {
+    let usable = |result: &ImageResult| match result {
+        ImageResult::Embedding { embedding } => {
+            embedding.len() == model.dimension && embedding.iter().all(|value| value.is_finite())
+        }
+        ImageResult::Failed { .. } => true,
+    };
+    answer.model == model.key && answer.results.len() == asked && answer.results.iter().all(usable)
+}
