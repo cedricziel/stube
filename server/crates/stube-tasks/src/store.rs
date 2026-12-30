@@ -12,6 +12,7 @@ use stube_sdk::{
     collections::{
         Collections,
         added::{Added, Row},
+        hold_access,
     },
     db::sqlx,
 };
@@ -29,6 +30,17 @@ pub(crate) const ADDED: Added = Added::new("tasks", "added", "lists");
 /// everyone alike: search, exports and links.
 pub(crate) const HOUSEHOLD: &str =
     "(list_id IS NULL OR list_id IN (SELECT id FROM household_lists))";
+
+/// What a request does to the access of others until its transaction ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Hold {
+    /// It only reads.
+    Nothing,
+    /// It writes, beside others that write.
+    Together,
+    /// It changes access itself, so one of these runs at a time in a household.
+    Alone,
+}
 
 /// A transaction with the lists that the caller may use.
 #[derive(Debug)]
@@ -87,11 +99,21 @@ fn missing() -> Problem {
 }
 
 impl Store {
-    /// Checks live access before any read, mutation or replay.
+    /// Checks live access before a read. A request that writes or repeats an answer uses
+    /// [`Self::holding`].
     ///
     /// # Errors
     /// Requires an account that may use a list, and a working database.
     pub async fn open(ctx: &ModuleCtx, principal: &Principal) -> Result<Self, Problem> {
+        Self::holding(ctx, principal, Hold::Nothing).await
+    }
+
+    /// Checks live access, which stays as it is until the transaction ends.
+    pub(crate) async fn holding(
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        hold: Hold,
+    ) -> Result<Self, Problem> {
         let scope = TxScope::from_principal(principal)?;
         let household = ObjectRef::new("core/household", scope.household().uuid());
         let mut tx = ctx.begin(&scope).await?;
@@ -99,6 +121,12 @@ impl Store {
             .account_id()
             .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
         let private = PRIVATE.open(ctx, &mut tx, principal, "edit").await?.private;
+        if hold == Hold::Alone {
+            ctx.authz()?.write(&mut tx, principal, &[], &[]).await?;
+        }
+        if hold != Hold::Nothing {
+            hold_access(ctx, &mut tx, principal).await?;
+        }
         let household = ctx
             .authz()?
             .check(&mut tx, principal, "edit", &household)

@@ -696,3 +696,19 @@ Requires: photos-album-leave-household group 1
 - [x] 66.3 Make Delete album look like what it does, apart from Cancel and Save. Failing test `delete_album_stands_apart_in_the_danger_colour` in `clients/apps/photos/test/albums_list_screen_test.dart`.
 - [x] 66.4 Keep the people of Share album on screen at large text, whatever the explanations' length. Failing test `people_come_before_the_explanations_at_large_text` in `clients/apps/photos/test/album_share_view_test.dart`.
 - [x] 66.5 Box every field through the theme, keeping the line on search and filter fields. Failing tests `text_fields_are_boxed_and_filter_fields_are_not_light` and `_dark` in `clients/packages/stube_ui/test/theme_test.dart`.
+
+## 67. Photos app: a link to one photo (scope `app-photos`)
+
+- [x] 67.1 Share link from the viewer: the sheet, its rules and words; prove with failing tests `photos_library_link_test.dart` and `sharing_client_test.dart::a_link_is_asked_for_made_listed_and_ended`.
+- [x] 67.2 Shared links at the foot of My albums, and the page that ends them; prove with failing tests `photos_shared_links_test.dart` and `sharing_client_test.dart::the_links_to_photos_come_newest_first`.
+
+## 68. Photos app: backup is offered after the first sign-in (scope `app-photos`)
+
+Replaces the gate of 17.1b, which showed an injected flow to every signed-in session until it was skipped in that run. Production passed no ports then; it now offers the step with the ports of the Backup screen (`PhotosBackup.ports`).
+
+- [x] 68.1 After a sign-in, offer the setup page in the person's language, with "Not now", until the account answers it ("Not now" or a backup set up); never for an account that was on the phone at app start without being offered it, or has a backup there. Failing tests `a_step_the_app_was_killed_on_is_shown_again`, `the_system_back_is_no_answer`, `a_backup_set_up_from_the_step_is_an_answer`, `the_iphone_is_not_told_about_photo_places`, `the_first_sign_in_offers_backup_once`, `a_session_from_before_is_never_offered_it`, `an_account_with_a_backup_is_not_offered_it`, `the_step_is_in_german` and `production_offers_it` in `clients/apps/photos/test/app_root_backup_onboarding_test.dart`.
+
+## 69. Photos app: the Backup page at a glance (scope `app-photos`)
+
+- [x] 69.1 The photo access page shows what each answer to the system question means as rows before it asks, with Android's location warning as a fourth row on Android only. Failing tests `access_choices_are_three_rows_before_the_system_question` in `clients/apps/photos/test/photos_backup_onboarding_test.dart`, `every_reason_says_sie_when_asked_to` in `clients/apps/photos/test/photos_backup_setup_german_test.dart` and `access_rows_are_whole_on_a_narrow_phone` in `clients/apps/photos/test/large_text_test.dart`.
+

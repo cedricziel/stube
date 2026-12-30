@@ -7,9 +7,12 @@
     EmptyState,
     formAboveKeyboard,
     itemMenu,
+    listMembers,
     Menu,
     MenuButton,
     ProblemView,
+    ShareDialog,
+    sharesWithMe,
     Spinner,
     TextField,
     type MenuItem,
@@ -23,12 +26,14 @@
     isId,
     isMine,
     nameOf,
+    ofOther,
     partOf,
     photoOf,
     problemOf,
     read,
     signedOut,
     within,
+    withPeople,
     type Book,
     type Card,
     type Outcome,
@@ -45,6 +50,7 @@
   import type { Result } from "./form.ts";
   import { keepHidden, lastHidden } from "./hiding.ts";
   import Import from "./Import.svelte";
+  import LeaveBook from "./LeaveBook.svelte";
   import List from "./List.svelte";
   import Move from "./Move.svelte";
   import Naming from "./Naming.svelte";
@@ -59,12 +65,21 @@
 
   let rows = $state.raw<Row[]>();
   let cursor = $state.raw<string | null>(null);
-  /** The address books that this person can use. */
-  let places = $state.raw<Book[]>();
+  /** The address books that this person can use, as the server lists them. */
+  let listed = $state.raw<Book[]>();
+  /** The people of the household, once a book is about more than this person. */
+  let names = $state.raw<ReadonlyMap<string, string>>(new Map());
+  /** The shares that name this person, by address book. */
+  let shares = $state.raw<ReadonlyMap<string, string>>(new Map());
+  const places = $derived(
+    listed?.map((book) => withPeople(book, names, shares)),
+  );
+  /** Those that a contact can go into. */
+  const writable = $derived(places?.filter(({ can_change }) => can_change));
   /** Two fit above the list. More open in a window of their own. */
   const many = $derived(places !== undefined && places.length > 2);
   /** A guest has no part in the household's book, and adds none. */
-  const member = $derived(places?.some((book) => !isMine(book)) ?? false);
+  const member = $derived(places?.some(({ kind }) => kind === "shared") ?? false);
   /** The IDs of the books that the person does not want to see. */
   let hidden = $state.raw<string[]>(untrack(() => lastHidden(ctx.session)));
   const visible = $derived(places?.filter(({ id }) => !hidden.includes(id)));
@@ -73,6 +88,8 @@
   /** The address book that gets a name: a new one, or this. */
   let naming = $state.raw<{ book?: Book }>();
   let deleting = $state.raw<Book>();
+  let sharing = $state.raw<Book>();
+  let leaving = $state.raw<Book>();
   let restoring = $state(false);
   let query = $state("");
   /** The search that `rows` answers. */
@@ -126,7 +143,9 @@
     generation++;
     clearTimeout(timer);
     rows = undefined;
-    places = undefined;
+    listed = undefined;
+    names = new Map();
+    shares = new Map();
     cursor = null;
     query = "";
     shown = "";
@@ -137,6 +156,8 @@
     choosing = false;
     naming = undefined;
     deleting = undefined;
+    sharing = undefined;
+    leaving = undefined;
     restoring = false;
     if (form) void leaveForm();
     selected = undefined;
@@ -300,10 +321,25 @@
     root?.querySelector<HTMLElement>("[role=listbox]")?.focus();
   }
 
+  /**
+   * After a refusal, nothing stays on screen that the person may have lost. When others share
+   * address books with them, it may be about one of those only, which the list then shows.
+   */
+  function lose(refusal: ProblemError) {
+    const [some, edited] = [places?.some(ofOther), form !== undefined];
+    clear();
+    if (!some) {
+      problem = refusal;
+      return;
+    }
+    notice = "You cannot do this any more, so nothing was changed.";
+    if (!edited) void back();
+    void refresh();
+  }
+
   function refuse(refusal: ProblemError) {
     if (denied(refusal)) {
-      clear();
-      problem = refusal;
+      lose(refusal);
       return;
     }
     notice = "This contact is not in the address book any more.";
@@ -343,16 +379,13 @@
   }
 
   const placeOf = ({ book }: Ref) => places?.find(({ id }) => id === book);
-  const mineIs = (contact: Ref) => {
-    const book = placeOf(contact);
-    return book !== undefined && isMine(book);
-  };
   /** Where a contact can move to. */
   const placesFor = ({ book }: Ref) =>
-    (places ?? []).filter(({ id }) => id !== book);
+    (writable ?? []).filter(({ id }) => id !== book);
 
   /** What can be done with a contact: its page and its menu draw the same. */
   function actionsOf(contact: Ref, card?: Card): MenuItem[] {
+    if (placeOf(contact)?.can_change === false) return [];
     const on = (then: (card: Card) => void) => () => {
       if (card) then(card);
       else void act(contact, then);
@@ -393,9 +426,44 @@
   }
   /** The address books there are now. One that is gone is no longer hidden either. */
   function know(all: Book[]) {
-    places = all;
+    listed = all;
+    void learnNames(all);
+    void learnShares(all);
     const there = hidden.filter((id) => all.some((book) => book.id === id));
     if (there.length < hidden.length) hide(there);
+  }
+  /** Asked again after a wait, in which the page may have been cleared. */
+  const isListed = () => listed !== undefined;
+  /** Without names the page says that there are other people, and how many. */
+  async function learnNames(all: Book[]) {
+    const ids = all.flatMap((book) => [
+      ...(ofOther(book) && book.owner ? [book.owner] : []),
+      ...(book.people ?? []),
+    ]);
+    if (ids.every((id) => names.has(id))) return;
+    try {
+      const members = await listMembers(ctx.api, ctx.signal);
+      if (isListed())
+        names = new Map(
+          members.map(({ id, display_name }) => [id, display_name]),
+        );
+    } catch {
+      // The next refresh asks again.
+    }
+  }
+  /** Until the answer, leaving an address book is not offered. */
+  async function learnShares(all: Book[]) {
+    if (!all.some(ofOther)) return;
+    try {
+      const received = await sharesWithMe(ctx.api, ctx.signal);
+      if (!isListed()) return;
+      const mine = received.filter(
+        ({ subject }) => subject === ctx.session.accountId,
+      );
+      shares = new Map(mine.map(({ id, object }) => [object.id, id]));
+    } catch {
+      // The next refresh asks again.
+    }
   }
   /** What a person just put somewhere is never hidden from them. */
   function reveal(book: string | undefined) {
@@ -446,8 +514,13 @@
   }
   /** What can be done with an address book, apart from hiding it. */
   const stepsOf = (book: Book): MenuItem[] => [
-    ...(book.kind === "added"
+    ...(book.mine
       ? [
+          {
+            id: "share",
+            label: "Share address book",
+            onselect: () => void closeBooks().then(() => (sharing = book)),
+          },
           {
             id: "rename",
             label: "Rename",
@@ -456,7 +529,17 @@
         ]
       : []),
     saveOf(book),
-    ...(book.kind === "added"
+    ...(book.share !== undefined
+      ? [
+          {
+            id: "leave",
+            label: "Leave address book",
+            danger: true,
+            onselect: () => void closeBooks().then(() => (leaving = book)),
+          },
+        ]
+      : []),
+    ...(book.mine
       ? [
           {
             id: "delete",
@@ -472,19 +555,18 @@
   function changedBook(words: string, book?: Book, refusal?: ProblemError) {
     naming = undefined;
     restoring = false;
-    if (refusal) {
-      clear();
-      problem = refusal;
-    } else if (book) {
+    if (refusal) lose(refusal);
+    else if (book) {
       reveal(book.id);
       ctx.toast(`${nameOf(book)} ${words}`);
       void refresh();
     }
   }
 
-  async function deletedBook(outcome: Outcome) {
-    const book = deleting;
+  /** After a question whose yes takes this address book away from the person. */
+  async function lostBook(book: Book | undefined, outcome: Outcome, words: string) {
     deleting = undefined;
+    leaving = undefined;
     if (!book || outcome.result === "cancelled") return;
     if (outcome.result === "denied") {
       changedBook("", undefined, outcome.problem);
@@ -493,7 +575,7 @@
     const within = marked?.book === book.id;
     void refresh();
     if (within) await back();
-    ctx.toast(`${nameOf(book)} deleted`);
+    ctx.toast(`${nameOf(book)} ${words}`);
   }
   const menuName = $derived(
     asked && ("href" in asked.of ? asked.of.name : nameOf(asked.of)),
@@ -526,8 +608,7 @@
   ) {
     const changed = form?.card;
     if (about instanceof ProblemError) {
-      clear();
-      problem = about;
+      lose(about);
       return;
     }
     returned = true;
@@ -556,8 +637,7 @@
     asking = undefined;
     if (ctx.signal.aborted || outcome.result === "cancelled") return;
     if (outcome.result === "denied") {
-      clear();
-      problem = outcome.problem;
+      lose(outcome.problem);
       return;
     }
     if (outcome.result === "changed") {
@@ -595,9 +675,17 @@
       ? "with a lock"
       : "marked Private",
   );
+  /** One that somebody added is shared, so the household is not all there is to say. */
+  const mixed = $derived(
+    visible?.some((book) => book.kind === "added" && !isMine(book)),
+  );
   /** Who sees what is in the list. */
   const seen = $derived(
-    !visible?.some(isMine)
+    mixed
+      ? visible?.some(isMine)
+        ? `Only you see contacts ${marks}. Other people see the rest.`
+        : "Other people see these contacts too."
+      : !visible?.some(isMine)
       ? "Everyone in your household except guests sees these contacts."
       : visible.every(isMine)
         ? "Only you see these contacts in Stube."
@@ -739,7 +827,7 @@
             use:itemMenu={{
               items: "[data-book]",
               ask: (item, at) => {
-                const of = places?.find(
+                const of = places.find(
                   ({ id }) => id === item.getAttribute("data-book"),
                 );
                 if (of) asked = { of, at };
@@ -757,7 +845,11 @@
             {rows}
             mark={(row: Row) => {
               const book = placeOf(row);
-              return book && isMine(book) ? nameOf(book) : undefined;
+              return book && book.kind !== "shared" ? nameOf(book) : undefined;
+            }}
+            alone={(row: Row) => {
+              const book = placeOf(row);
+              return book !== undefined && isMine(book);
             }}
             selected={form && !form.card ? undefined : marked}
             letters={shown === ""}
@@ -804,7 +896,7 @@
           <Import
             bind:this={view}
             {ctx}
-            places={places ?? []}
+            places={writable ?? []}
             route={IMPORT}
             done={(result: Result, about?: ProblemError | { book: string }) =>
               void closed(result, about)}
@@ -815,7 +907,7 @@
               bind:this={view}
               {ctx}
               card={form.card}
-              places={places ?? []}
+              places={(form.card ? places : writable) ?? []}
               route={form.route}
               lost={out}
               done={(result: Result, about?: Ref | ProblemError) =>
@@ -904,7 +996,31 @@
     <DeleteBook
       {ctx}
       book={deleting}
-      done={(outcome: Outcome) => void deletedBook(outcome)}
+      done={(outcome: Outcome) => void lostBook(deleting, outcome, "deleted")}
+    />
+  {/if}
+  {#if leaving}
+    <LeaveBook
+      {ctx}
+      book={leaving}
+      done={(outcome: Outcome) => void lostBook(leaving, outcome, "left")}
+    />
+  {/if}
+  {#if sharing}
+    {@const { id, name } = sharing}
+    <ShareDialog
+      {ctx}
+      object={id}
+      collection={{
+        name,
+        kind: "address book",
+        one: "contact",
+        many: "contacts",
+      }}
+      count={async () =>
+        (await books(ctx)).find((one) => one.id === id)?.contacts}
+      done={() => (sharing = undefined)}
+      onchange={() => void refresh()}
     />
   {/if}
   {#if restoring}
@@ -965,7 +1081,7 @@
     <Delete
       {ctx}
       card={asking.card}
-      own={mineIs(asking.card)}
+      book={placeOf(asking.card)}
       bind:busy={sending}
       done={(outcome: Outcome) => void answered(outcome)}
     />

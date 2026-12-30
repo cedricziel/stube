@@ -562,6 +562,7 @@ async fn shopping_cursor_is_personal() {
     assert_eq!(end.next_cursor, None);
 }
 
+mod access;
 mod chores;
 mod private;
 mod shopping_action;
@@ -582,6 +583,8 @@ async fn export_names_who_does_a_weekly_task() {
             .await
             .unwrap();
         let tasks: Value = serde_json::from_slice(&archive.1).unwrap();
-        assert_eq!(tasks[0]["assignee"], named);
+        assert_eq!(tasks.as_array().unwrap().len(), 1);
+        // A key that is missing would read as null.
+        assert_eq!(tasks[0].get("assignee"), Some(&named));
     }
 }

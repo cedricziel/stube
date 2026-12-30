@@ -5,12 +5,12 @@
 
 #[path = "common/inprocess.rs"]
 mod inprocess;
+#[path = "common/mounted_photo.rs"]
+mod mounted_photo;
 #[path = "common/net.rs"]
 mod net;
 #[path = "parity/mod.rs"]
 mod parity;
-#[path = "common/photos_tools.rs"]
-mod photos_tools;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -46,12 +46,13 @@ impl World {
         let disk = tempfile::tempdir().unwrap();
         let media = disk.path().canonicalize().unwrap().join("media");
         std::fs::create_dir(&media).unwrap();
-        std::fs::write(media.join("lighthouse.jpg"), b"photo").unwrap();
+        std::fs::write(media.join("lighthouse.jpg"), mounted_photo::photo()).unwrap();
         std::fs::write(media.join("song.flac"), b"song").unwrap();
         let mut env: Vec<(String, String)> = ["FILES", "PHOTOS", "MUSIC"]
             .map(|module| (format!("STUBE_MODULES__{module}__ENABLED"), "true".into()))
             .into();
-        env.extend(photos_tools::startup_env());
+        let decoders = mounted_photo::decoders();
+        env.extend(decoders.map(|(name, value)| (name.to_owned(), value)));
         for (name, value) in [
             ("PATH", media.to_str().unwrap()),
             ("READ_ONLY", "true"),
@@ -187,8 +188,9 @@ impl World {
     }
 }
 
-/// Photos and Music know both files as being there.
-const HERE: &str = "SELECT (SELECT count(*) = 1 FROM m_photos.assets WHERE trashed_at IS NULL) \
+/// Photos and Music know both files as being there, and Photos has read the photo.
+const HERE: &str = "SELECT (SELECT count(*) = 1 FROM m_photos.assets \
+       WHERE trashed_at IS NULL AND state = 'ready') \
      AND (SELECT count(*) = 1 FROM m_music.tracks WHERE trashed_at IS NULL) \
      AND (SELECT bool_and(state = 'ready') FROM m_files.mounts)";
 /// Both files are gone, and both modules know.
@@ -201,9 +203,9 @@ const KEPT: &str = "SELECT (SELECT count(*) = 1 FROM m_photos.asset_account_stat
      AND (SELECT count(*) = 1 FROM m_music.playlist_entries) \
      AND (SELECT count(*) = 1 FROM m_music.annotations WHERE starred_at IS NOT NULL)";
 
-/// A stored preview of the photo.
-const PREVIEW: &str = "SELECT (SELECT count(*) = 1 FROM m_photos.derivatives) \
-     AND (SELECT count(*) = 1 FROM core.blob_refs WHERE owner_module = 'photos')";
+/// The stored previews of the photo.
+const PREVIEWS: &str = "SELECT (SELECT count(*) = 2 FROM m_photos.derivatives) \
+     AND EXISTS (SELECT FROM core.blob_refs WHERE owner_module = 'photos')";
 /// Photos and Music have dropped both files and what was made of them.
 const DROPPED: &str = "SELECT NOT EXISTS (SELECT FROM m_photos.assets) \
      AND NOT EXISTS (SELECT FROM m_photos.derivatives) \
@@ -223,9 +225,8 @@ async fn what_people_made_survives_a_missed_scan_and_ends_after_thirty_days() {
     let file = w.id("SELECT file_id FROM m_photos.assets").await;
     let track = w.id("SELECT id FROM m_music.tracks").await;
     let mut admin = PgConnection::connect(w.f.admin_url()).await.unwrap();
-    // Photos does not read mounted photos yet, and Music has no way to make a playlist yet.
+    // Music has no way to make a playlist yet.
     for made in [
-        "UPDATE m_photos.assets SET state = 'ready', width = 4, height = 3",
         "INSERT INTO m_music.playlists (household_id, id, owner_account_id, name) \
          SELECT household_id, id, $1, 'Kitchen' FROM m_music.tracks",
         "INSERT INTO m_music.playlist_entries (household_id, playlist_id, entry_id, position, \
@@ -293,25 +294,13 @@ async fn what_people_made_survives_a_missed_scan_and_ends_after_thirty_days() {
         assert_eq!(w.f.rest(who, "GET", &node, None).status, 200);
     }
 
-    w.f.admin_sql(&[
-        "INSERT INTO core.blobs (household_id, hash, size, sha256, state, unreferenced_since) \
-         SELECT household_id, decode(repeat('ab', 32), 'hex'), 9, decode(repeat('cd', 32), 'hex'), \
-           'present', NULL FROM m_photos.assets",
-        "INSERT INTO core.blob_refs (household_id, hash, owner_module, owner_type, owner_id) \
-         SELECT household_id, decode(repeat('ab', 32), 'hex'), 'photos', 'asset', id \
-         FROM m_photos.assets",
-        "INSERT INTO m_photos.derivatives (household_id, asset_id, variant, format, blob_hash, \
-           width, height, bytes) \
-         SELECT household_id, id, 'thumb', 'webp', repeat('ab', 32), 4, 3, 9 FROM m_photos.assets",
-    ])
-    .await;
     for name in names {
         std::fs::remove_file(w.media.join(name)).unwrap();
     }
     w.scan();
     w.until(AWAY).await;
     w.until(KEPT).await;
-    w.until(PREVIEW).await;
+    w.until(PREVIEWS).await;
 
     w.f.admin_sql(&[
         "UPDATE m_files.missing_nodes SET missing_since = now() - interval '31 days'",

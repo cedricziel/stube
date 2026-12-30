@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Unsaved } from "@stube/kept";
   import type { MenuItem } from "@stube/ui";
   import { Button, Dialog, Initial, MenuButton } from "@stube/ui";
   import type { Account, Household } from "../context/account.ts";
@@ -15,6 +16,7 @@
     toasts,
     onsettings,
     onshortcuts,
+    onnotes,
     captioned = false,
   }: {
     account: Account;
@@ -27,6 +29,8 @@
     onsettings?: (() => void) | undefined;
     /** Shows the keyboard shortcuts overview. */
     onshortcuts?: (() => void) | undefined;
+    /** Opens Notes, which sends the text that only this device has; absent without Notes. */
+    onnotes?: (() => void) | undefined;
     /** Names the button under its icon, as on a phone's bar. */
     captioned?: boolean;
   } = $props();
@@ -50,6 +54,24 @@
   };
 
   let pending = $state<{ label: string; run: () => void }>();
+  /** Set while the person is asked about text that a sign-out would delete. */
+  let losing = $state<Unsaved>();
+
+  async function askToSignOut(): Promise<void> {
+    const found = await account.unsaved();
+    if (found.here + found.elsewhere > 0) losing = found;
+    else
+      pending = {
+        label: t.account.signOut,
+        run: () => {
+          signOut(false);
+        },
+      };
+  }
+
+  function signOut(forget: boolean): void {
+    account.signOut({ forget }).catch(failed(t.account.signOutFailed));
+  }
 
   const items: MenuItem[] = $derived([
     ...(households ?? [{ ...household, role: "", current: true }]).map(
@@ -102,12 +124,7 @@
       label: t.account.signOut,
       danger: true,
       onselect: () => {
-        pending = {
-          label: t.account.signOut,
-          run: () => {
-            account.signOut().catch(failed(t.account.signOutFailed));
-          },
-        };
+        void askToSignOut();
       },
     },
   ]);
@@ -155,3 +172,60 @@
     {/snippet}
   </Dialog>
 {/if}
+
+{#if losing}
+  {@const { here, elsewhere } = losing}
+  <Dialog
+    open
+    title={t.account.question(t.account.signOut)}
+    description={t.account.unsaved(here + elsewhere)}
+    onclose={() => {
+      losing = undefined;
+    }}
+  >
+    {#if elsewhere}
+      <p>{t.account.unsavedElsewhere(elsewhere)}</p>
+    {/if}
+    <p>{t.account.otherTabs}</p>
+    <!-- Cancel is first, so that the dialog opens with the focus on it. -->
+    {#snippet actions()}
+      <Button
+        onclick={() => {
+          losing = undefined;
+        }}
+      >
+        {t.common.cancel}
+      </Button>
+      <Button
+        variant="danger"
+        onclick={() => {
+          losing = undefined;
+          signOut(true);
+        }}
+      >
+        {t.account.signOutAndDelete}
+      </Button>
+      {#if here && onnotes}
+        <Button
+          variant="primary"
+          onclick={() => {
+            losing = undefined;
+            onnotes();
+          }}
+        >
+          {t.account.saveFirst}
+        </Button>
+      {/if}
+    {/snippet}
+  </Dialog>
+{/if}
+
+<style>
+  p {
+    margin: 0;
+  }
+
+  p + p {
+    margin-block-start: var(--space-2);
+  }
+</style>

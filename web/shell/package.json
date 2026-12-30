@@ -9,6 +9,7 @@
     "dev": "vite"
   },
   "dependencies": {
+    "@stube/kept": "workspace:*",
     "@stube/sdk": "workspace:*",
     "@stube/system": "workspace:*",
     "@stube/tokens": "workspace:*",

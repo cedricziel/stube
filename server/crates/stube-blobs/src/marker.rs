@@ -47,6 +47,21 @@ impl BlobStore {
         }
     }
 
+    /// Returns when the object `key`, which was not found, is lost: the storage is there
+    /// and does not hold it.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::Backend`] when the storage is away, or was until now.
+    pub(crate) async fn confirm_lost(&self, key: &ObjectPath) -> Result<(), BlobError> {
+        self.check_storage().await?;
+        match self.backend().store().head(key).await {
+            Err(object_store::Error::NotFound { .. }) => Ok(()),
+            Err(e) => Err(BlobError::Backend(e.to_string())),
+            Ok(_) => Err(BlobError::Backend("the storage was away until now".into())),
+        }
+    }
+
     async fn recognize_storage(&self) -> Result<(), BlobError> {
         let known = self.recorded_id().await?;
         let marker = self.marker().await?;

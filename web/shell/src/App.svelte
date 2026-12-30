@@ -171,6 +171,7 @@
       });
   }
   const settings = $derived(apps.find((app) => app.id === "system:settings"));
+  const notes = $derived(apps.find((app) => app.id === "notes"));
 
   const loader = new ModuleLoader(untrack(() => loaderOptions));
 
@@ -264,6 +265,7 @@
       household={booted.manifest.household}
       toasts={shell.toasts}
       onsettings={settings && openApp.bind(null, settings)}
+      onnotes={notes && openApp.bind(null, notes)}
       onshortcuts={() => {
         overview = true;
       }}

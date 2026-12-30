@@ -24,7 +24,9 @@ import 'photos_new_albums.dart';
 import 'photos_search_albums_controller.dart';
 import 'photos_search_screen.dart' show photoFindShortcuts;
 import 'photos_send_copy.dart';
+import 'shared_links.dart';
 import 'texts/album_words.dart';
+import 'texts/viewer_words.dart';
 
 /// A session-scoped view of the albums the active account owns and of those shared with it.
 ///
@@ -181,6 +183,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   int _leftBehindRead = 0;
   bool _leftBehindOpen = false;
   final _leftBehindEntry = FocusNode();
+
+  /// The links the account made to photos; the row to them shows while there is one.
+  List<PhotoLink> _links = const [];
+  int _linksRead = 0;
+  bool _linksOpen = false;
+  final _linksEntry = FocusNode();
   String? _nextCursor;
   String? _failedCursor;
   bool _failedFirstPage = false;
@@ -242,7 +250,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       _openAlbum != null ||
       _editing != null ||
       _creating ||
-      _leftBehindOpen;
+      _leftBehindOpen ||
+      _linksOpen;
 
   /// Whether a system Back is for this section. The album picker sits on a page of its own.
   bool get _takesBack =>
@@ -265,6 +274,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       return;
     }
     if (_leftBehindOpen) return _closeLeftBehind();
+    if (_linksOpen) return _closeLinks();
     widget.onBack?.call();
   }
 
@@ -381,6 +391,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       _previews = null;
       _audiences.clear();
       _audienceAsked.clear();
+      _linksRead++;
+      _links = const [];
+      _linksOpen = false;
     }
   }
 
@@ -397,6 +410,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     _covers?.dispose();
     _previews?.dispose();
     _leftBehindEntry.dispose();
+    _linksEntry.dispose();
     _filterFocus.dispose();
     _filter.dispose();
     _nameFocus.dispose();
@@ -574,6 +588,44 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     _returnToList(opener);
   }
 
+  /// Reads the links for the row. Nobody asked for them, so a failure changes nothing.
+  Future<void> _loadLinks() async {
+    if (_linksOpen) return;
+    final session = widget.session;
+    final read = ++_linksRead;
+    bool current() =>
+        mounted &&
+        read == _linksRead &&
+        identical(session, widget.session) &&
+        widget.isSessionActive(session);
+    try {
+      final links = await SharingClient.forSession(
+        session,
+        httpClient: widget.httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: (_) async {},
+      ).myPhotoLinks();
+      if (current()) setState(() => _links = links);
+    } on Object {
+      // The row stays as it was.
+    }
+  }
+
+  void _openLinks() {
+    // An answer still under way would bring back a link ended there.
+    _linksRead++;
+    setState(() => _linksOpen = true);
+  }
+
+  void _closeLinks() {
+    final opener = _sectionFocus.hasFocus
+        ? (_links.isEmpty ? _newAlbum : _linksEntry)
+        : null;
+    if (opener != null) _sectionFocus.requestFocus();
+    setState(() => _linksOpen = false);
+    _returnToList(opener);
+  }
+
   void _showAlbumById(PhotosAlbumSummary album) {
     setState(() {
       _reviewing = false;
@@ -703,6 +755,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     _albumRowId = _openAlbum?.id;
     setState(() => _openAlbum = null);
     _returnToList(opener);
+    // Its photos may have been shared by link there.
+    if (!_shared && widget.addAssetIds == null) unawaited(_loadLinks());
   }
 
   void _leftAlbum() {
@@ -825,6 +879,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     }
     if (!_shared && replace && widget.addAssetIds == null) {
       unawaited(_loadLeftBehind());
+      unawaited(_loadLinks());
     }
   }
 
@@ -1469,6 +1524,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       _editing == null &&
       _openAlbum == null &&
       !_leftBehindOpen &&
+      !_linksOpen &&
       (_listed.isNotEmpty || (!_loading && _error == null));
 
   void _findAlbum() {
@@ -1539,7 +1595,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       action.offer(
         owner: this,
         offered: !_shared && _error == null,
-        onPressed: shown && !_leftBehindOpen && _canStartAlbum
+        onPressed: shown && !_leftBehindOpen && !_linksOpen && _canStartAlbum
             ? _startAlbum
             : null,
       );
@@ -1557,7 +1613,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       _editing == null &&
       _openAlbum == null &&
       _linkedId == null &&
-      !_leftBehindOpen;
+      !_leftBehindOpen &&
+      !_linksOpen;
 
   Future<void> _pullToRefresh() async {
     if (_canRefresh) await _loadFirstPage();
@@ -2050,6 +2107,25 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         fillsPage: widget.fillsPage,
       );
     }
+    if (_linksOpen) {
+      return SharedLinks(
+        key: ObjectKey(widget.session),
+        session: widget.session,
+        httpClient: widget.httpClient,
+        isSessionActive: widget.isSessionActive,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+        onRetryAfter: (delay) {
+          widget.onRetryAfter(widget.session, _now.add(delay));
+          _watchDeadline();
+        },
+        thumbnails: _covers ??= _coverLoader(widget.session),
+        onChanged: (links) => setState(() => _links = links),
+        onBack: _closeLinks,
+        enabled: remaining == null,
+        fillsPage: widget.fillsPage,
+        now: widget.now,
+      );
+    }
     if (!_started) {
       if (remaining == null) return StubeLoading(label: _says.loading);
       return Padding(
@@ -2294,6 +2370,20 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
               !_loadingMore &&
               (_nextCursor != null || _failedCursor != null))
             TextButton(onPressed: _loadNextPage, child: Text(_says.loadMore)),
+          if (_links.isNotEmpty &&
+              !_shared &&
+              query.isEmpty &&
+              widget.addAssetIds == null)
+            ListTile(
+              focusNode: _linksEntry,
+              contentPadding: AlbumPage.inset(context),
+              title: Text(
+                '${ViewerWords.of(context).sharedLinks} (${_links.length})',
+              ),
+              textColor: Theme.of(context).colorScheme.onSurfaceVariant,
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _openLinks,
+            ),
           if (_leftBehind.isNotEmpty &&
               !_shared &&
               query.isEmpty &&

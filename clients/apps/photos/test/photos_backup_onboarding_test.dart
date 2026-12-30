@@ -158,6 +158,43 @@ void main() {
       }),
     );
 
+    testWidgets(
+      'access_choices_are_three_rows_before_the_system_question',
+      (tester) async {
+        await open(tester, LibraryAccess.notDetermined);
+        final handle = tester.ensureSemantics();
+
+        for (final (title, line) in [
+          (
+            'All photos',
+            'All your photos and videos can be backed up, new ones too.',
+          ),
+          ('Selected photos', 'Only the ones you choose are backed up.'),
+          (
+            'Don’t allow',
+            'Nothing is backed up. You can allow access later in Settings.',
+          ),
+        ]) {
+          expect(find.text(title), findsOneWidget);
+          expect(find.text(line), findsOneWidget);
+          // A screen reader hears the choice and what it means together.
+          expect(tester.getSemantics(find.text(title)).label, '$title\n$line');
+        }
+        expect(
+          find.text('Photo location'),
+          defaultTargetPlatform == TargetPlatform.android
+              ? findsOneWidget
+              : findsNothing,
+        );
+        expect(fake.requests, isEmpty);
+        handle.dispose();
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      }),
+    );
+
     testWidgets('explains first and asks only when the person agrees, once', (
       tester,
     ) async {

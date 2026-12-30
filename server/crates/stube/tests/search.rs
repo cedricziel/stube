@@ -452,7 +452,7 @@ mod http {
             let queue: String = sqlx::query_scalar(
                 "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, \
                                         priority, vstart, state, max_attempts) \
-                 SELECT $2, household_id, queue, 'core.search-refold', module, '{}', \
+                 SELECT $2, household_id, 'default', 'core.search-refold', module, '{}', \
                         priority, vstart, 'pending', max_attempts \
                  FROM core.jobs WHERE household_id = $1 AND kind = 'core.search-index' \
                  ORDER BY created_at DESC LIMIT 1 \

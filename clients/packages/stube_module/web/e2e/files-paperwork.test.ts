@@ -39,14 +39,25 @@ const BILLS = [
   bill(22, "Electricity November.pdf", "Stadtwerke", "2026-11-03", 8420),
   bill(23, "Dentist.pdf", "Dr. Example", "2025-06-30", 14600),
 ];
+const NOTHING = { supplier: null, document_date: null, amount_minor: null, currency: null };
+/** Letters that nobody described yet, and what they got since. */
+const BARE = [bill(31, "Scan 1.pdf", "", "", 0), bill(32, "Scan 2.pdf", "", "", 0)].map((each) => ({
+  ...each,
+  paperwork: NOTHING as Record<keyof typeof NOTHING, unknown>,
+}));
 /** The core search, as far as the list of paperwork asks it. */
 function search(query: URLSearchParams): unknown {
+  const bare = BARE.filter(({ paperwork }) => paperwork.supplier === null);
+  if (query.has("facet.paperwork_details"))
+    return { items: bare.map(({ id }) => ({ id, type: "files/file" })), facets: [], facets_exact: true, next_cursor: null };
   const year = query.get("facet.paperwork_year") ?? "";
   const items = BILLS.filter(({ paperwork }) => paperwork.document_date.startsWith(year));
   const values = ["2025", "2026"].map((value) => ({ value, count: 1 }));
   return {
     items: items.map((each) => ({ id: each.id, type: "files/file", title: each.name })),
-    facets: query.has("facets") ? [{ key: "paperwork_year", values }] : [],
+    facets: query.has("facets")
+      ? [{ key: "paperwork_year", values }, { key: "paperwork_details", values: [{ value: "none", count: bare.length }] }]
+      : [],
     facets_exact: true,
     next_cursor: null,
   };
@@ -66,10 +77,15 @@ const api: Api = ({ method, path, body }) => {
     }
     return { body: { paperwork: values, etag: '"1"', can_edit: true, suggested: values ? null : SUGGESTED } };
   }
+  const described = BARE.find((each) => pathname === `/api/files/v1/nodes/${each.id.split(":").at(-1)!}/paperwork`);
+  if (described) {
+    if (method === "PUT") described.paperwork = JSON.parse(body) as typeof described.paperwork;
+    return { body: { paperwork: described.paperwork, etag: '"1"', can_edit: true, suggested: SUGGESTED } };
+  }
   if (pathname === "/api/v1/search") return { body: search(new URL(path, "http://stube.test").searchParams) };
   if (pathname === "/api/files/v1/nodes/stat") {
     const { ids } = JSON.parse(body) as { ids: string[] };
-    return { body: { items: BILLS.filter((bill) => ids.includes(bill.id)), not_found: [] } };
+    return { body: { items: [...BILLS, ...BARE].filter((bill) => ids.includes(bill.id)), not_found: [] } };
   }
   if (at === "GET /api/v1/activity") return { body: { orderedItems: [] } };
   if (at.endsWith("/changes")) return { body: { created: [], updated: [], destroyed: [], new_state: "s1", has_more: false } };
@@ -179,6 +195,29 @@ describe("Add paperwork in the real Files bundle in the host page", () => {
     await paperwork.getByRole("button", { name: "Save" }).tap();
     await paperwork.getByText("€1,234.50").waitFor();
     expect(values).toEqual({ ...SUGGESTED, supplier: "Waterworks North" });
+    expect(host.errors).toEqual([]);
+  });
+
+  it("letters_are_described_on_a_phone", async () => {
+    const host = await openFilesHost(browser, backend, COMPACT);
+    page = host.page;
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByRole("menuitem", { name: "Paperwork", exact: true }).tap();
+    await page.getByRole("checkbox", { name: "Without details" }).tap();
+    await page.getByRole("button", { name: "Add details to Scan 1.pdf" }).filter({ visible: true }).tap();
+    const dialog = page.getByRole("dialog", { name: "Add details" });
+    await expect.poll(() => dialog.getByText(/^Suggested/).count()).toBe(3);
+    for (const control of await dialog.locator("input, button, [role=combobox]").all()) {
+      const box = (await control.boundingBox())!;
+      expect(box.x >= 0 && box.x + box.width <= COMPACT.width && box.y + box.height <= COMPACT.height).toBe(true);
+    }
+    await dialog.getByRole("button", { name: "Save and next" }).tap();
+    await dialog.getByText("Scan 2.pdf", { exact: true }).waitFor();
+    await dialog.getByLabel("Sender").fill("School");
+    await dialog.getByRole("button", { name: "Save and next" }).tap();
+    await page.getByRole("dialog", { name: "All done" }).getByRole("button", { name: "Close" }).tap();
+    await page.getByText("Every letter has a sender, a date or an amount.").waitFor();
+    expect(BARE.map(({ paperwork }) => paperwork.supplier)).toEqual(["Waterworks", "School"]);
     expect(host.errors).toEqual([]);
   });
 

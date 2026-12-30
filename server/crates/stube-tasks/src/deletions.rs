@@ -18,6 +18,7 @@ use uuid::Uuid;
 use crate::store::{ADDED, Store, failed};
 
 const PURGE: &str = "tasks.purge-deleted";
+const REMOVED: &str = "dev.stube.core.membership.removed";
 
 /// The rows one purge transaction removes per table.
 const BATCH: u64 = 500;
@@ -153,6 +154,7 @@ pub(super) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
         "dev.stube.core.share.updated",
         "dev.stube.core.share.deleted",
         "dev.stube.core.share.left",
+        REMOVED,
     ];
     let shares = Arc::new(Shares(context.clone()));
     contributions.add(EventSubscriber::new("tasks.deletions", types, shares));
@@ -171,8 +173,14 @@ impl EventHandler for Shares {
     ) -> BoxFuture<'a, Result<(), ErrorCode>> {
         Box::pin(async move {
             let code = |code| ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED);
-            let object = event.data["object"].as_str();
-            let object = object.and_then(|id| id.parse::<GlobalId>().ok());
+            let named = |field| event.data[field].as_str()?.parse::<GlobalId>().ok();
+            if event.type_ == REMOVED {
+                let account = named("account").ok_or_else(|| code("account"))?;
+                let tx = delivery.household_tx().ok_or_else(|| code("wrong-scope"))?;
+                let done = forget(tx, account.uuid(), event.time).await;
+                return done.map_err(|_| code("deletions"));
+            }
+            let object = named("object");
             let Some(list) =
                 object.filter(|id| id.module() == "tasks" && id.type_name() == ADDED.name())
             else {
@@ -216,6 +224,21 @@ async fn hide(
             .execute(tx.conn())
             .await
             .map_err(failed)?;
+    }
+    Ok(())
+}
+
+/// Someone who left finds nothing older when they come back. The owner of a list sees what is
+/// deleted in it without being named.
+async fn forget(tx: &mut HouseholdTx, who: Uuid, time: OffsetDateTime) -> Result<(), Problem> {
+    for sql in [
+        "UPDATE shopping_items SET deletion_seen_by=array_remove(deletion_seen_by,$1)
+         WHERE $1=ANY(deletion_seen_by) AND deleted_at<$2",
+        "UPDATE chores SET deletion_seen_by=array_remove(deletion_seen_by,$1)
+         WHERE $1=ANY(deletion_seen_by) AND deleted_at<$2",
+    ] {
+        let done = sqlx::query(sql).bind(who).bind(time).execute(tx.conn());
+        done.await.map_err(failed)?;
     }
     Ok(())
 }

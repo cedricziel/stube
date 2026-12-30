@@ -69,9 +69,12 @@
   import { save } from "./save.ts";
   import ShareCalendar from "./ShareCalendar.svelte";
   import TakeOver from "./TakeOver.svelte";
-  import { lastView, keepView, VIEWS, type View } from "./view.ts";
+  import { texts } from "./texts/index.ts";
+  import { lastView, keepView, views, type View } from "./view.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
+
+  const t = texts();
 
   const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
   const locale = $derived(ctx.session.locale);
@@ -268,10 +271,10 @@
       const { event } = data;
       const start = event?.start.date ?? event?.start.date_time?.slice(0, 10);
       if (!day && start) return await locate({ id, day: start });
-      return { day, notice: "This event is not on that day any more." };
+      return { day, notice: t.notices.linkedDayGone };
     } catch (error) {
       if (!(error instanceof ProblemError && error.status === 404)) throw error;
-      return { day, notice: "This event is not in the calendar any more." };
+      return { day, notice: t.notices.linkedGone };
     }
   }
 
@@ -420,7 +423,7 @@
         error instanceof ProblemError
           ? error
           : new ProblemError(
-              { title: "Could not load calendar" },
+              { title: t.page.loadFailed },
               new Response(null, { status: 503 }),
             );
     }
@@ -432,10 +435,7 @@
       .catch((error: unknown) => {
         // The host already told the person about its window limit.
         if ((error as Error).name === "QuotaExceededError") return;
-        ctx.toast(
-          "Open Settings on the web and choose App passwords and tokens.",
-          { kind: "error" },
-        );
+        ctx.toast(t.page.connectElsewhere, { kind: "error" });
       });
   }
 
@@ -450,8 +450,8 @@
     if (!saved && !denied) return;
     await refresh();
     if (problem) return;
-    if (saved) ctx.toast(calendar ? "Calendar changed" : "Calendar added");
-    else if (calendar) notice = `“${calendar.name}” is not there any more.`;
+    if (saved) ctx.toast(calendar ? t.done.calendarChanged : t.done.calendarAdded);
+    else if (calendar) notice = t.notices.calendarGone(calendar.name);
   }
 
   async function deleted(result: Outcome, denied?: ProblemError) {
@@ -461,7 +461,7 @@
       refuse(denied);
     } else if (result === "done") {
       await refresh();
-      if (!problem) ctx.toast("Calendar deleted");
+      if (!problem) ctx.toast(t.done.calendarDeleted);
     }
   }
 
@@ -472,7 +472,7 @@
       refuse(denied);
     } else if (result === "done") {
       await refresh();
-      if (!problem) ctx.toast("You left the calendar");
+      if (!problem) ctx.toast(t.done.calendarLeft);
     }
   }
 
@@ -482,12 +482,12 @@
     // Also when it was not done: whoever was faster shows in the list.
     await refresh();
     if (problem) return;
-    if (result === "done") ctx.toast("The calendar is yours now");
+    if (result === "done") ctx.toast(t.done.calendarTaken);
     else if (denied)
       notice =
         denied.status === 404
-          ? `“${name}” is not there any more.`
-          : `You cannot take over “${name}” now.`;
+          ? t.notices.calendarGone(name)
+          : t.notices.cannotTakeOver(name);
   }
 
   async function restored(calendar?: Calendar, denied?: ProblemError) {
@@ -498,7 +498,7 @@
     } else if (calendar) {
       void hiding.reveal(calendar);
       await refresh();
-      if (!problem) ctx.toast("Calendar restored");
+      if (!problem) ctx.toast(t.done.calendarRestored);
     }
   }
 
@@ -519,9 +519,11 @@
       refuse(denied);
     } else if (denied?.status === 404) {
       await refresh();
-      if (!problem) notice = `“${place.name}” is not there any more.`;
+      if (!problem) notice = t.notices.calendarGone(place.name);
     } else
-      notice = `Could not ${away ? "hide" : "show"} “${place.name}”. Try again.`;
+      notice = away
+        ? t.notices.hideFailed(place.name)
+        : t.notices.showFailed(place.name);
   }
 
   let saving = $state(false);
@@ -619,7 +621,7 @@
       // The host already told the person about its window limit.
       if ((error as Error).name === "QuotaExceededError") return;
       listing = undefined;
-      notice = `Could not open the contact “${title}”. Try again.`;
+      notice = t.notices.contactFailed(title);
     });
   }
 
@@ -668,7 +670,7 @@
       } else
         notice =
           (problem?.status === 400 ? problem.errors[0]?.detail : undefined) ??
-          `Could not open “${row.title}”. Refresh and try again.`;
+          t.notices.openFailed(row.title);
     } finally {
       opening = false;
     }
@@ -709,7 +711,7 @@
       if (one) {
         await refresh();
         if (!problem)
-          notice = `You cannot change events in ${one.name} any more, so nothing was done.`;
+          notice = t.notices.cannotChange(one.name);
         return;
       }
       clear();
@@ -723,8 +725,8 @@
     if (result === "gone" || result === "changed") listing = undefined;
     if (result === "gone") notice = gone(opened);
     else if (result === "changed")
-      notice = `“${opened.title}” was changed meanwhile. Look at it and try again.`;
-    else ctx.toast(`Event ${result}`);
+      notice = t.notices.changedMeanwhile(opened.title);
+    else ctx.toast(t.done[result]);
     await tick();
     const place = root?.getRootNode() as Document | ShadowRoot | undefined;
     if (!root?.contains(place?.activeElement ?? null)) focusOn(opened);
@@ -770,8 +772,8 @@
   const refuse = (denied: ProblemError) => (problem = denied);
   const gone = ({ title, recurrence }: Pick<Opened, "title" | "recurrence">) =>
     recurrence === null
-      ? `“${title}” is not in the calendar any more.`
-      : `“${title}” is not on that day any more.`;
+      ? t.notices.eventGone(title)
+      : t.notices.dayGone(title);
 
   /** Back to where the person came from: the event, New event, or the chosen day. */
   function focusOn(opened: Opened | undefined, importing = false) {
@@ -828,8 +830,8 @@
     if (now && (result === "saved" || result === "moved"))
       reveal(now, opened?.recurrence);
     if (result === "gone" && opened) notice = gone(opened);
-    else if (result !== "closed" && result !== "imported")
-      ctx.toast(`Event ${result}`);
+    else if (result === "saved" || result === "moved" || result === "deleted")
+      ctx.toast(t.done[result]);
   }
 
   onMount(() => {
@@ -903,7 +905,7 @@
         openForm({});
       }}
     >
-      New event
+      {t.page.newEvent}
     </Button>
   </span>
 {/snippet}
@@ -911,7 +913,7 @@
 {#snippet list()}
   {#if !beside && places && places.length > 1}
     <Button size="sm" onclick={openPanel}>
-      Calendars{hidden.length ? `, ${String(hidden.length)} hidden` : ""}
+      {t.page.chooseCalendars(hidden.length)}
     </Button>
   {/if}
 {/snippet}
@@ -919,14 +921,14 @@
 {#snippet more()}
   <span data-more>
     <MenuButton
-      label="More actions"
+      label={t.page.more}
       icon="more"
       items={[
         ...(narrow
           ? [
               {
                 id: "import",
-                label: "Import",
+                label: t.page.import,
                 disabled: !writable,
                 onselect: () => {
                   openForm({ importing: true });
@@ -934,14 +936,14 @@
               },
               {
                 id: "refresh",
-                label: "Refresh",
+                label: t.refresh,
                 onselect: () => void refresh(),
               },
             ]
           : []),
         {
           id: "connect",
-          label: "Connect a phone",
+          label: t.page.connect,
           onselect: connectPhone,
         },
         // Whoever has a list of calendars finds this there.
@@ -949,7 +951,7 @@
           .filter(({ birthdays }) => !birthdays)
           .map((place) => ({
             id: place.id,
-            label: `Save ${place.name} as a file`,
+            label: t.page.saveAsFile(place.name),
             disabled: saving,
             onselect: () => void saveFile(place),
           })),
@@ -957,7 +959,7 @@
           ? [
               {
                 id: "deleted",
-                label: "Deleted calendars",
+                label: t.page.deletedCalendars,
                 onselect: () => (restoring = true),
               },
             ]
@@ -967,7 +969,7 @@
   </span>
 {/snippet}
 
-<section bind:this={root} bind:offsetWidth={width} aria-label="Calendar" class:beside={beside && !form}>
+<section bind:this={root} bind:offsetWidth={width} aria-label={t.calendar} class:beside={beside && !form}>
   {#if form?.importing}
     <Import
       {ctx}
@@ -1022,7 +1024,7 @@
       <div class="actions">
         <IconButton
           icon="chevron-left"
-          label={`Previous ${unit}`}
+          label={t.steps.previous[unit]}
           onclick={() => {
             choose(step(-1));
           }}
@@ -1032,11 +1034,11 @@
             void toToday();
           }}
         >
-          Today
+          {t.steps.today}
         </Button>
         <IconButton
           icon="chevron-right"
-          label={`Next ${unit}`}
+          label={t.steps.next[unit]}
           onclick={() => {
             choose(step(1));
           }}
@@ -1046,9 +1048,9 @@
       <div class="actions">
         {#if !problem}
           <RadioGroup
-            legend="View"
+            legend={t.views.legend}
             variant="chips"
-            options={VIEWS}
+            options={views()}
             value={view}
             onchange={show}
           />
@@ -1061,13 +1063,13 @@
                   openForm({ importing: true });
                 }}
               >
-                Import
+                {t.page.import}
               </Button>
             </span>
           {/if}
         {/if}
         {#if !narrow || problem}
-          <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
+          <Button variant="quiet" onclick={() => void refresh()}>{t.refresh}</Button>
         {/if}
         {#if !narrow && !problem}
           {@render more()}
@@ -1081,22 +1083,19 @@
       {#if !narrow || zone !== zoneAtFirst}
         <div class="about">
           {#if !narrow}{@render list()}{/if}
-          <p>Local time · {zone}</p>
+          <p>{t.page.localTime(zone)}</p>
         </div>
       {/if}
       {#if notice}<p role="alert">{notice}</p>{/if}
       {#if incomplete}
         <p role="status">
-          Some events are missing here. They need too much work or cannot be
-          read. {places && places.length > 1
-            ? "Hiding a calendar can help."
-            : ""} Nothing in the calendar was changed.
+          {t.page.incomplete((places?.length ?? 0) > 1)}
         </p>
       {/if}
       <div class="items" use:itemMenu={{ items: ITEMS, ask: askMenu }}>
         {#if view !== "month"}
-          {#if opening}<Spinner label="Opening event" />{/if}
-          {#if !events}<Spinner label="Loading calendar" />{/if}
+          {#if opening}<Spinner label={t.page.opening} />{/if}
+          {#if !events}<Spinner label={t.page.loading} />{/if}
           <Hours
             bind:this={hours}
             {days}
@@ -1138,9 +1137,9 @@
             />
             <div class="day">
               <h3>{fullDay(selected)}</h3>
-              {#if opening}<Spinner label="Opening event" />{/if}
+              {#if opening}<Spinner label={t.page.opening} />{/if}
               {#if !events}
-                <Spinner label="Loading calendar" />
+                <Spinner label={t.page.loading} />
               {:else}
                 {@render rows(selected)}
               {/if}
@@ -1159,7 +1158,7 @@
             if (!open) void closePanel();
           }
         }
-        title="Calendars"
+        title={t.calendars}
       >
         {#if notice}<p role="alert">{notice}</p>{/if}
         <div use:itemMenu={{ items: ITEMS, ask: askInPanel }}>
@@ -1175,7 +1174,7 @@
         </div>
         <ItemMenus bind:this={inPanel} {...menuProps} calendar={panelSteps} />
         {#snippet actions()}
-          <Button onclick={() => void closePanel()}>Close</Button>
+          <Button onclick={() => void closePanel()}>{t.close}</Button>
         {/snippet}
       </Dialog>
     {/if}
@@ -1239,7 +1238,7 @@
       <!-- Under a dialog that is open, nothing else can be used: it has its own. -->
       <ItemMenus bind:this={inList} {...menuProps} />
       {#snippet actions()}
-        <Button onclick={() => (listing = undefined)}>Close</Button>
+        <Button onclick={() => (listing = undefined)}>{t.close}</Button>
       {/snippet}
     </Dialog>
   {/if}
@@ -1252,22 +1251,22 @@
           if (!open) choosing = undefined;
         }
       }
-      title={event.title || "Untitled"}
-      description="This event repeats. What do you want to open?"
+      title={event.title || t.untitled}
+      description={t.which.description}
     >
       <div class="which">
         <Button variant="primary" onclick={() => void open(event, "one")}>
-          Only this day
+          {t.which.one}
         </Button>
         {#if continues(event, places ?? [])}
           <Button onclick={() => void open(event, "following")}>
-            This and all following days
+            {t.which.following}
           </Button>
         {/if}
-        <Button onclick={() => void open(event, "all")}>All days</Button>
+        <Button onclick={() => void open(event, "all")}>{t.which.all}</Button>
       </div>
       {#snippet actions()}
-        <Button onclick={() => (choosing = undefined)}>Cancel</Button>
+        <Button onclick={() => (choosing = undefined)}>{t.cancel}</Button>
       {/snippet}
     </Dialog>
   {/if}

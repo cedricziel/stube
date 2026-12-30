@@ -21,7 +21,16 @@ export interface AppearanceAccess {
 export interface AccountAccess {
   /** Binds the session to household `id` and reloads; throws the problem when it fails. */
   switchTo(id: string): Promise<void>;
-  signOut(): Promise<void>;
+  /** How many notes have text that only this device has. */
+  unsaved(): Promise<{ readonly here: number; readonly elsewhere: number }>;
+  /**
+   * Text that only this device has stays, unless the person agreed to `forget` it. `first` runs
+   * once every window agreed to close, and not at all when one does not.
+   */
+  signOut(options?: {
+    readonly forget?: boolean;
+    readonly first?: () => Promise<void>;
+  }): Promise<void>;
   /** Loads Stube again; false when an open window refuses to close. */
   restart(): Promise<boolean>;
 }

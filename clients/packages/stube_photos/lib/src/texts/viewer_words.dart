@@ -234,6 +234,87 @@ abstract class ViewerWords {
   /// Why; [thing] is `album`, `photo`, `video` or `clip`.
   String notFoundWhy(String thing);
 
+  /// The action of a photo and the title of its sheet.
+  String get shareLink;
+
+  /// What a link gives, said before one is made.
+  String get linkGives;
+
+  /// A Live Photo's link shows its still alone.
+  String get linkNoMotion;
+
+  /// Over the choices of how long a link lasts.
+  String get linkLasts;
+
+  /// One of those choices.
+  String linkDays(int days);
+
+  /// The optional field.
+  String get linkPassword;
+
+  /// The page of the links made to photos, and the row that opens it.
+  String get sharedLinks;
+
+  /// That page with no link left.
+  String get noSharedLinks;
+
+  /// That page while the server does not answer.
+  String get linksOffline;
+
+  /// The "End link" button of one row, for a screen reader.
+  String endLinkOf(String date);
+
+  /// What a link's password needs, under its field.
+  String get linkPasswordRule;
+
+  /// The button that makes a link.
+  String get createLink;
+
+  /// Opens the system's share sheet with the address.
+  String get sendLink;
+
+  /// Puts the address on the clipboard.
+  String get copyLink;
+
+  /// Said once it is there.
+  String get linkCopied;
+
+  /// Shows the form again.
+  String get newLink;
+
+  /// Ends one link.
+  String get endLink;
+
+  /// Said once it has ended.
+  String get linkEnded;
+
+  /// Ending it failed.
+  String get linkNotEnded;
+
+  /// Leaves the sheet.
+  String get close;
+
+  /// The label of the address just made.
+  String get link;
+
+  /// The photo has links of this person already.
+  String get linkExists;
+
+  /// When a listed link ends, and whether it asks for a password.
+  String linkExpires(String date, {required bool password});
+
+  /// No link can be asked about or made now.
+  String get linkOffline;
+
+  /// The server said no.
+  String get linkNotMade;
+
+  /// The request got no answer.
+  String get linkMayExist;
+
+  /// Asks again.
+  String get tryAgain;
+
   /// The app's own problem in words.
   ({String title, String? detail}) problem(ViewerProblem problem);
 }
@@ -247,6 +328,69 @@ class EnglishViewerWords extends ViewerWords {
     ViewerPlace.library => 'this month',
     ViewerPlace.album => 'this album',
   };
+
+  @override
+  String get shareLink => 'Share link';
+  @override
+  String get linkGives =>
+      'People with the link see and can download a smaller copy, without '
+      'location or camera data.';
+  @override
+  String get linkNoMotion => 'The motion is not included.';
+  @override
+  String get linkLasts => 'Link lasts';
+  @override
+  String linkDays(int days) => days == 1 ? '1 day' : '$days days';
+  @override
+  String get linkPassword => 'Password (optional)';
+  @override
+  String get linkPasswordRule => 'At least 12 characters';
+  @override
+  String get sharedLinks => 'Shared links';
+  @override
+  String get noSharedLinks => 'No shared links';
+  @override
+  String get linksOffline =>
+      'No connection. Your links show once the server answers.';
+  @override
+  String endLinkOf(String date) => 'End link: photo of $date';
+  @override
+  String get createLink => 'Create link';
+  @override
+  String get sendLink => 'Send link';
+  @override
+  String get copyLink => 'Copy link';
+  @override
+  String get linkCopied => 'Link copied';
+  @override
+  String get newLink => 'New link';
+  @override
+  String get endLink => 'End link';
+  @override
+  String get linkEnded => 'Link ended';
+  @override
+  String get linkNotEnded => 'The link could not be ended.';
+  @override
+  String get close => 'Close';
+  @override
+  String get link => 'Link';
+  @override
+  String get linkExists =>
+      'You already have a link here. Its address cannot be shown again: end it, '
+      'or make a new one.';
+  @override
+  String linkExpires(String date, {required bool password}) =>
+      'Expires $date${password ? ' · Password' : ''}';
+  @override
+  String get linkOffline =>
+      'No connection. A link can be made once the server answers.';
+  @override
+  String get linkNotMade => 'The link could not be made.';
+  @override
+  String get linkMayExist =>
+      'The link may have been made. Nobody can see its address; end it here.';
+  @override
+  String get tryAgain => 'Try again';
 
   @override
   String get photo => 'Photo';

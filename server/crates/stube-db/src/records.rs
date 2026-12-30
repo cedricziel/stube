@@ -1,4 +1,5 @@
 //! Household transactions for the Records service, bound at registration.
+mod comparisons;
 mod export;
 mod query;
 mod rows;
@@ -24,6 +25,7 @@ pub struct RecordStore {
     changes: Arc<dyn Changes>,
     events: Arc<dyn Events>,
     cursors: Arc<dyn Cursors>,
+    comparisons: bool,
 }
 
 impl std::fmt::Debug for RecordStore {
@@ -53,8 +55,16 @@ impl RecordStore {
             changes,
             events,
             cursors,
+            comparisons: false,
             source: ModuleTxSource::new(db, module)?,
         })
+    }
+
+    /// Opt this module's store into host-owned comparison bindings.
+    #[must_use]
+    pub fn with_comparisons(mut self) -> Self {
+        self.comparisons = true;
+        self
     }
 
     fn scope(actor: &Principal) -> Result<(TxScope, AccountId), Problem> {

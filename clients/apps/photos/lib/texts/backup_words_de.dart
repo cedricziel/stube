@@ -47,6 +47,16 @@ class GermanBackupWords extends BackupWords {
   );
 
   @override
+  String get cardLooking =>
+      _say('Deine Fotos werden durchgesehen', 'Ihre Fotos werden durchgesehen');
+
+  @override
+  String get cardFinishing => 'Wird abgeschlossen';
+
+  @override
+  String cardLeft(int count) => 'Noch $count';
+
+  @override
   String itemName(BackupItemKind kind, DateTime day) {
     final name = switch (kind) {
       BackupItemKind.photo => 'Foto',

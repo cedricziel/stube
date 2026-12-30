@@ -38,9 +38,12 @@ impl JobsConfig {
             .copied()
             .unwrap_or_else(|| match queue {
                 // One at a time: previews (change shared-thumbnails, design D3), songs in mounted
-                // folders (files design D29) and batches of the photo worker (photo-intelligence
-                // design D4).
-                "thumbnails" | "music-mounted" | "ml" => QueueConfig::served(1),
+                // folders (files design D29), batches of the photo worker (photo-intelligence
+                // design D4), and rebuilds of the search index, which run for minutes, one
+                // household after the other (search-and-activity design D3).
+                "thumbnails" | "music-mounted" | "ml" | "search-rebuild" => QueueConfig::served(1),
+                // While one household has many changes, the other place serves the rest.
+                "search" => QueueConfig::served(2),
                 _ => QueueConfig::default(),
             })
     }
@@ -310,6 +313,8 @@ mod tests {
         assert_eq!(config.queue("default").run_in, RunIn::Serve);
         assert_eq!(config.queue("thumbnails").concurrency, 1);
         assert_eq!(config.queue("music-mounted").concurrency, 1);
+        assert_eq!(config.queue("search"), QueueConfig::served(2));
+        assert_eq!(config.queue("search-rebuild"), QueueConfig::served(1));
         assert_eq!(config.events.retention, Duration::from_secs(604_800));
         assert_eq!(config.events.max_retention, Duration::from_secs(2_592_000));
         assert_eq!(config.events.lane_concurrency, 4);

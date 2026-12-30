@@ -27,8 +27,10 @@ import 'owner_albums_section.dart';
 import 'photo_capture_time.dart';
 import 'photo_zoom_pivot.dart';
 import 'photos_link_problem.dart' show ViewerProblemView;
+import 'photos_link_sheet.dart';
 import 'photos_send_copy.dart';
 import 'photos_send_copy_panel.dart';
+import 'photos_sheet_over.dart';
 import 'photos_video_page.dart';
 import 'texts/viewer_words.dart';
 
@@ -260,6 +262,7 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     required this.onRetryAfter,
     this.openSourceFile,
     this.sendCopy,
+    this.linkSharer = const SharePlusLinkSharer(),
     this.onViewerHold = _noHold,
     this.onAutomaticRetire = _noRetireHook,
     this.order,
@@ -317,6 +320,9 @@ class PhotosLibraryStillPreview extends StatefulWidget {
   /// Offers "Send copy" of the original through the system share sheet when set; without
   /// it the viewer has no such action.
   final PhotosSendCopyService? sendCopy;
+
+  /// Where "Send link" of a new public link goes.
+  final PhotosLinkSharer linkSharer;
 
   /// Opens a source file while the requesting panel is current, when hosted in Hub.
   final SourceFileOpener? openSourceFile;
@@ -426,6 +432,14 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   LibraryPhotoInfo? _info;
   StubeProblem? _infoProblem;
   final _albumFocus = FocusNode(debugLabel: 'add to album');
+  final _linkFocus = FocusNode(debugLabel: 'share link');
+
+  /// Whether the server lets this person pass the shown photo on.
+  var _mayShare = false;
+  var _linking = false;
+
+  /// Whether a tap beside the link sheet must not close it.
+  var _linkHeld = false;
   bool _choosingAlbum = false;
   DateTime? _albumRetryAfter;
   final _pageFocus = FocusNode(debugLabel: 'photo', skipTraversal: true);
@@ -810,6 +824,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     _clearInfo();
     _choosingAlbum = false;
     _askingRemoval = false;
+    _mayShare = false;
+    _linking = false;
+    _linkHeld = false;
     ++_generation;
     _cancelRequest();
     _dropOriginal();
@@ -869,6 +886,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         _problem = null;
         _loading = false;
       });
+      if (!widget.viewOnly) unawaited(_askMayShare(generation));
     } on Object catch (error) {
       if (!_isCurrent(generation)) return;
       final problem = error is StubeProblem ? error : ViewerProblem.preview;
@@ -884,6 +902,71 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       }
       if (identical(_transfer, transfer)) _transfer = null;
     }
+  }
+
+  SharingClient _sharing(int generation) {
+    bool current() => _isCurrent(generation);
+    final client = widget.createClient(
+      session: widget.session,
+      isCurrent: current,
+    );
+    return SharingClient.forSession(
+      widget.session,
+      httpClient: client.httpClient,
+      isCurrent: current,
+      onAuthenticationFailure: (_) async {
+        if (current()) _endForSignIn();
+      },
+    );
+  }
+
+  /// Without an answer there is no action: seeing a photo does not say it may be passed on.
+  Future<void> _askMayShare(int generation) async {
+    try {
+      final may = await _sharing(generation).mayShare(widget.item.id);
+      if (may && _isCurrent(generation)) setState(() => _mayShare = true);
+    } on Object catch (error) {
+      debugPrint('Could not ask about sharing: ${error.runtimeType}');
+    }
+  }
+
+  void _openLink() {
+    if (_isCurrent(_generation)) setState(() => _linking = true);
+  }
+
+  void _closeLink() {
+    if (!mounted || !_linking) return;
+    setState(() {
+      _linking = false;
+      _linkHeld = false;
+    });
+    _linkFocus.requestFocus();
+  }
+
+  Widget? _linkSheet() {
+    if (!_linking || !_isCurrent(_generation)) return null;
+    final generation = _generation;
+    return PopScope<void>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _closeLink();
+      },
+      child: PhotosLinkSheet(
+        key: ValueKey(widget.item.id),
+        sharing: _sharing(generation),
+        object: widget.item.id,
+        motion: widget.item.hasMotion,
+        sharer: widget.linkSharer,
+        says: _says,
+        now: widget.now,
+        onHeld: (held) {
+          if (_isCurrent(generation) && held != _linkHeld) {
+            setState(() => _linkHeld = held);
+          }
+        },
+        onClose: _closeLink,
+      ),
+    );
   }
 
   bool _handleReadProblem(StubeProblem problem) {
@@ -1341,6 +1424,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       _nextFocus,
       _resetFocus,
       _infoFocus,
+      _linkFocus,
       _albumFocus,
       _pageFocus,
       _moreFocus,
@@ -1383,7 +1467,12 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
           key: _content,
           builder: (context) {
             _says = ViewerWords.of(context);
-            return _page(context);
+            final page = _page(context);
+            return PhotosSheetOver(
+              sheet: _linkSheet(),
+              held: _linkHeld,
+              child: page,
+            );
           },
         ),
       ),
@@ -1473,6 +1562,14 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         icon: const Icon(Icons.info_outline),
       ),
       if (widget.removal == null) _albumButton(tokens),
+      if (widget.removal == null && _mayShare)
+        _control(
+          tokens,
+          focusNode: _linkFocus,
+          tooltip: _says.shareLink,
+          onPressed: (_sendCopy?.busy ?? false) ? null : _openLink,
+          icon: const Icon(Icons.link),
+        ),
     ],
   );
 
@@ -1503,6 +1600,8 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             onPressed: _chooseAlbum,
             child: Text(_says.addToAlbum),
           ),
+        if (_mayShare)
+          MenuItemButton(onPressed: _openLink, child: Text(_says.shareLink)),
         MenuItemButton(
           onPressed: _askRemoval,
           child: Text(_says.removeFromAlbum),
@@ -1602,10 +1701,20 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     final motion = showImage && widget.item.hasMotion;
     final showReset = showImage && _zoomed;
     final beside = widget.beside;
-    // A narrow bar with large text shrinks the date to make room for its buttons.
+    // A narrow bar shrinks the date to make room for its buttons, unreadably so with large
+    // text or a full row of them. The link's place counts before the server said yes, so the
+    // photo does not move when it does.
+    final buttons = widget.viewOnly
+        ? 0
+        : 1 +
+              (widget.removal == null ? 2 : 1) +
+              (_sendCopy == null ? 0 : 1) +
+              (widget.sendCopy?.saver == null || _sendCopy == null ? 0 : 1);
+    final width = MediaQuery.sizeOf(context).width;
     final dateBelow =
-        stubeLargeText(context) &&
-        MediaQuery.sizeOf(context).width < tokens.breakpointCompact;
+        width < tokens.breakpointCompact &&
+        (stubeLargeText(context) ||
+            width - (buttons + 1) * tokens.touchTarget < 72);
     final date = PhotosLibraryPreviewPaintGate(
       revocation: _paintRevocation,
       child: PhotoTakenTitle(widget.item.takenLocal),

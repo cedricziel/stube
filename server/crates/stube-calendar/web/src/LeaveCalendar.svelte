@@ -3,7 +3,9 @@
   import type { Calendar, Outcome } from "./api.ts";
   import { clientOf, type Key } from "./client.ts";
   import Confirm from "./Confirm.svelte";
+  import { texts } from "./texts/index.ts";
 
+  const t = texts();
   let {
     ctx,
     calendar,
@@ -21,15 +23,15 @@
 </script>
 
 <Confirm
-  title={`Leave “${name}”?`}
+  title={t.leave.title(name)}
   description={seen_by === "household"
-    ? `This ends only the share with your name. You still see “${name}”, because the whole household has it${can_change ? ", but you may no longer be able to change it" : ""}.`
-    : `You no longer see “${name}” and its events. ${owner ? `Only ${whose ?? "its owner"} can share it with you again.` : "It has no owner now who could share it with you again."}`}
-  action="Leave calendar"
+    ? t.leave.household(name, can_change)
+    : t.leave.people(name) + (owner ? t.leave.again(whose) : t.leave.noOwner)}
+  action={t.menu.leave}
   danger
   ask={(header: Key) =>
     clientOf(ctx).DELETE("/api/v1/shares/{id}", { params: { path: { id: share }, header } })}
-  unknown="The server did not answer, so it is not known whether you left. Try again: you leave only once."
+  unknown={t.unanswered.left}
   bind:busy
   done={(result: Outcome, denied?: ProblemError) =>
     denied?.status === 404 ? done("done") : done(result, denied)}

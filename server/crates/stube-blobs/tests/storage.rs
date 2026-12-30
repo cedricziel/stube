@@ -816,9 +816,24 @@ async fn only_a_manager_is_told_the_free_disk_to_the_byte() {
 }
 
 #[tokio::test]
-async fn nobody_acting_is_told_no_figures() {
-    let spaces = Spaces::new(GIB).await;
+async fn a_job_is_told_what_it_may_take_without_the_room_for_uploads() {
+    let spaces = Spaces::new(25 * GIB).await;
+    let owner = spaces.world.owner;
     let scope = stube_sdk::TxScope::for_job(spaces.world.household, "files.test");
+    let told = async || {
+        let space = spaces.blobs.space(&scope).await.unwrap().unwrap();
+        (space.used, space.available)
+    };
+    spaces.put(owner, Role::Owner, b"0123456789").await;
+    assert_eq!(told().await, (10, 15 * GIB));
 
-    assert_eq!(spaces.blobs.space(&scope).await.unwrap(), None);
+    // The household's own quota counts in the same way.
+    spaces.quota(None, 1000).await;
+    assert_eq!(told().await, (10, 890));
+
+    spaces
+        .free
+        .store(9 * GIB, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(told().await, (10, 0));
+    assert_eq!(spaces.told(owner, Role::Owner).await, (10, 990));
 }

@@ -239,3 +239,15 @@ export const INNER_DRAWN: Readonly<Record<string, () => Buffer>> = {
   "a line in each of several tiles": () => tiled(...Array.from({ length: 10 }, () => zigzag(30_000, "S"))),
   "a page of drawn letters": () => lettered(round, 5_000),
 };
+
+/** One page: a bill whose sender, date and amount a person can check. */
+export const BILL = pdf([
+  {
+    content:
+      line(770, 20, "Example Power Ltd") +
+      line(745, 13, "1 Sample Street, Sampletown") +
+      line(700, 13, "Invoice date: 3 December 2026") +
+      line(675, 13, "Electricity, November 2026") +
+      line(630, 16, "Amount due: EUR 93.10"),
+  },
+]);
