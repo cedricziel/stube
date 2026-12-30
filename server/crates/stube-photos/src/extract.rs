@@ -1084,7 +1084,15 @@ pub(crate) mod tests {
         let test_db = migrated().await;
         let db = test_db.db();
         let home = household(db, "Photos").await;
-        let original = with_private_metadata(include_bytes!("../testdata/derive-worker.jpg"));
+        // Larger than a thumbnail, so thumbnail and preview are two pictures and two blobs.
+        let picture = RgbImage::from_fn(640, 480, |x, y| {
+            image::Rgb([x, y, x + y].map(|value| value.to_le_bytes()[0]))
+        });
+        let mut jpeg = Vec::new();
+        picture
+            .write_to(&mut std::io::Cursor::new(&mut jpeg), ImageFormat::Jpeg)
+            .unwrap();
+        let original = with_private_metadata(&jpeg);
         // The control: the marks are in the original, and the search for them finds them.
         assert_eq!(
             private_marks(&original),
@@ -1110,7 +1118,7 @@ pub(crate) mod tests {
         .await;
         let mut tx = crate::test_support::begin(db, home).await;
         sqlx::query(
-            "UPDATE m_photos.assets SET width = 32, height = 24 WHERE household_id = $1 AND id = $2",
+            "UPDATE m_photos.assets SET width = 640, height = 480 WHERE household_id = $1 AND id = $2",
         )
         .bind(home)
         .bind(asset)
