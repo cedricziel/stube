@@ -18,6 +18,7 @@ import 'package:photos/backup/media_store_content.dart';
 import 'package:photos/photos_backup_status.dart';
 import 'package:photos/photos_backup_status_controller.dart';
 import 'package:photos/photos_backup_status_screen.dart';
+import 'package:photos/texts/backup_words_de.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 const _scope = AccountScope(server: 'https://home.example', account: 'ada');
@@ -873,6 +874,24 @@ void main() {
       expect(holdOf('A'), PhotosBackupHold.waitingForLocation);
       expect(holdOf('B'), PhotosBackupHold.unreadableOriginal);
       expect(holdOf('C'), PhotosBackupHold.notStarted);
+    });
+
+    test('a row is named and coded in the language asked for', () async {
+      await scan(['A']);
+      await ledger.markHashing(_key('A'));
+      await ledger.noteWaiting(_key('A'), 'original-icloud:Cloud.81');
+      final controller = PhotosBackupStatusController(
+        ledger: ledger,
+        deviceId: 'dev-1',
+        now: () => at,
+        words: () => const GermanBackupWords(),
+      );
+      addTearDown(controller.dispose);
+      await controller.refresh();
+
+      final row = controller.status.value!.waiting.single;
+      expect(row.name, matches(RegExp(r'^Foto, \d\d\.\d\d\.\d{4}$')));
+      expect(row.detail, 'Fehlercode: Cloud.81');
     });
 
     test('a row keeps why it could not be read, and an unknown code', () async {

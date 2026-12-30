@@ -28,6 +28,8 @@ import 'photos_backup_settings_page.dart';
 import 'photos_backup_status.dart';
 import 'photos_backup_status_controller.dart';
 import 'photos_backup_status_screen.dart';
+import 'texts/backup_words.dart';
+import 'texts/photos_texts.dart';
 
 /// The Backup screen of one account on this phone, with its lifecycle (mobile-apps 18.1c).
 ///
@@ -108,6 +110,19 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
   PhotosBackupRange? _range;
   String? _folder;
   PhotosBackupStatusController? _controller;
+
+  /// The language of what the controller words.
+  BackupWords _words = const EnglishBackupWords();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final words = PhotosTexts.of(context).backupWords;
+    if (words == _words) return;
+    _words = words;
+    unawaited(_controller?.refresh());
+  }
+
   BackupLedger? _ledger;
   var _generation = 0;
   StreamSubscription<FirstRunState>? _runStates;
@@ -517,6 +532,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         ledger: ledger,
         deviceId: deviceId,
         now: widget.now,
+        words: () => _words,
         includeVideos: backup?.includesVideos,
         sentConfirming: backup == null
             ? null

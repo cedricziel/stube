@@ -1,10 +1,15 @@
 import '../account_selection.dart' show SignOutRecoveryStatus;
+import 'backup_words.dart';
+import 'backup_words_de.dart';
 import 'photos_texts.dart';
 
 /// Photos in German with "du".
 class GermanPhotosTexts extends PhotosTexts {
   /// Creates the texts.
   const GermanPhotosTexts();
+
+  @override
+  BackupWords get backupWords => const GermanBackupWords();
 
   @override
   String get welcome =>
@@ -268,6 +273,9 @@ class GermanPhotosTexts extends PhotosTexts {
 class FormalGermanPhotosTexts extends GermanPhotosTexts {
   /// Creates the texts.
   const FormalGermanPhotosTexts();
+
+  @override
+  BackupWords get backupWords => const GermanBackupWords(formal: true);
 
   @override
   String get welcome =>

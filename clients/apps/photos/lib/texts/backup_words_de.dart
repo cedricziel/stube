@@ -17,6 +17,74 @@ class GermanBackupWords extends BackupWords {
   );
 
   @override
+  String itemName(BackupItemKind kind, DateTime day) {
+    final name = switch (kind) {
+      BackupItemKind.photo => 'Foto',
+      BackupItemKind.video => 'Video',
+      BackupItemKind.livePhoto => 'Live Photo',
+      BackupItemKind.other => 'Andere Version',
+    };
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '$name, ${two(day.day)}.${two(day.month)}.${day.year}';
+  }
+
+  @override
+  String errorCode(String code) => 'Fehlercode: $code';
+
+  // As the subject of a sentence.
+  String _start(BackupItemPart part) => switch (part) {
+    BackupItemPart.photo => 'Dieses Foto',
+    BackupItemPart.video => 'Dieses Video',
+    BackupItemPart.livePhoto => 'Dieses Live Photo',
+    BackupItemPart.stillHalf => 'Das Foto',
+    BackupItemPart.videoHalf => 'Der Videoteil',
+    BackupItemPart.otherHalf => 'Die andere Version',
+  };
+
+  // As the object of one.
+  String _it(BackupItemPart part) => switch (part) {
+    BackupItemPart.videoHalf => 'den Videoteil',
+    _ => _start(part).replaceFirst('D', 'd'),
+  };
+
+  @override
+  String failure(
+    String? code, {
+    required BackupItemPart part,
+    required String device,
+    required bool android,
+  }) {
+    final noun = device.startsWith('i') ? device : 'Gerät';
+    final dein = _say('Dein $noun', 'Ihr $noun');
+    final open = android
+        ? _say(
+            'Prüfe, ob es sich auf deinem Gerät öffnen lässt, und versuche '
+                'es dann erneut.',
+            'Prüfen Sie, ob es sich auf Ihrem Gerät öffnen lässt, und '
+                'versuchen Sie es dann erneut.',
+          )
+        : _say(
+            'Öffne es einmal in Fotos und versuche es dann erneut.',
+            'Öffnen Sie es einmal in Fotos und versuchen Sie es dann erneut.',
+          );
+    return switch (code) {
+      'read-failed' => '$dein konnte ${_it(part)} nicht lesen. $open',
+      'source-changed' => '${_start(part)} wurde während des Sendens geändert.',
+      'digest-mismatch' =>
+        '${_start(part)} kam beschädigt an, deshalb hat Stube nichts davon '
+            'behalten.',
+      'claim-lost' => 'Stube konnte ${_it(part)} nicht fertig speichern.',
+      _ => '${_start(part)} konnte nicht gesichert werden.',
+    };
+  }
+
+  @override
+  String restOnStube(BackupItemPart rest) => '${_start(rest)} ist bei Stube.';
+
+  @override
+  String restTooLarge(BackupItemPart rest) => '${_start(rest)} ist zu groß.';
+
+  @override
   String? hold(
     PhotosBackupHold hold, {
     required String device,
