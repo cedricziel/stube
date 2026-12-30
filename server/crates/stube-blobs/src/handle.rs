@@ -193,11 +193,20 @@ impl Blobs for ModuleBlobs {
         scope: &'a TxScope,
     ) -> BoxFuture<'a, Result<Option<StorageSpace>, BlobError>> {
         Box::pin(async move {
-            let Actor::Principal(principal) = scope.actor() else {
-                return Ok(None);
-            };
             let household = scope.household();
             let mut tx = self.store.begin(scope).await?;
+            let quotas = self.store.settings().quotas;
+            let Actor::Principal(principal) = scope.actor() else {
+                let (used, left) =
+                    crate::usage::space(tx.conn(), household, None, quotas, true).await?;
+                tx.commit().await.map_err(crate::store::problem)?;
+                let disk = self.store.backend().background_available();
+                let available = left.map_or(disk, |left| {
+                    let kept = crate::space::for_uploads(used.saturating_add(left));
+                    left.saturating_sub(kept).min(disk)
+                });
+                return Ok(Some(StorageSpace::new(used, available)));
+            };
             let manages = self
                 .authz
                 .check(
@@ -212,7 +221,7 @@ impl Blobs for ModuleBlobs {
                 tx.conn(),
                 household,
                 principal.account_id(),
-                self.store.settings().quotas,
+                quotas,
                 manages,
             )
             .await?;

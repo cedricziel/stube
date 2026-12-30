@@ -697,6 +697,11 @@ Requires: photos-album-leave-household group 1
 - [x] 66.4 Keep the people of Share album on screen at large text, whatever the explanations' length. Failing test `people_come_before_the_explanations_at_large_text` in `clients/apps/photos/test/album_share_view_test.dart`.
 - [x] 66.5 Box every field through the theme, keeping the line on search and filter fields. Failing tests `text_fields_are_boxed_and_filter_fields_are_not_light` and `_dark` in `clients/packages/stube_ui/test/theme_test.dart`.
 
+## 67. Photos app: a link to one photo (scope `app-photos`)
+
+- [x] 67.1 Share link from the viewer: the sheet, its rules and words; prove with failing tests `photos_library_link_test.dart` and `sharing_client_test.dart::a_link_is_asked_for_made_listed_and_ended`.
+- [x] 67.2 Shared links at the foot of My albums, and the page that ends them; prove with failing tests `photos_shared_links_test.dart` and `sharing_client_test.dart::the_links_to_photos_come_newest_first`.
+
 ## 68. Photos app: backup is offered after the first sign-in (scope `app-photos`)
 
 Replaces the gate of 17.1b, which showed an injected flow to every signed-in session until it was skipped in that run. Production passed no ports then; it now offers the step with the ports of the Backup screen (`PhotosBackup.ports`).

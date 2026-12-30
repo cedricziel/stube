@@ -1189,6 +1189,70 @@ The app SHALL share an album, or a single photo or video through Photos' asset l
 - **WHEN** the platform does not say whether the person picked a destination
 - **THEN** the app does not claim a copy was sent, and the temporary file is deleted
 
+### Requirement: Share link from the viewer
+
+The viewer SHALL offer "Share link" for a still photo to a member the server says holds `share` on it, and SHALL NOT offer it for a video or to someone who sees the photo only through an album.
+
+#### Scenario: Photo seen through an album only
+
+- **WHEN** a member opens a photo they may view but not share
+- **THEN** the viewer offers no "Share link" action
+
+#### Scenario: A link exists
+
+- **WHEN** a member opens the sheet for a photo they already made a link to
+- **THEN** it says that the address cannot be shown again, shows each link's expiry and whether it has a password, and offers "End link" and "New link"
+
+### Requirement: The link sheet says what a link gives
+
+Its sheet SHALL say before a link is made that people with the link see and can download a smaller copy without location or camera data, and for a Live Photo that the motion is not included. A link lasts 7 days unless the maker chooses 1 or 30, and a password is optional. The texts SHALL be in English and German.
+
+#### Scenario: A Live Photo
+
+- **WHEN** a member opens "Share link" for a Live Photo
+- **THEN** the sheet says that the motion is not included
+
+### Requirement: The link sheet keeps a typed password
+
+The sheet SHALL say from the start that a password needs at least 12 characters and, asked to make a link with a shorter one, SHALL show that as the field's error without asking the server. A tap beside the sheet SHALL NOT close it while a password is typed, and a refusal SHALL leave the form open with it.
+
+#### Scenario: A short password
+
+- **WHEN** a member types fewer than 12 characters and chooses "Create link"
+- **THEN** the field says that it needs at least 12 characters, keeps the text, and no link is asked for
+
+### Requirement: A new link's address is shown once
+
+After making a link the sheet SHALL offer "Send link", which opens the system share sheet with the address alone, and "Copy link"; without a share sheet "Copy link" is primary. Until the link was sent or copied, a tap beside the sheet SHALL NOT close it; "Close" and Back do. The address and the password SHALL stay in memory only.
+
+#### Scenario: A tap beside an unsent link
+
+- **WHEN** a member made a link, neither sent nor copied it, and taps beside the sheet
+- **THEN** the sheet stays
+
+### Requirement: Linking needs an answer from the server
+
+Without a connection the sheet SHALL say so and offer "Try again". When a request to make a link gets no answer, it SHALL say that the link may have been made and that it can be ended there, in the sheet's list.
+
+#### Scenario: The answer is lost
+
+- **WHEN** the connection drops after "Create link" was pressed
+- **THEN** the sheet says the link may have been made and lists the links that exist
+
+### Requirement: Shared links in Albums
+
+While the person has a live link to a photo, the foot of My albums SHALL show "Shared links (N)", which opens a page listing those links, the newest first: the photo's picture, labelled for screen readers with its date, when the link expires, whether it has a password, and "End link". A photo that cannot be read SHALL show the photo icon. Links made on the web are listed too.
+
+#### Scenario: The last link is ended
+
+- **WHEN** the person ends the only listed link
+- **THEN** the page says "No shared links", and after Back there is no row
+
+#### Scenario: No connection
+
+- **WHEN** the page is opened without a connection
+- **THEN** it says so and offers "Try again"
+
 ### Requirement: Save to device
 
 The app SHALL let the person save the original of a photo open in the Library viewer to this device's photo library as the unchanged file, only after an explicit action, and SHALL ask the platform for no more than permission to add. The action SHALL be named after the device the person holds ("Save to iPhone", "Save to iPad", "Save to phone" or "Save to tablet"), and its question SHALL be at most two sentences.

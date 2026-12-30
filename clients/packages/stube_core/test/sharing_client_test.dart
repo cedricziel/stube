@@ -8,6 +8,15 @@ import 'package:test/test.dart';
 
 const _folder = 'stube:files:folder:00000000-0000-4000-8000-000000000001';
 
+const _linked = {
+  'id': _folder,
+  'type': 'files/folder',
+  'title': 'x',
+  'deep_link': '/files/folder/x',
+  'icon': 'folder',
+  'updated_at': '2029-01-01T00:00:00Z',
+};
+
 void main() {
   final seen = <http.Request>[];
   // Answers by path; a value that is a (status, body) pair is sent with that status.
@@ -45,6 +54,103 @@ void main() {
       '/api/v1/shares': (200, page()),
       '/api/v1/share-links': (200, page()),
     };
+  });
+
+  test('a_link_is_asked_for_made_listed_and_ended', () async {
+    answers['/api/v1/authz/check'] = (200, {'allowed': true});
+    answers['/api/v1/share-links'] = (
+      200,
+      {
+        'id': 'l1',
+        'object': _linked,
+        'role': 'viewer',
+        'has_password': true,
+        'expires_at': '2030-01-01T00:00:00Z',
+        'token': 't',
+        'url': 'https://home.example.org/s/#t',
+      },
+    );
+    expect(await client().mayShare(_folder), isTrue);
+    expect(jsonDecode(seen.last.body), {
+      'object': _folder,
+      'permission': 'share',
+    });
+
+    final made = await client().createLink(
+      _folder,
+      expiresAt: '2030-01-01T00:00:00Z',
+      password: 'pw',
+    );
+    expect(made, (id: 'l1', url: 'https://home.example.org/s/#t'));
+    expect(jsonDecode(seen.last.body), {
+      'object': _folder,
+      'role': 'viewer',
+      'expires_at': '2030-01-01T00:00:00Z',
+      'password': 'pw',
+    });
+
+    answers['/api/v1/share-links'] = (
+      200,
+      page(
+        items: [
+          {
+            'id': 'l1',
+            'object': _linked,
+            'role': 'viewer',
+            'has_password': false,
+            'expires_at': '2030-01-01T00:00:00Z',
+            'created_at': '2029-01-01T00:00:00Z',
+          },
+        ],
+      ),
+    );
+    expect(await client().myLinks(_folder), [
+      (id: 'l1', expiresAt: '2030-01-01T00:00:00Z', hasPassword: false),
+    ]);
+    expect(seen.last.url.queryParameters['mine'], 'true');
+
+    // A link that is gone already counts as ended: nothing answers for it here.
+    await client().endLink('l1');
+    expect(seen.last.method, 'DELETE');
+    expect(seen.last.url.path, '/api/v1/share-links/l1');
+  });
+
+  test('the_links_to_photos_come_newest_first', () async {
+    Map<String, Object?> link(String id, String type, String created) => {
+      'id': id,
+      'object': {..._linked, 'id': 'object-$id', 'type': type},
+      'role': 'viewer',
+      'has_password': id == 'new',
+      'expires_at': '2030-01-01T00:00:00Z',
+      'created_at': created,
+    };
+    answers['/api/v1/share-links'] = (
+      200,
+      page(
+        items: [
+          link('old', 'photos/asset', '2029-01-01T00:00:00Z'),
+          link('file', 'files/file', '2029-03-01T00:00:00Z'),
+          link('new', 'photos/asset', '2029-02-01T00:00:00Z'),
+        ],
+      ),
+    );
+
+    expect(await client().myPhotoLinks(), [
+      (
+        id: 'new',
+        asset: 'object-new',
+        expiresAt: '2030-01-01T00:00:00Z',
+        hasPassword: true,
+      ),
+      (
+        id: 'old',
+        asset: 'object-old',
+        expiresAt: '2030-01-01T00:00:00Z',
+        hasPassword: false,
+      ),
+    ]);
+    expect(seen.last.url.queryParameters['mine'], 'true');
+    expect(seen.last.url.queryParameters, isNot(contains('object')));
   });
 
   test('an_object_without_shares_or_links_is_not_shared', () async {
@@ -196,7 +302,7 @@ void main() {
               'id': 's1',
               'subject': 'stube:identity:account:a',
               'role': 'viewer',
-              'expires_at': null,
+              'expires_at': '2030-01-01T00:00:00Z',
             },
           ],
         ),
