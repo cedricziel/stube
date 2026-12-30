@@ -58,6 +58,11 @@ void main() {
 
   testWidgets('a video that cannot be played', (tester) async {
     useLargeTextPhone(tester);
+    // A small phone with its system bars, where the message is taller than its
+    // room.
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+    addTearDown(tester.view.reset);
     final locks = (await tester.runAsync(
       () => Directory.systemTemp.createTemp('photos-large-text'),
     ))!;
@@ -92,8 +97,8 @@ void main() {
 
     expect(find.text("Can't play this video"), findsOneWidget);
     expectReadable(tester);
-    await tester.ensureVisible(find.text('Try again'));
+    await tester.ensureVisible(find.text('Retry'));
     await tester.pump();
-    expect(find.text('Try again').hitTestable(), findsOneWidget);
+    expect(find.text('Retry').hitTestable(), findsOneWidget);
   });
 }
