@@ -1,6 +1,7 @@
 import '../files_link.dart';
 import 'hub_texts.dart';
 import 'members_texts.dart';
+import 'tasks_texts.dart';
 
 /// Hub in English.
 class EnglishHubTexts extends HubTexts {
@@ -9,6 +10,8 @@ class EnglishHubTexts extends HubTexts {
 
   @override
   MembersTexts get members => const EnglishMembersTexts();
+  @override
+  TasksTexts get tasksTexts => const EnglishTasksTexts();
   @override
   String get welcome =>
       "Your family's files and apps, kept on your own server at home.";

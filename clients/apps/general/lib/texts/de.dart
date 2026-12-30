@@ -2,6 +2,8 @@ import '../files_link.dart';
 import 'hub_texts.dart';
 import 'members_texts.dart';
 import 'members_texts_de.dart';
+import 'tasks_texts.dart';
+import 'tasks_texts_de.dart';
 
 /// Hub in German with "du".
 class GermanHubTexts extends HubTexts {
@@ -10,6 +12,8 @@ class GermanHubTexts extends HubTexts {
 
   @override
   MembersTexts get members => const GermanMembersTexts();
+  @override
+  TasksTexts get tasksTexts => const GermanTasksTexts();
   @override
   String get welcome =>
       'Die Dateien und Apps deiner Familie, auf eurem eigenen Server zu Hause.';
@@ -555,6 +559,8 @@ class FormalGermanHubTexts extends GermanHubTexts {
 
   @override
   MembersTexts get members => const GermanMembersTexts(formal: true);
+  @override
+  TasksTexts get tasksTexts => const FormalGermanTasksTexts();
   @override
   String get welcome =>
       'Die Dateien und Apps Ihrer Familie, auf Ihrem eigenen Server zu Hause.';

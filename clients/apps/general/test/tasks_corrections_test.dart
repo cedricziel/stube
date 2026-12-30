@@ -13,6 +13,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/german_screen.dart';
 import 'support/household_server.dart';
 import 'support/native_server.dart';
 
@@ -285,13 +286,23 @@ void main() {
   });
   tearDown(() => phone.dispose());
 
-  Future<void> open(WidgetTester t, {bool visit = true}) async {
+  Future<void> open(
+    WidgetTester t, {
+    bool visit = true,
+    StubeLanguage language = StubeLanguage.english,
+    double textScale = 1,
+  }) async {
     t.view.physicalSize = const Size(390, 844);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     await t.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(textScale)),
+          child: StubeLanguageScope(language: language, child: child!),
+        ),
         home: ModuleShell(
           session: session,
           sessions: sessions,
@@ -469,6 +480,111 @@ void main() {
     await rightClick(t, find.text('Mlik'));
     expect(offered(t), ['Done']);
   });
+
+  for (final (language, textScale) in [
+    (StubeLanguage.german, 1.0),
+    (StubeLanguage.germanFormal, 2.0),
+  ]) {
+    testWidgets('the_tasks_are_in_${language.name}', (t) async {
+      final formal = language == StubeLanguage.germanFormal;
+      final you = formal ? 'Sie' : 'du';
+      void german() {
+        expect(t.takeException(), isNull);
+        // The household's app keeps the name that this server gives it.
+        expectGerman(t, formal: formal, names: {'Tasks'});
+      }
+
+      Future<void> go(Finder finder) async {
+        await press(t, finder);
+        german();
+      }
+
+      Future<void> say(String label) => go(find.text(label).last);
+      Finder button(String label) => find.widgetWithText(FilledButton, label);
+
+      server
+        ..kinds = true
+        ..adds = true
+        ..deleted.add({
+          'id': 'old',
+          'name': 'Alt',
+          'legacy': null,
+          'revision': 1,
+          'kind': 'added',
+          'tasks': 5,
+          'restorable_until': '2027-01-28T10:00:00Z',
+        });
+      await open(t, language: language, textScale: textScale);
+      // Tall, so that the list builds all of its rows.
+      t.view.physicalSize = const Size(390, 3000);
+      await t.pumpAndSettle();
+      german();
+
+      await select(t, 'Shopping');
+      german();
+      expect(find.text('Sam · 29.12.2026'), findsOneWidget);
+      expect(
+        find.textContaining('Alle in diesem Haushalt außer Gästen'),
+        findsOneWidget,
+      );
+
+      await go(find.byTooltip('Bins bearbeiten'));
+      expect(find.textContaining('Termin: '), findsOneWidget);
+      await say('Verschieben …');
+      expect(find.text('Privat'), findsWidgets);
+      await say('Privat');
+      expect(
+        find.text('„Bins“ in die Liste „Privat“ verschieben?'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(formal ? 'Ihre Aufgabe' : 'deine Aufgabe'),
+        findsOneWidget,
+      );
+      await say('Abbrechen');
+      await say('Abbrechen');
+
+      await go(find.byTooltip('Mlik bearbeiten'));
+      await go(find.widgetWithText(TextButton, 'Löschen'));
+      expect(find.text('„Mlik“ wurde gelöscht.'), findsOneWidget);
+      await say('Löschen rückgängig machen');
+
+      await say('Jede Woche wiederholen');
+      await go(button('Hinzufügen'));
+      expect(
+        find.textContaining('eine Aufgabe, ein Datum und eine Person ein.'),
+        findsOneWidget,
+      );
+      await say('Ersten Termin wählen');
+      await say('Abbrechen');
+
+      await say('Gelöschte Listen');
+      expect(find.textContaining('5 Aufgaben, bis 28.'), findsOneWidget);
+      await say('Wiederherstellen');
+      expect(
+        find.text('Die Liste „Alt“ wurde wiederhergestellt.'),
+        findsOneWidget,
+      );
+      await say('Liste bearbeiten');
+      await say('Liste löschen');
+      expect(find.text('„Alt“ löschen?'), findsOneWidget);
+      await say('Abbrechen');
+      await say('Abbrechen');
+
+      await say('Neue Liste');
+      expect(find.text('Nur $you'), findsOneWidget);
+      server
+        ..status = 400
+        ..problem = 'validation'
+        ..why = 'Private and Household say who sees a list. Choose another.';
+      await t.enterText(find.byType(TextField), 'Haushalt');
+      await go(button('Erstellen'));
+      expect(
+        find.textContaining('nimmt diesen Namen nicht an'),
+        findsOneWidget,
+      );
+    });
+  }
 
   testWidgets('correct an item and a chore', (t) async {
     await open(t);
