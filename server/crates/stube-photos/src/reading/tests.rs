@@ -406,8 +406,7 @@ async fn revision_change_during_inference_is_not_overwritten() {
 
     assert_eq!(outcome, JobOutcome::Done);
     assert_eq!(world.vector(photo).await, None);
-    let waits = Some((true, 0, Some("preview-missing".to_owned())));
-    assert_eq!(world.row(photo).await, waits);
+    assert_eq!(world.row(photo).await, Some((true, 0, None)));
 }
 
 #[tokio::test]
@@ -696,7 +695,9 @@ async fn existing_library_is_backfilled() {
     let photo = world.library_photo("Hund").await;
     world.library_photo("Strand").await;
     let db = world.test_db.db();
-    insert_asset(db, world.home, None, "video/mp4", "a.mp4", 4).await;
+    let (clip, _) = insert_asset(db, world.home, None, "video/mp4", "a.mp4", 4).await;
+    let made = "UPDATE m_photos.assets SET state = 'ready' WHERE id = $1";
+    world.run(made, clip).await;
     assert_eq!(world.rows().await, 0);
 
     assert!(world.kick().await);
@@ -848,4 +849,154 @@ async fn without_a_worker_the_library_waits() {
 
     assert_eq!(world.rows().await, 0);
     assert!(!world.library_is_read().await);
+}
+
+/// A photo whose preview has been waiting for `minutes`.
+async fn waits_for_its_preview(world: &World, minutes: f64) -> Uuid {
+    let db = world.test_db.db();
+    let (asset, _) = insert_asset(db, world.home, None, "image/jpeg", "b.jpg", 4).await;
+    let mut tx = begin(db, world.home).await;
+    sqlx::query(
+        "UPDATE m_photos.assets SET updated_at = now() - interval '1 minute' * $2 WHERE id = $1",
+    )
+    .bind(asset)
+    .bind(minutes)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    asset
+}
+
+/// Lets the last preview of the household be three minutes old.
+const NO_NEW_PREVIEW: &str = "UPDATE m_photos.derivatives \
+                              SET created_at = now() - interval '3 minutes' WHERE $1 IS NOT NULL";
+
+#[tokio::test]
+async fn no_batch_while_previews_are_made() {
+    let world = World::new().await;
+    let photo = world.library_photo("Hund").await;
+    let uploaded = waits_for_its_preview(&world, 0.0).await;
+    world.run(NO_NEW_PREVIEW, photo).await;
+    world.kick().await;
+
+    assert_eq!(world.process().await, JobOutcome::Done);
+    assert_eq!(world.worker.batches(), Vec::<usize>::new());
+    assert!(world.kick().await, "it is asked for again");
+
+    let made = "UPDATE m_photos.assets SET state = 'ready' WHERE id = $1";
+    world.run(made, uploaded).await;
+    world.process().await;
+    assert_eq!(world.vector(photo).await, Some(dog()));
+}
+
+#[tokio::test]
+async fn a_long_backup_goes_first_though_its_photos_waited_for_an_hour() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    waits_for_its_preview(&world, 60.0).await;
+    world.kick().await;
+
+    world.process().await;
+
+    assert_eq!(
+        world.vector(photo).await,
+        None,
+        "a preview was made just now"
+    );
+}
+
+#[tokio::test]
+async fn a_stuck_preview_does_not_stop_the_reading() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    waits_for_its_preview(&world, 11.0).await;
+    world.run(NO_NEW_PREVIEW, photo).await;
+    world.kick().await;
+
+    world.process().await;
+
+    assert_eq!(world.vector(photo).await, Some(dog()));
+}
+
+#[tokio::test]
+async fn a_photo_in_the_trash_does_not_stop_the_reading() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    let gone = waits_for_its_preview(&world, 0.0).await;
+    let trash = "UPDATE m_photos.assets SET trashed_at = now() WHERE id = $1";
+    world.run(trash, gone).await;
+    world.kick().await;
+
+    world.process().await;
+
+    assert_eq!(world.vector(photo).await, Some(dog()));
+}
+
+#[tokio::test]
+async fn nothing_is_asked_after_the_search_was_switched_off() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    world.kick().await;
+    let off = "UPDATE m_photos.ml_household_state SET semantic_on = $1 IS NULL";
+    world.run(off, photo).await;
+
+    assert_eq!(world.process().await, JobOutcome::Done);
+
+    assert_eq!(world.worker.batches(), Vec::<usize>::new());
+}
+
+#[tokio::test]
+async fn new_photos_are_read_before_the_library() {
+    let world = World::new().await;
+    for _ in 0..17 {
+        world.library_photo("Hund").await;
+    }
+    world.kick().await;
+    let new = world.photo("Strand").await;
+
+    world.process_for(Duration::ZERO).await;
+
+    assert_eq!(world.worker.batches(), [16]);
+    assert!(world.vector(new).await.is_some());
+}
+
+#[tokio::test]
+async fn library_batches_rest_as_long_as_they_took() {
+    let world = World::new().await;
+    for _ in 0..17 {
+        world.library_photo("Hund").await;
+    }
+    world.kick().await;
+    let started = tokio::time::Instant::now();
+    let slow = Duration::from_millis(400);
+
+    let outcome = world.during(tokio::time::sleep(slow)).await;
+
+    assert_eq!(outcome, JobOutcome::Done);
+    assert_eq!(world.worker.batches(), [16, 1]);
+    assert!(started.elapsed() >= 2 * slow);
+}
+
+#[tokio::test]
+async fn the_next_job_waits_for_the_rest_that_does_not_fit_in_this_one() {
+    let world = World::new().await;
+    for _ in 0..17 {
+        world.library_photo("Hund").await;
+    }
+    world.kick().await;
+    world.jobs.0.lock().unwrap().clear();
+    let before = OffsetDateTime::now_utc();
+
+    world.process_for(Duration::ZERO).await;
+
+    let jobs = std::mem::take(&mut *world.jobs.0.lock().unwrap());
+    assert!(jobs[0].run_at.unwrap() > before);
+
+    for _ in 0..17 {
+        world.photo("Hund").await;
+    }
+    world.process_for(Duration::ZERO).await;
+    let jobs = std::mem::take(&mut *world.jobs.0.lock().unwrap());
+    assert_eq!(jobs[0].run_at, None, "new photos need no rest");
 }

@@ -19,6 +19,7 @@ use stube_sdk::jobs::{
 };
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx, ModuleError, Problem};
+use time::OffsetDateTime;
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
@@ -105,7 +106,7 @@ impl Reading {
             library::wake_restored(&mut tx)
                 .await
                 .map_err(|_| database())?;
-            start_if_due(ctx, &mut tx).await?;
+            start_if_due(ctx, &mut tx, Duration::ZERO).await?;
         }
         job.complete_in(&mut tx)
             .await
@@ -114,8 +115,13 @@ impl Reading {
     }
 }
 
-/// Queues `photos.ml-process` when a photo can be read now. One that already waits is enough.
-async fn start_if_due(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), JobOutcome> {
+/// Queues `photos.ml-process`, to start after `rest`, when a photo can be read now. One that
+/// already waits is enough.
+async fn start_if_due(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    rest: Duration,
+) -> Result<(), JobOutcome> {
     let due: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS (SELECT FROM m_photos.ml_asset_state s WHERE s.household_id = $1 AND {DUE})"
     )))
@@ -126,7 +132,10 @@ async fn start_if_due(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), JobOu
     if !due {
         return Ok(());
     }
-    let request = EnqueueRequest::typed(&Process {}).map_err(|_| permanent("payload"))?;
+    let mut request = EnqueueRequest::typed(&Process {}).map_err(|_| permanent("payload"))?;
+    if !rest.is_zero() {
+        request = request.run_at(OffsetDateTime::now_utc() + rest);
+    }
     ctx.jobs()
         .map_err(|_| retry("jobs-unavailable"))?
         .enqueue(tx, request.dedup_key("process"))

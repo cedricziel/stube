@@ -1,6 +1,7 @@
 //! `photos.ml-process`: reads the photos that wait, up to 16 at a time, new ones before the
 //! library. A batch takes two short transactions, one that claims the photos and one that
-//! stores the answer; none is open while the worker computes.
+//! stores the answer; none is open while the worker computes. No batch starts while previews
+//! are being made, and after one of the library the job rests as long as the batch took.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -26,6 +27,17 @@ const BYTES: i64 = 64 * 1024 * 1024;
 
 /// How long one job reads before it lets other households go first.
 const BUDGET: Duration = Duration::from_secs(240);
+
+/// Whether the household `h` wants its photos read and no preview is being made. One is when a
+/// photo or video waits for it and either changed in the last 10 minutes or some preview was
+/// finished in the last 2. So a long backup goes first, and a photo that never gets a preview
+/// does not stop the reading for ever.
+const FREE: &str = "h.semantic_on AND NOT EXISTS ( \
+    SELECT FROM m_photos.assets a \
+    WHERE a.household_id = h.household_id AND a.state = 'pending' AND a.trashed_at IS NULL \
+      AND (a.updated_at > now() - interval '10 minutes' OR EXISTS ( \
+        SELECT FROM m_photos.derivatives d \
+        WHERE d.household_id = h.household_id AND d.created_at > now() - interval '2 minutes')))";
 
 /// How long to wait for a worker that lacks the model.
 const MODEL_WAIT: Duration = Duration::from_secs(600);
@@ -59,7 +71,8 @@ impl JobHandler for Handler {
     }
 }
 
-/// Reads batch after batch until no photo waits, `budget` has passed or the job is cancelled.
+/// Reads batch after batch until no photo waits, previews are being made, `budget` has passed or
+/// the job is cancelled.
 async fn read(reading: &Reading, job: &JobCtx, budget: Duration) -> Result<(), JobOutcome> {
     let Some(worker) = reading.worker().await? else {
         return Ok(());
@@ -73,6 +86,7 @@ async fn read(reading: &Reading, job: &JobCtx, budget: Duration) -> Result<(), J
     }
     let started = Instant::now();
     loop {
+        let batch_started = Instant::now();
         let Some(batch) = Batch::claim(ctx, &scope).await? else {
             return Ok(());
         };
@@ -92,16 +106,30 @@ async fn read(reading: &Reading, job: &JobCtx, budget: Duration) -> Result<(), J
                 return Err(outcome);
             }
         }
-        if started.elapsed() >= budget || cancellation_requested(job) {
-            return go_on_later(ctx, job, &scope).await;
+        let rest = if batch.of_library {
+            batch_started.elapsed()
+        } else {
+            Duration::ZERO
+        };
+        if started.elapsed() + rest >= budget || cancellation_requested(job) {
+            return go_on_later(ctx, job, &scope, rest).await;
+        }
+        tokio::select! {
+            () = job.cancelled() => return go_on_later(ctx, job, &scope, rest).await,
+            () = tokio::time::sleep(rest) => {}
         }
     }
 }
 
-/// Ends this job and queues the next one when photos still wait.
-async fn go_on_later(ctx: &ModuleCtx, job: &JobCtx, scope: &TxScope) -> Result<(), JobOutcome> {
+/// Ends this job and queues the next one, after `rest`, when photos still wait.
+async fn go_on_later(
+    ctx: &ModuleCtx,
+    job: &JobCtx,
+    scope: &TxScope,
+    rest: Duration,
+) -> Result<(), JobOutcome> {
     let mut tx = ctx.begin(scope).await.map_err(|_| database())?;
-    start_if_due(ctx, &mut tx).await?;
+    start_if_due(ctx, &mut tx, rest).await?;
     job.complete_in(&mut tx)
         .await
         .map_err(|_| retry("lease-lost"))?;
@@ -121,14 +149,27 @@ struct Batch {
     token: Uuid,
     /// Each photo with the revision that was claimed.
     photos: BTreeMap<Uuid, i64>,
+    /// Whether one of them was there before the photo worker.
+    of_library: bool,
 }
 
 impl Batch {
-    /// Claims the next photos: at most [`PHOTOS`], and only as many as fit in [`BYTES`].
+    /// Claims the next photos: at most [`PHOTOS`], and only as many as fit in [`BYTES`]. There
+    /// are none unless the household is [`FREE`] for it.
     async fn claim(ctx: &ModuleCtx, scope: &TxScope) -> Result<Option<Self>, JobOutcome> {
         let mut tx = ctx.begin(scope).await.map_err(|_| database())?;
-        let waiting: Vec<(Uuid, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT s.asset_id, a.revision, coalesce(d.bytes, 0) \
+        let free: Option<bool> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT {FREE} FROM m_photos.ml_household_state h WHERE h.household_id = $1"
+        )))
+        .bind(tx.household())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|_| database())?;
+        if free != Some(true) {
+            return Ok(None);
+        }
+        let waiting: Vec<(Uuid, i64, i64, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT s.asset_id, a.revision, coalesce(d.bytes, 0), s.from_library \
              FROM m_photos.ml_asset_state s \
              JOIN m_photos.assets a ON a.household_id = s.household_id AND a.id = s.asset_id \
              LEFT JOIN m_photos.derivatives d ON d.household_id = s.household_id \
@@ -144,12 +185,14 @@ impl Batch {
         .map_err(|_| database())?;
         let mut bytes = 0;
         let mut photos = BTreeMap::new();
-        for (asset, revision, preview) in waiting {
+        let mut of_library = false;
+        for (asset, revision, preview, from_library) in waiting {
             bytes += preview;
             if bytes > BYTES && !photos.is_empty() {
                 break;
             }
             photos.insert(asset, revision);
+            of_library |= from_library;
         }
         if photos.is_empty() {
             return Ok(None);
@@ -157,6 +200,7 @@ impl Batch {
         let batch = Self {
             token: Uuid::now_v7(),
             photos,
+            of_library,
         };
         sqlx::query(
             "UPDATE m_photos.ml_asset_state \
