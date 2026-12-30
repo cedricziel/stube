@@ -708,6 +708,20 @@ void main() {
       expect(searchSent(), isFalse, reason: 'opening sends nothing');
     });
 
+    testWidgets('the_search_is_in_german_in_the_app', (tester) async {
+      await open(tester);
+      final device = tester.platformDispatcher;
+      addTearDown(device.clearLocalesTestValue);
+      device.localesTestValue = const [Locale('de', 'DE')];
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Suche'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Durchsuche deine Fotos'), findsOneWidget);
+      expect(find.byTooltip('Zurück'), findsOneWidget);
+    });
+
     testWidgets('photos_search_back_returns_to_library', (tester) async {
       await open(tester);
       await tester.tap(searchTab());

@@ -165,7 +165,19 @@ class _Client extends http.BaseClient {
     server.requests.add(plain);
     final path = request.url.path;
     http.Response answer;
-    if (path == '/api/photos/v1/timeline/buckets') {
+    if (path == '/.well-known/stube') {
+      answer = _json({
+        'name': 'Home',
+        'version': '0.1.0',
+        'modules': <Object?>[],
+        'links': {
+          'openid-configuration': '$home/.well-known/openid-configuration',
+        },
+        'search': {
+          'source_types': ['photos/asset'],
+        },
+      });
+    } else if (path == '/api/photos/v1/timeline/buckets') {
       answer = _json({
         'buckets': [
           {'count': 1, 'etag': 'july', 'key': '2026-07'},

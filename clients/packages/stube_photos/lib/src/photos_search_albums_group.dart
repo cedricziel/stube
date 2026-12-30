@@ -3,6 +3,8 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_album_row.dart';
 import 'photos_search_albums_controller.dart';
+import 'texts/library_words.dart';
+import 'texts/search_words.dart';
 
 /// The Albums group above the results of a search: up to [collapsedRows] rows, then a button that
 /// shows the rest in place. Without rows it draws nothing. Give it a new key for a new query, so a
@@ -57,7 +59,7 @@ class _PhotosSearchAlbumsGroupState extends State<PhotosSearchAlbumsGroup> {
           child: Semantics(
             header: true,
             child: Text(
-              'Albums',
+              LibraryWords.of(context).albums,
               style: Theme.of(context).textTheme.titleSmall,
             ),
           ),
@@ -78,7 +80,7 @@ class _PhotosSearchAlbumsGroupState extends State<PhotosSearchAlbumsGroup> {
               padding: EdgeInsetsDirectional.only(start: tokens.space3),
               child: TextButton(
                 onPressed: () => setState(() => _expanded = true),
-                child: Text('Show all albums (${rows.length})'),
+                child: Text(SearchWords.of(context).showAllAlbums(rows.length)),
               ),
             ),
           ),

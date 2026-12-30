@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
 
 import 'album_contributions.dart';
 import 'owner_album_contents_view.dart';
 import 'photos_search_albums_controller.dart';
 import 'photos_send_copy.dart';
+import 'texts/search_words.dart';
 
 /// What the search screen needs of its app to show albums: the person's album lists and the
 /// household's names, which give a hit its count, cover and sharer, and the page an album opens on.
@@ -108,7 +110,9 @@ class PhotosSearchAlbumsHost {
   /// person left it, or its sharing did), so the search can read the lists again.
   Route<bool> albumRoute(PhotosSearchAlbum album) => MaterialPageRoute<bool>(
     settings: const RouteSettings(name: 'photos.search.album'),
-    builder: (_) => _SearchAlbumPage(host: this, album: album),
+    builder: (_) => StubeTranslated(
+      child: _SearchAlbumPage(host: this, album: album),
+    ),
   );
 }
 
@@ -154,7 +158,7 @@ class _SearchAlbumPageState extends State<_SearchAlbumPage> {
             filledByBackup: host.filledByBackup,
             contributions: host.contributions,
             fillsPage: true,
-            backLabel: 'Back to search results',
+            backLabel: SearchWords.of(context).backToResults,
             innerBack: _inner,
             onMembershipChanged: () => _changed = true,
             onLeft: () {
