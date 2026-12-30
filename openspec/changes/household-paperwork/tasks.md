@@ -60,6 +60,6 @@ About 100 lines. Requires: household-paperwork group 3 ("See all paperwork, and 
 
 About 300 lines. Requires: household-paperwork group 6 ("Letters without details, in search"). A member opens the letters without details from the list and fills them in, one after the other.
 
-- [ ] 7.1 The filter **Without details**, offered only when there is such a letter; prove with `web/test/paperwork.test.ts` `the_filter_is_offered_only_when_a_letter_has_no_details`.
-- [ ] 7.2 **Add details** on such a letter opens the form with its suggestions, **Save and next** goes on from the same place in the list, and the last one ends with "All done"; prove with `save_and_next_keeps_the_place`, `the_last_letter_ends_with_all_done`, `closing_with_unsaved_values_asks_first`, an axe check, and the compact Files host test `letters_are_described_on_a_phone`.
-- [ ] 7.3 The guide, with a picture from synthetic data. Measure the start size of Files.
+- [x] 7.1 The filter **Without details**, offered only when there is such a letter; prove with `web/test/paperwork.test.ts` `the_filter_is_offered_only_when_a_letter_has_no_details`.
+- [x] 7.2 **Add details** on such a letter opens the form with its suggestions, **Save and next** goes on from the same place in the list, and the last one ends with "All done"; prove with `save_and_next_keeps_the_place`, `the_end_of_a_page_is_not_the_end_of_the_letters`, `the_last_letter_ends_with_all_done`, `closing_with_unsaved_values_asks_first`, an axe check, and the compact Files host test `letters_are_described_on_a_phone`.
+- [x] 7.3 The guide, with a picture from synthetic data. Measure the start size of Files.
