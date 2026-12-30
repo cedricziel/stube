@@ -44,6 +44,8 @@
   let file = $state.raw<FilePaperwork | null>(null);
   let failed = $state(false);
   let draft = $state<Draft>();
+  /** What the server guessed from the words in the file, as it stands in the fields. */
+  let suggested = $state.raw<Draft>();
   let busy = $state(false);
   let notice = $state("");
   let said = $state("");
@@ -88,7 +90,9 @@
   }
 
   function edit(): void {
-    draft = draftOf(known, locale);
+    const guess = filled ? null : file?.suggested;
+    suggested = guess ? draftOf(guess, locale) : undefined;
+    draft = suggested ? { ...suggested } : draftOf(known, locale);
     said = "";
     removed = undefined;
     void focus("input");
@@ -197,7 +201,7 @@
           void save();
         }}
       >
-        <PaperworkFields bind:draft {locale} disabled={busy} />
+        <PaperworkFields bind:draft {suggested} {locale} disabled={busy} />
         {#if notice}<p class="failure" role="alert">{notice}</p>{/if}
         <div class="actions">
           <Button type="submit" variant="primary" loading={busy} disabled={!values || (!known && isEmpty(values))}>

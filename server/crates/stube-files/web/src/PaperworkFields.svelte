@@ -5,9 +5,21 @@
 
   let {
     draft = $bindable(),
+    suggested,
     locale,
     disabled = false,
-  }: { draft: Draft; locale: string; disabled?: boolean } = $props();
+  }: {
+    draft: Draft;
+    /** What stood in the fields before anyone typed, each marked until it is changed. */
+    suggested?: Draft | undefined;
+    locale: string;
+    disabled?: boolean;
+  } = $props();
+
+  const mark = (name: keyof Draft, unit = name): string | undefined =>
+    suggested?.[name] && draft[name] === suggested[name] && draft[unit] === suggested[unit]
+      ? "Suggested"
+      : undefined;
 
   // The one in use comes first, the others by their code, which a person can type.
   const names = untrack(() => new Intl.DisplayNames(locale, { type: "currency" }));
@@ -38,9 +50,17 @@
     maxlength={200}
     autocomplete="off"
     {disabled}
+    description={mark("supplier")}
     bind:value={draft.supplier}
   />
-  <TextField label="Date on it" type="date" max="9999-12-31" {disabled} bind:value={draft.date} />
+  <TextField
+    label="Date on it"
+    type="date"
+    max="9999-12-31"
+    {disabled}
+    description={mark("date")}
+    bind:value={draft.date}
+  />
   <div class="amount">
     <TextField
       label="Amount"
@@ -48,7 +68,7 @@
       autocomplete="off"
       {disabled}
       {error}
-      description={reading}
+      description={[mark("amount", "currency"), reading].filter(Boolean).join(". ") || undefined}
       bind:value={draft.amount}
       onfocus={() => {
         left = false;

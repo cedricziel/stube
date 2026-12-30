@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { pathId } from "../src/api.ts";
 import { mount } from "../src/index.ts";
-import { DIGITS, type Paperwork, draftOf, readAmount, showAmount, valuesOf } from "../src/paperwork.ts";
+import { DIGITS, type Paperwork, draftOf, isEmpty, readAmount, showAmount, valuesOf } from "../src/paperwork.ts";
 import { axeViolations } from "./axe.ts";
 import { HOME, SPACES, fileId, filesContext, folder, node, problem } from "./fixtures.ts";
 
@@ -24,7 +24,9 @@ const BILL: Paperwork = {
 const empty: Paperwork = { supplier: null, document_date: null, amount_minor: null, currency: null };
 
 /** A file whose values the server keeps under a version, as the real one does. */
-async function details(start: { paperwork?: Paperwork | null; can_edit?: boolean } = {}) {
+async function details(
+  start: { paperwork?: Paperwork | null; can_edit?: boolean; suggested?: Paperwork | null } = {},
+) {
   const file = node(fileId(40), "Letter.pdf", { media_type: "application/pdf" });
   const path = `/api/files/v1/nodes/${pathId(file.id)}/paperwork`;
   const server = {
@@ -42,7 +44,12 @@ async function details(start: { paperwork?: Paperwork | null; can_edit?: boolean
     lose: false,
   };
   const answer = () =>
-    Response.json({ paperwork: server.paperwork, etag: `"${String(server.version)}"`, can_edit: server.can_edit });
+    Response.json({
+      paperwork: server.paperwork,
+      etag: `"${String(server.version)}"`,
+      can_edit: server.can_edit,
+      suggested: server.paperwork && !isEmpty(server.paperwork) ? null : (start.suggested ?? null),
+    });
   const ctx = filesContext({ api: { ...SPACES, ...folder(node(HOME, ""), [file]) } });
   const fetch = ctx.api.fetch.bind(ctx.api);
   ctx.api.fetch = async (url, init) => {
@@ -393,6 +400,82 @@ describe("removing can be undone", () => {
     await click("Undo");
     await waitFor(() => {
       expect(server.paperwork).toEqual(BILL);
+    });
+  });
+});
+
+describe("suggestions", () => {
+  const suggested = BILL;
+  const field = async (label: string): Promise<HTMLInputElement> =>
+    within(await section()).findByLabelText<HTMLInputElement>(label);
+  const hint = async (label: string): Promise<string> => {
+    const id = (await field(label)).getAttribute("aria-describedby");
+    return (id && document.getElementById(id)?.textContent) ?? "";
+  };
+
+  it("a_suggestion_is_marked_and_not_saved_alone", async () => {
+    const server = await details({ suggested });
+    // Most files are no letters, so nothing opens or shows by itself.
+    expect(await text()).not.toMatch(/Stadtwerke|Suggested/);
+    await click("Add sender, date and amount");
+    expect((await field("Sender")).value).toBe("Stadtwerke");
+    expect((await field("Date on it")).value).toBe("2026-11-03");
+    expect((await field("Amount")).value).toBe("84.20");
+    for (const label of ["Sender", "Date on it", "Amount"]) expect(await hint(label)).toBe("Suggested");
+    expect(await axeViolations(document.body)).toEqual([]);
+
+    await click("Cancel");
+    expect(server.writes).toEqual([]);
+    expect(await text()).not.toContain("Stadtwerke");
+
+    await click("Add sender, date and amount");
+    await type("Sender", "Stadtwerke Süd");
+    await type("Amount", "");
+    // What the person wrote is theirs.
+    expect(await hint("Sender")).toBe("");
+    expect(await hint("Amount")).toBe("");
+    expect(await hint("Date on it")).toBe("Suggested");
+    await click("Save");
+    await waitFor(async () => {
+      expect(await text()).toContain("Saved.");
+    });
+    expect(server.writes.map(({ body }) => body)).toEqual([
+      { supplier: "Stadtwerke Süd", document_date: "2026-11-03", amount_minor: null, currency: null },
+    ]);
+  });
+
+  it("a_saved_value_is_never_replaced", async () => {
+    await details({ paperwork: { ...empty, supplier: "Waterworks" }, suggested });
+    await click("Edit");
+    expect((await field("Sender")).value).toBe("Waterworks");
+    expect((await field("Date on it")).value).toBe("");
+    expect((await field("Amount")).value).toBe("");
+    expect(await text()).not.toContain("Suggested");
+  });
+
+  it("a letter that is only marked as paperwork gets them", async () => {
+    await details({ paperwork: empty, suggested: { ...empty, supplier: "Stadtwerke" } });
+    await click("Add sender, date and amount");
+    expect((await field("Sender")).value).toBe("Stadtwerke");
+    expect(await hint("Sender")).toBe("Suggested");
+    expect(await hint("Date on it")).toBe("");
+    expect(await hint("Amount")).toBe("");
+  });
+
+  it("an amount that could be read in two ways says how it was read", async () => {
+    await details({ suggested: { ...empty, amount_minor: 1234, currency: "KWD" } });
+    await click("Add sender, date and amount");
+    expect(await hint("Amount")).toMatch(/^Suggested\. This is KWD\s1\.234\.$/);
+  });
+
+  it("the_form_works_without_suggestions", async () => {
+    const server = await details();
+    await click("Add sender, date and amount");
+    expect(await text()).not.toContain("Suggested");
+    await type("Sender", "Stadtwerke");
+    await click("Save");
+    await waitFor(() => {
+      expect(server.writes).toHaveLength(1);
     });
   });
 });

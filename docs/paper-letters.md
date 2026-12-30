@@ -33,6 +33,7 @@ You can add these to any file later, not only to a letter. Select the file, open
 
 - Write an amount as you are used to: `84,20`, `84.20` or `1.234,50`. When an amount could be read in two ways, the form shows how it was read before you save.
 - Put a minus sign in front of the amount of a credit note.
+- Once Stube has read the letter, the empty form is filled with what it found, and each field says **Suggested**. Check them, correct them or clear them. Nothing is stored until you select **Save**. Stube suggests nothing in **Add paperwork**, because it reads a letter only after it was added, and nothing once a value is saved.
 - If someone else changed the file meanwhile, the form shows what it says now and keeps what you typed.
 - **Remove from paperwork** clears all three. The file stays. Select **Undo** right after it to bring them back. Once you close the details, they cannot be brought back.
 - If a letter was saved but its sender, date and amount were not, the message says so. Select **Try again** in it, or add them in **Details** at any time. In the apps the message has no button.
