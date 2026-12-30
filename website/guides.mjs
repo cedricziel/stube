@@ -30,6 +30,7 @@ export const groups = [
       "calendar-import.md",
       "household-contacts.md",
       "household-tasks.md",
+      "tables.md",
       "settings/storage.md",
     ],
   },
