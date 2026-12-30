@@ -17,8 +17,12 @@ use uuid::Uuid;
 const SCOPES: &str = "core:read core:write tasks:read tasks:write";
 const API: &str = "/api/tasks/v1";
 
+/// A server that lets one assistant make all calls of a test at once. A fast machine makes more
+/// of them than the usual limit allows, and its answer would hide the one that is tested.
 async fn setup() -> Fixture {
-    Fixture::with_modules(vec![Box::new(stube_tasks::Tasks::default())]).await
+    let tasks = Box::new(stube_tasks::Tasks::default());
+    let burst = ("STUBE_MCP__RATE_LIMIT__TOOL_CALL_BURST", "1000");
+    Fixture::with_modules_and_env(vec![tasks], &[burst]).await
 }
 
 /// The rows of a list that belongs to somebody else, or IDs that nothing has.
@@ -230,7 +234,6 @@ fn answers(f: &Fixture, user: &str, agent: &str, rows: &Rows) -> Vec<(&'static s
 
 #[tokio::test(flavor = "multi_thread")]
 async fn foreign_list_reaches_no_task() {
-    // Each with a server of its own, because of the limit for tool calls.
     for added in [false, true] {
         reaches_no_task(added).await;
     }

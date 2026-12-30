@@ -3,6 +3,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import '../files_link.dart';
 import 'de.dart';
+import 'devices_texts.dart';
 import 'en.dart';
 import 'members_texts.dart';
 import 'tasks_texts.dart';
@@ -35,6 +36,18 @@ abstract class HubTexts {
 
   /// The words of the page "Household members".
   MembersTexts get members;
+
+  /// The words of the pages about phones, this device and sign-ins.
+  DevicesTexts get devices;
+
+  /// The button that copies the value called [label].
+  String copyValue(String label);
+
+  /// The value was copied.
+  String valueCopied(String label);
+
+  /// It was not.
+  String valueNotCopied(String label);
 
   /// The words of the tasks.
   TasksTexts get tasksTexts;

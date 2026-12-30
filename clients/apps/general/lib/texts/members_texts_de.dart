@@ -165,17 +165,14 @@ class GermanMembersTexts extends MembersTexts {
   String confirmSignOut({required bool again}) =>
       again ? 'Noch einmal abmelden' : 'Abmelden';
   @override
-  String stepUp(
-    StepUpProblem problem, {
-    required String house,
-  }) => switch (problem) {
+  String stepUp(StepUpProblem problem, {String? house}) => switch (problem) {
     StepUpProblem.cancelled => _say(
       'Du hast die Anmeldung nicht abgeschlossen.',
       'Sie haben die Anmeldung nicht abgeschlossen.',
     ),
     StepUpProblem.denied => _say(
-      'Diese Anmeldung wurde nicht zugelassen. Verwende dein eigenes Konto für „$house“.',
-      'Diese Anmeldung wurde nicht zugelassen. Verwenden Sie Ihr eigenes Konto für „$house“.',
+      'Diese Anmeldung wurde nicht zugelassen. Verwende dein eigenes Konto für ${house == null ? 'diesen Haushalt' : '„$house“'}.',
+      'Diese Anmeldung wurde nicht zugelassen. Verwenden Sie Ihr eigenes Konto für ${house == null ? 'diesen Haushalt' : '„$house“'}.',
     ),
     StepUpProblem.otherAccount => _say(
       'Jemand anderes hat sich angemeldet. Deshalb wurde die Anmeldung nicht verwendet. Du bist weiter mit deinem eigenen Konto angemeldet.',

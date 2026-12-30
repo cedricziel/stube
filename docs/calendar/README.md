@@ -164,8 +164,9 @@ on your device stay separate.
 The picture is the real page with synthetic events. To render it again, run `make web`,
 then this from the repository root, and copy `week-wide-light.png` to
 `docs/calendar/week.png`, `month-wide-light.png` to `docs/calendar/month.png`, `event-wide-light.png` to `docs/calendar/event.png` and
-`calendar-wide-light.png` to `docs/calendar/calendar.png` and `calendars-phone-light.png` to
-`docs/calendar/calendars.png`:
+`calendar-wide-light.png` to `docs/calendar/calendar.png`, `calendars-phone-light.png` to
+`docs/calendar/calendars.png`, `which-phone-light.png` to `docs/calendar/which.png` and
+`following-phone-light.png` to `docs/calendar/following.png`:
 
 ```sh
 CALENDAR_SHOTS=/tmp pnpm exec vitest run clients/packages/stube_module/web/e2e/calendar-month.test.ts
@@ -318,13 +319,13 @@ before it discards it. While a question is open, **Back** closes the question on
 
 ### Change an event
 
-Choose its day and then the event. If it repeats, choose **Only this day** or **All
-days**. Change what you want and select **Save**. Everything else stays as the phone or
+Choose its day and then the event. If it repeats, choose **Only this day**, **This and all
+following days** or **All days**. Change what you want and select **Save**. Everything else stays as the phone or
 another app stored it.
 
 ![The form of Football practice, a weekly event on Mondays and Wednesdays, with its start and end, a line that says it is in Household and who can see it, Move to …, its repeat, a reminder 1 hour before and for whom it rings, place and notes, and Save, Cancel and Delete event](event.png)
 
-- **Days changed one by one:** a new start or repeat for all days replaces them. The page
+- **Days changed one by one:** a new start or repeat for all days, or for all following ones, replaces them. The page
   says how many there are and asks first. A new title, place, note or end keeps them.
 - **Another end of the repeat**, under **Stops**, keeps every changed and left-out day that still
   belongs to the event. A day counts by the date it had at first: one from before the new end
@@ -359,11 +360,42 @@ another app stored it.
 
 Invited people are not told about a change.
 
+### Change an event from one day on
+
+A class moves to another time after the holidays, and the days before stay as they were:
+
+1. Choose the first day that is different, and then the event.
+2. Choose **This and all following days**.
+3. Change what you want and select **Save**.
+
+![The question for Football practice, an event that repeats, with Only this day, This and all following days, All days and Cancel](which.png)
+
+![The form of Football practice with the line This and all following days, from Wednesday, March 17, 2027. The days before it stay as they are.](following.png)
+
+The event then ends before that day, and a second event goes on from there, in the same
+calendar and with the same reminders. Phones and other apps show both.
+
+- **The form shows the time of the series**, also when you had moved that one day.
+- **Days that you changed or left out one by one** go to the event that has their date. If
+  you change the start or the repeat, the page says how many after that day would be lost and
+  asks first. **Keep editing** returns to the form with everything that you entered.
+- **An event that stops after a number of times** is shared out. If four of ten times are
+  over, the second event has six.
+- **On the first day** the choice is not there, because it would be the same as **All days**.
+- **An assistant** always asks you first when the second event has a reminder and other people
+  have the calendar, because it rings for them.
+- **Some events cannot be changed this way**, for example when another app already changed them
+  from a day on. The page says so. You can still change only this day, or all days.
+
+There is no undo, and the two events are not connected afterwards. To go back by hand, delete the
+second event and change **Stops** of the first one, with **All days**, back to what it was. Days
+after the split that were changed one by one are then lost.
+
 ### Use the menu of an event, a day or a calendar
 
 Right-click it, press and hold it, or press Shift+F10 or the menu key while it has the focus.
 An event offers **Open**, **Move to** another calendar and **Delete event**; one that repeats says
-whether each is about this day or all days. A day offers **New event here**. In **Day**, **Work
+whether each is about this day, this and all following days, or all days. A day offers **New event here**. In **Day**, **Work
 week** and **Week**, an empty time offers it too, and the event starts at the half hour you point
 at. A calendar in the list offers what the button beside it does. A menu leaves out what you
 cannot do in a calendar that you can only see.
@@ -381,8 +413,8 @@ repeating event cannot move alone.
 
 ### Delete an event
 
-Open it as above and choose **Delete this day** or **Delete event**. Read the question
-and confirm. The day, or the event with all its days, goes away on connected
+Open it as above and choose **Delete this day**, **Delete this and all following days** or **Delete
+event**. Read the question and confirm. The day, the days from then on, or the event with all its days, goes away on connected
 phones at their next refresh, and for everyone who sees the calendar that it was in. If someone changed the event in the meantime, it
 stays and the form shows the newer version. If no answer arrives, the page says that it
 is not known whether the event was deleted. Confirm again: it is deleted only once.

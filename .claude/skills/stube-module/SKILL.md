@@ -44,7 +44,7 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    | Settings forms                | `SettingsSchema`                                                               | core-foundation              |
    | Instance-wide administration  | `RouteSpec` with `with_instance_admin()`, `InstanceSettingsSchema`             | files (D25)                  |
    | Portability                   | `Exporter`, `Importer`, `PurgeHook`, `SnapshotSource`                          | core-foundation              |
-   | Your objects' bytes to others | `ContentSource` (one per object type of your module; never checks authz; override `presence` so others can catch up) | files (D15)                  |
+   | Your objects' bytes to others | `ContentSource` (one per object type of your module; never checks authz; override `presence` so others can catch up, and `open_for` to serve people, share links and jobs differently) | files (D15)                  |
    | Web UI on the desktop         | `WebBundle`, from `stube_web_embed::bundle!("web/dist")`                       | client-architecture          |
    | Server work shown in shell    | `BackgroundActivityProvider` (at most one per module)                          | shell-background-activity    |
 
@@ -247,7 +247,8 @@ a file from fields with `stube_ical::create`, which also writes the time zone. T
 calendar from the caller through `Store::named`, which answers 404 for one that they
 cannot use, also before a stored answer is replayed. `PATCH` and `calendar_update_event`
 edit the stored text with `stube_ical::change`, line by line: never write an event again
-from parsed values, or a phone loses what we do not know. `recurrence_id` names one day.
+from parsed values, or a phone loses what we do not know. `recurrence_id` names one day, and with
+`and_following` that day and all later ones, which then become an event of their own.
 A file import (`import.rs`) checks the collection, takes a slot, reads the body with a time
 limit, parses off the request threads, then locks the collection and compares inside the
 storing transaction. Matching by content makes a repeat safe, so the route uses

@@ -1,5 +1,5 @@
 import type { MenuItem } from "@stube/ui";
-import type { Calendar } from "./api.ts";
+import type { Calendar, Days } from "./api.ts";
 import type { Occurrence } from "./month.ts";
 
 /** What a view puts on the element of an event, so that its menu finds the event again. */
@@ -14,11 +14,25 @@ export const ITEMS =
 const NEAR = 4;
 
 export interface EventSteps {
-  /** `whole` is the event with all its days. */
-  readonly open: (whole: boolean) => void;
+  readonly open: (days: Days) => void;
   readonly move: (to: Calendar) => void;
-  readonly remove: (whole: boolean) => void;
+  readonly remove: (days: Days) => void;
 }
+
+/** This person can change an event there. */
+const changeable = (row: Occurrence, places: readonly Calendar[]) =>
+  places.some(({ id, can_change }) => can_change && id === row.calendar);
+
+/**
+ * Whether this and all following days are something else than all days, for a person who can
+ * change them.
+ */
+export const continues = (row: Occurrence, places: readonly Calendar[]) =>
+  row.repeats &&
+  !row.too_often &&
+  row.recurrence_id !== null &&
+  !row.first &&
+  changeable(row, places);
 
 /** What a person can do with an event of the calendar, or with one day of it. */
 export function eventActions(
@@ -29,13 +43,12 @@ export function eventActions(
   /** This day can be opened alone, or all days. */
   const both = row.repeats && !row.too_often && row.recurrence_id !== null;
   /** What the event itself is here, when there is no such choice. */
-  const whole = row.too_often;
+  const whole = row.too_often ? "all" : "one";
+  const following = continues(row, places);
   const others = places.filter(
     ({ id, can_change }) => can_change && id !== row.calendar,
   );
-  const changes = places.some(
-    ({ id, can_change }) => can_change && id === row.calendar,
-  );
+  const changes = changeable(row, places);
   // A day without its series cannot move alone.
   const moves =
     changes &&
@@ -50,10 +63,17 @@ export function eventActions(
     ...(both
       ? [
           item("open", "Open this day", () => {
-            open(false);
+            open("one");
           }),
+          ...(following
+            ? [
+                item("open-following", "Open this and all following days", () => {
+                  open("following");
+                }),
+              ]
+            : []),
           item("open-all", "Open all days", () => {
-            open(true);
+            open("all");
           }),
         ]
       : [
@@ -85,15 +105,27 @@ export function eventActions(
             "delete",
             "Delete this day",
             () => {
-              remove(false);
+              remove("one");
             },
             { danger: true },
           ),
+          ...(following
+            ? [
+                item(
+                  "delete-following",
+                  "Delete this and all following days",
+                  () => {
+                    remove("following");
+                  },
+                  { danger: true },
+                ),
+              ]
+            : []),
           item(
             "delete-all",
             "Delete all days",
             () => {
-              remove(true);
+              remove("all");
             },
             { danger: true },
           ),

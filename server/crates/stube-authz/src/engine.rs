@@ -2,7 +2,7 @@
 //! the object's permission graph. Every error denies.
 
 use crate::declines::not_left;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use prometheus_client::metrics::counter::Counter;
@@ -415,8 +415,7 @@ impl Engine {
         result.map(|_| ())
     }
 
-    /// [`Engine::check`] for up to 1000 objects, in order, sharing one subject set and
-    /// memo.
+    /// [`Engine::check`] for up to 1000 objects, in order, read for all of them at once.
     ///
     /// # Errors
     ///
@@ -433,12 +432,19 @@ impl Engine {
         }
         let snapshot = self.sync(tx).await?;
         let subjects = self.subjects(tx, principal, snapshot).await?;
-        let mut granted = Vec::with_capacity(objects.len());
-        for object in objects {
-            granted.push(
-                self.check_at(tx, &subjects, permission, object, snapshot)
-                    .await?,
-            );
+        let mut by_type = BTreeMap::<&str, Vec<usize>>::new();
+        for (at, object) in objects.iter().enumerate() {
+            by_type.entry(&object.type_name).or_default().push(at);
+        }
+        let mut granted = vec![false; objects.len()];
+        for (type_name, places) in by_type {
+            let ids: Vec<Uuid> = places.iter().map(|at| objects[*at].id).collect();
+            let answers = self
+                .check_page(tx, &subjects, permission, type_name, &ids, snapshot)
+                .await?;
+            for (at, answer) in places.into_iter().zip(answers) {
+                granted[at] = answer;
+            }
         }
         Ok(granted)
     }

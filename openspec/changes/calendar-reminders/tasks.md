@@ -29,7 +29,7 @@ About 450 lines. An assistant or an app sets a reminder that a phone rings for.
 - [x] 3.2 Start with the denied cases: `can_see_cannot_set_a_reminder`, `guest_and_outsider_cannot_set_a_reminder` and `reminders_reach_no_log_audit_or_activity`.
 - [x] 3.3 Start with `a_new_event_asks_only_for_a_reminder_that_rings_for_others`: with one, with several, without one, only for the caller, and with an unknown calendar and a foreign one.
 - [x] 3.4 Start with `an_event_with_a_time_refuses_a_reminder_after_its_start` for both APIs, with the reminder unnamed, named by `id` alone, moved and left out, and `reads_a_reminder_after_the_start_that_a_phone_left`.
-- [ ] 3.5 Start with `the_standing_choice_never_covers_a_reminder_for_others`: another time, a second one, one removed or kept, an event that cannot be read, and an app that cannot ask, for all three tools. Then `an_event_as_text_with_a_new_alarm_asks`, also for an alarm of one day on another day or the series, `the_move_names_the_reminder` and `a_yes_from_before_the_share_does_not_count`. Say in the guide that this question always comes. Run `make api-client`.
+- [x] 3.5 Start with `the_standing_choice_never_covers_a_reminder_for_others`: another time, a second one, one removed or kept, an event that cannot be read, and an app that cannot ask, for all three tools. Then `an_event_as_text_with_a_new_alarm_asks`, also for an alarm of one day on another day or the series, `the_move_names_the_reminder` and `a_yes_from_before_the_share_does_not_count`. Say in the guide that this question always comes. Run `make api-client`.
 
 ## 4. Reminder in the form
 
@@ -41,4 +41,4 @@ About 450 lines, on the web and in Hub.
 
 ## 5. Hear it ring
 
-- [ ] 5.1 With synthetic data on an iPhone and an iPad, and on a Mac: a reminder from Hub rings, one from the iPhone shows its time in Hub, a whole-day one rings at 9:00, and the three points of decision 5. Record versions and results in #1829.
+- [ ] 5.1 Follow the [checklist](https://github.com/cedricziel/stube/issues/1829#issuecomment-8200630367) of the device trial. With synthetic data on an iPhone and an iPad, and on a Mac: a reminder from Hub rings, one from the iPhone shows its time in Hub, a whole-day one rings at 9:00, and the three points of decision 5. Record versions and results in #1829.

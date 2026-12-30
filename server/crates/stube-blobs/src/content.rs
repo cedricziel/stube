@@ -11,7 +11,9 @@ use prometheus_client::metrics::family::Family;
 use stube_db::{Db, ModuleTxSource};
 use stube_sdk::authz::{Authz, ObjectRef};
 use stube_sdk::blobs::{ByteRange, RANGE_NOT_SATISFIABLE};
-use stube_sdk::content::{Content, ContentGrant, ContentRead, ContentSource, Presence};
+use stube_sdk::content::{
+    Content, ContentGrant, ContentRead, ContentReader, ContentSource, Presence,
+};
 use stube_sdk::contributions::AllContributions;
 use stube_sdk::events::{EventSubscriber, EventType, SubscriberScope};
 use stube_sdk::household_modules::HouseholdModules;
@@ -256,8 +258,9 @@ impl Bound {
     ) -> Result<ContentRead, Problem> {
         let ctx = self.context(owner)?;
         let source_scope = TxScope::for_job(scope.household(), SOURCE_JOB);
+        let reader = ContentReader::of(scope.actor());
         let read = source
-            .open(&ctx, &source_scope, object, range)
+            .open_for(&ctx, &source_scope, object, range, reader)
             .await
             .map_err(|problem| passed_on(problem, source.object_type()))?;
         check_range(read, range, source.object_type())
