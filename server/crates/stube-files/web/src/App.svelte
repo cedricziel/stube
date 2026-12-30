@@ -2252,10 +2252,10 @@
         {/if}
       {/snippet}
       {#snippet archive(item: FileNode)}
-        {#if item.kind === "folder" && item.available && item.origin === "managed"}
+        {#if item.kind === "folder" && item.available}
           {#key item.id}
             <div class="take-out">
-              {#if !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") === "function"}
+              {#if item.origin === "managed" && !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") === "function"}
                 <Button
                   variant="secondary"
                   onclick={() => {
