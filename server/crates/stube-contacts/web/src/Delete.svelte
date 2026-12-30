@@ -3,8 +3,10 @@
   import {
     at,
     clientOf,
+    isMine,
     once,
     within,
+    type Book,
     type Card,
     type Key,
     type Outcome,
@@ -14,14 +16,14 @@
   let {
     ctx,
     card,
-    own,
+    book,
     busy = $bindable(),
     done,
   }: {
     ctx: ModuleContext;
     card: Card;
-    /** Only this person sees it. */
-    own: boolean;
+    /** The address book that it is in. */
+    book: Book | undefined;
     busy: boolean;
     done: (outcome: Outcome) => void;
   } = $props();
@@ -37,9 +39,11 @@
     return undefined;
   }}
   title={`Delete “${card.contact.name}”?`}
-  description={own
+  description={book && isMine(book)
     ? "This deletes your contact in Stube and on your phones. Only you see it."
-    : "This deletes the contact for everyone in the household and on their phones."}
+    : book?.seen_by === "people"
+      ? "This deletes the contact for everyone who sees this address book and on their phones."
+      : "This deletes the contact for everyone in the household and on their phones."}
   action="Delete contact"
   danger
   lost={{
