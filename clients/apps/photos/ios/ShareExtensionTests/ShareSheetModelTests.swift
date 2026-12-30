@@ -50,7 +50,8 @@ func makeSheetModel(
   group: URL, _ providers: [SharedProvider], snapshot: Data? = snapshotJSON(updated: noon),
   voiceOver: Bool = false, free: Int64 = 100 << 30, finish: @escaping (Bool) -> Void = { _ in },
   announce: @escaping (String) -> Void = { _ in }, now: @escaping () -> Date = { noon },
-  leaseSleep: @escaping (TimeInterval) async -> Void = ShareStager.systemSleep
+  leaseSleep: @escaping (TimeInterval) async -> Void = ShareStager.systemSleep,
+  preferred: [String] = ["en-US"]
 ) throws -> ShareSheetModel {
   if let snapshot { try writeSnapshot(snapshot, in: group) }
   var stager = ShareStager(group: group)
@@ -61,7 +62,7 @@ func makeSheetModel(
   return ShareSheetModel(
     intake: intake, stager: stager, providers: providers, finish: finish,
     voiceOverRunning: { voiceOver }, announce: announce, closeAfter: 0, sleep: { _ in },
-    leaseSleep: leaseSleep)
+    leaseSleep: leaseSleep, preferred: preferred)
 }
 
 @MainActor
@@ -521,6 +522,58 @@ final class ShareSheetModelTests: XCTestCase {
   }
 
   // MARK: words
+
+  // MARK: languages
+
+  private func german(account tag: String?, preferred: [String] = ["en-US"]) throws -> ShareSheetModel {
+    addTeardownBlock { ShareStrings.form = .english }
+    var entry = accountEntry()
+    if let tag { entry["language"] = tag }
+    return try makeSheetModel(
+      group: group, [StubProvider()], snapshot: snapshotJSON(updated: noon, accounts: [entry]),
+      preferred: preferred)
+  }
+
+  func test_the_sheet_speaks_the_language_chosen_for_the_account() async throws {
+    for (tag, form, ask) in [
+      ("de", ShareForm.german, "Wähle das Konto, zu dem sie hinzugefügt werden."),
+      ("de-x-formal", ShareForm.germanFormal, "Wählen Sie das Konto, zu dem sie hinzugefügt werden."),
+    ] {
+      let m = try german(account: tag)
+      await m.start()
+      XCTAssertEqual(m.form, form)
+      XCTAssertEqual(ShareStrings.title, "Zu Stube Photos hinzufügen")
+      XCTAssertEqual(ShareStrings.chooseAccount, ask)
+      XCTAssertTrue(m.summaryText.hasPrefix("1 Foto, "), m.summaryText)
+      m.cancel()
+    }
+  }
+
+  func test_without_a_choice_the_sheet_speaks_the_phones_language() async throws {
+    let m = try german(account: nil, preferred: ["fr-FR", "de-DE", "en-US"])
+    XCTAssertEqual(m.form, .german)
+    await m.start()
+    XCTAssertEqual(m.form, .german)
+    XCTAssertEqual(ShareStrings.cancel, "Abbrechen")
+  }
+
+  func test_an_account_in_english_stays_english_on_a_german_phone() async throws {
+    let m = try german(account: "en", preferred: ["de-DE"])
+    await m.start()
+    XCTAssertEqual(m.form, .english)
+    XCTAssertEqual(ShareStrings.cancel, "Cancel")
+  }
+
+  func test_german_words_for_counts_names_and_sizes() {
+    addTeardownBlock { ShareStrings.form = .english }
+    ShareStrings.form = .german
+    XCTAssertEqual(ShareStrings.counts(photos: 2, videos: 1), "2 Fotos und 1 Video")
+    XCTAssertEqual(ShareStrings.listed(["a", "b", "c", "d", "e"]), "a, b, c und 2 weitere")
+    XCTAssertEqual(
+      ShareStrings.notMedia(["Unnamed item"]),
+      "1 Objekt ist kein Foto oder Video und wurde ausgelassen: Objekt ohne Namen")
+    XCTAssertEqual(ShareStrings.size(57_700_000), "57,7 MB")
+  }
 
   func test_counts() {
     XCTAssertEqual(ShareStrings.counts(photos: 3, videos: 0), "3 photos")

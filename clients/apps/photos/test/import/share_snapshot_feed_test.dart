@@ -23,12 +23,14 @@ SnapshotAccountInput input(
   String? household = 'h1',
   String? signInId = 'raw-sign-in-ada',
   String? name = 'Ada',
+  String? language,
 }) => SnapshotAccountInput(
   scope: scope,
   origin: 'https://home.example',
   household: household,
   signInId: signInId,
   name: name,
+  language: language,
 );
 
 final class MemoryStore implements SnapshotStore {
@@ -73,6 +75,29 @@ const others = AlbumListing(id: 'a2', role: 'viewer', name: 'Not mine');
 }
 
 void main() {
+  test('the_chosen_language_stays_with_its_account', () async {
+    final t = make();
+    await t.feed.refresh(
+      accounts: [
+        input(ada, language: 'de-x-formal'),
+        input(bob, signInId: 'raw-b', name: 'Bob'),
+      ],
+      active: ada,
+      albums: () async => const [mine],
+    );
+
+    String? of(AccountScope scope) =>
+        ShareSnapshotCodec.decode(ShareSnapshotCodec.encode(t.store.kept!))
+            .accounts
+            .singleWhere((a) => a.scope == scope)
+            .language;
+    expect(of(ada), 'de-x-formal');
+    expect(of(bob), isNull);
+
+    await t.feed.forget(bob);
+    expect(of(ada), 'de-x-formal');
+  });
+
   test('it_lists_the_signed_in_accounts_with_a_name_of_each_sign_in', () async {
     final t = make();
 

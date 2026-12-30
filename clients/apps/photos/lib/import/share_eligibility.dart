@@ -170,6 +170,7 @@ final class SnapshotAccount {
     this.label = '',
     this.signIn,
     this.albums = const [],
+    this.language,
   });
 
   /// The server and account.
@@ -188,6 +189,9 @@ final class SnapshotAccount {
 
   /// The account's own albums as last seen.
   final List<SnapshotAlbum> albums;
+
+  /// The tag of the language chosen for the account, or null for the phone's.
+  final String? language;
 }
 
 /// The non-secret snapshot the app writes for the iOS Share extension (D8,

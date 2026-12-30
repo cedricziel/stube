@@ -19,8 +19,10 @@ class GermanShareWords extends ShareWords {
   @override
   String get libraryOnly => 'Nur in die Mediathek';
   @override
-  String get libraryOnlyNote =>
-      'Kommt in ${_say('deine', 'Ihre')} Mediathek, in kein Album.';
+  String get libraryOnlyNote => _say(
+    'Kommt in deine Mediathek, in kein Album.',
+    'Kommt in Ihre Mediathek, in kein Album.',
+  );
   @override
   String where(String server, String? household) => household == null
       ? '$server · Aktueller Haushalt'
@@ -115,8 +117,9 @@ class GermanShareWords extends ShareWords {
   @override
   String noSpace(int count, String names, String device) {
     final dem = device.startsWith('i') ? device : 'Gerät';
-    final items = count == 1 ? '1 Objekt' : '$count Objekte';
-    return 'Nicht genug Speicher auf diesem $dem für $items: $names';
+    return count == 1
+        ? 'Nicht genug Speicher auf diesem $dem für 1 Objekt: $names'
+        : 'Nicht genug Speicher auf diesem $dem für $count Objekte: $names';
   }
 
   @override

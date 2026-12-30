@@ -131,6 +131,11 @@ The sheet SHALL show the choice "Add to" before what is shared, and SHALL say th
 - **WHEN** the person's language is German with "du" or "Sie"
 - **THEN** every word of the sheet and of its preparing view is German in that form
 
+#### Scenario: The iPhone extension's language
+
+- **WHEN** the iPhone extension shows its sheet
+- **THEN** it speaks the language chosen for the shown account as the app last wrote it, and the phone's language when none was chosen
+
 ### Requirement: Imports are private unless the person chooses an album, and sharing is never silent
 
 A confirmed import SHALL land in the person's own home space and join no album unless one is chosen. Because an album's audience cannot be verified in v1, choosing one SHALL show an audience warning that claims neither private nor shared, acknowledged once per destination. Writability SHALL be re-read from the album list right before each add. The import SHALL create no share, link or permission.

@@ -45,7 +45,9 @@ enum ShareScreen: Equatable {
 final class ShareSheetModel: ObservableObject {
   @Published private(set) var screen: ShareScreen = .checking
   @Published private(set) var accounts: [SnapshotAccount] = []
-  @Published private(set) var account: SnapshotAccount?
+  @Published private(set) var account: SnapshotAccount? { didSet { speak() } }
+  /// The language of the words; the view is rebuilt when it changes.
+  @Published private(set) var form = ShareForm.english
   @Published private(set) var album: SnapshotAccount.Album?
   @Published private(set) var leftOut = LeftOut()
   @Published private(set) var photos = 0
@@ -69,6 +71,7 @@ final class ShareSheetModel: ObservableObject {
   private let closeAfter: TimeInterval
   private let sleep: (TimeInterval) async -> Void
   private let leaseSleep: (TimeInterval) async -> Void
+  private let preferred: [String]
 
   private var snapshot: UsableSnapshot?
   private var plan = ItemPlanner.Plan()
@@ -90,7 +93,8 @@ final class ShareSheetModel: ObservableObject {
     finish: @escaping (Bool) -> Void, voiceOverRunning: @escaping () -> Bool = { false },
     announce: @escaping (String) -> Void = { _ in }, closeAfter: TimeInterval = 2.5,
     sleep: @escaping (TimeInterval) async -> Void = ShareStager.systemSleep,
-    leaseSleep: @escaping (TimeInterval) async -> Void = ShareStager.systemSleep
+    leaseSleep: @escaping (TimeInterval) async -> Void = ShareStager.systemSleep,
+    preferred: [String] = Locale.preferredLanguages
   ) {
     self.intake = intake
     self.stager = stager
@@ -101,6 +105,13 @@ final class ShareSheetModel: ObservableObject {
     self.closeAfter = closeAfter
     self.sleep = sleep
     self.leaseSleep = leaseSleep
+    self.preferred = preferred
+    speak()
+  }
+
+  private func speak() {
+    form = ShareForm.of(tag: account?.language, preferred: preferred)
+    ShareStrings.form = form
   }
 
   // MARK: what the sheet shows
@@ -110,7 +121,7 @@ final class ShareSheetModel: ObservableObject {
   /// The counts, with the total size once the copy is done.
   var summaryText: String {
     guard copyDone else { return countsText }
-    return "\(countsText), \(ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))"
+    return "\(countsText), \(ShareStrings.size(totalBytes))"
   }
 
   /// The first line of the last screen, for what was really staged.
