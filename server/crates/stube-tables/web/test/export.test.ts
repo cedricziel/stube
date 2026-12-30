@@ -218,6 +218,72 @@ test("web_export_failure_and_wrong_content_download_nothing", async () => {
   });
 });
 
+test("web_export_stream_failure_downloads_nothing_and_retries", async () => {
+  const fake = new Fake();
+  fake.tables = [inventory];
+  fake.rows.set(tableId, [drill]);
+  const bytes = new TextEncoder().encode("PK\u0003\u0004complete archive");
+  let attempts = 0;
+  let pulls = 0;
+  fake.archive = () => {
+    attempts += 1;
+    if (attempts === 1) {
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            pulls += 1;
+            if (pulls === 1) {
+              controller.enqueue(bytes.slice(0, 4));
+            } else {
+              controller.error(new Error("archive stream failed"));
+            }
+          },
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/zip" },
+        },
+      );
+    }
+    return new Response(bytes, {
+      status: 200,
+      headers: { "Content-Type": "application/zip" },
+    });
+  };
+  const downloads = captureDownload();
+  const { view } = open(fake);
+  await view.findByText("Drill");
+  const dialog = await openExport(view);
+
+  await fireEvent.click(dialog.getByRole("button", { name: "Save ZIP" }));
+  const failure = await dialog.findByRole("alert");
+  expect(failure.textContent).toBe("Failed to fetch");
+  expect(pulls).toBe(2);
+  expect(view.queryByRole("dialog")).toBeTruthy();
+  expect(downloads.made).toEqual([]);
+  expect(downloads.clicked).toEqual([]);
+  expect(downloads.revoked).toEqual([]);
+
+  await fireEvent.click(dialog.getByRole("button", { name: "Save ZIP" }));
+  await waitFor(() => {
+    expect(downloads.clicked).toHaveLength(1);
+  });
+  expect(attempts).toBe(2);
+  expect(downloads.made).toHaveLength(1);
+  const saved = downloads.made[0];
+  if (saved === undefined) throw new Error("archive was not saved");
+  expect(new Uint8Array(await saved.arrayBuffer())).toEqual(bytes);
+  expect(downloads.clicked).toEqual([
+    { href: "blob:export", download: "Inventory.zip" },
+  ]);
+  await waitFor(() => {
+    expect(downloads.revoked).toEqual(["blob:export"]);
+  });
+  await waitFor(() => {
+    expect(view.queryByRole("dialog")).toBeNull();
+  });
+});
+
 test("web_export_unmount_ignores_late_archive_without_download", async () => {
   const fake = new Fake();
   fake.tables = [inventory];
