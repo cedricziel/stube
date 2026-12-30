@@ -38,6 +38,7 @@
   import AddToAlbum from "./AddToAlbum.svelte";
   import { provideCaller } from "./members.ts";
   import { emptyState } from "./empty-state.ts";
+  import { photosTexts } from "./texts/index.ts";
   import { leavesView, type StateFlag } from "./state.ts";
   import {
     coverage,
@@ -644,6 +645,7 @@
   let spaceUnit = $state(64);
   let viewport: HTMLDivElement | undefined = $state();
 
+  const texts = photosTexts();
   const view = $derived(route.query.get("view") ?? "timeline");
   /** The selected assets as the grid shows them. */
   const chosen = $derived(loadedItems.filter((item) => selection.ids.has(item.id)));
@@ -664,7 +666,7 @@
   });
   /** What the requests carry: no `kind` for every kind, never a value the route holds unchecked. */
   const kind = $derived(mediaKind === "all" ? null : mediaKind);
-  const emptyText = $derived(emptyState(view, mediaKind));
+  const emptyText = $derived(emptyState(view, mediaKind, texts));
 
   /** "Sun 12 July": the month's title above says the year. */
   const dayLabel = (date: string): string =>
