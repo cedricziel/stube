@@ -24,7 +24,7 @@
   import { goToHeading } from "../note-heading.ts";
   import { readNote as parse } from "../note-read.ts";
   import { type Base, exact, readNote, saveCopy } from "../note-save.ts";
-  import { type Read, Ticks } from "../note-tick.ts";
+  import { type Failure as TickFailure, type Read, Ticks } from "../note-tick.ts";
   import { type NotePart, holdsPicture } from "../note-parts.ts";
   import NoteView from "../NoteView.svelte";
   import { pictureOf } from "../previews.ts";
@@ -541,10 +541,32 @@
           }
           if (!gone && other === undefined && text !== now.text) pace.typed();
         },
-        back: (before) => {
-          if (!own) text = before;
+        back: (before, trouble) => {
+          if (!own) {
+            text = before;
+            return;
+          }
+          if (!trouble || gone) return;
+          loud = true;
+          if (trouble.kind === "unsure") {
+            offline = true;
+            later = false;
+            failure = "";
+            pace.again();
+          } else if (trouble.kind === "later") {
+            offline = false;
+            later = true;
+            failure = `${trouble.why} Nothing was saved. Your text is still here.`;
+            pace.again();
+          } else {
+            offline = false;
+            later = false;
+            failure = `${trouble.why} Nothing was saved. Your text is still here.`;
+            pace.stop();
+          }
         },
-        say: (words) => {
+        say: (words, trouble: TickFailure | undefined) => {
+          if (trouble && own && !gone) return;
           ctx.toast(words, { kind: "error" });
         },
       },
@@ -585,7 +607,11 @@
     if (ticks?.waiting) {
       // Two saves of one version would make the second a conflict.
       desk.hold(id, { ...draft, base });
-      await ticks.flush();
+      const trouble = await ticks.flush();
+      if (trouble) {
+        saving = false;
+        return false;
+      }
     }
     const report = await desk.save(id, { ...draft, base }).finally(() => {
       saving = false;

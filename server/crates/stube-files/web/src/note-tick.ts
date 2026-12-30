@@ -54,13 +54,20 @@ function linesOf(text: string, places: ReadonlySet<number>): Map<string, number 
   return lines;
 }
 
+export type FailureKind = "refused" | "unsure" | "later" | "changed";
+/** Why ticks went back, and whether the page should try again by itself. */
+export interface Failure {
+  readonly why: string;
+  readonly kind: FailureKind;
+}
+
 interface Page {
   /** The note's text is this version now. `parts` is set when other text has to be shown. */
   show: (base: Read, parts?: readonly NotePart[] | null) => void;
   /** Tells the person why a tick went back. */
-  say: (words: string) => void;
+  say: (words: string, failure?: Failure) => void;
   /** Ticks went back, so the text is `text` again. */
-  back?: ((text: string) => void) | undefined;
+  back?: ((text: string, failure?: Failure) => void) | undefined;
 }
 
 export class Ticks {
@@ -75,7 +82,7 @@ export class Ticks {
   /** Ticks the server has not confirmed. */
   readonly #open = new SvelteMap<number, boolean>();
   #timer: ReturnType<typeof setTimeout> | undefined;
-  #running = Promise.resolve();
+  #running = Promise.resolve<Failure | undefined>(undefined);
 
   constructor(api: ApiAccess, name: string, base: Read, parts: readonly NotePart[] | undefined, page: Page) {
     this.#api = api;
@@ -112,35 +119,48 @@ export class Ticks {
     this.#timer = setTimeout(() => void this.flush(), TOGETHER_MS);
   }
 
-  /** Saves what is ticked now. Resolves once that is saved or went back. */
-  flush(): Promise<void> {
+  /** Saves what is ticked now. Resolves once that is saved, or with why it went back. */
+  flush(): Promise<Failure | undefined> {
     clearTimeout(this.#timer);
-    return (this.#running = this.#running.then(() => this.#save()));
+    const next = this.#running.then((last) => (this.waiting ? this.#save() : last));
+    this.#running = next;
+    return next;
   }
 
-  async #save(): Promise<void> {
+  async #save(): Promise<Failure | undefined> {
     for (let tries = 0; tries < TRIES; tries++) {
       const sent = new Map(this.#open);
       const text = signed(this.#base.text, sent);
       if (text === this.#base.text) {
         this.#settle(sent);
-        return;
+        return undefined;
       }
       const report = await this.#send(text);
       if (report.written?.base) {
         this.#base = { ...report.written.base, text };
         this.#settle(sent);
         this.#page.show(this.#base);
-        return;
+        return undefined;
       }
       // Someone else changed the note, or its new version is not known: go on from what it is now.
-      const why = report.written || report.alone ? await this.#renew() : report.why;
-      if (why !== undefined) {
-        this.#takeBack(sent, why);
-        return;
+      let failure: Failure | undefined;
+      if (report.written || report.alone) {
+        const why = await this.#renew();
+        if (why !== undefined) failure = { why, kind: "changed" };
+      } else if (report.why !== undefined) {
+        failure = {
+          why: report.why,
+          kind: report.unsure ? "unsure" : report.later ? "later" : "refused",
+        };
+      }
+      if (failure) {
+        this.#takeBack(sent, failure);
+        return failure;
       }
     }
-    this.#takeBack(this.#open, `${this.#name} keeps changing.`);
+    const failure: Failure = { why: `${this.#name} keeps changing.`, kind: "changed" };
+    this.#takeBack(this.#open, failure);
+    return failure;
   }
 
   async #send(text: string): Promise<Report> {
@@ -193,15 +213,18 @@ export class Ticks {
     for (const [at, done] of sent) if (this.#open.get(at) === done) this.#open.delete(at);
   }
 
-  #takeBack(sent: Signs, why: string): void {
+  #takeBack(sent: Signs, failure: Failure): void {
     const count = sent.size;
     for (const [at, done] of [...sent])
       if (this.#open.get(at) === done) {
         this.#open.delete(at);
         this.#shown.set(at, isDone(this.#base.text, at));
       }
-    this.#page.back?.(this.text);
-    this.#page.say(`${why} ${count === 1 ? "Your tick was" : "Your ticks were"} not saved.`);
+    this.#page.back?.(this.text, failure);
+    this.#page.say(
+      `${failure.why} ${count === 1 ? "Your tick was" : "Your ticks were"} not saved.`,
+      failure,
+    );
   }
 }
 
