@@ -3996,6 +3996,7 @@ class FilePaperwork {
     required this.canEdit,
     required this.etag,
     this.paperwork,
+    this.suggested,
   });
 
   factory FilePaperwork.fromJson(Map<String, dynamic> json) => FilePaperwork(
@@ -4004,15 +4005,20 @@ class FilePaperwork {
     paperwork: json['paperwork'] == null
         ? null
         : Paperwork.fromJson(json['paperwork'] as Map<String, dynamic>),
+    suggested: json['suggested'] == null
+        ? null
+        : Paperwork.fromJson(json['suggested'] as Map<String, dynamic>),
   );
 
   final bool canEdit;
   final String etag;
   final Paperwork? paperwork;
+  final Paperwork? suggested;
   Map<String, dynamic> toJson() => {
     'can_edit': canEdit,
     'etag': etag,
     if (paperwork != null) 'paperwork': paperwork!.toJson(),
+    if (suggested != null) 'suggested': suggested!.toJson(),
   };
 }
 
