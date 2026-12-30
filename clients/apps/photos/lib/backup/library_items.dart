@@ -42,6 +42,9 @@ PartState partState(AssetRow row, {required bool includeVideos}) {
   };
 }
 
+// What was left out and is gone from the library counts nowhere.
+const _present = "last_problem IS NOT 'left-out-away'";
+
 /// [partState] of the row in SQL: the state's index.
 String _rank(bool includeVideos) =>
     'CASE WHEN status = \'done\' '
@@ -62,7 +65,7 @@ extension LibraryItems on LedgerDatabase {
     final rows = await customSelect(
       'SELECT worst, COUNT(*) AS n FROM ('
       'SELECT MAX(${_rank(includeVideos)}) AS worst FROM asset '
-      'WHERE device_id = ?1 GROUP BY local_id) GROUP BY worst',
+      'WHERE device_id = ?1 AND $_present GROUP BY local_id) GROUP BY worst',
       variables: [Variable.withString(deviceId)],
     ).get();
     return {
@@ -79,7 +82,8 @@ extension LibraryItems on LedgerDatabase {
     required bool includeVideos,
   }) async {
     final rows = await customSelect(
-      'SELECT local_id FROM asset WHERE device_id = ?1 GROUP BY local_id '
+      'SELECT local_id FROM asset WHERE device_id = ?1 AND $_present '
+      'GROUP BY local_id '
       'HAVING MAX(${_rank(includeVideos)}) IN '
       '(${states.map((s) => s.index).join(', ')}) '
       'ORDER BY MAX(COALESCE(taken_at, modified_at)) DESC, local_id LIMIT ?2',

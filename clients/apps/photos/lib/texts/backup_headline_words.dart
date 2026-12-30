@@ -51,6 +51,9 @@ abstract class BackupHeadlineWords {
   /// Backed up, but [n] shared items could not be read.
   String backedUpExcept(int n);
 
+  /// Everything is backed up but the [n] items the person left out.
+  String backedUpLeftOut(int n);
+
   /// Everything left is sent and unconfirmed.
   String get sentWaiting;
 
@@ -225,6 +228,9 @@ class EnglishBackupHeadlineWords extends BackupHeadlineWords {
 
   @override
   String backedUpExcept(int n) => '$backedUp, except ${_items(n)}';
+
+  @override
+  String backedUpLeftOut(int n) => '$backedUp, ${_items(n)} left out';
 
   @override
   String get sentWaiting => 'Sent, waiting for confirmation';

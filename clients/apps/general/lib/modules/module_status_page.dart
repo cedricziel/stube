@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../texts/hub_texts.dart';
+
 /// A module page that says one thing and offers [actions], one under the other (mobile-apps
 /// design D10). Hosted and native modules draw their failure and denied states through it.
 class ModuleStatusPage extends StatelessWidget {
@@ -50,22 +52,18 @@ class ModuleStatusPage extends StatelessWidget {
 /// The filled "Try again" button of a [ModuleStatusPage].
 class ModuleTryAgain extends StatelessWidget {
   /// Creates the button.
-  const ModuleTryAgain({
-    required this.onPressed,
-    this.label = 'Try again',
-    super.key,
-  });
+  const ModuleTryAgain({required this.onPressed, this.label, super.key});
 
   /// What it does, or null to disable it.
   final VoidCallback? onPressed;
 
-  /// Its text.
-  final String label;
+  /// Its text, or null for "Try again".
+  final String? label;
 
   @override
   Widget build(BuildContext context) => FilledButton(
     onPressed: onPressed,
     style: touchTarget(),
-    child: Text(label),
+    child: Text(label ?? HubTexts.ofScreen(context).tryAgain),
   );
 }

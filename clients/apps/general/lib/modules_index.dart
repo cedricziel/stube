@@ -6,22 +6,25 @@ import 'package:url_launcher/url_launcher.dart';
 import 'copy_address_button.dart';
 import 'private_link.dart';
 import 'share_address_button.dart';
+import 'texts/hub_texts.dart';
 
 /// How the General app runs a module (mobile-apps design D9, D10).
 enum ModuleHostMode {
   /// A compiled-in native package.
-  native('Native'),
+  native,
 
   /// The module's web bundle in the app's web host.
-  web('Web'),
+  web,
 
   /// Neither: the module is reachable only in the platform browser.
-  browser('Browser');
-
-  const ModuleHostMode(this.label);
+  browser;
 
   /// The word the module index shows.
-  final String label;
+  String label(HubTexts says) => switch (this) {
+    native => says.runsNative,
+    web => says.runsWeb,
+    browser => says.runsInBrowser,
+  };
 }
 
 /// Opens [url] in the platform browser; true when the platform took it.
@@ -139,12 +142,13 @@ class _ModuleBrowserActionState extends State<ModuleBrowserAction> {
   Widget build(BuildContext context) {
     final url = _link;
     if (url == null) return const SizedBox.shrink();
-    final name = ModuleBrowserRow.nameOf(widget.module);
+    final says = HubTexts.ofScreen(context);
+    final name = ModuleBrowserRow.nameOf(widget.module, context);
     final onPressed = _opening ? null : () => _open(url);
     final label = Semantics(
-      label: 'Open $name in browser',
+      label: says.openAppInBrowser(name),
       excludeSemantics: true,
-      child: const Text('Open in browser'),
+      child: Text(says.openInBrowser),
     );
     final primary = widget.variant == ModuleBrowserActionVariant.primary;
     return Column(
@@ -160,7 +164,7 @@ class _ModuleBrowserActionState extends State<ModuleBrowserAction> {
           Semantics(
             liveRegion: true,
             child: StubeMessageBlock.error(
-              message: "$name couldn't be opened in the browser.",
+              message: says.notOpenedInBrowser(name),
             ),
           ),
         if (_failed)
@@ -168,9 +172,9 @@ class _ModuleBrowserActionState extends State<ModuleBrowserAction> {
             onPressed: onPressed,
             style: primary ? touchTarget() : null,
             child: Semantics(
-              label: 'Try again with $name',
+              label: says.tryAgainWith(name),
               excludeSemantics: true,
-              child: const Text('Try again'),
+              child: Text(says.tryAgain),
             ),
           ),
       ],
@@ -219,8 +223,15 @@ class ModuleBrowserRow extends StatelessWidget {
 
   /// The name the module's navigation entry gives it, which the list repeats while the
   /// module is off, or its id.
-  static String nameOf(ModuleItem module) =>
-      moduleDestination(module)?.name ?? module.name ?? module.id;
+  /// Its name in the language of the screen around [context], when that is given.
+  static String nameOf(ModuleItem module, [BuildContext? context]) =>
+      moduleName(
+        module,
+        language: context == null
+            ? null
+            : StubeTranslated.languageOf(context).tag,
+      ) ??
+      module.id;
 
   static String _iconOf(ModuleItem module) =>
       moduleDestination(module)?.icon ??
@@ -233,6 +244,8 @@ class ModuleBrowserRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final says = HubTexts.ofScreen(context);
+    final name = nameOf(module, context);
     final destination = moduleDestination(module);
     final url = moduleAppUrl(serverOrigin, module.id);
     final platform = Theme.of(context).platform;
@@ -254,9 +267,9 @@ class ModuleBrowserRow extends StatelessWidget {
         children: <Widget>[
           _ModuleRowHeader(
             icon: _iconOf(module),
-            name: nameOf(module),
+            name: name,
             details: <String>[
-              '${mode.label} · Version ${module.version}',
+              says.appDetails(mode.label(says), module.version),
               if (url != null) url.toString(),
             ],
           ),
@@ -266,16 +279,13 @@ class ModuleBrowserRow extends StatelessWidget {
                 TextButton(
                   onPressed: openInHub,
                   child: Semantics(
-                    label: 'Open ${nameOf(module)} in Hub',
+                    label: says.openAppInHub(name),
                     excludeSemantics: true,
-                    child: const Text('Open in Hub'),
+                    child: Text(says.openInHub),
                   ),
                 ),
               if (url != null)
-                CopyAddressButton(
-                  address: url.toString(),
-                  appName: nameOf(module),
-                ),
+                CopyAddressButton(address: url.toString(), appName: name),
               if (url != null) shareAction(url),
               ModuleBrowserAction(
                 module: module,
@@ -283,10 +293,7 @@ class ModuleBrowserRow extends StatelessWidget {
                 openInBrowser: openInBrowser,
               ),
               if (shortcut != null)
-                CopyAddressButton.shortcut(
-                  address: shortcut,
-                  appName: nameOf(module),
-                ),
+                CopyAddressButton.shortcut(address: shortcut, appName: name),
             ],
           ),
         ],
@@ -350,7 +357,8 @@ class _ModuleBrowserLandingState extends State<ModuleBrowserLanding>
     final module = widget.module;
     final serverOrigin = widget.serverOrigin;
     final notice = widget.notice;
-    final appName = ModuleBrowserRow.nameOf(module);
+    final says = HubTexts.ofScreen(context);
+    final appName = ModuleBrowserRow.nameOf(module, context);
     final address = module.enabled
         ? moduleAppUrl(serverOrigin, module.id)?.toString()
         : null;
@@ -363,8 +371,8 @@ class _ModuleBrowserLandingState extends State<ModuleBrowserLanding>
           title: appName,
           icon: moduleDestination(module)?.icon ?? StubeIcon.fallback,
           description: notice == null
-              ? 'Opens in your browser.'
-              : '$notice It opens in your browser.',
+              ? says.opensInBrowser
+              : '$notice ${says.itOpensInBrowser}',
           action: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
@@ -401,12 +409,7 @@ class _ModuleBrowserLandingState extends State<ModuleBrowserLanding>
                 ?shareError(address),
                 SizedBox(height: tokens.space4),
               ],
-              const StubeMessageBlock.info(
-                message:
-                    'Your browser signs in on its own and may be in a different '
-                    'household than Hub. Check the household there before you '
-                    'add or change anything.',
-              ),
+              StubeMessageBlock.info(message: says.browserIsSeparate),
             ],
           ),
         ),
@@ -471,7 +474,8 @@ class _OffModuleRowState extends State<_OffModuleRow> {
   String? _error;
 
   String get _name {
-    final name = widget.module.name;
+    final language = StubeTranslated.languageOf(context).tag;
+    final name = moduleName(widget.module, language: language);
     if (name != null) return name;
     final id = widget.module.id;
     return '${id[0].toUpperCase()}${id.substring(1)}';
@@ -486,12 +490,12 @@ class _OffModuleRowState extends State<_OffModuleRow> {
     try {
       await widget.turnOn(widget.module);
     } on Object catch (problem) {
+      if (!mounted) return;
+      final says = HubTexts.ofScreen(context);
       error = switch (problem is StubeProblem ? problem.status : null) {
-        403 => "You can't turn $_name on. Ask a household owner or admin.",
-        409 =>
-          "$_name's data is still being deleted. Turn it on when that has "
-              'finished.',
-        _ => "$_name couldn't be turned on. Try again.",
+        403 => says.turnOnDenied(_name),
+        409 => says.turnOnWaits(_name),
+        _ => says.turnOnFailed(_name),
       };
     }
     if (!mounted) return;
@@ -505,6 +509,7 @@ class _OffModuleRowState extends State<_OffModuleRow> {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final error = _error;
+    final says = HubTexts.ofScreen(context);
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: tokens.space4,
@@ -516,14 +521,14 @@ class _OffModuleRowState extends State<_OffModuleRow> {
           _ModuleRowHeader(
             icon: ModuleBrowserRow._iconOf(widget.module),
             name: _name,
-            details: const <String>['Off for this household'],
+            details: <String>[says.offForHousehold],
           ),
           TextButton(
             onPressed: _busy ? null : _turnOn,
             child: Semantics(
-              label: 'Turn on $_name',
+              label: says.turnOnApp(_name),
               excludeSemantics: true,
-              child: const Text('Turn on'),
+              child: Text(says.turnOn),
             ),
           ),
           if (error != null)
@@ -593,7 +598,7 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
     children: [
       shareAddressButton(
         url.toString(),
-        appName: ModuleBrowserRow.nameOf(module),
+        appName: ModuleBrowserRow.nameOf(module, context),
       ),
       ?shareError(url.toString()),
     ],
@@ -602,21 +607,24 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
   @override
   Widget build(BuildContext context) {
     final turnOn = widget.turnOn;
+    final says = HubTexts.ofScreen(context);
+    String nameOf(ModuleItem module) =>
+        ModuleBrowserRow.nameOf(module, context);
     final rows =
         widget.modules
             .where((module) => module.enabled || turnOn != null)
             .toList()
           ..sort((a, b) {
             if (a.enabled != b.enabled) return a.enabled ? -1 : 1;
-            final byName = ModuleBrowserRow.nameOf(a)
+            final byName = nameOf(a)
                 .toLowerCase()
-                .compareTo(ModuleBrowserRow.nameOf(b).toLowerCase());
+                .compareTo(nameOf(b).toLowerCase());
             return byName != 0 ? byName : a.id.compareTo(b.id);
           });
     if (rows.isEmpty) {
-      return const StubeEmptyState(
-        title: 'No modules are turned on',
-        description: 'Modules your household turns on appear here.',
+      return StubeEmptyState(
+        title: says.noAppsOn,
+        description: says.noAppsOnMeaning,
         icon: 'grid',
       );
     }
@@ -624,7 +632,7 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
     final matches = rows
         .where(
           (module) =>
-              ModuleBrowserRow.nameOf(module).toLowerCase().contains(query) ||
+              nameOf(module).toLowerCase().contains(query) ||
               module.id.toLowerCase().contains(query),
         )
         .toList();
@@ -647,13 +655,13 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
               padding: EdgeInsets.all(tokens.space4),
               child: StubeFilterField(
                 controller: _filter,
-                label: 'Filter modules',
+                label: says.filterApps,
                 onSubmitted: canSubmit && open != null
                     ? (value) {
                         if (value.trim().toLowerCase() == query) open(target);
                       }
                     : null,
-                clearTooltip: 'Clear module filter',
+                clearTooltip: says.clearAppFilter,
                 onChanged: () => setState(() {}),
               ),
             ),
@@ -662,7 +670,7 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
               padding: EdgeInsets.all(tokens.space4),
               child: Semantics(
                 liveRegion: true,
-                child: const Text('No matching modules'),
+                child: Text(says.noMatchingApps),
               ),
             ),
           for (final module in matches)

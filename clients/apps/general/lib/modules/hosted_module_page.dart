@@ -6,6 +6,7 @@ import 'package:stube_module/module_web_view.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import '../modules_index.dart';
+import '../texts/hub_texts.dart';
 import 'module_status_page.dart';
 import 'web_module_mount.dart';
 
@@ -80,7 +81,9 @@ class _HostedModulePageState extends State<HostedModulePage> {
     unawaited(widget.mount.start());
   }
 
-  String get _name => ModuleBrowserRow.nameOf(widget.module);
+  String get _name => ModuleBrowserRow.nameOf(widget.module, context);
+
+  HubTexts get _says => HubTexts.ofScreen(context);
 
   Widget _browser() => ModuleBrowserAction(
     module: widget.module,
@@ -105,13 +108,13 @@ class _HostedModulePageState extends State<HostedModulePage> {
 
   Widget _signInPage(String description) => Material(
     child: _page(
-      title: 'Sign in again',
+      title: _says.signInOnceMore,
       description: description,
       actions: <Widget>[
         FilledButton(
           onPressed: widget.onSignInAgain,
           style: touchTarget(),
-          child: const Text('Sign in again'),
+          child: Text(_says.signInOnceMore),
         ),
       ],
     ),
@@ -128,7 +131,7 @@ class _HostedModulePageState extends State<HostedModulePage> {
       case ModuleWebViewState.idle:
       case ModuleWebViewState.loading:
       case ModuleWebViewState.mounted:
-        return Material(child: StubeLoading(label: 'Opening $_name…'));
+        return Material(child: StubeLoading(label: _says.openingApp(_name)));
       case ModuleWebViewState.failed:
         final mismatch =
             failureCode == 'session-mismatch' ||
@@ -136,12 +139,11 @@ class _HostedModulePageState extends State<HostedModulePage> {
         return Material(
           child: _page(
             title: mismatch
-                ? "$_name wasn't opened"
-                : "$_name couldn't be opened",
+                ? _says.appNotOpened(_name)
+                : _says.appCannotOpen(_name),
             description: mismatch
-                ? 'The web sign-in on this phone belongs to another account or '
-                      'household than Hub, so nothing was loaded.'
-                : 'Check your connection and try again.',
+                ? _says.webSignInDiffers
+                : _says.checkConnection,
             actions: <Widget>[
               _tryAgain(retry == null ? null : () => unawaited(mount.retry())),
               if (!mismatch) _browser(),
@@ -149,37 +151,33 @@ class _HostedModulePageState extends State<HostedModulePage> {
           ),
         );
       case ModuleWebViewState.signInRequired:
-        return _signInPage('Your sign-in for $_name ended.');
+        return _signInPage(_says.appSignInEnded(_name));
       case ModuleWebViewState.forbidden:
         if (!widget.holdsReadScope()) {
-          return _signInPage(
-            'You signed in before $_name was added. Sign in again to use it.',
-          );
+          return _signInPage(_says.appAddedLater(_name));
         }
         return Material(
           child: _page(
-            title: 'No access to $_name',
-            description:
-                "You don't have access to $_name in this household. Ask a "
-                'household admin.',
+            title: _says.noAccess(_name),
+            description: _says.noAccessMeaning(_name),
             actions: <Widget>[
               OutlinedButton(
                 onPressed: () => unawaited(mount.restart()),
                 style: touchTarget(),
-                child: const Text('Check again'),
+                child: Text(_says.checkAgain),
               ),
             ],
           ),
         );
       case ModuleWebViewState.noBundle:
-        return _landing("$_name isn't available in the app on this server.");
+        return _landing(_says.appNotInHub(_name));
       case ModuleWebViewState.needsNewerApp:
-        return _landing('$_name needs a newer app.');
+        return _landing(_says.appNeedsUpdate(_name));
       case ModuleWebViewState.ended:
         return Material(
           child: _page(
-            title: '$_name closed',
-            description: 'Its web session ended.',
+            title: _says.appClosed(_name),
+            description: _says.webSessionEnded,
             actions: <Widget>[_tryAgain(() => unawaited(mount.restart()))],
           ),
         );
@@ -208,19 +206,17 @@ class _HostedModulePageState extends State<HostedModulePage> {
         switch (mount.phase) {
           case WebMountPhase.idle:
           case WebMountPhase.preparing:
-            return StubeLoading(label: 'Opening $_name…');
+            return StubeLoading(label: _says.openingApp(_name));
           case WebMountPhase.cleanupPending:
             return _page(
-              title: "$_name wasn't opened",
-              description:
-                  "Web sign-in data from before couldn't be removed from this "
-                  'phone yet, so nothing was loaded.',
+              title: _says.appNotOpened(_name),
+              description: _says.oldWebDataLeft,
               actions: <Widget>[_tryAgain(() => unawaited(mount.restart()))],
             );
           case WebMountPhase.unavailable:
             return _page(
-              title: "$_name couldn't be opened",
-              description: "Hub couldn't start the web view.",
+              title: _says.appCannotOpen(_name),
+              description: _says.noWebView,
               actions: <Widget>[
                 _tryAgain(() => unawaited(mount.restart())),
                 _browser(),
@@ -228,7 +224,7 @@ class _HostedModulePageState extends State<HostedModulePage> {
             );
           case WebMountPhase.hosted:
             if (host == null || controller == null) {
-              return StubeLoading(label: 'Opening $_name…');
+              return StubeLoading(label: _says.openingApp(_name));
             }
             return ModuleWebViewHostView(
               host: host,

@@ -451,7 +451,7 @@ All tools are `ToolSpec`s with `rest_counterpart` and a `ParityCase`; outputs ar
 | `files_delete_permanently` | destructive, `DeletesData`                    | `DELETE /trash/{id}`                   |
 | `files_empty_trash`        | destructive, `DeletesData`                    | `DELETE /spaces/{id}/trash`            |
 
-`files_write` and `files_copy` with external sources go through `Blobs::put`; the MCP request size limit (`max_request_bytes`, 4 MiB) bounds `files_write`. Parity for `files_write` compares the resulting node (REST side: upload then `POST /files`). The `ResourceSpec` `files/file` (`listable: false`) returns text or blob contents up to 4 MiB, else `-32602` with a `payload-too-large` problem. REST-only by design: spaces administration, mounts (household administration, R43 reasoning as for module toggles), `/changes` (client sync), archive (binary stream). Sharing uses the core tools; share-link creation has no MCP tool at all (authorization).
+`files_write` and `files_copy` with external sources go through `Blobs::put`; the MCP request size limit (`max_request_bytes`, 4 MiB) bounds `files_write`. Parity for `files_write` compares the resulting node (REST side: upload then `POST /files`). The `ResourceSpec` `files/file` (`listable: false`) returns text or blob contents up to 4 MiB, else `-32602` with a `payload-too-large` problem. REST-only by design: spaces administration, the server admin's mount routes (step-up; the household's mount tools are in change `manage-mounts`), `/changes` (client sync), archive (binary stream). Sharing uses the core tools; share-link creation has no MCP tool at all (authorization).
 
 ### D19. Portability (`Exporter`)
 

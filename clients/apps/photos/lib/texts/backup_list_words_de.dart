@@ -116,6 +116,25 @@ class GermanBackupListWords extends BackupListWords {
   String get dismiss => 'Ausblenden';
 
   @override
+  String get leaveOut => 'Weglassen';
+
+  @override
+  String get backUpOriginal => 'Original sichern';
+
+  @override
+  String get takeBack => 'Wieder mitsichern';
+
+  @override
+  String leftOutTitle(int n) => 'Weggelassen · $n';
+
+  @override
+  String leftOutNote(int n, String device) =>
+      '${_say('Du hast', 'Sie haben')} ${n == 1 ? 'es' : 'sie'} weggelassen. '
+      '${n == 1 ? 'Es ist' : 'Sie sind'} nicht gesichert, also '
+      '${_say('behalte', 'behalten Sie')} ${n == 1 ? 'es' : 'sie'} auf diesem '
+      '${_noun(device)}.';
+
+  @override
   String failedCount(int n) => '$n fehlgeschlagen';
 
   @override
