@@ -898,7 +898,7 @@ class _TasksState extends State<_Tasks> {
       ? row.names.firstOrNull ?? ''
       : says.completedTasks(row.count);
 
-  /// Offers what was deleted from the open list, also on a phone.
+  /// Opens the page that connects a phone to the lists.
   Future<void> connectPhone() async {
     try {
       await widget.ctx.openModule(
@@ -910,6 +910,7 @@ class _TasksState extends State<_Tasks> {
     }
   }
 
+  /// Offers what was deleted from the open list, also on a phone.
   Future<void> restoreRecent() async {
     final list = selected;
     if (list == null) return;

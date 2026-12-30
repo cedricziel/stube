@@ -138,11 +138,11 @@ class GermanDevicesTexts extends DevicesTexts {
       ),
     ],
     PhoneSystem.android => [
-      '${_say('Installiere', 'Installieren Sie')} eine App, die CalDAV synchronisiert, und eine Aufgaben-App, die mit ihr zusammenarbeitet.',
-      '${_say('Füge', 'Fügen Sie')} in der ersten App ein Konto mit Serveradresse, Benutzername und App-Passwort hinzu.',
+      '${_say('Installiere', 'Installieren Sie')} die Apps DAVx5 und Tasks.org. DAVx5 synchronisiert ${_say('deine', 'Ihre')} Listen, und Tasks.org zeigt sie an.',
+      '${_say('Füge', 'Fügen Sie')} in DAVx5 ein Konto mit Serveradresse, Benutzername und App-Passwort hinzu.',
       _say(
-        'Wähle deine Listen aus und lass die App synchronisieren. Sie erscheinen dann in der Aufgaben-App.',
-        'Wählen Sie Ihre Listen aus und lassen Sie die App synchronisieren. Sie erscheinen dann in der Aufgaben-App.',
+        'Wähle deine Listen aus und lass DAVx5 synchronisieren. Sie erscheinen dann in Tasks.org.',
+        'Wählen Sie Ihre Listen aus und lassen Sie DAVx5 synchronisieren. Sie erscheinen dann in Tasks.org.',
       ),
     ],
   };

@@ -33,6 +33,8 @@ void expectGerman(
 
 /// [text] has no English word and, when [formal], does not say "du".
 void expectGermanText(String text, {bool formal = false}) {
-  expect(text, isNot(matches(_english)));
+  // An app that is called so in every language.
+  final words = text.replaceAll('Tasks.org', '');
+  expect(words, isNot(matches(_english)));
   if (formal) expect(text, isNot(matches(_informal)));
 }

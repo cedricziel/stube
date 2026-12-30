@@ -1249,13 +1249,32 @@ void main() {
     await tap(t, 'Mac');
     expect(find.textContaining('Turn on Reminders'), findsOneWidget);
     await tap(t, 'Android');
-    expect(find.textContaining('an app for tasks that works'), findsOneWidget);
+    expect(find.textContaining('the apps DAVx5 and Tasks.org'), findsOneWidget);
     // Its lists have names of their own.
     expect(find.textContaining('Household'), findsNothing);
 
     await t.pageBack();
     await t.pumpAndSettle();
     expect(find.text('Mlik'), findsOneWidget);
+  });
+
+  testWidgets('the_setup_starts_with_every_app', (t) async {
+    await connect(t);
+    server.households.modules[homeId]!.addAll([
+      navModule('calendar', 'calendar')..['protocols'] = ['caldav'],
+      navModule('contacts', 'contacts')..['protocols'] = ['carddav'],
+    ]);
+    await tap(t, 'Set up this device');
+    await settleOrFail(
+      t,
+      done: () => find.byType(CheckboxListTile).evaluate().isNotEmpty,
+      what: 'the apps',
+    );
+    final boxes = t.widgetList<CheckboxListTile>(find.byType(CheckboxListTile));
+    expect(boxes.map((box) => box.value), [true, true, true]);
+    for (final app in ['Tasks', 'Calendar', 'Contacts']) {
+      expect(find.widgetWithText(CheckboxListTile, app), findsOneWidget);
+    }
   });
 
   testWidgets('an_older_server_cannot_connect_a_phone', (t) async {
