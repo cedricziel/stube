@@ -151,7 +151,7 @@ About 1,700 lines in four layers. A weekly class moves to another time from Marc
 - [x] 19.1 Start with `the_two_parts_have_every_day_once`, `the_number_of_times_is_shared_out`, `the_first_day_means_all_days` and `a_series_changed_from_a_day_on_elsewhere_stays`. Split a series without changed days in `stube-ical`.
 - [x] 19.2 Start with `days_changed_later_go_along`, `days_changed_before_stay`, `a_day_that_was_changed_goes_on_as_the_series` and `another_time_says_how_many_days_it_loses`. Give each changed, left-out and added day to its part.
 - [x] 19.3 Start with the denied cases: `nobody_else_splits_a_private_series`, `a_private_series_goes_on_in_private`, `a_caller_who_may_not_read_learns_nothing` and `a_retry_makes_one_new_event_and_shows_it_only_with_access`. Then `two_people_split_one_series_once`, `a_limit_keeps_the_series_whole`, `a_series_goes_on_the_same_through_rest_and_mcp`, `a_phone_with_an_old_tag_gets_both_parts`, `the_question_names_the_day` and `a_new_series_that_rings_for_others_always_asks`. Run `make api-client`.
-- [ ] 19.4 Start with "offers the following days, but not on the first day", "shows the time of the series" and "goes back from the question with what was typed". Add the choice to the menus and the form, and to the guide.
+- [x] 19.4 Start with "offers the following days, but not on the first day", "changes this and all following days", "goes back from the question with what was typed" and "the choice of days works with the keyboard and fits a phone". Add the choice to the menus and the form, and to the guide.
 
 ## Spec amendments
 

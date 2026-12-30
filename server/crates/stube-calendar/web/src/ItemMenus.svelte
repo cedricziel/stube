@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Menu, type MenuItem, type Point } from "@stube/ui";
-  import type { Calendar, Opened, Outcome } from "./api.ts";
+  import type { Calendar, Days, Opened, Outcome } from "./api.ts";
   import Delete from "./Delete.svelte";
   import {
     calendarActions,
@@ -35,10 +35,10 @@
     calendar: CalendarSteps;
     /** Starts a new event on a day, and at a time such as "13:30" if they pointed at one. */
     add: (day: string, start?: string) => void;
-    /** Opens an event, or all days of one that repeats. */
-    open: (event: Occurrence, whole: boolean) => void;
+    /** Opens an event, or these days of one that repeats. */
+    open: (event: Occurrence, days: Days) => void;
     /** Reads an event before a question about it. None when that failed, which the owner says. */
-    read: (event: Occurrence, whole: boolean) => Promise<Opened | undefined>;
+    read: (event: Occurrence, days: Days) => Promise<Opened | undefined>;
     /** A question about an event was answered. */
     done: (
       result: "moved" | "deleted" | "gone" | "changed",
@@ -137,16 +137,16 @@
   const ofEvent = (row: Occurrence) => ({
     label: `Actions for ${row.title || "Untitled"}`,
     items: eventActions(row, places, {
-      open: (whole) => {
-        open(row, whole);
+      open: (days) => {
+        open(row, days);
       },
-      move: (to) => void consider(row, true, to),
-      remove: (whole) => void consider(row, whole),
+      move: (to) => void consider(row, "all", to),
+      remove: (days) => void consider(row, days),
     }),
   });
 
-  async function consider(row: Occurrence, whole: boolean, to?: Calendar) {
-    const opened = await read(row, whole);
+  async function consider(row: Occurrence, days: Days, to?: Calendar) {
+    const opened = await read(row, days);
     if (opened) question = { opened, ...(to ? { to } : {}) };
   }
 
