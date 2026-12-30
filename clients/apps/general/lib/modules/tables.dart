@@ -66,13 +66,9 @@ class _DraftWrite {
   DateTime? _started;
 
   /// Returns the key for [body], or null when repeating it could duplicate the write.
-  String? keyFor({
-    required String scope,
-    required Object body,
-    DateTime Function()? now,
-  }) {
+  String? keyFor({required String scope, required Object body}) {
     final encoded = jsonEncode(body);
-    final at = (now ?? DateTime.now)();
+    final at = DateTime.now();
     final key = _key;
     if (key != null && _scope == scope && _body == encoded) {
       final age = at.difference(_started!);
@@ -1881,7 +1877,7 @@ class _CreateTableFormState extends State<_CreateTableForm> {
       setState(() => _failed = widget.copy.enterTableName);
       return;
     }
-    final body = TableTitle(title: title).toJson();
+    final body = TableTitle(title: title);
     final key = _draft.keyFor(scope: 'create-table', body: body);
     if (key == null) {
       setState(() => _failed = widget.copy.retryExpired);
@@ -1892,12 +1888,8 @@ class _CreateTableFormState extends State<_CreateTableForm> {
       _failed = null;
     });
     try {
-      final table = await widget.client.post<HouseholdTable>(
-        '/api/tables/v1/tables',
-        body: body,
-        idempotencyKey: key,
-        decode: (json) => HouseholdTable.fromJson(json as Map<String, dynamic>),
-      );
+      final table = await TablesApi(widget.client.forMutation(key))
+          .createTable(body: body);
       if (!mounted || !widget.isCurrent()) return;
       widget.onCreated(table);
     } on StubeProblem catch (e) {
@@ -2399,13 +2391,14 @@ class _RowEditorState extends State<_RowEditor> {
       widget.onClose();
       return;
     }
-    Map<String, dynamic>? addBody;
+    NewTableRow? addBody;
     String? addKey;
     if (base == null) {
-      addBody = NewTableRow(cells: _newCells()).toJson();
+      final body = NewTableRow(cells: _newCells());
+      addBody = body;
       addKey = _createDraft.keyFor(
         scope: 'add-row:${_localId(widget.table.id)}',
-        body: addBody,
+        body: body,
       );
       if (addKey == null) {
         setState(() {
@@ -2423,12 +2416,8 @@ class _RowEditorState extends State<_RowEditor> {
     try {
       final TableRow saved;
       if (base == null) {
-        saved = await widget.client.post<TableRow>(
-          '/api/tables/v1/tables/${_localId(widget.table.id)}/rows',
-          body: addBody,
-          idempotencyKey: addKey,
-          decode: (json) => TableRow.fromJson(json as Map<String, dynamic>),
-        );
+        saved = await TablesApi(widget.client.forMutation(addKey!))
+            .addTableRow(id: _localId(widget.table.id), body: addBody!);
       } else {
         saved = await widget.api.editTableRow(
           id: _localId(widget.table.id),
