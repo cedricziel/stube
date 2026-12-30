@@ -121,6 +121,21 @@ impl Contribution for Box<dyn ActionHandler> {
     }
 }
 
+/// Why the host cannot bind an actor and execution to an [`ActionCall`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ActionCallError {
+    /// The actor is not a user, agent or service, or is bound to a share link.
+    #[error("invalid-caller")]
+    InvalidCaller,
+    /// The actor has no account.
+    #[error("missing-account")]
+    MissingAccount,
+    /// The actor has no household.
+    #[error("missing-household")]
+    MissingHousehold,
+}
+
 /// The host's hand-off to an action: a verified actor, the actor's household, execution
 /// key, action and input. Only the host (`core-mint`) builds one.
 #[derive(Clone)]
@@ -138,8 +153,7 @@ impl ActionCall {
     ///
     /// # Errors
     ///
-    /// `invalid-caller`, `missing-account` or `missing-household` for a principal the
-    /// host cannot bind.
+    /// An [`ActionCallError`] for a principal or household the host cannot bind.
     #[doc(hidden)]
     #[cfg(any(test, feature = "core-mint"))]
     pub fn new(
@@ -147,7 +161,7 @@ impl ActionCall {
         execution_key: impl Into<String>,
         action: impl Into<String>,
         input: Value,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, ActionCallError> {
         use crate::principal::PrincipalKind;
 
         if !matches!(
@@ -155,12 +169,14 @@ impl ActionCall {
             PrincipalKind::User | PrincipalKind::Agent | PrincipalKind::Service
         ) || actor.link_id().is_some()
         {
-            return Err("invalid-caller");
+            return Err(ActionCallError::InvalidCaller);
         }
         if actor.account_id().is_none() {
-            return Err("missing-account");
+            return Err(ActionCallError::MissingAccount);
         }
-        let household = actor.household_id().ok_or("missing-household")?;
+        let household = actor
+            .household_id()
+            .ok_or(ActionCallError::MissingHousehold)?;
         Ok(Self {
             action: action.into(),
             input,
@@ -263,22 +279,25 @@ fn schema_problem(source: &str) -> Option<String> {
     if let Err(error) = jsonschema::meta::options().validate(&document) {
         return Some(format!("not a JSON Schema 2020-12 document: {error}"));
     }
-    if let Err(error) = jsonschema::validator_for(&document) {
+    if let Err(error) = jsonschema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .offline()
+        .build(&document)
+    {
         return Some(format!("does not compile: {error}"));
     }
     None
 }
 
 fn external_ref(value: &Value) -> Option<&str> {
-    match value {
-        Value::Object(object) => {
-            let reference = ["$ref", "$dynamicRef", "$recursiveRef"]
-                .into_iter()
-                .filter_map(|key| object.get(key).and_then(Value::as_str))
-                .find(|reference| !reference.starts_with('#'));
-            reference.or_else(|| object.values().find_map(external_ref))
-        }
-        Value::Array(items) => items.iter().find_map(external_ref),
-        _ => None,
-    }
+    let object = value.as_object()?;
+    let reference = ["$ref", "$dynamicRef", "$recursiveRef"]
+        .into_iter()
+        .filter_map(|key| object.get(key).and_then(Value::as_str))
+        .find(|reference| !reference.starts_with('#'));
+    reference.or_else(|| {
+        jsonschema::Draft::Draft202012
+            .subresources_of(value)
+            .find_map(external_ref)
+    })
 }

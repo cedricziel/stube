@@ -7,7 +7,9 @@
 
 use std::collections::BTreeSet;
 
-use stube_sdk::actions::{ActionCall, ActionDescriptor, ActionError, ActionHandler};
+use stube_sdk::actions::{
+    ActionCall, ActionCallError, ActionDescriptor, ActionError, ActionHandler,
+};
 use stube_sdk::contributions::{Collected, collect};
 use stube_sdk::{
     AccountId, BoxFuture, Capability, ContributionError, Contributions, HouseholdId, Jti, Manifest,
@@ -93,7 +95,7 @@ fn principal(household: Option<HouseholdId>, account: Option<AccountId>) -> Prin
     household.map_or(principal.clone(), |id| principal.with_household_id(id))
 }
 
-fn action_call(actor: Principal) -> Result<ActionCall, &'static str> {
+fn action_call(actor: Principal) -> Result<ActionCall, ActionCallError> {
     let input = serde_json::json!({"label": "Milk"});
     ActionCall::new(actor, "run-1", SHOPPING_ACTION, input)
 }
@@ -120,10 +122,20 @@ fn action_call_rejects_invalid_caller() {
         Scopes::default(),
     );
     let rejected = |actor| action_call(actor).unwrap_err();
-    assert_eq!(rejected(principal(Some(home), None)), "missing-account");
+    assert_eq!(
+        rejected(principal(Some(home), None)),
+        ActionCallError::MissingAccount
+    );
     let no_household = principal(None, Some(AccountId::new()));
-    assert_eq!(rejected(no_household), "missing-household");
-    assert_eq!(rejected(link), "invalid-caller");
+    assert_eq!(rejected(no_household), ActionCallError::MissingHousehold);
+    assert_eq!(rejected(link), ActionCallError::InvalidCaller);
+    for (error, code) in [
+        (ActionCallError::InvalidCaller, "invalid-caller"),
+        (ActionCallError::MissingAccount, "missing-account"),
+        (ActionCallError::MissingHousehold, "missing-household"),
+    ] {
+        assert_eq!(error.to_string(), code);
+    }
 }
 
 #[test]
