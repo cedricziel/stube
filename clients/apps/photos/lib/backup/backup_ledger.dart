@@ -384,7 +384,8 @@ final class BackupLedger {
         unchanged++;
         if (row.status == 'pending' || row.status == 'hashing') due.add(key);
       } else if (row.status == 'skipped' &&
-          row.lastProblem == leftOutByPerson) {
+          (row.lastProblem == leftOutByPerson ||
+              row.lastProblem == leftOutAway)) {
         // An iPhone changes the date for a mere favorite: the choice stays.
         await _update(key, AssetsCompanion(modifiedAt: Value(modifiedAt)));
         unchanged++;
@@ -476,15 +477,43 @@ final class BackupLedger {
   /// The problem of a resource the person chose to leave out of the backup.
   static const String leftOutByPerson = 'left-out-by-you';
 
-  /// The problem of a resource whose person asked for its original instead of the edit.
+  /// [leftOutByPerson] while the last whole pass did not list the item: deleted, or no
+  /// longer chosen. It is neither listed nor counted while it is away.
+  static const String leftOutAway = 'left-out-away';
+
+  /// The problem of a resource whose person asked for its original instead of the edit,
+  /// followed by `.` and the reason it last waited, when there is one.
   static const String originalChosen = 'original-chosen';
+
+  /// Whether a row with [problem] is to be sent as its original.
+  static bool isOriginalChosen(String? problem) =>
+      problem == originalChosen ||
+      (problem?.startsWith('$originalChosen.') ?? false);
+
+  /// Why a row with [problem] waited, without the choice of the original kept before it.
+  static String? waitReason(String? problem) => problem == originalChosen
+      ? null
+      : problem != null && isOriginalChosen(problem)
+      ? problem.substring(originalChosen.length + 1)
+      : problem;
+
+  // [reason] behind the choice, within the 64 characters of a code: the end of a long system
+  // error says more than its start.
+  static String _chosenWaiting(String? reason) {
+    if (reason == null) return originalChosen;
+    final whole = '$originalChosen.$reason';
+    if (whole.length <= 64) return whole;
+    final colon = whole.indexOf(':') + 1;
+    return whole.substring(0, colon) +
+        whole.substring(whole.length - (64 - colon));
+  }
 
   // Waits that are about the item itself, not about the connection or the free space: each
   // one is counted, so that after [maxAttempts] the person can be offered a way past it.
   static const _itemWaits = {
     'original-icloud',
     'original-edit',
-    'unreadable-original',
+    'original-unavailable',
   };
 
   static bool _isItemWait(String? problem) =>
@@ -510,7 +539,10 @@ final class BackupLedger {
     await _setParts(
       deviceId,
       localId,
-      (row) => row.status == 'skipped' && row.lastProblem == leftOutByPerson,
+      (row) =>
+          row.status == 'skipped' &&
+          (row.lastProblem == leftOutByPerson ||
+              row.lastProblem == leftOutAway),
       const AssetsCompanion(
         status: Value('pending'),
         lastProblem: Value(null),
@@ -567,9 +599,9 @@ final class BackupLedger {
       await _update(
         key,
         AssetsCompanion(
-          lastProblem: row.lastProblem == originalChosen
-              ? const Value.absent()
-              : Value(code),
+          lastProblem: Value(
+            isOriginalChosen(row.lastProblem) ? _chosenWaiting(code) : code,
+          ),
           attempts: _isItemWait(code)
               ? Value(row.attempts + 1)
               : const Value.absent(),
@@ -756,7 +788,7 @@ final class BackupLedger {
     // Read at last: the upload has its full number of attempts.
     final waited =
         row.lastProblem == sharedUnreadable ||
-        row.lastProblem == originalChosen ||
+        isOriginalChosen(row.lastProblem) ||
         _isItemWait(row.lastProblem);
     await _update(
       key,
@@ -806,6 +838,44 @@ final class BackupLedger {
       );
     }
   });
+
+  /// Sets [leftOutAway] on the rows left out whose item a whole pass did not list, and lifts
+  /// it from those it [listed] again.
+  Future<void> noteListedLeftOut(
+    String deviceId, {
+    required bool Function(AssetRow row) listed,
+  }) => _tx(() async {
+    final rows =
+        await (_db.select(_db.assets)..where(
+              (a) =>
+                  a.deviceId.equals(deviceId) &
+                  a.status.equals('skipped') &
+                  a.lastProblem.isIn(const [leftOutByPerson, leftOutAway]),
+            ))
+            .get();
+    for (final row in rows) {
+      final problem = listed(row) ? leftOutByPerson : leftOutAway;
+      if (row.lastProblem == problem) continue;
+      await _update(
+        AssetKey(
+          deviceId: deviceId,
+          localId: row.localId,
+          resource: row.resource,
+        ),
+        AssetsCompanion(lastProblem: Value(problem)),
+      );
+    }
+  });
+
+  /// The edit of a row backed up without it did not arrive: it is not asked for before [until].
+  Future<void> deferEdit(AssetKey key, DateTime until) => _tx(
+    () => _update(
+      key,
+      AssetsCompanion(
+        retryNotBefore: Value(until.toUtc().millisecondsSinceEpoch),
+      ),
+    ),
+  );
 
   /// The edit of an item backed up without it can be read now: the `done` row goes back to
   /// `hashing` with its Files link, to be hashed and sent like any later edit.

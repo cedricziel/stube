@@ -558,6 +558,9 @@ class PhotosBackupStatusController {
       canUseOriginal:
           stuck &&
           hold == PhotosBackupHold.originalEdit &&
+          !BackupLedger.isOriginalChosen(row.lastProblem) &&
+          // A linked file that is not the original would be refused.
+          row.fileId == null &&
           row.sharedAlbumIds == null &&
           (row.resource == 'photo' || row.resource == 'video'),
       detail: detail ?? _systemErrorLine(row, _words()),
@@ -588,7 +591,7 @@ PhotosBackupHold _holdOf(AssetRow row) {
     if (row.lastProblem == OriginalWait.location.problem) {
       return PhotosBackupHold.waitingForLocation;
     }
-    final why = row.lastProblem?.split(':').first;
+    final why = BackupLedger.waitReason(row.lastProblem)?.split(':').first;
     if (why == OriginalWait.unreadable.problem) {
       return PhotosBackupHold.unreadableOriginal;
     }
@@ -608,7 +611,7 @@ PhotosBackupHold _holdOf(AssetRow row) {
 
 // The code kept after a reason that does not say enough by itself.
 String? _systemErrorLine(AssetRow row, BackupWords words) {
-  final problem = row.lastProblem;
+  final problem = BackupLedger.waitReason(row.lastProblem);
   if (problem == null || !problem.startsWith('original-')) return null;
   final colon = problem.indexOf(':');
   return colon < 0 ? null : words.errorCode(problem.substring(colon + 1));

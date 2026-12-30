@@ -924,6 +924,63 @@ void main() {
       expect(now().waiting, hasLength(2));
     });
 
+    Future<PhotosBackupWaitingItem> waitedThrice(String problem) async {
+      for (var i = 0; i < BackupLedger.maxAttempts; i++) {
+        await ledger.noteWaiting(_key('A'), problem);
+      }
+      final controller = PhotosBackupStatusController(
+        ledger: ledger,
+        deviceId: 'dev-1',
+        now: () => at,
+      );
+      addTearDown(controller.dispose);
+      await controller.refresh();
+      return controller.status.value!.waiting.single;
+    }
+
+    test('an unreadable row with a system code can be left out', () async {
+      await scan(['A']);
+      await ledger.markHashing(_key('A'));
+
+      final row = await waitedThrice('original-unavailable:other');
+
+      expect(row.hold, PhotosBackupHold.unreadableOriginal);
+      expect(row.canLeaveOut, isTrue);
+    });
+
+    test('a chosen original still says why and can be left out', () async {
+      await scan(['A']);
+      await ledger.markHashing(_key('A'));
+      await ledger.chooseOriginal(_key('A'));
+
+      final row = await waitedThrice('original-icloud:Cloud.82');
+
+      expect(row.hold, PhotosBackupHold.originalCloud);
+      expect(row.detail, contains('Cloud.82'));
+      expect((row.canLeaveOut, row.canUseOriginal), (true, false));
+    });
+
+    test('an item with a linked file is not offered its original', () async {
+      await scan(['A']);
+      await ledger.markHashing(_key('A'));
+      await ledger.recordHash(_key('A'), blake3: 'a' * 64, size: 1);
+      await ledger.markUploading(_key('A'));
+      await ledger.markLinking(_key('A'));
+      await ledger.markDone(
+        _key('A'),
+        fileId: 'stube:files:file:A',
+        fileName: 'A.HEIC',
+      );
+      await ledger.recordScan('dev-1', [
+        _scanned('A', at: _t0.add(const Duration(days: 1))),
+      ]);
+      await ledger.markHashing(_key('A'));
+
+      final row = await waitedThrice('original-edit');
+
+      expect((row.canLeaveOut, row.canUseOriginal), (true, false));
+    });
+
     test('a row keeps why it could not be read, and an unknown code', () async {
       const problems = {
         'A': 'original-offline',

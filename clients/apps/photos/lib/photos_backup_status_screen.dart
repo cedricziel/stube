@@ -320,6 +320,12 @@ class _Body extends StatelessWidget {
                               children: [
                                 for (final (label, act) in offered)
                                   TextButton(
+                                    // In line with the text above.
+                                    style: TextButton.styleFrom(
+                                      padding: EdgeInsets.zero,
+                                      alignment:
+                                          AlignmentDirectional.centerStart,
+                                    ),
                                     onPressed: act,
                                     child: Text(label),
                                   ),
@@ -574,9 +580,25 @@ class _Headline extends StatelessWidget {
   /// Whether the next automatic backup goes on without the person.
   final bool automatic;
 
+  // Nothing is open but what the person left out themselves.
+  bool get _onlyLeftOut =>
+      !unchecked &&
+      (notRecorded ?? 0) == 0 &&
+      status.leftOutCount > 0 &&
+      status.failedCount == 0 &&
+      status.tooLargeCount == 0 &&
+      status.sentCount == 0 &&
+      status.unreadSharedCount == 0 &&
+      !status.lastRunError &&
+      status.stillToSend == 0;
+
   /// The headline of a backup at rest that is not simply "All backed up".
   String _idleWords(BackupHeadlineWords words) {
-    if (!status.isAllConfirmed) return _idleHeadline(status, words);
+    if (!status.isAllConfirmed) {
+      return _onlyLeftOut
+          ? words.backedUpLeftOut(status.leftOutCount)
+          : _idleHeadline(status, words);
+    }
     final nothing = words.nothingWaiting;
     // What the last backup took is not known to be what is chosen now, so nothing is said of
     // it until the count is in.
@@ -753,6 +775,7 @@ class _Headline extends StatelessWidget {
           // With every headline that says something is backed up.
           if (status.phase == PhotosBackupPhase.idle &&
               (status.isAllConfirmed ||
+                  _onlyLeftOut ||
                   _idleHeadline(status, words).startsWith(words.backedUp)) &&
               (range?.videosLeftOut ?? false)) ...<Widget>[
             SizedBox(height: tokens.space1),
