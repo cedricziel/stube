@@ -15,27 +15,16 @@ mod inprocess;
 mod net;
 #[path = "parity/mod.rs"]
 mod parity;
+#[path = "common/photo_worker.rs"]
+mod photo_worker;
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-
-use base64::Engine as _;
-use parity::Fixture;
-use stube_identity::clock::SystemClock;
-use stube_identity::tokens::app_passwords::{AppPasswords, NewAppPassword};
-use stube_ml_proto::catalog::Catalog;
-use stube_ml_proto::testing::{FakeWorker, TOKEN, concept_vector, tagged};
-use stube_sdk::Module;
-use stube_sdk::db::sqlx;
-
-const MODEL: &str = "clip-xlmr-b32@1";
-const PHOTO: &str = "dog-lying.jpg";
-const DEADLINE: Duration = Duration::from_secs(30);
-
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../stube-ml/tests/fixtures")
-}
+use photo_worker::{
+    MODEL, PHOTO, VECTORS, fake_worker, fixtures, photo_of, server, upload, wait_for,
+};
+use serde_json::json;
+use stube_ml_proto::testing::{TOKEN, concept_vector};
+use stube_photos::{Photos, reading::Reading};
+use stube_sdk::{Module as _, QueryEmbedder};
 
 /// The vector of [`PHOTO`] that `stube-ml/tests/fixtures/README.md` describes.
 fn reference() -> Vec<f32> {
@@ -48,77 +37,36 @@ fn reference() -> Vec<f32> {
         .collect()
 }
 
-async fn server(url: &str, token: &str) -> Fixture {
-    let runner = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/photos-reading/runner.sh");
-    let modules: Vec<Box<dyn Module>> = vec![
-        Box::new(stube_files::Files::default()),
-        Box::new(stube_photos::Photos::with_intelligence(
-            stube_photos::reading::Reading::build,
-        )),
-    ];
-    let env = [
-        ("STUBE_MODULES__PHOTOS__VIPS_PATH", "/usr/bin/true"),
-        ("STUBE_MODULES__PHOTOS__FFMPEG_PATH", "/usr/bin/false"),
-        ("STUBE_MODULES__PHOTOS__FFPROBE_PATH", "/usr/bin/false"),
-        (
-            "STUBE_MODULES__PHOTOS__SANDBOX_RUNNER_PATH",
-            runner.to_str().unwrap(),
-        ),
-        ("STUBE_MODULES__PHOTOS__ML_URL", url),
-        ("STUBE_MODULES__PHOTOS__ML_TOKEN", token),
-    ];
-    Fixture::with_modules_and_env(modules, &env).await
+/// The spaces that a server with this configuration of Photos can search by content.
+fn searchable(section: &serde_json::Value) -> Vec<String> {
+    let photos = Photos::with_intelligence(Reading::build);
+    photos.validate_config(section).unwrap();
+    let modules: Vec<Box<dyn stube_sdk::Module>> =
+        vec![Box::new(stube_files::Files::default()), Box::new(photos)];
+    stube::server::contributions_for(modules)
+        .unwrap()
+        .get::<Box<dyn QueryEmbedder>>()
+        .map(|(_, embedder)| embedder.space().name)
+        .collect()
 }
 
-async fn upload(f: &Fixture, photo: Vec<u8>) {
-    let passwords = AppPasswords::new(f.db().clone(), Arc::new(SystemClock));
-    let password = NewAppPassword {
-        name: "uploader",
-        scopes: &["files:read", "files:write"],
-    };
-    let password = passwords.create(f.account, f.home, &password).await;
-    let basic = format!("parity:{}", password.unwrap().value.as_str());
-    let basic = base64::engine::general_purpose::STANDARD.encode(basic);
-    let addr = f.addr.clone();
-    let put = move || dav::put(&addr, "/dav/files/home/photo.jpg", &basic, &photo);
-    assert_eq!(tokio::task::spawn_blocking(put).await.unwrap(), 201);
+#[test]
+fn embedder_registered_for_active_space() {
+    let section = json!({"ml_url": "http://ml:8091", "ml_token": TOKEN});
+    assert_eq!(searchable(&section), ["photos-clip-xlmr-b32-v1"]);
 }
 
-/// The first row of `sql`, once it has one. The waits for
-/// `photos.ml-kick` and `photos.ml-forget` are cut short.
-async fn wait_for(admin: &sqlx::PgPool, sql: &'static str) -> String {
-    let started = Instant::now();
-    loop {
-        for soon in [
-            "UPDATE core.job_schedules SET next_run_at = now() WHERE name = 'photos.ml-kick'",
-            "UPDATE core.jobs SET run_at = now() WHERE kind = 'photos.ml-forget'",
-        ] {
-            sqlx::query(soon).execute(admin).await.unwrap();
-        }
-        if let Some(found) = sqlx::query_scalar(sql).fetch_optional(admin).await.unwrap() {
-            return found;
-        }
-        let late = started.elapsed() > DEADLINE;
-        assert!(!late, "nothing found; the jobs: {:?}", jobs(admin).await);
-        tokio::time::sleep(Duration::from_millis(200)).await;
+#[test]
+fn no_embedder_without_a_worker() {
+    let none = json!({"ml_url": "http://ml:8091", "ml_token": TOKEN, "clip_model": "none"});
+    for section in [json!({}), none] {
+        assert!(searchable(&section).is_empty(), "{section}");
     }
-}
-
-async fn jobs(admin: &sqlx::PgPool) -> Vec<(String, String, Option<String>)> {
-    sqlx::query_as(
-        "SELECT DISTINCT kind, state::text, error_code FROM core.jobs WHERE kind LIKE 'photos.%'",
-    )
-    .fetch_all(admin)
-    .await
-    .unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_uploaded_photo_is_in_the_search_index_with_its_vector() {
-    let photo = std::fs::read(fixtures().join("golden").join(PHOTO)).unwrap();
-    let catalog = Catalog::embedded().unwrap();
-    let fake = FakeWorker::start(catalog.get(&MODEL.parse().unwrap()).unwrap()).await;
-    let fake = fake.unwrap();
+    let fake = fake_worker().await;
     let real = std::env::var("STUBE_TEST_ML_URL").ok();
     let (url, token, expected) = match &real {
         Some(url) => (
@@ -131,7 +79,7 @@ async fn an_uploaded_photo_is_in_the_search_index_with_its_vector() {
     let f = server(url, &token).await;
     let admin = f.admin_pool().await;
 
-    upload(&f, tagged(&photo, "Hund")).await;
+    upload(&f, photo_of("Hund")).await;
 
     let vector = wait_for(
         &admin,
@@ -146,21 +94,16 @@ async fn an_uploaded_photo_is_in_the_search_index_with_its_vector() {
     f.stop().await;
 }
 
-const VECTORS: &str = "SELECT count(*)::text FROM core.search_embeddings HAVING count(*) > 0";
-
 #[tokio::test(flavor = "multi_thread")]
 async fn an_admin_and_no_member_takes_the_vectors_out_of_the_index() {
-    let photo = std::fs::read(fixtures().join("golden").join(PHOTO)).unwrap();
-    let catalog = Catalog::embedded().unwrap();
-    let fake = FakeWorker::start(catalog.get(&MODEL.parse().unwrap()).unwrap()).await;
-    let fake = fake.unwrap();
+    let fake = fake_worker().await;
     let f = server(fake.url(), TOKEN).await;
     let admin = f.admin_pool().await;
-    upload(&f, tagged(&photo, "Hund")).await;
+    upload(&f, photo_of("Hund")).await;
     wait_for(&admin, VECTORS).await;
     let switch_off = || {
         let token = f.token("user", "core:read core:write", "/api", f.home);
-        let off = serde_json::json!({"semantic_search": false});
+        let off = json!({"semantic_search": false});
         let path = "/api/v1/settings/photos/household";
         f.rest(&token, "PATCH", path, Some(off))
     };

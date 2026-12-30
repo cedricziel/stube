@@ -35,6 +35,7 @@ struct World {
     search: Arc<Queue>,
     settings: Arc<StoredSettings>,
     worker: FakeWorker,
+    configuration: PhotosConfig,
     reading: Reading,
 }
 
@@ -65,6 +66,7 @@ impl World {
             config["ml_url"] = json!(worker.url());
             config["ml_token"] = json!(TOKEN);
         }
+        let configuration = PhotosConfig::parse(&config).unwrap();
         let blobs = Arc::new(MemoryBlobs::default());
         let service: Arc<dyn Blobs> = blobs.clone();
         let jobs = Arc::new(JobsRecorder::default());
@@ -79,7 +81,8 @@ impl World {
             Arc::clone(&jobs),
             Arc::clone(&search),
         );
-        let store = PhotosStore::new(Arc::new(OnceLock::from(ctx)));
+        let reading = Reading::new(PhotosStore::new(Arc::new(OnceLock::from(ctx))));
+        reading.configure(&configuration).unwrap();
         Self {
             test_db,
             home,
@@ -88,7 +91,8 @@ impl World {
             search,
             settings,
             worker,
-            reading: Reading::new(store),
+            configuration,
+            reading,
         }
     }
 
@@ -558,7 +562,7 @@ async fn worker_down_retries_without_failing_assets() {
     let photo = world.photo("Hund").await;
     world.kick().await;
     assert_eq!(
-        world.reading.worker().await.unwrap().unwrap().state().await,
+        world.reading.worker().unwrap().unwrap().state().await,
         crate::ml::WorkerState::Ready
     );
 
@@ -871,6 +875,7 @@ async fn reading_goes_on_after_a_restart() {
                      claimed_until = now() - interval '1 second' WHERE clip_needed";
     world.run(claimed, Uuid::now_v7()).await;
     world.reading = Reading::new(world.reading.store.clone());
+    world.reading.configure(&world.configuration).unwrap();
 
     assert!(world.kick().await);
     assert_eq!(world.process().await, JobOutcome::Done);

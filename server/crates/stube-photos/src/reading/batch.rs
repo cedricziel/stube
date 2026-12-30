@@ -86,7 +86,7 @@ async fn read(
     budget: Duration,
     patience: Duration,
 ) -> Result<(), JobOutcome> {
-    let Some(worker) = reading.worker().await? else {
+    let Some(worker) = reading.worker()? else {
         return Ok(());
     };
     let ctx = reading.ctx()?;

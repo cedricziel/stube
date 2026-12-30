@@ -11,6 +11,7 @@ use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{BoxFuture, Contributions, CoreProblem, GlobalId, ModuleCtx, ModuleError, Problem};
 use uuid::Uuid;
 
+use crate::PhotosConfig;
 use crate::timeline::AssetKind;
 
 /// The largest preview handed out; the worker takes no larger picture.
@@ -40,6 +41,15 @@ pub struct Wants {
 /// What Photos tells an implementation. Each call shares the transaction of the change it
 /// reports, so an error undoes that change and it is tried again.
 pub trait PhotoIntelligence: std::fmt::Debug + Send + Sync {
+    /// Takes the checked configuration of Photos, before [`Self::contribute`].
+    ///
+    /// # Errors
+    ///
+    /// A configuration the implementation cannot use; the server does not start.
+    fn configure(&self, _config: &PhotosConfig) -> Result<(), ModuleError> {
+        Ok(())
+    }
+
     /// Adds the implementation's jobs, routes and types to those of Photos. A tool also needs
     /// a way for `Photos::call_tool` to reach it, which this trait does not have yet.
     ///

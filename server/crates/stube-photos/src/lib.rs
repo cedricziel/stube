@@ -144,7 +144,12 @@ impl Module for Photos {
     }
 
     fn validate_config(&self, section: &serde_json::Value) -> Result<(), ModuleError> {
-        PhotosConfig::parse(section)?.validate()
+        let config = PhotosConfig::parse(section)?;
+        config.validate()?;
+        match &self.2 {
+            Some(intelligence) => intelligence.configure(&config),
+            None => Ok(()),
+        }
     }
 
     fn call_tool<'a>(

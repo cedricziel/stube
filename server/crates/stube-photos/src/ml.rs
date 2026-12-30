@@ -34,13 +34,20 @@ pub(crate) fn spaces() -> Result<Vec<EmbeddingSpace>, ModuleError> {
             let model = catalog
                 .get(&key)
                 .ok_or_else(|| failed(&format!("the catalog has no model {key}")))?;
-            let dimension = u32::try_from(model.dimension).map_err(|error| failed(&error))?;
-            let limit = model
-                .max_distance
-                .ok_or_else(|| failed(&format!("the catalog has no distance limit for {key}")))?;
-            Ok(EmbeddingSpace::new(space_name(&key), dimension, limit))
+            space(model)
         })
         .collect()
+}
+
+/// The search space of the vectors that `model` makes.
+pub(crate) fn space(model: &CatalogEntry) -> Result<EmbeddingSpace, ModuleError> {
+    let key = &model.key;
+    let dimension =
+        u32::try_from(model.dimension).map_err(|error| ModuleError(error.to_string()))?;
+    let limit = model
+        .max_distance
+        .ok_or_else(|| ModuleError(format!("the catalog has no distance limit for {key}")))?;
+    Ok(EmbeddingSpace::new(space_name(key), dimension, limit))
 }
 
 /// A PNG of one grey pixel, which a worker that works can read.

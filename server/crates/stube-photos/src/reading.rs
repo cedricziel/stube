@@ -10,8 +10,9 @@
 mod batch;
 mod forget;
 mod library;
+mod query;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -20,9 +21,9 @@ use stube_sdk::jobs::{
     EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload, RecurringJob,
 };
 use stube_sdk::scope::HouseholdTx;
+use stube_sdk::search::QueryEmbedder;
 use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx, ModuleError, Problem};
 use time::OffsetDateTime;
-use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use crate::PhotosConfig;
@@ -50,7 +51,7 @@ const DUE: &str = "s.clip_needed AND s.next_attempt_at <= now() \
 #[derive(Debug, Clone)]
 pub struct Reading {
     store: PhotosStore,
-    worker: Arc<OnceCell<Option<Worker>>>,
+    worker: Arc<OnceLock<Option<Arc<Worker>>>>,
 }
 
 impl Reading {
@@ -72,19 +73,12 @@ impl Reading {
     }
 
     /// The configured worker; `None` when photos are not to be read.
-    async fn worker(&self) -> Result<Option<&Worker>, JobOutcome> {
-        let ctx = self.ctx()?;
-        let worker = self.worker.get_or_try_init(|| async {
-            let config: PhotosConfig = ctx.config().map_err(|e| ModuleError(e.to_string()))?;
-            Worker::from_config(&config)
-        });
-        match worker.await {
-            Ok(worker) => Ok(worker.as_ref()),
-            Err(error) => {
-                tracing::error!(%error, "the photo worker cannot be used");
-                Err(permanent("ml-config"))
-            }
-        }
+    fn worker(&self) -> Result<Option<&Worker>, JobOutcome> {
+        // Set by `configure`, which every start of the server calls.
+        self.worker
+            .get()
+            .map(Option::as_deref)
+            .ok_or_else(|| retry("not-ready"))
     }
 
     /// Notes whether the household lets its photos be read, adds the next ones of the library
@@ -94,7 +88,7 @@ impl Reading {
         let scope = job.scope().ok_or_else(|| permanent("wrong-scope"))?;
         let wants = crate::settings::wants(ctx, &scope).await;
         let on = wants.map_err(|_| retry("settings"))?.embedding;
-        let has_worker = self.worker().await?.is_some();
+        let has_worker = self.worker()?.is_some();
         let mut tx = ctx.begin(&scope).await.map_err(|_| database())?;
         let reads = follow(ctx, &mut tx, on).await?;
         if reads && has_worker {
@@ -207,6 +201,12 @@ fn retry_after(after: Option<Duration>, code: &'static str) -> JobOutcome {
 }
 
 impl PhotoIntelligence for Reading {
+    fn configure(&self, config: &PhotosConfig) -> Result<(), ModuleError> {
+        let worker = Worker::from_config(config)?;
+        let _ = self.worker.set(worker.map(Arc::new));
+        Ok(())
+    }
+
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         contributions.add(
             JobKind::new(KICK, Arc::new(Kick(self.clone())))
@@ -227,6 +227,10 @@ impl PhotoIntelligence for Reading {
                 .lease(Duration::from_secs(300))
                 .max_attempts(20),
         );
+        if let Some(Some(worker)) = self.worker.get() {
+            let embedder = query::Embedder::new(Arc::clone(worker))?;
+            contributions.add::<Box<dyn QueryEmbedder>>(Box::new(embedder));
+        }
         Ok(())
     }
 
