@@ -295,8 +295,9 @@ describe.each([
 
     await page.getByRole("dialog").getByRole("button", { name: "Archive" }).click();
 
+    // Two photos end within a screen, so the next two follow by themselves: only the whole list lasts.
     await waitFor(() => {
-      expect(tiles()).toEqual([3, 1]);
+      expect(tiles()).toEqual([3, 1, 4, 2]);
     });
     await settle();
     expect(document.querySelector("dialog[open]")).toBeNull();
