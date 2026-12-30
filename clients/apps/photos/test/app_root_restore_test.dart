@@ -1,14 +1,17 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_storage.dart';
+import 'package:photos/import/share_import_setup.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'import/share_intake_support.dart' show FakeBridge;
 import 'support/app_fixture.dart';
 
 const _second = 'https://second.example.org';
@@ -30,9 +33,13 @@ class _Scripted extends AccountSessions {
   final List<RestoreResult>? first;
   final restored = <List<Server>>[];
 
+  /// While set, a restore answers only once it is completed.
+  Completer<void>? gate;
+
   @override
   Future<RestoreResult> restore(List<Server> servers) async {
     restored.add(servers);
+    await gate?.future;
     final early = first;
     return early != null && restored.length <= early.length
         ? early[restored.length - 1]
@@ -166,6 +173,57 @@ void main() {
       await wait(tester, 10);
 
       expect(text(inUse), findsNothing);
+    });
+
+    testWidgets('a_round_that_answers_too_late_changes_nothing', (
+      tester,
+    ) async {
+      // Sharing into Photos is set up, so a round that is taken in tells the
+      // phone which accounts there still are.
+      platform(TargetPlatform.android);
+      const channel = MethodChannel('dev.stube.photos/share_notice');
+      final told = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        told.add(call.method);
+        return null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      await real(
+        tester,
+        () => phone.seed(servers: [serverAt(home)], signIn: false),
+      );
+      final answer = Completer<void>();
+      _Scripted? made;
+      await tester.pumpWidget(
+        StubeApp(
+          httpClient: silentNetwork(),
+          openStorage: phone.open,
+          secrets: phone.secrets,
+          lockTimeout: const Duration(milliseconds: 200),
+          shareImport: ShareImportSetup(
+            bridge: FakeBridge(),
+            photosModuleOn: (_) => true,
+          ),
+          createSessions: (base) =>
+              made = _Scripted(locked, base, phone.secrets)..gate = answer,
+        ),
+      );
+      await settle(tester, done: () => made?.restored.isNotEmpty ?? false);
+
+      // Something newer: the app that asked is gone.
+      await tester.pumpWidget(const SizedBox());
+      answer.complete();
+      await wait(tester, 5);
+
+      expect(told, isNot(contains('retain')));
+      expect(made!.restored, hasLength(1));
     });
 
     testWidgets('leaving_ends_the_retries', (tester) async {
