@@ -42,12 +42,14 @@ class StubeClient {
     this.auth,
   }) : _http = httpClient ?? http.Client(),
        _mutationKey = null,
-       _mutationUse = null;
+       _mutationUse = null,
+       _retryConflict = true;
 
   StubeClient._(
     this._http,
     this._mutationKey,
-    this._mutationUse, {
+    this._mutationUse,
+    this._retryConflict, {
     required this.baseUrl,
     this.bearerToken,
     this.defaultAbortTrigger,
@@ -70,34 +72,40 @@ class StubeClient {
   final http.Client _http;
   final String? _mutationKey;
   final _MutationUse? _mutationUse;
+  final bool _retryConflict;
 
   /// A client for one generated or API JSON mutation with [key] as its
   /// `Idempotency-Key`.
   ///
   /// The returned client shares this client's [baseUrl], transport, [bearerToken],
   /// [auth] and [defaultAbortTrigger], quotes [key], and keeps it across the write's
-  /// retries. It allows one `post`, `put`, `patch` or `delete`; a second write or an
-  /// explicit `idempotencyKey` throws before any request. A `GET` does not consume the
-  /// key. [send] is a separate raw streaming method that does not use the key, so raw
-  /// writes on this client throw before transport. This client keeps no key of its own.
-  StubeClient forMutation(String key) => StubeClient._(
-    _http,
-    key,
-    _MutationUse(),
-    baseUrl: baseUrl,
-    bearerToken: bearerToken,
-    defaultAbortTrigger: defaultAbortTrigger,
-    auth: auth,
-  );
+  /// retries. A `409` conflict is retried once with the same key unless
+  /// [retryConflict] is false. It allows one `post`, `put`, `patch` or `delete`; a
+  /// second write or an explicit `idempotencyKey` throws before any request. A `GET`
+  /// does not consume the key. [send] is a separate raw streaming method that does not
+  /// use the key, so raw writes on this client throw before transport. This client
+  /// keeps no key of its own.
+  StubeClient forMutation(String key, {bool retryConflict = true}) =>
+      StubeClient._(
+        _http,
+        key,
+        _MutationUse(),
+        retryConflict,
+        baseUrl: baseUrl,
+        bearerToken: bearerToken,
+        defaultAbortTrigger: defaultAbortTrigger,
+        auth: auth,
+      );
 
   /// A client whose requests share this client's transport, session, auth and mutation
   /// restrictions, and are aborted when either [abortTrigger] or this client's
-  /// [defaultAbortTrigger] completes. A call's explicit `abortTrigger` still overrides this
+  /// [defaultAbortTrigger] completes. A call's explicit [abortTrigger] still overrides this
   /// combined default, as it does on any client.
   StubeClient withAbortTrigger(Future<void> abortTrigger) => StubeClient._(
     _http,
     _mutationKey,
     _mutationUse,
+    _retryConflict,
     baseUrl: baseUrl,
     bearerToken: bearerToken,
     defaultAbortTrigger: _combineAbortTriggers(
@@ -461,7 +469,10 @@ class StubeClient {
       }
       try {
         final response = await _http.send(request);
-        if (response.statusCode == 409 && unsafe && !transportRetried) {
+        if (response.statusCode == 409 &&
+            unsafe &&
+            !transportRetried &&
+            _retryConflict) {
           await response.stream.drain<void>();
           transportRetried = true;
           continue;

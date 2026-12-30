@@ -21,6 +21,7 @@
     type MenuItem,
     type Point,
   } from "@stube/ui";
+  import Mounted from "./Mounted.svelte";
   import Player from "./Player.svelte";
   import type { PlayerHandle } from "./player.ts";
 
@@ -340,6 +341,7 @@
         </Button>
       {/each}
     </nav>
+    {#if collection && !id && !file}<Mounted {ctx} />{/if}
     {#if collection === "tracks" && !id && !file}
       <form
         onsubmit={(e) => {

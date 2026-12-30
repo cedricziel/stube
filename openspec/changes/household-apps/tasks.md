@@ -48,13 +48,13 @@ Requires: household-tables group 6; household-apps group 3
 
 Requires: household-apps group 1; household-apps group 5
 
-- [ ] 9.1 Fail `hub_dynamic_apps_clear_on_switch_or_failure`, `hub_dynamic_app_open_fails_closed_without_a_mount`, `hub_invalid_dynamic_targets_are_ignored`, `hub_dynamic_app_names_count_unicode_scalars`, `hub_static_module_launch_still_opens_the_browser`, `hub_opt_out_provider_is_not_fetched` and `hub_disabled_provider_is_not_fetched` before wiring session-only launcher entries, validated targets and fail-closed opening without external fallback. Check late replies, static navigation and session changes. Update Hub instructions and stube-ui guidance.
+- [x] 9.1 Fail `hub_dynamic_apps_clear_on_switch_or_failure`, `hub_dynamic_app_open_fails_closed_without_a_mount`, `hub_invalid_dynamic_targets_are_ignored`, `hub_dynamic_app_names_count_unicode_scalars`, `hub_static_module_launch_still_opens_the_browser`, `hub_opt_out_provider_is_not_fetched` and `hub_disabled_provider_is_not_fetched` before wiring session-only launcher entries, validated targets and fail-closed opening without external fallback. Check late replies, static navigation and session changes. Update Hub instructions and stube-ui guidance.
 
 ## 10. Manage household apps from the Hub table
 
 Requires: household-apps group 5; household-apps group 9
 
-- [ ] 10.1 Fail `hub_publish_open_remove_compact_and_wide` and `hub_revocation_clears_published_grid` before adding owner publish and confirmed removal controls beside Share, retryable publication lookup, real native controls with English and German texts, and compact and wide evidence. Check editor and reader roles, revoked and removed links, keyboard labels and accessible tap targets. Update Hub instructions and run `make check-dart-visuals`.
+- [x] 10.1 Fail `hub_publish_open_remove_compact_and_wide` and `hub_revocation_clears_published_grid` before adding owner publish and confirmed removal controls beside Share, retryable publication lookup, real native controls with English and German texts, and compact and wide evidence. Check editor and reader roles, revoked and removed links, keyboard labels and accessible tap targets. Update Hub instructions and run `make check-dart-visuals`.
 
 ## 6. Verify one inventory across clients
 

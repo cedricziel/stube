@@ -197,6 +197,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "copy_skipped",
         sql: include_str!("../migrations/0024_copy_skipped.sql"),
     },
+    Migration {
+        version: 25,
+        name: "background_reading",
+        sql: include_str!("../migrations/0025_background_reading.sql"),
+    },
 ];
 
 /// The Files module.

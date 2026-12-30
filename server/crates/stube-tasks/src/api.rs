@@ -428,7 +428,13 @@ pub(super) fn operation(value: Value) -> Result<Operation, ModuleError> {
 
 pub(super) fn item_schema() -> Value {
     json!({"type":"object","required":["id","label","checked","revision"],"properties":{
-        "id":{"type":"string","format":"uuid"},"label":{"type":"string"},"checked":{"type":"boolean"},"revision":{"type":"integer","format":"int64"}}})
+        "id":{"type":"string","format":"uuid"},"label":{"type":"string"},"checked":{"type":"boolean"},"revision":{"type":"integer","format":"int64"},
+        "has_phone_notes":phone_notes(),
+        "repeats_on_phone":{"type":"boolean","description":"True when it repeats in a way that only the phone's own app can go on with. It cannot be ticked off here."}}})
+}
+
+fn phone_notes() -> Value {
+    json!({"type":"boolean","description":"True when a phone added something that is not shown here, such as notes, a place or a reminder. It goes along when the task moves."})
 }
 
 /// Servers before corrections send no `revision`, so clients must not require it.
@@ -437,7 +443,8 @@ pub(super) fn chore_schema() -> Value {
         "id":{"type":"string","format":"uuid"},"title":{"type":"string"},
         "due_on":{"type":"string","format":"date"},
         "assignee":{"type":["string","null"],"description":"Global account ID from the household member list."},
-        "revision":{"type":"integer","format":"int64"}}})
+        "revision":{"type":"integer","format":"int64"},
+        "has_phone_notes":phone_notes()}})
 }
 
 pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {

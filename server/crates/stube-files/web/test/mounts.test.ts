@@ -186,6 +186,42 @@ it("shows how a folder is doing and opens it", async () => {
   expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${MEDIA.id}`);
 });
 
+it("lets Music read a folder, or stops it", async () => {
+  let on = true;
+  const sent: unknown[] = [];
+  const { el, ctx } = open(() => [mountItem({ folder: MEDIA.id, background_reading: on })], {
+    api: {
+      [`PATCH /api/files/v1/mounts/${ID}`]: async (request: Request) => {
+        const body = (await request.json()) as { background_reading: boolean };
+        sent.push(body);
+        if (sent.length === 2) return problem(503, "urn:stube:problem:unavailable", "No answer");
+        on = body.background_reading;
+        return Response.json(mountItem({ folder: MEDIA.id, background_reading: on }));
+      },
+    },
+  });
+  const shown = await card(el);
+  const control = inside(shown, "[role=switch]") as unknown as HTMLButtonElement;
+  const state = (): string | null => control.getAttribute("aria-checked");
+  expect(state()).toBe("true");
+  expect(text(shown)).toContain("Read for Music");
+  expect(await axeViolations(el)).toEqual([]);
+
+  fireEvent.click(control);
+  await waitFor(() => {
+    expect([state(), control.disabled]).toEqual(["false", false]);
+  });
+  // A refused change shows what still holds.
+  fireEvent.click(control);
+  await waitFor(() => {
+    expect(ctx.calls.toast.at(-1)?.message).toBe("Reading Media was not changed: No answer");
+  });
+  await waitFor(() => {
+    expect([state(), control.disabled]).toEqual(["false", false]);
+  });
+  expect(sent).toEqual([{ background_reading: false }, { background_reading: true }]);
+});
+
 it("leaves a folder that overlaps the server's own to the server admin", async () => {
   const { el } = open(() => [
     mountItem({ folder: MEDIA.id, state: "unavailable", problem: "server_folder" }),

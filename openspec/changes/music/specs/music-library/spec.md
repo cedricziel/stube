@@ -8,7 +8,7 @@ Builds each household's music library from the audio files in Files, without cop
 
 ### Requirement: Library is built from Files events
 
-The `music` module SHALL derive its library from `dev.stube.files.file.*` events and their `.snapshot` records through an event subscriber that declares `backfill: true`, filtered to the audio MIME allowlist and to folder-image file names. A file on an external storage mount SHALL get a track too, but no job reads its content yet (`files` design D14, #2824), so the track does not become `indexed`. Music SHALL NOT store a copy of any audio file.
+The `music` module SHALL derive its library from `dev.stube.files.file.*` events and their `.snapshot` records through an event subscriber that declares `backfill: true`, filtered to the audio MIME allowlist and to folder-image file names. Music SHALL NOT store a copy of any audio file.
 
 #### Scenario: Existing files indexed after enabling
 
@@ -19,11 +19,6 @@ The `music` module SHALL derive its library from `dev.stube.files.file.*` events
 
 - **WHEN** a member uploads `Abbey Road/01 Come Together.flac` to Files
 - **THEN** a track for that file appears with state `indexed` after its `music.index` job runs, and no new blob is stored for its audio
-
-#### Scenario: External mount file is not indexed yet
-
-- **WHEN** an attached external mount scan emits `dev.stube.files.file.created` for `/Music/Kind of Blue/So What.mp3` with external content
-- **THEN** a track is created whose source is that mount entry, no job reads the file, and the track does not become `indexed`
 
 #### Scenario: Non-audio file ignored
 
@@ -39,6 +34,30 @@ The `music` module SHALL derive its library from `dev.stube.files.file.*` events
 
 - **WHEN** `music` is disabled for household H and a member of H calls `GET /api/music/v1/tracks`
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+### Requirement: Songs in mounted folders are read behind uploads
+
+A file on an external storage mount SHALL get a track, and Music SHALL read its tags in the background, one file at a time in a queue of its own, unless the mount's switch is off (`files` design D29). A disk that is away, busy or switched off SHALL NOT mark a song as failed. Music SHALL NOT read pictures of these songs yet.
+
+#### Scenario: Songs of an attached folder appear
+
+- **WHEN** a mounted folder with 1,000 songs is attached, or was attached before Music could read it
+- **THEN** each song appears in the library with its tags after a run has read it, and an uploaded song is indexed meanwhile
+
+#### Scenario: Disk away
+
+- **WHEN** the disk of a mounted folder does not answer while songs in it wait
+- **THEN** the songs stay `pending`, songs on other disks are read, and a later run reads the rest once the disk is back
+
+#### Scenario: Changed song
+
+- **WHEN** a song in a mounted folder changes, or an admin asks for a rescan
+- **THEN** it stays in the library as it was until Music has read it again
+
+#### Scenario: Progress for admins
+
+- **WHEN** somebody who manages the household, and then a member who does not, calls `GET /api/music/v1/library`
+- **THEN** the first gets `mounted` with `total` and `waiting`, and the member gets `mounted: null`
 
 ### Requirement: File changes keep the library current
 

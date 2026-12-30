@@ -34,6 +34,16 @@ class FilesApi {
             FilesNodesFound.fromJson(json as Map<String, dynamic>),
       );
 
+  /// changeMount
+  Future<MountItem> changeMount({
+    required String id,
+    required ChangeMount body,
+  }) => _client.patch<MountItem>(
+    '/api/files/v1/mounts/${id}',
+    body: body.toJson(),
+    decode: (json) => MountItem.fromJson(json as Map<String, dynamic>),
+  );
+
   /// contactSyncPairing
   Future<void> contactSyncPairing({
     required String id,

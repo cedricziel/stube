@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -115,6 +115,17 @@ pub struct MountItem {
     pub entries: i64,
     /// What the last full scan did; null before the first and while one runs.
     pub last_scan: Option<crate::scan::Report>,
+    /// Whether apps such as Music may read the files in the background.
+    pub background_reading: bool,
+}
+
+/// The body of `PATCH /mounts/{id}`.
+#[derive(Debug, Clone, Copy, Deserialize, stube_sdk::openapi::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeMount {
+    /// Whether apps such as Music may read the files in the background. Off stops them at the
+    /// next read; what they found stays.
+    pub background_reading: bool,
 }
 
 /// The body of `POST /mounts`.
@@ -874,6 +885,7 @@ async fn attach_in(
         problem,
         entries: 0,
         last_scan: None,
+        background_reading: true,
     })
 }
 
@@ -1314,7 +1326,7 @@ async fn items(
                 root_dev, root_ino, last_scan::text, \
                 (SELECT count(*) FROM m_files.nodes n \
                   WHERE n.household_id = m.household_id AND n.mount_id = m.id \
-                    AND n.origin = 'external' AND n.ext_path <> '') \
+                    AND n.origin = 'external' AND n.ext_path <> ''), background_reading \
            FROM m_files.mounts m WHERE household_id = core.current_household() \
             AND ($1::uuid IS NULL OR id = $1) \
           ORDER BY created_at, id",
@@ -1344,6 +1356,7 @@ type MountRow = (
     Option<i64>,
     Option<String>,
     i64,
+    bool,
 );
 
 /// [`MountRow`] as the API shows it; `spec` is its configured mount while the household may
@@ -1360,6 +1373,7 @@ async fn mount_item(ctx: &ModuleCtx, spec: Option<&MountConfig>, row: MountRow) 
         root_ino,
         last_scan,
         entries,
+        background_reading,
     ) = row;
     let scan: Option<Value> = last_scan.and_then(|text| serde_json::from_str(&text).ok());
     let finished = scan
@@ -1402,7 +1416,37 @@ async fn mount_item(ctx: &ModuleCtx, spec: Option<&MountConfig>, row: MountRow) 
         last_scan: scan
             .filter(|_| finished)
             .and_then(|scan| serde_json::from_value(scan).ok()),
+        background_reading,
     }
+}
+
+/// Switches reading in the background for one attachment on or off.
+///
+/// # Errors
+///
+/// `forbidden` without `core/household#manage`, `not-found` for an attachment this household
+/// does not have, or `internal`.
+pub async fn change(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: &str,
+    change: ChangeMount,
+) -> Result<MountItem, Problem> {
+    require_manage(ctx, principal).await?;
+    let not_found = || Problem::core(CoreProblem::NotFound);
+    let mount = mount_uuid(id).ok_or_else(not_found)?;
+    let mut tx = ctx.begin(&TxScope::from_principal(principal)?).await?;
+    sqlx::query(
+        "UPDATE m_files.mounts SET background_reading = $2 \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(mount)
+    .bind(change.background_reading)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    tx.commit().await?;
+    (items(ctx, principal, Some(mount)).await?.pop()).ok_or_else(not_found)
 }
 
 /// One attachment.
@@ -1451,6 +1495,18 @@ async fn get_route(
     Path(id): Path<String>,
 ) -> Result<Json<MountItem>, Problem> {
     Ok(Json(show(&ctx, &principal, &id).await?))
+}
+
+/// `PATCH /mounts/{id}`.
+async fn change_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<String>,
+    body: axum::body::Bytes,
+) -> Result<Json<MountItem>, Problem> {
+    let request: ChangeMount = serde_json::from_slice(&body)
+        .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
+    Ok(Json(change(&ctx, &principal, &id, request).await?))
 }
 
 /// The body of `PUT /admin/files/mounts/{id}/households`.
@@ -1516,6 +1572,17 @@ fn attach_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .build()
 }
 
+/// The operation of `PATCH /mounts/{id}`.
+fn change_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    OperationBuilder::new()
+        .operation_id(Some("changeMount"))
+        .tag("files")
+        .request_body(Some(json_body("ChangeMount")))
+        .response("200", described("The changed attachment", "MountItem"))
+        .response("404", Response::new("No such attachment"))
+        .build()
+}
+
 /// The schemas the attachment operations reference.
 fn mount_components() -> Components {
     use stube_sdk::openapi::PartialSchema as _;
@@ -1523,6 +1590,7 @@ fn mount_components() -> Components {
     let mut components = Components::new();
     for (name, schema) in [
         ("AttachMount", AttachRequest::schema()),
+        ("ChangeMount", ChangeMount::schema()),
         ("AvailableMount", AvailableMount::schema()),
         ("AvailableMounts", Mounts::<AvailableMount>::schema()),
         ("AttachedMounts", Mounts::<MountItem>::schema()),
@@ -1635,6 +1703,14 @@ pub fn routes() -> Vec<RouteSpec> {
             "/mounts/{id}",
             get(get_route),
             op("getMount", "200", "The attachment", "MountItem"),
+        )
+        .with_components(mount_components()),
+        RouteSpec::new(
+            1,
+            Method::PATCH,
+            "/mounts/{id}",
+            patch(change_route),
+            change_operation(),
         )
         .with_components(mount_components()),
         RouteSpec::new(

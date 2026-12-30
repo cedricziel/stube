@@ -53,6 +53,25 @@ The `role` SHALL be one of the share roles the object's type declares; each shar
 - **WHEN** account X shares folder F with role `superuser`
 - **THEN** the response is 400 with problem type `urn:stube:problem:validation` pointing at `/role`
 
+### Requirement: Link-only share roles
+
+A module MAY declare a share role that only a share link may hold. Its relation SHALL accept links and nothing else. Every way of creating or changing a share SHALL refuse it for an account, a group, a household and a guest with 400 `urn:stube:problem:validation` pointing at `/role`, and no tuple write SHALL give its relation to anything but a link. Other roles SHALL behave as before.
+
+#### Scenario: Direct share with a link-only role
+
+- **WHEN** account X shares an object with member Y, or with the household, using a link-only role
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation` pointing at `/role` and no tuple is written
+
+#### Scenario: Existing share changed to a link-only role
+
+- **WHEN** account X changes member Y's share to a link-only role
+- **THEN** the response is 400 and the share keeps its role
+
+#### Scenario: Link with a link-only role
+
+- **WHEN** account X creates a share link with a link-only role
+- **THEN** the link is created
+
 ### Requirement: Sharing cannot escalate
 
 Creating or changing a share or share link SHALL require the `share` permission on the object and the permission the role implies.
@@ -230,6 +249,13 @@ The server SHALL store only a hash of a link token; no later response other than
 
 - **WHEN** a household admin calls `GET /api/v1/share-links`
 - **THEN** the response is 200 listing every unexpired, unrevoked link in the household, each with `object` and `created_by`
+
+A link whose object no longer resolves for the caller SHALL be left out of every listing except the `mine=true` one, because the link stays live and its maker has to be able to end it. There the row SHALL name the object only by its ID and type, titled "Unavailable folder" or "Unavailable item".
+
+#### Scenario: The maker lost sight of the object
+
+- **WHEN** the object of a member's link is in the trash or no longer visible to them, and they list with `mine=true`
+- **THEN** the link is listed without a title, name or address of the object, and they can revoke it
 
 #### Scenario: Member lists household links
 

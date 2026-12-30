@@ -5,7 +5,7 @@ use std::sync::Arc;
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
 use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
-use stube_sdk::jobs::{EnqueueRequest, ErrorCode};
+use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobOutcome};
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx};
 use uuid::Uuid;
@@ -149,9 +149,16 @@ struct FileData {
     /// Who wrote the content: an account or an upload link. Absent where Files does not know.
     #[serde(default)]
     written_by: Option<GlobalId>,
+    /// `managed`, or `external` for a file in a mounted folder.
+    #[serde(default)]
+    origin: Option<String>,
 }
 
 impl FileData {
+    fn mounted(&self) -> bool {
+        self.origin.as_deref() == Some("external")
+    }
+
     /// The upload link the content came through; none also where the writer is unknown.
     fn link(&self) -> Option<Uuid> {
         self.written_by
@@ -381,7 +388,11 @@ async fn handle_file_visibility(
         };
         write_source(ctx, tx, scope, file.event, file.file_id, track_id).await?;
         if live {
-            enqueue_index(ctx, tx, file.file_id, false).await?;
+            if file.data.mounted() {
+                refresh_names(ctx, tx, file.file_id).await?;
+            } else {
+                enqueue_index(ctx, tx, file.file_id, false).await?;
+            }
             crate::assemble::enqueue(ctx, tx).await?;
             let version = revision(tx, track_id).await?;
             crate::events::publish_track(ctx, tx, crate::events::TRACK_CREATED, track_id, version)
@@ -432,7 +443,13 @@ async fn upsert_audio(
         return Ok(());
     };
     write_source(ctx, tx, scope, file.event, file.file_id, track_id).await?;
-    enqueue_index(ctx, tx, file.file_id, reparse).await?;
+    if !file.data.mounted() {
+        enqueue_index(ctx, tx, file.file_id, reparse).await?;
+    } else if reparse || !was_existing {
+        crate::mounted::enqueue(ctx, tx).await?;
+    } else {
+        refresh_names(ctx, tx, file.file_id).await?;
+    }
     if !was_existing {
         let revision = revision(tx, track_id).await?;
         crate::events::publish_track(ctx, tx, crate::events::TRACK_CREATED, track_id, revision)
@@ -476,6 +493,19 @@ async fn write_source(
             code("authorization-write-failed")
         })?;
     Ok(())
+}
+
+/// What the index job does for a mounted song that keeps its content, without a job per song.
+async fn refresh_names(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    file_id: Uuid,
+) -> Result<(), ErrorCode> {
+    let refreshed = crate::index::refresh_names(ctx, tx, file_id).await;
+    refreshed.map_err(|outcome| match outcome {
+        JobOutcome::Retry { code, .. } | JobOutcome::Permanent { code } => code,
+        _ => code("index-refresh-failed"),
+    })
 }
 
 async fn enqueue_index(
@@ -792,17 +822,23 @@ async fn upsert_track(
         .path
         .rsplit_once('/')
         .map_or("", |(folder, _)| folder);
+    let mounted = file.data.mounted();
     let row = sqlx::query_scalar::<_, Uuid>(
         "INSERT INTO m_music.tracks \
            (household_id, id, file_id, file_version, space_id, folder_id, size, mime, \
-            folder_path, file_name, trashed_at, state, title, sort_title, title_key, link_id) \
+            folder_path, file_name, trashed_at, state, title, sort_title, title_key, link_id, \
+            origin) \
          VALUES (core.current_household(), $1, $2, $3, $4, $5, $6, $7, $8, $9, \
-                 CASE WHEN $10 THEN NULL ELSE now() END, 'pending', $11, $12, $13, $15) \
+                 CASE WHEN $10 THEN NULL ELSE now() END, 'pending', $11, $12, $13, $15, $16) \
          ON CONFLICT (household_id, file_id) DO UPDATE SET \
            file_version = EXCLUDED.file_version, space_id = EXCLUDED.space_id, \
            folder_id = EXCLUDED.folder_id, size = EXCLUDED.size, mime = EXCLUDED.mime, \
            folder_path = EXCLUDED.folder_path, file_name = EXCLUDED.file_name, \
            trashed_at = EXCLUDED.trashed_at, link_id = EXCLUDED.link_id, \
+           origin = COALESCE(EXCLUDED.origin, tracks.origin), \
+           reread = tracks.reread OR $17, \
+           tried_at = CASE WHEN $17 THEN NULL ELSE tracks.tried_at END, \
+           read_attempts = CASE WHEN $17 THEN 0 ELSE tracks.read_attempts END, \
            state = CASE WHEN $14 THEN 'pending' ELSE tracks.state END, \
            error_code = CASE WHEN $14 THEN NULL ELSE tracks.error_code END, \
            tag_status = CASE WHEN $14 THEN 'none' ELSE tracks.tag_status END, \
@@ -834,8 +870,11 @@ async fn upsert_track(
     .bind(&title)
     .bind(sort_title)
     .bind(title_key)
-    .bind(reparse)
+    // A mounted song keeps its place in the library until it was read again.
+    .bind(reparse && !mounted)
     .bind(file.data.link())
+    .bind(file.data.origin.as_deref())
+    .bind(reparse && mounted)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| {
@@ -1813,6 +1852,136 @@ mod tests {
                 .unwrap()
                 .reparse
         );
+    }
+
+    /// Each scan of a mounted folder announces every file, so none gets a job of its own.
+    #[tokio::test]
+    async fn a_detached_folder_leaves_no_song() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let mounted = |type_: &str, version, changed: &[&str]| {
+            let data = serde_json::json!({"origin": "external", "changed": changed});
+            file_event(&fixture, type_, version, data)
+        };
+        let state = async || {
+            let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+            sqlx::query_as::<_, (String, bool, Option<String>)>(
+                "SELECT state, reread, origin FROM m_music.tracks WHERE file_id = $1",
+            )
+            .bind(fixture.file_id)
+            .fetch_optional(tx.conn())
+            .await
+            .unwrap()
+        };
+        let external = Some("external".to_owned());
+        let runs = || {
+            fixture
+                .world
+                .jobs
+                .of_kind(crate::mounted::MOUNTED_JOB)
+                .len()
+        };
+
+        let created = mounted("dev.stube.files.file.created", 2, &[]);
+        deliver(&fixture, &created).await.unwrap();
+        assert_eq!(state().await.unwrap().0, "pending");
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "UPDATE m_music.tracks SET state = 'indexed', reread = false, content_etag = 'e'",
+        )
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        // A changed song stays in the library until it was read again.
+        let changed = mounted("dev.stube.files.file.updated", 3, &["content"]);
+        deliver(&fixture, &changed).await.unwrap();
+        assert_eq!(state().await, Some(("indexed".to_owned(), true, external)));
+        assert_eq!(
+            (runs(), fixture.world.jobs.of_kind("music.index").len()),
+            (2, 0)
+        );
+
+        let gone = mounted("dev.stube.files.file.deleted", 4, &[]);
+        deliver(&fixture, &gone).await.unwrap();
+        assert_eq!(state().await, None);
+    }
+
+    /// A renamed or moved song keeps its content, so nothing waits in the queue of uploads.
+    #[tokio::test]
+    async fn a_moved_mounted_song_queues_no_job_and_refreshes_its_album() {
+        let fixture = fixture("Rain.wav", "audio/wav").await;
+        let mounted = |type_: &str, version, name: &str, path: &str, changed: &str| {
+            let data = serde_json::json!({
+                "origin": "external", "name": name, "path": path, "changed": [changed],
+            });
+            file_event(&fixture, type_, version, data)
+        };
+        let jobs = |kind: &str| fixture.world.jobs.of_kind(kind).len();
+        let title = async || {
+            let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+            sqlx::query_as::<_, (String, String, Option<String>)>(
+                "SELECT state, title, tag_metadata->>'album' FROM m_music.tracks",
+            )
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+        };
+
+        let (created, moved) = ("dev.stube.files.file.created", "dev.stube.files.file.moved");
+        let event = mounted(created, 2, "Rain.wav", "Media/Rain.wav", "content");
+        deliver(&fixture, &event).await.unwrap();
+        // Before it was read there is nothing to refresh.
+        let event = mounted(moved, 3, "Rain.wav", "Demos/Rain.wav", "parent");
+        deliver(&fixture, &event).await.unwrap();
+        assert_eq!(jobs(crate::assemble::ALBUM_REFRESH_JOB), 0);
+        let scope = TxScope::for_job(fixture.household, "music.mounted");
+        crate::index::read_mounted(&fixture.world.music, &scope, fixture.file_id)
+            .await
+            .unwrap();
+        let demos = Some("Demos".to_owned());
+        assert_eq!(title().await, ("indexed".into(), "Rain".into(), demos));
+
+        let event = mounted(moved, 4, "Hail.wav", "Live/Hail.wav", "parent");
+        deliver(&fixture, &event).await.unwrap();
+
+        let live = Some("Live".to_owned());
+        assert_eq!(title().await, ("indexed".into(), "Hail".into(), live));
+        assert_eq!(jobs(crate::assemble::ALBUM_REFRESH_JOB), 1);
+        assert_eq!(jobs("music.index"), 0);
+        assert_eq!(jobs(crate::mounted::MOUNTED_JOB), 1, "only the new song");
+    }
+
+    #[tokio::test]
+    async fn an_uploaded_song_is_indexed_while_mounted_songs_wait() {
+        let fixture = fixture("Rain.wav", "audio/wav").await;
+        let waiting = fixture.files.offline(fixture.household).uuid();
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "INSERT INTO m_music.tracks (household_id, id, file_id, file_version, space_id, \
+             folder_id, size, mime, folder_path, file_name, state, title, sort_title, title_key, \
+             origin) VALUES (core.current_household(), $1, $1, 1, $1, $1, 1, 'audio/wav', 'Media', \
+             'a.wav', 'pending', 'a', 'a', 'a', 'external')",
+        )
+        .bind(waiting)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        deliver(&fixture, &fixture.event).await.unwrap();
+        let scope = TxScope::for_job(fixture.household, "music.index");
+        let payload = IndexPayload::new(fixture.file_id, true);
+        let outcome = crate::index::run(&fixture.world.music, &scope, payload).await;
+
+        assert_eq!(outcome, stube_sdk::jobs::JobOutcome::Done);
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let left: Vec<Uuid> =
+            sqlx::query_scalar("SELECT file_id FROM m_music.tracks WHERE state = 'pending'")
+                .fetch_all(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(left, [waiting]);
     }
 
     #[tokio::test]
