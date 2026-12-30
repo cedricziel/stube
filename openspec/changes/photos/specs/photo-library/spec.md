@@ -8,7 +8,7 @@ Builds each household's photo and video library from the files Files holds, extr
 
 ### Requirement: Photos in mounted folders are read behind uploads
 
-One job per household SHALL read the photos on external mounts one at a time, newest first, in a queue of its own and in bounded runs. It SHALL find photos scanned before this existed. A disk that is away, hangs or is switched off SHALL use up no attempt. A photo that cannot be read SHALL be `failed` after 5 attempts, until it changes. The job SHALL stop when previews would take room kept for uploads, or cannot be stored. It SHALL never write to the mount.
+One job per household SHALL read the photos on external mounts, then the films, one at a time, newest first, in a queue of its own and in bounded runs. It SHALL find photos scanned before this existed. A disk that is away, hangs or is switched off SHALL use up no attempt. A photo that cannot be read SHALL be `failed` after 5 attempts, until it changes. The job SHALL stop when previews would take room kept for uploads, or cannot be stored. It SHALL never write to the mount.
 
 #### Scenario: Folder attached long ago
 
@@ -35,6 +35,11 @@ One job per household SHALL read the photos on external mounts one at a time, ne
 - **WHEN** Stube's own storage is away or refuses writes while mounted photos wait
 - **THEN** the run ends after one photo, which loses no attempt, no further run is queued, and the schedule tries again
 
+#### Scenario: Film larger than the free scratch space
+
+- **WHEN** the copy of a mounted film does not fit into the free scratch space
+- **THEN** the film waits without a lost attempt, photos are read, and it is read when there is space; a film larger than the whole scratch space is `failed`, as an uploaded one is
+
 #### Scenario: Access ended or folder detached
 
 - **WHEN** a member loses access to a mounted folder, or an admin detaches it
@@ -42,7 +47,7 @@ One job per household SHALL read the photos on external mounts one at a time, ne
 
 ### Requirement: Assets are created from Files events with backfill
 
-The `photos` module SHALL maintain exactly one `photos/asset` per image or video file of a household, created from `dev.stube.files.file.*` events and their `.snapshot` records through a subscriber declared with `backfill: true`. A photo on an external mount SHALL get an asset too, which one job per household reads; a film there is not read yet (#2824). Files of other media types SHALL be ignored. Photos SHALL never store a copy of an original.
+The `photos` module SHALL maintain exactly one `photos/asset` per image or video file of a household, created from `dev.stube.files.file.*` events and their `.snapshot` records through a subscriber declared with `backfill: true`. A photo or film on an external mount SHALL get an asset too, which one job per household reads. Files of other media types SHALL be ignored. Photos SHALL never store a copy of an original.
 
 #### Scenario: New upload becomes an asset
 

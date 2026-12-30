@@ -1,4 +1,4 @@
-//! Reads the photos in mounted folders, one at a time and behind uploads (files design D29).
+//! Reads the photos and films in mounted folders, one at a time and behind uploads (files design D29).
 //! The asset rows are the list of what is left, so a photo has no job of its own.
 
 use std::collections::BTreeSet;
@@ -33,10 +33,27 @@ const ATTEMPTS: i16 = 5;
 /// The room a photo's previews need at the very most. With less, the reading waits.
 const ROOM: u64 = 64 * 1024 * 1024;
 
-/// A photo that waits to be read. Films wait too, but nothing reads them yet.
+/// A photo or film that waits to be read.
 macro_rules! due {
     () => {
-        "state = 'pending' AND origin = 'external' AND kind = 'photo' AND trashed_at IS NULL"
+        "state = 'pending' AND origin = 'external' AND trashed_at IS NULL"
+    };
+}
+
+/// Takes the next of one kind; see [`Run::claim`].
+macro_rules! claim {
+    ($kind:literal) => {
+        concat!(
+            "UPDATE m_photos.assets SET tried_at = now(), read_attempts = read_attempts + 1 \
+             WHERE household_id = $1 AND id = ( \
+               SELECT id FROM m_photos.assets WHERE household_id = $1 AND ",
+            due!(),
+            " AND kind = '",
+            $kind,
+            "' AND (tried_at IS NULL OR tried_at < $2) \
+               ORDER BY tried_at NULLS FIRST, taken_local DESC, id LIMIT 1) \
+             RETURNING id, content_version, CASE WHEN kind = 'video' THEN size END"
+        )
     };
 }
 
@@ -160,14 +177,13 @@ async fn enqueue_from(
         .map_err(|_| code("mounted-enqueue"))
 }
 
-/// How many photos in mounted folders the household has, and how many of them wait.
+/// How many photos and films in mounted folders the household has, and how many of them wait.
 pub(crate) async fn progress(tx: &mut HouseholdTx) -> Result<(i64, i64), Problem> {
     sqlx::query_as(concat!(
         "SELECT count(*), count(*) FILTER (WHERE ",
         due!(),
         ") FROM m_photos.assets \
-         WHERE household_id = $1 AND origin = 'external' AND kind = 'photo' \
-           AND trashed_at IS NULL"
+         WHERE household_id = $1 AND origin = 'external' AND trashed_at IS NULL"
     ))
     .bind(tx.household())
     .fetch_one(tx.conn())
@@ -274,6 +290,10 @@ impl Run<'_> {
                 break false;
             };
             files += 1;
+            if !self.fits(asset) {
+                self.not_counted(asset.id).await?;
+                continue;
+            }
             match self.read(asset).await? {
                 Turn::Over => {}
                 Turn::DiskAway => self.skip_folder(asset).await?,
@@ -308,6 +328,16 @@ impl Run<'_> {
             without.insert(household);
         }
         Ok(room)
+    }
+
+    /// Whether the copy of a film that its preview is made from fits into the free scratch
+    /// space now. One that never fits is read, and fails as an uploaded one does.
+    fn fits(&self, asset: Claimed) -> bool {
+        let (Some(film), Ok(scratch)) = (asset.film, self.ctx.scratch()) else {
+            return true;
+        };
+        let usage = scratch.usage();
+        film > usage.quota || usage.used.saturating_add(film) <= usage.quota
     }
 
     /// Reads date, place and camera of `asset`, then makes its previews.
@@ -368,28 +398,28 @@ impl Run<'_> {
     }
 
     /// Takes the photo that waits longest for its turn, new ones first and of those the latest
-    /// picture, which the timeline shows first. It counts the attempt: a read that takes the
-    /// server down with it has then counted too.
+    /// picture, which the timeline shows first. Films come after all photos, as each can take
+    /// minutes. It counts the attempt: a read that takes the server down with it has then
+    /// counted too.
     async fn claim(&self, since: OffsetDateTime) -> Result<Option<Claimed>, Broken> {
         let mut tx = self.begin().await?;
-        let claimed: Option<(Uuid, i64)> = sqlx::query_as(concat!(
-            "UPDATE m_photos.assets SET tried_at = now(), read_attempts = read_attempts + 1 \
-             WHERE household_id = $1 AND id = ( \
-               SELECT id FROM m_photos.assets WHERE household_id = $1 AND ",
-            due!(),
-            " AND (tried_at IS NULL OR tried_at < $2) \
-               ORDER BY tried_at NULLS FIRST, taken_local DESC, id LIMIT 1) \
-             RETURNING id, content_version"
-        ))
-        .bind(tx.household())
-        .bind(since)
-        .fetch_optional(tx.conn())
-        .await
-        .map_err(debug)?;
+        let mut claimed: Option<(Uuid, i64, Option<i64>)> = None;
+        for next in [claim!("photo"), claim!("video")] {
+            claimed = sqlx::query_as(next)
+                .bind(tx.household())
+                .bind(since)
+                .fetch_optional(tx.conn())
+                .await
+                .map_err(debug)?;
+            if claimed.is_some() {
+                break;
+            }
+        }
         tx.commit().await.map_err(debug)?;
-        Ok(claimed.map(|(id, content_version)| Claimed {
+        Ok(claimed.map(|(id, content_version, film)| Claimed {
             id,
             content_version,
+            film: film.and_then(|size| u64::try_from(size).ok()),
         }))
     }
 
@@ -449,11 +479,13 @@ impl Run<'_> {
     }
 }
 
-/// A photo whose turn it is.
+/// A photo or film whose turn it is.
 #[derive(Debug, Clone, Copy)]
 struct Claimed {
     id: Uuid,
     content_version: i64,
+    /// The size of a film.
+    film: Option<u64>,
 }
 
 /// What a failure with `code` means for the photo `asset`.
