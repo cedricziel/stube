@@ -173,3 +173,15 @@ export const swatches = [
   "grey",
 ] as const;
 export type Swatch = (typeof swatches)[number];
+
+/** One tile of a `CoverGrid`. */
+export interface CoverItem {
+  readonly key: string;
+  readonly title: string;
+  /** The line under the title. */
+  readonly caption: string;
+  /** The address of the cover, or null without one. */
+  readonly cover: string | null;
+  /** What the tile says is new. */
+  readonly marker?: string | null;
+}
