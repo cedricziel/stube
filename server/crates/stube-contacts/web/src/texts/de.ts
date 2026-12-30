@@ -61,7 +61,7 @@ export const de: Texts = {
       `Bei niemandem hier steht „${query}“ in Name, Nummern, E-Mail-Adressen oder Firma.`,
     none: "Noch keine Kontakte",
     start:
-      "Füge jemanden hinzu, importiere eine Datei aus einem anderen Adressbuch oder verbinde ein Handy.",
+      "Füge jemanden hinzu, importiere eine Datei aus deiner anderen Kontakte-App oder verbinde ein Handy.",
     choose: "Wähle einen Kontakt",
   },
   seen: {
@@ -376,7 +376,7 @@ export const de: Texts = {
     title: "Kontakte importieren",
     finished: "Import fertig",
     about:
-      "Wähle eine Kontaktdatei (.vcf) aus, die du aus einem anderen Adressbuch gespeichert hast. Bevor etwas hinzugefügt wird, siehst du, was passiert.",
+      "Wähle eine Kontaktdatei (.vcf) aus, die du in deiner anderen Kontakte-App gespeichert hast. Bevor etwas hinzugefügt wird, siehst du, was passiert.",
     file: "Kontaktdatei",
     choose: "Datei auswählen",
     chooseOther: "Andere Datei auswählen",

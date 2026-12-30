@@ -20,7 +20,7 @@ export const deFormal: Texts = {
     connectElsewhere:
       "Öffnen Sie die Einstellungen im Web und wählen Sie „App-Passwörter und Token“.",
     start:
-      "Fügen Sie jemanden hinzu, importieren Sie eine Datei aus einem anderen Adressbuch oder verbinden Sie ein Handy.",
+      "Fügen Sie jemanden hinzu, importieren Sie eine Datei aus Ihrer anderen Kontakte-App oder verbinden Sie ein Handy.",
     choose: "Wählen Sie einen Kontakt",
   },
   seen: {
@@ -144,7 +144,7 @@ export const deFormal: Texts = {
   import: {
     ...de.import,
     about:
-      "Wählen Sie eine Kontaktdatei (.vcf) aus, die Sie aus einem anderen Adressbuch gespeichert haben. Bevor etwas hinzugefügt wird, sehen Sie, was passiert.",
+      "Wählen Sie eine Kontaktdatei (.vcf) aus, die Sie in Ihrer anderen Kontakte-App gespeichert haben. Bevor etwas hinzugefügt wird, sehen Sie, was passiert.",
     signedOut: `Sie sind abgemeldet. Deshalb lässt sich hier nichts importieren. ${signIn}`,
     checkFailed:
       "Die Datei konnte nicht geprüft werden. Es wurde nichts hinzugefügt. Prüfen Sie Ihre Verbindung und versuchen Sie es noch einmal.",
