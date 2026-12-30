@@ -21,7 +21,7 @@ bool stubeLargeText(BuildContext context) =>
 /// target of at least 48 dp, so a `FilledButton` or a `TextButton` placed here needs no sizing
 /// of its own. The page's size wins over the app theme's button size and the theme still
 /// supplies everything else; a button's own `style:` overrides both. The first action is the one the page is for; the rest are quieter exits.
-class StubeActionPage extends StatelessWidget {
+class StubeActionPage extends StatefulWidget {
   /// Creates the page.
   const StubeActionPage({required this.body, required this.actions, super.key});
 
@@ -30,6 +30,14 @@ class StubeActionPage extends StatelessWidget {
 
   /// The buttons of the bottom region, from the main action to the quietest exit.
   final List<Widget> actions;
+
+  @override
+  State<StubeActionPage> createState() => _StubeActionPageState();
+}
+
+class _StubeActionPageState extends State<StubeActionPage> {
+  /// The buttons move between the scroll and the pinned region, and keep their focus.
+  final _buttons = GlobalKey();
 
   @override
   Widget build(BuildContext context) {
@@ -47,9 +55,10 @@ class StubeActionPage extends StatelessWidget {
     );
     final words = Padding(
       padding: EdgeInsets.all(tokens.space6),
-      child: column(body),
+      child: column(widget.body),
     );
     final buttons = Padding(
+      key: _buttons,
       padding: EdgeInsets.fromLTRB(
         tokens.space6,
         tokens.space2,
@@ -69,7 +78,7 @@ class StubeActionPage extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              for (final (index, action) in actions.indexed) ...<Widget>[
+              for (final (index, action) in widget.actions.indexed) ...<Widget>[
                 if (index > 0) SizedBox(height: tokens.space2),
                 action,
               ],
@@ -78,34 +87,42 @@ class StubeActionPage extends StatelessWidget {
         ),
       ),
     );
-    // A Scaffold takes the keyboard out of the MediaQuery, so ask the view.
-    final follow =
-        stubeLargeText(context) && View.of(context).viewInsets.bottom == 0;
     return SafeArea(
       child: LayoutBuilder(
-        builder: (context, page) => follow
-            ? SingleChildScrollView(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: page.maxHeight),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[words, buttons],
-                  ),
-                ),
-              )
-            : Column(
-                children: <Widget>[
-                  Expanded(child: SingleChildScrollView(child: words)),
-                  ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: page.maxHeight / 2),
-                    child: SingleChildScrollView(
-                      primary: false,
-                      child: buttons,
+        builder: (context, page) {
+          // A Scaffold takes the keyboard out of the MediaQuery, so ask the
+          // view, here where the room it takes is laid out.
+          final follow =
+              stubeLargeText(context) &&
+              View.of(context).viewInsets.bottom == 0;
+          // One tree for both, so the body keeps its state as the keyboard
+          // comes and goes.
+          return Column(
+            children: <Widget>[
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, room) => SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: follow ? room.maxHeight : 0,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: <Widget>[words, if (follow) buttons],
+                      ),
                     ),
                   ),
-                ],
+                ),
               ),
+              if (!follow)
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: page.maxHeight / 2),
+                  child: SingleChildScrollView(primary: false, child: buttons),
+                ),
+            ],
+          );
+        },
       ),
     );
   }

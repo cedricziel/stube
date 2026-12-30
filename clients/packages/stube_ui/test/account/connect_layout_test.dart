@@ -99,6 +99,28 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the_address_keeps_focus_as_the_keyboard_opens_at_2x', (
+    tester,
+  ) async {
+    phone(tester, textScale: 2);
+    await pumpScreen(tester, back: true);
+    final field = find.byType(EditableText);
+    await tester.ensureVisible(field);
+    await tester.pumpAndSettle();
+    await tester.tap(field);
+    await tester.enterText(field, 'home.example.org');
+    final state = tester.state<EditableTextState>(field);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+
+    expect(tester.state<EditableTextState>(field), same(state));
+    expect(state.widget.focusNode.hasFocus, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+    expect(tester.getRect(field).bottom, lessThanOrEqualTo(640 - 300));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('connect_action_is_full_width_and_at_least_48dp', (tester) async {
     phone(tester);
     await pumpScreen(tester);
