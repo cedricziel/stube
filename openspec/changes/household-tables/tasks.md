@@ -18,7 +18,7 @@ Requires: structured-records group 5 ("Query inventory")
 
 ## 3. Share inventory
 
-- [ ] 3.1 Fail `member_grants_parity_owner_only_and_retry` and `revocation_blocks_replay` for grants and replay. Compare never-granted and revoked requests with missing IDs on both transports before exposing list, grant and revoke operations.
+- [x] 3.1 Fail `member_grants_parity_owner_only_and_retry` and `revocation_blocks_replay` for grants and replay. Compare never-granted and revoked requests with missing IDs on both transports before exposing list, grant and revoke operations.
 
 ## 4. Save a copy
 

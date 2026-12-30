@@ -153,22 +153,28 @@ impl<'a> Member<'a> {
     }
     fn grant(&self, share: bool, target: Target<'_>, role: Option<&str>) -> (Reply, Reply) {
         let (id, account, revision) = target;
-        let tool = ["tables_revoke", "tables_share"][usize::from(share)];
+        let tool = if share {
+            "tables_share"
+        } else {
+            "tables_revoke"
+        };
         let method = if share { "PUT" } else { "DELETE" };
         let body = role.map(|role| json!({"role": role}).to_string());
-        let key = Uuid::now_v7();
+        let rest_key = Uuid::now_v7();
+        let tool_key = Uuid::now_v7();
         let rest = self.f.rest_with_headers(
             &self.user,
             method,
             &format!("{ROOT}/{id}/members/{account}"),
             &[
                 ("Content-Type", "application/json".into()),
-                ("Idempotency-Key", format!("\"{key}\"")),
+                ("Idempotency-Key", format!("\"{rest_key}\"")),
                 ("If-Match", format!("\"{revision}\"")),
             ],
             body.as_deref(),
         );
-        let mut args = json!({"id":id,"account":account,"revision":revision,"idempotency_key":key});
+        let mut args =
+            json!({"id":id,"account":account,"revision":revision,"idempotency_key":tool_key});
         if let Some(role) = role {
             args["role"] = json!(role);
         }
@@ -196,7 +202,11 @@ impl<'a> Member<'a> {
         if let Some(role) = role {
             input["role"] = json!(role);
         }
-        let tool = ["tables_revoke", "tables_share"][usize::from(share)];
+        let tool = if share {
+            "tables_share"
+        } else {
+            "tables_revoke"
+        };
         self.write(tool, input, via_tool)
     }
     fn hidden_requests(&self, target: Target<'_>, cells: &Value) -> Value {
@@ -612,6 +622,7 @@ async fn member_grants_parity_owner_only_and_retry() {
         let revision = initial + 1;
         let editor = owner.change(true, tool, (&id, account, revision), Some("editor"));
         assert_eq!(editor["revision"].as_i64().unwrap(), revision + 1);
+        let revision = revision + 1;
         let expected = json!([{"account_id":account,"role":"editor"}]);
         let listed = owner.read(&members, "tables_list_members", &args);
         assert_eq!(listed["items"], expected);
@@ -620,7 +631,6 @@ async fn member_grants_parity_owner_only_and_retry() {
         forbidden(&member.grant(false, (&id, account, revision), None));
         assert_eq!(member.get(&id)["role"], "editor");
 
-        let revision = revision + 1;
         let row = member.write("tables_add_row", json!({"id":id,"cells":cells}), tool);
         assert_eq!(row["cells"], cells);
         let downgraded = owner.change(true, tool, (&id, account, revision), Some("reader"));
