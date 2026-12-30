@@ -52,6 +52,17 @@ export function notesServer() {
     trash: new Map<string, Stored>(),
     /** The keys of the requests that delete and bring back. */
     keys: [] as (string | null)[],
+    /** Keyed writes, including replays. */
+    writes: [] as {
+      method: string;
+      path: string;
+      key: string | null;
+      ifMatch: string | null;
+      body: string;
+      text: string;
+      replay: boolean;
+      reused: boolean;
+    }[],
     /** Answers instead of the route. */
     fail: undefined as
       ((method: string, path: string, init: RequestInit) => Response | undefined) | undefined,
@@ -59,6 +70,16 @@ export function notesServer() {
     page: 2000,
     api: undefined as unknown as ApiAccess,
   };
+  /** Completed keyed writes: a matching retry gets the same answer, another request is refused. */
+  const answered = new Map<
+    string,
+    {
+      fingerprint: string;
+      status: number;
+      headers: [string, string][];
+      body: string;
+    }
+  >();
   const gone = () => problem(404, "urn:stube:problem:not-found", "Not found");
   const entries = (): Entry[] => [
     ...[...folders].map(([id, folder]) => ({
@@ -439,9 +460,81 @@ export function notesServer() {
         return response;
       }
       server.log.push(`${method} ${path}`);
-      return server.fail?.(method, path, init) ?? route(method, path, init);
+      const failed = server.fail?.(method, path, init);
+      if (failed) return failed;
+      return keyed(method, path, init);
     },
   };
+
+  async function keyed(
+    method: string,
+    path: string,
+    init: RequestInit,
+  ): Promise<Response> {
+    const url = new URL(path, "http://stube.test");
+    const isContent =
+      method === "PUT" && /^\/api\/files\/v1\/files\/[\w-]+\/content$/.test(url.pathname);
+    const isCreate = method === "POST" && url.pathname === "/api/files/v1/files";
+    if (!isContent && !isCreate) return route(method, path, init);
+    const headers = new Headers(init.headers);
+    const key = headers.get("idempotency-key");
+    const body = typeof init.body === "string" ? init.body : "";
+    let text = "";
+    try {
+      const { blob } = JSON.parse(body) as { blob?: string };
+      if (blob) text = blobs.get(blob) ?? "";
+    } catch {
+      // The route reports a malformed body.
+    }
+    const entry = {
+      method,
+      path: url.pathname,
+      key,
+      ifMatch: headers.get("if-match"),
+      body,
+      text,
+      replay: false,
+      reused: false,
+    };
+    server.writes.push(entry);
+    if (!key) return route(method, path, init);
+    const fingerprint = JSON.stringify([
+      method,
+      url.pathname,
+      url.search,
+      (headers.get("content-type") ?? "").toLowerCase(),
+      headers.get("if-match") ?? "",
+      body,
+    ]);
+    const stored = answered.get(key);
+    if (stored) {
+      if (stored.fingerprint !== fingerprint) {
+        entry.reused = true;
+        return problem(
+          422,
+          "urn:stube:problem:idempotency-key-reused",
+          "Idempotency key reused",
+        );
+      }
+      entry.replay = true;
+      const replayed = new Headers(stored.headers);
+      replayed.set("idempotency-replayed", "true");
+      return new Response(stored.body, {
+        status: stored.status,
+        headers: replayed,
+      });
+    }
+    const response = route(method, path, init);
+    if (response.status < 500) {
+      answered.set(key, {
+        fingerprint,
+        status: response.status,
+        headers: [...response.headers.entries()],
+        body: await response.clone().text(),
+      });
+    }
+    return response;
+  }
   return server;
 }
 
