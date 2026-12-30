@@ -85,8 +85,8 @@ The photos crate SHALL define `PhotoIntelligence`, the only coupling to photo-in
 
 #### Scenario: Extras reach search
 
-- **WHEN** photo-intelligence calls `PhotosStore::resubmit_documents` after storing an embedding and naming a person
-- **THEN** the asset's search document is re-submitted at a higher revision with the embedding from `document_extras` and without the person name
+- **WHEN** photo-intelligence stores an embedding for an asset
+- **THEN** the asset's search document is submitted again in the same transaction with the embedding from `document_extras`, without a person's name, and the asset keeps its revision, so no client loads it again
 
 #### Scenario: Wrong dimension
 
@@ -100,8 +100,8 @@ The photos crate SHALL define `PhotoIntelligence`, the only coupling to photo-in
 
 #### Scenario: Semantic search turned off
 
-- **WHEN** a household admin sets `semantic_search` to false and reindexes
-- **THEN** `preview_ready` is called with `embedding` false and asset documents carry no embeddings
+- **WHEN** a household admin sets `semantic_search` to false
+- **THEN** `preview_ready` is called with `embedding` false, and the embeddings are removed from the asset documents without a reindex
 
 ### Requirement: Status endpoint
 

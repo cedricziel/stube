@@ -29,6 +29,30 @@ void main() {
     expect(found.map((d) => d.id), ['files', 'music', 'photos']);
   });
 
+  test('a_name_is_the_one_for_the_language_or_the_only_one', () {
+    ModuleItem named(String id, String name, Object? names) => item(
+      id,
+      surface: {
+        'nav': {'name': name, 'icon': 'folder', 'names': names},
+      },
+    );
+    final modules = [
+      named('files', 'Files', {'de': 'Dateien', 'de-x-formal': ' ', 'fr': 7}),
+      named('photos', 'Photos', {'DE': 'Fotos', 'de-x-formal': 'Ihre Fotos'}),
+      named('calendar', 'Calendar', 'not-an-object'),
+    ];
+    List<String> names(String? language) => [
+      for (final one in moduleDestinations(modules, language: language))
+        one.name,
+    ];
+
+    expect(names(null), ['Calendar', 'Files', 'Photos']);
+    expect(names('en'), ['Calendar', 'Files', 'Photos']);
+    expect(names('fr'), ['Calendar', 'Files', 'Photos']);
+    expect(names('de'), ['Calendar', 'Dateien', 'Fotos']);
+    expect(names('de-x-formal'), ['Calendar', 'Dateien', 'Ihre Fotos']);
+  });
+
   test('a_module_that_is_off_or_has_no_nav_entry_adds_no_destination', () {
     final found = moduleDestinations([
       item('music', enabled: false),

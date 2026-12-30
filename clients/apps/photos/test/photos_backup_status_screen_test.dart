@@ -1,8 +1,13 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_start.dart';
+import 'package:photos/backup/item_picture.dart';
 import 'package:photos/backup/restore_check.dart';
+import 'package:photos/byte_size.dart';
 import 'package:photos/device_word.dart';
 import 'package:photos/photos_backup_status.dart';
 import 'package:photos/photos_backup_status_screen.dart';
@@ -21,7 +26,11 @@ void main() {
 
   tearDown(() => status.dispose());
 
-  Future<void> show(WidgetTester tester, PhotosBackupStatus? first) async {
+  Future<void> show(
+    WidgetTester tester,
+    PhotosBackupStatus? first, {
+    int? notRecorded = 0,
+  }) async {
     status.value = first;
     await tester.pumpWidget(
       MaterialApp(
@@ -30,10 +39,131 @@ void main() {
           status: status,
           onRetryFailed: () => retries++,
           now: () => _now,
+          notRecorded: notRecorded,
         ),
       ),
     );
   }
+
+  testWidgets('an_item_without_its_edit_is_named_beside_backed_up', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      PhotosBackupStatus(
+        phase: PhotosBackupPhase.idle,
+        withoutEditCount: 1,
+        withoutEdit: const [(id: 'a|video', name: 'Video · 3 June 2026')],
+      ),
+      notRecorded: 0,
+    );
+
+    expect(find.text('1 item is backed up without your edit'), findsOneWidget);
+    expect(
+      find.textContaining('Edits or slow motion made on this'),
+      findsOneWidget,
+    );
+    expect(find.text('Video · 3 June 2026'), findsOneWidget);
+    expect(find.textContaining('not backed up'), findsNothing);
+    expect(find.textContaining('All photos'), findsNothing);
+    expect(find.text('Backed up'), findsOneWidget);
+  });
+
+  Future<void> openItem(
+    WidgetTester tester,
+    _Pictures pictures, {
+    String id = 'A/L0/001|video',
+  }) async {
+    status.value = PhotosBackupStatus(
+      phase: PhotosBackupPhase.idle,
+      waitingCount: 1,
+      waiting: [
+        PhotosBackupWaitingItem(
+          id: id,
+          name: 'Row name',
+          hold: PhotosBackupHold.originalCloud,
+          detail: 'Error code: CloudPhotoLibraryErrorDomain.82',
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+          child: child!,
+        ),
+        home: PhotosBackupStatusScreen(
+          status: status,
+          onRetryFailed: () {},
+          now: () => _now,
+          pictures: pictures,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Row name'));
+    await tester.pumpAndSettle();
+  }
+
+  Finder inView(Finder finder) =>
+      find.descendant(of: find.byType(Dialog), matching: finder);
+
+  Uint8List shown(WidgetTester tester) =>
+      (tester.widget<Image>(inView(find.byType(Image))).image as MemoryImage)
+          .bytes;
+
+  testWidgets('a_row_shows_its_picture_and_opens_it_large', (tester) async {
+    final large = Uint8List.fromList(_pixel);
+    final pictures = _Pictures(Future.value(large));
+    await openItem(tester, pictures);
+
+    expect(pictures.asked.toSet(), {'A/L0/001'});
+    expect(identical(shown(tester), large), isTrue);
+    expect(inView(find.text('Video')), findsOneWidget);
+    expect(inView(find.text('Row name')), findsNothing);
+    expect(
+      inView(
+        find.text(
+          '3 Jun 2026, 14:32 · 1:05 · ${byteSize(2500000).replaceAll(' ', '\u00a0')}',
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      inView(
+        find.text(
+          PhotosBackupHold.originalCloud.messageOn(defaultTargetPlatform),
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      inView(find.text('Error code: CloudPhotoLibraryErrorDomain.82')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byType(CloseButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(CloseButton), findsNothing);
+  });
+
+  testWidgets('a_large_picture_that_never_comes_leaves_the_small_one', (
+    tester,
+  ) async {
+    await openItem(
+      tester,
+      _Pictures(Completer<Uint8List?>().future),
+      id: 'A/L0/001|photo',
+    );
+
+    expect(inView(find.text('Photo')), findsOneWidget);
+    expect(identical(shown(tester), _pixel), isTrue);
+    expect(inView(find.textContaining('3 Jun 2026, 14:32')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 11));
+    expect(identical(shown(tester), _pixel), isTrue);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
 
   LinearProgressIndicator ring(WidgetTester tester) => tester
       .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
@@ -2346,4 +2476,39 @@ void main() {
       );
     });
   });
+}
+
+// A one-pixel PNG.
+final _pixel = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA'
+  '60e6kgAAAABJRU5ErkJggg==',
+);
+
+final class _Pictures implements BackupItemPictures {
+  _Pictures(this._large);
+
+  final Future<Uint8List?> _large;
+  final asked = <String>[];
+
+  @override
+  Future<Uint8List?> thumbnail(String localId) async {
+    asked.add(localId);
+    return _pixel;
+  }
+
+  @override
+  Future<BackupItemDetails?> details(String localId) async {
+    asked.add(localId);
+    return (
+      taken: DateTime(2026, 6, 3, 14, 32),
+      length: const Duration(seconds: 65),
+      bytes: 2500000,
+    );
+  }
+
+  @override
+  Future<Uint8List?> large(String localId) {
+    asked.add(localId);
+    return _large;
+  }
 }

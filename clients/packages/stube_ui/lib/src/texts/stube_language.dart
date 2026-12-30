@@ -114,9 +114,10 @@ class StubeTranslated extends StatelessWidget {
   /// The language of the screen around [context]: English unless the screen is translated. For a
   /// part that both kinds of screens share.
   static StubeLanguage languageOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_Translated>() == null
-      ? StubeLanguage.english
-      : StubeLanguageScope.of(context);
+      context.dependOnInheritedWidgetOfExactType<_Translated>()?.translated ??
+          false
+      ? StubeLanguageScope.of(context)
+      : StubeLanguage.english;
 
   /// Material's own texts in the language around [context], for a sheet or dialog that needs one
   /// before it is built, such as the name of its barrier.
@@ -136,21 +137,51 @@ class StubeTranslated extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final around = Localizations.localeOf(context);
     final locale = StubeLanguageScope.of(context).locale;
-    return Localizations.override(
-      context: context,
-      // The same language keeps its region, which decides how dates look.
-      locale: around.languageCode == locale.languageCode ? around : locale,
-      delegates: GlobalMaterialLocalizations.delegates,
-      child: _Translated(child: child),
-    );
+    return _inLanguage(context, locale, translated: true, child: child);
   }
 }
 
-class _Translated extends InheritedWidget {
-  const _Translated({required super.child});
+/// Marks [child] as a screen that is still in English inside a translated one, such as a page
+/// above a translated navigation bar.
+class StubeUntranslated extends StatelessWidget {
+  /// Creates the mark.
+  const StubeUntranslated({required this.child, super.key});
+
+  /// The English screen.
+  final Widget child;
 
   @override
-  bool updateShouldNotify(_Translated oldWidget) => false;
+  Widget build(BuildContext context) => _inLanguage(
+    context,
+    StubeLanguage.english.locale,
+    translated: false,
+    child: child,
+  );
+}
+
+Widget _inLanguage(
+  BuildContext context,
+  Locale locale, {
+  required bool translated,
+  required Widget child,
+}) {
+  final around = Localizations.localeOf(context);
+  return Localizations.override(
+    context: context,
+    // The same language keeps its region, which decides how dates look.
+    locale: around.languageCode == locale.languageCode ? around : locale,
+    delegates: GlobalMaterialLocalizations.delegates,
+    child: _Translated(translated: translated, child: child),
+  );
+}
+
+class _Translated extends InheritedWidget {
+  const _Translated({required this.translated, required super.child});
+
+  final bool translated;
+
+  @override
+  bool updateShouldNotify(_Translated oldWidget) =>
+      translated != oldWidget.translated;
 }

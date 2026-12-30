@@ -39,6 +39,11 @@ The client SHALL reconcile edits automatically while running, preserve pending w
 - **WHEN** a member edits the document in Files while the local copy is unchanged
 - **THEN** opening the laptop copy after sync shows the new contents
 
+#### Scenario: Files changes during a download
+
+- **WHEN** Files publishes a newer revision between listing and download and the received bytes match that fresh node
+- **THEN** the client discards them, leaves the local copy unchanged, reports that it will check again and installs the new revision on the next pass
+
 #### Scenario: Two people edit
 
 - **WHEN** both drafts change, including a late rejection with HTTP 412 and RFC 9457 type `urn:stube:problem:precondition-failed`
@@ -77,12 +82,18 @@ The Linux app SHALL let a member connect over HTTPS using the existing system br
 
 ### Requirement: Recover from temporary network failures
 
-For network interruptions while syncing with a valid token, the Linux command and window SHALL share one narrow temporary-failure rule. A pass that ends with a transport failure, TLS handshake break, timeout, or HTTP 408, 429 or 5xx SHALL preserve the pairing and pending drafts and retry on the next scheduled check.
+For network interruptions while syncing with a valid token, the Linux command and window SHALL share one narrow temporary-failure rule. A pass that ends with a transport failure, TLS handshake break, timeout, or HTTP 408, 429 or 5xx SHALL preserve the pairing and pending drafts and retry on the next scheduled check. Non-upload Files requests without progress for 60 seconds SHALL abort as temporary failures; uploads keep their existing transfer deadlines.
 
 #### Scenario: Handshake break or timeout while running
 
 - **WHEN** a check with a valid token ends with a TLS handshake failure or a timeout
 - **THEN** the command and window keep the pairing and pending drafts and check again on the next scheduled pass
+
+#### Scenario: Server stops answering
+
+- **WHEN** a non-upload Files request makes no progress for 60 seconds, including while waiting for headers, body or a TLS handshake
+- **THEN** the client stops waiting, closes the connection when the transport can abort it, reports a temporary failure, keeps pending drafts and request keys, and retries or reuses them on the next scheduled check
+- **AND** when response headers already reported HTTP 401 `urn:stube:problem:unauthenticated`, 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`, a stalled body remains that terminal denial without reporting success or retrying
 
 #### Scenario: Network returns
 
@@ -91,12 +102,17 @@ For network interruptions while syncing with a valid token, the Linux command an
 
 ### Requirement: Stop on permanent failures and loss of access
 
-The Linux command and window SHALL stop automatic checks without sending when tokens are revoked or missing, the account or household changes, the local folder was replaced, a pending draft is corrupt, certificate verification fails, or Files denies access.
+The Linux command and window SHALL stop automatic checks without sending when tokens are revoked or missing, the account or household changes, the local folder was replaced, a pending draft is corrupt, certificate verification fails, downloaded content fails verification without a proven new revision, or Files denies access.
 
 #### Scenario: Permanent failure or loss of access
 
 - **WHEN** tokens are revoked or missing, the account or household changes, the local folder was replaced, a pending draft is corrupt, certificate verification fails, or Files answers HTTP 401 `urn:stube:problem:unauthenticated`, 403 `urn:stube:problem:forbidden` or 404 `urn:stube:problem:not-found`
 - **THEN** automatic checks stop and no further transfer occurs
+
+#### Scenario: Unproven download mismatch
+
+- **WHEN** downloaded bytes do not match the listed digest and a fresh file answer does not prove the same document at a higher known content version with a matching BLAKE3 digest
+- **THEN** automatic checks stop without installing the bytes or changing the local copy
 
 ### Requirement: Retain queued copies when transfers end
 

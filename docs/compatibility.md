@@ -54,7 +54,7 @@ Implemented covers only the operation listed. Planned work is tracked in [issue 
 | iTIP and iMIP (RFC 5546 and 6047) | Email invitations and replies | Planned | — |
 | CalDAV Scheduling (RFC 6638) | Invitations and availability | Planned | — |
 | OpenSubsonic | Music playback | Planned | — |
-| OAuth device grant (RFC 8628) | Approve TV sign-in by phone | Planned | — |
+| OAuth device grant (RFC 8628) | Approve TV sign-in by phone | Implemented | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube-identity/tests/device_page.rs) |
 | SMB 3.x | Mount a network folder | Planned | — |
 | WOPI | Save edits from an office suite | Planned | — |
 | XMP, IPTC and EXIF | Preserve metadata on photo export | Planned | — |

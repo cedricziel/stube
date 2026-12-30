@@ -526,6 +526,8 @@ final class PhotosBackupStatus {
     this.failed = const [],
     this.tooLargeCount = 0,
     this.tooLarge = const [],
+    this.withoutEditCount = 0,
+    this.withoutEdit = const [],
     this.retryingFailed = false,
     this.retryError = false,
     this.lastRunError = false,
@@ -583,6 +585,12 @@ final class PhotosBackupStatus {
   /// The failed items the caller lists.
   final List<PhotosBackupFailedItem> failed;
 
+  /// Items whose original is backed up while the edit made on the phone is not.
+  final int withoutEditCount;
+
+  /// The newest of them.
+  final List<({String id, String name})> withoutEdit;
+
   /// Items the server refused as too large. No retry sends them; they are among
   /// [waitingCount].
   final int tooLargeCount;
@@ -621,6 +629,8 @@ final class PhotosBackupStatus {
     failedCount: failedCount,
     waiting: waiting,
     failed: failed,
+    withoutEditCount: withoutEditCount,
+    withoutEdit: withoutEdit,
     tooLargeCount: tooLargeCount,
     tooLarge: tooLarge,
     retryingFailed: retrying,
@@ -652,6 +662,8 @@ final class PhotosBackupStatus {
     failedCount: failedCount,
     waiting: waiting ?? this.waiting,
     failed: failed,
+    withoutEditCount: withoutEditCount,
+    withoutEdit: withoutEdit,
     tooLargeCount: tooLargeCount,
     tooLarge: tooLarge,
     retryingFailed: retryingFailed,

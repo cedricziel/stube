@@ -78,12 +78,26 @@ impl<'a> Member<'a> {
         if let Some(id) = params.remove("id") {
             path.push('/');
             path.push_str(id.as_str().unwrap());
-            let revision = params.remove("revision").unwrap();
-            // A browser may receive a compressed representation of the schema.
-            let coding = if tool == "tables_rename" { "-gzip" } else { "" };
-            headers.push(("If-Match", format!("\"{revision}{coding}\"")));
+            if let Some(revision) = params.remove("revision") {
+                // A browser may receive a compressed representation of the schema.
+                let coding = if tool == "tables_rename" { "-gzip" } else { "" };
+                headers.push(("If-Match", format!("\"{revision}{coding}\"")));
+            }
         }
         let method = match tool {
+            "tables_add_row" => {
+                path.push_str("/rows");
+                "POST"
+            }
+            "tables_edit_row" | "tables_delete_row" => {
+                path.push_str("/rows/");
+                path.push_str(params.remove("row").unwrap().as_str().unwrap());
+                if tool == "tables_edit_row" {
+                    "PATCH"
+                } else {
+                    "DELETE"
+                }
+            }
             "tables_create" => "POST",
             "tables_add_field" => {
                 path.push_str("/fields");
@@ -105,7 +119,7 @@ impl<'a> Member<'a> {
                 method,
                 &path,
                 &headers,
-                Some(&input.to_string()),
+                (method != "DELETE").then(|| input.to_string()).as_deref(),
             )
         };
         let reply = send();
@@ -321,5 +335,153 @@ async fn missing_scope_hides_tool_and_forbids_route() {
     assert!(challenge.contains(r#"error="insufficient_scope""#));
     assert!(challenge.contains(r#"scope="tables:write""#));
     assert_eq!(owner.get(id), table);
+    f.stop().await;
+}
+
+fn inventory(member: &Member<'_>) -> (String, String, String) {
+    let table = member.write("tables_create", json!({"title":"Inventory"}), false);
+    let id = table["id"].as_str().unwrap();
+    let first = member.write(
+        "tables_add_field",
+        json!({"id":id,"revision":table["revision"],"name":"Location","kind":"text"}),
+        false,
+    );
+    let second = member.write(
+        "tables_add_field",
+        json!({"id":id,"revision":first["revision"],"name":"Price","kind":"decimal"}),
+        false,
+    );
+    (
+        id.into(),
+        second["fields"][0]["id"].as_str().unwrap().into(),
+        second["fields"][1]["id"].as_str().unwrap().into(),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn row_crud_parity_denial_retry_and_conflict() {
+    for tool in [false, true] {
+        let f = setup().await;
+        enable(&f).await;
+        let owner = Member::new(&f, f.account);
+        let (id, location, price) = inventory(&owner);
+        let cells = json!({(location.as_str()):{"kind":"text","value":"Garage"},(price.as_str()):{"kind":"decimal","value":"12.30"}});
+        let created = owner.write("tables_add_row", json!({"id":id,"cells":cells}), tool);
+        let row = created["id"].as_str().unwrap();
+        let path = format!("{ROOT}/{id}/rows/{row}");
+        let args = json!({"id":id,"row":row});
+        assert_eq!(created["cells"], cells);
+        assert_eq!(owner.read(&path, "tables_get_row", &args), created);
+        let other = f.new_member().await;
+        f.approve_account(other).await;
+        let outsider = Member::new(&f, other);
+        assert_eq!(f.rest(&outsider.user, "GET", &path, None).status, 404);
+        assert_eq!(
+            f.mcp_call(&outsider.agent, "tables_get_row", &args)
+                .tool_problem()["status"],
+            404
+        );
+        let clear = json!({(location.as_str()):null});
+        let change = json!({"id":id,"row":row,"revision":created["revision"],"cells":clear});
+        let edited = owner.write("tables_edit_row", change.clone(), tool);
+        assert_eq!(edited["cells"], json!({(price.as_str()):cells[&price]}));
+        let stale = f.rest_with_headers(
+            &owner.user,
+            "PATCH",
+            &path,
+            &[
+                ("Content-Type", "application/json".into()),
+                ("If-Match", format!("\"{}\"", created["revision"])),
+            ],
+            Some(&json!({"cells":clear}).to_string()),
+        );
+        assert_eq!(stale.status, 412);
+        assert_eq!(stale.problem(), "urn:stube:problem:precondition-failed");
+        let denied = f.mcp_call(&owner.agent, "tables_edit_row", &change);
+        assert_eq!(denied.tool_problem()["status"], 412);
+        assert_eq!(denied.tool_problem()["type"], stale.problem());
+        assert_eq!(owner.read(&path, "tables_get_row", &args), edited);
+        let deleted = owner.write(
+            "tables_delete_row",
+            json!({"id":id,"row":row,"revision":edited["revision"]}),
+            tool,
+        );
+        assert_eq!(deleted["id"], row);
+        assert_eq!(
+            deleted["revision"],
+            edited["revision"].as_i64().unwrap() + 1
+        );
+        assert_eq!(f.rest(&owner.user, "GET", &path, None).status, 404);
+        assert_eq!(
+            f.mcp_call(&owner.agent, "tables_get_row", &args)
+                .tool_problem()["status"],
+            404
+        );
+        f.stop().await;
+    }
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn filtered_pages_match_across_transports() {
+    let f = setup().await;
+    enable(&f).await;
+    let owner = Member::new(&f, f.account);
+    let (id, location, price) = inventory(&owner);
+    let add = |place: &str, amount: &str| {
+        owner.write(
+            "tables_add_row",
+            json!({"id":id,"cells":{
+                (location.as_str()):{"kind":"text","value":place},
+                (price.as_str()):{"kind":"decimal","value":amount}
+            }}),
+            false,
+        )
+    };
+    let expensive = add("Garage", "10");
+    add("Loft", "1");
+    let cheap = add("Garage", "2");
+    let path = format!(
+        "{ROOT}/{id}/rows?filter_field={location}&filter_kind=text&filter_value=Garage&sort_field={price}&limit=1"
+    );
+    let mut args = json!({"id":id,"filter_field":location,"filter_kind":"text","filter_value":"Garage","sort_field":price,"limit":1});
+    let rest = f.rest(&owner.user, "GET", &path, None);
+    let mcp = f.mcp_call(&owner.agent, "tables_list_rows", &args);
+    assert_eq!(rest.status, 200, "{}", rest.text);
+    assert_eq!(rest.body["items"], json!([cheap]));
+    assert_eq!(mcp.structured()["items"], rest.body["items"]);
+    // Exchange continuations so each transport must accept the other's cursor.
+    args["cursor"] = rest.body["next_cursor"].clone();
+    let cursor = mcp.structured()["next_cursor"].as_str().unwrap();
+    let last = owner.read(
+        &format!("{path}&cursor={cursor}"),
+        "tables_list_rows",
+        &args,
+    );
+    assert_eq!(last["items"], json!([expensive]));
+    assert!(last["next_cursor"].is_null());
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn foreign_table_is_hidden() {
+    let mut f = setup().await;
+    enable(&f).await;
+    let (id, ..) = inventory(&Member::new(&f, f.account));
+    f.join_other().await;
+    std::mem::swap(&mut f.home, &mut f.other);
+    enable(&f).await;
+    f.approve_account(f.account).await;
+    let other = Member::new(&f, f.account);
+    assert_eq!(
+        other.read(ROOT, "tables_list", &json!({}))["items"],
+        json!([])
+    );
+    for target in [id, Uuid::now_v7().to_string()] {
+        let path = format!("{ROOT}/{target}/rows");
+        let rest = f.rest(&other.user, "GET", &path, None);
+        let mcp = f.mcp_call(&other.agent, "tables_list_rows", &json!({"id":target}));
+        assert_eq!(rest.status, 404);
+        assert_eq!(mcp.tool_problem()["status"], 404);
+        assert_eq!(mcp.tool_problem()["type"], rest.problem());
+    }
     f.stop().await;
 }

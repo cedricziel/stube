@@ -9,7 +9,7 @@
 {% block head %}{% endblock %}
 </head>
 <body>
-<main class="card">
+<main class="card{% block density %}{% endblock %}">
 <p class="brand"><span class="mark" aria-hidden="true"></span> Stube</p>
 {% block content %}{% endblock %}
 </main>

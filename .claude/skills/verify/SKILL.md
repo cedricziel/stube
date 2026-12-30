@@ -167,11 +167,16 @@ assert doc["paths"]["/.well-known/stube"]["get"], doc
 assert "/api/openapi.json" not in doc["paths"], doc
 assert doc["paths"]["/api/tables/v1/tables"]["post"]["operationId"] == "createTable"
 assert doc["paths"]["/api/tables/v1/tables/{id}/fields"]["post"]["operationId"] == "addTableField"
+assert doc["paths"]["/api/tables/v1/tables/{id}/rows"]["get"]["operationId"] == "listTableRows"
+assert doc["paths"]["/api/tables/v1/tables/{id}/rows/{row}"]["patch"]["operationId"] == "editTableRow"
 assert doc["paths"]["/api/tasks/v1/lists"]["get"]["operationId"] == "listTaskLists"
 assert doc["paths"]["/api/tasks/v1/lists"]["post"]["operationId"] == "createTaskList"
 assert doc["paths"]["/api/tasks/v1/lists/{id}"]["put"]["operationId"] == "renameTaskList"
 assert doc["paths"]["/api/photos/v1/timeline/buckets"]["get"]["operationId"] == "listTimelineBuckets", doc
 assert doc["paths"]["/api/photos/v1/timeline/buckets/{key}"]["get"]["operationId"] == "getTimelineBucket", doc
+# An answer says whether pictures were compared too; older servers did not, so it is optional.
+answer = doc["components"]["schemas"]["SearchResponse"]
+assert answer["properties"]["semantic"]["type"] == "boolean" and "semantic" not in answer["required"], answer
 assert doc["paths"]["/api/v1/search/reindex"]["post"]["operationId"] == "startSearchReindex", doc
 assert doc["paths"]["/api/v1/search/reindex/{id}"]["get"]["operationId"] == "getSearchReindex", doc
 PY
@@ -274,6 +279,18 @@ assert doc["client_id"] and "client_secret" not in doc, doc
 curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' \
   -d '{"redirect_uris":["https://a.example/cb"],"grant_types":["client_credentials"]}' \
   "http://127.0.0.1:$port/oauth/register" | grep -q '^400$'
+# A TV asks for a code and waits. Only `stube-tv` may, only for reading photos and music, and
+# the page where a person answers needs a session. A link alone answers nothing.
+curl -sf "http://127.0.0.1:$port/.well-known/openid-configuration" | grep -q '"device_authorization_endpoint"'
+curl -sf -d 'client_id=stube-tv&scope=photos:read music:read' "http://127.0.0.1:$port/oauth/device_authorization" >"$work/tv"
+tv_link=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["verification_uri_complete"])' "$work/tv")
+curl -s -D "$work/h" -o /dev/null "$tv_link"
+grep -qi '^location: /login?next=%2Fdevice%3Fuser_code%3D' "$work/h"
+curl -s -d grant_type=urn:ietf:params:oauth:grant-type:device_code -d client_id=stube-tv \
+  -d "device_code=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["device_code"])' "$work/tv")" \
+  "http://127.0.0.1:$port/oauth/token" | grep -q '"authorization_pending"'
+curl -s -d 'client_id=stube-tv&scope=photos:write' "http://127.0.0.1:$port/oauth/device_authorization" | grep -q '"invalid_scope"'
+curl -s -d 'client_id=stube-app&scope=photos:read' "http://127.0.0.1:$port/oauth/device_authorization" | grep -q '"unauthorized_client"'
 # App-link association files are absent without [identity.app_links].
 for file in assetlinks.json apple-app-site-association; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/.well-known/$file" | grep -q '^404$'

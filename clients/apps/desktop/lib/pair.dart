@@ -1,6 +1,7 @@
 part of 'stube.dart';
 
 typedef _Json = Map<String, dynamic>;
+const _checkAgain = 'Changed in Files during download. Will check again';
 
 /// One account-bound pairing, loaded only after acquiring the process lock.
 final class Pair {
@@ -124,6 +125,35 @@ final class Pair {
 
   Future<List<int>> _download(FilesNode node) => verifiedDownload(client, node);
 
+  Future<List<int>?> _syncDownload(FilesNode listed) async {
+    try {
+      return await _download(listed);
+    } on DownloadMismatch catch (mismatch) {
+      final version = listed.contentVersion;
+      if (version != null) {
+        FilesNode? fresh;
+        try {
+          fresh = await FilesBackupClient(client).getNode(listed.id);
+        } on Object catch (error) {
+          if (!transientSyncFailure(error)) rethrow;
+        }
+        if (fresh != null &&
+            sameDocument(
+              fresh,
+              id: listed.id,
+              parent: listed.parent,
+              name: listed.name,
+            ) &&
+            fresh.contentVersion != null &&
+            fresh.contentVersion! > version &&
+            fresh.blake3 == mismatch.received) {
+          return null;
+        }
+      }
+      rethrow;
+    }
+  }
+
   /// Reauthorize before examining any local edit.
   Future<void> check({void Function(String)? report}) async {
     _conflicts.clear();
@@ -187,7 +217,8 @@ final class Pair {
               FileSystemEntityType.notFound) {
         return 'Missing, moved, linked or too large locally';
       }
-      final download = await _download(node);
+      final download = await _syncDownload(node);
+      if (download == null) return _checkAgain;
       _directory(local);
       install(dir, name, download, staging: home, pairing: this);
     } else if (digest(bytes) != node.blake3) {
@@ -196,7 +227,8 @@ final class Pair {
             ? await _publish(entry, node, bytes, dir)
             : _conflict(entry, path);
       }
-      final updated = await _download(node);
+      final updated = await _syncDownload(node);
+      if (updated == null) return _checkAgain;
       _directory(local);
       final latest = _read(dir, name, pairing: this);
       if (latest == null || digest(latest) != baseline) {

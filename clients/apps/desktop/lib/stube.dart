@@ -6,7 +6,7 @@ import 'dart:math';
 
 import 'package:ffi/ffi.dart';
 import 'package:http/http.dart' as http;
-import 'package:stube_api/stube_api.dart' show StubeClient;
+import 'package:stube_api/stube_api.dart' show StubeClient, StubeProblem;
 import 'package:stube_core/desktop_folder.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/upload.dart';
@@ -46,10 +46,130 @@ bool _certificateFailure(TlsException error) {
   return details.contains('CERTIFICATE');
 }
 
+StubeProblem? _terminalDenial(int status) {
+  const problems = <int, (String, String)>{
+    401: ('unauthenticated', 'Authentication required'),
+    403: ('forbidden', 'Forbidden'),
+    404: ('not-found', 'Not found'),
+  };
+  final problem = problems[status];
+  return problem == null
+      ? null
+      : StubeProblem(
+          type: 'urn:stube:problem:${problem.$1}',
+          title: problem.$2,
+          status: status,
+        );
+}
+
+final class _AbortableRequestCopy extends http.BaseRequest with http.Abortable {
+  _AbortableRequestCopy(
+    super.method,
+    super.url,
+    this._inner,
+    this.abortTrigger,
+  ) {
+    contentLength = _inner.contentLength;
+    followRedirects = _inner.followRedirects;
+    maxRedirects = _inner.maxRedirects;
+    persistentConnection = _inner.persistentConnection;
+    headers.addAll(_inner.headers);
+  }
+
+  final http.BaseRequest _inner;
+  @override
+  final Future<void>? abortTrigger;
+
+  @override
+  http.ByteStream finalize() {
+    super.finalize();
+    return _inner.finalize();
+  }
+}
+
+Stream<List<int>> _stalledBody(
+  Stream<List<int>> source,
+  Duration stall,
+  void Function() onTimeout,
+  Object timeoutError,
+) {
+  late final StreamController<List<int>> controller;
+  StreamSubscription<List<int>>? subscription;
+  Timer? timer;
+  var done = false;
+  void stop() {
+    timer?.cancel();
+    timer = null;
+  }
+
+  void arm() {
+    stop();
+    if (done) return;
+    timer = Timer(stall, () {
+      if (done) return;
+      done = true;
+      stop();
+      controller.onCancel = null;
+      onTimeout();
+      if (!controller.isClosed) {
+        controller
+          ..addError(timeoutError)
+          ..close();
+      }
+      unawaited(subscription?.cancel());
+    });
+  }
+
+  controller = StreamController<List<int>>(
+    sync: true,
+    onListen: () {
+      subscription = source.listen(
+        (chunk) {
+          if (done) return;
+          arm();
+          controller.add(chunk);
+        },
+        onError: (Object error, StackTrace stack) {
+          if (done) return;
+          controller.addError(error, stack);
+        },
+        onDone: () {
+          if (done) return;
+          done = true;
+          stop();
+          controller.onCancel = null;
+          if (!controller.isClosed) controller.close();
+        },
+      );
+      arm();
+    },
+    onPause: () {
+      stop();
+      subscription?.pause();
+    },
+    onResume: () {
+      subscription?.resume();
+      arm();
+    },
+    onCancel: () {
+      if (done) return null;
+      done = true;
+      stop();
+      return subscription?.cancel();
+    },
+  );
+  return controller.stream;
+}
+
 /// Attaches credentials only while the original household is active.
 final class BoundClient extends http.BaseClient {
   /// Wraps the transport shared by the Files and blob clients.
-  BoundClient(this._http, this._current, this._household);
+  BoundClient(
+    this._http,
+    this._current,
+    this._household, {
+    this.stall = const Duration(seconds: 60),
+  });
 
   /// Keep the watcher alive when the access token expires without a network.
   factory BoundClient.forManager(
@@ -68,13 +188,48 @@ final class BoundClient extends http.BaseClient {
   final Future<(String?, String?)> Function() _current;
   final String _household;
 
+  /// How long a non-upload request may make no progress before aborting.
+  final Duration stall;
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final (token, household) = await _current();
     if (token == null || household != _household) throw SignedOut();
     request.followRedirects = false;
     request.headers['Authorization'] = 'Bearer $token';
-    return _http.send(request);
+    if (request is http.Abortable && request.abortTrigger != null) {
+      return _http.send(request);
+    }
+    final abort = Completer<void>();
+    final copy = _AbortableRequestCopy(
+      request.method,
+      request.url,
+      request,
+      abort.future,
+    );
+    final response = await _http
+        .send(copy)
+        .timeout(
+          stall,
+          onTimeout: () {
+            if (!abort.isCompleted) abort.complete();
+            throw http.RequestAbortedException(request.url);
+          },
+        );
+    final denial = _terminalDenial(response.statusCode);
+    final body = _stalledBody(response.stream, stall, () {
+      if (!abort.isCompleted) abort.complete();
+    }, denial ?? http.RequestAbortedException(request.url));
+    return http.StreamedResponse(
+      body,
+      response.statusCode,
+      contentLength: response.contentLength,
+      request: response.request,
+      headers: response.headers,
+      isRedirect: response.isRedirect,
+      persistentConnection: response.persistentConnection,
+      reasonPhrase: response.reasonPhrase,
+    );
   }
 }
 

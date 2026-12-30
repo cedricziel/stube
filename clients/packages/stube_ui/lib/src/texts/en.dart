@@ -160,4 +160,13 @@ class EnglishTexts extends StubeTexts {
   @override
   String get languageNotSaved =>
       "Couldn't save the language. Check your connection and try again.";
+
+  @override
+  String get more => 'More';
+  @override
+  String get allApps => 'All apps';
+  @override
+  String countNew(int count) => '$count new';
+  @override
+  String moreThanNew(int count) => 'more than $count new';
 }

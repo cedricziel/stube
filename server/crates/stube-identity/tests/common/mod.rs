@@ -11,6 +11,7 @@
 pub mod api;
 pub mod authenticator;
 pub mod consent;
+pub mod device;
 pub mod oauth;
 pub mod qr;
 pub mod upstream;
@@ -197,6 +198,19 @@ impl Fixture {
         documents: Arc<dyn stube_identity::oauth::cimd::DocumentSource>,
         public_url: &str,
     ) -> axum::Router {
+        Pages::new(
+            PagesConfig::new(public_url.parse().unwrap()),
+            self.authorize_services(documents, public_url),
+        )
+        .router()
+    }
+
+    /// What [`Self::authorize_pages`] calls.
+    pub fn authorize_services(
+        &self,
+        documents: Arc<dyn stube_identity::oauth::cimd::DocumentSource>,
+        public_url: &str,
+    ) -> PageServices {
         use stube_identity::oauth::authorize::{Authorizer, AuthorizerParts};
         use stube_identity::oauth::clients::Clients;
         let clients = Clients::new(self.db().clone(), self.clock.clone());
@@ -230,20 +244,16 @@ impl Fixture {
                 }),
             ),
         ));
-        Pages::new(
-            PagesConfig::new(public_url.parse().unwrap()),
-            PageServices::new(
-                self.sessions(),
-                self.login(),
-                self.passkeys(),
-                stube_identity::accounts::Accounts::new(self.db().clone()),
-                self.sealer.clone(),
-                self.bootstrap(),
-                self.clock.clone(),
-            )
-            .with_authorizer(Authorizer::new(parts)),
+        PageServices::new(
+            self.sessions(),
+            self.login(),
+            self.passkeys(),
+            stube_identity::accounts::Accounts::new(self.db().clone()),
+            self.sealer.clone(),
+            self.bootstrap(),
+            self.clock.clone(),
         )
-        .router()
+        .with_authorizer(Authorizer::new(parts))
     }
 
     /// The signing keys on this database and sealer.
@@ -259,6 +269,11 @@ impl Fixture {
     /// `/oauth/token` and `/oauth/userinfo` for `https://home.example`, with
     /// signing keys created.
     pub async fn token_endpoint(&self) -> axum::Router {
+        self.token_service().await.router()
+    }
+
+    /// What [`Self::token_endpoint`] serves.
+    pub async fn token_service(&self) -> stube_identity::oauth::token::TokenEndpoint {
         let keys = self.signing_keys();
         keys.rotate().await.unwrap();
         stube_identity::oauth::token::TokenEndpoint::with_consent_extensions(
@@ -269,7 +284,6 @@ impl Fixture {
             self.clock.clone(),
             self.consent.clone(),
         )
-        .router()
     }
 
     /// Identity's bearer token verifier for `resource` at

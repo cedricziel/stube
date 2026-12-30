@@ -198,6 +198,58 @@ class GermanHubTexts extends HubTexts {
   @override
   String get recoverySteps =>
       'Auch wenn ein Backup als gelungen verzeichnet ist, kann die Kopie inzwischen fehlen. Lass den alten Server ausgeschaltet. Wer den Server betreibt, prüft zuerst auf einem leeren Ersatzserver eine vertrauenswürdige Kopie vollständig und stellt sie dann mit dem getrennt aufbewahrten Schlüssel wieder her. Wenn einer der Schritte fehlschlägt, bleibt der Ersatzserver vom Netz.\n\nSpätere Änderungen gehen verloren. Schließe externe Medien getrennt wieder an. Prüfe Mitglieder, Freigaben und Anmeldungen. Widerrufe wiederhergestellte Sitzungen und App-Passwörter, die nicht mehr gelten sollen, bevor du den Zugang wieder öffnest.';
+
+  @override
+  String get home => 'Start';
+  @override
+  String get settings => 'Einstellungen';
+  @override
+  String get accountAndSettings => 'Konto und Einstellungen';
+  @override
+  String get search => 'Suche';
+  @override
+  String get tasksInProgress => 'Laufende Aufgaben';
+  @override
+  String returnTo(String app) => 'Zurück zu $app';
+  @override
+  String turnedOff(String app) => '$app wurde ausgeschaltet';
+  @override
+  String switchingTo(String household) => 'Wechsel zu $household …';
+  @override
+  String notifications(int unread) => unread < 1
+      ? 'Benachrichtigungen'
+      : 'Benachrichtigungen, $unread ungelesen';
+  @override
+  String notificationsOver(int count) =>
+      'Benachrichtigungen, mehr als $count ungelesen';
+  @override
+  String greeting(int hour, String name) => _named(switch (hour) {
+    < 12 => 'Guten Morgen',
+    < 18 => 'Guten Tag',
+    _ => 'Guten Abend',
+  }, name);
+  @override
+  String get noApps => 'Für diesen Haushalt ist keine App eingeschaltet.';
+  @override
+  String get recentFiles => 'Mach weiter, wo du warst';
+  @override
+  String changed(String age) => 'Geändert · $age';
+  @override
+  String ago(Duration gap) => switch (gap) {
+    Duration(inMinutes: < 1) => 'gerade eben',
+    Duration(inHours: < 1, :final inMinutes) => 'vor $inMinutes Min.',
+    Duration(inDays: < 1, :final inHours) => 'vor $inHours Std.',
+    Duration(:final inDays) => 'vor $inDays ${inDays == 1 ? 'Tag' : 'Tagen'}',
+  };
+  @override
+  String dateIn(String date, int year) => '$date $year';
+  @override
+  String newPhotos(String? person) =>
+      person == null ? 'Neue Fotos' : 'Neue Fotos von $person';
+  @override
+  String newIn(int count, String album) => '$count neu in $album';
+  @override
+  String get openAlbum => 'Album öffnen';
 }
 
 /// Hub in German with "Sie": only the texts that differ.
@@ -277,4 +329,10 @@ class FormalGermanHubTexts extends GermanHubTexts {
   @override
   String get recoverySteps =>
       'Auch wenn ein Backup als gelungen verzeichnet ist, kann die Kopie inzwischen fehlen. Lassen Sie den alten Server ausgeschaltet. Wer den Server betreibt, prüft zuerst auf einem leeren Ersatzserver eine vertrauenswürdige Kopie vollständig und stellt sie dann mit dem getrennt aufbewahrten Schlüssel wieder her. Wenn einer der Schritte fehlschlägt, bleibt der Ersatzserver vom Netz.\n\nSpätere Änderungen gehen verloren. Schließen Sie externe Medien getrennt wieder an. Prüfen Sie Mitglieder, Freigaben und Anmeldungen. Widerrufen Sie wiederhergestellte Sitzungen und App-Passwörter, die nicht mehr gelten sollen, bevor Sie den Zugang wieder öffnen.';
+
+  @override
+  String get recentFiles => 'Machen Sie weiter, wo Sie waren';
 }
+
+String _named(String greeting, String name) =>
+    name.isEmpty ? greeting : '$greeting, $name';
