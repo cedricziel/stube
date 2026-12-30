@@ -48,7 +48,7 @@ function open(route = "/", fixtures: Record<string, unknown> = api) {
     el,
     click: async (name: string) => fireEvent.click(await ui.findByText(name)),
     close: async () => {
-      await handle.unmount();
+      await (await handle).unmount();
       el.remove();
     },
   };

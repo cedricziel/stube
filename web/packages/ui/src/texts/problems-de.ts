@@ -29,6 +29,8 @@ export const du: ServerProblems = {
       detail:
         "Auf dem Server ist etwas schiefgegangen. Versuche es später noch einmal.",
     },
+    forbidden: { title: "Das darfst du nicht" },
+    "not-found": { title: "Das wurde nicht gefunden" },
     validation: { title: "Etwas stimmt hier noch nicht" },
   },
   failed: (words) => `Das ging nicht: „${words}“`,
@@ -49,6 +51,7 @@ export const sie: ServerProblems = {
       detail:
         "Melden Sie sich noch einmal an und versuchen Sie es dann erneut.",
     },
+    forbidden: { title: "Das dürfen Sie nicht" },
     "precondition-failed": {
       title: "Das wurde inzwischen geändert",
       detail:

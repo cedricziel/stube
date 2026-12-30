@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import {
     isGlobalId,
     matchRoute,
@@ -14,14 +14,17 @@
     Cover,
     CoverGrid,
     IconButton,
+    inPageLanguage,
     itemMenu,
     Menu,
+    provideUiTexts,
     TextField,
     EmptyState,
     Spinner,
     ProblemView,
     type MenuItem,
     type Point,
+    type UiTexts,
   } from "@stube/ui";
   import Mounted from "./Mounted.svelte";
   import Player from "./Player.svelte";
@@ -29,7 +32,11 @@
   import type { PlayerHandle } from "./player.ts";
   import { texts } from "./texts/index.ts";
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let { ctx, uiTexts }: { ctx: ModuleContext; uiTexts?: UiTexts | undefined } =
+    $props();
+  untrack(() => {
+    if (uiTexts) provideUiTexts(uiTexts);
+  });
   const t = texts();
   const views = ["albums", "artists", "tracks"] as const;
   type Schemas = components["schemas"];
@@ -276,7 +283,7 @@
     detail = undefined;
     problem =
       error instanceof ProblemError
-        ? error
+        ? inPageLanguage(error)
         : new ProblemError(
             { type: "urn:stube:problem:internal", title: t.loadFailed },
             new Response(null, { status: 500 }),
