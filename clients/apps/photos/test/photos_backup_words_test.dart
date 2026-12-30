@@ -12,6 +12,10 @@ import 'package:photos/device_word.dart';
 import 'package:photos/photos_backup_status.dart';
 import 'package:photos/photos_backup_status_controller.dart';
 import 'package:photos/photos_pending_continue.dart';
+import 'package:photos/texts/backup_setup_words.dart';
+import 'package:photos/texts/backup_words.dart';
+
+import 'support/setup_words.dart';
 
 void main() {
   testWidgets('the_device_is_named_by_its_kind_and_size', (tester) async {
@@ -98,17 +102,18 @@ void main() {
 
   test('a_new_folder_is_suggested_by_the_kind_of_device', () {
     addTearDown(() => debugTablet = false);
+    const words = EnglishBackupSetupWords();
     String suggested(TargetPlatform platform) =>
         suggestedDeviceName(platform: platform);
     debugTablet = false;
     expect(suggested(TargetPlatform.iOS), 'iPhone');
     expect(suggested(TargetPlatform.android), 'Android phone');
-    expect(deviceNameLabel(TargetPlatform.iOS), 'iPhone name');
-    expect(deviceNameLabel(TargetPlatform.android), 'Phone name');
+    expect(words.nameLabel(deviceWord(TargetPlatform.iOS)), 'iPhone name');
+    expect(words.nameLabel(deviceWord(TargetPlatform.android)), 'Phone name');
     debugTablet = true;
     expect(suggested(TargetPlatform.iOS), 'iPad');
     expect(suggested(TargetPlatform.android), 'Android tablet');
-    expect(deviceNameLabel(TargetPlatform.android), 'Tablet name');
+    expect(words.nameLabel(deviceWord(TargetPlatform.android)), 'Tablet name');
   });
 
   test('the_access_summary_names_photos_and_videos_and_the_device', () {
@@ -149,7 +154,11 @@ void main() {
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     String battery(TargetPlatform platform) {
       debugDefaultTargetPlatformOverride = platform;
-      return pendingContinueLines(const BackupPolicy(), null)[1];
+      return pendingContinueLines(
+        const EnglishBackupWords(),
+        const BackupPolicy(),
+        null,
+      )[1];
     }
 
     expect(battery(TargetPlatform.iOS), 'Pause in Low Power Mode: yes');

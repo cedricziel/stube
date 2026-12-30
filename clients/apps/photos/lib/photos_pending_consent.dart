@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_pending_continue.dart';
+import 'texts/photos_texts.dart';
 
 /// The last question before a saved, pending Continue is bound and started (mobile-apps 17.2):
 /// the exact saved folder, network, power and video choices and start day, under the library
@@ -23,8 +24,12 @@ class PhotosPendingConsent extends StatefulWidget {
     this.automaticPhone,
     this.automaticOn = true,
     this.onAutomaticChanged,
+    this.accessNotice,
     super.key,
   });
+
+  /// What the app may read, said above everything else when that is not all of it.
+  final String? accessNotice;
 
   /// How the phone is named when the person is asked "Keep backing up automatically", or null
   /// when the saved choice stays as it is and nothing is asked.
@@ -92,38 +97,41 @@ class _PhotosPendingConsentState extends State<PhotosPendingConsent> {
     final text = Theme.of(context).textTheme;
     final folder = widget.confirmation.folder;
     final choice = widget.confirmation.choice;
+    final texts = PhotosTexts.ofScreen(context).backupWords;
+    final words = texts.setup;
     return StubeActionPage(
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Text('Back up to “${folder.name}”?', style: text.headlineSmall),
+          if (widget.accessNotice case final notice?) ...<Widget>[
+            StubeMessageBlock.info(message: notice),
+            SizedBox(height: tokens.space4),
+          ],
+          Text(words.backUpTo(folder.name), style: text.headlineSmall),
           SizedBox(height: tokens.space4),
-          const Text(
-            'Your earlier backup is continued with the settings you saved. '
-            'Nothing starts until you press the button.',
-          ),
+          Text(words.consent),
           SizedBox(height: tokens.space4),
           Text('Photos/${folder.name}', style: text.bodyLarge),
           SizedBox(height: tokens.space4),
-          for (final line in pendingContinueLines(choice.policy, choice.since))
+          for (final line in pendingContinueLines(
+            texts,
+            choice.policy,
+            choice.since,
+          ))
             Text(line),
           if (widget.automaticPhone case final phone?) ...<Widget>[
             SizedBox(height: tokens.space4),
             StubeSwitchTile(
               key: const ValueKey('photos-pending-consent-automatic'),
-              title: 'Keep backing up automatically',
-              subtitle: 'Your $phone decides when; it can take hours.',
+              title: texts.rules.keepAutomatically,
+              subtitle: words.deviceDecides(phone),
               value: widget.automaticOn,
               onChanged: _busy ? null : widget.onAutomaticChanged,
             ),
           ],
           if (_failed) ...<Widget>[
             SizedBox(height: tokens.space4),
-            const StubeMessageBlock.error(
-              message:
-                  'Your backup could not be set up. Nothing is being backed '
-                  'up yet. Try again.',
-            ),
+            StubeMessageBlock.error(message: words.consentFailed),
           ],
         ],
       ),
@@ -131,12 +139,12 @@ class _PhotosPendingConsentState extends State<PhotosPendingConsent> {
         FilledButton(
           key: const ValueKey('photos-pending-consent-start'),
           onPressed: _busy ? null : () => unawaited(_start()),
-          child: Text(_busy ? 'Starting…' : 'Back up with this access'),
+          child: Text(_busy ? words.starting : words.startWithAccess),
         ),
         TextButton(
           key: const ValueKey('photos-pending-consent-leave'),
           onPressed: widget.onLeave,
-          child: const Text('Not now'),
+          child: Text(words.notNow),
         ),
       ],
     );

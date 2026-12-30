@@ -4,8 +4,9 @@
 
 import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:photos/backup/device_folder_name.dart';
 import 'package:photos/backup/device_name.dart';
+
+import '../support/setup_words.dart';
 
 void main() {
   group('a model the platform gave', () {

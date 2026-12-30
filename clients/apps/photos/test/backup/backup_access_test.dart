@@ -10,6 +10,7 @@ import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_access_request.dart';
 import 'package:photos/backup/library_source.dart';
 
+import '../support/setup_words.dart';
 import 'support/fake_library_source.dart';
 
 final class _Requester implements BackupAccessRequester {

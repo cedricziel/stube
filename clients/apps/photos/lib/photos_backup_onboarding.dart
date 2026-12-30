@@ -16,6 +16,8 @@ import 'photos_backup_setup_form.dart';
 import 'photos_existing_folder_choice.dart';
 import 'photos_pending_consent.dart';
 import 'photos_pending_continue.dart';
+import 'texts/backup_setup_words.dart';
+import 'texts/photos_texts.dart';
 
 /// What the person confirmed, and the access it was confirmed under, for one account.
 final class BackupOnboardingSubmission {
@@ -310,7 +312,7 @@ final class _Reading extends _Step {
 /// [notice].
 final class _Pending extends _Step {
   const _Pending({this.notice, this.afterRefusal = false});
-  final String? notice;
+  final _Notice? notice;
 
   /// The person was already resuming and the saved setup was refused: should nothing be pending
   /// any more, that is said, and the ordinary onboarding does not take its place.
@@ -373,10 +375,10 @@ final class _Access extends _Step {
   final ExistingFolderChoice? picked;
 
   /// Said above the choice: why the person is choosing again.
-  final String? choiceNotice;
+  final _Notice? choiceNotice;
 
   /// Said above the form: why it starts over.
-  final String? notice;
+  final _Notice? notice;
 }
 
 class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
@@ -566,9 +568,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
             _ => const SetUpAsNew(),
           },
           kept: submission.choice,
-          notice:
-              'What Stube Photos may read changed while you were setting up, so '
-              'please check the settings again.',
+          notice: (words) => words.accessChanged(beforeStart: false),
         );
       });
       return;
@@ -624,9 +624,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
           picked: ContinueExistingFolder(folder),
           pinned: wasPinned,
           kept: submission.choice,
-          notice:
-              'What Stube Photos may read changed while you were setting up, so '
-              'please check the settings again.',
+          notice: (words) => words.accessChanged(beforeStart: false),
         );
       });
       return;
@@ -639,10 +637,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
           picked: ContinueExistingFolder(folder),
           pinned: true,
           kept: submission.choice,
-          notice:
-              '“${folder.name}” cannot be continued right now: it changed, '
-              'is shared or could not be checked. Your setup is saved for it, '
-              'so try again when it is back.',
+          notice: (words) => words.folderUnavailable(folder.name),
         );
       });
       return;
@@ -654,22 +649,14 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
           _formGeneration++;
           _step = _Access(
             access,
-            notice:
-                '“${folder.name}” cannot be continued right now: it changed, '
-                'is shared or could not be checked. Your setup is saved for '
-                'it, so try again when it is back.',
+            notice: (words) => words.folderUnavailable(folder.name),
           );
         });
         return;
       }
       setState(() {
         _formGeneration++;
-        _step = _Access(
-          access,
-          choiceNotice:
-              'That folder changed or can no longer be continued, so nothing '
-              'was set up. Choose again.',
-        );
+        _step = _Access(access, choiceNotice: (words) => words.folderGone);
       });
       return;
     }
@@ -713,9 +700,7 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
           picked: ContinueExistingFolder(submission.folder),
           pinned: true,
           kept: submission.choice,
-          notice:
-              'What Stube Photos may read changed before your backup started, so '
-              'please check the settings again.',
+          notice: (words) => words.accessChanged(beforeStart: true),
         );
       });
     } else {
@@ -779,11 +764,9 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
       _prepared = false;
       _askAutomatic = false;
       _formGeneration++;
-      _step = const _Pending(
+      _step = _Pending(
         afterRefusal: true,
-        notice:
-            'Your saved backup changed or could not be checked while you were '
-            'deciding, so nothing was started. Please look at it again.',
+        notice: (words) => words.savedChanged,
       );
     });
   }
@@ -942,239 +925,226 @@ class _PhotosBackupOnboardingState extends State<PhotosBackupOnboarding> {
   }
 
   @override
-  Widget build(BuildContext context) => switch (_step) {
-    _Pending(:final notice) => PhotosPendingContinue(
-      key: ValueKey(('pending', _formGeneration)),
-      scope: widget.scope,
-      session: widget.ports.continuing!.session,
-      read: () => widget.ports.continuing!.pending!.read(widget.scope),
-      currentHousehold: widget.ports.continuing!.pending!.currentHousehold,
-      isCurrent: widget.ports.continuing!.pending!.isCurrent,
-      onConfirmed: _pendingConfirmed,
-      onLeave: () => _finish(BackupOnboardingOutcome.continuePending),
-      onNothing: _pendingNothing,
-      notice: notice,
-      now: widget.now,
-    ),
-    _Changed() => _Choice(
-      body: const StubeMessageBlock.error(
-        message:
-            'Your saved backup is not there any more or was already '
-            'finished, so nothing was started.',
+  Widget build(BuildContext context) {
+    final texts = PhotosTexts.ofScreen(context).backupWords;
+    final words = texts.setup;
+    final tryAgain = texts.rules.tryAgain;
+    // Above the setup: why it is shown again, and what is not read or not whole.
+    final accessNotice = switch (_step) {
+      _Access(:final access, :final notice)
+          when notice != null || access.selectedOnly || !access.location =>
+        [
+          if (notice != null) notice(words),
+          words.access(access, deviceWord()),
+        ].join(' '),
+      _ => null,
+    };
+    return switch (_step) {
+      _Pending(:final notice) => PhotosPendingContinue(
+        key: ValueKey(('pending', _formGeneration)),
+        scope: widget.scope,
+        session: widget.ports.continuing!.session,
+        read: () => widget.ports.continuing!.pending!.read(widget.scope),
+        currentHousehold: widget.ports.continuing!.pending!.currentHousehold,
+        isCurrent: widget.ports.continuing!.pending!.isCurrent,
+        onConfirmed: _pendingConfirmed,
+        onLeave: () => _finish(BackupOnboardingOutcome.continuePending),
+        onNothing: _pendingNothing,
+        notice: notice?.call(words),
+        now: widget.now,
       ),
-      primary: (
-        'photos-backup-onboarding-changed-again',
-        'Look again',
-        _lookAgain,
-      ),
-      exit: (
-        'photos-backup-onboarding-changed-leave',
-        'Leave',
-        () => _finish(BackupOnboardingOutcome.skipped),
-      ),
-    ),
-    _Reading() => const StubeLoading(
-      label: 'Checking access to your photos and videos',
-    ),
-    _ReadFailed() => _Choice(
-      body: const StubeMessageBlock.error(
-        message: 'Access to your photos and videos could not be checked.',
-      ),
-      primary: ('photos-backup-onboarding-retry', 'Try again', _recheck),
-      onSkip: _skip,
-    ),
-    _Registered(:final submission, :final failed, :final broadened) => _Choice(
-      body: switch ((failed, broadened)) {
-        (true, final access?) => StubeMessageBlock.error(
-          message:
-              '“${submission.choice.deviceName}” is set up, but access to your '
-              'library changed before its first backup started. '
-              '${access.summary} Nothing is being backed up yet.',
+      _Changed() => _Choice(
+        body: StubeMessageBlock.error(message: words.savedGone),
+        primary: (
+          'photos-backup-onboarding-changed-again',
+          words.lookAgain,
+          _lookAgain,
         ),
-        (true, null) => StubeMessageBlock.error(
-          message:
-              '“${submission.choice.deviceName}” is set up with the settings '
-              'you confirmed, but its first backup did not start. Nothing is '
-              'being backed up yet.',
+        exit: (
+          'photos-backup-onboarding-changed-leave',
+          words.leave,
+          () => _finish(BackupOnboardingOutcome.skipped),
         ),
-        (false, _) => const Text('Starting your first backup…'),
-      },
-      primary: failed
-          ? (
-              'photos-backup-onboarding-start-again',
-              broadened == null ? 'Try again' : 'Back up with this access',
-              _startAgain,
-            )
-          : ('photos-backup-onboarding-start-again', 'Starting…', null),
-      exit: (
-        'photos-backup-onboarding-leave',
-        'Leave without starting',
-        failed ? _leave : null,
       ),
-    ),
-    _ContinueStarting(:final submission, :final failed) => _Choice(
-      body: failed
-          ? StubeMessageBlock.error(
-              message:
-                  '“${submission.folder.name}” is continued with the settings '
-                  'you confirmed, but its backup did not start. Nothing is '
-                  'being backed up yet.',
-            )
-          : const Text('Starting your backup…'),
-      primary: failed
-          ? (
-              'photos-backup-onboarding-start-again',
-              'Try again',
-              _startContinueAgain,
-            )
-          : ('photos-backup-onboarding-start-again', 'Starting…', null),
-      exit: (
-        'photos-backup-onboarding-leave',
-        'Leave without starting',
-        failed ? _leave : null,
+      _Reading() => StubeLoading(label: words.checkingAccess),
+      _ReadFailed() => _Choice(
+        body: StubeMessageBlock.error(message: words.accessUnchecked),
+        primary: ('photos-backup-onboarding-retry', tryAgain, _recheck),
+        onSkip: _skip,
       ),
-    ),
-    _Access(
-      :final access,
-      :final asking,
-      :final notice,
-      :final picked,
-      :final choiceNotice,
-      :final pinned,
-      :final kept,
-    ) =>
-      switch (_offered(access.media)) {
-        LibraryAccess.notDetermined => _Choice(
-          body: const _Explanation(),
-          primary: asking
-              ? ('photos-backup-onboarding-allow', 'Asking…', null)
-              : ('photos-backup-onboarding-allow', 'Allow access', _ask),
-          onSkip: asking ? null : _skip,
-        ),
-        LibraryAccess.denied => _Choice(
-          body: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              StubeMessageBlock.error(message: access.summary),
-              if (_settingsFailed) ...<Widget>[
-                SizedBox(
-                  height: Theme.of(context).extension<StubeTokens>()!.space4,
-                ),
-                StubeMessageBlock.error(
-                  message:
-                      'The settings could not be opened. Try again, or open '
-                      'them from your ${deviceWord()}, then check again.',
-                ),
-              ],
-            ],
-          ),
-          primary: (
-            'photos-backup-onboarding-settings',
-            'Open settings',
-            _openingSettings ? null : _showSettings,
-          ),
-          secondary: (
-            'photos-backup-onboarding-check-again',
-            'Check again',
-            _recheck,
-          ),
-          onSkip: _skip,
-        ),
-        LibraryAccess.restricted => _Choice(
-          body: StubeMessageBlock.error(message: access.summary),
-          primary: (
-            'photos-backup-onboarding-check-again',
-            'Check again',
-            _recheck,
-          ),
-          onSkip: _skip,
-        ),
-        LibraryAccess.full || LibraryAccess.limited => Column(
-          children: <Widget>[
-            if (notice != null || access.selectedOnly || !access.location)
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  Theme.of(context).extension<StubeTokens>()!.space6,
-                  Theme.of(context).extension<StubeTokens>()!.space4,
-                  Theme.of(context).extension<StubeTokens>()!.space6,
-                  0,
-                ),
-                child: StubeMessageBlock.info(
-                  message: notice == null
-                      ? access.summary
-                      : '$notice ${access.summary}',
-                ),
+      _Registered(:final submission, :final failed, :final broadened) =>
+        _Choice(
+          body: switch ((failed, broadened)) {
+            (true, final access?) => StubeMessageBlock.error(
+              message: words.notStarted(
+                submission.choice.deviceName,
+                access: words.access(access, deviceWord()),
               ),
-            Expanded(
-              child: _resuming != null
-                  ? PhotosPendingConsent(
-                      key: ValueKey(('consent', _formGeneration)),
-                      confirmation: _resuming!,
-                      autoStart:
-                          !_askAutomatic && _stillCovers(_resuming!, access),
-                      automaticPhone: _askAutomatic
-                          ? widget.ports.automaticPhone
-                          : null,
-                      automaticOn: _automaticOn,
-                      onAutomaticChanged: (on) =>
-                          setState(() => _automaticOn = on),
-                      onStart: () => _launchResumed(access),
-                      onLeave: _skip,
-                    )
-                  : switch ((widget.ports.continuing, picked)) {
-                      (final continuing?, null) => PhotosExistingFolderChoice(
-                        key: ValueKey(('choice', _formGeneration)),
+            ),
+            (true, null) => StubeMessageBlock.error(
+              message: words.notStarted(submission.choice.deviceName),
+            ),
+            (false, _) => Text(words.startingBackup(first: true)),
+          },
+          primary: failed
+              ? (
+                  'photos-backup-onboarding-start-again',
+                  broadened == null ? tryAgain : words.startWithAccess,
+                  _startAgain,
+                )
+              : ('photos-backup-onboarding-start-again', words.starting, null),
+          exit: (
+            'photos-backup-onboarding-leave',
+            words.leaveWithoutStarting,
+            failed ? _leave : null,
+          ),
+        ),
+      _ContinueStarting(:final submission, :final failed) => _Choice(
+        body: failed
+            ? StubeMessageBlock.error(
+                message: words.continuedNotStarted(submission.folder.name),
+              )
+            : Text(words.startingBackup(first: false)),
+        primary: failed
+            ? (
+                'photos-backup-onboarding-start-again',
+                tryAgain,
+                _startContinueAgain,
+              )
+            : ('photos-backup-onboarding-start-again', words.starting, null),
+        exit: (
+          'photos-backup-onboarding-leave',
+          words.leaveWithoutStarting,
+          failed ? _leave : null,
+        ),
+      ),
+      _Access(
+        :final access,
+        :final asking,
+        :final picked,
+        :final choiceNotice,
+        :final pinned,
+        :final kept,
+      ) =>
+        switch (_offered(access.media)) {
+          LibraryAccess.notDetermined => _Choice(
+            body: const _Explanation(),
+            primary: asking
+                ? ('photos-backup-onboarding-allow', words.asking, null)
+                : ('photos-backup-onboarding-allow', words.allow, _ask),
+            onSkip: asking ? null : _skip,
+          ),
+          LibraryAccess.denied => _Choice(
+            body: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                StubeMessageBlock.error(
+                  message: words.access(access, deviceWord()),
+                ),
+                if (_settingsFailed) ...<Widget>[
+                  SizedBox(
+                    height: Theme.of(context).extension<StubeTokens>()!.space4,
+                  ),
+                  StubeMessageBlock.error(
+                    message: words.settingsNotOpened(deviceWord()),
+                  ),
+                ],
+              ],
+            ),
+            primary: (
+              'photos-backup-onboarding-settings',
+              words.settingsButton,
+              _openingSettings ? null : _showSettings,
+            ),
+            secondary: (
+              'photos-backup-onboarding-check-again',
+              texts.page.checkAgain,
+              _recheck,
+            ),
+            onSkip: _skip,
+          ),
+          LibraryAccess.restricted => _Choice(
+            body: StubeMessageBlock.error(
+              message: words.access(access, deviceWord()),
+            ),
+            primary: (
+              'photos-backup-onboarding-check-again',
+              texts.page.checkAgain,
+              _recheck,
+            ),
+            onSkip: _skip,
+          ),
+          LibraryAccess.full || LibraryAccess.limited =>
+            _resuming != null
+                ? PhotosPendingConsent(
+                    accessNotice: accessNotice,
+                    key: ValueKey(('consent', _formGeneration)),
+                    confirmation: _resuming!,
+                    autoStart:
+                        !_askAutomatic && _stillCovers(_resuming!, access),
+                    automaticPhone: _askAutomatic
+                        ? widget.ports.automaticPhone
+                        : null,
+                    automaticOn: _automaticOn,
+                    onAutomaticChanged: (on) =>
+                        setState(() => _automaticOn = on),
+                    onStart: () => _launchResumed(access),
+                    onLeave: _skip,
+                  )
+                : switch ((widget.ports.continuing, picked)) {
+                    (final continuing?, null) => PhotosExistingFolderChoice(
+                      accessNotice: accessNotice,
+                      key: ValueKey(('choice', _formGeneration)),
+                      scope: widget.scope,
+                      session: continuing.session,
+                      find: continuing.find,
+                      notice: choiceNotice?.call(words),
+                      onChosen: _picked,
+                      onSkip: _skip,
+                    ),
+                    (_, ContinueExistingFolder(:final folder)) =>
+                      PhotosBackupSetupForm(
+                        accessNotice: accessNotice,
+                        key: ValueKey(('continue', _formGeneration, folder.id)),
                         scope: widget.scope,
-                        session: continuing.session,
-                        find: continuing.find,
-                        notice: choiceNotice,
-                        onChosen: _picked,
-                        onSkip: _skip,
-                      ),
-                      (_, ContinueExistingFolder(:final folder)) =>
-                        PhotosBackupSetupForm(
-                          key: ValueKey((
-                            'continue',
-                            _formGeneration,
-                            folder.id,
-                          )),
-                          scope: widget.scope,
-                          suggestedDeviceName: folder.name,
-                          fixedDeviceName: folder.name,
-                          countItems: widget.ports.countItems,
-                          albums: widget.ports.albums?.call(widget.scope),
-                          onSubmit: (choice) =>
-                              _submitContinue(folder, choice, access),
-                          onSkip: _skip,
-                          onBack: pinned ? null : _chooseAgain,
-                          initialChoice: kept,
-                          automaticPhone: widget.ports.automaticPhone,
-                          now: widget.now,
-                        ),
-                      (_, final other) => PhotosBackupSetupForm(
-                        key: ValueKey(_formGeneration),
-                        takenNames: other is SetUpAsNew
-                            ? other.takenNames
-                            : const [],
-                        scope: widget.scope,
-                        suggestedDeviceName: widget.ports.suggestedDeviceName(
-                          widget.scope,
-                        ),
+                        suggestedDeviceName: folder.name,
+                        fixedDeviceName: folder.name,
                         countItems: widget.ports.countItems,
                         albums: widget.ports.albums?.call(widget.scope),
-                        onSubmit: (choice) => _submit(choice, access),
+                        onSubmit: (choice) =>
+                            _submitContinue(folder, choice, access),
+                        onSkip: _skip,
+                        onBack: pinned ? null : _chooseAgain,
                         initialChoice: kept,
                         automaticPhone: widget.ports.automaticPhone,
-                        onSkip: _skip,
                         now: widget.now,
                       ),
-                    },
-            ),
-          ],
-        ),
-      },
-  };
+                    (_, final other) => PhotosBackupSetupForm(
+                      accessNotice: accessNotice,
+                      key: ValueKey(_formGeneration),
+                      takenNames: other is SetUpAsNew
+                          ? other.takenNames
+                          : const [],
+                      scope: widget.scope,
+                      suggestedDeviceName: widget.ports.suggestedDeviceName(
+                        widget.scope,
+                      ),
+                      countItems: widget.ports.countItems,
+                      albums: widget.ports.albums?.call(widget.scope),
+                      onSubmit: (choice) => _submit(choice, access),
+                      initialChoice: kept,
+                      automaticPhone: widget.ports.automaticPhone,
+                      onSkip: _skip,
+                      now: widget.now,
+                    ),
+                  },
+        },
+    };
+  }
 }
+
+/// What is said above a step, worded when it is shown.
+typedef _Notice = String Function(BackupSetupWords words);
 
 typedef _Action = (String key, String label, VoidCallback? onPressed);
 
@@ -1183,26 +1153,18 @@ class _Explanation extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final words = PhotosTexts.ofScreen(context).backupWords.setup;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Text('Back up your photos and videos', style: text.headlineSmall),
+        Text(words.explanationTitle, style: text.headlineSmall),
         SizedBox(height: tokens.space4),
-        Text(
-          'Stube Photos reads your photos and videos to back them up to Stube. '
-          'Your ${deviceWord()} will ask for access first. You can share only '
-          'some photos and videos instead, and then only those are backed up. '
-          'Stube Photos never changes or deletes them.',
-        ),
+        Text(words.explanation(deviceWord())),
         if (defaultTargetPlatform == TargetPlatform.android) ...<Widget>[
           SizedBox(height: tokens.space2),
-          const Text(
-            'Android may also ask whether Stube Photos may see where photos were '
-            'taken. Please allow it: without it, only your videos are backed '
-            'up and your photos wait.',
-          ),
+          Text(words.locationExplanation),
         ],
       ],
     );
@@ -1254,7 +1216,7 @@ class _Choice extends StatelessWidget {
         TextButton(
           key: const ValueKey('photos-backup-onboarding-skip'),
           onPressed: onSkip,
-          child: const Text('Skip for now'),
+          child: Text(PhotosTexts.ofScreen(context).backupWords.setup.skip),
         ),
     ],
   );
