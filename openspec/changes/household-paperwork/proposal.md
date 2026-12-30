@@ -12,6 +12,7 @@ Who benefits: every member who keeps the household's bills, contracts and letter
 - **What it is:** supplier, date and amount, written and corrected by hand, on any file. Search finds the file by them.
 - **All paperwork in one place:** a list with those three, a filter by year, and a download of the list as a table.
 - **Suggestions:** Stube proposes the three from the text it has already read. Nothing is saved until the person confirms.
+- **Letters without details:** a filter in the list shows the letters that nobody described yet, so that they can be described one after the other.
 - **Office documents:** word-processor files, spreadsheets and presentations are found by the words in them.
 
 ### What exists and stays
@@ -25,7 +26,7 @@ Who benefits: every member who keeps the household's bills, contracts and letter
 
 ## Core or module
 
-Everything belongs to the Files module. The core does not change.
+Everything belongs to the Files module. The core gets no new part. One order changes in it: a search index that rebuilds itself lets the changes of people go first (`search-source-versions`).
 
 ## REST and MCP
 
@@ -35,7 +36,7 @@ Everything belongs to the Files module. The core does not change.
 | PUT | `/api/files/v1/nodes/{id}/paperwork` | `files_set_paperwork` |
 | DELETE | `/api/files/v1/nodes/{id}/paperwork` | `files_remove_paperwork` |
 
-The folder listing, `POST /nodes/stat` and `files_list` carry the saved values. The list of all paperwork is `GET /api/v1/search` and `core_search` with the facet `paperwork=yes`. Adding a letter uses the uploads that exist, and an assistant adds a PDF with `files_write`. Making a PDF from pictures happens on the device and has no route.
+The folder listing, `POST /nodes/stat` and `files_list` carry the saved values. The list of all paperwork is `GET /api/v1/search` and `core_search` with the facet `paperwork=yes`; `paperwork_details=none` keeps the letters without sender, date and amount. Adding a letter uses the uploads that exist, and an assistant adds a PDF with `files_write`. Making a PDF from pictures happens on the device and has no route.
 
 Standards: PDF is ISO 32000, the date is ISO 8601, the currency ISO 4217, the table RFC 4180, and the routes follow RFC 9110 and RFC 9457. No standard exists for the three values of a bill that also fits a letter, so they are a small record of Files. Formats for electronic invoices are a non-goal.
 
@@ -57,7 +58,7 @@ Standards: PDF is ISO 32000, the date is ISO 8601, the currency ISO 4217, the ta
 
 ### Modified Capabilities
 
-None archived. The groups amend open changes in their pull request: `files-search-scans` (group 4: suggestions are derived from the stored text) and `files-search-pdf-text` (group 5 does its open task 3.1).
+None archived. The groups amend open changes in their pull request: `files-search-scans` (group 4: suggestions are derived from the stored text) and `files-search-pdf-text` (group 5 does its open task 3.1), and `search-source-versions` (group 6: a rebuild gives way).
 
 ## Impact
 

@@ -3,8 +3,9 @@
   import { Button, Dialog, SharePanel, type AccessGained } from "@stube/ui";
   import { onMount, untrack } from "svelte";
   import { calendars, type Calendar } from "./api.ts";
-  import { gains, loses, ROLES } from "./sharing.ts";
+  import { texts } from "./texts/index.ts";
 
+  const t = texts().sharing;
   let {
     ctx,
     calendar,
@@ -44,23 +45,24 @@
       if (!open) done();
     }
   }
-  title={`Share “${name}”`}
-  description="“Can see” is for looking at the events. “Can change” is also for adding, changing and deleting them. Only you can share, rename or delete the calendar."
+  title={t.title(name)}
+  description={t.description}
 >
   <SharePanel
     {ctx}
     object={id}
     {formats}
-    roles={ROLES}
+    roles={t.roles}
     links={false}
     everyone
     changeRoles
     heading={false}
-    confirmShare={(gained: AccessGained) => gains(gained, name, events, locale)}
-    confirmRemove={loses}
+    confirmShare={(gained: AccessGained) =>
+      t.gains(gained, name, events, events?.toLocaleString(locale) ?? "")}
+    confirmRemove={t.loses}
     {onchange}
   />
   {#snippet actions()}
-    <Button variant="primary" onclick={done}>Done</Button>
+    <Button variant="primary" onclick={done}>{t.done}</Button>
   {/snippet}
 </Dialog>

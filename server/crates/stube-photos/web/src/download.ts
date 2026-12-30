@@ -2,6 +2,8 @@ import { ProblemError, type ApiAccess } from "@stube/sdk";
 import { saveOriginal } from "./save-original.ts";
 import { clientOf, type Schemas } from "./client.ts";
 import type { TimelineAsset } from "./timeline.ts";
+import { en } from "./texts/en.ts";
+import type { PhotosTexts } from "./texts/index.ts";
 
 /**
  * What to download: the photos a selection holds, by id, or one album. A selection of exactly one
@@ -48,9 +50,8 @@ export function sizeText(count: number, locale?: string): string {
 }
 
 /** What is coming. "About": things can change until the bytes are read. */
-export function comingText(items: number, bytes: number, locale?: string): string {
-  const count = `${new Intl.NumberFormat(locale).format(items)} ${items === 1 ? "item" : "items"}`;
-  return `${count}, about ${sizeText(bytes, locale)}`;
+export function comingText(items: number, bytes: number, locale?: string, texts: PhotosTexts = en): string {
+  return texts.download.coming(items, new Intl.NumberFormat(locale).format(items), sizeText(bytes, locale));
 }
 
 /** Asks for an address; a problem of the server is thrown as a `ProblemError`. */
@@ -92,9 +93,10 @@ export async function download(
   target: Target,
   signal: AbortSignal,
   locale?: string,
+  texts: PhotosTexts = en,
 ): Promise<Outcome> {
   try {
-    return await start(api, target, signal, locale);
+    return await start(api, target, signal, locale, texts);
   } catch (error) {
     return { kind: error instanceof ProblemError && error.status === 404 ? "gone" : "failed" };
   }
@@ -104,7 +106,8 @@ async function start(
   api: ApiAccess,
   target: Target,
   signal: AbortSignal,
-  locale?: string,
+  locale: string | undefined,
+  texts: PhotosTexts,
 ): Promise<Outcome> {
   const file = alone(target);
   if (file)
@@ -113,5 +116,5 @@ async function start(
   if (made.items === 0) return { kind: "nothing" };
   if (signal.aborted) return { kind: "nothing" };
   open(api, made);
-  return { kind: "started", coming: comingText(made.items, made.bytes, locale) };
+  return { kind: "started", coming: comingText(made.items, made.bytes, locale, texts) };
 }

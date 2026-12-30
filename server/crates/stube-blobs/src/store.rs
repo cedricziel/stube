@@ -877,6 +877,7 @@ mod tests {
 
     use bytes::Bytes;
     use object_store::memory::InMemory;
+    use object_store::path::Path as ObjectPath;
     use stube_db::households::Households;
     use stube_db::migrate::migrate;
     use stube_db::testing::TestDb;
@@ -928,7 +929,12 @@ mod tests {
         async fn with_available(available: u64) -> Self {
             Self::with_free_space(Arc::new(std::sync::atomic::AtomicU64::new(available))).await
         }
+
         async fn with_free_space(free: Arc<std::sync::atomic::AtomicU64>) -> Self {
+            Self::with_backend(|backend| backend.with_free_space(free)).await
+        }
+
+        async fn with_backend(change: impl FnOnce(Backend) -> Backend) -> Self {
             let test_db = TestDb::new().await.unwrap();
             migrate(
                 test_db.db(),
@@ -944,8 +950,10 @@ mod tests {
             let staging = tempfile::tempdir().unwrap();
             let store = BlobStore::new(
                 test_db.db().clone(),
-                Backend::from_parts(Arc::new(InMemory::new()), staging.path().to_owned())
-                    .with_free_space(free),
+                change(Backend::from_parts(
+                    Arc::new(InMemory::new()),
+                    staging.path().to_owned(),
+                )),
                 StoreSettings {
                     max_size: 1 << 30,
                     claim_ttl: Duration::from_secs(86_400),
@@ -1071,6 +1079,27 @@ mod tests {
             fx.events.0.lock().unwrap().as_slice(),
             [crate::BLOB_CORRUPTED]
         );
+    }
+
+    #[tokio::test]
+    async fn nothing_is_marked_corrupt_while_the_disk_is_away() {
+        let fx = Fixture::with_backend(Backend::with_marker).await;
+        let (hash, seen) = fx.stored(b"0123456789abcdef").await;
+        fx.verify_now().await;
+        let objects = fx.store.backend().store();
+        let object = object_key(fx.household, &hash);
+        objects.delete(&object).await.unwrap();
+        let marker = ObjectPath::from(crate::marker::MARKER);
+        let id = objects.get(&marker).await.unwrap().bytes().await.unwrap();
+        objects.delete(&marker).await.unwrap();
+
+        assert!(fx.corrupt(&hash, seen).await.is_err());
+        assert_eq!(fx.state().await, "present");
+
+        // With the disk there, the object alone is missing.
+        objects.put(&marker, id.into()).await.unwrap();
+        fx.corrupt(&hash, seen).await.unwrap();
+        assert_eq!(fx.state().await, "corrupt");
     }
 
     #[tokio::test]

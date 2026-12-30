@@ -1,19 +1,6 @@
 /** The account a phone syncs with. */
 type Account = "CalDAV" | "CardDAV";
 
-/** A translation's way to say what the server says in English. */
-interface ServerProblems {
-  /**
-   * By the last part of the problem's `type`: texts that say it all. Without `detail`, the
-   * server's own detail follows.
-   */
-  readonly known: Readonly<Record<string, { title: string; detail?: string }>>;
-  /** Any other problem, with the server's title. */
-  failed(words: string): string;
-  /** The server's detail on a problem or a field. */
-  says(words: string): string;
-}
-
 /** The texts of Settings in English, grouped by section. */
 export const en = {
   /** Said the same way in several places. */
@@ -30,8 +17,6 @@ export const en = {
     answered: (status: number) => `The server answered ${String(status)}`,
     unreachable: "Stube could not be reached",
     unknown: "Something went wrong",
-    /** Null in the server's own language. */
-    server: null as ServerProblems | null,
   },
   settings: {
     label: "Settings",

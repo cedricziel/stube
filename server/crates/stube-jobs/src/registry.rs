@@ -90,12 +90,17 @@ impl KindRegistry {
         queues.into_iter()
     }
 
+    /// The kinds that run on `queue`, in name order.
+    pub(crate) fn on_queue(&self, queue: &str) -> impl Iterator<Item = &KindInfo> {
+        self.kinds
+            .values()
+            .filter(move |info| info.kind.queue == queue)
+    }
+
     /// The kinds that run on `queue`, with their leases.
     #[must_use]
     pub fn kinds_on(&self, queue: &str) -> BTreeMap<String, Duration> {
-        self.kinds
-            .values()
-            .filter(|info| info.kind.queue == queue)
+        self.on_queue(queue)
             .map(|info| (info.kind.kind.clone(), info.kind.lease))
             .collect()
     }

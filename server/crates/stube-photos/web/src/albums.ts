@@ -2,6 +2,8 @@ import { ProblemError, type ApiAccess, type SessionInfo } from "@stube/sdk";
 import { ALBUM_PATH, idUnder } from "./routes.ts";
 import { clientOf, idempotent, type Schemas } from "./client.ts";
 import { localId, type TimelineAsset } from "./timeline.ts";
+import { en } from "./texts/en.ts";
+import type { PhotosTexts } from "./texts/index.ts";
 
 /** One album as the list shows it, `GET /api/photos/v1/albums`. */
 export type AlbumSummary = Schemas["PhotosAlbumSummary"];
@@ -306,11 +308,14 @@ export async function markSeen(api: ApiAccess, id: string, through: string, sign
 }
 
 /** What an album's tile says about what the caller has not seen, or null. */
-export const newLabel = (album: Pick<AlbumSummary, "never_opened" | "new_count">): string | null => {
-  if (album.never_opened) return "New";
+export const newLabel = (
+  album: Pick<AlbumSummary, "never_opened" | "new_count">,
+  texts: PhotosTexts = en,
+): string | null => {
+  if (album.never_opened) return texts.news.album;
   const count = album.new_count ?? 0;
   if (count < 1) return null;
-  return `${count > 99 ? "99+" : String(count)} new`;
+  return texts.news.count(count > 99 ? "99+" : String(count));
 };
 
 /** How many of the albums have something new: what a switch or a section says. */
@@ -767,8 +772,8 @@ export type PickerOutcome =
 export const ADD_LIMIT = 500;
 
 /** Why a set of this many photos cannot be added, or null when it can. */
-export const addBlock = (count: number): string | null =>
-  count > ADD_LIMIT ? `Choose up to ${String(ADD_LIMIT)} photos at a time` : null;
+export const addBlock = (count: number, texts: PhotosTexts = en): string | null =>
+  count > ADD_LIMIT ? texts.selection.addCap(ADD_LIMIT) : null;
 
 /**
  * What a failed add means for the picker. A missing album and one the member may only look at now

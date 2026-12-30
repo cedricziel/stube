@@ -2,6 +2,7 @@
   import { tick, untrack, type Snippet } from "svelte";
   import { Button, IconButton, MenuButton, Toolbar } from "@stube/ui";
   import { menuOf, type ItemAction } from "./item-actions.ts";
+  import { photosTexts } from "./texts/index.ts";
 
   /**
    * What stands in the toolbar's place while a selection is made. It keeps one line: the actions that
@@ -26,6 +27,7 @@
     note?: string | undefined;
   } = $props();
 
+  const texts = photosTexts();
   let row: HTMLElement | undefined = $state();
   /** How many actions are in "More". */
   let over = $state(0);
@@ -139,9 +141,9 @@
 {/snippet}
 
 <div class="selection-bar" bind:this={row}>
-  <Toolbar label="Selection">
-    <IconButton label="Leave selection" icon="close" onclick={onleave} />
-    <span class="count">{count} selected</span>
+  <Toolbar label={texts.selection.toolbar}>
+    <IconButton label={texts.selection.leave} icon="close" onclick={onleave} />
+    <span class="count">{texts.selection.count(count)}</span>
     {#each main as action (action.id)}
       {@render button(action)}
     {/each}
@@ -152,7 +154,7 @@
     <!-- Always here: a button that comes and goes would lose the focus a dialog gives back. -->
     <span class="more" hidden={over === 0}>
       <MenuButton
-        label="More"
+        label={texts.selection.more}
         icon={compact ? "menu" : undefined}
         items={menuOf(actions.filter((action) => gone.has(action.id)))}
       />
