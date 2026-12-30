@@ -32,6 +32,9 @@ class _Server extends NativeServer {
 
   /// Whether the server knows private lists, and whether the person is a guest.
   bool kinds = false, guest = false;
+
+  /// Lists that the person deleted, on a server that keeps them.
+  List<Map<String, Object?>>? deleted;
   Map<String, Object?> list(String id, String title) => {
     if (kinds) 'kind': id == 'own' ? 'private' : 'shared',
     if (kinds) 'deletable': false,
@@ -143,6 +146,10 @@ class _Server extends NativeServer {
           discovery,
           headers: {'content-type': 'application/problem+json'},
         );
+      }
+      final gone = deleted;
+      if (gone != null && request.url.queryParameters['deleted'] == 'true') {
+        return reply({'items': gone, 'next_cursor': null});
       }
       final next = request.url.queryParameters['cursor'] == 'next';
       return reply({
@@ -448,6 +455,22 @@ void main() {
       await t.tap(find.widgetWithText(ListTile, 'Private'));
       await t.pumpAndSettle();
       await save(t, 'hub-move.png');
+    }, skip: shots == null);
+
+    testWidgets('household-tasks.md: deleted lists in Hub', (t) async {
+      await t.runAsync(loadBundledFont);
+      server.deleted = [
+        {
+          ...server.list('house', 'Move house'),
+          'tasks': 5,
+          'restorable_until': '2027-01-28T10:00:00Z',
+        },
+      ];
+      await open(t);
+      t.view.physicalSize = const Size(390, 560);
+      await t.pumpAndSettle();
+      await tap(t, 'Deleted lists');
+      await save(t, 'hub-deleted.png');
     }, skip: shots == null);
 
     testWidgets('household-tasks.md: a pasted list in Hub', (t) async {

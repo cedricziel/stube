@@ -39,6 +39,10 @@ typedef _ListInfo = ({
 
   /// Who sees it. Older servers have only lists of the household and send none.
   String? kind,
+  int tasks,
+
+  /// Until when a deleted list can be restored.
+  DateTime? until,
 });
 
 /// A change that was removed and can be brought back.
@@ -67,7 +71,20 @@ class _TasksState extends State<_Tasks> {
   String? changed;
   _Undo? undo;
 
-  bool isOwn(_ListInfo list) => list.kind == 'private';
+  /// Whether only this person sees the list: the private one, or one they added.
+  bool isOwn(_ListInfo list) => isFixed(list) || list.kind == 'added';
+
+  /// The private list keeps its name and stays.
+  bool isFixed(_ListInfo list) => list.kind == 'private';
+
+  /// Lists of their own that this person deleted and can restore.
+  List<_ListInfo> deleted = [];
+
+  /// Whether the server lets a person add lists that only they see.
+  bool adds = false;
+
+  /// Whether only this person will see the new list.
+  bool onlyMe = true;
 
   /// Whether only this person sees the open list. Then nobody else does its tasks.
   bool get mine => lists.any((list) => list.id == selected && isOwn(list));
@@ -140,26 +157,37 @@ class _TasksState extends State<_Tasks> {
     assignee = null;
   }
 
+  Future<void> readLists(List<_ListInfo> into, {bool deleted = false}) => widget
+      .api
+      .pages(
+        '/api/tasks/v1/lists',
+        query: {if (deleted) 'deleted': 'true'},
+        item: (value) {
+          final row = value as Map<String, dynamic>;
+          final until = row['restorable_until'] as String?;
+          return (
+            id: row['id'] as String,
+            name: row['name'] as String,
+            legacy: row['legacy'] as String?,
+            revision: row['revision'] as int,
+            deletable: row['deletable'] as bool?,
+            kind: row['kind'] as String?,
+            tasks: row['tasks'] as int? ?? 0,
+            until: until == null ? null : DateTime.parse(until),
+          );
+        },
+      )
+      .forEach(into.add);
+
   Future<void> discoverLists() async {
     if (originalApi) return;
     final available = <_ListInfo>[];
+    final removed = <_ListInfo>[];
     try {
-      await widget.api
-          .pages(
-            '/api/tasks/v1/lists',
-            item: (value) {
-              final row = value as Map<String, dynamic>;
-              return (
-                id: row['id'] as String,
-                name: row['name'] as String,
-                legacy: row['legacy'] as String?,
-                revision: row['revision'] as int,
-                deletable: row['deletable'] as bool?,
-                kind: row['kind'] as String?,
-              );
-            },
-          )
-          .forEach(available.add);
+      await Future.wait([
+        readLists(available),
+        readLists(removed, deleted: true),
+      ]);
     } on StubeProblem catch (e) {
       // Never redirect a selected list or its retry to the original defaults.
       if (selected != null ||
@@ -187,6 +215,11 @@ class _TasksState extends State<_Tasks> {
       notice = 'That list was removed.';
     }
     lists = available;
+    // An older server ignores the question and answers with the lists in use.
+    adds =
+        available.every((list) => list.kind != null) &&
+        removed.every((list) => list.until != null);
+    deleted = adds ? removed : [];
     selected = current.id;
     // With a change unconfirmed, the new revision may be its own.
     if (original != null &&
@@ -347,6 +380,7 @@ class _TasksState extends State<_Tasks> {
     }
     denied = true;
     lists = [];
+    deleted = [];
     selected = null;
     endEdit();
     endTask();
@@ -444,7 +478,13 @@ class _TasksState extends State<_Tasks> {
           message = 'This list still has tasks. Delete or clear them, then try again.';
           endEdit();
         } else if (e is StubeProblem && e.status == 400) {
-          message = 'Check the details and try again.';
+          message =
+              (edit == null ? null : reasonOf(e)) ??
+              'Check the details and try again.';
+        } else if (e is StubeProblem && e.status == 507) {
+          message =
+              'You have 20 lists of your own, which is the most that one '
+              'person can have. A deleted one counts for 30 days.';
         } else {
           conflicted = e is StubeProblem && e.status == 409;
           retry = save;
@@ -496,6 +536,13 @@ class _TasksState extends State<_Tasks> {
 
     unawaited(save());
   }
+
+  /// What the server says about a name that it refused.
+  String? reasonOf(StubeProblem problem) =>
+      switch (problem.extensions['errors']) {
+        [{'detail': final String detail}, ...] => detail,
+        _ => null,
+      };
 
   String listChanged(_ListInfo list) =>
       'Someone else changed this list. It is now “${list.name}”.';
@@ -651,10 +698,10 @@ class _TasksState extends State<_Tasks> {
     hold: true,
     controls: true,
     actions: () => [
-      if (idle && list != null && !isOwn(list)) ...[
+      if (idle && list != null && !isFixed(list)) ...[
         action(editListWord, () => beginEdit(_Edit.rename)),
         if (list.deletable == true)
-          action('Delete list', () => deleteList(list), destructive: true),
+          action('Delete list', () => removeList(list), destructive: true),
       ],
     ],
     child: child,
@@ -774,6 +821,74 @@ class _TasksState extends State<_Tasks> {
     );
   }
 
+  /// An added list goes with its tasks, so the person agrees first.
+  Future<void> removeList(_ListInfo list) async {
+    if (isOwn(list)) {
+      final tasks = list.tasks == 0
+          ? 'This deletes the list. It has no tasks.'
+          : 'This deletes the list with its ${countOf(list)}.';
+      final agreed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Delete “${list.name}”?'),
+          content: Text(
+            '$tasks You can restore it for 30 days under Deleted lists.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Delete list'),
+            ),
+          ],
+        ),
+      );
+      if (agreed != true || !mounted) return;
+    }
+    deleteList(list);
+  }
+
+  String countOf(_ListInfo list) =>
+      list.tasks == 1 ? '1 task' : '${list.tasks} tasks';
+
+  Future<void> restoreList() async {
+    final list = await showStubeChoiceSheet<_ListInfo, _ListInfo>(
+      context: context,
+      title: 'Deleted lists',
+      choices: deleted,
+      labelOf: (list) => list.name,
+      row: (context, list) => ListTile(
+        title: Text(list.name),
+        subtitle: inDeviceLocale(
+          Builder(
+            builder: (context) => Text(
+              '${countOf(list)}, until '
+              '${MaterialLocalizations.of(context).formatShortDate(list.until!.toLocal())}',
+            ),
+          ),
+        ),
+        trailing: TextButton(
+          onPressed: () => Navigator.pop(context, list),
+          child: Text('Restore', semanticsLabel: 'Restore ${list.name}'),
+        ),
+      ),
+    );
+    if (list == null || !mounted) return;
+    write(
+      'lists/${list.id}/restore',
+      null,
+      gone: '“${list.name}” cannot be restored any more.',
+      done: (_) {
+        clearDraft();
+        selected = list.id;
+        return 'Restored the list “${list.name}”.';
+      },
+    );
+  }
+
   void deleteList(_ListInfo list) {
     write(
       'lists/${list.id}',
@@ -786,7 +901,8 @@ class _TasksState extends State<_Tasks> {
         endEdit();
         clearDraft();
         selected = null;
-        return 'Deleted the list “${list.name}”.';
+        return 'Deleted the list “${list.name}”.'
+            '${isOwn(list) ? ' You can restore it under Deleted lists.' : ''}';
       },
     );
   }
@@ -807,6 +923,7 @@ class _TasksState extends State<_Tasks> {
           ? lists.singleWhere((row) => row.id == selected)
           : null;
       listName.text = original?.name ?? '';
+      onlyMe = true;
     });
   }
 
@@ -819,7 +936,13 @@ class _TasksState extends State<_Tasks> {
     final row = original;
     write(
       row == null ? 'lists' : 'lists/${row.id}',
-      {'name': name, if (row != null) 'revision': row.revision},
+      {
+        'name': name,
+        if (row != null)
+          'revision': row.revision
+        else if (adds)
+          'kind': onlyMe ? 'added' : 'shared',
+      },
       method: row == null ? 'post' : 'put',
       edit: editing,
       list: row,
@@ -965,8 +1088,8 @@ class _TasksState extends State<_Tasks> {
   }
 
   Widget audience(StubeTokens tokens) {
-    // A new list is for the household, whatever list is open.
-    final only = mine && editing == null;
+    // An older server makes a new list for the household, whatever list is open.
+    final only = mine && editing != _Edit.create;
     return Padding(
       padding: EdgeInsets.only(bottom: tokens.space2),
       child: Row(
@@ -985,6 +1108,41 @@ class _TasksState extends State<_Tasks> {
       ),
     );
   }
+
+  Widget whoSeesIt(StubeTokens tokens, bool enabled) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      SizedBox(height: tokens.space4),
+      Semantics(
+        header: true,
+        child: Text(
+          'Who sees it',
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+      ),
+      RadioGroup<bool>(
+        groupValue: onlyMe,
+        onChanged: (value) => setState(() => onlyMe = value!),
+        child: Column(
+          children: [
+            RadioListTile<bool>(
+              value: true,
+              enabled: enabled,
+              title: const Text('Only you'),
+            ),
+            RadioListTile<bool>(
+              value: false,
+              enabled: enabled,
+              title: const Text('Everyone in your household'),
+              subtitle: const Text(
+                'Except guests. They can also change the tasks and the list.',
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
 
   Widget conflictNote() => Semantics(liveRegion: true, child: Text(changed!));
 
@@ -1125,10 +1283,15 @@ class _TasksState extends State<_Tasks> {
                   onPressed: idle ? () => beginEdit(_Edit.create) : null,
                   child: const Text('New list'),
                 ),
-              if (!mine)
+              if (chosen == null || !isFixed(chosen))
                 TextButton(
                   onPressed: idle ? () => beginEdit(_Edit.rename) : null,
                   child: Text(editListWord),
+                ),
+              if (deleted.isNotEmpty)
+                TextButton(
+                  onPressed: idle ? () => unawaited(restoreList()) : null,
+                  child: const Text('Deleted lists'),
                 ),
             ],
             TextButton(
@@ -1137,7 +1300,11 @@ class _TasksState extends State<_Tasks> {
             ),
           ],
         ),
-        if (items != null && lists.any(isOwn)) audience(tokens),
+        // The form of a new list asks who sees it.
+        if (items != null &&
+            lists.any(isOwn) &&
+            !(adds && editing == _Edit.create))
+          audience(tokens),
         if (items != null && editing != null) ...[
           if (changed != null) conflictNote(),
           TextField(
@@ -1147,11 +1314,12 @@ class _TasksState extends State<_Tasks> {
             decoration: const InputDecoration(labelText: 'List name'),
             onSubmitted: enabled ? (_) => saveName() : null,
           ),
+          if (adds && editing == _Edit.create) whoSeesIt(tokens, enabled),
           Wrap(
             children: [
               if (editing == _Edit.rename && chosen?.deletable == true)
                 TextButton(
-                  onPressed: enabled ? () => deleteList(chosen!) : null,
+                  onPressed: enabled ? () => removeList(chosen!) : null,
                   child: const Text('Delete list'),
                 ),
               TextButton(
