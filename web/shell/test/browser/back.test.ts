@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { syncLocation } from "../../src/desktop/deeplink.ts";
 import { type LauncherApp, launcherApps } from "../../src/launcher/apps.ts";
+import { DynamicApps } from "../../src/launcher/dynamic.ts";
 import LauncherHost from "./LauncherHost.svelte";
 import { layerHook } from "../../../packages/ui/src/layer-hook.ts";
 import "@stube/tokens/tokens.css";
@@ -37,6 +38,7 @@ function phone(fullscreen = false) {
     () => Promise.resolve(Response.json({ items: [] })),
     { manifest: { ...manifestFixture, modules } },
   );
+  const discovery = new DynamicApps(shell, modules);
   const onhome = vi.fn();
   done.push(
     syncLocation(shell.windows, window, { compact: () => true, onhome }),
@@ -47,12 +49,16 @@ function phone(fullscreen = false) {
       shell,
       fullscreen,
       apps: launcherApps({ ...manifestFixture, modules }),
+      discovery,
       onopen: (app: LauncherApp) => {
         if (app.module) shell.windows.open(app.module);
       },
     },
   });
   done.push(() => unmount(view));
+  done.push(() => {
+    discovery.dispose();
+  });
   flushSync();
   const reopen = () =>
     userEvent.click(page.getByRole("button", { name: "Open launcher" }));
