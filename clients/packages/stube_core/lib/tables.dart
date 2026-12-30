@@ -31,5 +31,4 @@ export 'package:stube_api/stube_api.dart'
         TableRow,
         TableRowPage,
         TableTitle,
-        TablesApi,
-        StubeClient;
+        TablesApi;

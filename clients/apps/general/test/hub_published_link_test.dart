@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/tables.dart';
+import 'package:stube_module/stube_module.dart' show StubeClient;
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/fixture.dart';
