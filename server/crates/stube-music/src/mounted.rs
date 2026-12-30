@@ -1,17 +1,19 @@
 //! Reads the tags of songs in mounted folders, one at a time and behind uploads (files design
 //! D29). The track rows are the list of what is left, so a song has no job of its own.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::FutureExt as _;
 use serde::{Deserialize, Serialize};
 use stube_sdk::db::sqlx;
+use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
 use stube_sdk::jobs::{
     EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload, RecurringJob,
 };
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::time::OffsetDateTime;
-use stube_sdk::{Contributions, ModuleCtx, TxScope};
+use stube_sdk::{BoxFuture, Contributions, ModuleCtx, TxScope};
 use uuid::Uuid;
 
 /// The household job that reads the next songs from mounted folders.
@@ -54,7 +56,7 @@ impl JobPayload for MountedPayload {
     const KIND: &'static str = MOUNTED_JOB;
 }
 
-/// Registers the job and the schedule that finds a disk which came back.
+/// Registers the job, what wakes it and the schedule that finds a disk which came back.
 pub(crate) fn contribute(contributions: &mut Contributions) {
     contributions.add(
         JobKind::typed(mounted_job)
@@ -63,6 +65,41 @@ pub(crate) fn contribute(contributions: &mut Contributions) {
             .max_attempts(5),
     );
     contributions.add(RecurringJob::new(MOUNTED_JOB, MOUNTED_JOB, "*/5 * * * *").per_household());
+    contributions.add(EventSubscriber::new(
+        "music.mounts",
+        ["dev.stube.files.mount.updated"],
+        Arc::new(MountHandler),
+    ));
+}
+
+#[derive(Debug)]
+struct MountHandler;
+
+impl EventHandler for MountHandler {
+    fn handle<'a>(
+        &'a self,
+        tx: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let ctx = crate::index::module_context().ok_or_else(|| code("not-ready"))?;
+            let tx = tx.household_tx().ok_or_else(|| code("not-household"))?;
+            mount_updated(ctx, tx, event).await
+        })
+    }
+}
+
+/// Starts a run for a mount that may be read now: switched on, or found by a scan.
+async fn mount_updated(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    event: &EventEnvelope,
+) -> Result<(), ErrorCode> {
+    let switched_off = event.data["background_reading"] == false;
+    if switched_off || event.data["state"] == "unavailable" {
+        return Ok(());
+    }
+    enqueue(ctx, tx).await
 }
 
 /// Queues a run unless one waits already.
@@ -293,11 +330,12 @@ fn code(slug: &'static str) -> ErrorCode {
 mod tests {
     use std::time::Duration;
 
-    use stube_sdk::HouseholdId;
     use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
     use stube_sdk::db::sqlx;
+    use stube_sdk::events::{EventEnvelope, EventId};
     use stube_sdk::jobs::JobOutcome;
     use stube_sdk::scope::TxScope;
+    use stube_sdk::{GlobalId, HouseholdId};
     use uuid::Uuid;
 
     use super::{MOUNTED_JOB, MountedPayload, SHARE, Share};
@@ -605,6 +643,68 @@ mod tests {
         let known = home.song(known).await;
         assert_eq!((known.0.as_str(), known.3), ("indexed", false));
         assert_eq!(home.waiting().await, (2, 0));
+    }
+
+    /// Files tells of a mount; the households whose run waits then.
+    async fn woken_by(data: serde_json::Value) -> Vec<bool> {
+        let db = common::migrated().await;
+        let home = common::household(db.db(), "Home").await;
+        let next_door = common::household(db.db(), "Next door").await;
+        let jobs = common::production_music_jobs();
+        let world = common::world_with_jobs(db.db(), &common::Files::default(), jobs);
+        let event = EventEnvelope::new(
+            EventId::new(),
+            home,
+            "files",
+            "dev.stube.files.mount.updated",
+            GlobalId::from_parts("files", "mount", Uuid::now_v7()).unwrap(),
+            data,
+            stube_sdk::time::OffsetDateTime::now_utc(),
+        );
+        let scope = TxScope::for_event(home, event.id.uuid().to_string());
+        // Told twice before the run begins.
+        for _ in 0..2 {
+            let mut tx = common::begin_as(db.db(), &scope).await;
+            super::mount_updated(&world.music, &mut tx, &event)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+        let mut waiting = Vec::new();
+        for household in [home, next_door] {
+            let mut tx = common::begin(db.db(), household).await;
+            let runs: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM core.jobs \
+                 WHERE household_id = core.current_household() AND kind = $1",
+            )
+            .bind(MOUNTED_JOB)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            assert!(runs <= 1, "one run is enough");
+            waiting.push(runs == 1);
+        }
+        waiting
+    }
+
+    #[tokio::test]
+    async fn a_mount_that_is_switched_on_starts_a_run_in_its_household_only() {
+        let on = serde_json::json!({"state": "ready", "background_reading": true});
+        assert_eq!(woken_by(on).await, [true, false]);
+    }
+
+    #[tokio::test]
+    async fn a_mount_that_a_scan_found_again_starts_a_run() {
+        let back = serde_json::json!({"state": "ready", "scan": {}});
+        assert_eq!(woken_by(back).await, [true, false]);
+    }
+
+    #[tokio::test]
+    async fn a_mount_that_cannot_be_read_starts_no_run() {
+        for (state, on) in [("ready", Some(false)), ("unavailable", Some(true))] {
+            let data = serde_json::json!({"state": state, "background_reading": on});
+            assert_eq!(woken_by(data).await, [false, false], "{state}");
+        }
     }
 
     #[tokio::test]

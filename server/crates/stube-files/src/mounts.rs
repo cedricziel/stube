@@ -1436,15 +1436,20 @@ pub async fn change(
     let not_found = || Problem::core(CoreProblem::NotFound);
     let mount = mount_uuid(id).ok_or_else(not_found)?;
     let mut tx = ctx.begin(&TxScope::from_principal(principal)?).await?;
-    sqlx::query(
+    let changed: Option<(Uuid, String)> = sqlx::query_as(
         "UPDATE m_files.mounts SET background_reading = $2 \
-         WHERE household_id = core.current_household() AND id = $1",
+         WHERE household_id = core.current_household() AND id = $1 AND background_reading <> $2 \
+         RETURNING folder_id, state",
     )
     .bind(mount)
     .bind(change.background_reading)
-    .execute(tx.conn())
+    .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
+    if let Some((folder, state)) = changed {
+        let on = change.background_reading;
+        events::mount_switched(ctx, &mut tx, mount, folder, &state, on).await?;
+    }
     tx.commit().await?;
     (items(ctx, principal, Some(mount)).await?.pop()).ok_or_else(not_found)
 }
