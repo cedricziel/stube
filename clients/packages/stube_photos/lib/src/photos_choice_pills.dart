@@ -122,7 +122,9 @@ class _PhotosChoicePillsState<T> extends State<PhotosChoicePills<T>> {
     final padding = EdgeInsets.symmetric(horizontal: tokens.space5);
     // At large text a pill past the edge would be cut off, so they take more lines.
     if (stubeLargeText(context)) {
-      return Padding(
+      // From the start, where the page's title and text are.
+      return Container(
+        alignment: AlignmentDirectional.centerStart,
         padding: padding,
         child: Wrap(spacing: tokens.space2, children: pills),
       );
