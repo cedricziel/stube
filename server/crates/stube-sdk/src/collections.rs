@@ -20,7 +20,7 @@
 use crate::{
     AccountId, BoxFuture, Contributions, CoreProblem, GlobalId, HouseholdTx, ModuleCtx, Principal,
     Problem, TxScope,
-    authz::{AuthzTypeDef, ObjectRef, SubjectRef, SubjectType, TupleKey, TupleWrite},
+    authz::{AuthzError, AuthzTypeDef, ObjectRef, SubjectRef, SubjectType, TupleKey, TupleWrite},
     db::sqlx::{self, AssertSqlSafe},
     events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber},
     jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob},
@@ -76,6 +76,58 @@ const fn plain(table: &str) {
 
 fn home(tx: &HouseholdTx) -> ObjectRef {
     ObjectRef::new("core/household", tx.household().uuid())
+}
+
+/// Holds back every change of members and access until the end of the transaction. An `open`
+/// that will write calls it after [`Collections::open`] and before it reads any other right,
+/// so that what is saved was allowed when it was saved. Requests that hold it do not wait for
+/// each other. A request that only reads does not need it.
+///
+/// A request that changes access itself, such as one that adds or deletes a collection, first
+/// calls [`Authz::write`](crate::authz::Authz::write) without tuples, which holds it alone.
+/// Two requests that both held it with others would wait for each other. Every other lock
+/// comes after this one.
+///
+/// # Errors
+/// Answers `unauthenticated`, as the server does before a request, when the caller has left the
+/// household meanwhile, `forbidden` when their role allows less now, and `not-ready` when the
+/// wait takes too long. Propagates database and authorization failures.
+pub async fn hold_access(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+) -> Result<(), Problem> {
+    let account = principal
+        .account_id()
+        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+    let (authz, household) = (ctx.authz()?, [home(tx)]);
+    let held: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM core.authz_revisions WHERE household_id=$1 FOR SHARE")
+            .bind(tx.household().uuid())
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|error| Problem::from(AuthzError::of_wait(&error)))?;
+    if held.is_none() {
+        // Nobody has changed anything here yet, so there is no row to share.
+        authz.write(tx, principal, &[], &[]).await?;
+    }
+    // The principal has the role from the start of the request.
+    if authz
+        .check_batch_as(tx, account, "view", &household)
+        .await?
+        != [true]
+    {
+        return Err(Problem::core(CoreProblem::Unauthenticated));
+    }
+    if authz.check(tx, principal, "edit", &household[0]).await?
+        && authz
+            .check_batch_as(tx, account, "edit", &household)
+            .await?
+            != [true]
+    {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    Ok(())
 }
 
 impl Collections {

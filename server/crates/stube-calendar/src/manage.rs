@@ -174,7 +174,7 @@ pub(crate) fn answer(status: u16, body: &impl Serialize) -> Result<StoredRespons
 
 /// What both routes and both tools ask before anything else.
 pub(crate) async fn open(ctx: &ModuleCtx, principal: &Principal) -> Result<Store, Problem> {
-    let store = Store::open(ctx, principal, true).await?;
+    let store = Store::alone(ctx, principal).await?;
     // The answer names a calendar and counts its events.
     store.readable()?;
     Ok(store)

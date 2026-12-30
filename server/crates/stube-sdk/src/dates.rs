@@ -173,7 +173,7 @@ mod tests {
 
     impl Module for Offering {
         fn manifest(&self) -> Manifest {
-            Manifest::new("contacts", "0.1.0").contract("^1.51")
+            Manifest::new("contacts", "0.1.0").contract("^1.53")
         }
 
         fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
