@@ -1,0 +1,57 @@
+# Design
+
+## D1. What is kept
+
+One record for each unsaved draft: the text, the name, the note, the folder and version it began from, and for a new note its `Idempotency-Key`. Nothing else: no saved note, no earlier text, no list of notes. Everything a person could read is encrypted.
+
+The record is written shortly after typing pauses, and again when the page is hidden. It is deleted when the server confirms exactly this text. When the person typed on meanwhile, the record of the newer text stays.
+
+## D2. What the key protects
+
+The browser creates an AES-GCM key that scripts can use but cannot read out. Key and records are in IndexedDB, one key for each server, account and household. This is an exception for unsaved text only. Whoever can use the signed-in browser can read the notes from the server anyway.
+
+| It protects against | It does not protect against |
+| --- | --- |
+| Reading the text in a list of the browser's storage | Someone who can use the browser's developer tools or run code in the page |
+| Another account in Stube seeing the text, or that there is any | Someone who copies the browser profile or the disk: the key is in it |
+| Text or titles in logs and error reports | A browser extension that may read the page |
+
+A locked copy with a passphrase stays the choice for a device others can open.
+
+## D3. Whose text it is
+
+The browser separates servers by their address. Within one, a record is found only by a hash of server, account and household. Notes asks for the signed-in person's records and for no others, and never counts or mentions the rest. A record is opened only after the session was checked.
+
+## D4. Two tabs
+
+Each open draft has its own record and holds a browser lock while its page lives. Another tab leaves a locked record alone. When a page is gone, the next Notes window takes its record over. So no tab replaces the text of another.
+
+## D5. Coming back
+
+Notes reads the note from the server first.
+
+- The server has this text: the record is deleted.
+- The version is the one the text began from: the text goes back into the page and saves as usual.
+- The note changed meanwhile: the rules of `notes-daily-use` apply. The text they began from comes from the note's versions. When it cannot be read, both texts are kept.
+- A new note: the creation is sent again with its key. Once the key is too old to repeat, Notes asks before it makes the note.
+- Access ended, or the note is gone: Notes shows the person's own text with **Copy text** and **Save as a new note**, in a notebook they choose. It is deleted after either. The answer does not say which of the two happened.
+
+## D6. Signing out
+
+The person is asked: "This text is only on this device." **Save first** opens Notes, which sends the text. **Sign out and delete** deletes the person's records. **Cancel** stays signed in. A session that merely ended deletes nothing.
+
+The shell knows only whether the signed-in person has such records and how to delete them. Saving stays in Files. Hub learns the same yes or no from the page, because its sign-out also works while no page is open. It deletes the records through its empty page at the server's address. It never deletes those of another person.
+
+Switching households keeps the records.
+
+## D7. When the browser refuses
+
+Without storage, Notes works as before and says that unsaved text is not kept on this device. The same holds when a write fails later. The browser still asks before a reload.
+
+Some browsers delete the storage of a site that was not used for a while, and any browser may when the disk is full. Notes asks the browser to keep it, and the guide says that it is no backup.
+
+## Risks
+
+- The words typed in the last moment before a crash can be missing.
+- Text of a person who never signs in again stays, encrypted, until the browser's data is deleted.
+- Hub on iOS and Android must be checked on a simulator or a device, since the tests run in Chromium.

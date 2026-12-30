@@ -54,6 +54,7 @@ Rollback: restore the backup made before the update with the previous image. Not
 - The 200 are counted after access is checked. So `truncated` says nothing about notes the person may not view.
 - A match opens the note at the top: the answer has an excerpt but no place in the text.
 - The box is loaded once the notebook shows, not with the start of Files.
+- **Known gap.** An assistant can search only the whole household, not one notebook. The search of the core over MCP takes no folder.
 
 ## D4. Links and tags
 
