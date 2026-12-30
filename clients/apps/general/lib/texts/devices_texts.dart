@@ -179,6 +179,9 @@ abstract class DevicesTexts {
   /// The connection [name] stays.
   String keeps(String name);
 
+  /// An app that is not chosen leaves an Apple device, because a new file replaces the old one.
+  String get leftOut;
+
   /// While the setup opens.
   String get openingSetUp;
 
@@ -403,6 +406,9 @@ class EnglishDevicesTexts extends DevicesTexts {
   @override
   String keeps(String name) =>
       'A connection called $name opens an app that you did not choose here, so it stays. You can disconnect it in the list of connected phones.';
+  @override
+  String get leftOut =>
+      'An app that you leave out is removed from this device if a setup added it before.';
   @override
   String get openingSetUp => 'Opening the setup';
   @override

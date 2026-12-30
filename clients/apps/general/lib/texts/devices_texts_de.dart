@@ -243,6 +243,11 @@ class GermanDevicesTexts extends DevicesTexts {
     'Eine Verbindung namens $name öffnet eine App, die Sie hier nicht ausgewählt haben, und bleibt deshalb bestehen. Sie können sie in der Liste der verbundenen Handys trennen.',
   );
   @override
+  String get leftOut => _say(
+    'Eine App, die du weglässt, wird von diesem Gerät entfernt, wenn eine frühere Einrichtung sie dort hinzugefügt hat.',
+    'Eine App, die Sie weglassen, wird von diesem Gerät entfernt, wenn eine frühere Einrichtung sie dort hinzugefügt hat.',
+  );
+  @override
   String get openingSetUp => 'Die Einrichtung wird geöffnet';
   @override
   String goOn({required bool replaces}) =>
