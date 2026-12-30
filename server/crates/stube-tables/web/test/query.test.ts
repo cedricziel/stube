@@ -51,6 +51,25 @@ function filterValue(view: View) {
   return view.getByLabelText<HTMLInputElement>("Filter value");
 }
 
+test("web_search_landmark_contains_filter_and_sort_controls", async () => {
+  await page.viewport(360, 740);
+  const fake = new Fake();
+  fake.tables = [inventory];
+  fake.rows.set(tableId, [drill]);
+  const { view } = open(fake, `/table/${tableId}`);
+  await view.findByText("Drill");
+  const search = view.getByRole("search", { name: "Filter and sort" });
+  const controls = within(search);
+  expect(
+    controls.getByRole("combobox", { name: "Filter column" }),
+  ).toBeTruthy();
+  expect(controls.getByLabelText("Filter value")).toBeTruthy();
+  expect(controls.getByRole("combobox", { name: "Sort by" })).toBeTruthy();
+  expect(
+    controls.getByRole("combobox", { name: "Sort direction" }),
+  ).toBeTruthy();
+});
+
 test("web_filter_sort_share_export_and_revoke", async () => {
   await page.viewport(1100, 800);
   const fake = new Fake();

@@ -59,7 +59,7 @@ If someone else changed the same row, table or sharing first, Tables keeps your 
 - A stale share change refreshes the table and grants, shows the latest sharing settings and says **Someone else changed this table.** Then try again.
 - In Hub a stale row or schema change keeps your typing and offers **Reload latest**. Choosing **Reload latest** loads the latest saved table or row, so enter your change again if it was not kept. Then try the change again with **Add**, **Save** or **Delete row**, or select **Cancel**.
 
-If the web cannot confirm a change, the dialog offers **Try again** and repeats the same change with the same retry key while keeping your fields. If it says a change is too old to repeat, check the table, rows or sharing before saving again because it may have worked. If Hub says it could not save, close the form, select **Refresh** and check the grid before trying again because the save may have reached the server.
+If the web cannot confirm a change, the dialog offers **Try again** and repeats the same change with the same retry key while keeping your fields. If it says a change is too old to repeat, check the table, rows or sharing before saving again because it may have worked. If Hub says it could not save, retrying an unchanged new table or new row in the same open form reuses the same request for up to 23 hours. Changing values or reopening the form creates a new request and can duplicate a save that already reached the server. Select **Refresh** and check the table or rows before retrying after that time, after changing values or after reopening.
 
 ## Export a copy
 
