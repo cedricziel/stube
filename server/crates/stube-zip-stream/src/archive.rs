@@ -234,6 +234,37 @@ impl<W: AsyncWrite + Unpin> Archive<W> {
         path: &str,
         modified_at: OffsetDateTime,
         size: u64,
+        body: S,
+    ) -> io::Result<()>
+    where
+        S: Stream<Item = Result<Bytes, E>> + Unpin,
+        E: std::error::Error + Send + Sync + 'static,
+    {
+        self.add_streamed_with(path, modified_at, size >= MAX32, body)
+            .await
+    }
+
+    /// An entry read from `body` whose length is not known beforehand. It uses a ZIP64 local
+    /// header and 64-bit descriptor so any length fits; the central directory still writes
+    /// 32-bit fields for values that fit them.
+    pub(crate) async fn add_streamed_unknown<S, E>(
+        &mut self,
+        path: &str,
+        modified_at: OffsetDateTime,
+        body: S,
+    ) -> io::Result<()>
+    where
+        S: Stream<Item = Result<Bytes, E>> + Unpin,
+        E: std::error::Error + Send + Sync + 'static,
+    {
+        self.add_streamed_with(path, modified_at, true, body).await
+    }
+
+    async fn add_streamed_with<S, E>(
+        &mut self,
+        path: &str,
+        modified_at: OffsetDateTime,
+        wide: bool,
         mut body: S,
     ) -> io::Result<()>
     where
@@ -242,7 +273,6 @@ impl<W: AsyncWrite + Unpin> Archive<W> {
     {
         let name = Self::name_of(path)?;
         let at = Stamp::of(modified_at);
-        let wide = size >= MAX32;
         let offset = self.offset;
         self.put(&Self::local(&name, at, wide, None)).await?;
         let mut crc = crc32fast::Hasher::new();
@@ -260,16 +290,7 @@ impl<W: AsyncWrite + Unpin> Archive<W> {
             self.offset += chunk.len() as u64;
         }
         let crc = crc.finalize();
-        let mut descriptor = Vec::with_capacity(24);
-        put32(&mut descriptor, DESCRIPTOR);
-        put32(&mut descriptor, crc);
-        if wide {
-            put64(&mut descriptor, length);
-            put64(&mut descriptor, length);
-        } else {
-            put32(&mut descriptor, field32(length));
-            put32(&mut descriptor, field32(length));
-        }
+        let descriptor = Self::descriptor(crc, length, wide);
         self.put(&descriptor).await?;
         self.members.push(Member {
             name,
@@ -282,6 +303,20 @@ impl<W: AsyncWrite + Unpin> Archive<W> {
             folder: false,
         });
         Ok(())
+    }
+
+    fn descriptor(crc: u32, length: u64, wide: bool) -> Vec<u8> {
+        let mut descriptor = Vec::with_capacity(24);
+        put32(&mut descriptor, DESCRIPTOR);
+        put32(&mut descriptor, crc);
+        if wide {
+            put64(&mut descriptor, length);
+            put64(&mut descriptor, length);
+        } else {
+            put32(&mut descriptor, field32(length));
+            put32(&mut descriptor, field32(length));
+        }
+        descriptor
     }
 
     fn central(member: &Member) -> Vec<u8> {
@@ -404,6 +439,76 @@ mod tests {
 
     fn u32_at(bytes: &[u8], at: usize) -> u32 {
         u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+    }
+
+    fn u64_at(bytes: &[u8], at: usize) -> u64 {
+        u64::from_le_bytes([
+            bytes[at],
+            bytes[at + 1],
+            bytes[at + 2],
+            bytes[at + 3],
+            bytes[at + 4],
+            bytes[at + 5],
+            bytes[at + 6],
+            bytes[at + 7],
+        ])
+    }
+
+    #[test]
+    fn an_unknown_length_entry_uses_zip64_at_the_32_bit_boundary() {
+        let stamp = Stamp::of(OffsetDateTime::UNIX_EPOCH);
+        let name = b"rows.jsonl";
+        let header = Archive::<tokio::io::DuplexStream>::local(name, stamp, true, None);
+        assert_eq!(u16_at(&header, 4), VERSION_ZIP64);
+        assert_eq!(u16_at(&header, 6) & DESCRIPTOR_FOLLOWS, DESCRIPTOR_FOLLOWS);
+        assert_eq!(
+            (u32_at(&header, 18), u32_at(&header, 22)),
+            (u32::MAX, u32::MAX)
+        );
+        let header_extra = 30 + name.len();
+        assert_eq!(u16_at(&header, header_extra), ZIP64_FIELD);
+        assert_eq!(u16_at(&header, header_extra + 2), 16);
+        assert_eq!(u64_at(&header, header_extra + 4), 0);
+        assert_eq!(u64_at(&header, header_extra + 12), 0);
+
+        for size in [MAX32 - 1, MAX32, MAX32 + 1] {
+            let member = Member {
+                name: name.to_vec(),
+                stamp,
+                crc: 7,
+                size,
+                offset: 0,
+                wide: true,
+                descriptor: true,
+                folder: false,
+            };
+            let central = Archive::<tokio::io::DuplexStream>::central(&member);
+            assert_eq!(u16_at(&central, 6), VERSION_ZIP64);
+            let extra = 46 + name.len();
+            let descriptor = Archive::<tokio::io::DuplexStream>::descriptor(7, size, true);
+            assert_eq!(u32_at(&descriptor, 0), DESCRIPTOR);
+            assert_eq!(u64_at(&descriptor, 8), size);
+            assert_eq!(u64_at(&descriptor, 16), size);
+            if size < MAX32 {
+                let size32 = u32::try_from(size).unwrap_or(u32::MAX);
+                assert_eq!(
+                    (u32_at(&central, 20), u32_at(&central, 24)),
+                    (size32, size32)
+                );
+                assert_eq!(usize::from(u16_at(&central, 30)), stamp.extra().len());
+                assert_eq!(&central[extra..], stamp.extra().as_slice());
+            } else {
+                assert_eq!(
+                    (u32_at(&central, 20), u32_at(&central, 24)),
+                    (u32::MAX, u32::MAX)
+                );
+                assert_eq!(u16_at(&central, extra), ZIP64_FIELD);
+                assert_eq!(u16_at(&central, extra + 2), 16);
+                assert_eq!(u64_at(&central, extra + 4), size);
+                assert_eq!(u64_at(&central, extra + 12), size);
+                assert_eq!(usize::from(u16_at(&central, 30)), 20 + stamp.extra().len());
+            }
+        }
     }
 
     /// The end of central directory record is the last 22 bytes; the rest is the ZIP64 part.

@@ -125,6 +125,28 @@ where
     zip.add_streamed(path, modified_at, size, body).await
 }
 
+/// Writes an entry from `body` whose length is not known beforehand, chunk by chunk. The entry
+/// uses a ZIP64 local header and a 64-bit descriptor so a body of any size fits; the central
+/// directory keeps 32-bit fields where the final size and offset fit. A chunk that fails ends
+/// the entry with an error and leaves the archive unfinished.
+///
+/// # Errors
+///
+/// The body or the pipe failed.
+pub async fn write_stream<W, S, E>(
+    zip: &mut Archive<W>,
+    path: &str,
+    modified_at: OffsetDateTime,
+    body: S,
+) -> io::Result<()>
+where
+    W: AsyncWrite + Unpin,
+    S: Stream<Item = Result<Bytes, E>> + Unpin,
+    E: std::error::Error + Send + Sync + 'static,
+{
+    zip.add_streamed_unknown(path, modified_at, body).await
+}
+
 /// Finishes the archive.
 ///
 /// # Errors
