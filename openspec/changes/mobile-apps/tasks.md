@@ -675,3 +675,7 @@ Requires: photos-album-leave-household group 1
 
 - [x] 63.1 Let buttons follow the words at large text, give wrapped button labels room, and head the photo access page like the others. Failing tests in `clients/packages/stube_ui/test/large_text_test.dart` and `clients/apps/photos/test/large_text_test.dart`.
 - [x] 63.2 Name the server on the sign-in step without `https://` and break it only at dots. Failing test `a server that was just found` in `clients/packages/stube_ui/test/large_text_test.dart`.
+
+## 64. Photos app: a locked account at app start (scope `app-photos`)
+
+- [x] 64.1 Keep the loading screen and ask again for up to 30 seconds when another task holds the account's lock as the app starts. Failing tests in the group `a locked account at app start` in `clients/apps/photos/test/app_root_restore_test.dart`.

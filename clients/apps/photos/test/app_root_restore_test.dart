@@ -17,7 +17,7 @@ const _third = 'https://third.example.org';
 /// Sessions whose restore answers what the test scripts, so each result can be shown without
 /// arranging the files that would produce it.
 class _Scripted extends AccountSessions {
-  _Scripted(this.result, Directory base, SecretStore secrets)
+  _Scripted(this.result, Directory base, SecretStore secrets, [this.first])
     : super(
         base: base,
         secrets: secrets,
@@ -25,12 +25,18 @@ class _Scripted extends AccountSessions {
       );
 
   final RestoreResult result;
+
+  /// What the first restores answer instead of [result].
+  final List<RestoreResult>? first;
   final restored = <List<Server>>[];
 
   @override
   Future<RestoreResult> restore(List<Server> servers) async {
     restored.add(servers);
-    return result;
+    final early = first;
+    return early != null && restored.length <= early.length
+        ? early[restored.length - 1]
+        : result;
   }
 }
 
@@ -58,12 +64,14 @@ void main() {
     RestoreResult result, {
     List<Server>? servers,
     http.Client? network,
+    List<RestoreResult>? first,
+    bool waitForLock = true,
   }) async {
     await real(
       tester,
       () => phone.seed(servers: servers ?? [serverAt(home)], signIn: false),
     );
-    late _Scripted sessions;
+    _Scripted? made;
     await tester.pumpWidget(
       StubeApp(
         httpClient: network ?? silentNetwork(),
@@ -71,15 +79,84 @@ void main() {
         secrets: phone.secrets,
         lockTimeout: const Duration(milliseconds: 200),
         createSessions: (base) =>
-            sessions = _Scripted(result, base, phone.secrets),
+            made = _Scripted(result, base, phone.secrets, first),
       ),
     );
-    await settle(tester);
-    return sessions;
+    final locked = result.unavailable.any(
+      (entry) => entry.reason == UnavailableReason.accountLocked,
+    );
+    // A lock that is waited for keeps the loading screen: wait for the first answer only.
+    await settle(
+      tester,
+      done: waitForLock ? null : () => made?.restored.isNotEmpty ?? false,
+    );
+    if (waitForLock && locked) {
+      // A lock is waited for before it is said.
+      await tester.pump(const Duration(seconds: 31));
+      await settle(tester);
+    }
+    return made!;
   }
 
   Finder text(String value) => find.text(value);
   Finder button(String label) => find.widgetWithText(FilledButton, label);
+
+  group('a locked account at app start', () {
+    const inUse = 'Another task is using your account. Try again in a moment.';
+    final locked = RestoreResult(
+      unavailable: [_unavailable(UnavailableReason.accountLocked)],
+    );
+
+    Future<void> wait(WidgetTester tester, int seconds) async {
+      for (var i = 0; i < seconds; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(seconds: 1));
+      }
+    }
+
+    testWidgets('opens_by_itself_once_the_lock_is_free', (tester) async {
+      final session = await real(tester, () => phone.seed());
+      await tester.pumpWidget(const SizedBox());
+      final sessions = await pumpResult(
+        tester,
+        RestoreResult(sessions: [session!]),
+        first: [locked, locked],
+        waitForLock: false,
+      );
+      expect(text(inUse), findsNothing);
+
+      await wait(tester, 5);
+
+      expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
+      expect(sessions.restored, hasLength(3));
+    });
+
+    testWidgets('says_so_only_after_half_a_minute', (tester) async {
+      final sessions = await pumpResult(tester, locked, waitForLock: false);
+      await wait(tester, 20);
+      expect(text(inUse), findsNothing);
+
+      await wait(tester, 11);
+
+      expect(text(inUse), findsOneWidget);
+      expect(button('Try again'), findsOneWidget);
+      final asked = sessions.restored.length;
+      await wait(tester, 10);
+      expect(sessions.restored, hasLength(asked));
+    });
+
+    testWidgets('leaving_ends_the_retries', (tester) async {
+      final sessions = await pumpResult(tester, locked, waitForLock: false);
+      final asked = sessions.restored.length;
+
+      await tester.pumpWidget(const SizedBox());
+      await wait(tester, 10);
+
+      expect(sessions.restored, hasLength(asked));
+    });
+  });
 
   group('which screen wins', () {
     testWidgets('a_live_session_beats_everything_else', (tester) async {

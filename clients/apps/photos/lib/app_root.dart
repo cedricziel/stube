@@ -1360,6 +1360,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   @override
   void dispose() {
     _bindingRetry?.cancel();
+    _lockPatience?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _backupNews?.dispose();
     _newPhotosPacer.dispose();
@@ -2097,46 +2098,75 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
     final launch = _firstRestore;
     _firstRestore = false;
-    final RestoreResult result;
-    try {
-      result = await services.sessions.restore(services.registry.servers);
-    } on Object {
-      _show(turn, _TryAgain(_says.signInUnreadable));
-      return;
-    }
-    _retainNativeUploads(result);
-    final Selection selection;
-    if (result.storage == RestoreStorage.ok) {
+    // Another task can hold the account's lock as the app starts, so it is waited for.
+    var patient = launch;
+    final patience = launch
+        ? (_lockPatience = Timer(_lockWait, () => patient = false))
+        : null;
+    late _Page page;
+    while (true) {
+      final RestoreResult result;
       try {
-        selection = await _usableSelection(services, result);
-      } on SelectionUnavailable {
-        _show(turn, _TryAgain(_says.choiceUnreadable));
+        result = await services.sessions.restore(services.registry.servers);
+      } on Object {
+        patience?.cancel();
+        _show(turn, _TryAgain(_says.signInUnreadable));
         return;
       }
-    } else {
-      selection = Selection.none;
-      _suppressedAccounts = const {};
+      _retainNativeUploads(result);
+      final Selection selection;
+      if (result.storage == RestoreStorage.ok) {
+        try {
+          selection = await _usableSelection(services, result);
+        } on SelectionUnavailable {
+          patience?.cancel();
+          _show(turn, _TryAgain(_says.choiceUnreadable));
+          return;
+        }
+      } else {
+        selection = Selection.none;
+        _suppressedAccounts = const {};
+      }
+      final usable = _withoutSuppressed(result, _suppressedAccounts);
+      _restoredSessions = usable.storage == RestoreStorage.ok
+          ? usable.sessions
+          : const [];
+      _unavailableAccounts = usable.storage == RestoreStorage.ok
+          ? usable.unavailable
+          : const [];
+      _signedOutAccounts = usable.storage == RestoreStorage.ok
+          ? usable.signedOut
+          : const [];
+      page = _route(
+        usable,
+        services.registry,
+        selection,
+        signOutNotice: signOutNotice,
+      );
+      final held = page;
+      // With another account to open, waiting would only hide it.
+      if (!patient ||
+          held is! _TryAgain ||
+          held.message != _says.accountInUse ||
+          held.openable.isNotEmpty) {
+        break;
+      }
+      await Future<void>.delayed(_lockRetry);
+      if (!_isCurrent(turn)) {
+        patience?.cancel();
+        return;
+      }
     }
-    final usable = _withoutSuppressed(result, _suppressedAccounts);
-    _restoredSessions = usable.storage == RestoreStorage.ok
-        ? usable.sessions
-        : const [];
-    _unavailableAccounts = usable.storage == RestoreStorage.ok
-        ? usable.unavailable
-        : const [];
-    _signedOutAccounts = usable.storage == RestoreStorage.ok
-        ? usable.signedOut
-        : const [];
-    final page = _route(
-      usable,
-      services.registry,
-      selection,
-      signOutNotice: signOutNotice,
-    );
+    patience?.cancel();
     _launchBind = launch;
     _show(turn, page);
     _launchBind = false;
   }
+
+  /// How long a locked account is waited for at app start, and how often it is asked for.
+  static const _lockWait = Duration(seconds: 30);
+  static const _lockRetry = Duration(seconds: 2);
+  Timer? _lockPatience;
 
   /// Whether the file holds a server the person chose to follow, usable or not.
   bool _followsStored = false;

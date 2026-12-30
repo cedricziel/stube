@@ -459,6 +459,12 @@ After a restore the app SHALL show the first that applies: a retry page when acc
 - **WHEN** account storage is busy and an account is selected
 - **THEN** the retry page shows and the selection is not read
 
+#### Scenario: The account is locked as the app starts
+
+- **WHEN** another task holds the only account's lock as the app starts
+- **THEN** the loading screen stays while the app asks again for up to 30 seconds, and opens the account once the lock is free; after that it says another task is using the account, with Try again
+- **AND** with another account to open, the page and its "Open <other>" choices show at once
+
 ### Requirement: An unusable selection is ignored, not repaired
 
 A pending server that no saved server names, and a selected account that restore did not return, SHALL be ignored for that run, said once in the log as a code without the address, and left in the file. When the file cannot be read the app SHALL route as if nothing was chosen and SHALL refuse every change to the file until it can be read.
