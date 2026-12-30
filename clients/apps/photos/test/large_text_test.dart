@@ -1,13 +1,20 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/library_source.dart' show LibraryAccess;
 import 'package:photos/photos_backup_onboarding.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import '../../../packages/stube_ui/test/support/large_text.dart';
 import 'support/bundled_font.dart';
 import 'support/onboarding_ports.dart';
+import 'support/send_copy_fixture.dart';
 
 /// Every page of the app at 320 wide and 200% text.
 void main() {
@@ -47,5 +54,46 @@ void main() {
       tester.getRect(find.text('Allow access')).top,
       greaterThan(tester.getRect(explanation).bottom),
     );
+  });
+
+  testWidgets('a video that cannot be played', (tester) async {
+    useLargeTextPhone(tester);
+    final locks = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('photos-large-text'),
+    ))!;
+    addTearDown(() => locks.deleteSync(recursive: true));
+    final session = (await tester.runAsync(() => sendCopySession(locks)))!;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: PhotosVideoPage(
+          assetId: 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-000000000001',
+          session: session,
+          isCurrent: () => true,
+          createClient: ({required session, required isCurrent}) =>
+              OwnerAlbumContentsClient(
+                session: session,
+                httpClient: MockClient((_) async => http.Response('', 200)),
+                isCurrent: isCurrent,
+                onAuthenticationFailure: (_) async {},
+                endSessionOnAuthenticationFailure: false,
+              ),
+          onReauthenticationRequired: () {},
+        ),
+      ),
+    );
+    // No player in a test, so opening it fails.
+    for (var i = 0; i < 40; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    expect(find.text("Can't play this video"), findsOneWidget);
+    expectReadable(tester);
+    await tester.ensureVisible(find.text('Try again'));
+    await tester.pump();
+    expect(find.text('Try again').hitTestable(), findsOneWidget);
   });
 }
