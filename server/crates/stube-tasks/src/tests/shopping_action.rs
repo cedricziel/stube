@@ -392,13 +392,13 @@ async fn shopping_action_indexes_once() {
         403,
         "urn:stube:problem:forbidden",
     );
-    assert!(search.indexed().is_empty());
+    assert_eq!(search.indexed(), Vec::<GlobalId>::new());
 
     let first = purchase(&ctx, &actor, "run-once", list, "Rice")
         .await
         .unwrap();
     let expected = GlobalId::from_parts("tasks", "item", first).unwrap();
-    assert_eq!(search.indexed(), [expected.clone()]);
+    assert_eq!(search.indexed().as_slice(), std::slice::from_ref(&expected));
 
     let replay = purchase(&ctx, &actor, "run-once", list, "Rice")
         .await
