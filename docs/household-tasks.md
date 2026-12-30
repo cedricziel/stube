@@ -127,7 +127,7 @@ Sign in to Hub on your paired iPhone and select your household. Open Hub on the 
 
 Scroll to the bottom of **Lists** to check the version and build installed on your Watch. If weekly tasks are unavailable, update Hub on your iPhone and open it again.
 
-Tap the circular arrow to refresh. Use Hub on your phone or the web to check off an item or complete a chore. When offline, the open list can show one-time items for up to five minutes after the last refresh. Weekly tasks require a connection.
+Tap the circular arrow to refresh. Tap a one-time item to check it off. Once Hub confirms the change, the item moves to **Done**. Tap it there to undo. If the result is uncertain, refresh and tap the retry arrow on the unchanged item. Complete recurring chores on your phone or the web. When offline, the open list can show one-time items for up to five minutes after the last refresh. Weekly tasks require a connection.
 
 <!-- contributors -->
 

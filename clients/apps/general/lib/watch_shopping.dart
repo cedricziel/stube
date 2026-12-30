@@ -14,7 +14,7 @@ void watchSignedOut() {
   watchChannel.setMethodCallHandler((_) async => {'status': 'signedOut'});
 }
 
-/// Reads only shared shopping data for one lifetime of a Hub household.
+/// Handles shared shopping requests for one lifetime of a Hub household.
 final class WatchShopping {
   /// [api] must stop supplying credentials when the household stops being current.
   WatchShopping(this.api, this.household);
@@ -68,6 +68,28 @@ final class WatchShopping {
           ? <ShoppingItem>[]
           : await tasks.listShoppingAll(listId: selected).toList();
       if (stale()) return {'status': 'reset'};
+      if (args.containsKey('item')) {
+        if (selected == null ||
+            args['list'] != selected ||
+            args['key'] is! String) {
+          return {'status': 'denied'};
+        }
+        final item = items.where((row) => row.id == args['item']).firstOrNull;
+        if (item == null) return {'status': 'denied'};
+        if (args['revision'] != item.revision.toString() ||
+            args['checked'] != (!item.checked).toString()) {
+          return {'status': 'conflict'};
+        }
+        await api.put<ShoppingItem>(
+          '/api/tasks/v1/shopping/${item.id}/checked',
+          body: {'checked': !item.checked, 'revision': item.revision},
+          idempotencyKey: args['key']! as String,
+          decode: (json) =>
+              ShoppingItem.fromJson(json! as Map<String, dynamic>),
+        );
+        if (stale()) return {'status': 'reset'};
+        return await read({'context': _context, 'list': selected});
+      }
       final chores = selected == null
           ? <WeeklyChore>[]
           : await tasks.listChoresAll(listId: selected).toList();
@@ -93,6 +115,7 @@ final class WatchShopping {
         'status': switch (e.status) {
           401 => 'signedOut',
           403 || 404 => 'denied',
+          409 || 412 => 'conflict',
           410 => 'reset',
           _ => 'unavailable',
         },

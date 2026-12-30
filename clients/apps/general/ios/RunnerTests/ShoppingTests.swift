@@ -237,3 +237,42 @@ extension ShoppingTests {
     #expect(reader.page?.name == "Bakery")
   }
 }
+
+extension ShoppingTests {
+  @Test func checkAndUndoRespectRevision() throws {
+    var reader = Shopping()
+    let first = reader.begin()
+    reader.receive(response, for: first, at: now)
+    let item = try #require(reader.page?.items.first)
+    let check = try #require(reader.toggle(item, list: "l"))
+    #expect(check.arguments["revision"] == "2")
+    #expect(check.arguments["checked"] == "true")
+    #expect(reader.page?.remaining.count == 1)
+    let duplicate = reader.toggle(item, list: "l")
+    #expect(duplicate == nil)
+    let bridge = ShoppingBridge()
+    #expect(bridge.forward(check.arguments, paired: true) { _, _ in })
+    reader.disconnect(at: now)
+    let offline = reader.toggle(item, list: "l")
+    #expect(offline == nil)
+    let refresh = reader.begin()
+    reader.receive(response, for: refresh, at: now)
+    let retry = try #require(reader.toggle(item, list: "l"))
+    #expect(retry.arguments == check.arguments)
+    var saved = response
+    saved["items"] = [["id": "i", "label": "Milk", "checked": true, "revision": 3]]
+    reader.receive(saved, for: retry, at: now)
+    let done = try #require(reader.page?.completed.first)
+    let undo = try #require(reader.toggle(done, list: "l"))
+    #expect(undo.arguments["key"] != check.arguments["key"])
+    #expect(undo.arguments["revision"] == "3")
+    #expect(undo.arguments["checked"] == "false")
+    let reload = reader.receive(["status": "conflict"], for: undo, at: now)
+    #expect(reload)
+    #expect(reader.unconfirmed == nil)
+    let fetch = reader.begin()
+    #expect(fetch.arguments["item"] == nil)
+    reader.receive(["status": "denied"], for: fetch, at: now)
+    #expect(reader.page == nil)
+  }
+}
