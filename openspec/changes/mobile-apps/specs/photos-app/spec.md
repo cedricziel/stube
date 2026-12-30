@@ -49,6 +49,11 @@ The avatar SHALL open a full "Settings" page: name and server name, then Backup 
 - **WHEN** a backup run goes on, or ends, while Settings is open
 - **THEN** the Photo backup row says what the Library's pill would say, without reopening the page
 
+#### Scenario: The Library header with large text on a narrow phone
+
+- **WHEN** the Library is shown narrower than 400 with text at 150% or more
+- **THEN** the title is read whole, the backup pill takes a line below the header with all its words, and the filter chips wrap onto further lines instead of running past the edge
+
 #### Scenario: A backup that cannot be told
 
 - **WHEN** how the backup stands is not yet read or unknown
