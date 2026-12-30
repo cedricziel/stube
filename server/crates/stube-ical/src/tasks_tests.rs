@@ -388,6 +388,7 @@ fn a_new_task_reads_as_it_was_made() {
                 done,
                 due: weekly,
                 repeat: weekly.map_or(TaskRepeat::Never, |_| TaskRepeat::Weekly),
+                more: false,
             }
         );
         assert_eq!(source.contains("COMPLETED:20270302T183000Z"), done);
@@ -399,4 +400,74 @@ fn a_new_task_reads_as_it_was_made() {
             Err(Refusal::Fields(_))
         ));
     }
+}
+
+#[test]
+fn a_separate_task_has_no_link_to_others() {
+    let linked = SUBTASK.replacen(
+        "END:VTODO",
+        "RELATED-TO;RELTYPE=CHILD:one\r\nRELATED-TO:a very long identifier that goes on for \r\n more than one line\r\nBEGIN:VALARM\r\nUID:alarm\r\nRELATED-TO:alarm-before\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\nEND:VTODO",
+        1,
+    );
+    let separate = separate_task(&linked, "new").unwrap();
+    assert_eq!(read(&separate).uid, "new");
+    assert_eq!(read(&separate).title, read(SUBTASK).title);
+    let old = read(SUBTASK).uid;
+    for gone in [old.as_str(), "CHILD", "a very long", "more than one line"] {
+        assert!(!separate.contains(gone), "{gone}: {separate}");
+    }
+    assert!(separate.contains("\r\nUID:alarm\r\nRELATED-TO:alarm-before\r\n"));
+
+    // Changed days carry the same UID as their series.
+    let separate = separate_task(FILTER, "new").unwrap();
+    assert_eq!(separate.matches("UID:new\r\n").count(), 2);
+    assert!(!separate.contains(&read(FILTER).uid) && !separate.contains("RELATED-TO"));
+
+    for source in [MILK, BREAD, CALL, BINS, PLANTS, SUBTASK, NO_NAME] {
+        let separate = separate_task(source, "new").unwrap();
+        assert_eq!(
+            others(&separate, &["UID", "RELATED-TO"]),
+            others(source, &["UID", "RELATED-TO"])
+        );
+    }
+    assert_eq!(separate_task("no task", "new"), None);
+    assert_eq!(separate_task(MILK, ""), None);
+}
+
+#[test]
+fn says_whether_the_text_holds_more() {
+    let with = |line: &str| {
+        let text = format!("{line}\r\nEND:VTODO");
+        read(&MILK.replacen("END:VTODO", &text, 1)).more
+    };
+    for line in [
+        "DESCRIPTION:Oat",
+        "LOCATION:Shop",
+        "URL:https://example.invalid",
+        "PRIORITY:1",
+        "DUE;VALUE=DATE:20270301",
+        "RRULE:FREQ=DAILY",
+        "X-PLACE:geo:52.5,13.4",
+        "BEGIN:VALARM\r\nTRIGGER:-PT5M\r\nEND:VALARM",
+    ] {
+        assert!(with(line), "{line}");
+    }
+    for line in [
+        "PRIORITY:0",
+        "X-ORDER:812",
+        "DESCRIPTION:",
+        "RELATED-TO:x",
+        "SEQUENCE:2",
+    ] {
+        assert!(!with(line), "{line}");
+    }
+    let weekly = |due: &str| {
+        let text = format!("{due}\r\nRRULE:FREQ=WEEKLY\r\nEND:VTODO");
+        read(&MILK.replacen("END:VTODO", &text, 1))
+    };
+    let day = weekly("DUE;VALUE=DATE:20270301");
+    assert_eq!((day.repeat, day.more), (TaskRepeat::Weekly, false));
+    // The web shows the day and not the time.
+    let time = weekly("DUE:20270301T080000");
+    assert_eq!((time.repeat, time.more), (TaskRepeat::Weekly, true));
 }

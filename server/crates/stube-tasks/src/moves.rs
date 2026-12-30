@@ -92,6 +92,7 @@ pub(super) async fn apply(
             (Indexed::Chore, json!(chore), revision)
         }
     };
+    store.renamed(new, input.list_id).await?;
     if !from.is_some_and(|list| store.only_mine(list)) {
         search::remove(ctx, &mut store.tx, indexed, id, revision).await?;
     }

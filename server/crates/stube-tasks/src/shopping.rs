@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 use serde_json::json;
+use stube_ical::TaskChange;
 use stube_sdk::{
     CoreProblem, FieldError, ModuleCtx, Page, PageRequest, Principal, Problem, db::sqlx,
     query_fingerprint,
@@ -10,6 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     deletions::Kind,
+    phone::on_one_line,
     store::{Store, failed},
 };
 
@@ -83,6 +85,11 @@ impl Store {
         let revision = if current == checked {
             version
         } else {
+            let change = TaskChange {
+                done: Some(checked),
+                ..TaskChange::default()
+            };
+            self.follow(id, &change).await?;
             sqlx::query_scalar(
                 "UPDATE shopping_items SET checked = $2, revision = core.next_version(revision),
                 updated_at = now() WHERE id = $1 RETURNING revision",
@@ -115,6 +122,16 @@ impl Store {
         if self.task(Kind::Item, id).await?.revision != revision {
             return Err(Problem::core(CoreProblem::Conflict));
         }
+        let before: String = sqlx::query_scalar("SELECT label FROM shopping_items WHERE id=$1")
+            .bind(id)
+            .fetch_one(self.tx.conn())
+            .await
+            .map_err(failed)?;
+        let change = TaskChange {
+            title: (before != label).then(|| on_one_line(label)),
+            ..TaskChange::default()
+        };
+        self.follow(id, &change).await?;
         let (checked, revision) = sqlx::query_as(
             "UPDATE shopping_items SET label = $2, revision = core.next_version(revision),
             updated_at = now() WHERE id = $1 RETURNING checked, revision",

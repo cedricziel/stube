@@ -11,7 +11,7 @@ use quick_xml::{
 };
 use stube_dav::{DAV, Multistatus, PropFindMode, PropName, Property, Response as Entry};
 
-use super::{CAL, Folder, entry, file_name, properties, task_error, task_of, xml};
+use super::{CAL, Folder, entry, properties, task_error, xml};
 use crate::store::Store;
 
 const MAX_PATHS: usize = 200;
@@ -143,24 +143,26 @@ pub(super) async fn report(
         names
     } else {
         let listed = store.listing(folder).await?;
-        listed.into_iter().map(|(id, _)| file_name(id)).collect()
+        listed.into_iter().map(|(href, _)| href).collect()
     };
     let data = PropName::new(CAL, "calendar-data");
     let include = matches!(&asked.mode, PropFindMode::Prop(names) if names.contains(&data));
-    let tasks: Vec<_> = wanted.iter().filter_map(|name| task_of(name)).collect();
-    let files = store.files(folder, &tasks).await?;
-    let files: HashMap<_, _> = files.into_iter().map(|file| (file.id, file)).collect();
-    let mut remaining = MAX_ANSWER;
+    let room = if include { MAX_ANSWER } else { 0 };
+    let files = store.files(folder, &wanted, room).await?;
+    let files: HashMap<_, _> = files
+        .iter()
+        .map(|file| (file.href.as_str(), file))
+        .collect();
     let mut result = Multistatus::new();
     for name in wanted {
         let path = format!("{}{name}", folder.path);
-        let Some(file) = task_of(&name).and_then(|id| files.get(&id)) else {
+        let Some(file) = files.get(name.as_str()) else {
             result.push(Entry::status(path, Status::NOT_FOUND));
             continue;
         };
-        let mut props = properties(&file.tag);
+        let mut props = properties(&file.tag());
         if include {
-            let Some(left) = remaining.checked_sub(file.text.len()) else {
+            let Some(text) = &file.text else {
                 // A phone asks again for the names that did not fit. A query names none, so
                 // it is refused instead of answered in part.
                 if all {
@@ -169,9 +171,8 @@ pub(super) async fn report(
                 result.push(Entry::status(path, Status::INSUFFICIENT_STORAGE));
                 continue;
             };
-            remaining = left;
             // XML normalizes physical CRLF. Keep CR as a character reference.
-            let mut field = Property::text(data.clone(), file.text.as_str());
+            let mut field = Property::text(data.clone(), text.as_str());
             field.value = field.value.map(|text| text.replace('\r', "&#13;"));
             props.push(field);
         }

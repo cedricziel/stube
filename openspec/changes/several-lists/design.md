@@ -160,6 +160,20 @@ both accounts on a phone in one step. `/.well-known/caldav` stays with Calendar.
   comes before any ETag is looked at, so an old one never gets 304 or 412.
 - The ETag of a task is its ID and revision. Every change raises the revision, and a moved
   task has another ID. A task that no phone wrote is `<id>.ics`, made from its fields.
+- A phone's text is kept in one table for both kinds of task, so that a list has each file name
+  and UID once. A change on the web edits it in the same transaction. Exports hold it as
+  `ical`, and it goes with its task: after 30 days when the task was deleted or its owner left.
+- PUT and DELETE name the version that the phone read. Without one the answer is 428, with an
+  old one 412. The web gets 409 when the phone was faster, so nothing is lost silently. Only
+  when the phone turns a weekly task into one to tick off, or back, the web can get 404,
+  because the task then changes its table.
+- Whoever finds a list can change it. No role sees a task list only, so a phone's privileges
+  depend only on whether its password may write.
+- A phone deletes as the web does, for 30 days. If it uses a name or UID of a deleted task
+  again, the deleted one gets a new ID, so an undo brings it back beside the new one.
+- A moved task is a new file with a new UID, its notes and its alarms. Its `RELATED-TO` lines
+  go, so that no link in a shared list names a private task. A parent or child that stays keeps
+  its line, which then names nothing, and phones show it as a task of its own.
 - One request has room for 200 names in 64 KiB, one answer for 8 MiB, as for calendars. A
   request that names a file outside its list is refused as a whole with 400, before any task is
   looked up.
@@ -174,7 +188,10 @@ both accounts on a phone in one step. `/.well-known/caldav` stays with Calendar.
   because a rule needs a start. One from a phone that names a time keeps it. A phone that
   completes it moves it on by one week, as **Complete** does. A phone that moves the date
   changes the date. An unassigned one goes to the person who completes it.
-- Other repeating tasks from a phone are kept and shown as a task to tick off.
+- Other repeating tasks from a phone are kept and shown as a task to tick off. Only the phone
+  can tick them off, because a tick by Stube would end the series: 409 `only-on-phone`.
+- A name that no list can hold is shown shorter, on one line, or as "(No name)". The phone
+  keeps its own until somebody changes it on the web.
 - Names, rename, `MKCALENDAR` and deleting a list are refused as for calendars.
 - A list has room for 5,000 tasks on the phone. A new one above that is 507.
 
@@ -221,7 +238,8 @@ CREATE VIEW private_lists WITH (security_invoker = true) AS
     SELECT household_id, id, account_id, left_at FROM lists
     WHERE account_id IS NOT NULL AND NOT added;
 -- The keys from shopping_items and chores to lists get ON DELETE CASCADE.
--- With the phone (group 9), both task tables get href, uid, etag and ical.
+-- With the phone (group 9), one new table holds href, uid and ical of both kinds of task,
+-- and whether a list has to say something about that text.
 
 -- m_contacts
 ALTER TABLE books

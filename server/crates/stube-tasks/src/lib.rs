@@ -24,6 +24,7 @@ mod dav;
 mod deletions;
 mod lists;
 mod moves;
+mod phone;
 mod search;
 pub mod shopping;
 mod store;
@@ -147,6 +148,11 @@ impl Module for Tasks {
                 version: 8,
                 name: "private_list",
                 sql: include_str!("../migrations/0008_private_list.sql"),
+            },
+            Migration {
+                version: 9,
+                name: "phone_tasks",
+                sql: include_str!("../migrations/0009_phone_tasks.sql"),
             },
         ]
     }
@@ -288,7 +294,8 @@ impl Exporter for Tasks {
                     "tasks/shopping.json",
                     format!(
                         "SELECT json_build_object('id', id, 'label', label,
-                         'checked', checked, 'revision', revision, 'list_id', list_id)::text
+                         'checked', checked, 'revision', revision, 'list_id', list_id,
+                         'ical', (SELECT ical FROM phone_tasks WHERE item_id=shopping_items.id))::text
                  FROM shopping_items WHERE deleted_at IS NULL AND {tasks} ORDER BY id"
                     ),
                 ),
