@@ -1,6 +1,8 @@
 import '../photos_backup_status.dart';
 import 'backup_headline_words.dart';
 import 'backup_headline_words_de.dart';
+import 'backup_list_words.dart';
+import 'backup_list_words_de.dart';
 import 'backup_words.dart';
 
 /// German, with "du" or, when [formal], with "Sie". The phone's backup is "Sicherung".
@@ -13,6 +15,9 @@ class GermanBackupWords extends BackupWords {
 
   @override
   BackupHeadlineWords get headline => GermanBackupHeadlineWords(formal: formal);
+
+  @override
+  BackupListWords get lists => GermanBackupListWords(formal: formal);
 
   String _say(String informal, String polite) => formal ? polite : informal;
 
