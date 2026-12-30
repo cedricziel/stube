@@ -10,6 +10,7 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 #[path = "common/task_people.rs"]
+#[expect(dead_code, reason = "helpers the other test binaries use")]
 mod people;
 #[path = "common/phone.rs"]
 #[expect(dead_code, reason = "helpers the other test binaries use")]
@@ -21,6 +22,7 @@ use parity::{Fixture, Reply};
 use people::{API, Person, setup, text};
 use phone::Phone;
 use serde_json::{Value, json};
+use std::slice::from_ref;
 use std::time::Duration;
 use stube_sdk::db::sqlx;
 use tokio::time::{Instant, sleep};
@@ -415,9 +417,9 @@ async fn deletion_from_before_somebody_joined_stays_unknown() {
     assert_eq!(info(&f, &dora, &club)[1], true);
     assert_eq!(deletions(&f, &dora, &club), NONE);
     unknown(&f, &dora, &rope);
-    assert_eq!(deletions(&f, &ben, &club), [rope.clone()]);
+    assert_eq!(deletions(&f, &ben, &club), from_ref(&rope));
     let lamp = delete(&f, &ben, &club, "Lamp");
-    assert_eq!(deletions(&f, &dora, &club), [lamp.clone()]);
+    assert_eq!(deletions(&f, &dora, &club), from_ref(&lamp));
 
     let admin = sqlx::PgPool::connect(f.admin_url()).await.unwrap();
     sqlx::query("UPDATE m_tasks.shopping_items SET deletion_seen_by=NULL")
@@ -462,7 +464,7 @@ async fn access_given_back_shows_no_older_deletion() {
     let mut all = vec![gift.clone()];
     for handled in [true, false] {
         let rope = delete(&f, &ben, &club, "Rope");
-        assert_eq!(deletions(&f, &ben, &club), [rope.clone()]);
+        assert_eq!(deletions(&f, &ben, &club), from_ref(&rope));
         end(&f, &anna, &share);
         if handled {
             forgotten(&f, &ben).await;
@@ -479,7 +481,7 @@ async fn access_given_back_shows_no_older_deletion() {
         assert_eq!(deletions(&f, &cleo, &club), all[..all.len() - 1]);
     }
     let lamp = delete(&f, &cleo, &club, "Lamp");
-    assert_eq!(deletions(&f, &ben, &club), [lamp.clone()]);
+    assert_eq!(deletions(&f, &ben, &club), from_ref(&lamp));
     all.insert(0, lamp);
     assert_eq!(deletions(&f, &anna, &club), all);
     f.stop().await;
