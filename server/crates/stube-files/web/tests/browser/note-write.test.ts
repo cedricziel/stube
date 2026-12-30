@@ -1,6 +1,8 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { axeViolations } from "../../test/axe.ts";
+import { syntaxTreeAvailable } from "@codemirror/language";
 import { RangeValue } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { MarkdownParser } from "@lezer/markdown";
 import { page, userEvent } from "vitest/browser";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
@@ -114,6 +116,11 @@ async function open(width = 980, height = 760, text = TEXT, canEdit = true, pict
   const note = page.getByRole("textbox", { name: "Text of Weekend" });
   await expect.element(note).toBeVisible();
   const el = note.element() as HTMLElement;
+  // The editor stops reading after 20 ms and goes on later. Until then the rest shows its signs.
+  await vi.waitFor(() => {
+    const view = EditorView.findFromDOM(el);
+    expect(view && syntaxTreeAvailable(view.state, view.viewport.to)).toBe(true);
+  });
   return {
     ...app,
     server,

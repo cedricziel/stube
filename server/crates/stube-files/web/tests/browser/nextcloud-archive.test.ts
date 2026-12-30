@@ -112,7 +112,8 @@ it("bounds implied folders as well as ZIP records", async () => {
     (_, i) => "Holiday/" + String(i) + "/" + "sub/".repeat(25) + "one",
   );
   expect(await refusalOf(archiveFolder(await archive(files), signal))).toBe("too-many-items");
-  const entries = Array.from({ length: 1001 }, (_, i) => `Holiday/${String(i)}.txt`);
+  // Folders count like files, and a thousand files would be packed and unpacked for nothing.
+  const entries = Array.from({ length: 1001 }, (_, i) => `Holiday/${String(i)}/`);
   expect(await refusalOf(archiveFolder(await archive(entries), signal))).toBe("too-many-items");
 });
 

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import NoteView from "../src/NoteView.svelte";
 import { pathId } from "../src/api.ts";
 import { mount } from "../src/index.ts";
-import { parseNote } from "../src/note-tree.ts";
+import { type NotePart, parseNote } from "../src/note-tree.ts";
 import { axeViolations } from "./axe.ts";
 import {
   SPACES,
@@ -167,7 +167,14 @@ describe("A formatted note", () => {
   });
 
   it("a_note_with_very_many_parts_falls_back_to_the_source", () => {
-    expect(parseNote("- a\n".repeat(7000))).toBeNull();
+    // The tree is given: reading a note of that size is most of the work, and not what is asked here.
+    const parts = (count: number) => {
+      const children = Array.from({ length: count }, () => ({ type: "thematicBreak" }));
+      fromMarkdown.mockReturnValueOnce({ type: "root", children });
+      return parseNote("---");
+    };
+    expect(parts(20_000)?.length).toBe(20_000);
+    expect(parts(20_001)).toBeNull();
   });
 
   const MOST = 1024 * 1024;
@@ -189,20 +196,23 @@ describe("A formatted note", () => {
     expect(all(show(`Trip\n\n${"-".repeat(200)}\n\n${"* ".repeat(60)}`), "hr")).toHaveLength(2);
   });
 
-  it("a_long_note_is_drawn_in_slices", async () => {
+  const TENT = [{ is: "text", text: "Tent" }] as const;
+  it.each<[string, NotePart, string]>([
+    ["list", { is: "ul", parts: Array.from({ length: 401 }, () => ({ is: "li", done: null, parts: TENT })) }, "li"],
+    ["table", { is: "table", rows: Array.from({ length: 401 }, () => [{ align: null, parts: TENT }]) }, "tr"],
+  ])("a_long_note_is_drawn_in_slices: %s", async (_name, long, part) => {
     vi.useFakeTimers();
     try {
-      const rows = "| a |\n| - |\n" + "| b |\n".repeat(450);
-      const el = show("- [ ] Tent\n".repeat(500) + "\n" + rows);
-      const drawn = () => [el.querySelectorAll("li").length, el.querySelectorAll("tr").length];
-      expect(drawn()).toEqual([200, 200]);
+      const el = render(NoteView, { tree: [long] }).container;
+      const drawn = () => el.querySelectorAll(part).length;
+      expect(drawn()).toBe(200);
       // Between two slices the page is free: each waits for a timer of its own.
       vi.runOnlyPendingTimers();
       await tick();
-      expect(drawn()).toEqual([400, 400]);
+      expect(drawn()).toBe(400);
       vi.runOnlyPendingTimers();
       await tick();
-      expect(drawn()).toEqual([500, 451]);
+      expect(drawn()).toBe(401);
     } finally {
       vi.useRealTimers();
     }
