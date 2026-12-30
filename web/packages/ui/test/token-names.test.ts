@@ -29,8 +29,13 @@ it.each(folders)("every_token_a_component_uses_exists in %s", (folder) => {
   const source = read(
     ...["svelte", "ts", "css", "html"].map((end) => `${folder}/**/*.${end}`),
   );
-  // A name that the folder sets itself, in a style or from a script, is no token.
-  const own = names(source, /(?:^|[^\w(-])(--[\w-]+)["'`]?\s*[:=,]/gm);
+  // A name that the folder sets itself, in a style or from a script, is no token. Neither is one
+  // that a shared script sets on an element of the folder.
+  const shared = read("web/packages/ui/src/*.ts");
+  const own = names(
+    `${source}\n${shared}`,
+    /(?:^|[^\w(-])(--[\w-]+)["'`]?\s*[:=,]/gm,
+  );
   // `var(--swatch-${name})` names no token yet.
   const used = names(source, /var\((--[\w-]+)\s*[,)]/g);
   expect(

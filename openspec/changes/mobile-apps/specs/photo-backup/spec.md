@@ -752,6 +752,40 @@ An item that waits because its bytes were not handed out SHALL say which of thes
 - **WHEN** the system fails with a code the app has no words for
 - **THEN** the row shows the domain and the code, and nothing of the message
 
+### Requirement: An edit with no rendered version does not keep the original from being backed up
+
+When an edited photo or video of the library has no edited version to copy, and nothing else failed, the app SHALL back up its original and SHALL say on the Backup screen that it is backed up without the edit. It SHALL NOT count the edit as backed up, SHALL try the edit again on later runs without sending the original again, and SHALL send it like a later edit once it can be read. An edit that exists but was not delivered SHALL wait instead.
+
+#### Scenario: Nothing is fetched only to be rejected
+
+- **WHEN** a later run meets an item that still has no rendered version
+- **THEN** nothing of it is exported
+
+#### Scenario: The item leaves the backup
+
+- **WHEN** a whole run no longer finds the item, deleted or not in the chosen albums
+- **THEN** it is no longer listed, and is listed again if a later run finds it
+
+#### Scenario: No rendered version
+
+- **WHEN** an edited video has no rendered version
+- **THEN** its original is backed up and listed as backed up without the edit
+
+#### Scenario: The render did not arrive
+
+- **WHEN** the rendered version exists but could not be fetched
+- **THEN** nothing is sent, and the item waits with its reason
+
+#### Scenario: The edit works later
+
+- **WHEN** a later run can read the edit
+- **THEN** it is uploaded as a new file beside the original, and the item is no longer listed
+
+#### Scenario: After a reinstall
+
+- **WHEN** the folder already holds the original
+- **THEN** it is recognised and not uploaded again
+
 ### Requirement: Backup settings can be changed and backup turned off
 
 The Backup screen SHALL let the person change the album choice, the network rule, the charger rule and whether videos are included on a set-up phone, and the backup settings SHALL let them turn backup off. Turning it off SHALL stop a run that is going, turn automatic backup off and cancel its scheduled work, and SHALL let no run start until the person turns backup on again, which SHALL bring automatic backup back if it was on before. Neither SHALL delete anything on the server or on the phone.

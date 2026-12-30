@@ -279,6 +279,12 @@
                   <span class="type-meta">
                     {t.serverFolders.missing}
                   </span>
+                {:else if mount.state_at_startup === "unreadable"}
+                  <span class="type-meta">
+                    {mount.added
+                      ? t.serverFolders.unreadableNow
+                      : t.serverFolders.unreadable}
+                  </span>
                 {/if}
               </div>
               {#if mount.added?.withheld === "restored"}
@@ -421,7 +427,9 @@
     <p>
       {removing.admin_households.length === 0
         ? t.serverFolders.unused
-        : t.serverFolders.used(audienceOf(removing))}
+        : removing.admin_households.includes(EVERYONE)
+          ? t.serverFolders.usedByAll
+          : t.serverFolders.used(audienceOf(removing))}
     </p>
     <p>
       {t.serverFolders.addedAgain}

@@ -648,6 +648,7 @@ final class BackupLedger {
     AssetKey key, {
     required String blake3,
     required int size,
+    bool originalOnly = false,
   }) => _tx(() async {
     final row = await _require(key);
     if (row.status != 'hashing') {
@@ -664,6 +665,7 @@ final class BackupLedger {
         retryNotBefore: waited ? const Value(null) : const Value.absent(),
         blake3: Value(blake3),
         size: Value(size),
+        originalOnly: Value(originalOnly),
         uploadUrl: sameUpload ? const Value.absent() : const Value(null),
         idemKey: sameUpload ? const Value.absent() : const Value(null),
         uploadBlake3: sameUpload ? const Value.absent() : const Value(null),
@@ -671,6 +673,62 @@ final class BackupLedger {
       ),
     );
   });
+
+  /// The problem of a `done` row without its edit whose item the last whole pass did not
+  /// list: deleted, or no longer chosen. It is not named while it is away.
+  static const String editOutOfBackup = 'edit-out-of-backup';
+
+  /// Sets or lifts [editOutOfBackup] on every `done` row without its edit, by what a whole
+  /// pass [listed].
+  Future<void> noteListedWithoutEdit(
+    String deviceId, {
+    required bool Function(AssetRow row) listed,
+  }) => _tx(() async {
+    final rows =
+        await (_db.select(_db.assets)..where(
+              (a) =>
+                  a.deviceId.equals(deviceId) &
+                  a.status.equals('done') &
+                  a.originalOnly.equals(true),
+            ))
+            .get();
+    for (final row in rows) {
+      final problem = listed(row) ? null : editOutOfBackup;
+      if (row.lastProblem == problem) continue;
+      await _update(
+        AssetKey(
+          deviceId: deviceId,
+          localId: row.localId,
+          resource: row.resource,
+        ),
+        AssetsCompanion(lastProblem: Value(problem)),
+      );
+    }
+  });
+
+  /// The edit of an item backed up without it can be read now: the `done` row goes back to
+  /// `hashing` with its Files link, to be hashed and sent like any later edit.
+  Future<void> reopenForEdit(AssetKey key) => _tx(() async {
+    final row = await _require(key);
+    if (row.status != 'done' || row.originalOnly != true) {
+      throw LedgerInvalidTransition(from: row.status, to: 'hashing');
+    }
+    await _update(
+      key,
+      const AssetsCompanion(
+        status: Value('hashing'),
+        blake3: Value(null),
+        size: Value(null),
+        attempts: Value(0),
+        lastProblem: Value(null),
+      ),
+    );
+  });
+
+  /// The edited version turned out to hold exactly what is linked: nothing is missing.
+  Future<void> editIncluded(AssetKey key) => _tx(
+    () => _update(key, const AssetsCompanion(originalOnly: Value(false))),
+  );
 
   /// `hashing` to `uploading`; the content must have been hashed.
   ///

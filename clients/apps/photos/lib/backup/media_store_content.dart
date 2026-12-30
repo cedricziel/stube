@@ -48,6 +48,9 @@ enum OriginalWait {
   final String? problem;
 }
 
+/// Put before a resource's name to ask for the untouched resource of an edited item.
+const uneditedResource = 'unedited:';
+
 /// The store would not give the item's original bytes, so backing it up would
 /// store something other than what the person took (an image without its
 /// location metadata). Nothing was read.
@@ -56,7 +59,16 @@ final class LibraryOriginalUnavailable implements Exception {
   const LibraryOriginalUnavailable([
     this.reason = OriginalWait.unreadable,
     this.systemError,
-  ]);
+  ]) : noRender = false;
+
+  /// An edited item with no edited version to copy: its untouched resource can be asked for.
+  const LibraryOriginalUnavailable.noRender()
+    : reason = OriginalWait.edit,
+      systemError = null,
+      noRender = true;
+
+  /// Whether there is no edited version at all, rather than one that did not arrive.
+  final bool noRender;
 
   /// Why it waits.
   final OriginalWait reason;

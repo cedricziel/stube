@@ -23,7 +23,7 @@ use crate::mounts::MountProblem;
 
 /// How long a disk may take to answer before it counts as unreadable: a hung disk must not
 /// hang the page that says so.
-const PATIENCE: Duration = Duration::from_secs(2);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(2);
 
 /// What is at a mount's configured path now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

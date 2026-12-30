@@ -462,6 +462,11 @@ class PhotosBackupStatusController {
       ],
       sentCount: sent,
       unreadSharedCount: snapshot.unreadShared,
+      withoutEditCount: snapshot.withoutEdit,
+      withoutEdit: [
+        for (final row in snapshot.withoutEditRows)
+          (id: _idOf(row), name: _describe(row, parts(row))),
+      ],
       tooLargeCount: snapshot.tooLarge,
       tooLarge: [
         for (final row in snapshot.tooLargeRows)

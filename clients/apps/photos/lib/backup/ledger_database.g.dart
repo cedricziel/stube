@@ -816,6 +816,20 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, AssetRow> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _originalOnlyMeta = const VerificationMeta(
+    'originalOnly',
+  );
+  @override
+  late final GeneratedColumn<bool> originalOnly = GeneratedColumn<bool>(
+    'original_only',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("original_only" IN (0, 1))',
+    ),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     localId,
@@ -838,6 +852,7 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, AssetRow> {
     takenAt,
     retryNotBefore,
     sharedAlbumIds,
+    originalOnly,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -993,6 +1008,15 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, AssetRow> {
         ),
       );
     }
+    if (data.containsKey('original_only')) {
+      context.handle(
+        _originalOnlyMeta,
+        originalOnly.isAcceptableOrUnknown(
+          data['original_only']!,
+          _originalOnlyMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -1082,6 +1106,10 @@ class $AssetsTable extends Assets with TableInfo<$AssetsTable, AssetRow> {
         DriftSqlType.string,
         data['${effectivePrefix}shared_album_ids'],
       ),
+      originalOnly: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}original_only'],
+      ),
     );
   }
 
@@ -1159,6 +1187,11 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
   /// The ids of the iCloud Shared Albums the item was listed from, as a JSON list; empty for an
   /// item of the library itself. Added in schema 3.
   final String? sharedAlbumIds;
+
+  /// Whether the content last hashed is the untouched resource of an edited item, because the
+  /// phone has no edited version to copy (mobile-apps D6). A `done` row with it is backed up
+  /// without its edit, and every later run tries the edit again. Added in schema 4.
+  final bool? originalOnly;
   const AssetRow({
     required this.localId,
     required this.resource,
@@ -1180,6 +1213,7 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     this.takenAt,
     this.retryNotBefore,
     this.sharedAlbumIds,
+    this.originalOnly,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1232,6 +1266,9 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     if (!nullToAbsent || sharedAlbumIds != null) {
       map['shared_album_ids'] = Variable<String>(sharedAlbumIds);
     }
+    if (!nullToAbsent || originalOnly != null) {
+      map['original_only'] = Variable<bool>(originalOnly);
+    }
     return map;
   }
 
@@ -1283,6 +1320,9 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
       sharedAlbumIds: sharedAlbumIds == null && nullToAbsent
           ? const Value.absent()
           : Value(sharedAlbumIds),
+      originalOnly: originalOnly == null && nullToAbsent
+          ? const Value.absent()
+          : Value(originalOnly),
     );
   }
 
@@ -1312,6 +1352,7 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
       takenAt: serializer.fromJson<int?>(json['takenAt']),
       retryNotBefore: serializer.fromJson<int?>(json['retryNotBefore']),
       sharedAlbumIds: serializer.fromJson<String?>(json['sharedAlbumIds']),
+      originalOnly: serializer.fromJson<bool?>(json['originalOnly']),
     );
   }
   @override
@@ -1338,6 +1379,7 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
       'takenAt': serializer.toJson<int?>(takenAt),
       'retryNotBefore': serializer.toJson<int?>(retryNotBefore),
       'sharedAlbumIds': serializer.toJson<String?>(sharedAlbumIds),
+      'originalOnly': serializer.toJson<bool?>(originalOnly),
     };
   }
 
@@ -1362,6 +1404,7 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     Value<int?> takenAt = const Value.absent(),
     Value<int?> retryNotBefore = const Value.absent(),
     Value<String?> sharedAlbumIds = const Value.absent(),
+    Value<bool?> originalOnly = const Value.absent(),
   }) => AssetRow(
     localId: localId ?? this.localId,
     resource: resource ?? this.resource,
@@ -1387,6 +1430,7 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     sharedAlbumIds: sharedAlbumIds.present
         ? sharedAlbumIds.value
         : this.sharedAlbumIds,
+    originalOnly: originalOnly.present ? originalOnly.value : this.originalOnly,
   );
   AssetRow copyWithCompanion(AssetsCompanion data) {
     return AssetRow(
@@ -1424,6 +1468,9 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
       sharedAlbumIds: data.sharedAlbumIds.present
           ? data.sharedAlbumIds.value
           : this.sharedAlbumIds,
+      originalOnly: data.originalOnly.present
+          ? data.originalOnly.value
+          : this.originalOnly,
     );
   }
 
@@ -1449,13 +1496,14 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
           ..write('fileSize: $fileSize, ')
           ..write('takenAt: $takenAt, ')
           ..write('retryNotBefore: $retryNotBefore, ')
-          ..write('sharedAlbumIds: $sharedAlbumIds')
+          ..write('sharedAlbumIds: $sharedAlbumIds, ')
+          ..write('originalOnly: $originalOnly')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     localId,
     resource,
     deviceId,
@@ -1476,7 +1524,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
     takenAt,
     retryNotBefore,
     sharedAlbumIds,
-  );
+    originalOnly,
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1500,7 +1549,8 @@ class AssetRow extends DataClass implements Insertable<AssetRow> {
           other.fileSize == this.fileSize &&
           other.takenAt == this.takenAt &&
           other.retryNotBefore == this.retryNotBefore &&
-          other.sharedAlbumIds == this.sharedAlbumIds);
+          other.sharedAlbumIds == this.sharedAlbumIds &&
+          other.originalOnly == this.originalOnly);
 }
 
 class AssetsCompanion extends UpdateCompanion<AssetRow> {
@@ -1524,6 +1574,7 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
   final Value<int?> takenAt;
   final Value<int?> retryNotBefore;
   final Value<String?> sharedAlbumIds;
+  final Value<bool?> originalOnly;
   final Value<int> rowid;
   const AssetsCompanion({
     this.localId = const Value.absent(),
@@ -1546,6 +1597,7 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     this.takenAt = const Value.absent(),
     this.retryNotBefore = const Value.absent(),
     this.sharedAlbumIds = const Value.absent(),
+    this.originalOnly = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   AssetsCompanion.insert({
@@ -1569,6 +1621,7 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     this.takenAt = const Value.absent(),
     this.retryNotBefore = const Value.absent(),
     this.sharedAlbumIds = const Value.absent(),
+    this.originalOnly = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : localId = Value(localId),
        resource = Value(resource),
@@ -1596,6 +1649,7 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     Expression<int>? takenAt,
     Expression<int>? retryNotBefore,
     Expression<String>? sharedAlbumIds,
+    Expression<bool>? originalOnly,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -1619,6 +1673,7 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
       if (takenAt != null) 'taken_at': takenAt,
       if (retryNotBefore != null) 'retry_not_before': retryNotBefore,
       if (sharedAlbumIds != null) 'shared_album_ids': sharedAlbumIds,
+      if (originalOnly != null) 'original_only': originalOnly,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -1644,6 +1699,7 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     Value<int?>? takenAt,
     Value<int?>? retryNotBefore,
     Value<String?>? sharedAlbumIds,
+    Value<bool?>? originalOnly,
     Value<int>? rowid,
   }) {
     return AssetsCompanion(
@@ -1667,6 +1723,7 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
       takenAt: takenAt ?? this.takenAt,
       retryNotBefore: retryNotBefore ?? this.retryNotBefore,
       sharedAlbumIds: sharedAlbumIds ?? this.sharedAlbumIds,
+      originalOnly: originalOnly ?? this.originalOnly,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -1734,6 +1791,9 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
     if (sharedAlbumIds.present) {
       map['shared_album_ids'] = Variable<String>(sharedAlbumIds.value);
     }
+    if (originalOnly.present) {
+      map['original_only'] = Variable<bool>(originalOnly.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -1763,6 +1823,7 @@ class AssetsCompanion extends UpdateCompanion<AssetRow> {
           ..write('takenAt: $takenAt, ')
           ..write('retryNotBefore: $retryNotBefore, ')
           ..write('sharedAlbumIds: $sharedAlbumIds, ')
+          ..write('originalOnly: $originalOnly, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -2658,6 +2719,7 @@ typedef $$AssetsTableCreateCompanionBuilder = AssetsCompanion Function({
   Value<int?> takenAt,
   Value<int?> retryNotBefore,
   Value<String?> sharedAlbumIds,
+  Value<bool?> originalOnly,
   Value<int> rowid,
 });
 typedef $$AssetsTableUpdateCompanionBuilder = AssetsCompanion Function({
@@ -2681,6 +2743,7 @@ typedef $$AssetsTableUpdateCompanionBuilder = AssetsCompanion Function({
   Value<int?> takenAt,
   Value<int?> retryNotBefore,
   Value<String?> sharedAlbumIds,
+  Value<bool?> originalOnly,
   Value<int> rowid,
 });
 
@@ -2790,6 +2853,11 @@ class $$AssetsTableFilterComposer
 
   ColumnFilters<String> get sharedAlbumIds => $composableBuilder(
     column: $table.sharedAlbumIds,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get originalOnly => $composableBuilder(
+    column: $table.originalOnly,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -2902,6 +2970,11 @@ class $$AssetsTableOrderingComposer
     column: $table.sharedAlbumIds,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<bool> get originalOnly => $composableBuilder(
+    column: $table.originalOnly,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$AssetsTableAnnotationComposer
@@ -2986,6 +3059,11 @@ class $$AssetsTableAnnotationComposer
     column: $table.sharedAlbumIds,
     builder: (column) => column,
   );
+
+  GeneratedColumn<bool> get originalOnly => $composableBuilder(
+    column: $table.originalOnly,
+    builder: (column) => column,
+  );
 }
 
 class $$AssetsTableTableManager
@@ -3036,6 +3114,7 @@ class $$AssetsTableTableManager
                 Value<int?> takenAt = const Value.absent(),
                 Value<int?> retryNotBefore = const Value.absent(),
                 Value<String?> sharedAlbumIds = const Value.absent(),
+                Value<bool?> originalOnly = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => AssetsCompanion(
                 localId: localId,
@@ -3058,6 +3137,7 @@ class $$AssetsTableTableManager
                 takenAt: takenAt,
                 retryNotBefore: retryNotBefore,
                 sharedAlbumIds: sharedAlbumIds,
+                originalOnly: originalOnly,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -3082,6 +3162,7 @@ class $$AssetsTableTableManager
                 Value<int?> takenAt = const Value.absent(),
                 Value<int?> retryNotBefore = const Value.absent(),
                 Value<String?> sharedAlbumIds = const Value.absent(),
+                Value<bool?> originalOnly = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => AssetsCompanion.insert(
                 localId: localId,
@@ -3104,6 +3185,7 @@ class $$AssetsTableTableManager
                 takenAt: takenAt,
                 retryNotBefore: retryNotBefore,
                 sharedAlbumIds: sharedAlbumIds,
+                originalOnly: originalOnly,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

@@ -69,6 +69,10 @@ class PhotoKit {
         subtype: pairedVideo ? entity.subtype : 0,
       );
 
+  /// The file name of the untouched resource. It downloads nothing.
+  Future<String> originalName(AssetEntity entity) =>
+      PhotoManagerPlugin().getTitleAsync(entity, isOrigin: true, subtype: 0);
+
   /// Deletes every temporary file the plugin wrote.
   Future<void> clearExports() => PhotoManager.clearFileCache();
 }
@@ -80,6 +84,8 @@ class PhotoKit {
 /// * An unedited item is its original resource, byte for byte.
 /// * An edited item is its current rendition (mobile-apps D6, step 1). When the plugin cannot
 ///   write that and hands out another file instead, the item waits.
+/// * An edited item with no rendition to copy says so, and its untouched resource can then be
+///   asked for with [uneditedResource].
 /// * The plugin always lets PhotoKit download an iCloud original and cannot cancel a download,
 ///   so the caller checks the network rule before it opens.
 final class PhotoKitContent implements LibraryContent {
@@ -128,7 +134,10 @@ final class PhotoKitContent implements LibraryContent {
     String resource,
     void Function() onProgress,
   ) async {
-    final paired = switch (resource) {
+    final unedited = resource.startsWith(uneditedResource);
+    final paired = switch (unedited
+        ? resource.substring(uneditedResource.length)
+        : resource) {
       'photo' || 'video' => false,
       'paired_video' => true,
       _ => throw const LibraryOpenUnsupported(),
@@ -145,28 +154,36 @@ final class PhotoKitContent implements LibraryContent {
         await kit.clearExports();
         _swept = true;
       }
-      final edited = await kit.isEdited(entity);
-      file = paired || edited
-          ? await kit.currentFile(
-              entity,
-              pairedVideo: paired,
-              onProgress: onProgress,
-            )
-          : await kit.originalFile(entity, onProgress: onProgress);
-      if (file != null &&
-          (!edited ||
-              file.path.endsWith(
-                '_${await kit.currentName(entity, pairedVideo: paired)}',
-              ))) {
-        return file;
-      }
-      if (file != null) {
-        failure = const LibraryOriginalUnavailable(OriginalWait.edit);
+      final edited = !unedited && await kit.isEdited(entity);
+      // The name costs no download. Asked first: an edit with no rendition would otherwise
+      // fetch the original on every run, only to reject it.
+      final expected = unedited
+          ? await kit.originalName(entity)
+          : edited
+          ? await kit.currentName(entity, pairedVideo: paired)
+          : null;
+      if (edited && namesNoRendition(expected!)) {
+        failure = const LibraryOriginalUnavailable.noRender();
       } else {
-        failure = const LibraryOriginalUnavailable(
-          OriginalWait.unreadable,
-          'no-file',
-        );
+        file = paired || edited
+            ? await kit.currentFile(
+                entity,
+                pairedVideo: paired,
+                onProgress: onProgress,
+              )
+            : await kit.originalFile(entity, onProgress: onProgress);
+        // The untouched resource is taken only when its name says which it is.
+        if (file != null &&
+            (expected == null ||
+                expected.isNotEmpty && file.path.endsWith('_$expected'))) {
+          return file;
+        }
+        failure = file != null
+            ? const LibraryOriginalUnavailable(OriginalWait.edit)
+            : const LibraryOriginalUnavailable(
+                OriginalWait.unreadable,
+                'no-file',
+              );
       }
     } on Object catch (error) {
       failure = _why(error);
