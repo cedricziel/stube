@@ -4,7 +4,7 @@ use crate::{Store, calendars::CalendarColour, database_error, display::Display};
 use serde::Serialize;
 use std::{collections::HashSet, ops::Range};
 use stube_sdk::{
-    DatedObject, DatedObjects, ModuleCtx, Principal, Problem, TxScope,
+    CoreProblem, DatedObject, DatedObjects, ModuleCtx, Principal, Problem, TxScope,
     db::sqlx,
     time::{Date, Month, OffsetDateTime, format_description::well_known::Iso8601},
 };
@@ -86,6 +86,33 @@ impl Store {
             };
             Entry { id, display }
         }))
+    }
+
+    /// Keeps what this person chose for the entry, as [`Store::choose`] does for a calendar.
+    #[expect(
+        clippy::option_option,
+        reason = "null, a value and nothing at all mean three things"
+    )]
+    pub(crate) async fn choose_birthdays(
+        &mut self,
+        hidden: Option<bool>,
+        colour: Option<Option<CalendarColour>>,
+    ) -> Result<Entry, Problem> {
+        sqlx::query(
+            "UPDATE birthdays SET hidden=coalesce($3,hidden),
+                 colour=CASE WHEN $5 THEN $4 ELSE colour END
+             WHERE household_id=$1 AND private_id=$2",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(self.own)
+        .bind(hidden)
+        .bind(colour.flatten().map(CalendarColour::name))
+        .bind(colour.is_some())
+        .execute(self.tx.conn())
+        .await
+        .map_err(database_error)?;
+        let entry = self.birthdays().await?;
+        entry.ok_or_else(|| Problem::core(CoreProblem::NotFound))
     }
 }
 

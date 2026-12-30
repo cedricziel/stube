@@ -3,6 +3,7 @@
 use crate::{
     Place, Store,
     api::{components, inline, json_body, operation, respond},
+    birthdays,
     calendars::{ADDED, CalendarColour, CalendarInfo, CalendarKind, schemas},
     database_error,
     deleted::{Named, calendar_id},
@@ -27,7 +28,7 @@ use std::{
 };
 use stube_sdk::{
     AccountId, BoxFuture, Contributions, CoreProblem, GlobalId, HouseholdTx, IdempotencyCompletion,
-    ModuleCtx, Problem, RouteMeta, RouteSpec, StoredResponse,
+    ModuleCtx, Principal, Problem, RouteMeta, RouteSpec, StoredResponse,
     authz::MAX_BATCH,
     db::sqlx,
     events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber},
@@ -203,10 +204,38 @@ pub(crate) async fn forget_lost(
     Ok(())
 }
 
+/// What a choice is for.
+enum Target {
+    Calendar(Place),
+    /// The entry with the birthdays, and how many it counts.
+    Birthdays(i64),
+}
+
+/// Opens the calendars of the caller and finds the one that a request means.
+async fn find(
+    ctx: &ModuleCtx,
+    caller: &Principal,
+    calendar: Named<'_>,
+) -> Result<(Store, Target), Problem> {
+    let mut store = open(ctx, caller).await?;
+    let refused = match calendar.find(&store) {
+        Ok(place) => return Ok((store, Target::Calendar(place))),
+        Err(refused) => refused,
+    };
+    let entry = store.birthdays().await?;
+    if !entry.is_some_and(|entry| calendar.is(entry)) {
+        return Err(refused);
+    }
+    // Contacts begins its own transaction, so that this one ends first.
+    store.commit().await?;
+    let events = birthdays::count(ctx, caller).await?.ok_or(refused)?;
+    Ok((open(ctx, caller).await?, Target::Birthdays(events)))
+}
+
 async fn change(
     ctx: &ModuleCtx,
     store: &mut Store,
-    place: Place,
+    target: Target,
     choice: &CalendarDisplay,
 ) -> Result<CalendarInfo, Problem> {
     if choice.hidden.is_none() && choice.colour.is_none() {
@@ -214,8 +243,16 @@ async fn change(
     }
     let own = choice.colour.as_ref().map(|name| name.as_deref());
     let own = own.map(|name| name.map(colour).transpose()).transpose()?;
-    store.choose(place, choice.hidden, own).await?;
-    describe(ctx, store, place).await
+    match target {
+        Target::Calendar(place) => {
+            store.choose(place, choice.hidden, own).await?;
+            describe(ctx, store, place).await
+        }
+        Target::Birthdays(events) => {
+            let entry = store.choose_birthdays(choice.hidden, own).await?;
+            Ok(CalendarInfo::birthdays(entry, events))
+        }
+    }
 }
 
 async fn update(
@@ -226,13 +263,12 @@ async fn update(
     replay: Option<Extension<StoredResponse>>,
     body: Bytes,
 ) -> Result<Response, Problem> {
-    let mut store = open(&ctx, &p).await?;
-    let place = store.numbered(id)?;
+    let (mut store, target) = find(&ctx, &p, Named::Path(id)).await?;
     let stored = if let Some(Extension(stored)) = replay {
         stored
     } else {
         let choice = input(serde_json::from_slice(&body))?;
-        let response = answer(200, &change(&ctx, &mut store, place, &choice).await?)?;
+        let response = answer(200, &change(&ctx, &mut store, target, &choice).await?)?;
         if let Some(Extension(ticket)) = completion {
             ticket.complete(store.tx.conn(), &response).await?;
         }
@@ -247,8 +283,7 @@ pub(crate) async fn call(
     call: &dyn ToolCallCtx,
     mut args: Value,
 ) -> Result<Value, Problem> {
-    let mut store = open(ctx, call.principal()).await?;
-    let place = Named::Tool(&args).find(&store)?;
+    let (mut store, target) = find(ctx, call.principal(), Named::Tool(&args)).await?;
     let value = if let Some(ToolReplay::Stored(value)) = call.replay() {
         value.clone()
     } else {
@@ -256,7 +291,7 @@ pub(crate) async fn call(
             args.remove("calendar");
         }
         let choice = input(serde_json::from_value(args))?;
-        let value = json!(change(ctx, &mut store, place, &choice).await?);
+        let value = json!(change(ctx, &mut store, target, &choice).await?);
         if let Some(ticket) = call.replay() {
             ticket.complete(&mut store.tx, &value).await?;
         }
