@@ -149,6 +149,25 @@ void main() {
       expect(sessions.restored, hasLength(asked));
     });
 
+    testWidgets('coming_to_the_front_keeps_waiting', (tester) async {
+      await pumpResult(tester, locked, waitForLock: false);
+      await wait(tester, 10);
+
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await wait(tester, 10);
+
+      expect(text(inUse), findsNothing);
+    });
+
     testWidgets('leaving_ends_the_retries', (tester) async {
       final sessions = await pumpResult(tester, locked, waitForLock: false);
       final asked = sessions.restored.length;

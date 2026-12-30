@@ -2113,6 +2113,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         _show(turn, _TryAgain(_says.signInUnreadable));
         return;
       }
+      // A round that answers after something newer began writes nothing.
+      if (!_isCurrent(turn)) {
+        patience?.cancel();
+        return;
+      }
       _retainNativeUploads(result);
       final Selection selection;
       if (result.storage == RestoreStorage.ok) {
@@ -2126,6 +2131,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       } else {
         selection = Selection.none;
         _suppressedAccounts = const {};
+      }
+      if (!_isCurrent(turn)) {
+        patience?.cancel();
+        return;
       }
       final usable = _withoutSuppressed(result, _suppressedAccounts);
       _restoredSessions = usable.storage == RestoreStorage.ok
