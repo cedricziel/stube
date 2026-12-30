@@ -1961,3 +1961,70 @@ async fn restore_approval_explicit_hidden_ancestor_is_invariant() {
         "report.txt into a folder. Anyone who can view the destination folder can see this item."
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restore_approval_shared_space_fallback_keeps_long_name() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let space_name = "Shared space name longer than twelve";
+    let (space, root, old, report) = {
+        let mut tx = begin(db.db(), h).await;
+        let space = Uuid::now_v7();
+        let root = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO m_files.spaces (household_id, id, kind, name, name_key, root_id) \
+             VALUES (core.current_household(), $1, 'shared', $2, $3, $4)",
+        )
+        .bind(space)
+        .bind(space_name)
+        .bind(stube_files::names::name_key(space_name))
+        .bind(root)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO m_files.nodes (household_id, id, kind, space_id, name, name_key, origin) \
+             VALUES (core.current_household(), $1, 'folder', $2, $3, $4, 'managed')",
+        )
+        .bind(root)
+        .bind(space)
+        .bind(space_name)
+        .bind(stube_files::names::name_key(space_name))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        grant(
+            &mut tx,
+            &alice,
+            vec![(
+                ObjectRef::new("files/folder", root),
+                "editor",
+                account_of(&alice),
+            )],
+        )
+        .await;
+        let old = linked_folder(&mut tx, &alice, space, root, "Old").await;
+        let report = linked_file(&mut tx, &alice, space, old, "report.txt").await;
+        tx.commit().await.unwrap();
+        (space, root, old, report)
+    };
+    let _ = (space, root);
+    let app = app(&db, ctx.clone(), alice.clone(), "test");
+    trash_node(&app, report).await;
+    trash_node(&app, old).await;
+    let files = restore_files(&ctx);
+    let target = restore_target(
+        &files,
+        &alice,
+        json!({"id": format!("stube:files:file:{report}")}),
+    )
+    .await;
+    assert_eq!(
+        target,
+        format!(
+            "report.txt into {space_name} (main folder). Anyone who can view the destination folder can see this item."
+        )
+    );
+}

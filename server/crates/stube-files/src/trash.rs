@@ -691,23 +691,28 @@ async fn describe_target(
         ));
     }
     let live = original_chain.is_live();
-    let root_name = path
-        .nodes()
-        .first()
-        .map(|node| bound_target_name(&node.name, MAX_TARGET_MAIN_CHARS));
+    let root_name = path.nodes().first().map(|node| node.name.clone());
     let destination_name = bound_target_name(&original_chain.node().name, MAX_TARGET_DEST_CHARS);
     tx.commit().await?;
     if live && before != Some(space_root) {
         let main = root_name.map_or_else(
             || "the main folder".to_owned(),
-            |name| format!("{name} main folder"),
+            |name| {
+                format!(
+                    "{} main folder",
+                    bound_target_name(&name, MAX_TARGET_MAIN_CHARS)
+                )
+            },
         );
         return Ok(format!(
             "{item} into {destination_name} (or {main} if the original folder is gone before you confirm). {RESTORE_VISIBILITY}"
         ));
     }
     Ok(match root_name {
-        Some(name) => format!("{item} into {name} (main folder). {RESTORE_VISIBILITY}"),
+        Some(name) => format!(
+            "{item} into {} (main folder). {RESTORE_VISIBILITY}",
+            bound_target_name(&name, MAX_TARGET_DEST_CHARS)
+        ),
         None => format!("{item} into the main folder. {RESTORE_VISIBILITY}"),
     })
 }

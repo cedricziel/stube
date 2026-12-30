@@ -160,8 +160,13 @@ Without explicit `parent`, `files_restore` SHALL check the original folder's vis
 
 #### Scenario: Hidden original folder prompt is invariant
 
-- **WHEN** a directly shared trashed item's hidden original folder or hidden main folder is live and then trashed, including when the hidden main folder shares the item's filename
+- **WHEN** a directly shared trashed item's hidden non-root original folder is live and then trashed
 - **THEN** the whole approval text is identical before and after, names the item, uses original-or-main wording, names no hidden folder or root, and keeps the visibility warning
+
+#### Scenario: Hidden main folder shares the item filename
+
+- **WHEN** a directly shared trashed item sits in the hidden main folder, which cannot itself be trashed, and shares its filename
+- **THEN** its prompt is identical to one in a hidden non-root folder with the same filename apart from the item ID, uses original-or-main wording, names no root, and keeps the visibility warning
 
 #### Scenario: Visible folder below hidden ancestor keeps its name
 
@@ -175,7 +180,7 @@ Only a fully visible original chain MAY use liveness to select the detailed dest
 #### Scenario: Explicit visible folder below hidden ancestor
 
 - **WHEN** an explicit visible destination folder has a hidden ancestor that is live and then trashed
-- **THEN** the approval text is identical and keeps the explicit folder's name
+- **THEN** the Files approval target text is identical and keeps the explicit folder's name; the host may add its own named-object line for the explicit parent
 
 ### Requirement: Permanent deletion and emptying
 
