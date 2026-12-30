@@ -783,3 +783,12 @@ The viewer SHALL offer "Share link" for a photo to a member who holds `share` on
 
 - **WHEN** a member who may share a Live Photo opens "Share link"
 - **THEN** the dialog says before the link is made that the motion is not included
+
+### Requirement: The maker's shared links
+
+Albums SHALL list, under "Shared links", the links the member made to single photos, newest first, each with its thumbnail, its expiry, whether it has a password and "End link". A thumbnail that cannot be read shows the photo icon. Phone backups are not listed there.
+
+#### Scenario: End a link
+
+- **WHEN** the maker chooses "End link" on a listed link
+- **THEN** the link is revoked and leaves the list, and it stays listed if the server refuses
