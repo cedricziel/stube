@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { axeViolations } from "../../test/axe.ts";
 import { RangeValue } from "@codemirror/state";
 import { MarkdownParser } from "@lezer/markdown";
@@ -69,9 +69,13 @@ function drawn(): Promise<Blob> {
 }
 
 const cleanup: (() => unknown)[] = [];
+// The page fetches these when first opened. On a busy machine that took most of the first test's time.
+beforeAll(async () => {
+  await Promise.all([import("../../src/notes/Notes.svelte"), import("../../src/write/Writer.svelte")]);
+}, 60_000);
 afterEach(async () => {
-  for (const off of cleanup.splice(0)) await off();
   vi.restoreAllMocks();
+  for (const off of cleanup.splice(0)) await off();
   delete document.documentElement.dataset["theme"];
   document.body.replaceChildren();
 });
@@ -630,7 +634,7 @@ describe("Writing in a note", () => {
   });
 
   // Counts what the editor does for a letter, not its time: a busy machine is slow without a fault.
-  it("typing_in_a_long_note_stays_quick", async () => {
+  it("typing_in_a_long_note_stays_quick", async ({ signal }) => {
     const part =
       "Some **bold** text with `code`, [a link](https://example.org) and [[Lake house]].\n\n- [ ] One\n  - Two\n\n## Part\n\n";
     const { parser } = markdown;
@@ -640,6 +644,8 @@ describe("Writing in a note", () => {
     const { el } = await open(980, 760, `Start\n\n${part.repeat(Math.ceil((200 * 1024) / part.length))}`);
     await press(el, "Start");
     await userEvent.keyboard("{End}");
+    // Out of time, it must not hold the clock of the next test, or type there.
+    signal.throwIfAborted();
     // The editor stops reading in the middle when that takes long. With its clock held it always ends.
     vi.spyOn(Date, "now").mockReturnValue(Date.now());
     // The editor reads the rest of a note it just opened while nobody types.
@@ -652,6 +658,7 @@ describe("Writing in a note", () => {
     watch.observe(el, { subtree: true, childList: true, characterData: true, attributes: true });
     const most = { read: 0, styled: 0, drawn: 0 };
     for (let at = 0; at < 10; at++) {
+      signal.throwIfAborted();
       read.mockClear();
       styled.mockClear();
       drawn = 0;
