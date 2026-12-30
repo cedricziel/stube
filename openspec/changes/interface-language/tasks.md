@@ -114,7 +114,10 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 8.1e The same for the event form, the details of an event and importing a file, with `no-literal-text` turned on for Calendar. It comes before 8.1c.
 - [x] 8.1f Start with `share-panel-german.test.ts`. Show the sharing panel in German in a window that provides German, with view links, albums, lists and files. It comes before Calendar, which opens it. An app whose window is English keeps it in English.
 - [x] 8.1c Start with "opens the month in German". Show Calendar in German, on the web and in Hub, with the names of the household's and the own calendar. The helpers of a German window move from Settings to `@stube/ui`. A refusal that only Calendar gives is quoted in the server's English.
-- [ ] 8.1d Start with "opens a person in German". Translate Contacts after the open changes there have merged.
+
+- [x] 8.1g Keep every text of Contacts in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 8.1d, because a window never mixes two languages.
+- [ ] 8.1d Start with "opens a person in German". Show Contacts in German, on the web and in Hub.
+
 - [x] 8.2 Start with "names birthdays in German": the entry is called "Geburtstage", and a birthday says "Geburtstag" and the age in German, on web and in Hub. The calendar page keeps these phrases in one file and chooses them by the field `birthdays` (`calendar-birthdays`, design decision 8).
 
 ## 9. Guides in German
