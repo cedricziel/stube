@@ -42,7 +42,7 @@ A new list for **Only you** can be shared later, for example for a trip with a f
 2. Under **Share with**, choose a person or **Everyone in the household**. That is everyone except guests, also people who join later.
 3. Choose **Can see** to let them look at the tasks, or **Can change** to also let them add, change, complete and delete tasks. Then select **Share**. Stube asks first and says how many tasks they will see.
 
-The same window changes what somebody can do, or stops the sharing. It works at once in Stube, and connected phones follow at their next refresh. People see in **Recently deleted** only what was deleted while they could see the list.
+The same window changes what somebody can do, or stops the sharing. It works at once in Stube, and connected phones follow at their next refresh. Somebody who can only see the list cannot change it on a phone either: Stube refuses the change. People see in **Recently deleted** only what was deleted while they could see the list.
 
 Only you can share, rename or delete the list. Someone you shared it with by name can select **Leave list**. To get it back, they ask you.
 

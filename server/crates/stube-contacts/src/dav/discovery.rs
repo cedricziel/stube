@@ -5,7 +5,7 @@ use super::{
 };
 use stube_dav::{
     Depth, Multistatus, PropFindMode, PropName, PropStat, Property, Response as Entry, parse_depth,
-    parse_propfind,
+    parse_propfind, privileges,
 };
 use stube_sdk::AccountId;
 
@@ -50,6 +50,7 @@ async fn book(
 ) -> Result<Entry, Response> {
     let mut props = collection(books.name(folder.place), BOOK);
     props.extend(limits());
+    props.push(privileges(books.edits(folder.place)));
     if asks_ctag(mode) {
         let tag = books.ctag(folder.place, account).await;
         let tag = tag.map_err(|p| p.status().into_response())?;

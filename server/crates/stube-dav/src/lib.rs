@@ -8,6 +8,7 @@
 
 pub mod headers;
 pub mod parse;
+pub mod privileges;
 pub mod write;
 
 pub use headers::{
@@ -19,6 +20,7 @@ pub use parse::{
     LockRequest, LockScope, PropFind, PropFindMode, PropName, PropPatch, PropPatchOp,
     PropertyValue, XmlError, parse_lock, parse_propfind, parse_proppatch,
 };
+pub use privileges::{Write, need_privileges, privileges};
 pub use write::{Multistatus, PropStat, Property, Response, error_body, unescape_text};
 
 /// The most request XML one `WebDAV` method accepts.

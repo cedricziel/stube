@@ -170,8 +170,9 @@ You can share an address book that you added. **Private** always stays only your
    many contacts they will see.
 
 The same window changes what somebody can do, or stops the sharing. It works at once in
-Stube. Connected phones follow at their next refresh. Stube cannot take back what somebody
-copied before.
+Stube. Connected phones follow at their next refresh. Somebody who can only see the address
+book cannot change it on a phone either: Stube refuses the change. Stube cannot take back
+what somebody copied before.
 
 Only you can share, rename or delete the address book. Someone you shared it with by name
 can leave it with **Leave address book** in the same menu. To get it back, they ask you.
