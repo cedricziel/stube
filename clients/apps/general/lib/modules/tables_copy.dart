@@ -114,6 +114,9 @@ class _TablesCopy {
   String get couldNotSave => german
       ? 'Speichern nicht möglich. Prüfe deine Verbindung und versuche es noch einmal.'
       : 'Could not save. Check your connection and try again.';
+  String get retryExpired => german
+      ? 'Für einen neuen Versuch ist es zu spät. Prüfe, ob es schon gespeichert wurde, bevor du es noch einmal versuchst.'
+      : 'Retry expired. Check whether it was already saved before trying again.';
   String get couldNotDelete => german
       ? 'Zeile konnte nicht gelöscht werden. Prüfe deine Verbindung und versuche es noch einmal.'
       : 'Could not delete the row. Check your connection and try again.';

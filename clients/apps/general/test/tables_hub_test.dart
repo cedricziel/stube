@@ -2,6 +2,7 @@
 // tables_fixture.dart. G6 hosts Tables natively in Hub (generalOAuthApp.modules,
 // module routes `/` and `/table/<local UUID>`).
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show Tristate;
 
@@ -1600,6 +1601,666 @@ void main() {
     expect(retry, isNotEmpty);
     expect(retry.every((call) => call.method == 'GET'), isTrue);
     expect(server.memberWrites, hasLength(writes));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_schema_editor_keeps_initial_revision_until_reload', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    await tapText(tester, 'Columns');
+    await tapText(tester, 'Rename table');
+    await tester.enterText(field('Table name'), 'Draft title');
+
+    final api = _api(server);
+    final before = await api.getTable(id: seed.tableId);
+    await api.renameTable(
+      id: seed.tableId,
+      ifMatch: before.etag,
+      body: const TableTitle(title: 'Pantry'),
+    );
+
+    final readsBefore = server.tableReads.length;
+    await backgroundAndBack(tester);
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.tableReads.length > readsBefore &&
+          find.widgetWithText(TextField, 'Draft title').evaluate().isNotEmpty,
+      what: 'refreshed table while editor keeps draft',
+    );
+
+    final tablePath = '/api/tables/v1/tables/${seed.tableId}';
+    int patches() => server.calls
+        .where((c) => c.method == 'PATCH' && c.path == tablePath)
+        .length;
+    final patchesBefore = patches();
+    await tapText(tester, 'Save', last: true);
+    await settleOrFail(
+      tester,
+      done: () =>
+          patches() > patchesBefore &&
+          find.text('Reload latest').evaluate().isNotEmpty,
+      what: 'conflicting schema save',
+    );
+    final stale = server.calls.lastWhere(
+      (c) => c.method == 'PATCH' && c.path == tablePath,
+    );
+    expect(stale.match, '"${before.revision}"');
+    expect(find.widgetWithText(TextField, 'Draft title'), findsOneWidget);
+    expect((await api.getTable(id: seed.tableId)).title, 'Pantry');
+
+    await tapText(tester, 'Reload latest');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.widgetWithText(TextField, 'Pantry').evaluate().isNotEmpty &&
+          find.text('Reload latest').evaluate().isEmpty,
+      what: 'reloaded schema editor',
+    );
+    await tester.enterText(field('Table name'), 'Parcel');
+    await tapText(tester, 'Save', last: true);
+    await settleOrFail(
+      tester,
+      done: () => find.byType(TextField).evaluate().isEmpty,
+      what: 'saved reloaded schema',
+    );
+    final saved = await api.getTable(id: seed.tableId);
+    expect(saved.title, 'Parcel');
+    await tester.drag(find.byType(ListView).last, const Offset(0, 1000));
+    await settle(tester);
+    expect(find.text('Parcel'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_stale_table_refresh_ignored_after_schema_mutation', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    await tapText(tester, 'Columns');
+    await tapText(tester, 'Rename table');
+    await tester.enterText(field('Table name'), 'Parcel');
+
+    final hold = Completer<void>();
+    server.holdTableRead = hold;
+    final readsBefore = server.tableReads.length;
+    await backgroundAndBack(tester);
+    await settleOrFail(
+      tester,
+      done: () => server.tableReads.length > readsBefore,
+      what: 'held table refresh',
+    );
+
+    final tablePath = '/api/tables/v1/tables/${seed.tableId}';
+    int patches() => server.calls
+        .where((c) => c.method == 'PATCH' && c.path == tablePath)
+        .length;
+    final patchesBefore = patches();
+    await tapText(tester, 'Save', last: true);
+    await settleOrFail(
+      tester,
+      done: () =>
+          patches() > patchesBefore &&
+          find.byType(TextField).evaluate().isEmpty,
+      what: 'renamed table during older refresh',
+    );
+
+    final queriesBefore = server.queries.length;
+    hold.complete();
+    await settle(tester);
+    await tester.drag(find.byType(ListView).last, const Offset(0, 1000));
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(server.queries, hasLength(queriesBefore));
+    expect(find.text('Parcel'), findsWidgets);
+    expect(find.text('Inventory'), findsNothing);
+    await tapText(tester, 'Columns');
+    expect(find.text('Drill'), findsOneWidget);
+    expect(find.text('Saw'), findsOneWidget);
+
+    await tapText(tester, 'All tables');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Parcel').evaluate().isNotEmpty &&
+          find.text('Inventory').evaluate().isEmpty,
+      what: 'list keeps renamed table',
+    );
+    expect(find.text('Parcel'), findsOneWidget);
+    expect(find.text('Inventory'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_stale_table_refresh_ignored_after_schema_reload', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    await tapText(tester, 'Columns');
+    await tapText(tester, 'Rename table');
+    await tester.enterText(field('Table name'), 'Draft title');
+
+    final api = _api(server);
+    final current = await api.getTable(id: seed.tableId);
+    await api.renameTable(
+      id: seed.tableId,
+      ifMatch: current.etag,
+      body: const TableTitle(title: 'Pantry'),
+    );
+
+    final hold = Completer<void>();
+    server.holdTableRead = hold;
+    final readsBefore = server.tableReads.length;
+    await backgroundAndBack(tester);
+    await settleOrFail(
+      tester,
+      done: () => server.tableReads.length > readsBefore,
+      what: 'held table refresh',
+    );
+
+    await tapText(tester, 'Save', last: true);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Reload latest').evaluate().isNotEmpty,
+      what: 'conflicting schema save',
+    );
+    await tapText(tester, 'Reload latest');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.widgetWithText(TextField, 'Pantry').evaluate().isNotEmpty,
+      what: 'reloaded latest schema',
+    );
+
+    final queriesBefore = server.queries.length;
+    hold.complete();
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(server.queries, hasLength(queriesBefore));
+    expect(find.text('Pantry'), findsWidgets);
+    expect(find.text('Inventory'), findsNothing);
+    expect(find.text('Drill'), findsOneWidget);
+    expect(find.text('Saw'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView).last, const Offset(0, 1000));
+    await settle(tester);
+    await tapText(tester, 'All tables');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Pantry').evaluate().isNotEmpty &&
+          find.text('Inventory').evaluate().isEmpty,
+      what: 'list keeps reloaded table',
+    );
+    expect(find.text('Pantry'), findsOneWidget);
+    expect(find.text('Inventory'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_refresh_failure_keeps_drafts_and_shows_notice', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    await openRowEditor(tester, 'Drill');
+    await tester.enterText(field('Name'), 'Cordless drill');
+
+    server.failNextTableReadStatus = 503;
+    await backgroundAndBack(tester);
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.failedTableReads == 1 &&
+          find.text('unavailable').evaluate().isNotEmpty,
+      what: 'detail refresh problem notice',
+    );
+    expect(find.text('Row details'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Cordless drill'), findsOneWidget);
+    expect(find.byType(StubeProblemView), findsNothing);
+
+    await tapText(tester, 'Cancel');
+    await settleOrFail(
+      tester,
+      done: () => find.text('Row details').evaluate().isEmpty,
+      what: 'closed row editor',
+    );
+    await tapText(tester, 'Columns');
+    await tapText(tester, 'Rename table');
+    await tester.enterText(field('Table name'), 'Draft title');
+
+    server.failNextTableReadTransport = true;
+    await backgroundAndBack(tester);
+    await settleOrFail(
+      tester,
+      done: () => server.failedTableReads == 2,
+      what: 'detail refresh transport failure',
+    );
+    expect(find.widgetWithText(TextField, 'Draft title'), findsOneWidget);
+    await tester.drag(find.byType(ListView).last, const Offset(0, 1000));
+    await settle(tester);
+    expect(find.text('Could not load the table.'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Draft title'), findsOneWidget);
+    expect(find.byType(StubeProblemView), findsNothing);
+
+    server.failNextTableReadStatus = 403;
+    await backgroundAndBack(tester);
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.failedTableReads == 3 &&
+          find.byType(StubeProblemView).evaluate().isNotEmpty,
+      what: 'denied detail refresh clears drafts',
+    );
+    expect(find.widgetWithText(TextField, 'Draft title'), findsNothing);
+    expect(find.text('Draft title'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_new_row_invalidates_held_row_open', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    final rowPath =
+        '/api/tables/v1/tables/${seed.tableId}/rows/${seed.drillId}';
+    int rowReads() => server.calls
+        .where((c) => c.method == 'GET' && c.path == rowPath)
+        .length;
+
+    final hold = Completer<void>();
+    server.holdRowGet = hold;
+    final readsBefore = rowReads();
+    await tester.tap(find.text('Drill'));
+    await settleOrFail(
+      tester,
+      done: () => rowReads() > readsBefore,
+      what: 'held row open',
+    );
+
+    await tapText(tester, 'New row');
+    await tester.enterText(field('Name'), 'Draft row');
+    hold.complete();
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.widgetWithText(TextField, 'Draft row'), findsOneWidget);
+    expect(find.text('Row details'), findsNothing);
+
+    await tapText(tester, 'Cancel');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Drill').evaluate().isNotEmpty &&
+          find.text('Row details').evaluate().isEmpty,
+      what: 'grid after closing new row',
+    );
+    final readsAfter = rowReads();
+    await openRowEditor(tester, 'Drill');
+    expect(rowReads(), greaterThan(readsAfter));
+    expect(find.text('Row details'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Drill'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_open_schema_invalidates_held_row_open', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    final rowPath =
+        '/api/tables/v1/tables/${seed.tableId}/rows/${seed.drillId}';
+    int rowReads() => server.calls
+        .where((c) => c.method == 'GET' && c.path == rowPath)
+        .length;
+
+    final hold = Completer<void>();
+    server.holdRowGet = hold;
+    final readsBefore = rowReads();
+    await tester.tap(find.text('Drill'));
+    await settleOrFail(
+      tester,
+      done: () => rowReads() > readsBefore,
+      what: 'held row open',
+    );
+
+    await tapText(tester, 'Columns');
+    await tapText(tester, 'Rename table');
+    await tester.enterText(field('Table name'), 'Draft title');
+    hold.complete();
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.widgetWithText(TextField, 'Draft title'), findsOneWidget);
+    expect(find.text('Row details'), findsNothing);
+
+    await tapText(tester, 'Cancel');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.widgetWithText(TextField, 'Draft title').evaluate().isEmpty,
+      what: 'closed schema editor',
+    );
+    final readsAfter = rowReads();
+    await openRowEditor(tester, 'Drill');
+    expect(rowReads(), greaterThan(readsAfter));
+    expect(find.text('Row details'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_wide_zero_field_table_with_rows_uses_compact_fallback', (
+    tester,
+  ) async {
+    final api = _api(server);
+    final table = await api.createTable(body: const TableTitle(title: 'Empty'));
+    final row = await api.addTableRow(
+      id: table.id,
+      body: NewTableRow(cells: {}),
+    );
+    server.clearLog();
+    await openHub(tester, size: const Size(1024, 768));
+    final nav = find.descendant(
+      of: find.byType(NavigationRail),
+      matching: find.text('Tables'),
+    );
+    await tester.tap(nav);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Empty').evaluate().isNotEmpty,
+      what: 'Empty discovery on wide',
+    );
+    await tapText(tester, 'Empty');
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(ValueKey('row-${row.id}')), findsOneWidget);
+    expect(find.byType(DataTable), findsNothing);
+    expect(find.text('blank row'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_share_refresh_drops_ineligible_pick_and_keeps_eligible', (
+    tester,
+  ) async {
+    const jo = 'stube:core:account:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+    households.roster.add(rosterMember(jo, 'jo', 'Jo Park', 'member'));
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    await openSharePanel(tester);
+    expect(find.text('Jo Park'), findsOneWidget);
+
+    Finder dialogShare() => find.widgetWithText(FilledButton, 'Share');
+    ChoiceChip chip(String name) => tester.widget<ChoiceChip>(
+      find.ancestor(of: find.text(name), matching: find.byType(ChoiceChip)),
+    );
+
+    await tapText(tester, 'Sam Reed');
+    expect(tester.widget<FilledButton>(dialogShare()).onPressed, isNotNull);
+    expect(chip('Sam Reed').selected, isTrue);
+
+    final api = _api(server);
+    final current = await api.getTable(id: seed.tableId);
+    await api.shareTable(
+      id: seed.tableId,
+      account: TablesServer.memberAccount,
+      ifMatch: current.etag,
+      body: const TableGrant(role: TableGrantRole.editor),
+    );
+    final writes = server.memberWrites.length;
+    final memberReadsBefore = server.calls
+        .where((c) => c.method == 'GET' && c.path.endsWith('/members'))
+        .length;
+    await tapText(tester, 'Share', last: true);
+    await settleOrFail(
+      tester,
+      done: () =>
+          find
+              .textContaining('Someone else changed this table')
+              .evaluate()
+              .isNotEmpty &&
+          server.calls
+                  .where(
+                    (c) => c.method == 'GET' && c.path.endsWith('/members'),
+                  )
+                  .length >
+              memberReadsBefore,
+      what: 'grant conflict refresh',
+    );
+    expect(server.memberWrites, hasLength(writes));
+    expect(find.text('Sam Reed'), findsOneWidget);
+    expect(tester.widget<FilledButton>(dialogShare()).onPressed, isNull);
+
+    await tapText(tester, 'Jo Park');
+    expect(tester.widget<FilledButton>(dialogShare()).onPressed, isNotNull);
+    expect(chip('Jo Park').selected, isTrue);
+    server.setGrantOnServer(seed.tableId, TablesServer.memberAccount, 'reader');
+    final callsBefore = server.calls.length;
+    await tapText(tester, 'Share', last: true);
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.calls
+              .skip(callsBefore)
+              .any((c) => c.method == 'GET' && c.path.endsWith('/members')) &&
+          find
+              .textContaining('Someone else changed this table')
+              .evaluate()
+              .isNotEmpty,
+      what: 'second grant conflict refresh',
+    );
+    expect(server.memberWrites, hasLength(writes));
+    expect(tester.widget<FilledButton>(dialogShare()).onPressed, isNotNull);
+    expect(chip('Jo Park').selected, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_export_filename_caps_long_unicode_title', (tester) async {
+    final title = '界' * 84;
+    await _api(server).createTable(body: TableTitle(title: title));
+    server.clearLog();
+    final names = <String>[];
+    final picker = PlatformSaveDialog(
+      cacheDirectory: () async => phone.root,
+      showDialog: (params) async {
+        names.add(params.sourceFilePath!.split(Platform.pathSeparator).last);
+        return 'saved';
+      },
+    );
+    await openHub(tester, picker: picker);
+    final nav = find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text('Tables'),
+    );
+    await tester.tap(nav);
+    await settleOrFail(
+      tester,
+      done: () => find.text(title).evaluate().isNotEmpty,
+      what: 'unicode table discovery',
+    );
+    await tapText(tester, title);
+    await settleOrFail(
+      tester,
+      done: () => find.text('No rows yet').evaluate().isNotEmpty,
+      what: 'unicode table grid',
+    );
+    await tapText(tester, 'Export');
+    await tapText(tester, 'Export', last: true);
+    await settleOrFail(
+      tester,
+      done: () =>
+          names.isNotEmpty ||
+          find.textContaining('Could not save the ZIP').evaluate().isNotEmpty,
+      what: 'unicode export saved',
+    );
+    final name = names.single;
+    expect(name, '${'界' * 83}.zip');
+    expect(utf8.encode(name).length, lessThanOrEqualTo(255));
+    expect(tester.takeException(), isNull);
+  });
+
+  Future<void> openEmptyTablesDiscovery(WidgetTester tester) async {
+    final nav = find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text('Tables'),
+    );
+    await tester.tap(nav);
+    await settleOrFail(
+      tester,
+      done: () => find.text('New table').evaluate().isNotEmpty,
+      what: 'Tables discovery',
+    );
+  }
+
+  Future<void> createTableUntilLost(WidgetTester tester, String title) async {
+    await tapText(tester, 'New table');
+    await tester.enterText(field('Table name'), title);
+    server.lostCreateReplies = 2;
+    await tapText(tester, 'Create table');
+    await settleOrFail(
+      tester,
+      done: () => find.textContaining('Could not save').evaluate().isNotEmpty,
+      what: 'lost create reply',
+    );
+  }
+
+  testWidgets('hub_create_table_lost_reply_retries_same_key_once', (
+    tester,
+  ) async {
+    await openHub(tester);
+    await openEmptyTablesDiscovery(tester);
+    await createTableUntilLost(tester, 'First aid');
+    expect((await _api(server).listTables()).items, hasLength(1));
+
+    await tapText(tester, 'Create table');
+    await settleOrFail(
+      tester,
+      done: () => find.text('No rows yet').evaluate().isNotEmpty,
+      what: 'confirmed created table',
+    );
+
+    final creates = server.calls
+        .where((c) => c.method == 'POST' && c.path == '/api/tables/v1/tables')
+        .toList();
+    expect(creates, hasLength(3));
+    expect(creates.every((c) => c.key != null), isTrue);
+    expect(creates.map((c) => c.key).toSet(), hasLength(1));
+    final tables = (await _api(server).listTables()).items;
+    expect(tables, hasLength(1));
+    expect(tables.single.title, 'First aid');
+    expect(server.unauthorized, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_create_table_changed_name_uses_new_key', (tester) async {
+    await openHub(tester);
+    await openEmptyTablesDiscovery(tester);
+    await createTableUntilLost(tester, 'First aid');
+
+    await tester.enterText(field('Table name'), 'Second aid');
+    await tapText(tester, 'Create table');
+    await settleOrFail(
+      tester,
+      done: () => find.text('No rows yet').evaluate().isNotEmpty,
+      what: 'created changed table',
+    );
+
+    final creates = server.calls
+        .where((c) => c.method == 'POST' && c.path == '/api/tables/v1/tables')
+        .toList();
+    expect(creates, hasLength(3));
+    expect(creates[0].key, isNotNull);
+    expect(creates[0].key, creates[1].key);
+    expect(creates[2].key, isNot(creates[0].key));
+    final tables = (await _api(server).listTables()).items;
+    expect(
+      tables.map((table) => table.title),
+      containsAll(['First aid', 'Second aid']),
+    );
+    expect(tables, hasLength(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  Future<void> addRowUntilLost(WidgetTester tester, String name) async {
+    await tapText(tester, 'New row');
+    await tester.enterText(field('Name'), name);
+    server.lostAddRowReplies = 2;
+    await tapText(tester, 'Add row');
+    await settleOrFail(
+      tester,
+      done: () => find.textContaining('Could not save').evaluate().isNotEmpty,
+      what: 'lost add row reply',
+    );
+  }
+
+  List<TableCall> rowCreates({required String tableId}) => server.calls
+      .where(
+        (c) =>
+            c.method == 'POST' &&
+            c.path == '/api/tables/v1/tables/$tableId/rows',
+      )
+      .toList();
+
+  testWidgets('hub_add_row_lost_reply_retries_same_key_once', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    await addRowUntilLost(tester, 'Tape');
+    Future<List<TableRow>> stored() async =>
+        (await _api(server).listTableRows(id: seed.tableId)).items;
+    expect(await stored(), hasLength(3));
+
+    await tapText(tester, 'Add row');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Row details').evaluate().isEmpty &&
+          find.text('Tape').evaluate().isNotEmpty,
+      what: 'confirmed added row',
+    );
+
+    final creates = rowCreates(tableId: seed.tableId);
+    expect(creates, hasLength(3));
+    expect(creates.every((c) => c.key != null), isTrue);
+    expect(creates.map((c) => c.key).toSet(), hasLength(1));
+    final rows = await stored();
+    expect(rows, hasLength(3));
+    expect(
+      rows.where(
+        (row) => (row.cells[seed.nameField] as TableCellText?)?.value == 'Tape',
+      ),
+      hasLength(1),
+    );
+    expect(server.unauthorized, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_add_row_changed_body_uses_new_key', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    await addRowUntilLost(tester, 'Tape');
+
+    await tester.enterText(field('Name'), 'Box');
+    await tapText(tester, 'Add row');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Row details').evaluate().isEmpty &&
+          find.text('Box').evaluate().isNotEmpty,
+      what: 'added changed row',
+    );
+
+    final creates = rowCreates(tableId: seed.tableId);
+    expect(creates, hasLength(3));
+    expect(creates[0].key, isNotNull);
+    expect(creates[0].key, creates[1].key);
+    expect(creates[2].key, isNot(creates[0].key));
+    final rows = (await _api(server).listTableRows(id: seed.tableId)).items;
+    expect(rows, hasLength(4));
+    expect(
+      rows.map((row) => (row.cells[seed.nameField] as TableCellText?)?.value),
+      containsAll(['Tape', 'Box']),
+    );
     expect(tester.takeException(), isNull);
   });
 }

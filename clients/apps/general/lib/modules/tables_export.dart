@@ -304,7 +304,19 @@ String _archiveName(String title) {
       .trim()
       .replaceFirst(RegExp(r'^[.\s]+'), '')
       .trim();
-  final cut = clean.length > 120 ? clean.substring(0, 120).trim() : clean;
+  const suffix = '.zip';
+  const maxStemBytes = 255 - 4;
+  final runes = clean.runes.toList();
+  final limited = runes.length > 120 ? runes.take(120) : runes;
+  var bytes = 0;
+  final kept = <int>[];
+  for (final rune in limited) {
+    final size = utf8.encode(String.fromCharCode(rune)).length;
+    if (bytes + size > maxStemBytes) break;
+    kept.add(rune);
+    bytes += size;
+  }
+  final cut = String.fromCharCodes(kept).trim();
   final stem = cut.isEmpty || RegExp(r'^\.+$').hasMatch(cut) ? 'table' : cut;
-  return '$stem.zip';
+  return '$stem$suffix';
 }

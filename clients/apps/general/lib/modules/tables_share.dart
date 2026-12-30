@@ -75,6 +75,18 @@ class _SharePanelState extends State<_SharePanel> {
 
   bool _active(int run) => _alive() && run == _grantsRun;
 
+  void _dropPickedIfNotCandidate(List<TableMember> grants) {
+    final picked = _picked;
+    if (picked == null) return;
+    final roster = _roster;
+    final candidate =
+        roster != null &&
+        picked != widget.accountId &&
+        roster.any((member) => member.id == picked) &&
+        !grants.any((grant) => grant.accountId == picked);
+    if (!candidate) _picked = null;
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -113,6 +125,7 @@ class _SharePanelState extends State<_SharePanel> {
         _grants = page.items;
         _grantsProblem = null;
         _stale = false;
+        _dropPickedIfNotCandidate(page.items);
       });
     } on StubeProblem catch (e) {
       if (!_active(run)) return;
@@ -150,6 +163,7 @@ class _SharePanelState extends State<_SharePanel> {
       setState(() {
         _roster = page.items;
         _rosterProblem = null;
+        if (_grants case final grants?) _dropPickedIfNotCandidate(grants);
       });
     } on StubeProblem catch (e) {
       if (!_alive() || run != _rosterRun) return;
@@ -190,6 +204,7 @@ class _SharePanelState extends State<_SharePanel> {
         _stale = false;
         _failed = null;
         _grantsLoading = false;
+        _dropPickedIfNotCandidate(page.items);
       });
       widget.onUpdated(detail);
       return true;
