@@ -1925,21 +1925,18 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       ),
     );
     final above = _sharing
-        // Not translated yet.
-        ? StubeUntranslated(
-            child: AlbumShareView(
-              album: widget.album,
-              session: widget.session,
-              httpClient: widget.httpClient,
-              isSessionActive: widget.isSessionActive,
-              onAuthenticationFailure: widget.onAuthenticationFailure,
-              onRetryAfter: _retryAfter,
-              filledByBackup: widget.filledByBackup,
-              onChanged: () => widget.onMembershipChanged?.call(),
-              onBack: _closeSharing,
-              enabled: _remaining == null,
-              fillsPage: widget.fillsPage,
-            ),
+        ? AlbumShareView(
+            album: widget.album,
+            session: widget.session,
+            httpClient: widget.httpClient,
+            isSessionActive: widget.isSessionActive,
+            onAuthenticationFailure: widget.onAuthenticationFailure,
+            onRetryAfter: _retryAfter,
+            filledByBackup: widget.filledByBackup,
+            onChanged: () => widget.onMembershipChanged?.call(),
+            onBack: _closeSharing,
+            enabled: _remaining == null,
+            fillsPage: widget.fillsPage,
           )
         : null;
     if (widget.fillsPage) {
