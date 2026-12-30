@@ -149,7 +149,15 @@ This works in every list, so a shopping list needs no kind of its own.
 `/dav/tasks/` is a second CalDAV address beside `/dav/calendar/`, with its own app password.
 Alternative: task lists within the calendar's address. A phone would need one account less,
 but Calendar would have to read Tasks, and modules never call each other. The QR setup puts
-both accounts on a phone in one step. `/.well-known/caldav` stays with Calendar.
+both accounts on an Apple device in one step. `/.well-known/caldav` stays with Calendar.
+
+The app for Android finds one CalDAV address in each account, and from the server's address
+alone that is Calendar. So the page for Android has a second button when Tasks is chosen,
+with the address of Tasks in its link. An app is behind that button when its module offers
+CalDAV or CardDAV without a claim for `/.well-known/`. The setup names no module.
+
+The phone's app is called Reminders, and the lists keep their names. So the steps for Tasks
+have their own words, and they do not speak of Private and Household.
 
 | Address | List |
 | --- | --- |
