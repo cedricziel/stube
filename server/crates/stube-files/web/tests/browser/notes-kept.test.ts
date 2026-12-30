@@ -57,11 +57,12 @@ const change = async (work: (rows: IDBObjectStore) => void): Promise<void> => {
   db.close();
 };
 
+let said: ReturnType<typeof vi.spyOn>[] = [];
 beforeEach(() => {
-  for (const level of ["log", "info", "warn", "error", "debug"] as const) vi.spyOn(console, level);
+  said = (["log", "info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(console, level));
 });
 afterEach(async () => {
-  for (const level of ["log", "info", "warn", "error", "debug"] as const) expect(console[level]).not.toHaveBeenCalled();
+  for (const level of said) expect(level).not.toHaveBeenCalled();
   vi.restoreAllMocks();
   await Promise.all(open.splice(0).map((kept) => kept.close()));
   await Promise.all([anna, ben, elsewhere].map(forget));
@@ -79,8 +80,10 @@ it("the_key_cannot_be_read_out_and_nothing_readable_lies_there", async () => {
   await (await window()).put("one", text("SECRET-words", { attempt: attempt("SECRET-sent") }));
   const { keys, rows } = await stored();
   expect(keys).toHaveLength(1);
-  expect(keys[0]?.key.extractable).toBe(false);
-  await expect(crypto.subtle.exportKey("raw", keys[0]?.key as CryptoKey)).rejects.toThrow();
+  for (const { key } of keys) {
+    expect(key.extractable).toBe(false);
+    await expect(crypto.subtle.exportKey("raw", key)).rejects.toThrow();
+  }
   const lies = rows.map((row) =>
     Object.values(row).map((value) => (typeof value === "string" ? value : new TextDecoder().decode(value as ArrayBuffer))).join(" "),
   );
@@ -204,19 +207,19 @@ it("a_text_moved_to_another_place_is_not_opened", async () => {
 });
 
 it("refused_storage_is_told", async () => {
-  vi.spyOn(indexedDB, "open").mockImplementation(() => {
+  const opening = vi.spyOn(indexedDB, "open").mockImplementation(() => {
     throw new DOMException("SECRET", "SecurityError");
   });
   expect(await Kept.open(anna, new AbortController().signal)).toBeUndefined();
   expect(await keptBy(anna)).toBe(0);
-  vi.mocked(indexedDB.open).mockRestore();
+  opening.mockRestore();
 
   const kept = await window();
-  vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(() => {
+  const putting = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(() => {
     throw new DOMException("SECRET", "QuotaExceededError");
   });
   expect(await kept.put("one", text("Milk"))).toBe(false);
-  vi.mocked(IDBObjectStore.prototype.put).mockRestore();
+  putting.mockRestore();
   // It works again once there is space.
   expect(await kept.put("one", text("Milk"))).toBe(true);
 });
