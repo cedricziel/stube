@@ -1,4 +1,5 @@
 import '../files_link.dart';
+import 'devices_texts.dart';
 import 'hub_texts.dart';
 import 'members_texts.dart';
 import 'tasks_texts.dart';
@@ -10,6 +11,15 @@ class EnglishHubTexts extends HubTexts {
 
   @override
   MembersTexts get members => const EnglishMembersTexts();
+  @override
+  DevicesTexts get devices => const EnglishDevicesTexts();
+  @override
+  String copyValue(String label) => 'Copy ${label.toLowerCase()}';
+  @override
+  String valueCopied(String label) => '$label copied';
+  @override
+  String valueNotCopied(String label) =>
+      "Couldn't copy the ${label.toLowerCase()}.";
   @override
   TasksTexts get tasksTexts => const EnglishTasksTexts();
   @override
