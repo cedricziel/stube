@@ -99,6 +99,61 @@ void main() {
     expect(jsonDecode(requests.single.body), {'title': 'Inventory'});
   });
 
+  test('for_mutation_opt_out_returns_conflict_after_one_request', () async {
+    final requests = <http.Request>[];
+    final client = _client((request) async {
+      requests.add(request);
+      return _problem(409, 'urn:stube:problem:conflict');
+    });
+
+    await expectLater(
+      TablesApi(client.forMutation('conflict-key', retryConflict: false))
+          .createTable(body: const TableTitle(title: 'Inventory')),
+      throwsA(
+        isA<StubeProblem>().having((problem) => problem.status, 'status', 409),
+      ),
+    );
+    expect(requests, hasLength(1));
+    expect(requests.single.headers['idempotency-key'], '"conflict-key"');
+  });
+
+  test('for_mutation_opt_out_survives_a_scoped_abort_trigger', () async {
+    final requests = <http.Request>[];
+    final client = _client((request) async {
+      requests.add(request);
+      return _problem(409, 'urn:stube:problem:conflict');
+    });
+    final scoped = client
+        .forMutation('scoped-conflict', retryConflict: false)
+        .withAbortTrigger(Completer<void>().future);
+
+    await expectLater(
+      TablesApi(scoped).createTable(body: const TableTitle(title: 'Inventory')),
+      throwsA(
+        isA<StubeProblem>().having((problem) => problem.status, 'status', 409),
+      ),
+    );
+    expect(requests, hasLength(1));
+    expect(requests.single.headers['idempotency-key'], '"scoped-conflict"');
+  });
+
+  test('for_mutation_retries_conflict_by_default', () async {
+    final keys = <String?>[];
+    final client = _client((request) async {
+      keys.add(request.headers['idempotency-key']);
+      if (keys.length == 1) {
+        return _problem(409, 'urn:stube:problem:conflict');
+      }
+      return _tableResponse();
+    });
+
+    final table = await TablesApi(client.forMutation('default-conflict'))
+        .createTable(body: const TableTitle(title: 'Inventory'));
+
+    expect(table.title, 'Inventory');
+    expect(keys, ['"default-conflict"', '"default-conflict"']);
+  });
+
   test('for_mutation_keeps_the_same_key_on_retry', () async {
     final keys = <String?>[];
     final client = _client((request) async {

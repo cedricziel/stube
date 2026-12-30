@@ -57,6 +57,9 @@ class TablesServer extends NativeServer {
   /// Holds the next row patch after it was accepted and before it is applied.
   Completer<void>? holdRowPatch;
 
+  /// Holds the next schema patch reply after the change was stored.
+  Completer<void>? holdTablePatch;
+
   /// How many create-table replies are lost after the table was stored.
   int lostCreateReplies = 0;
 
@@ -72,6 +75,18 @@ class TablesServer extends NativeServer {
   /// Holds the next table-detail response after its snapshot was taken.
   Completer<void>? holdTableRead;
 
+  /// Holds the next table-list response until released.
+  Completer<void>? holdTableList;
+
+  /// Fails the next table-list GET with this HTTP status (a problem body).
+  int? failNextTableListStatus;
+
+  /// Throws a transport failure on the next table-list GET.
+  bool failNextTableListTransport = false;
+
+  /// How many table-list GETs answered (after any hold and failure).
+  int tableListReplies = 0;
+
   /// Holds the next row-detail response after its snapshot was taken.
   Completer<void>? holdRowGet;
 
@@ -86,6 +101,12 @@ class TablesServer extends NativeServer {
 
   /// Holds the next export response before its stream is returned.
   Completer<void>? holdExportResponse;
+
+  /// Lets the next held export response ignore cancellation and still release its headers.
+  bool ignoreExportAbort = false;
+
+  /// Whether a held export response was aborted before its headers were released.
+  bool exportAborted = false;
 
   /// How many row patches the server applied.
   int rowPatches = 0;
@@ -127,12 +148,20 @@ class TablesServer extends NativeServer {
     exportListened = false;
     exportCancelled = false;
     holdRowList = null;
+    holdRowPatch = null;
+    holdTablePatch = null;
     holdTableRead = null;
+    holdTableList = null;
+    failNextTableListStatus = null;
+    failNextTableListTransport = false;
+    tableListReplies = 0;
     holdRowGet = null;
     failNextTableReadStatus = null;
     failNextTableReadTransport = false;
     failedTableReads = 0;
     holdExportResponse = null;
+    ignoreExportAbort = false;
+    exportAborted = false;
     lostCreateReplies = 0;
     lostAddRowReplies = 0;
   }
@@ -249,12 +278,31 @@ class TablesServer extends NativeServer {
     final tail = request.url.pathSegments.skip(4).toList();
     if (tail.isEmpty) {
       if (request.method == 'GET') {
-        return _ok({
+        final snapshot = {
           'items': [
             for (final id in _tables.keys)
               if (_role(id, account) != null) _table(id, account),
           ],
-        });
+        };
+        final responseHold = holdTableList;
+        if (responseHold != null) {
+          holdTableList = null;
+          await responseHold.future;
+        }
+        tableListReplies++;
+        final failureStatus = failNextTableListStatus;
+        if (failureStatus != null) {
+          failNextTableListStatus = null;
+          return _problem(
+            failureStatus,
+            failureStatus == 503 ? 'unavailable' : 'failed',
+          );
+        }
+        if (failNextTableListTransport) {
+          failNextTableListTransport = false;
+          throw http.ClientException('connection lost');
+        }
+        return _ok(snapshot);
       }
       final body = await _body(request);
       final replay = _replay(request, account, key!, body);
@@ -298,6 +346,11 @@ class TablesServer extends NativeServer {
         final body = await _body(request);
         _tables[id]!['title'] = body['title'];
         _tables[id]!['revision'] = revisionOf(id) + 1;
+        final patchHold = holdTablePatch;
+        if (patchHold != null) {
+          holdTablePatch = null;
+          await patchHold.future;
+        }
         return _ok(_table(id, account), etag: revisionOf(id));
       }
       if (request.method != 'GET') return _problem(404, 'not-found');
@@ -308,7 +361,13 @@ class TablesServer extends NativeServer {
         failedTableReads++;
         return _problem(
           failureStatus,
-          failureStatus == 503 ? 'unavailable' : 'failed',
+          failureStatus == 503
+              ? 'unavailable'
+              : failureStatus == 403
+              ? 'forbidden'
+              : failureStatus == 404
+              ? 'not-found'
+              : 'failed',
         );
       }
       if (failNextTableReadTransport) {
@@ -493,7 +552,21 @@ class TablesServer extends NativeServer {
       final responseHold = holdExportResponse;
       if (responseHold != null) {
         holdExportResponse = null;
-        await responseHold.future;
+        final ignoreAbort = ignoreExportAbort;
+        ignoreExportAbort = false;
+        final abort = request is http.Abortable ? request.abortTrigger : null;
+        if (abort != null && !ignoreAbort) {
+          final first = await Future.any<String>([
+            responseHold.future.then((_) => 'answer'),
+            abort.then((_) => 'aborted'),
+          ]);
+          if (first == 'aborted') {
+            exportAborted = true;
+            throw http.RequestAbortedException(request.url);
+          }
+        } else {
+          await responseHold.future;
+        }
       }
       final hold = holdExport;
       holdExport = false;

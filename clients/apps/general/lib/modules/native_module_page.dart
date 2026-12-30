@@ -90,15 +90,12 @@ class _NativeModulePageState extends State<NativeModulePage> {
       ? page
       : StubeUntranslated(child: page);
 
-  Widget _browser() {
-    final path = widget.mount.pendingPath;
-    return ModuleBrowserAction(
-      module: widget.module,
-      serverOrigin: widget.serverOrigin,
-      openInBrowser: widget.openInBrowser,
-      path: isDynamicAppPath(path) ? '' : path,
-    );
-  }
+  Widget _browser(String path) => ModuleBrowserAction(
+    module: widget.module,
+    serverOrigin: widget.serverOrigin,
+    openInBrowser: widget.openInBrowser,
+    path: path,
+  );
 
   Widget _page(String title, String description, List<Widget> actions) =>
       Material(
@@ -139,9 +136,10 @@ class _NativeModulePageState extends State<NativeModulePage> {
               ),
             ]);
           case NativeMountPhase.unavailable:
+            final dynamicTarget = isDynamicAppPath(mount.pendingPath);
             return _page(_says.appCannotOpen(_name), _says.checkConnection, [
               ModuleTryAgain(onPressed: again),
-              _browser(),
+              if (!dynamicTarget) _browser(mount.pendingPath),
             ]);
           case NativeMountPhase.signInAgain:
             return _page(_says.signInOnceMore, _says.appSignInEnded(_name), [
@@ -156,6 +154,11 @@ class _NativeModulePageState extends State<NativeModulePage> {
               ModuleTryAgain(onPressed: again),
             ]);
           case NativeMountPhase.browser:
+            if (isDynamicAppPath(mount.pendingPath)) {
+              return _page(_says.appCannotOpen(_name), _says.checkConnection, [
+                ModuleTryAgain(onPressed: again),
+              ]);
+            }
             return Material(
               child: ModuleBrowserLanding(
                 module: widget.module,

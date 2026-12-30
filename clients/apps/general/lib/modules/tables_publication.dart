@@ -135,6 +135,35 @@ extension _TablesPublicationCopy on _TablesCopy {
   };
 }
 
+Future<_PublicationState?> _readPublication(
+  TablesApi api,
+  String tableId, {
+  required bool Function() live,
+}) async {
+  final listing = await api.listTableApps();
+  if (!live()) return null;
+  var malformed = false;
+  for (final entry in listing.items) {
+    if (!live()) return null;
+    if (!_isAppId(entry.id)) {
+      malformed = true;
+      continue;
+    }
+    final app = await api.getTableApp(id: _localAppId(entry.id));
+    if (!live()) return null;
+    if (!_isAppId(app.id) || app.id != entry.id || !_isTableUuid(app.tableId)) {
+      return const _PublicationState.failed();
+    }
+    if (_localId(app.tableId).toLowerCase() == tableId.toLowerCase()) {
+      return _PublicationState.ready(app);
+    }
+  }
+  if (!live()) return null;
+  return malformed
+      ? const _PublicationState.failed()
+      : const _PublicationState.ready(null);
+}
+
 extension _TablesPublicationFlow on _TablesState {
   Future<void> _loadPublication(String tableId) async {
     final run = ++_publicationRun;
@@ -150,40 +179,9 @@ extension _TablesPublicationFlow on _TablesState {
       _updateTables(() => _publication = const _PublicationState.unknown());
     }
     try {
-      final listing = await _api.listTableApps();
-      if (!live()) return;
-      var malformed = false;
-      for (final entry in listing.items) {
-        if (!live()) return;
-        if (!_isAppId(entry.id)) {
-          malformed = true;
-          continue;
-        }
-        HouseholdApp app;
-        try {
-          app = await _api.getTableApp(id: _localAppId(entry.id));
-        } on Object {
-          if (!live()) return;
-          _updateTables(() => _publication = const _PublicationState.failed());
-          return;
-        }
-        if (!live()) return;
-        if (!_isAppId(app.id) ||
-            app.id != entry.id ||
-            !_isTableUuid(app.tableId)) {
-          _updateTables(() => _publication = const _PublicationState.failed());
-          return;
-        }
-        if (_localId(app.tableId).toLowerCase() == tableId.toLowerCase()) {
-          _updateTables(() => _publication = _PublicationState.ready(app));
-          return;
-        }
-      }
-      _updateTables(
-        () => _publication = malformed
-            ? const _PublicationState.failed()
-            : const _PublicationState.ready(null),
-      );
+      final state = await _readPublication(_api, tableId, live: live);
+      if (state == null) return;
+      _updateTables(() => _publication = state);
     } on Object {
       if (!live()) return;
       _updateTables(() => _publication = const _PublicationState.failed());
@@ -199,9 +197,12 @@ extension _TablesPublicationFlow on _TablesState {
   void _publicationUnpublished(HouseholdApp app) {
     if (!_alive()) return;
     _publicationRun++;
+    final wasAppRoute = _routeAppId != null && _routeTableId != null;
+    if (wasAppRoute) _tableRun++;
     _updateTables(() {
-      if (_routeAppId != null && _routeTableId != null) {
+      if (wasAppRoute) {
         _routeAppId = null;
+        _routeKind = _RouteKind.table;
       }
       _publication = const _PublicationState.ready(null);
     });
@@ -469,8 +470,9 @@ class _PublishDialogState extends State<_PublishDialog> {
       _pending = request;
     });
     try {
-      final app = await TablesApi(widget.client.forMutation(request.key))
-          .publishTableApp(body: request.body);
+      final app = await TablesApi(
+        widget.client.forMutation(request.key, retryConflict: false),
+      ).publishTableApp(body: request.body);
       if (!mounted || !widget.isCurrent()) return;
       if (!_isAppId(app.id) ||
           !_isTableUuid(app.tableId) ||
@@ -493,6 +495,10 @@ class _PublishDialogState extends State<_PublishDialog> {
         widget.onLost(e);
         return;
       }
+      if (e.status == 409) {
+        await _reconcileConflict(copy, request);
+        return;
+      }
       if (_unansweredProblem(e)) {
         setState(() => _failed = copy.unansweredPublish);
       } else {
@@ -508,6 +514,52 @@ class _PublishDialogState extends State<_PublishDialog> {
     } finally {
       if (mounted && _busy) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _reconcileConflict(
+    _TablesCopy copy,
+    _PublishAttempt request,
+  ) async {
+    bool live() => mounted && widget.isCurrent();
+    _PublicationState? state;
+    try {
+      final result = await _readPublication(
+        TablesApi(widget.client),
+        _localId(widget.table.id),
+        live: live,
+      );
+      if (result == null || !live()) return;
+      state = result;
+    } on StubeProblem catch (e) {
+      if (!live()) return;
+      if (_isDenied(e)) {
+        setState(() {
+          _busy = false;
+          _pending = null;
+        });
+        widget.onLost(e);
+        return;
+      }
+      setState(() => _failed = copy.unansweredPublish);
+      return;
+    } on Object {
+      if (!live()) return;
+      setState(() => _failed = copy.unansweredPublish);
+      return;
+    }
+    final app = state.kind == _PublicationKind.ready ? state.app : null;
+    if (app == null) {
+      setState(() {
+        _pending = request;
+        _failed = copy.unansweredPublish;
+      });
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _pending = null;
+    });
+    Navigator.of(context).pop(app);
   }
 
   @override
@@ -641,8 +693,9 @@ class _RemoveAppDialogState extends State<_RemoveAppDialog> {
       _failed = null;
     });
     try {
-      final removed = await TablesApi(widget.client.forMutation(request.key))
-          .unpublishTableApp(id: _localAppId(request.appId));
+      final removed = await TablesApi(
+        widget.client.forMutation(request.key, retryConflict: false),
+      ).unpublishTableApp(id: _localAppId(request.appId));
       if (!mounted || !widget.isCurrent()) return;
       if (removed.id != request.appId) {
         setState(() => _failed = copy.unansweredRemove);

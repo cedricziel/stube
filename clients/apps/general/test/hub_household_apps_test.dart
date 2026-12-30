@@ -1,4 +1,5 @@
 // Household apps in Hub: publish, open through /app/<global id>, remove and lose access.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -42,6 +43,15 @@ class _AppServer extends TablesServer {
   /// Answers the next N non-GET app requests with an unanswered 503 without
   /// applying them, standing for a reply whose outcome the client cannot see.
   int unansweredAppWrites = 0;
+
+  /// Fails the next non-GET app request with this status without applying it.
+  int? failNextAppWriteStatus;
+
+  /// Holds the next app-list response after taking its snapshot.
+  Completer<void>? holdNextAppList;
+
+  /// Holds the next app-detail response after taking its snapshot.
+  Completer<void>? holdNextAppDetail;
   var _seq = 0;
 
   String appIdForTable(String tableId) =>
@@ -53,6 +63,9 @@ class _AppServer extends TablesServer {
     super.clearLog();
     appCalls.clear();
     requestLog.clear();
+    failNextAppWriteStatus = null;
+    holdNextAppList = null;
+    holdNextAppDetail = null;
   }
 
   String _newUuid() =>
@@ -131,11 +144,23 @@ class _AppServer extends TablesServer {
       unansweredAppWrites--;
       return _problem(503, 'unavailable');
     }
+    final forcedStatus = request.method == 'GET'
+        ? null
+        : failNextAppWriteStatus;
+    if (forcedStatus != null) {
+      failNextAppWriteStatus = null;
+      return _problem(forcedStatus, switch (forcedStatus) {
+        403 => 'forbidden',
+        404 => 'not-found',
+        409 => 'conflict',
+        _ => 'failed',
+      });
+    }
     final tail = request.url.pathSegments.skip(4).toList();
 
     if (tail.isEmpty) {
       if (request.method == 'GET') {
-        return _json(200, {
+        final snapshot = {
           'items': [
             for (final local in apps.keys)
               if (_role(apps[local]!['table_id']! as String, account) != null)
@@ -145,7 +170,13 @@ class _AppServer extends TablesServer {
                   'icon': apps[local]!['icon'],
                 },
           ],
-        });
+        };
+        final hold = holdNextAppList;
+        if (hold != null) {
+          holdNextAppList = null;
+          await hold.future;
+        }
+        return _json(200, snapshot);
       }
       if (request.method != 'POST') return _problem(404, 'not-found');
       final tableId = body?['table_id'] as String?;
@@ -180,7 +211,15 @@ class _AppServer extends TablesServer {
     if (found == null) return _problem(404, 'not-found');
     final role = _role(found['table_id']! as String, account);
     if (role == null) return _problem(404, 'not-found');
-    if (request.method == 'GET') return _json(200, _app(local));
+    if (request.method == 'GET') {
+      final snapshot = _app(local);
+      final hold = holdNextAppDetail;
+      if (hold != null) {
+        holdNextAppDetail = null;
+        await hold.future;
+      }
+      return _json(200, snapshot);
+    }
     if (request.method == 'DELETE') {
       if (role != 'owner') return _problem(403, 'forbidden');
       final removed = _app(local);
@@ -998,6 +1037,421 @@ void main() {
     expect(server.unauthorized, isEmpty);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'hub_refresh_stale_app_detail_does_not_resurrect_unpublished_app',
+    (tester) async {
+      final seed = await _seedInventory(server);
+      await _share(server, seed.tableId, TableGrantRole.editor);
+      final app = await _publishApi(server, seed);
+      final localApp = _local(app.id);
+      server.clearLog();
+
+      await openHub(tester);
+      await openAppFromHome(tester, app.id, what: 'owner');
+      await settleOrFail(
+        tester,
+        done: () => find.text('Remove app').evaluate().isNotEmpty,
+        what: 'owner publication controls',
+      );
+      expect(find.text('Publish as app'), findsNothing);
+
+      final hold = Completer<void>();
+      addTearDown(() {
+        if (!hold.isCompleted) hold.complete();
+      });
+      server.holdNextAppDetail = hold;
+      final appReads = _appDetailReads(server, localApp);
+      await tapText(tester, 'Refresh');
+      await settleOrFail(
+        tester,
+        done: () => _appDetailReads(server, localApp) > appReads,
+        what: 'held refresh app detail',
+      );
+      expect(hold.isCompleted, isFalse);
+
+      await tapText(tester, 'Remove app');
+      await tapDialogButton(tester, 'Remove app');
+      await settleOrFail(
+        tester,
+        done: () =>
+            server.apps.isEmpty &&
+            find.byType(Dialog).evaluate().isEmpty &&
+            find.text('Publish as app').evaluate().isNotEmpty,
+        what: 'unpublished while refresh held',
+      );
+      expect(find.text('Drill'), findsOneWidget);
+      expect(find.text('Remove app'), findsNothing);
+
+      hold.complete();
+      await settle(tester);
+      expect(find.text('Remove app'), findsNothing);
+      expect(find.text('Publish as app'), findsOneWidget);
+      expect(find.text('Drill'), findsOneWidget);
+      expect(find.text('Saw'), findsOneWidget);
+      expect(find.byType(StubeProblemView), findsNothing);
+
+      final tableReads = server.tableReads.length;
+      final appReadsAfterRelease = _appDetailReads(server, localApp);
+      await backgroundAndBack(tester);
+      await settleOrFail(
+        tester,
+        done: () => server.tableReads.length > tableReads,
+        what: 'resync underlying table after unpublish',
+      );
+      expect(server.tableReads.last.id, seed.tableId);
+      expect(_appDetailReads(server, localApp), appReadsAfterRelease);
+      expect(find.text('Drill'), findsOneWidget);
+      expect(find.text('Publish as app'), findsOneWidget);
+      expect(find.text('Remove app'), findsNothing);
+      expect(find.byType(StubeProblemView), findsNothing);
+      expect(server.unauthorized, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'hub_failed_table_refresh_with_unknown_publication_offers_retry',
+    (tester) async {
+      await _seedInventory(server);
+      server.clearLog();
+
+      await openHub(tester);
+      await tester.tap(destination('Tables'));
+      await settleOrFail(
+        tester,
+        done: () => find.text('Inventory').evaluate().isNotEmpty,
+        what: 'Tables list',
+      );
+      final listHold = Completer<void>();
+      addTearDown(() {
+        if (!listHold.isCompleted) listHold.complete();
+      });
+      server.holdNextAppList = listHold;
+      await tapText(tester, 'Inventory');
+      await settleOrFail(
+        tester,
+        done: () =>
+            find.text('Drill').evaluate().isNotEmpty &&
+            server.appCalls.any(
+              (call) =>
+                  call.method == 'GET' && call.path == '/api/tables/v1/apps',
+            ),
+        what: 'owner grid with held publication check',
+      );
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.text('Publish as app'), findsNothing);
+      expect(find.text('Check published apps again'), findsNothing);
+
+      server.failNextTableReadStatus = 503;
+      await tapText(tester, 'Refresh');
+      await settleOrFail(
+        tester,
+        done: () =>
+            find.text('Check published apps again').evaluate().isNotEmpty,
+        what: 'publication retry after failed table refresh',
+        timeout: const Duration(seconds: 5),
+      );
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('Drill'), findsOneWidget);
+
+      await tapText(tester, 'Check published apps again');
+      await settleOrFail(
+        tester,
+        done: () => find.text('Publish as app').evaluate().isNotEmpty,
+        what: 'publication retried after failed refresh',
+        timeout: const Duration(seconds: 5),
+      );
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      listHold.complete();
+      await settle(tester);
+      expect(find.text('Publish as app'), findsOneWidget);
+      expect(find.text('Remove app'), findsNothing);
+      expect(find.text('Drill'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('hub_duplicate_publish_conflict_reconciles_existing_app', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    server.clearLog();
+    final semantics = tester.ensureSemantics();
+
+    await openHub(tester);
+    await tester.tap(destination('Tables'));
+    await settleOrFail(
+      tester,
+      done: () => find.text('Inventory').evaluate().isNotEmpty,
+      what: 'Tables list',
+    );
+    await tapText(tester, 'Inventory');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Drill').evaluate().isNotEmpty &&
+          find.text('Publish as app').evaluate().isNotEmpty,
+      what: 'owner table before duplicate publish',
+    );
+
+    // Another client publishes the same table after this grid loaded.
+    final existing = await _publishApi(server, seed);
+    final localExisting = _local(existing.id);
+    final listReads = server.appCalls
+        .where(
+          (call) => call.method == 'GET' && call.path == '/api/tables/v1/apps',
+        )
+        .length;
+    final postsBefore = server.appCalls
+        .where((call) => call.method == 'POST')
+        .length;
+
+    await tapText(tester, 'Publish as app');
+    final nameField = find
+        .descendant(of: find.byType(Dialog), matching: find.byType(TextField))
+        .first;
+    await tester.enterText(nameField, 'Stale Inventory');
+    await tapDialogButton(tester, 'Publish');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.byType(Dialog).evaluate().isEmpty &&
+          find.text('Remove app').evaluate().isNotEmpty,
+      what: 'reconciled existing publication',
+      timeout: const Duration(seconds: 5),
+    );
+    expect(find.text('Publish as app'), findsNothing);
+    expect(find.bySemanticsLabel('Remove app “Home Inventory”'), findsWidgets);
+    expect(find.bySemanticsLabel('Remove app “Stale Inventory”'), findsNothing);
+    final posts = server.appCalls
+        .where(
+          (call) => call.method == 'POST' && call.path == '/api/tables/v1/apps',
+        )
+        .skip(postsBefore)
+        .toList();
+    expect(posts, hasLength(1));
+    expect(posts.single.body?['name'], 'Stale Inventory');
+    expect(
+      server.appCalls
+          .where(
+            (call) =>
+                call.method == 'GET' && call.path == '/api/tables/v1/apps',
+          )
+          .length,
+      greaterThan(listReads),
+    );
+    expect(_appDetailReads(server, localExisting), greaterThanOrEqualTo(1));
+    expect(server.apps, hasLength(1));
+    expect(server.apps[localExisting]!['name'], 'Home Inventory');
+
+    await tapText(tester, 'Remove app');
+    expect(find.text('Remove app “Home Inventory”?'), findsOneWidget);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.widgetWithText(TextButton, 'Cancel'),
+      ),
+    );
+    await settleOrFail(
+      tester,
+      done: () => find.byType(Dialog).evaluate().isEmpty,
+      what: 'closed reconciled remove dialog',
+    );
+    expect(tester.takeException(), isNull);
+    semantics.dispose();
+  });
+
+  testWidgets('hub_publish_conflict_without_publication_keeps_same_key', (
+    tester,
+  ) async {
+    await _seedInventory(server);
+    server.clearLog();
+
+    await openHub(tester);
+    await tester.tap(destination('Tables'));
+    await settleOrFail(
+      tester,
+      done: () => find.text('Inventory').evaluate().isNotEmpty,
+      what: 'Tables list',
+    );
+    await tapText(tester, 'Inventory');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Drill').evaluate().isNotEmpty &&
+          find.text('Publish as app').evaluate().isNotEmpty,
+      what: 'owner table before conflict',
+    );
+
+    server.failNextAppWriteStatus = 409;
+    await tapText(tester, 'Publish as app');
+    final nameField = find
+        .descendant(of: find.byType(Dialog), matching: find.byType(TextField))
+        .first;
+    await tester.enterText(nameField, 'Home Inventory');
+    await tapDialogButton(tester, 'Publish');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.byType(Dialog).evaluate().isNotEmpty &&
+          find
+              .textContaining('Could not confirm the app was published')
+              .evaluate()
+              .isNotEmpty &&
+          find
+              .descendant(
+                of: find.byType(Dialog),
+                matching: find.widgetWithText(FilledButton, 'Try again'),
+              )
+              .evaluate()
+              .isNotEmpty,
+      what: 'unanswered conflict without existing publication',
+      timeout: const Duration(seconds: 5),
+    );
+    expect(
+      server.appCalls.where((call) => call.method == 'POST'),
+      hasLength(1),
+    );
+    expect(server.apps, isEmpty);
+    expect(
+      server.appCalls.any(
+        (call) => call.method == 'GET' && call.path == '/api/tables/v1/apps',
+      ),
+      isTrue,
+    );
+
+    await tapDialogButton(tester, 'Try again');
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.apps.isNotEmpty &&
+          find.byType(Dialog).evaluate().isEmpty &&
+          find.text('Remove app').evaluate().isNotEmpty,
+      what: 'published on same-key retry after conflict',
+      timeout: const Duration(seconds: 5),
+    );
+    final posts = server.appCalls
+        .where(
+          (call) => call.method == 'POST' && call.path == '/api/tables/v1/apps',
+        )
+        .toList();
+    expect(posts, hasLength(2));
+    expect(posts.first.key, isNotNull);
+    expect(posts.last.key, posts.first.key);
+    expect(posts.last.body, posts.first.body);
+    expect(server.apps, hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final status in [403, 404]) {
+    testWidgets('hub_publish_${status}_denial_clears_grid_and_dialog', (
+      tester,
+    ) async {
+      await _seedInventory(server);
+      server.clearLog();
+
+      await openHub(tester);
+      await tester.tap(destination('Tables'));
+      await settleOrFail(
+        tester,
+        done: () => find.text('Inventory').evaluate().isNotEmpty,
+        what: 'Tables list',
+      );
+      await tapText(tester, 'Inventory');
+      await settleOrFail(
+        tester,
+        done: () =>
+            find.text('Drill').evaluate().isNotEmpty &&
+            find.text('Publish as app').evaluate().isNotEmpty,
+        what: 'owner grid before denied publish',
+      );
+
+      server.failNextAppWriteStatus = status;
+      await tapText(tester, 'Publish as app');
+      final nameField = find
+          .descendant(of: find.byType(Dialog), matching: find.byType(TextField))
+          .first;
+      await tester.enterText(nameField, 'Home Inventory');
+      await tapDialogButton(tester, 'Publish');
+      await settleOrFail(
+        tester,
+        done: () =>
+            find.byType(StubeProblemView).evaluate().isNotEmpty &&
+            find.byType(Dialog).evaluate().isEmpty,
+        what: '$status publish denial clears grid and dialog',
+        timeout: const Duration(seconds: 5),
+      );
+      expect(find.text('Drill'), findsNothing);
+      expect(find.text('Saw'), findsNothing);
+      expect(find.text('Publish as app'), findsNothing);
+      expect(find.text('Remove app'), findsNothing);
+      expect(find.text('Share'), findsNothing);
+      expect(find.text('Export'), findsNothing);
+      expect(find.text('New row'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(StubeProblemView), findsOneWidget);
+      expect(
+        server.appCalls.where((call) => call.method == 'POST'),
+        hasLength(1),
+      );
+      expect(server.apps, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('hub_remove_${status}_denial_clears_grid_and_dialog', (
+      tester,
+    ) async {
+      final seed = await _seedInventory(server);
+      final app = await _publishApi(server, seed);
+      server.clearLog();
+
+      await openHub(tester);
+      await tester.tap(destination('Tables'));
+      await settleOrFail(
+        tester,
+        done: () => find.text('Inventory').evaluate().isNotEmpty,
+        what: 'Tables list',
+      );
+      await tapText(tester, 'Inventory');
+      await settleOrFail(
+        tester,
+        done: () =>
+            find.text('Drill').evaluate().isNotEmpty &&
+            find.text('Remove app').evaluate().isNotEmpty,
+        what: 'owner grid before denied removal',
+      );
+
+      server.failNextAppWriteStatus = status;
+      await tapText(tester, 'Remove app');
+      await tapDialogButton(tester, 'Remove app');
+      await settleOrFail(
+        tester,
+        done: () =>
+            find.byType(StubeProblemView).evaluate().isNotEmpty &&
+            find.byType(Dialog).evaluate().isEmpty,
+        what: '$status removal denial clears grid and dialog',
+        timeout: const Duration(seconds: 5),
+      );
+      expect(find.text('Drill'), findsNothing);
+      expect(find.text('Saw'), findsNothing);
+      expect(find.text('Publish as app'), findsNothing);
+      expect(find.text('Remove app'), findsNothing);
+      expect(find.text('Share'), findsNothing);
+      expect(find.text('Export'), findsNothing);
+      expect(find.text('New row'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(StubeProblemView), findsOneWidget);
+      expect(
+        server.appCalls.where((call) => call.method == 'DELETE'),
+        hasLength(1),
+      );
+      expect(server.apps.keys, contains(_local(app.id)));
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   // Opt-in visual review captures of the real Hub household apps flow.
   // Run with HUB_APP_SHOTS=/tmp/apps-hub-shots and --plain-name opt_in_household_apps_shots.

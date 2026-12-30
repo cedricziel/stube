@@ -187,6 +187,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// can no longer be used. The Modules screen follows it.
   final ValueNotifier<List<ModuleItem>?> _modules = ValueNotifier(null);
 
+  /// Whether [_modules] is from a successful list read that no newer refresh has superseded.
+  bool _modulesFresh = false;
+
   /// Session-only launcher entries from enabled providers; cleared on any session change.
   List<DynamicAppEntry> _dynamicApps = const [];
   int _dynamicRun = 0;
@@ -385,6 +388,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       _stopChecks();
       _ended = false;
       _paired = null;
+      _modulesFresh = false;
       _dropDynamicApps(notify: false);
     }
   }
@@ -859,6 +863,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   void _selectDestination(String next) {
+    _clearFailedPrivatePendingPath(next);
     _refreshOnEntry(next);
     if (next != _open) _tabChoices++;
     setState(() => _open = next);
@@ -867,6 +872,29 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       // What was seen in Photos since is gone from the card.
       _countPhotos(throttled: false);
       if (_modules.value case final modules?) _refreshDynamicApps(modules);
+    }
+  }
+
+  /// An explicit ordinary choice of a native module replaces a failed private app route with the
+  /// module root. A ready page and a static deep link keep theirs.
+  void _clearFailedPrivatePendingPath(String id) {
+    final mount = _nativeMounts[id];
+    if (mount == null ||
+        mount.retired ||
+        !isDynamicAppPath(mount.pendingPath)) {
+      return;
+    }
+    switch (mount.phase) {
+      case NativeMountPhase.idle:
+      case NativeMountPhase.preparing:
+      case NativeMountPhase.ready:
+        return;
+      case NativeMountPhase.browser:
+      case NativeMountPhase.unavailable:
+      case NativeMountPhase.denied:
+      case NativeMountPhase.signInAgain:
+      case NativeMountPhase.mismatch:
+        mount.openRoute('');
     }
   }
 
@@ -881,6 +909,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   void _refreshDynamicApps(List<ModuleItem> items) {
+    if (!_modulesFresh || _refreshPending.value) return;
     _dynamicRun++;
     final run = _dynamicRun;
     if (_dynamicApps.isNotEmpty) setState(() => _dynamicApps = const []);
@@ -894,6 +923,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (providers.isEmpty) return;
     bool current() =>
         mounted &&
+        _modulesFresh &&
+        !_refreshPending.value &&
         run == _dynamicRun &&
         identical(session, widget.session) &&
         _isCurrentHousehold(household);
@@ -927,6 +958,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final household = widget.session.tokens.household;
     if (household == null || !_isCurrentHousehold(household)) return;
     if (!_dynamicApps.any((entry) => entry.id == app.id)) return;
+    _tabChoices++;
     final modules = _modules.value ?? const <ModuleItem>[];
     final module = modules
         .where((item) => item.id == app.moduleId && declaresDynamicApps(item))
@@ -1653,6 +1685,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// Stop work tied to the departing household or account.
   void _dropAccountWork() {
     _accountWork++;
+    _modulesFresh = false;
     _dropDynamicApps();
     _dropRecent();
     _dropNewPhotos();
@@ -2019,24 +2052,33 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   Future<void> _refresh() async {
     _refreshPending.value = true;
+    _modulesFresh = false;
     if (_switching != null || _signingOut) return;
     _dropDynamicApps();
     final generation = ++_generation;
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        !_ended &&
+        !_signingOut &&
+        _switching == null &&
+        identical(widget.session, session) &&
+        generation == _generation;
     final client = HouseholdModulesClient(
-      session: widget.session,
+      session: session,
       httpClient: widget.httpClient,
-      isCurrent: () => mounted && generation == _generation,
+      isCurrent: current,
       onAuthenticationFailure: _endSession,
     );
     List<ModuleItem> found;
     try {
       found = withApps(await client.listModules());
     } on StubeProblem catch (problem) {
-      if (!mounted || generation != _generation) return;
+      if (!current()) return;
       _failed(problem);
       return;
     } on Object {
-      if (!mounted || generation != _generation) return;
+      if (!current()) return;
       _failed(
         const StubeProblem(
           type: 'urn:stube:problem:unavailable',
@@ -2051,7 +2093,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         _resumePendingCheck();
       }
     }
-    if (!mounted || generation != _generation) return;
+    if (!current()) return;
+    _modulesFresh = true;
     _loaded(found);
   }
 
@@ -2062,6 +2105,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// leave the switching screen in place until the exchange settles.
   Future<HouseholdSwitch> _switchHousehold(MyHousehold target) async {
     if (_switching != null) return HouseholdSwitch.failed;
+    final session = widget.session;
     _stopChecks(keepPending: true);
     _dropAccountWork();
     _generation++;
@@ -2069,7 +2113,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     setState(() => _switching = target);
     HouseholdSwitch outcome;
     try {
-      outcome = await widget.session.tokens.switchHousehold(target.id);
+      outcome = await session.tokens.switchHousehold(target.id);
     } on Object {
       outcome = HouseholdSwitch.failed;
     }
@@ -2083,6 +2127,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     switch (outcome) {
       case HouseholdSwitch.switched:
         _rememberHousehold();
+        _modulesFresh = false;
         setState(() {
           _switching = null;
           _modules.value = null;
@@ -2117,8 +2162,19 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       }
     }
     _resumePendingCheck();
-    // Resume any missed foreground refresh against the household that is active now.
-    if (outcome == HouseholdSwitch.switched || _refreshPending.value) {
+    // Any refused or failed switch left this household active, but its freshness and launcher
+    // entries were dropped for the attempt. Re-read the list once for the session that is still
+    // valid so its dynamic apps return; a pending foreground refresh is the same one read.
+    final household = widget.session.tokens.household;
+    if (mounted &&
+        !_ended &&
+        !_signingOut &&
+        _switching == null &&
+        identical(widget.session, session) &&
+        !widget.session.tokens.serverConfirmedRevocation &&
+        household != null &&
+        widget.session.tokens.accessToken != null &&
+        _isCurrentHousehold(household)) {
       unawaited(_refresh());
     }
     return outcome;
@@ -2148,6 +2204,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   void _failed(StubeProblem problem) {
+    _modulesFresh = false;
     _dropDynamicApps();
     final keep = _modules.value != null && !_mustSignInAgain(problem);
     if (keep) {

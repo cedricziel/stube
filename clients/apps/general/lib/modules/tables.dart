@@ -87,6 +87,38 @@ class _DraftWrite {
 bool _isDenied(StubeProblem problem) =>
     const {401, 403, 404}.contains(problem.status);
 
+enum _TablesText {
+  couldNotLoadTable,
+  couldNotLoadRows,
+  couldNotOpenRow,
+  enterBooleanFilter,
+  enterTableName,
+  enterColumnName,
+  retryExpired,
+  couldNotSave,
+  changedTable,
+  changedRow,
+  couldNotReloadTable,
+  couldNotReloadRow,
+  couldNotDelete,
+}
+
+String _tablesText(_TablesCopy copy, _TablesText text) => switch (text) {
+  _TablesText.couldNotLoadTable => copy.couldNotLoadTable,
+  _TablesText.couldNotLoadRows => copy.couldNotLoadRows,
+  _TablesText.couldNotOpenRow => copy.couldNotOpenRow,
+  _TablesText.enterBooleanFilter => copy.enterBooleanFilter,
+  _TablesText.enterTableName => copy.enterTableName,
+  _TablesText.enterColumnName => copy.enterColumnName,
+  _TablesText.retryExpired => copy.retryExpired,
+  _TablesText.couldNotSave => copy.couldNotSave,
+  _TablesText.changedTable => copy.changedTable,
+  _TablesText.changedRow => copy.changedRow,
+  _TablesText.couldNotReloadTable => copy.couldNotReloadTable,
+  _TablesText.couldNotReloadRow => copy.couldNotReloadRow,
+  _TablesText.couldNotDelete => copy.couldNotDelete,
+};
+
 String? _problemText(StubeProblem problem) {
   final errors = problem.extensions['errors'];
   if (errors is List) {
@@ -155,6 +187,19 @@ String? _appIdFromPath(String path) =>
     _appPathPattern.firstMatch(path)?.group(1);
 String _localAppId(String id) => id.substring(id.length - 36);
 
+enum _RouteKind { discovery, table, app }
+
+({_RouteKind kind, String? appId, String? tableId}) _routeForPath(String path) {
+  if (_isAppPath(path)) {
+    return (kind: _RouteKind.app, appId: _appIdFromPath(path), tableId: null);
+  }
+  final tableId = _tableIdFromPath(path);
+  if (tableId != null) {
+    return (kind: _RouteKind.table, appId: null, tableId: tableId);
+  }
+  return (kind: _RouteKind.discovery, appId: null, tableId: null);
+}
+
 String _cellText(TableCell? cell) => switch (cell) {
   null => '',
   TableCellText(:final value) => value,
@@ -219,6 +264,8 @@ class _TablesState extends State<_Tables> {
   int _tableRun = 0;
   int _rowsRun = 0;
   int _openRowRun = 0;
+  int _routeGeneration = 0;
+  _RouteKind _routeKind = _RouteKind.discovery;
 
   List<HouseholdTable>? _tables;
   String? _routeTableId;
@@ -228,7 +275,11 @@ class _TablesState extends State<_Tables> {
   int _publicationRun = 0;
   bool _loadingDetail = false;
   StubeProblem? _problem;
+  _TablesText? _problemKind;
   String? _notice;
+  _TablesText? _noticeKind;
+  String? _listNotice;
+  _TablesText? _listNoticeKind;
   bool _creating = false;
   bool _shareOpen = false;
   bool _exportOpen = false;
@@ -242,17 +293,19 @@ class _TablesState extends State<_Tables> {
   bool _loadingMore = false;
   bool _moreFailed = false;
   StubeProblem? _rowsProblem;
+  _TablesText? _rowsProblemKind;
   String? _openingRowId;
 
   _SchemaMode? _schemaMode;
   TableField? _schemaField;
+  GlobalKey _schemaEditorKey = GlobalKey();
   bool _columnsOpen = false;
   _EditTarget? _editing;
 
   bool _filterOpen = false;
   String _filterFieldId = '';
   String _filterText = '';
-  String? _filterError;
+  _TablesText? _filterError;
   _AppliedFilter? _appliedFilter;
 
   bool _sortOpen = false;
@@ -261,15 +314,18 @@ class _TablesState extends State<_Tables> {
   _Sort? _sort;
 
   bool _alive() => mounted && !_ended;
+  bool get _inExplicitRoute => _routeKind != _RouteKind.discovery;
+  bool get _hasRouteTarget => _routeTableId != null || _routeAppId != null;
 
   void _updateTables(VoidCallback update) => setState(update);
 
   @override
   void initState() {
     super.initState();
-    final path = widget.ctx.route.path;
-    _routeAppId = _appIdFromPath(path);
-    _routeTableId = _routeAppId == null ? _tableIdFromPath(path) : null;
+    final route = _routeForPath(widget.ctx.route.path);
+    _routeKind = route.kind;
+    _routeAppId = route.appId;
+    _routeTableId = route.tableId;
     _routes = widget.ctx.routeChanges.listen(_routeChanged);
     _lifecycle = AppLifecycleListener(
       onResume: () {
@@ -321,91 +377,127 @@ class _TablesState extends State<_Tables> {
   }
 
   void _start() {
-    final appId = _routeAppId;
-    if (appId != null) {
-      unawaited(_openTable(null, appId: appId));
-      unawaited(_loadList(quiet: true));
-      return;
-    }
-    if (_isAppPath(widget.ctx.route.path)) {
-      _lose(_notFoundProblem);
-      return;
-    }
-    final id = _routeTableId;
-    if (id != null) {
-      unawaited(_openTable(id));
-      unawaited(_loadList(quiet: true));
-    } else {
-      unawaited(_loadList());
+    switch (_routeKind) {
+      case _RouteKind.app:
+        final appId = _routeAppId;
+        if (appId == null) {
+          _lose(_notFoundProblem);
+          return;
+        }
+        unawaited(_openTable(null, appId: appId));
+        unawaited(_loadList(quiet: true));
+        return;
+      case _RouteKind.table:
+        final id = _routeTableId;
+        if (id == null) {
+          _lose(_notFoundProblem);
+          return;
+        }
+        unawaited(_openTable(id));
+        unawaited(_loadList(quiet: true));
+        return;
+      case _RouteKind.discovery:
+        unawaited(_loadList());
+        return;
     }
   }
 
   Future<void> _resync() async {
     if (!_alive()) return;
-    final appId = _routeAppId;
-    if (appId != null) {
-      await _openTable(null, appId: appId, refresh: true);
-      return;
-    }
-    final id = _routeTableId;
-    if (id != null) {
-      await _openTable(id, refresh: true);
-    } else {
-      await _loadList(quiet: _tables != null);
+    switch (_routeKind) {
+      case _RouteKind.app:
+        final appId = _routeAppId;
+        if (appId == null) {
+          _lose(_notFoundProblem);
+          return;
+        }
+        await _openTable(null, appId: appId, refresh: true);
+        return;
+      case _RouteKind.table:
+        final id = _routeTableId;
+        if (id == null) {
+          _lose(_notFoundProblem);
+          return;
+        }
+        await _openTable(id, refresh: true);
+        return;
+      case _RouteKind.discovery:
+        await _loadList(quiet: _tables != null);
+        return;
     }
   }
 
   void _routeChanged(host.ModuleRoute route) {
     if (!_alive()) return;
-    final path = route.path;
-    final appId = _appIdFromPath(path);
-    if (appId != null) {
-      if (appId == _routeAppId && (_table != null || _loadingDetail)) return;
-      unawaited(_openTable(null, appId: appId));
-      return;
-    }
-    if (_isAppPath(path)) {
-      if (_routeAppId == null && _table == null && _problem != null) return;
-      _lose(_notFoundProblem);
-      return;
-    }
-    final id = _tableIdFromPath(path);
-    if (id == null) {
-      if (_routeTableId == null && _routeAppId == null && _table == null) {
+    final next = _routeForPath(route.path);
+    final previous = _routeKind;
+    _routeKind = next.kind;
+    switch (next.kind) {
+      case _RouteKind.app:
+        final appId = next.appId;
+        if (appId == null) {
+          if (previous == _RouteKind.app &&
+              _routeAppId == null &&
+              _table == null &&
+              _problem != null) {
+            return;
+          }
+          _routeAppId = null;
+          _routeTableId = null;
+          _lose(_notFoundProblem);
+          return;
+        }
+        if (previous == _RouteKind.app &&
+            appId == _routeAppId &&
+            (_table != null || _loadingDetail)) {
+          return;
+        }
+        unawaited(_openTable(null, appId: appId));
         return;
-      }
-      _closeTable();
-      unawaited(_loadList(quiet: _tables != null));
-      return;
+      case _RouteKind.table:
+        final id = next.tableId!;
+        if (previous == _RouteKind.table &&
+            id == _routeTableId &&
+            (_table != null || _loadingDetail)) {
+          return;
+        }
+        unawaited(_openTable(id));
+        return;
+      case _RouteKind.discovery:
+        if (previous == _RouteKind.discovery && _table == null) return;
+        _closeTable();
+        unawaited(_loadList(quiet: _tables != null));
+        return;
     }
-    if (_routeAppId == null &&
-        id == _routeTableId &&
-        (_table != null || _loadingDetail)) {
-      return;
-    }
-    unawaited(_openTable(id));
   }
 
   void _closeTable() {
+    _routeGeneration++;
     _tableRun++;
     _rowsRun++;
     _openRowRun++;
     _publicationRun++;
     _closeDialogs();
     setState(() {
+      _routeKind = _RouteKind.discovery;
       _routeTableId = null;
       _routeAppId = null;
       _publication = const _PublicationState.unknown();
       _table = null;
       _loadingDetail = false;
       _problem = null;
+      _problemKind = null;
       _notice = null;
+      _noticeKind = null;
+      _listNotice = null;
+      _listNoticeKind = null;
       _rows = null;
       _nextCursor = null;
       _rowsLoading = false;
       _loadingMore = false;
       _moreFailed = false;
       _rowsProblem = null;
+      _rowsProblemKind = null;
       _openingRowId = null;
       _editing = null;
       _schemaMode = null;
@@ -436,13 +528,18 @@ class _TablesState extends State<_Tables> {
     _closeDialogs();
     setState(() {
       _problem = problem;
+      _problemKind = null;
       _tables = <HouseholdTable>[];
-      _routeTableId = null;
-      _routeAppId = null;
+      if (_routeKind == _RouteKind.app) {
+        _routeTableId = null;
+      }
       _publication = const _PublicationState.unknown();
       _table = null;
       _loadingDetail = false;
       _notice = null;
+      _noticeKind = null;
+      _listNotice = null;
+      _listNoticeKind = null;
       _creating = false;
       _rows = null;
       _nextCursor = null;
@@ -450,6 +547,7 @@ class _TablesState extends State<_Tables> {
       _loadingMore = false;
       _moreFailed = false;
       _rowsProblem = null;
+      _rowsProblemKind = null;
       _openingRowId = null;
       _schemaMode = null;
       _schemaField = null;
@@ -473,39 +571,63 @@ class _TablesState extends State<_Tables> {
   Future<void> _loadList({bool quiet = false}) async {
     if (!_alive()) return;
     final run = ++_listRun;
+    final route = _routeGeneration;
     if (!quiet) {
       setState(() {
         _problem = null;
+        _problemKind = null;
         _tables = null;
         _notice = null;
+        _noticeKind = null;
+        _listNotice = null;
+        _listNoticeKind = null;
       });
     }
     try {
       final page = await _api.listTables();
-      if (!_alive() || run != _listRun) return;
+      if (!_alive() || run != _listRun || route != _routeGeneration) return;
       setState(() {
         _tables = page.items;
-        _problem = null;
+        _listNotice = null;
+        _listNoticeKind = null;
+        if (!_inExplicitRoute) {
+          _problem = null;
+          _problemKind = null;
+        }
       });
     } on StubeProblem catch (e) {
-      if (!_alive() || run != _listRun) return;
+      if (!_alive() || run != _listRun || route != _routeGeneration) return;
       if (_isDenied(e)) {
         _lose(e);
         return;
       }
+      if (_inExplicitRoute) return;
       if (quiet && _tables != null) {
-        setState(() => _notice = _problemText(e));
+        final text = _problemText(e);
+        setState(() {
+          _listNotice = text;
+          _listNoticeKind = text == null ? _TablesText.couldNotLoadTable : null;
+        });
         return;
       }
       setState(() {
         _problem = e;
+        _problemKind = null;
         _tables ??= const <HouseholdTable>[];
       });
     } on Object {
-      if (!_alive() || run != _listRun) return;
-      if (quiet && _tables != null) return;
+      if (!_alive() || run != _listRun || route != _routeGeneration) return;
+      if (_inExplicitRoute) return;
+      if (quiet && _tables != null) {
+        setState(() {
+          _listNotice = null;
+          _listNoticeKind = _TablesText.couldNotLoadTable;
+        });
+        return;
+      }
       setState(() {
-        _problem = _unavailable(_copy.couldNotLoadTable);
+        _problem = null;
+        _problemKind = _TablesText.couldNotLoadTable;
         _tables ??= const <HouseholdTable>[];
       });
     }
@@ -521,16 +643,22 @@ class _TablesState extends State<_Tables> {
     final run = ++_tableRun;
     _publicationRun++;
     if (!refresh) {
+      _routeGeneration++;
       _rowsRun++;
       _openRowRun++;
       _closeDialogs();
       setState(() {
+        _routeKind = appId != null ? _RouteKind.app : _RouteKind.table;
         _routeTableId = localId;
         _routeAppId = appId;
         _publication = const _PublicationState.unknown();
         _problem = null;
+        _problemKind = null;
         _loadingDetail = true;
         _notice = null;
+        _noticeKind = null;
+        _listNotice = null;
+        _listNoticeKind = null;
         _table = null;
         _rows = null;
         _nextCursor = null;
@@ -538,6 +666,7 @@ class _TablesState extends State<_Tables> {
         _loadingMore = false;
         _moreFailed = false;
         _rowsProblem = null;
+        _rowsProblemKind = null;
         _openingRowId = null;
         _editing = null;
         _schemaMode = null;
@@ -558,9 +687,16 @@ class _TablesState extends State<_Tables> {
       });
     } else {
       setState(() {
+        if (appId != null) {
+          _routeKind = _RouteKind.app;
+        } else if (_routeTableId != null) {
+          _routeKind = _RouteKind.table;
+        }
         _routeAppId = appId;
         _notice = null;
+        _noticeKind = null;
         _problem = null;
+        _problemKind = null;
         _loadingDetail = _table == null;
         if (_publication.kind != _PublicationKind.ready) {
           _publication = const _PublicationState.unknown();
@@ -571,6 +707,7 @@ class _TablesState extends State<_Tables> {
       var tableId = id;
       if (appId != null) {
         if (!_isAppId(appId)) {
+          _routeAppId = null;
           _lose(_notFoundProblem);
           return;
         }
@@ -599,6 +736,7 @@ class _TablesState extends State<_Tables> {
         _routeAppId = appId;
         _table = table;
         _problem = null;
+        _problemKind = null;
         _loadingDetail = false;
         if (!owner) {
           _schemaMode = null;
@@ -638,28 +776,41 @@ class _TablesState extends State<_Tables> {
         return;
       }
       if (refresh && _table != null) {
+        final text = _problemText(e);
         setState(() {
           _loadingDetail = false;
-          _notice = _problemText(e) ?? _copy.couldNotLoadTable;
+          _notice = text;
+          _noticeKind = text == null ? _TablesText.couldNotLoadTable : null;
+          if (_table?.role == TableRole.owner &&
+              _publication.kind == _PublicationKind.unknown) {
+            _publication = const _PublicationState.failed();
+          }
         });
         return;
       }
       setState(() {
         _loadingDetail = false;
         _problem = e;
+        _problemKind = null;
       });
     } on Object {
       if (!_alive() || run != _tableRun) return;
       if (refresh && _table != null) {
         setState(() {
           _loadingDetail = false;
-          _notice = _copy.couldNotLoadTable;
+          _notice = null;
+          _noticeKind = _TablesText.couldNotLoadTable;
+          if (_table?.role == TableRole.owner &&
+              _publication.kind == _PublicationKind.unknown) {
+            _publication = const _PublicationState.failed();
+          }
         });
         return;
       }
       setState(() {
         _loadingDetail = false;
-        _problem = _unavailable(_copy.couldNotLoadTable);
+        _problem = null;
+        _problemKind = _TablesText.couldNotLoadTable;
       });
     }
   }
@@ -673,6 +824,7 @@ class _TablesState extends State<_Tables> {
       setState(() {
         _rowsLoading = true;
         _rowsProblem = null;
+        _rowsProblemKind = null;
         _moreFailed = false;
         _loadingMore = false;
         _nextCursor = null;
@@ -729,6 +881,7 @@ class _TablesState extends State<_Tables> {
         if (reset) {
           _rowsLoading = false;
           _rowsProblem = e;
+          _rowsProblemKind = null;
         } else {
           _loadingMore = false;
           _moreFailed = true;
@@ -739,7 +892,8 @@ class _TablesState extends State<_Tables> {
       setState(() {
         if (reset) {
           _rowsLoading = false;
-          _rowsProblem = _unavailable(_copy.couldNotLoadRows);
+          _rowsProblem = null;
+          _rowsProblemKind = _TablesText.couldNotLoadRows;
         } else {
           _loadingMore = false;
           _moreFailed = true;
@@ -755,6 +909,7 @@ class _TablesState extends State<_Tables> {
     setState(() {
       _openingRowId = row.id;
       _notice = null;
+      _noticeKind = null;
     });
     try {
       final fresh = await _api.getTableRow(
@@ -783,12 +938,16 @@ class _TablesState extends State<_Tables> {
         _lose(e);
         return;
       }
-      setState(() => _notice = _copy.couldNotOpenRow);
+      setState(() {
+        _notice = null;
+        _noticeKind = _TablesText.couldNotOpenRow;
+      });
     } on Object {
       if (!_alive() || run != _openRowRun) return;
       setState(() {
         _openingRowId = null;
-        _notice = _copy.couldNotOpenRow;
+        _notice = null;
+        _noticeKind = _TablesText.couldNotOpenRow;
       });
     }
   }
@@ -802,6 +961,7 @@ class _TablesState extends State<_Tables> {
     setState(() {
       _editing = null;
       _notice = null;
+      _noticeKind = null;
       _rowsLoading = false;
       _loadingMore = false;
       if (!queried) {
@@ -822,6 +982,7 @@ class _TablesState extends State<_Tables> {
     setState(() {
       _editing = null;
       _notice = null;
+      _noticeKind = null;
       _rowsLoading = false;
       _loadingMore = false;
       if (!queried) {
@@ -1009,7 +1170,7 @@ class _TablesState extends State<_Tables> {
       barrierDismissible: false,
       builder: (_) => StubeTranslated(
         child: _ExportPanel(
-          api: _api,
+          client: widget.ctx.api,
           copy: _copy,
           control: _exportControl,
           table: table,
@@ -1074,7 +1235,7 @@ class _TablesState extends State<_Tables> {
     if (field.kind == TableFieldKind.boolean) {
       value = raw.toLowerCase();
       if (value != 'true' && value != 'false') {
-        setState(() => _filterError = _copy.enterBooleanFilter);
+        setState(() => _filterError = _TablesText.enterBooleanFilter);
         return;
       }
     }
@@ -1134,42 +1295,87 @@ class _TablesState extends State<_Tables> {
 
   void _openSchema(_SchemaMode mode, {TableField? field}) {
     if (!_alive()) return;
+    final sameTarget = _schemaMode == mode && _schemaField?.id == field?.id;
     _openRowRun++;
     setState(() {
       _openingRowId = null;
       _schemaMode = mode;
       _schemaField = field;
+      if (!sameTarget) _schemaEditorKey = GlobalKey();
       _filterOpen = false;
       _sortOpen = false;
     });
   }
 
+  String? _noticeFor(_TablesCopy copy) =>
+      _notice ?? (_noticeKind == null ? null : _tablesText(copy, _noticeKind!));
+
+  String? _listNoticeFor(_TablesCopy copy) =>
+      _listNotice ??
+      (_listNoticeKind == null ? null : _tablesText(copy, _listNoticeKind!));
+
   @override
   Widget build(BuildContext context) {
     if (_ended) return const SizedBox.shrink();
     final copy = _copy;
-    final problem = _problem;
+    final localProblem = _problemKind == null
+        ? null
+        : _tablesText(copy, _problemKind!);
+    final problem =
+        _problem ?? (localProblem == null ? null : _unavailable(localProblem));
     if (problem != null) {
+      final tokens = Theme.of(context).extension<StubeTokens>()!;
+      void retry() {
+        setState(() {
+          _problem = null;
+          _problemKind = null;
+        });
+        final appId = _routeAppId;
+        final id = _routeTableId;
+        if (appId != null) {
+          unawaited(_openTable(null, appId: appId));
+        } else if (id != null) {
+          unawaited(_openTable(id));
+        } else {
+          unawaited(_loadList());
+        }
+      }
+
+      final sharedRetry = switch (problem.type) {
+        'urn:stube:problem:forbidden' ||
+        'urn:stube:problem:not-found' ||
+        'urn:stube:problem:conflict' => false,
+        _ => true,
+      };
+      final routeDenied =
+          _hasRouteTarget &&
+          _problem != null &&
+          (_problem!.status == 403 || _problem!.status == 404) &&
+          !sharedRetry;
       return Material(
         color: Theme.of(context).colorScheme.surface,
-        child: StubeProblemView(
-          problem: problem,
-          onRetry: () {
-            setState(() => _problem = null);
-            final appId = _routeAppId;
-            final id = _routeTableId;
-            if (appId != null) {
-              unawaited(_openTable(null, appId: appId));
-            } else if (id != null) {
-              unawaited(_openTable(id));
-            } else {
-              unawaited(_loadList());
-            }
-          },
+        child: Column(
+          children: [
+            Expanded(
+              child: StubeProblemView(
+                problem: problem,
+                unanswered: localProblem,
+                onRetry: retry,
+              ),
+            ),
+            if (routeDenied)
+              Padding(
+                padding: EdgeInsets.only(bottom: tokens.space6),
+                child: FilledButton.tonal(
+                  onPressed: retry,
+                  child: Text(StubeTexts.ofScreen(context).retry),
+                ),
+              ),
+          ],
         ),
       );
     }
-    if (_routeAppId != null || _routeTableId != null) {
+    if (_inExplicitRoute) {
       final table = _table;
       if (table == null) {
         return Center(child: StubeLoading(label: copy.loadingTable));
@@ -1209,13 +1415,16 @@ class _TablesState extends State<_Tables> {
           runSpacing: tokens.space2,
           children: [
             OutlinedButton(
-              onPressed: () => unawaited(_loadList(quiet: tables.isNotEmpty)),
+              onPressed: () => unawaited(_loadList(quiet: true)),
               child: Text(copy.refresh),
             ),
             FilledButton(
               onPressed: () => setState(() {
                 _creating = true;
                 _notice = null;
+                _noticeKind = null;
+                _listNotice = null;
+                _listNoticeKind = null;
               }),
               child: Text(copy.newTable),
             ),
@@ -1228,7 +1437,10 @@ class _TablesState extends State<_Tables> {
             client: widget.ctx.api,
             copy: copy,
             isCurrent: () =>
-                _alive() && _routeTableId == null && _problem == null,
+                _alive() &&
+                !_inExplicitRoute &&
+                _problem == null &&
+                _problemKind == null,
             onCancel: () {
               if (mounted) setState(() => _creating = false);
             },
@@ -1247,7 +1459,8 @@ class _TablesState extends State<_Tables> {
             onLost: _lose,
           ),
         if (_creating) SizedBox(height: tokens.space4),
-        _noticeBlock(_notice),
+        _noticeBlock(_listNoticeFor(copy)),
+        _noticeBlock(_noticeFor(copy)),
         if (tables.isEmpty)
           StubeEmptyState(
             icon: 'grid',
@@ -1349,7 +1562,7 @@ class _TablesState extends State<_Tables> {
         children: [
           header,
           SizedBox(height: tokens.space3),
-          _noticeBlock(_notice),
+          _noticeBlock(_noticeFor(copy)),
           _RowEditor(
             key: ValueKey('editor-${editing.row?.id ?? 'new'}'),
             api: _api,
@@ -1389,7 +1602,7 @@ class _TablesState extends State<_Tables> {
         children: [
           header,
           SizedBox(height: tokens.space3),
-          _noticeBlock(_notice),
+          _noticeBlock(_noticeFor(copy)),
           if (_filterOpen && fields.isNotEmpty)
             _buildFilterPanel(context, copy, table),
           if (_sortOpen && fields.isNotEmpty)
@@ -1413,9 +1626,14 @@ class _TablesState extends State<_Tables> {
               ],
             ),
           SizedBox(height: tokens.space3),
-          if (_rowsProblem case final problem?)
+          if (_rowsProblem != null || _rowsProblemKind != null)
             StubeProblemView(
-              problem: problem,
+              problem:
+                  _rowsProblem ??
+                  _unavailable(_tablesText(copy, _rowsProblemKind!)),
+              unanswered: _rowsProblemKind == null
+                  ? null
+                  : _tablesText(copy, _rowsProblemKind!),
               onRetry: () => unawaited(_loadRows(reset: true)),
             )
           else if (_rowsLoading && _rows == null)
@@ -1499,7 +1717,9 @@ class _TablesState extends State<_Tables> {
                 enabled: _filterFieldId.isNotEmpty,
                 decoration: InputDecoration(
                   labelText: copy.filterValue,
-                  errorText: _filterError,
+                  errorText: _filterError == null
+                      ? null
+                      : _tablesText(copy, _filterError!),
                 ),
                 onChanged: (value) => _filterText = value,
                 onSubmitted: (_) => _applyFilter(),
@@ -1612,7 +1832,7 @@ class _TablesState extends State<_Tables> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _SchemaEditor(
-            key: ValueKey('schema-${mode.name}-${_schemaField?.id ?? ''}'),
+            key: _schemaEditorKey,
             api: _api,
             copy: copy,
             table: table,
@@ -1720,6 +1940,7 @@ class _TablesState extends State<_Tables> {
         ),
       );
     }
+    final open = _columnsOpen || _schemaMode != null;
     return Padding(
       padding: EdgeInsets.only(bottom: tokens.space3),
       child: Column(
@@ -1727,23 +1948,25 @@ class _TablesState extends State<_Tables> {
         children: [
           MergeSemantics(
             child: Semantics(
-              expanded: _columnsOpen,
+              expanded: open,
               child: OutlinedButton.icon(
                 onPressed: () {
                   setState(() {
-                    _columnsOpen = !_columnsOpen;
-                    if (!_columnsOpen) {
+                    if (open) {
+                      _columnsOpen = false;
                       _schemaMode = null;
                       _schemaField = null;
+                    } else {
+                      _columnsOpen = true;
                     }
                   });
                 },
-                icon: StubeIcon(_columnsOpen ? 'chevron-up' : 'chevron-down'),
+                icon: StubeIcon(open ? 'chevron-up' : 'chevron-down'),
                 label: Text(copy.columns),
               ),
             ),
           ),
-          if (_columnsOpen) ...[
+          if (open) ...[
             SizedBox(height: tokens.space2),
             Card(
               margin: EdgeInsets.zero,
@@ -1904,7 +2127,8 @@ class _CreateTableFormState extends State<_CreateTableForm> {
   final _name = TextEditingController();
   final _draft = _DraftWrite();
   bool _busy = false;
-  String? _failed;
+  _TablesText? _failedKind;
+  String? _failedServer;
 
   @override
   void dispose() {
@@ -1916,18 +2140,25 @@ class _CreateTableFormState extends State<_CreateTableForm> {
     if (_busy) return;
     final title = _name.text.trim();
     if (title.isEmpty) {
-      setState(() => _failed = widget.copy.enterTableName);
+      setState(() {
+        _failedKind = _TablesText.enterTableName;
+        _failedServer = null;
+      });
       return;
     }
     final body = TableTitle(title: title);
     final key = _draft.keyFor(scope: 'create-table', body: body);
     if (key == null) {
-      setState(() => _failed = widget.copy.retryExpired);
+      setState(() {
+        _failedKind = _TablesText.retryExpired;
+        _failedServer = null;
+      });
       return;
     }
     setState(() {
       _busy = true;
-      _failed = null;
+      _failedKind = null;
+      _failedServer = null;
     });
     try {
       final table = await TablesApi(widget.client.forMutation(key))
@@ -1940,10 +2171,16 @@ class _CreateTableFormState extends State<_CreateTableForm> {
         widget.onLost(e);
         return;
       }
-      setState(() => _failed = _problemText(e));
+      setState(() {
+        _failedKind = null;
+        _failedServer = _problemText(e);
+      });
     } on Object {
       if (!mounted || !widget.isCurrent()) return;
-      setState(() => _failed = widget.copy.couldNotSave);
+      setState(() {
+        _failedKind = _TablesText.couldNotSave;
+        _failedServer = null;
+      });
     } finally {
       if (mounted && widget.isCurrent()) setState(() => _busy = false);
     }
@@ -1953,6 +2190,9 @@ class _CreateTableFormState extends State<_CreateTableForm> {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final copy = widget.copy;
+    final failed =
+        _failedServer ??
+        (_failedKind == null ? null : _tablesText(copy, _failedKind!));
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -1970,7 +2210,7 @@ class _CreateTableFormState extends State<_CreateTableForm> {
               autofocus: true,
               decoration: InputDecoration(
                 labelText: copy.tableName,
-                errorText: _failed,
+                errorText: failed,
               ),
               onSubmitted: (_) => unawaited(_create()),
             ),
@@ -2033,7 +2273,8 @@ class _SchemaEditorState extends State<_SchemaEditor> {
   bool _busy = false;
   bool _reloading = false;
   bool _conflict = false;
-  String? _failed;
+  _TablesText? _failedKind;
+  String? _failedServer;
   StubeProblem? _refused;
 
   @override
@@ -2056,19 +2297,20 @@ class _SchemaEditorState extends State<_SchemaEditor> {
 
   Future<void> _save() async {
     if (_busy || _reloading || _conflict) return;
-    final copy = widget.copy;
     final name = _name.text.trim();
     if (name.isEmpty) {
-      setState(
-        () => _failed = widget.mode == _SchemaMode.renameTable
-            ? copy.enterTableName
-            : copy.enterColumnName,
-      );
+      setState(() {
+        _failedKind = widget.mode == _SchemaMode.renameTable
+            ? _TablesText.enterTableName
+            : _TablesText.enterColumnName;
+        _failedServer = null;
+      });
       return;
     }
     setState(() {
       _busy = true;
-      _failed = null;
+      _failedKind = null;
+      _failedServer = null;
       _refused = null;
     });
     final id = _localId(_base.id);
@@ -2103,17 +2345,22 @@ class _SchemaEditorState extends State<_SchemaEditor> {
       if (e.status == 412) {
         setState(() {
           _conflict = true;
-          _failed = copy.changedTable;
+          _failedKind = _TablesText.changedTable;
+          _failedServer = null;
         });
         return;
       }
       setState(() {
         _refused = e;
-        _failed = _problemText(e);
+        _failedKind = null;
+        _failedServer = _problemText(e);
       });
     } on Object {
       if (!mounted || !widget.isCurrent()) return;
-      setState(() => _failed = copy.couldNotSave);
+      setState(() {
+        _failedKind = _TablesText.couldNotSave;
+        _failedServer = null;
+      });
     } finally {
       if (mounted && widget.isCurrent()) setState(() => _busy = false);
     }
@@ -2123,7 +2370,8 @@ class _SchemaEditorState extends State<_SchemaEditor> {
     if (_reloading || _busy) return;
     setState(() {
       _reloading = true;
-      _failed = null;
+      _failedKind = null;
+      _failedServer = null;
       _refused = null;
     });
     try {
@@ -2132,7 +2380,8 @@ class _SchemaEditorState extends State<_SchemaEditor> {
       setState(() {
         _base = fresh;
         _conflict = false;
-        _failed = null;
+        _failedKind = null;
+        _failedServer = null;
         _refused = null;
         _name.text = switch (widget.mode) {
           _SchemaMode.renameTable => fresh.title,
@@ -2152,10 +2401,16 @@ class _SchemaEditorState extends State<_SchemaEditor> {
         widget.onLost(e);
         return;
       }
-      setState(() => _failed = widget.copy.couldNotReloadTable);
+      setState(() {
+        _failedKind = _TablesText.couldNotReloadTable;
+        _failedServer = null;
+      });
     } on Object {
       if (!mounted || !widget.isCurrent()) return;
-      setState(() => _failed = widget.copy.couldNotReloadTable);
+      setState(() {
+        _failedKind = _TablesText.couldNotReloadTable;
+        _failedServer = null;
+      });
     } finally {
       if (mounted && widget.isCurrent()) setState(() => _reloading = false);
     }
@@ -2166,6 +2421,9 @@ class _SchemaEditorState extends State<_SchemaEditor> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final copy = widget.copy;
     final theme = Theme.of(context);
+    final failed =
+        _failedServer ??
+        (_failedKind == null ? null : _tablesText(copy, _failedKind!));
     final title = _schemaTitle(widget.mode, copy);
     final description = _schemaDescription(widget.mode, copy);
     final kinds = [
@@ -2220,11 +2478,11 @@ class _SchemaEditorState extends State<_SchemaEditor> {
               ],
             ),
           ],
-          if (_failed != null) ...[
+          if (failed != null) ...[
             SizedBox(height: tokens.space2),
             Semantics(
               liveRegion: true,
-              child: StubeMessageBlock.error(message: _failed!),
+              child: StubeMessageBlock.error(message: failed),
             ),
           ],
           SizedBox(height: tokens.space2),
@@ -2298,7 +2556,8 @@ class _RowEditorState extends State<_RowEditor> {
   bool _reloading = false;
   bool _conflict = false;
   bool _confirmingDelete = false;
-  String? _failed;
+  _TablesText? _failedKind;
+  String? _failedServer;
   StubeProblem? _refused;
 
   bool get _editable => widget.table.role != TableRole.reader;
@@ -2427,7 +2686,6 @@ class _RowEditorState extends State<_RowEditor> {
 
   Future<void> _save() async {
     if (_busy || _removing || _reloading || _conflict) return;
-    final copy = widget.copy;
     final base = _base;
     if (base != null && !_changed) {
       widget.onClose();
@@ -2445,14 +2703,16 @@ class _RowEditorState extends State<_RowEditor> {
       if (addKey == null) {
         setState(() {
           _refused = null;
-          _failed = copy.retryExpired;
+          _failedKind = _TablesText.retryExpired;
+          _failedServer = null;
         });
         return;
       }
     }
     setState(() {
       _busy = true;
-      _failed = null;
+      _failedKind = null;
+      _failedServer = null;
       _refused = null;
     });
     try {
@@ -2479,17 +2739,22 @@ class _RowEditorState extends State<_RowEditor> {
       if (e.status == 412) {
         setState(() {
           _conflict = true;
-          _failed = copy.changedRow;
+          _failedKind = _TablesText.changedRow;
+          _failedServer = null;
         });
         return;
       }
       setState(() {
         _refused = e;
-        _failed = _problemText(e);
+        _failedKind = null;
+        _failedServer = _problemText(e);
       });
     } on Object {
       if (!mounted || !widget.isCurrent()) return;
-      setState(() => _failed = copy.couldNotSave);
+      setState(() {
+        _failedKind = _TablesText.couldNotSave;
+        _failedServer = null;
+      });
     } finally {
       if (mounted && widget.isCurrent()) setState(() => _busy = false);
     }
@@ -2500,7 +2765,8 @@ class _RowEditorState extends State<_RowEditor> {
     if (base == null || _reloading || _busy || _removing) return;
     setState(() {
       _reloading = true;
-      _failed = null;
+      _failedKind = null;
+      _failedServer = null;
       _refused = null;
     });
     try {
@@ -2523,7 +2789,8 @@ class _RowEditorState extends State<_RowEditor> {
           }
         }
         _conflict = false;
-        _failed = null;
+        _failedKind = null;
+        _failedServer = null;
         _refused = null;
       });
       widget.onRefreshed(fresh);
@@ -2533,10 +2800,16 @@ class _RowEditorState extends State<_RowEditor> {
         widget.onLost(e);
         return;
       }
-      setState(() => _failed = widget.copy.couldNotReloadRow);
+      setState(() {
+        _failedKind = _TablesText.couldNotReloadRow;
+        _failedServer = null;
+      });
     } on Object {
       if (!mounted || !widget.isCurrent()) return;
-      setState(() => _failed = widget.copy.couldNotReloadRow);
+      setState(() {
+        _failedKind = _TablesText.couldNotReloadRow;
+        _failedServer = null;
+      });
     } finally {
       if (mounted && widget.isCurrent()) setState(() => _reloading = false);
     }
@@ -2547,7 +2820,8 @@ class _RowEditorState extends State<_RowEditor> {
     if (base == null || _busy || _removing || _reloading || _conflict) return;
     setState(() {
       _removing = true;
-      _failed = null;
+      _failedKind = null;
+      _failedServer = null;
       _refused = null;
       _confirmingDelete = false;
     });
@@ -2568,14 +2842,21 @@ class _RowEditorState extends State<_RowEditor> {
       if (e.status == 412) {
         setState(() {
           _conflict = true;
-          _failed = widget.copy.changedRow;
+          _failedKind = _TablesText.changedRow;
+          _failedServer = null;
         });
         return;
       }
-      setState(() => _failed = _problemText(e));
+      setState(() {
+        _failedKind = null;
+        _failedServer = _problemText(e);
+      });
     } on Object {
       if (!mounted || !widget.isCurrent()) return;
-      setState(() => _failed = widget.copy.couldNotDelete);
+      setState(() {
+        _failedKind = _TablesText.couldNotDelete;
+        _failedServer = null;
+      });
     } finally {
       if (mounted && widget.isCurrent()) setState(() => _removing = false);
     }
@@ -2586,6 +2867,9 @@ class _RowEditorState extends State<_RowEditor> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final copy = widget.copy;
     final theme = Theme.of(context);
+    final failed =
+        _failedServer ??
+        (_failedKind == null ? null : _tablesText(copy, _failedKind!));
     final base = _base;
     final isNew = base == null;
     final active = !_busy && !_reloading && !_removing;
@@ -2672,11 +2956,11 @@ class _RowEditorState extends State<_RowEditor> {
                     ),
                   ),
               ],
-            if (_failed != null) ...[
+            if (failed != null) ...[
               SizedBox(height: tokens.space2),
               Semantics(
                 liveRegion: true,
-                child: StubeMessageBlock.error(message: _failed!),
+                child: StubeMessageBlock.error(message: failed),
               ),
             ],
             SizedBox(height: tokens.space3),

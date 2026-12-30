@@ -128,13 +128,17 @@ class _ThrowingScratchDialog implements SaveDialog {
   Future<bool> save({required String sourcePath}) async => false;
 }
 
-Future<HubNativeContext> _moduleContext(TablesServer server) async {
+Future<HubNativeContext> _moduleContext(
+  TablesServer server, {
+  String path = '/',
+}) async {
   final client = StubeClient(
     baseUrl: Uri.parse(home),
     httpClient: server,
     bearerToken: () => accessFor(homeId),
   );
   return HubNativeContext(
+    path: path,
     module: const host.ModuleInfo(id: 'tables', version: '0.1.0'),
     session: const host.SessionInfo(
       kind: host.SessionKind.user,
@@ -312,6 +316,7 @@ void main() {
     expect(finder, findsWidgets, reason: 'missing text: $text');
     final target = last ? finder.last : finder.first;
     await tester.ensureVisible(target);
+    await tester.pump();
     await tester.tap(target);
     await settle(tester);
   }
@@ -416,6 +421,19 @@ void main() {
       tester,
       done: () => find.text('Drill').evaluate().isNotEmpty,
       what: 'direct Tables grid',
+    );
+    return ctx;
+  }
+
+  Future<HubNativeContext> openDirectTableDeepLink(
+    WidgetTester tester,
+    String tableId,
+  ) async {
+    final ctx = await _moduleContext(server, path: '/table/$tableId');
+    final show = ValueNotifier<bool>(true);
+    addTearDown(show.dispose);
+    await tester.pumpWidget(
+      _directTablesHost(ctx: ctx, picker: null, visible: show),
     );
     return ctx;
   }
@@ -1455,7 +1473,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('hub_export_cancel_cancels_read_returned_after_close', (
+  testWidgets('hub_export_cancel_aborts_before_response_headers', (
     tester,
   ) async {
     final seed = await _seedInventory(server);
@@ -1467,6 +1485,45 @@ void main() {
     await openGrid(tester, seed);
     final hold = Completer<void>();
     server.holdExportResponse = hold;
+    final reads = server.exportReads.length;
+    await tapText(tester, 'Export');
+    await tapText(tester, 'Export', last: true);
+    await settleOrFail(
+      tester,
+      done: () => server.exportReads.length > reads,
+      what: 'held export response',
+    );
+    await tapText(tester, 'Cancel');
+    await settleOrFail(
+      tester,
+      done: () => server.exportAborted,
+      what: 'export abort before response headers',
+      timeout: const Duration(seconds: 5),
+    );
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(server.exportListened, isFalse);
+    expect(_scratches(phone.root), isEmpty);
+    hold.complete();
+    await settle(tester);
+    expect(server.exportListened, isFalse);
+    expect(_scratches(phone.root), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_export_cancel_cleans_up_stream_returned_despite_abort', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    final picker = PlatformSaveDialog(
+      cacheDirectory: () async => phone.root,
+      showDialog: (_) async => 'saved',
+    );
+    await openHub(tester, picker: picker);
+    await openGrid(tester, seed);
+    final hold = Completer<void>();
+    server
+      ..holdExportResponse = hold
+      ..ignoreExportAbort = true;
     final reads = server.exportReads.length;
     await tapText(tester, 'Export');
     await tapText(tester, 'Export', last: true);
@@ -1604,6 +1661,283 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('hub_filter_errors_follow_language', (tester) async {
+    final seed = await _seedInventory(server);
+    final api = _api(server);
+    final current = await api.getTable(id: seed.tableId);
+    await api.addTableField(
+      id: seed.tableId,
+      ifMatch: current.etag,
+      body: const NewTableField(kind: TableFieldKind.boolean, name: 'Checked'),
+    );
+    server.clearLog();
+    final language = ValueNotifier(StubeLanguage.english);
+    addTearDown(language.dispose);
+    await openHub(tester, languageListenable: language);
+    await openGrid(tester, seed);
+    await tapText(tester, 'Filter');
+    await tapText(tester, 'Checked');
+    await tester.enterText(field('Value'), 'maybe');
+    await tapText(tester, 'Apply');
+    expect(find.text('Enter true or false.'), findsOneWidget);
+    language.value = StubeLanguage.german;
+    await tester.pump();
+    await settle(tester);
+    expect(find.text('Gib true oder false ein.'), findsOneWidget);
+    expect(find.text('Enter true or false.'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_create_table_errors_follow_language', (tester) async {
+    final language = ValueNotifier(StubeLanguage.english);
+    addTearDown(language.dispose);
+    await openHub(tester, languageListenable: language);
+    final nav = find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text('Tables'),
+    );
+    await tester.tap(nav);
+    await settleOrFail(
+      tester,
+      done: () => find.text('New table').evaluate().isNotEmpty,
+      what: 'Tables discovery',
+    );
+    await tapText(tester, 'New table');
+    await tapText(tester, 'Create table');
+    expect(find.text('Enter a table name.'), findsOneWidget);
+    language.value = StubeLanguage.german;
+    await tester.pump();
+    await settle(tester);
+    expect(find.text('Gib einen Tabellennamen ein.'), findsOneWidget);
+    expect(find.text('Enter a table name.'), findsNothing);
+
+    await tester.enterText(field('Tabellenname'), 'First aid');
+    server.lostCreateReplies = 2;
+    await tapText(tester, 'Tabelle erstellen');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.textContaining('Speichern nicht möglich').evaluate().isNotEmpty,
+      what: 'lost create reply in German',
+    );
+    language.value = StubeLanguage.english;
+    await tester.pump();
+    await settle(tester);
+    expect(find.textContaining('Could not save'), findsOneWidget);
+    expect(find.textContaining('Speichern nicht möglich'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_schema_errors_follow_language', (tester) async {
+    final seed = await _seedInventory(server);
+    final language = ValueNotifier(StubeLanguage.english);
+    addTearDown(language.dispose);
+    await openHub(tester, languageListenable: language);
+    await openGrid(tester, seed);
+    await tapText(tester, 'Columns');
+    await tapText(tester, 'Rename table');
+    await tester.enterText(field('Table name'), '');
+    await tapText(tester, 'Save', last: true);
+    expect(find.text('Enter a table name.'), findsOneWidget);
+    language.value = StubeLanguage.german;
+    await tester.pump();
+    await settle(tester);
+    expect(find.text('Gib einen Tabellennamen ein.'), findsOneWidget);
+    expect(find.text('Enter a table name.'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_schema_add_column_error_follows_language', (tester) async {
+    final seed = await _seedInventory(server);
+    final language = ValueNotifier(StubeLanguage.english);
+    addTearDown(language.dispose);
+    await openHub(tester, languageListenable: language);
+    await openGrid(tester, seed);
+    await tapText(tester, 'Columns');
+    await tapText(tester, 'Add column');
+    await tapText(tester, 'Add');
+    expect(find.text('Enter a column name.'), findsOneWidget);
+    language.value = StubeLanguage.german;
+    await tester.pump();
+    await settle(tester);
+    expect(find.text('Gib einen Spaltennamen ein.'), findsOneWidget);
+    expect(find.text('Enter a column name.'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_schema_conflict_error_follows_language', (tester) async {
+    final seed = await _seedInventory(server);
+    final language = ValueNotifier(StubeLanguage.english);
+    addTearDown(language.dispose);
+    await openHub(tester, languageListenable: language);
+    await openGrid(tester, seed);
+    await tapText(tester, 'Columns');
+    await tapText(tester, 'Rename table');
+    await tester.enterText(field('Table name'), 'Draft title');
+    final api = _api(server);
+    final before = await api.getTable(id: seed.tableId);
+    await api.renameTable(
+      id: seed.tableId,
+      ifMatch: before.etag,
+      body: const TableTitle(title: 'Pantry'),
+    );
+    await tapText(tester, 'Save', last: true);
+    await settleOrFail(
+      tester,
+      done: () => find
+          .textContaining('Someone else changed this table')
+          .evaluate()
+          .isNotEmpty,
+      what: 'schema conflict in English',
+    );
+    language.value = StubeLanguage.german;
+    await tester.pump();
+    await settle(tester);
+    expect(
+      find.textContaining('Jemand anderes hat diese Tabelle geändert'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Someone else changed this table'),
+      findsNothing,
+    );
+    expect(find.text('Neueste laden'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_row_errors_follow_language', (tester) async {
+    final seed = await _seedInventory(server);
+    final language = ValueNotifier(StubeLanguage.english);
+    addTearDown(language.dispose);
+    await openHub(tester, languageListenable: language);
+    await openGrid(tester, seed);
+    await openRowEditor(tester, 'Drill');
+    await tester.enterText(field('Name'), 'Cordless drill');
+    final api = _api(server);
+    final before = await api.getTableRow(id: seed.tableId, row: seed.drillId);
+    await api.editTableRow(
+      id: seed.tableId,
+      row: seed.drillId,
+      ifMatch: before.etag,
+      body: TablePatch(
+        cells: {seed.locationField: const TableCellText(value: 'Shed')},
+      ),
+    );
+    await tapText(tester, 'Save', last: true);
+    await settleOrFail(
+      tester,
+      done: () => find
+          .textContaining('Someone else changed this row')
+          .evaluate()
+          .isNotEmpty,
+      what: 'row conflict in English',
+    );
+    language.value = StubeLanguage.german;
+    await tester.pump();
+    await settle(tester);
+    expect(
+      find.textContaining('Jemand anderes hat diese Zeile geändert'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Someone else changed this row'), findsNothing);
+
+    language.value = StubeLanguage.english;
+    await tester.pump();
+    await settle(tester);
+    await tapText(tester, 'Cancel');
+    await tapText(tester, 'New row');
+    await tester.enterText(field('Name'), 'Tape');
+    server.lostAddRowReplies = 2;
+    await tapText(tester, 'Add row');
+    await settleOrFail(
+      tester,
+      done: () => find.textContaining('Could not save').evaluate().isNotEmpty,
+      what: 'lost add row reply in English',
+    );
+    language.value = StubeLanguage.german;
+    await tester.pump();
+    await settle(tester);
+    expect(find.textContaining('Speichern nicht möglich'), findsOneWidget);
+    expect(find.textContaining('Could not save'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_notices_follow_language_and_keep_server_messages', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    final language = ValueNotifier(StubeLanguage.english);
+    addTearDown(language.dispose);
+    await openHub(tester, languageListenable: language);
+    await openGrid(tester, seed);
+    server.failNextTableReadTransport = true;
+    await backgroundAndBack(tester);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Could not load the table.').evaluate().isNotEmpty,
+      what: 'transport notice in English',
+    );
+    language.value = StubeLanguage.german;
+    await tester.pump();
+    await settle(tester);
+    expect(
+      find.text('Die Tabelle konnte nicht geladen werden.'),
+      findsOneWidget,
+    );
+    expect(find.text('Could not load the table.'), findsNothing);
+
+    language.value = StubeLanguage.english;
+    await tester.pump();
+    await settle(tester);
+    server.failNextTableReadStatus = 503;
+    await backgroundAndBack(tester);
+    await settleOrFail(
+      tester,
+      done: () => find.text('unavailable').evaluate().isNotEmpty,
+      what: 'server notice in English',
+    );
+    language.value = StubeLanguage.german;
+    await tester.pump();
+    await settle(tester);
+    expect(find.text('unavailable'), findsOneWidget);
+    expect(find.text('Die Tabelle konnte nicht geladen werden.'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_load_problem_follows_language', (tester) async {
+    final seed = await _seedInventory(server);
+    final language = ValueNotifier(StubeLanguage.english);
+    addTearDown(language.dispose);
+    await openHub(tester, languageListenable: language);
+    final nav = find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text('Tables'),
+    );
+    await tester.tap(nav);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Inventory').evaluate().isNotEmpty,
+      what: 'Tables discovery',
+    );
+    server.failNextTableReadTransport = true;
+    await tapText(tester, 'Inventory');
+    await settleOrFail(
+      tester,
+      done: () => find.text('Could not load the table.').evaluate().isNotEmpty,
+      what: 'load problem in English',
+    );
+    expect(seed.tableId, isNotEmpty);
+    language.value = StubeLanguage.german;
+    await tester.pump();
+    await settle(tester);
+    expect(
+      find.text('Die Tabelle konnte nicht geladen werden.'),
+      findsOneWidget,
+    );
+    expect(find.text('Could not load the table.'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('hub_schema_editor_keeps_initial_revision_until_reload', (
     tester,
   ) async {
@@ -1672,6 +2006,141 @@ void main() {
     await tester.drag(find.byType(ListView).last, const Offset(0, 1000));
     await settle(tester);
     expect(find.text('Parcel'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_same_schema_action_tap_keeps_held_save_and_draft', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    await tapText(tester, 'Columns');
+    await tapText(tester, 'Rename table');
+    await tester.enterText(field('Table name'), 'Draft title');
+
+    final tablePath = '/api/tables/v1/tables/${seed.tableId}';
+    int patches() => server.calls
+        .where((c) => c.method == 'PATCH' && c.path == tablePath)
+        .length;
+    final patchesBefore = patches();
+    final hold = Completer<void>();
+    server.holdTablePatch = hold;
+    await tapText(tester, 'Save', last: true);
+    await settleOrFail(
+      tester,
+      done: () => patches() > patchesBefore,
+      what: 'held schema save',
+    );
+
+    await tester.drag(find.byType(ListView).last, const Offset(0, 1000));
+    await tester.pump();
+    final renameButton = find.widgetWithText(OutlinedButton, 'Rename table');
+    await tester.ensureVisible(renameButton);
+    await tester.tap(renameButton);
+    await tester.pump();
+    expect(find.widgetWithText(TextField, 'Draft title'), findsOneWidget);
+
+    hold.complete();
+    await settleOrFail(
+      tester,
+      done: () => find.byType(TextField).evaluate().isEmpty,
+      what: 'held schema save completes after same action tap',
+    );
+    expect(
+      (await _api(server).getTable(id: seed.tableId)).title,
+      'Draft title',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_same_schema_action_tap_keeps_draft_and_revision', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    await tapText(tester, 'Columns');
+    await tapText(tester, 'Rename table');
+    await tester.enterText(field('Table name'), 'Draft title');
+
+    final api = _api(server);
+    final before = await api.getTable(id: seed.tableId);
+    await api.renameTable(
+      id: seed.tableId,
+      ifMatch: before.etag,
+      body: const TableTitle(title: 'Pantry'),
+    );
+    final readsBefore = server.tableReads.length;
+    await backgroundAndBack(tester);
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.tableReads.length > readsBefore &&
+          find.widgetWithText(TextField, 'Draft title').evaluate().isNotEmpty,
+      what: 'refreshed table while editor keeps draft',
+    );
+
+    await tester.drag(find.byType(ListView).last, const Offset(0, 1000));
+    await tester.pump();
+    final renameButton = find.widgetWithText(OutlinedButton, 'Rename table');
+    await tester.ensureVisible(renameButton);
+    await tester.tap(renameButton);
+    await tester.pump();
+    expect(find.widgetWithText(TextField, 'Draft title'), findsOneWidget);
+
+    final tablePath = '/api/tables/v1/tables/${seed.tableId}';
+    int patches() => server.calls
+        .where((c) => c.method == 'PATCH' && c.path == tablePath)
+        .length;
+    final patchesBefore = patches();
+    await tapText(tester, 'Save', last: true);
+    await settleOrFail(
+      tester,
+      done: () =>
+          patches() > patchesBefore &&
+          find.text('Reload latest').evaluate().isNotEmpty,
+      what: 'same action tap keeps initial revision',
+    );
+    final stale = server.calls.lastWhere(
+      (c) => c.method == 'PATCH' && c.path == tablePath,
+    );
+    expect(stale.match, '"${before.revision}"');
+    expect(find.widgetWithText(TextField, 'Draft title'), findsOneWidget);
+    expect(
+      (await api.getTable(id: seed.tableId)).title,
+      'Pantry',
+      reason: 'stale revision must not overwrite the external rename',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_schema_same_field_keeps_draft_other_field_starts_new', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    await tapText(tester, 'Columns');
+    final renameName = find.bySemanticsLabel('Rename Name');
+    await tester.ensureVisible(renameName);
+    await tester.tap(renameName);
+    await settle(tester);
+    await tester.enterText(field('Column name'), 'Draft column');
+
+    final sameName = find.bySemanticsLabel('Rename Name');
+    await tester.ensureVisible(sameName);
+    await tester.tap(sameName);
+    await settle(tester);
+    expect(find.widgetWithText(TextField, 'Draft column'), findsOneWidget);
+
+    final renamePrice = find.bySemanticsLabel('Rename Price');
+    await tester.ensureVisible(renamePrice);
+    await tester.tap(renamePrice);
+    await settle(tester);
+    expect(find.widgetWithText(TextField, 'Price'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Draft column'), findsNothing);
+    expect(find.text('Draft column'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -1799,6 +2268,251 @@ void main() {
     );
     expect(find.text('Pantry'), findsOneWidget);
     expect(find.text('Inventory'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_schema_editor_survives_external_first_column', (
+    tester,
+  ) async {
+    final api = _api(server);
+    final table = await api.createTable(body: const TableTitle(title: 'Empty'));
+    server.clearLog();
+    await openHub(tester);
+    final nav = find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text('Tables'),
+    );
+    await tester.tap(nav);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Empty').evaluate().isNotEmpty,
+      what: 'Empty discovery',
+    );
+    await tapText(tester, 'Empty');
+    await settleOrFail(
+      tester,
+      done: () => find.text('No rows yet').evaluate().isNotEmpty,
+      what: 'empty schema grid',
+    );
+    await tapText(tester, 'Add column');
+    await tester.enterText(field('Column name'), 'Thing');
+
+    final current = await api.getTable(id: table.id);
+    await api.addTableField(
+      id: table.id,
+      ifMatch: current.etag,
+      body: const NewTableField(kind: TableFieldKind.text, name: 'Name'),
+    );
+    final readsBefore = server.tableReads.length;
+    await backgroundAndBack(tester);
+    await settleOrFail(
+      tester,
+      done: () => server.tableReads.length > readsBefore,
+      what: 'table refresh with an external first column',
+    );
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(field('Column name'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Thing'), findsOneWidget);
+    await tapText(tester, 'Add', last: true);
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Reload latest').evaluate().isNotEmpty &&
+          find.widgetWithText(TextField, 'Thing').evaluate().isNotEmpty,
+      what: 'conflicting first-column add',
+    );
+    final adds = server.calls
+        .where((c) => c.method == 'POST' && c.path.endsWith('/fields'))
+        .toList();
+    expect(adds.last.match, '"${current.revision}"');
+    expect(find.widgetWithText(TextField, 'Thing'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_table_deep_link_detail_failure_survives_discovery', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    server.failNextTableReadStatus = 500;
+    final listHold = Completer<void>();
+    server.holdTableList = listHold;
+    await openDirectTableDeepLink(tester, seed.tableId);
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.failedTableReads == 1 &&
+          find.byType(StubeProblemView).evaluate().isNotEmpty,
+      what: 'deep link detail failure',
+    );
+    expect(find.byType(StubeLoading), findsNothing);
+
+    listHold.complete();
+    await settleOrFail(
+      tester,
+      done: () => server.tableListReplies == 1,
+      what: 'background discovery reply',
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(StubeProblemView), findsOneWidget);
+    expect(find.byType(StubeLoading), findsNothing);
+    expect(find.text('Drill'), findsNothing);
+    expect(find.text('Inventory'), findsNothing);
+
+    await tapText(tester, 'Retry');
+    await settleOrFail(
+      tester,
+      done: () => find.text('Drill').evaluate().isNotEmpty,
+      what: 'retried deep link table',
+    );
+    expect(find.text('All tables'), findsOneWidget);
+    expect(server.tableReads.last.id, seed.tableId);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_table_deep_link_discovery_failure_keeps_detail', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    final listHold = Completer<void>();
+    server.holdTableList = listHold;
+    server.failNextTableListStatus = 500;
+    await openDirectTableDeepLink(tester, seed.tableId);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Drill').evaluate().isNotEmpty,
+      what: 'deep link detail',
+    );
+    expect(find.byType(StubeProblemView), findsNothing);
+
+    listHold.complete();
+    await settleOrFail(
+      tester,
+      done: () => server.tableListReplies == 1,
+      what: 'failed background discovery',
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Drill'), findsOneWidget);
+    expect(find.byType(StubeProblemView), findsNothing);
+    expect(find.textContaining('Could not load the table'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final status in [403, 404]) {
+    testWidgets('hub_table_deep_link_${status}_clears_and_retries_same_route', (
+      tester,
+    ) async {
+      final seed = await _seedInventory(server);
+      server.failNextTableReadStatus = status;
+      final listHold = Completer<void>();
+      server.holdTableList = listHold;
+      await openDirectTableDeepLink(tester, seed.tableId);
+      await settleOrFail(
+        tester,
+        done: () =>
+            server.failedTableReads == 1 &&
+            find.byType(StubeProblemView).evaluate().isNotEmpty,
+        what: '$status deep link denial',
+      );
+      expect(find.text('Drill'), findsNothing);
+      expect(find.text('Inventory'), findsNothing);
+      expect(find.text('All tables'), findsNothing);
+      expect(find.byType(StubeLoading), findsNothing);
+
+      listHold.complete();
+      await settleOrFail(
+        tester,
+        done: () => server.tableListReplies == 1,
+        what: 'stale discovery after denial',
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(StubeProblemView), findsOneWidget);
+      expect(find.byType(StubeLoading), findsNothing);
+      expect(find.text('Drill'), findsNothing);
+      expect(find.text('Inventory'), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+
+      final beforeRetry = server.calls.length;
+      await tapText(tester, 'Retry');
+      await settleOrFail(
+        tester,
+        done: () => find.text('Drill').evaluate().isNotEmpty,
+        what: 'retried $status deep link table',
+      );
+      expect(find.text('All tables'), findsOneWidget);
+      expect(find.byType(StubeProblemView), findsNothing);
+      final retryCalls = server.calls.skip(beforeRetry).toList();
+      expect(
+        retryCalls.any(
+          (c) =>
+              c.method == 'GET' &&
+              c.path == '/api/tables/v1/tables/${seed.tableId}',
+        ),
+        isTrue,
+      );
+      expect(
+        retryCalls.any(
+          (c) => c.method == 'GET' && c.path == '/api/tables/v1/tables',
+        ),
+        isFalse,
+        reason: 'Retry refetches the same table route, not discovery',
+      );
+      expect(server.unauthorized, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('hub_stale_discovery_error_ignored_after_opening_table', (
+    tester,
+  ) async {
+    await _seedInventory(server);
+    await openHub(tester);
+    final nav = find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text('Tables'),
+    );
+    await tester.tap(nav);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Inventory').evaluate().isNotEmpty,
+      what: 'Tables discovery',
+    );
+    final listHold = Completer<void>();
+    server.holdTableList = listHold;
+    server.failNextTableListStatus = 503;
+    final listReadsBefore = server.calls
+        .where((c) => c.method == 'GET' && c.path == '/api/tables/v1/tables')
+        .length;
+    await tapText(tester, 'Refresh');
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.calls
+              .where(
+                (c) => c.method == 'GET' && c.path == '/api/tables/v1/tables',
+              )
+              .length >
+          listReadsBefore,
+      what: 'held discovery refresh',
+    );
+    await tapText(tester, 'Inventory');
+    await settleOrFail(
+      tester,
+      done: () => find.text('Drill').evaluate().isNotEmpty,
+      what: 'table detail',
+    );
+
+    listHold.complete();
+    await settleOrFail(
+      tester,
+      done: () => server.tableListReplies == 1,
+      what: 'stale discovery failure',
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Drill'), findsOneWidget);
+    expect(find.text('All tables'), findsOneWidget);
+    expect(find.text('unavailable'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -2148,6 +2862,141 @@ void main() {
     expect(tables, hasLength(1));
     expect(tables.single.title, 'First aid');
     expect(server.unauthorized, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_create_table_refresh_keeps_form_and_retry_key', (
+    tester,
+  ) async {
+    await openHub(tester);
+    await openEmptyTablesDiscovery(tester);
+    await createTableUntilLost(tester, 'First aid');
+    expect((await _api(server).listTables()).items, hasLength(1));
+
+    final refreshHold = Completer<void>();
+    server.holdTableList = refreshHold;
+    final repliesBefore = server.tableListReplies;
+    final listReadsBefore = server.calls
+        .where((c) => c.method == 'GET' && c.path == '/api/tables/v1/tables')
+        .length;
+    await tester.tap(find.text('Refresh').first);
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.calls
+              .where(
+                (c) => c.method == 'GET' && c.path == '/api/tables/v1/tables',
+              )
+              .length >
+          listReadsBefore,
+      what: 'held discovery refresh',
+    );
+    refreshHold.complete();
+    await settleOrFail(
+      tester,
+      done: () => server.tableListReplies > repliesBefore,
+      what: 'refreshed discovery',
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('First aid'), findsWidgets);
+    expect(find.widgetWithText(TextField, 'First aid'), findsOneWidget);
+
+    await tapText(tester, 'Create table');
+    await settleOrFail(
+      tester,
+      done: () => find.text('No rows yet').evaluate().isNotEmpty,
+      what: 'confirmed created table after refresh',
+    );
+
+    final creates = server.calls
+        .where((c) => c.method == 'POST' && c.path == '/api/tables/v1/tables')
+        .toList();
+    expect(creates, hasLength(3));
+    expect(creates.every((c) => c.key != null), isTrue);
+    expect(creates.map((c) => c.key).toSet(), hasLength(1));
+    expect((await _api(server).listTables()).items, hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_empty_list_transport_failure_retries_localized', (
+    tester,
+  ) async {
+    final language = ValueNotifier(StubeLanguage.english);
+    addTearDown(language.dispose);
+    await openHub(tester, languageListenable: language);
+    await openEmptyTablesDiscovery(tester);
+    await tapText(tester, 'New table');
+    await tester.enterText(field('Table name'), 'First aid');
+
+    final repliesBefore = server.tableListReplies;
+    server.failNextTableListTransport = true;
+    await backgroundAndBack(tester);
+    expect(server.tableListReplies, greaterThan(repliesBefore));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Could not load the table.'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'First aid'), findsOneWidget);
+    expect(find.byType(StubeProblemView), findsNothing);
+
+    language.value = StubeLanguage.german;
+    await tester.pump();
+    await settle(tester);
+    expect(
+      find.text('Die Tabelle konnte nicht geladen werden.'),
+      findsOneWidget,
+    );
+    expect(find.text('Could not load the table.'), findsNothing);
+    expect(find.widgetWithText(TextField, 'First aid'), findsOneWidget);
+
+    final retryRepliesBefore = server.tableListReplies;
+    await backgroundAndBack(tester);
+    expect(server.tableListReplies, greaterThan(retryRepliesBefore));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Die Tabelle konnte nicht geladen werden.'), findsNothing);
+    expect(find.text('First aid'), findsWidgets);
+    expect(find.widgetWithText(TextField, 'First aid'), findsOneWidget);
+    expect(find.byType(StubeProblemView), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_empty_list_failure_keeps_form_error_and_retry_key', (
+    tester,
+  ) async {
+    await openHub(tester);
+    await openEmptyTablesDiscovery(tester);
+    await createTableUntilLost(tester, 'First aid');
+    expect((await _api(server).listTables()).items, hasLength(1));
+
+    final repliesBefore = server.tableListReplies;
+    server.failNextTableListTransport = true;
+    await backgroundAndBack(tester);
+    expect(server.tableListReplies, greaterThan(repliesBefore));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Could not load the table.'), findsOneWidget);
+    expect(find.textContaining('Could not save'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'First aid'), findsOneWidget);
+    expect(find.byType(StubeProblemView), findsNothing);
+
+    final retryRepliesBefore = server.tableListReplies;
+    await backgroundAndBack(tester);
+    expect(server.tableListReplies, greaterThan(retryRepliesBefore));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Could not load the table.'), findsNothing);
+    expect(find.textContaining('Could not save'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'First aid'), findsOneWidget);
+
+    await tapText(tester, 'Create table');
+    await settleOrFail(
+      tester,
+      done: () => find.text('No rows yet').evaluate().isNotEmpty,
+      what: 'confirmed created table after list failure',
+    );
+    final creates = server.calls
+        .where((c) => c.method == 'POST' && c.path == '/api/tables/v1/tables')
+        .toList();
+    expect(creates, hasLength(3));
+    expect(creates.every((c) => c.key != null), isTrue);
+    expect(creates.map((c) => c.key).toSet(), hasLength(1));
+    expect((await _api(server).listTables()).items, hasLength(1));
     expect(tester.takeException(), isNull);
   });
 
