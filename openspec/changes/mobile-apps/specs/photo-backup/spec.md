@@ -788,12 +788,17 @@ When an edited photo or video of the library has no edited version to copy, and 
 
 ### Requirement: A listed item can be recognised
 
-Each item the Backup screen lists SHALL show its picture when the phone has one. Tapping it SHALL show it large with its date, a video's length, and its size where the phone knows it without fetching the content.
+Each item the Backup screen lists SHALL show its picture when the phone has one. Tapping it SHALL open a view titled "Photo" or "Video" with that picture, one line of date, time, a video's length and size where known without fetching, then why it is listed, its step and error code. The view SHALL NOT wait for a larger picture: it replaces the small one if it arrives within about 10 seconds, with no spinner.
 
 #### Scenario: Finding the item
 
 - **WHEN** the person taps a listed video
-- **THEN** its picture opens large with date, length and size, and closes again
+- **THEN** it opens with its date, time, length, size and the row's reason, and closes again
+
+#### Scenario: The large picture never arrives
+
+- **WHEN** the item is in iCloud only and no large picture is delivered
+- **THEN** the facts and the small picture stay, and nothing keeps spinning
 
 ### Requirement: Backup settings can be changed and backup turned off
 

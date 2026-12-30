@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:math' show max;
+import 'dart:math' show max, min;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart'
@@ -213,7 +213,8 @@ class _Body extends StatelessWidget {
     required IconData icon,
     required Color color,
     required int count,
-    required List<(String, String, String?, String?, String)> rows,
+    required List<(String, String, String?, String?, String, List<String>)>
+    rows,
     required String moreKey,
     String? note,
   }) {
@@ -230,7 +231,7 @@ class _Body extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            for (final (key, name, about, small, id) in shown)
+            for (final (key, name, about, small, id, why) in shown)
               ListTile(
                 key: ValueKey('photos-backup-$key'),
                 leading: ExcludeSemantics(
@@ -242,7 +243,13 @@ class _Body extends StatelessWidget {
                 ),
                 onTap: pictures == null
                     ? null
-                    : () => _openItem(context, pictures!, _localId(id), name),
+                    : () => _openItem(
+                        context,
+                        pictures!,
+                        id,
+                        why: why,
+                        code: small,
+                      ),
                 title: Text(name, style: style.titleMedium),
                 subtitle: about == null && small == null
                     ? null
@@ -340,6 +347,7 @@ class _Body extends StatelessWidget {
                             item.reason,
                             null,
                             item.id,
+                            [item.reason],
                           ),
                       ],
                       moreKey: 'failed',
@@ -351,10 +359,7 @@ class _Body extends StatelessWidget {
                           ? '1 item is backed up without your edit'
                           : '${status.withoutEditCount} items are backed up '
                                 'without your edits',
-                      note:
-                          '${status.withoutEditCount == 1 ? 'The original is' : 'The originals are'} '
-                          'backed up. Edits or slow motion made on this '
-                          '${deviceWord()} are not included yet.',
+                      note: _withoutEditNote(status.withoutEditCount),
                       icon: Icons.info_outline,
                       color: scheme.onSurfaceVariant,
                       count: status.withoutEditCount,
@@ -366,6 +371,7 @@ class _Body extends StatelessWidget {
                             null,
                             null,
                             item.id,
+                            [_withoutEditNote(1)],
                           ),
                       ],
                       moreKey: 'without-edit',
@@ -389,6 +395,7 @@ class _Body extends StatelessWidget {
                             item.detail,
                             null,
                             item.id,
+                            [item.hold.messageOn(defaultTargetPlatform)],
                           ),
                       ],
                       moreKey: 'too-large',
@@ -413,6 +420,13 @@ class _Body extends StatelessWidget {
                                 : _about(context, item),
                             item.detail,
                             item.id,
+                            [
+                              if (!_onlyUnconfirmed(status))
+                                item.hold.messageOn(
+                                  defaultTargetPlatform,
+                                  automatic: automatic,
+                                ),
+                            ],
                           ),
                       ],
                       moreKey: 'waiting',
@@ -922,61 +936,130 @@ class _LeadingState extends State<_Leading> {
 void _openItem(
   BuildContext context,
   BackupItemPictures pictures,
-  String localId,
-  String name,
-) {
-  final details = pictures.details(localId);
+  String id, {
+  required List<String> why,
+  required String? code,
+}) {
+  final localId = _localId(id);
+  final view = _ItemView(
+    // A row's id ends in the part it is about.
+    title: id.endsWith('|video') ? 'Video' : 'Photo',
+    small: pictures.thumbnail(localId),
+    large: pictures
+        .large(localId)
+        .timeout(const Duration(seconds: 10), onTimeout: () => null),
+    details: pictures.details(localId),
+    why: why,
+    code: code,
+  );
   unawaited(
     showDialog<void>(
       context: context,
-      builder: (_) => Dialog.fullscreen(
-        child: _ItemView(name: name, details: details),
-      ),
+      builder: (_) => Dialog.fullscreen(child: view),
     ),
   );
 }
 
-/// One item large, with what the phone tells of it.
+/// One item large, with what the phone tells of it and why it is listed. The facts and the
+/// small picture do not wait for the large one.
 class _ItemView extends StatelessWidget {
-  const _ItemView({required this.name, required this.details});
+  const _ItemView({
+    required this.title,
+    required this.small,
+    required this.large,
+    required this.details,
+    required this.why,
+    required this.code,
+  });
 
-  final String name;
+  final String title;
+  final Future<Uint8List?> small;
+  final Future<Uint8List?> large;
   final Future<BackupItemDetails?> details;
+  final List<String> why;
+  final String? code;
 
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final style = Theme.of(context).textTheme;
     return Scaffold(
-      appBar: AppBar(leading: const CloseButton(), title: Text(name)),
+      appBar: AppBar(leading: const CloseButton(), title: Text(title)),
       body: SafeArea(
-        child: FutureBuilder<BackupItemDetails?>(
-          future: details,
-          builder: (_, read) {
-            if (read.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            final item = read.data;
-            return ListView(
-              padding: EdgeInsets.all(tokens.space4),
-              children: <Widget>[
-                if (item?.picture case final picture?)
-                  Image.memory(picture, fit: BoxFit.contain)
-                else
-                  Text('No picture of this item here.', style: style.bodyLarge),
-                SizedBox(height: tokens.space3),
-                for (final fact in [
-                  if (item?.taken case final taken?) photosBackupDay(taken),
-                  if (item?.length case final length?) _length(length),
-                  if (item?.bytes case final bytes?) byteSize(bytes),
-                ])
-                  Text(fact, style: style.bodyLarge),
-              ],
-            );
-          },
+        child: ListView(
+          padding: EdgeInsets.all(tokens.space4),
+          children: <Widget>[
+            FutureBuilder<Uint8List?>(
+              future: large,
+              builder: (_, big) => FutureBuilder<Uint8List?>(
+                future: small,
+                builder: (_, little) {
+                  final picture = big.data ?? little.data;
+                  if (picture != null) {
+                    // A held box, so nothing below jumps as pictures arrive,
+                    // and the facts stay on screen under it.
+                    final screen = MediaQuery.sizeOf(context);
+                    return SizedBox(
+                      height: min(screen.width, screen.height / 2),
+                      child: Image.memory(
+                        picture,
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                      ),
+                    );
+                  }
+                  final asked =
+                      big.connectionState == ConnectionState.done &&
+                      little.connectionState == ConnectionState.done;
+                  return asked
+                      ? Text(
+                          'No picture of this item here.',
+                          style: style.bodyLarge,
+                        )
+                      : const SizedBox.shrink();
+                },
+              ),
+            ),
+            SizedBox(height: tokens.space3),
+            FutureBuilder<BackupItemDetails?>(
+              future: details,
+              builder: (context, read) {
+                final line = _facts(context, read.data);
+                return line.isEmpty
+                    ? const SizedBox.shrink()
+                    : Text(line, style: style.titleMedium);
+              },
+            ),
+            for (final text in why) ...<Widget>[
+              SizedBox(height: tokens.space3),
+              Text(text, style: style.bodyLarge),
+            ],
+            if (code case final code?) ...<Widget>[
+              SizedBox(height: tokens.space1),
+              Text(code, style: style.bodySmall),
+            ],
+          ],
         ),
       ),
     );
+  }
+
+  /// The day and time, to find the item by in Photos, with its length and size.
+  String _facts(BuildContext context, BackupItemDetails? item) {
+    final taken = item?.taken?.toLocal();
+    final time = taken == null
+        ? null
+        : MaterialLocalizations.of(context).formatTimeOfDay(
+            TimeOfDay.fromDateTime(taken),
+            alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+          );
+    return [
+      if (taken != null) '${photosBackupDay(taken)}, $time',
+      if (item?.length case final length?) _length(length),
+      // A size does not break between its number and its unit.
+      if (item?.bytes case final bytes?)
+        byteSize(bytes).replaceAll(' ', '\u00a0'),
+    ].join(' · ');
   }
 }
 
@@ -1267,6 +1350,11 @@ class _SectionHeader extends StatelessWidget {
     );
   }
 }
+
+/// What is missing of [count] items backed up without their edit.
+String _withoutEditNote(int count) =>
+    '${count == 1 ? 'The original is' : 'The originals are'} backed up. Edits '
+    'or slow motion made on this ${deviceWord()} are not included yet.';
 
 /// The words for a clean backup of a library the app may read only in part. The headline
 /// names the selection, never the phone: the rest of it is not backed up.
