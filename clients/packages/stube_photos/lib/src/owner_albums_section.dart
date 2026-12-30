@@ -1580,31 +1580,35 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             mainAxisSize: MainAxisSize.min,
             children: [
               if (_listed.length > 1 || _sortByName)
-                PopupMenuButton<bool>(
-                  tooltip: _says.sort,
-                  enabled: !_busy,
-                  initialValue: _sortByName,
-                  onSelected: (byName) => setState(() => _sortByName = byName),
-                  itemBuilder: (_) => [
-                    for (final byName in const [false, true])
-                      CheckedPopupMenuItem(
-                        value: byName,
-                        checked: byName == _sortByName,
-                        child: Text(byName ? _says.name : _says.recent),
+                // Large text can make the order's name longer than the line.
+                Flexible(
+                  child: PopupMenuButton<bool>(
+                    tooltip: _says.sort,
+                    enabled: !_busy,
+                    initialValue: _sortByName,
+                    onSelected: (byName) =>
+                        setState(() => _sortByName = byName),
+                    itemBuilder: (_) => [
+                      for (final byName in const [false, true])
+                        CheckedPopupMenuItem(
+                          value: byName,
+                          checked: byName == _sortByName,
+                          child: Text(byName ? _says.name : _says.recent),
+                        ),
+                    ],
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: kMinInteractiveDimension,
+                        minWidth: kMinInteractiveDimension,
                       ),
-                  ],
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minHeight: kMinInteractiveDimension,
-                      minWidth: kMinInteractiveDimension,
-                    ),
-                    child: Center(
-                      widthFactor: 1,
-                      heightFactor: 1,
-                      child: Text(
-                        _says.sortedBy(name: _sortByName),
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          color: theme.colorScheme.primary,
+                      child: Center(
+                        widthFactor: 1,
+                        heightFactor: 1,
+                        child: Text(
+                          _says.sortedBy(name: _sortByName),
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: theme.colorScheme.primary,
+                          ),
                         ),
                       ),
                     ),
@@ -1793,14 +1797,18 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     }
   }
 
-  /// The albums as covers: two to a line on a phone, three where there is room.
+  /// The albums as covers: two to a line on a phone, one with large text, three where there
+  /// is room.
   Widget _grid(List<PhotosAlbumSummary> albums) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final seen = <String>{};
     return LayoutBuilder(
       builder: (context, constraints) {
+        // Two covers beside large text leave no room for an album's name.
         final columns = constraints.maxWidth >= tokens.breakpointCompact
             ? 3
+            : stubeLargeText(context)
+            ? 1
             : 2;
         return Padding(
           // Clear of the filter's underline above.

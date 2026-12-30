@@ -57,6 +57,17 @@ void main() {
     }
   });
 
+  testWidgets('the_chosen_pill_is_in_view_when_the_text_gets_smaller', (
+    tester,
+  ) async {
+    await show(tester, selected: 'Hidden', textScale: 2);
+
+    tester.platformDispatcher.textScaleFactorTestValue = 1;
+    await tester.pumpAndSettle();
+
+    expectInView(tester, 'Hidden');
+  });
+
   testWidgets('a_chosen_pill_is_scrolled_fully_into_view', (tester) async {
     await show(tester);
     final second = find.widgetWithText(ChoiceChip, 'Shared');
