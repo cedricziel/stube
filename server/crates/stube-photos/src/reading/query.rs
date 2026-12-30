@@ -18,8 +18,12 @@ use crate::ml::Worker;
 /// call; this ends before, so that the failure is still noted.
 const PATIENCE: Duration = Duration::from_millis(1_900);
 
-/// How long the worker is not asked again after it failed.
-const PAUSE: Duration = Duration::from_secs(30);
+/// How long the worker is not asked again after it did not answer in time. It may only be busy
+/// with photos, which passes soon.
+const PAUSE_WHEN_SLOW: Duration = Duration::from_secs(5);
+
+/// How long it is not asked again after any other failure.
+const PAUSE_WHEN_BROKEN: Duration = Duration::from_secs(30);
 
 /// How many characters of a text the worker takes.
 const MAX_CHARS: usize = 1_000;
@@ -35,7 +39,10 @@ pub(super) struct Embedder {
 enum Failure {
     /// The worker does not take this text; it can still take others.
     Text,
-    Worker,
+    /// The worker does not answer in time.
+    Slow,
+    /// The worker is gone, not ready or answers something else.
+    Broken,
 }
 
 impl Embedder {
@@ -57,7 +64,8 @@ impl Embedder {
                 problem: WorkerProblem::Validation | WorkerProblem::PayloadTooLarge,
                 ..
             })) => return Err(Failure::Text),
-            Ok(Err(_)) | Err(_) => return Err(Failure::Worker),
+            Ok(Err(_)) => return Err(Failure::Broken),
+            Err(_) => return Err(Failure::Slow),
         };
         let mut vectors = answer.embeddings;
         match (vectors.pop(), vectors.is_empty()) {
@@ -68,7 +76,7 @@ impl Embedder {
             {
                 Ok(vector)
             }
-            _ => Err(Failure::Worker),
+            _ => Err(Failure::Broken),
         }
     }
 
@@ -92,8 +100,13 @@ impl QueryEmbedder for Embedder {
                 return Err(unavailable());
             }
             self.ask(text).await.map_err(|failure| {
-                if matches!(failure, Failure::Worker) {
-                    *self.pause() = Some(Instant::now() + PAUSE);
+                let pause = match failure {
+                    Failure::Text => None,
+                    Failure::Slow => Some(PAUSE_WHEN_SLOW),
+                    Failure::Broken => Some(PAUSE_WHEN_BROKEN),
+                };
+                if let Some(pause) = pause {
+                    *self.pause() = Some(Instant::now() + pause);
                 }
                 unavailable()
             })
@@ -152,32 +165,46 @@ mod tests {
         assert_eq!(vector, concept_vector("hund", 512));
     }
 
-    #[tokio::test]
-    async fn embedder_gives_up_before_the_search_does() {
-        let hang = || async { std::future::pending::<Response>().await };
-        let url = serve(axum::routing::post(hang)).await;
-        let embedder = embedder(&url);
-        let started = std::time::Instant::now();
-
+    /// How long a search for `Hund` without an answer took.
+    async fn fails_after(embedder: &Embedder) -> Duration {
+        let started = Instant::now();
         let error = embedder.embed_query("Hund").await.unwrap_err();
-
         assert!(error.to_string().contains("ml-unavailable"), "{error}");
-        assert!(started.elapsed() < Duration::from_secs(2));
-        assert!(embedder.pause().is_some(), "the failure is noted");
+        started.elapsed()
+    }
+
+    // The clock stands still while something runs and jumps to the next timer when nothing does.
+    #[tokio::test(start_paused = true)]
+    async fn a_worker_that_is_too_slow_is_asked_again_after_five_seconds() {
+        let hang = || async { std::future::pending::<Response>().await };
+        let embedder = embedder(&serve(axum::routing::post(hang)).await);
+
+        let waited = fails_after(&embedder).await;
+        assert!(waited >= PATIENCE, "{waited:?}");
+        assert!(waited < Duration::from_secs(2), "{waited:?}");
+
+        tokio::time::advance(Duration::from_millis(4_900)).await;
+        assert_eq!(fails_after(&embedder).await, Duration::ZERO);
+
+        tokio::time::advance(Duration::from_millis(100)).await;
+        assert!(fails_after(&embedder).await >= PATIENCE, "it is asked");
     }
 
     #[tokio::test]
-    async fn a_failed_embedder_does_not_wait_again() {
+    async fn a_worker_that_fails_is_asked_again_after_thirty_seconds() {
         let fake = fake().await;
         let embedder = embedder(fake.url());
         fake.fail_with(Some(WorkerProblem::ModelsLoading));
         embedder.embed_query("Hund").await.unwrap_err();
         fake.fail_with(None);
 
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(29)).await;
         embedder.embed_query("Hund").await.unwrap_err();
         assert_eq!(fake.requests(CALL), 1);
 
-        *embedder.pause() = Some(Instant::now());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        tokio::time::resume();
         embedder.embed_query("Hund").await.unwrap();
         assert_eq!(fake.requests(CALL), 2);
     }

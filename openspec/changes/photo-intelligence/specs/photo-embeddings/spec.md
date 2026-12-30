@@ -71,7 +71,7 @@ The household setting `semantic_search` SHALL default to `true`, also for househ
 
 ### Requirement: The first reading stays in the background
 
-Photos SHALL read an existing library in batches of at most 16 photos and 64 MiB of previews, one batch at a time per server, with new and changed photos first and the library's newest photos next. After a batch of library photos it SHALL rest at least as long as the batch took. Reading SHALL continue where it stopped after a restart, an update or a stopped worker.
+Photos SHALL read an existing library in batches of at most 4 photos and 64 MiB of previews, one batch at a time per server, with new and changed photos first and the library's newest photos next. After a batch of library photos it SHALL rest at least as long as the batch took. Reading SHALL continue where it stopped after a restart, an update or a stopped worker.
 
 #### Scenario: Server restarted during the first reading
 
@@ -240,7 +240,12 @@ The photos module SHALL register a query embedder for the active model's space (
 #### Scenario: Query embedding fails
 
 - **WHEN** the worker is unreachable during a `hybrid` search
-- **THEN** the query embedder returns an error within 2 seconds, further searches in the next 30 seconds do not wait for the worker at all, and the search answers 200 with lexical results and `semantic: false` (requirement "Unified search degrades when the query embedder fails")
+- **THEN** the query embedder returns an error within 2 seconds, further searches in the next 30 seconds do not ask the worker at all, and the search answers 200 with lexical results and `semantic: false` (requirement "Unified search degrades when the query embedder fails")
+
+#### Scenario: Worker busy with photos
+
+- **WHEN** the worker does not answer a search text in time
+- **THEN** the search answers with lexical results and `semantic: false`, further searches in the next 5 seconds do not ask the worker, and the first one after that asks it again
 
 #### Scenario: Query text not retained
 

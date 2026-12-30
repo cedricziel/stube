@@ -540,7 +540,7 @@ async fn a_batch_reads_at_most_64_mib() {
 #[tokio::test]
 async fn job_yields_after_time_budget() {
     let world = World::new().await;
-    for _ in 0..17 {
+    for _ in 0..5 {
         world.photo("Hund").await;
     }
     world.kick().await;
@@ -548,12 +548,12 @@ async fn job_yields_after_time_budget() {
 
     assert_eq!(world.process_for(Duration::ZERO).await, JobOutcome::Done);
 
-    assert_eq!(world.worker.batches(), [16]);
+    assert_eq!(world.worker.batches(), [4]);
     assert!(world.queued(), "the next job reads the last photo");
     world.jobs.0.lock().unwrap().clear();
     assert_eq!(world.process_for(Duration::ZERO).await, JobOutcome::Done);
     assert!(!world.queued());
-    assert_eq!(world.vectors().await, 17);
+    assert_eq!(world.vectors().await, 5);
 }
 
 #[tokio::test]
@@ -865,7 +865,7 @@ async fn the_library_is_added_a_page_at_a_time_newest_first() {
 #[tokio::test]
 async fn reading_goes_on_after_a_restart() {
     let mut world = World::new().await;
-    for _ in 0..18 {
+    for _ in 0..6 {
         world.library_photo("Hund").await;
     }
     world.kick().await;
@@ -880,8 +880,8 @@ async fn reading_goes_on_after_a_restart() {
     assert!(world.kick().await);
     assert_eq!(world.process().await, JobOutcome::Done);
 
-    assert_eq!(world.worker.batches(), [16, 2]);
-    assert_eq!(world.vectors().await, 18);
+    assert_eq!(world.worker.batches(), [4, 2]);
+    assert_eq!(world.vectors().await, 6);
 }
 
 #[tokio::test]
@@ -1070,7 +1070,7 @@ async fn nothing_is_asked_after_the_search_was_switched_off() {
 #[tokio::test]
 async fn new_photos_are_read_before_the_library() {
     let world = World::new().await;
-    for _ in 0..17 {
+    for _ in 0..5 {
         world.library_photo("Hund").await;
     }
     world.kick().await;
@@ -1078,14 +1078,14 @@ async fn new_photos_are_read_before_the_library() {
 
     world.process_for(Duration::ZERO).await;
 
-    assert_eq!(world.worker.batches(), [16]);
+    assert_eq!(world.worker.batches(), [4]);
     assert!(world.vector(new).await.is_some());
 }
 
 #[tokio::test]
 async fn library_batches_rest_as_long_as_they_took() {
     let world = World::new().await;
-    for _ in 0..17 {
+    for _ in 0..5 {
         world.library_photo("Hund").await;
     }
     world.kick().await;
@@ -1095,14 +1095,14 @@ async fn library_batches_rest_as_long_as_they_took() {
     let outcome = world.during(tokio::time::sleep(slow)).await;
 
     assert_eq!(outcome, JobOutcome::Done);
-    assert_eq!(world.worker.batches(), [16, 1]);
+    assert_eq!(world.worker.batches(), [4, 1]);
     assert!(started.elapsed() >= 2 * slow);
 }
 
 #[tokio::test]
 async fn the_next_job_waits_for_the_rest_that_does_not_fit_in_this_one() {
     let world = World::new().await;
-    for _ in 0..17 {
+    for _ in 0..5 {
         world.library_photo("Hund").await;
     }
     world.kick().await;
@@ -1114,7 +1114,7 @@ async fn the_next_job_waits_for_the_rest_that_does_not_fit_in_this_one() {
     let jobs = std::mem::take(&mut *world.jobs.0.lock().unwrap());
     assert!(jobs[0].run_at.unwrap() > before);
 
-    for _ in 0..17 {
+    for _ in 0..5 {
         world.photo("Hund").await;
     }
     world.process_for(Duration::ZERO).await;

@@ -1,4 +1,4 @@
-//! `photos.ml-process`: reads the photos that wait, up to 16 at a time, new ones before the
+//! `photos.ml-process`: reads the photos that wait, up to four at a time, new ones before the
 //! library. A batch takes two short transactions, one that claims the photos and one that
 //! stores the answer; none is open while the worker computes. No batch starts while previews
 //! are being made, and after one of the library the job rests as long as the batch took.
@@ -22,8 +22,13 @@ use crate::derive::cancellation_requested;
 use crate::extract::{permanent, retry};
 use crate::ml::{Worker, WorkerState};
 
-/// The most photos in one call of the worker, and the most bytes of their previews.
-const PHOTOS: i64 = 16;
+/// The most photos in one call of the worker. A search text waits until the call is done, so
+/// this is small. Measured with the real model on a slowed-down processor while photos were read
+/// without a break: beside calls of 16 photos the slowest text took 1.6 s, beside 4 it took
+/// 0.75 s, and 17% fewer photos were read.
+const PHOTOS: i64 = 4;
+
+/// The most bytes of their previews.
 const BYTES: i64 = 64 * 1024 * 1024;
 
 /// How long one job reads before it lets other households go first.
