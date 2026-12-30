@@ -185,11 +185,18 @@ describe("iPhone photos", () => {
     expect(el.querySelector("img, button.download")).toBeNull();
   });
 
-  it("a_guest_still_gets_the_download", async () => {
-    const { el, ctx } = open(PHOTO, { [PICTURE]: picture }, true);
+  it("a_guest_downloads_a_photo_without_a_picture", async () => {
+    const { el } = open(
+      PHOTO,
+      {
+        [PICTURE]: () =>
+          problem(404, "urn:stube:problem:files:no-preview", "No preview"),
+      },
+      true,
+    );
     await says(el, DOWNLOAD);
     expect(el.querySelector("img")).toBeNull();
-    expect(ctx.calls.api).not.toContain(PICTURE);
+    expect(el.querySelector("button.download")).not.toBeNull();
   });
 });
 
